@@ -7,7 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use podnest_actions::areas::password::{EndSession, SessionRef};
-use podnest_core::{Error, Result};
+use podnest_core::Result;
 use podnest_db::{
     entities::sessions,
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
@@ -122,6 +122,6 @@ async fn end(
     Path(id): Path<String>,
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<SessionRef>, ApiError> {
-    let user_id = caller.person().map_err(Error::from)?.to_owned();
+    let user_id = caller.person()?.to_owned();
     caller.change(&state, plan, EndSession { user_id, id }).await
 }

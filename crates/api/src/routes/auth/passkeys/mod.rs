@@ -147,7 +147,7 @@ async fn start_adding(State(state): State<AppState>, Fresh(caller): Fresh) -> An
     // So that the same device is not added twice.
     let known = known
         .into_iter()
-        .filter_map(|row| Some(BASE64_URL_SAFE_NO_PAD.decode(row.credential_id).ok()?.into()))
+        .filter_map(|row| BASE64_URL_SAFE_NO_PAD.decode(row.credential_id).ok())
         .collect();
     let webauthn = webauthn(&state)?;
     let started =
