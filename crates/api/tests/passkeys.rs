@@ -96,12 +96,18 @@ async fn a_passkey_signs_its_person_in() {
 #[tokio::test]
 async fn an_answer_works_once() {
     both(|db| async move {
-        let (web, team) = Web::with_team(db).await;
+        let (web, team) = Web::with_team(db.clone()).await;
         let cookie = web.fresh_session(&team.owner).await;
         let mut phone = Phone::new();
         add(&web, &cookie, &mut phone, "Phone").await.is(200);
+        let before = passkeys::Entity::find().one(db.read()).await.unwrap().unwrap();
         let body = answer(&web, &mut phone, HOME).await;
         web.call("", "POST /sign-in/passkey", body.clone()).await.is(200);
+        // Passkeys that are kept in a cloud do not count their uses, so the count must not be what
+        // stops the second try.
+        let tx = db.begin_write().await.unwrap();
+        before.into_active_model().reset_all().update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
         web.call("", "POST /sign-in/passkey", body).await.fails(401, "signed_out");
 
         let late = answer(&web, &mut phone, HOME).await;
