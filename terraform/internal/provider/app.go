@@ -159,6 +159,26 @@ func contains(whole, part any) bool {
 	return true
 }
 
+// reset adds `null` for every setting that was there before and is not wanted any more, which puts
+// it back to its default. The plan shows such a setting as removed.
+func reset(before, wanted jsontypes.Normalized) json.RawMessage {
+	var was, is map[string]any
+	if wanted.IsUnknown() || wanted.IsNull() || json.Unmarshal([]byte(wanted.ValueString()), &is) != nil ||
+		json.Unmarshal([]byte(before.ValueString()), &was) != nil || is == nil {
+		return settingsOf(wanted)
+	}
+	for key := range was {
+		if _, ok := is[key]; !ok {
+			is[key] = nil
+		}
+	}
+	all, err := json.Marshal(is)
+	if err != nil {
+		return settingsOf(wanted)
+	}
+	return all
+}
+
 func readSettings(known jsontypes.Normalized, server json.RawMessage) jsontypes.Normalized {
 	if !known.IsNull() && !known.IsUnknown() {
 		var part, whole any
@@ -182,9 +202,6 @@ func (r *appResource) read(ctx context.Context, model *appModel, diags *diag.Dia
 	}
 	if err != nil {
 		return false, err
-	}
-	if row.DeletedAt != nil {
-		return false, nil
 	}
 	if row.Kind != "app" {
 		diags.AddError("This is not an app", "The service "+row.ID+" is a "+row.Kind+".")
@@ -261,7 +278,7 @@ func (r *appResource) Update(ctx context.Context, req resource.UpdateRequest, re
 	resp.Diagnostics.Append(req.State.Get(ctx, &before)...)
 	body := editService{
 		Name:   model.Name.ValueStringPointer(),
-		Source: sourceOf(ctx, model.Source, &resp.Diagnostics), Settings: settingsOf(model.Settings),
+		Source: sourceOf(ctx, model.Source, &resp.Diagnostics), Settings: reset(before.Settings, model.Settings),
 	}
 	if resp.Diagnostics.HasError() {
 		return

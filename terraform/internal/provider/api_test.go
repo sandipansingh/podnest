@@ -38,7 +38,7 @@ func TestMatchesTheAPIDescription(t *testing.T) {
 		"NewProject": newProject{}, "EditProject": editProject{}, "NewService": newService{},
 		"EditService": editService{}, "MoveService": moveService{}, "NewEnvVar": newEnvVar{},
 		"EditEnvVar": editEnvVar{}, "EditSettings": editSettings{},
-		"Project": project{}, "Service": service{}, "Source": source{}, "EnvVar": envVar{},
+		"Project": project{}, "Service": service{}, "SourceSpec": source{}, "EnvVar": envVar{},
 		"Environment": environment{}, "Settings": settingsAnswer{},
 	} {
 		schema, ok := api.Components.Schemas[name]
@@ -55,7 +55,7 @@ func TestMatchesTheAPIDescription(t *testing.T) {
 				t.Errorf("%s has no field %s", name, field)
 			}
 		}
-		if strings.HasPrefix(name, "New") || strings.HasPrefix(name, "Edit") || name == "Source" {
+		if strings.HasPrefix(name, "New") || strings.HasPrefix(name, "Edit") || name == "SourceSpec" {
 			for _, field := range schema.Required {
 				if !slices.Contains(fields, field) {
 					t.Errorf("%s needs the field %s", name, field)
