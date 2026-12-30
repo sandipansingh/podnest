@@ -1,0 +1,44 @@
+{
+  "slug": "apprise-api",
+  "name": "Apprise Api",
+  "description": "Push Notifications API",
+  "category": "automation",
+  "tags": [
+    "api",
+    "apprise"
+  ],
+  "docs": "https://docs.linuxserver.io/images/docker-apprise-api/",
+  "version": "2.1.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/apprise-api.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "host_path"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_APPRISE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_APPRISE_8000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_APPRISE}"
+    }
+  ],
+  "web": [
+    {
+      "service": "apprise-api",
+      "port": 8000,
+      "domain": "SERVICE_FQDN_APPRISE",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/apprise-api"
+  }
+}

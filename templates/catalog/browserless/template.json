@@ -1,0 +1,49 @@
+{
+  "slug": "browserless",
+  "name": "Browserless",
+  "description": "A headless Chrome browser as a service.",
+  "category": "devtools",
+  "tags": [
+    "chrome",
+    "headless",
+    "browser",
+    "service"
+  ],
+  "docs": "https://docs.browserless.io/",
+  "version": "v2.63.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/browserless.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_BROWSERLESS",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_BROWSERLESS_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_BROWSERLESS}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_BROWSERLESS",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "browserless",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_BROWSERLESS",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/browserless"
+  }
+}

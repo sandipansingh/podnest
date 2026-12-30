@@ -1,0 +1,72 @@
+{
+  "slug": "sftpgo",
+  "name": "Sftpgo",
+  "description": "SFTPGo is an event-driven SFTP, FTP/S, HTTP/S and WebDAV server.",
+  "category": "storage",
+  "tags": [
+    "sftpgo",
+    "sftp",
+    "ftp",
+    "file",
+    "webdav"
+  ],
+  "docs": "https://docs.sftpgo.com/2.7/",
+  "version": "v2.7-alpine",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/sftpgo.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_SFTPGO",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_FQDN_SFTPGO_8080",
+      "value": "${SERVICE_FQDN_SFTPGO}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_POSTGRES",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "POSTGRES_DATABASE",
+      "make": "input",
+      "value": "sftpgo-db"
+    },
+    {
+      "name": "PORT_SFTPGO",
+      "make": "input",
+      "value": "2222"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "make": "input",
+      "value": "info"
+    }
+  ],
+  "web": [
+    {
+      "service": "sftpgo",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_SFTPGO",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/sftpgo"
+  }
+}

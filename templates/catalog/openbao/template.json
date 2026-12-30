@@ -1,0 +1,41 @@
+{
+  "slug": "openbao",
+  "name": "OpenBao",
+  "description": "OpenBao is an open-source, community-driven fork of HashiCorp Vault under the Linux Foundation for managing secrets, encryption keys and certificates. This template runs a single node with persistent Raft storage and the web UI. After deploy, open the UI to initialize OpenBao, store the unseal keys and root token safely, then unseal it (unseal again after every restart).",
+  "category": "security",
+  "tags": [
+    "security",
+    "secrets",
+    "devops",
+    "infrastructure"
+  ],
+  "docs": "https://openbao.org/docs/",
+  "version": "2.7.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/openbao",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "openbao",
+      "port": 8200,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "config/openbao.hcl",
+      "content": "ui            = true\ndisable_mlock = true\n\napi_addr     = \"https://${main_domain}\"\ncluster_addr = \"https://openbao:8201\"\n\nstorage \"raft\" {\n  path    = \"/openbao/file\"\n  node_id = \"openbao-1\"\n}\n\nlistener \"tcp\" {\n  address         = \"0.0.0.0:8200\"\n  cluster_address = \"0.0.0.0:8201\"\n  # TLS is terminated by Traefik (Dokploy)\n  tls_disable     = true\n}\n"
+    }
+  ]
+}

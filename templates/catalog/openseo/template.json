@@ -1,0 +1,55 @@
+{
+  "slug": "openseo",
+  "name": "OpenSEO",
+  "description": "OpenSEO is an open source, self-hosted alternative to Semrush and Ahrefs for keyword research, rank tracking, backlinks, and site audits.",
+  "category": "seo",
+  "tags": [
+    "seo",
+    "analytics",
+    "marketing"
+  ],
+  "docs": "https://openseo.so/docs/self-hosting",
+  "version": "0.1.6",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/openseo",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "OPENSEO_HOST",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "DATAFORSEO_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "OPENROUTER_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "OPENROUTER_MODEL",
+      "value": "openai/gpt-4o-mini"
+    },
+    {
+      "name": "OPENSEO_TELEMETRY_DISABLED",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "openseo",
+      "port": 3001,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

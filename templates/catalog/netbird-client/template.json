@@ -1,0 +1,69 @@
+{
+  "slug": "netbird-client",
+  "name": "Netbird Client",
+  "description": "Connect your devices into a secure WireGuard®-based overlay network with SSO, MFA and granular access controls.",
+  "category": "vpn",
+  "tags": [
+    "wireguard",
+    "mesh-networks",
+    "vpn",
+    "zero-trust-network-access",
+    "open source"
+  ],
+  "docs": "https://docs.netbird.io/how-to/examples#net-bird-client-in-docker",
+  "version": "0.83.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/netbird-client.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "cap_add",
+    "host_network",
+    "host_path"
+  ],
+  "variables": [
+    {
+      "name": "NB_SETUP_KEY",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "NB_MANAGEMENT_URL",
+      "make": "input",
+      "value": "https://api.netbird.io:443"
+    },
+    {
+      "name": "NB_ENABLE_ROSENPASS",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "NB_LAZY_CONN",
+      "make": "input",
+      "value": "off"
+    },
+    {
+      "name": "NB_LOG_LEVEL",
+      "make": "input",
+      "value": "info"
+    },
+    {
+      "name": "NB_DISABLE_DNS",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "NB_ALLOW_SERVER_SSH",
+      "make": "input",
+      "value": "false"
+    }
+  ],
+  "web": [],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/netbird-client"
+  }
+}

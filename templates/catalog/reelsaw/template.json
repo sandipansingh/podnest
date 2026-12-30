@@ -1,0 +1,89 @@
+{
+  "slug": "reelsaw",
+  "name": "Reelsaw",
+  "description": "Reelsaw is a self-hosted, AI-powered video clipper: paste a YouTube link or upload a video and it transcribes it, asks a language model for the most clippable moments, reframes the speaker into vertical 9:16 with face tracking, cuts fillers and burns in word-highlight captions. Open source (AGPL-3.0), any model provider (OpenAI, Anthropic, Google, Groq, Deepgram, or a local Ollama and Whisper), and an MCP server so agents can drive it. Deploy it on Dokploy with Docker Compose and a Postgres database in a few clicks.",
+  "category": "video",
+  "tags": [
+    "video",
+    "ai",
+    "self-hosted"
+  ],
+  "docs": "https://github.com/osbytes/reelsaw#readme",
+  "version": "v0.18.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/reelsaw",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "APP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "base64",
+      "length": 48
+    },
+    {
+      "name": "BETTER_AUTH_SECRET",
+      "value": "${PODNEST_1}"
+    },
+    {
+      "name": "PODNEST_2",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${PODNEST_2}"
+    },
+    {
+      "name": "SIGNUP_MODE",
+      "value": "open"
+    },
+    {
+      "name": "AI_MODEL",
+      "value": "openai:gpt-4o-mini"
+    },
+    {
+      "name": "TRANSCRIPTION_MODEL",
+      "value": "openai:whisper-1"
+    },
+    {
+      "name": "OPENAI_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "ANTHROPIC_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "GOOGLE_GENERATIVE_AI_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "GROQ_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "DEEPGRAM_API_KEY",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "reelsaw",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

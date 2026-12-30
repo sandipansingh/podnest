@@ -1,0 +1,8 @@
+# Changed by Podnest's converter from dokploy blueprints/pinchflat (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  pinchflat:
+    image: ghcr.io/kieraneglin/pinchflat:latest
+    volumes:
+      - ./files/config:/config
+      - ./files/downloads:/downloads
+    restart: unless-stopped

@@ -1,0 +1,9 @@
+# Changed by Podnest's converter from dokploy blueprints/linkding (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  linkding:
+    image: sissbruecker/linkding:latest
+    restart: unless-stopped
+    expose:
+      - 9090
+    volumes:
+      - ./files/linkding-data:/etc/linkding/data

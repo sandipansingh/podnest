@@ -1,0 +1,54 @@
+{
+  "slug": "listmonk",
+  "name": "Listmonk",
+  "description": "Self-hosted newsletter and mailing list manager",
+  "category": "email",
+  "tags": [
+    "newsletter",
+    "mailing list",
+    "self-hosted",
+    "open source"
+  ],
+  "docs": "https://listmonk.app/",
+  "version": "v6.2.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/listmonk.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_LISTMONK",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_LISTMONK_9000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_LISTMONK}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "listmonk",
+      "port": 9000,
+      "domain": "SERVICE_FQDN_LISTMONK",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/listmonk"
+  }
+}

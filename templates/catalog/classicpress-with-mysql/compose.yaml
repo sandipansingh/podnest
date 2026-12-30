@@ -1,0 +1,47 @@
+# Changed by Podnest's converter from coolify templates/compose/classicpress-with-mysql.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  classicpress:
+    image: classicpress/classicpress:2.7.4-php8.5-apache
+    volumes:
+      - classicpress-files:/var/www/html
+    environment:
+      SERVICE_URL_CLASSICPRESS: ${SERVICE_URL_CLASSICPRESS}
+      CLASSICPRESS_DB_HOST: mysql
+      CLASSICPRESS_DB_USER: $SERVICE_USER_CLASSICPRESS
+      CLASSICPRESS_DB_PASSWORD: $SERVICE_PASSWORD_CLASSICPRESS
+      CLASSICPRESS_DB_NAME: classicpress
+    depends_on:
+      - mysql
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://127.0.0.1
+      interval: 2s
+      timeout: 10s
+      retries: 10
+    restart: unless-stopped
+  mysql:
+    image: mysql:8
+    volumes:
+      - mysql-data:/var/lib/mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: $SERVICE_PASSWORD_ROOT
+      MYSQL_DATABASE: classicpress
+      MYSQL_USER: $SERVICE_USER_CLASSICPRESS
+      MYSQL_PASSWORD: $SERVICE_PASSWORD_CLASSICPRESS
+    healthcheck:
+      test:
+        - CMD
+        - mysqladmin
+        - ping
+        - -h
+        - 127.0.0.1
+      interval: 5s
+      timeout: 20s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  classicpress-files: null
+  mysql-data: null

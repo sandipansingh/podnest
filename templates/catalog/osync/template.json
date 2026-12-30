@@ -1,0 +1,161 @@
+{
+  "slug": "osync",
+  "name": "Osync",
+  "description": "Osync is a self-hosted, end-to-end encrypted vault sync server for Obsidian. Notes are encrypted on-device (AES-256-GCM) before upload, so the server only stores encrypted blobs. This template runs the API with PostgreSQL and S3 storage (Silo, a MinIO fork) on a second domain for presigned blob transfers. After deploy, sign in at /admin/ with the generated admin credentials, create an invite code, then sign up at /signup/ and point the Obsidian plugin at your domain. The Obsidian mobile apps need HTTPS: enable it on both domains and switch the four URL variables (PUBLIC_URL, CORS_ORIGIN, S3_PUBLIC_ENDPOINT, MINIO_PUBLIC_URL) to https://.",
+  "category": "obsidian",
+  "tags": [
+    "obsidian",
+    "sync",
+    "notes",
+    "self-hosted",
+    "encryption"
+  ],
+  "docs": "https://github.com/KORThomasJeong/Osync-p#self-hosting",
+  "version": "2.6.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/osync",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "s3_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "s3_secret_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "minio_kms_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "better_auth_secret",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "sync_token_secret",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "admin_email",
+      "make": "email"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "osync"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "osync"
+    },
+    {
+      "name": "S3_ACCESS_KEY",
+      "value": "osync"
+    },
+    {
+      "name": "S3_SECRET_KEY",
+      "value": "${s3_secret_key}"
+    },
+    {
+      "name": "S3_BUCKET",
+      "value": "osync-bucket"
+    },
+    {
+      "name": "S3_REGION",
+      "value": "us-east-1"
+    },
+    {
+      "name": "MINIO_KMS_SECRET_KEY",
+      "value": "osync-key:${minio_kms_key}"
+    },
+    {
+      "name": "BETTER_AUTH_SECRET",
+      "value": "${better_auth_secret}"
+    },
+    {
+      "name": "SYNC_TOKEN_SECRET",
+      "value": "${sync_token_secret}"
+    },
+    {
+      "name": "PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "CORS_ORIGIN",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "S3_PUBLIC_ENDPOINT",
+      "value": "${PODNEST_SCHEME}://${s3_domain}"
+    },
+    {
+      "name": "MINIO_PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${s3_domain}"
+    },
+    {
+      "name": "PORT",
+      "value": "3000"
+    },
+    {
+      "name": "LANGUAGE",
+      "value": "en"
+    },
+    {
+      "name": "SELF_HOSTED",
+      "value": "true"
+    },
+    {
+      "name": "SYNC_TOKEN_TTL_SECONDS",
+      "value": "120"
+    },
+    {
+      "name": "ADMIN_EMAIL",
+      "value": "${admin_email}"
+    },
+    {
+      "name": "ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "osync",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    },
+    {
+      "service": "osync-minio",
+      "port": 9000,
+      "domain": "s3_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

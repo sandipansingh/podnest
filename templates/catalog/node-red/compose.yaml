@@ -1,0 +1,13 @@
+# Changed by Podnest's converter from dokploy blueprints/node-red (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  node-red:
+    image: nodered/node-red:5.0.10
+    restart: unless-stopped
+    expose:
+      - 1880
+    environment:
+      - TZ=UTC
+    volumes:
+      - node_red_data:/data
+volumes:
+  node_red_data: {}

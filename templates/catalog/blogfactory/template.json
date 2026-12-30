@@ -1,0 +1,104 @@
+{
+  "slug": "blogfactory",
+  "name": "BlogFactory",
+  "description": "Self-hosted control plane for AI-assisted content operations and human-approved CMS draft delivery.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "automation",
+    "content-management"
+  ],
+  "docs": "https://github.com/BlogFactoryHQ/blogfactory/blob/main/docs/self-hosting.md",
+  "version": "v0.1.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/blogfactory",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 48
+    },
+    {
+      "name": "minio_root_user",
+      "value": "blogfactory"
+    },
+    {
+      "name": "minio_root_password",
+      "make": "password",
+      "length": 48
+    },
+    {
+      "name": "jwt_secret",
+      "make": "base64",
+      "length": 48
+    },
+    {
+      "name": "encryption_secret",
+      "make": "base64",
+      "length": 48
+    },
+    {
+      "name": "cron_secret",
+      "make": "base64",
+      "length": 48
+    },
+    {
+      "name": "admin_email",
+      "make": "email"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "MINIO_ROOT_USER",
+      "value": "${minio_root_user}"
+    },
+    {
+      "name": "MINIO_ROOT_PASSWORD",
+      "value": "${minio_root_password}"
+    },
+    {
+      "name": "JWT_SECRET",
+      "value": "${jwt_secret}"
+    },
+    {
+      "name": "API_KEY_ENCRYPTION_SECRET",
+      "value": "${encryption_secret}"
+    },
+    {
+      "name": "CRON_SECRET",
+      "value": "${cron_secret}"
+    },
+    {
+      "name": "ADMIN_EMAILS",
+      "value": "${admin_email}"
+    },
+    {
+      "name": "BLOGFACTORY_ALLOW_SIGNUP",
+      "value": "true"
+    },
+    {
+      "name": "BLOGFACTORY_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "web",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,60 @@
+{
+  "slug": "fivem",
+  "name": "FiveM Server",
+  "description": "A modded GTA V multiplayer server with optional txAdmin web interface for easy server management.",
+  "category": "gaming",
+  "tags": [
+    "gaming",
+    "gta",
+    "multiplayer",
+    "server"
+  ],
+  "docs": "https://docs.fivem.net/docs/server-manual/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/fivem",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "license_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "rcon_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "LICENSE_KEY",
+      "value": "${license_key}"
+    },
+    {
+      "name": "RCON_PASSWORD",
+      "value": "${rcon_password}"
+    },
+    {
+      "name": "NO_DEFAULT_CONFIG",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "fivem",
+      "port": 40120,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

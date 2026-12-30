@@ -1,0 +1,189 @@
+{
+  "slug": "semantius",
+  "name": "Semantius",
+  "description": "Semantius brings the configurable data model of platforms like Salesforce, Dataverse or ServiceNow into your own PostgreSQL: custom objects, fields, permissions and validation rules, defined at runtime and enforced by Postgres itself.",
+  "category": "postgres",
+  "tags": [
+    "postgres",
+    "postgrest",
+    "data-platform",
+    "low-code",
+    "no-code",
+    "admin"
+  ],
+  "docs": "https://github.com/semantius/semantius-self-hosted",
+  "version": "0.3.21",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/semantius",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "authenticator_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "idp_secret",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "VITE_OAUTH_CLIENT_ID",
+      "value": "public-client"
+    },
+    {
+      "name": "JWKS_URL",
+      "value": "http://idp:3000/idp/.well-known/jwks.json"
+    },
+    {
+      "name": "IDP_SECRET",
+      "value": "${idp_secret}"
+    },
+    {
+      "name": "IDP_BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}/idp"
+    },
+    {
+      "name": "IDP_DYNAMIC_ISSUER",
+      "value": "true"
+    },
+    {
+      "name": "TRUSTED_PROXIES",
+      "value": "172.16.0.0/12"
+    },
+    {
+      "name": "PUBLIC_WEB_ORIGIN",
+      "value": "https://{host}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "SEMANTIUS_AUTHENTICATOR_PASSWORD",
+      "value": "${authenticator_password}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "semantius"
+    },
+    {
+      "name": "SEMANTIUS_DB_VERSION",
+      "value": "latest"
+    },
+    {
+      "name": "SEMANTIUS_APP_VERSION",
+      "value": "latest"
+    },
+    {
+      "name": "SEMANTIUS_IDP_VERSION",
+      "value": "latest"
+    },
+    {
+      "name": "PUBLIC_API_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}/gateway/rest"
+    },
+    {
+      "name": "NWIND",
+      "value": "TRUE"
+    },
+    {
+      "name": "DB_PULL_POLICY",
+      "make": "input"
+    },
+    {
+      "name": "IDP_PULL_POLICY",
+      "make": "input"
+    },
+    {
+      "name": "IDP_JWT_AUDIENCE",
+      "make": "input"
+    },
+    {
+      "name": "RESEND_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "VITE_OAUTH_CONFIG",
+      "make": "input"
+    },
+    {
+      "name": "PGRST_JWT_ROLE_CLAIM_KEY",
+      "make": "input"
+    },
+    {
+      "name": "PGRST_DB_POOL_MAX_IDLETIME",
+      "make": "input"
+    },
+    {
+      "name": "DOCS_API_ROUTE",
+      "make": "input"
+    },
+    {
+      "name": "PGRST_JWT_AUD",
+      "make": "input"
+    },
+    {
+      "name": "DOCS_SPEC_URL",
+      "make": "input"
+    },
+    {
+      "name": "APP_PULL_POLICY",
+      "make": "input"
+    },
+    {
+      "name": "VITE_OAUTH_SCOPE",
+      "make": "input"
+    },
+    {
+      "name": "VITE_OAUTH_USERINFO_ENDPOINT",
+      "make": "input"
+    },
+    {
+      "name": "VITE_OAUTH_AUDIENCE",
+      "make": "input"
+    },
+    {
+      "name": "VITE_BACKEND_TYPE",
+      "make": "input"
+    },
+    {
+      "name": "VITE_UI_CUSTOMIZER",
+      "make": "input"
+    },
+    {
+      "name": "SITE_ADDRESS",
+      "make": "input"
+    },
+    {
+      "name": "SEMANTIUS_IDP_TYPE",
+      "make": "input"
+    },
+    {
+      "name": "CLI_OAUTH_CLIENT_ID",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "semantius",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

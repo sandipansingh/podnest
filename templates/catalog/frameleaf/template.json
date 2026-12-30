@@ -1,0 +1,59 @@
+{
+  "slug": "frameleaf",
+  "name": "Frameleaf",
+  "description": "Frameleaf is a self-hosted photo and video library with native apps, private face and smart search, photo and video editing, and optional cloud backup. It is an open-source (AGPLv3) fork of Immich and is currently in beta.",
+  "category": "photos",
+  "tags": [
+    "photos",
+    "videos",
+    "media",
+    "backup",
+    "photo-management",
+    "self-hosted"
+  ],
+  "docs": "https://frameleaf.app/docs/start/introduction/",
+  "version": "1.2.3",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/frameleaf",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "DB_USERNAME",
+      "value": "frameleaf"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "DB_DATABASE_NAME",
+      "value": "frameleaf"
+    },
+    {
+      "name": "TZ",
+      "value": "Etc/UTC"
+    }
+  ],
+  "web": [
+    {
+      "service": "frameleaf",
+      "port": 2283,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,104 @@
+{
+  "slug": "mautic",
+  "name": "Mautic",
+  "description": "Mautic is the world's largest open-source marketing automation project. It allows you to automate the process of finding and nurturing contacts through landing pages and forms, sending email, text messages, web notifications, and tracking your contacts.",
+  "category": "marketing",
+  "tags": [
+    "marketing",
+    "automation",
+    "email",
+    "crm"
+  ],
+  "docs": "https://docs.mautic.org/en",
+  "version": "5.1.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/mautic",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "mautic_domain",
+      "make": "domain"
+    },
+    {
+      "name": "pma_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "root_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MAUTIC_URL",
+      "value": "${PODNEST_SCHEME}://${mautic_domain}"
+    },
+    {
+      "name": "MAUTIC_DB_HOST",
+      "value": "mysql"
+    },
+    {
+      "name": "MAUTIC_DB_PORT",
+      "value": "3306"
+    },
+    {
+      "name": "MAUTIC_DB_DATABASE",
+      "value": "mautic"
+    },
+    {
+      "name": "MAUTIC_DB_USER",
+      "value": "mautic"
+    },
+    {
+      "name": "MAUTIC_DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "MYSQL_ROOT_PASSWORD",
+      "value": "${root_password}"
+    },
+    {
+      "name": "MAUTIC_TRUSTED_PROXIES",
+      "value": "[\"0.0.0.0/0\"]"
+    },
+    {
+      "name": "MAUTIC_MESSENGER_DSN_EMAIL",
+      "value": "doctrine://default"
+    },
+    {
+      "name": "MAUTIC_MESSENGER_DSN_HIT",
+      "value": "doctrine://default"
+    },
+    {
+      "name": "PHP_INI_DATE_TIMEZONE",
+      "value": "UTC"
+    },
+    {
+      "name": "PHP_MEMORY_LIMIT",
+      "value": "512M"
+    }
+  ],
+  "web": [
+    {
+      "service": "mautic",
+      "port": 80,
+      "domain": "mautic_domain",
+      "path": "/"
+    },
+    {
+      "service": "phpmyadmin",
+      "port": 80,
+      "domain": "pma_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

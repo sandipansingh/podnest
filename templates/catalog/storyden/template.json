@@ -1,0 +1,40 @@
+{
+  "slug": "storyden",
+  "name": "Storyden",
+  "description": "With a fresh new take on traditional bulletin board forum software, Storyden is a modern, secure and extensible platform for building communities.",
+  "category": "forum",
+  "tags": [
+    "forum",
+    "discussion",
+    "community",
+    "open-source"
+  ],
+  "docs": "https://www.storyden.org/docs/introduction",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/storyden",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "STORYDEN_FQDN",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "storyden",
+      "port": 8000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

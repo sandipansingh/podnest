@@ -1,0 +1,15 @@
+# Changed by Podnest's converter from dokploy blueprints/cloudcommander (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  cloudcmd:
+    image: coderaiser/cloudcmd:18.5.1
+    expose:
+      - "80"
+    environment:
+      - CLOUDCMD_ROOT=/mnt/fs
+      - CLOUDCMD_AUTH=true
+      - CLOUDCMD_USERNAME=${USERNAME}
+      - CLOUDCMD_PASSWORD=${PASSWORD}
+    volumes:
+      - /root:/root
+      - /:/mnt/fs
+    restart: unless-stopped

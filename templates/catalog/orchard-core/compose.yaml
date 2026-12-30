@@ -1,0 +1,13 @@
+# Changed by Podnest's converter from dokploy blueprints/orchard-core (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  orchard-core:
+    image: orchardproject/orchardcore-cms-linux:3.0.1
+    restart: unless-stopped
+    expose:
+      - "80"
+    environment:
+      ASPNETCORE_URLS: http://+:80
+    volumes:
+      - orchard-core-data:/app/App_Data
+volumes:
+  orchard-core-data: null

@@ -1,0 +1,88 @@
+{
+  "slug": "postgres-pgadmin",
+  "name": "PostgreSQL + pgAdmin",
+  "description": "PostgreSQL 18 Alpine with pgAdmin 4 web UI, persistent volumes and healthchecks for easy database administration.",
+  "category": "database",
+  "tags": [
+    "database",
+    "postgres",
+    "postgresql",
+    "admin",
+    "pgadmin"
+  ],
+  "docs": "https://www.pgadmin.org/docs/",
+  "version": "18-alpine",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/postgres-pgadmin",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "pgadmin_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_user",
+      "make": "username"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "postgres_db",
+      "value": "postgres"
+    },
+    {
+      "name": "pgadmin_email",
+      "make": "email"
+    },
+    {
+      "name": "pgadmin_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "${postgres_user}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "${postgres_db}"
+    },
+    {
+      "name": "PGADMIN_DEFAULT_EMAIL",
+      "value": "${pgadmin_email}"
+    },
+    {
+      "name": "PGADMIN_DEFAULT_PASSWORD",
+      "value": "${pgadmin_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "pgadmin",
+      "port": 80,
+      "domain": "pgadmin_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "servers.json",
+      "content": "{\n  \"Servers\": {\n    \"1\": {\n      \"Name\": \"PostgreSQL\",\n      \"Group\": \"Servers\",\n      \"Host\": \"postgres\",\n      \"Port\": 5432,\n      \"MaintenanceDB\": \"${postgres_db}\",\n      \"Username\": \"${postgres_user}\",\n      \"PassFile\": \"/var/lib/pgadmin/pgpass\",\n      \"SSLMode\": \"prefer\"\n    }\n  }\n}\n"
+    },
+    {
+      "path": "pgpass",
+      "content": "postgres:5432:*:${postgres_user}:${postgres_password}\n"
+    }
+  ]
+}

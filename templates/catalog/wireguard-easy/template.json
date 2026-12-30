@@ -1,0 +1,64 @@
+{
+  "slug": "wireguard-easy",
+  "name": "Wireguard Easy",
+  "description": "The easiest way to run WireGuard VPN + Web-based Admin UI.",
+  "category": "vpn",
+  "tags": [
+    "wireguard",
+    "vpn",
+    "web",
+    "admin"
+  ],
+  "docs": "https://wg-easy.github.io/wg-easy/latest/",
+  "version": "15.5.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/wireguard-easy.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "cap_add",
+    "host_path",
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_WIREGUARDEASY",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_WIREGUARDEASY_51821",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_WIREGUARDEASY}"
+    },
+    {
+      "name": "SERVICE_USER_ADMIN",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_ADMIN",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "INSECURE",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "DISABLE_IPV6",
+      "make": "input",
+      "value": "true"
+    }
+  ],
+  "web": [
+    {
+      "service": "wg-easy",
+      "port": 51821,
+      "domain": "SERVICE_FQDN_WIREGUARDEASY",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

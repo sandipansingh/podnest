@@ -1,0 +1,48 @@
+{
+  "slug": "trackhop",
+  "name": "Trackhop",
+  "description": "Trackhop keeps your playlists in sync between music services (Spotify, YouTube Music, TIDAL, Navidrome, Jellyfin, Plex, Last.fm and more), one way or both ways, on a schedule, from a web page on your server. Open source, in beta.",
+  "category": "music",
+  "tags": [
+    "music",
+    "playlists",
+    "sync"
+  ],
+  "docs": "https://trackhop.org/guide/docker",
+  "version": "2.4.4",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/trackhop",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "SONGPORT_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "SONGPORT_PASSWORD",
+      "value": "${password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "trackhop",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

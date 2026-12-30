@@ -1,0 +1,35 @@
+{
+  "slug": "super-productivity",
+  "name": "Super Productivity",
+  "description": "Super Productivity is a free, open-source to-do list, time tracker and daily planner for focused personal work. This template serves the web app from a single lightweight container; data stays in your browser (local-first), with optional sync via WebDAV/Dropbox configured in the app.",
+  "category": "productivity",
+  "tags": [
+    "productivity",
+    "tasks",
+    "time-tracking"
+  ],
+  "docs": "https://super-productivity.com/docs/",
+  "version": "20.3.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/super-productivity",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "super-productivity",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

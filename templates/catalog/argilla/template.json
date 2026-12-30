@@ -1,0 +1,78 @@
+{
+  "slug": "argilla",
+  "name": "Argilla",
+  "description": "Argilla is a robust platform designed to help engineers and data scientists streamline the management of machine learning data workflows. It simplifies tasks like data labeling, annotation, and quality control.",
+  "category": "machine-learning",
+  "tags": [
+    "machine-learning",
+    "data-labeling",
+    "ai"
+  ],
+  "docs": "https://docs.argilla.io/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/argilla",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "login_username",
+      "make": "username"
+    },
+    {
+      "name": "login_password",
+      "make": "password",
+      "length": 8
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "redis_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "LOGIN_USERNAME",
+      "value": "${login_username}"
+    },
+    {
+      "name": "LOGIN_PASSWORD",
+      "value": "${login_password}"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "REDIS_PASSWORD",
+      "value": "${redis_password}"
+    },
+    {
+      "name": "BACKGROUND_NUM_WORKERS",
+      "value": "2"
+    }
+  ],
+  "web": [
+    {
+      "service": "argilla-web",
+      "port": 6900,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/argilla.yaml"
+  }
+}

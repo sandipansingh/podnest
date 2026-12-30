@@ -1,0 +1,180 @@
+{
+  "slug": "librechat",
+  "name": "Librechat",
+  "description": "Self-hosted, powerful, and privacy-focused chat UI for multiple AI models",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "chat",
+    "gpt",
+    "claude",
+    "palm",
+    "openai",
+    "azure",
+    "huggingface",
+    "anthropic",
+    "ollama",
+    "llm"
+  ],
+  "docs": "https://docs.librechat.ai/install/configuration/dotenv.html",
+  "version": "6ecd1b510faaa593ad954fb6276c18e5f12a8e53",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/librechat.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_LIBRECHAT",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_LIBRECHAT_3080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_LIBRECHAT}"
+    },
+    {
+      "name": "SERVICE_URL_LIBRECHAT",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_LIBRECHAT}"
+    },
+    {
+      "name": "SERVICE_USER_MONGO",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MONGO",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_MEILI",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_JWT",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_JWT",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "APP_TITLE",
+      "make": "input",
+      "value": "LibreChat"
+    },
+    {
+      "name": "ALLOW_EMAIL_LOGIN",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "ALLOW_REGISTRATION",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "ALLOW_SOCIAL_LOGIN",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "ALLOW_SOCIAL_REGISTRATION",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "ALLOW_PASSWORD_RESET",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "ALLOW_UNVERIFIED_EMAIL_LOGIN",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_CREDS",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_PASSWORD_CREDS",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_ANTHROPIC_API_KEY",
+      "make": "input",
+      "value": "user_provided"
+    },
+    {
+      "name": "SERVICE_GOOGLE_API_KEY",
+      "make": "input",
+      "value": "user_provided"
+    },
+    {
+      "name": "SERVICE_OPENAI_API_KEY",
+      "make": "input",
+      "value": "user_provided"
+    },
+    {
+      "name": "SERVICE_ASSISTANTS_API_KEY",
+      "make": "input",
+      "value": "user_provided"
+    },
+    {
+      "name": "DEBUG_LOGGING",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "DEBUG_OPENAI",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "NO_INDEX",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "MEILI_NO_ANALYTICS",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "librechat",
+      "port": 3080,
+      "domain": "SERVICE_FQDN_LIBRECHAT",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "librechat.yaml",
+      "content": "version: 1.2.8\n"
+    }
+  ],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/librechat"
+  }
+}

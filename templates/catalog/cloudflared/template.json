@@ -1,0 +1,30 @@
+{
+  "slug": "cloudflared",
+  "name": "Cloudflared",
+  "description": "Client for Cloudflare Tunnel, a daemon that exposes private services through the Cloudflare edge.",
+  "category": "proxy",
+  "tags": [],
+  "docs": "https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/",
+  "version": "2026.11.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/cloudflared.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "host_network"
+  ],
+  "variables": [
+    {
+      "name": "CLOUDFLARE_TUNNEL_TOKEN",
+      "make": "input"
+    }
+  ],
+  "web": [],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/cloudflared"
+  }
+}

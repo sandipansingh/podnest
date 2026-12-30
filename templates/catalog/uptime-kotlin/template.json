@@ -1,0 +1,63 @@
+{
+  "slug": "uptime-kotlin",
+  "name": "Uptime Kotlin",
+  "description": "Uptime Kotlin is an open-source monitoring tool that tracks the uptime of your websites and services. Self-host it on your own server with Dokploy, which deploys Uptime Kotlin as a Docker Compose service in a few clicks.",
+  "category": "monitoring",
+  "tags": [
+    "monitoring"
+  ],
+  "docs": "https://uptime-kotlin.com/docs",
+  "version": "1.5.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/uptime-kotlin",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "encryption_key",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "timezone",
+      "value": "Europe/Paris"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "ENCRYPTION_MASTER_KEY",
+      "value": "${encryption_key}"
+    },
+    {
+      "name": "MP_JWT_VERIFY_ISSUER",
+      "value": "${PODNEST_SCHEME}://${main_domain}/"
+    },
+    {
+      "name": "TZ",
+      "value": "${timezone}"
+    }
+  ],
+  "web": [
+    {
+      "service": "uptime-kotlin",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

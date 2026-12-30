@@ -1,0 +1,46 @@
+{
+  "slug": "drupal-with-postgresql",
+  "name": "Drupal With Postgresql",
+  "description": "Drupal is a free and open-source web content management system written in PHP and distributed under the GNU General Public License.",
+  "category": "cms",
+  "tags": [
+    "cms",
+    "blog",
+    "content",
+    "management",
+    "postgresql"
+  ],
+  "docs": "https://www.drupal.org/about",
+  "version": "11-apache",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/drupal-with-postgresql.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_DRUPAL",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_DRUPAL",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_DRUPAL}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "drupal",
+      "port": 80,
+      "domain": "SERVICE_FQDN_DRUPAL",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

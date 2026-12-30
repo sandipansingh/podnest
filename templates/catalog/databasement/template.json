@@ -1,0 +1,78 @@
+{
+  "slug": "databasement",
+  "name": "Databasement",
+  "description": "Self-hosted database backup manager with a web UI. Schedule, backup, and restore MySQL, PostgreSQL, MariaDB, Microsoft SQL Server, MongoDB, SQLite, Firebird and Redis to S3, SFTP, Samba or local storage. SSH tunnel support.",
+  "category": "backup",
+  "tags": [
+    "backup",
+    "database",
+    "mysql",
+    "postgres",
+    "mongodb"
+  ],
+  "docs": "https://david-crty.github.io/databasement/self-hosting/docker",
+  "version": "1.8.4",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/databasement",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "app_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "timezone",
+      "value": "UTC"
+    },
+    {
+      "name": "APP_KEY",
+      "value": "base64:${app_key}"
+    },
+    {
+      "name": "APP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "APP_DISPLAY_TIMEZONE",
+      "value": "${timezone}"
+    },
+    {
+      "name": "TRUSTED_PROXIES",
+      "value": "*"
+    },
+    {
+      "name": "LOG_CHANNEL",
+      "value": "stderr"
+    },
+    {
+      "name": "DB_CONNECTION",
+      "value": "sqlite"
+    },
+    {
+      "name": "DB_DATABASE",
+      "value": "/data/database.sqlite"
+    },
+    {
+      "name": "ENABLE_QUEUE_WORKER",
+      "value": "true"
+    }
+  ],
+  "web": [
+    {
+      "service": "databasement",
+      "port": 2226,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}
