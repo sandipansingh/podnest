@@ -1,0 +1,49 @@
+{
+  "slug": "denokv",
+  "name": "Deno KV",
+  "description": "Deno KV is a self-hosted backend for Deno's built-in key-value database — ACID transactions and multiple consistency levels on a robust SQLite backend, ready for Deno processes to connect over the network with KV Connect.",
+  "category": "database",
+  "tags": [
+    "database",
+    "key-value",
+    "deno",
+    "sqlite"
+  ],
+  "docs": "https://docs.deno.com/kv/manual/",
+  "version": "0.14.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/denokv",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "access_token",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "ACCESS_TOKEN",
+      "value": "${access_token}"
+    }
+  ],
+  "web": [
+    {
+      "service": "denokv",
+      "port": 4512,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/deno-kv.yaml"
+  }
+}

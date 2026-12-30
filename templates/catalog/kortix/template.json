@@ -1,0 +1,119 @@
+{
+  "slug": "kortix",
+  "name": "Kortix",
+  "description": "Kortix is an open source AI Operating System: AI agents that do real work for your team, with your own models and tools. Self-host it on your own server with Dokploy in a few clicks.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "agents",
+    "automation",
+    "self-hosted"
+  ],
+  "docs": "https://kortix.com/docs/developers#self-hosting",
+  "version": "0.14.19",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/kortix",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "api_domain",
+      "make": "domain"
+    },
+    {
+      "name": "supabase_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "jwt_secret",
+      "make": "password",
+      "length": 128
+    },
+    {
+      "name": "kortix_secret_seed",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "JWT_SECRET",
+      "value": "${jwt_secret}"
+    },
+    {
+      "name": "KORTIX_SECRET_SEED",
+      "value": "${kortix_secret_seed}"
+    },
+    {
+      "name": "PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "API_PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${api_domain}"
+    },
+    {
+      "name": "SUPABASE_PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${supabase_domain}"
+    },
+    {
+      "name": "PLATINUM_API_KEY",
+      "value": "REPLACE_ME"
+    },
+    {
+      "name": "KORTIX_ADMIN_EMAIL",
+      "value": "REPLACE_ME"
+    },
+    {
+      "name": "DISABLE_SIGNUP",
+      "value": "false"
+    },
+    {
+      "name": "EMAIL_URL",
+      "value": ""
+    },
+    {
+      "name": "EMAIL_FROM",
+      "value": ""
+    },
+    {
+      "name": "COMPOSIO_API_KEY",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "frontend",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    },
+    {
+      "service": "api",
+      "port": 8008,
+      "domain": "api_domain",
+      "path": "/"
+    },
+    {
+      "service": "kong",
+      "port": 8000,
+      "domain": "supabase_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

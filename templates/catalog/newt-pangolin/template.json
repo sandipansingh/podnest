@@ -1,0 +1,40 @@
+{
+  "slug": "newt-pangolin",
+  "name": "Newt Pangolin",
+  "description": "Pangolin tunnels your services to the internet so you can access anything from anywhere.",
+  "category": "proxy",
+  "tags": [
+    "wireguard",
+    "reverse-proxy",
+    "zero-trust-network-access",
+    "open source"
+  ],
+  "docs": "https://docs.digpangolin.com/manage/sites/install-site",
+  "version": "1.20.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/newt-pangolin.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "PANGOLIN_ENDPOINT",
+      "make": "input",
+      "value": "https://pangolin.domain.tld"
+    },
+    {
+      "name": "NEWT_ID",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "NEWT_SECRET",
+      "make": "input",
+      "required": true
+    }
+  ],
+  "web": [],
+  "files": []
+}

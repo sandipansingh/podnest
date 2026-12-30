@@ -1,0 +1,32 @@
+# Changed by Podnest's converter from dokploy blueprints/gonic (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  gonic-init:
+    image: busybox:1.37
+    command:
+      - sh
+      - -c
+      - mkdir -p /music/sample && [ -f /music/sample/song1.mp3 ] || wget -q -O /music/sample/song1.mp3 https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3; ls -la /music/sample
+    volumes:
+      - gonic-music:/music
+    restart: unless-stopped
+  gonic:
+    image: sentriz/gonic:v0.23.0
+    restart: unless-stopped
+    expose:
+      - "80"
+    environment:
+      - TZ=Africa/Cairo
+      - GONIC_SCAN_AT_START_ENABLED=true
+    volumes:
+      - gonic-data:/data
+      - gonic-music:/music
+      - gonic-playlists:/playlists
+      - gonic-cache:/cache
+    depends_on:
+      gonic-init:
+        condition: service_completed_successfully
+volumes:
+  gonic-data: null
+  gonic-music: null
+  gonic-playlists: null
+  gonic-cache: null

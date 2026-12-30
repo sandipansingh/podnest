@@ -1,0 +1,35 @@
+{
+  "slug": "seanime",
+  "name": "Seanime",
+  "description": "A self-hosted anime streaming platform.",
+  "category": "media",
+  "tags": [
+    "media",
+    "anime",
+    "streaming"
+  ],
+  "docs": "https://seanime.app/docs",
+  "version": "3.6.1-rootless",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/seanime",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "seanime",
+      "port": 43211,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

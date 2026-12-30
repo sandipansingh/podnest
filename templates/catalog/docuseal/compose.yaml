@@ -1,0 +1,22 @@
+# Changed by Podnest's converter from coolify templates/compose/docuseal.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  docuseal:
+    image: docuseal/docuseal:3.3.6
+    environment:
+      SERVICE_URL_DOCUSEAL_3000: ${SERVICE_URL_DOCUSEAL_3000}
+      HOST: ${SERVICE_URL_DOCUSEAL}
+    volumes:
+      - docuseal-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - --spider
+        - http://127.0.0.1:3000
+      interval: 5s
+      timeout: 20s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  docuseal-data: null

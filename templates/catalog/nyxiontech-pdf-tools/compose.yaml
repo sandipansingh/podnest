@@ -1,0 +1,17 @@
+# Changed by Podnest's converter from dokploy blueprints/nyxiontech-pdf-tools (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  nyxiontech-pdf-tools:
+    image: ghcr.io/jurecki007/nyxiontech-tools:1.2.0
+    restart: unless-stopped
+    expose:
+      - 80
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - --spider
+        - -q
+        - http://127.0.0.1/health
+      interval: 30s
+      timeout: 10s
+      retries: 3

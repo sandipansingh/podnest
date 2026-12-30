@@ -1,0 +1,58 @@
+{
+  "slug": "pgbackweb",
+  "name": "PG Back Web",
+  "description": "PG Back Web is an open-source PostgreSQL backup manager with a user-friendly web interface: scheduled backups powered by pg_dump, local and S3 destinations, execution logs, instant download and restore, database health checks and webhooks.",
+  "category": "database",
+  "tags": [
+    "database",
+    "postgresql",
+    "backup",
+    "devops"
+  ],
+  "docs": "https://github.com/eduardolat/pgbackweb#readme",
+  "version": "0.5.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/pgbackweb",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "encryption_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "PBW_ENCRYPTION_KEY",
+      "value": "${encryption_key}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "pgbackweb",
+      "port": 8085,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/pgbackweb.yaml"
+  }
+}

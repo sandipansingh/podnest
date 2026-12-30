@@ -1,0 +1,62 @@
+{
+  "slug": "hoarder",
+  "name": "Hoarder",
+  "description": "Hoarder is an open source \"Bookmark Everything\" app that uses AI for automatically tagging the content you throw at it.",
+  "category": "self-hosted",
+  "tags": [
+    "self-hosted",
+    "bookmarks",
+    "link-sharing"
+  ],
+  "docs": "https://docs.hoarder.app/",
+  "version": "0.22.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/hoarder",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "next_secret",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "meili_master_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "NEXTAUTH_SECRET",
+      "value": "${next_secret}"
+    },
+    {
+      "name": "MEILI_MASTER_KEY",
+      "value": "${meili_master_key}"
+    },
+    {
+      "name": "NEXTAUTH_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "web",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

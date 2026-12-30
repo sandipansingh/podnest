@@ -1,0 +1,50 @@
+{
+  "slug": "audiobookshelf",
+  "name": "Audiobookshelf",
+  "description": "Self-hosted audiobook, ebook, and podcast server",
+  "category": "media",
+  "tags": [
+    "audiobooks",
+    "ebooks",
+    "podcasts",
+    "server",
+    "self-hosted"
+  ],
+  "docs": "https://www.audiobookshelf.org/",
+  "version": "2.37.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/audiobookshelf.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_AUDIOBOOKSHELF",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_AUDIOBOOKSHELF_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_AUDIOBOOKSHELF}"
+    },
+    {
+      "name": "TIMEZONE",
+      "make": "input",
+      "value": "America/Toronto"
+    }
+  ],
+  "web": [
+    {
+      "service": "audiobookshelf",
+      "port": 80,
+      "domain": "SERVICE_FQDN_AUDIOBOOKSHELF",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/audiobookshelf"
+  }
+}

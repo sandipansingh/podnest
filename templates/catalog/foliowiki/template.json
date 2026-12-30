@@ -1,0 +1,74 @@
+{
+  "slug": "foliowiki",
+  "name": "Folio Wiki",
+  "description": "Folio (foliowiki) is a git-native collaborative wiki with a built-in AI assistant and an MCP server for AI agents: pages are plain files in a Git repository, edited together in real time, with access rights and history.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "wiki",
+    "knowledge-base",
+    "self-hosted"
+  ],
+  "docs": "https://github.com/evergreen-it-dev/folio/blob/main/docs/INSTALL.md",
+  "version": "v0.4.6",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/foliowiki",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "lowercase",
+      "length": 24
+    },
+    {
+      "name": "folio_secret",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "FOLIO_SECRET",
+      "value": "${folio_secret}"
+    },
+    {
+      "name": "GOOGLE_CLIENT_ID",
+      "value": ""
+    },
+    {
+      "name": "GOOGLE_CLIENT_SECRET",
+      "value": ""
+    },
+    {
+      "name": "GOOGLE_ALLOWED_DOMAINS",
+      "value": ""
+    },
+    {
+      "name": "CURSOR_API_KEY",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "foliowiki",
+      "port": 4870,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

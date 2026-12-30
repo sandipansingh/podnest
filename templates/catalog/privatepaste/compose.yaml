@@ -1,0 +1,19 @@
+# Changed by Podnest's converter from dokploy blueprints/privatepaste (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  privatepaste:
+    image: ghcr.io/dynamicsninja/privatepaste:0.5.0
+    restart: unless-stopped
+    stop_grace_period: 15s
+    environment:
+      PP_DB_KEY: ${PP_DB_KEY}
+      PP_PASSWORD: ${PP_PASSWORD}
+      PP_MAX_IMAGE_MB: ${PP_MAX_IMAGE_MB}
+      PP_MAX_FILE_MB: ${PP_MAX_FILE_MB}
+      PP_MAX_TEXT_KB: ${PP_MAX_TEXT_KB}
+      PP_TRUST_CLOUDFLARE: ${PP_TRUST_CLOUDFLARE}
+    volumes:
+      - privatepaste-data:/data
+    expose:
+      - 8080
+volumes:
+  privatepaste-data: null

@@ -1,0 +1,126 @@
+{
+  "slug": "linedesk",
+  "name": "Linedesk",
+  "description": "Linedesk is the open-source AI phone receptionist for small businesses. Answers incoming calls, books appointments, hands urgent callers to a person, and stores call summaries, transcripts, and recordings in one inbox.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "voice-ai",
+    "telephony",
+    "receptionist",
+    "mcp"
+  ],
+  "docs": "https://github.com/linedesk/linedesk/blob/main/docs/self-hosting.md",
+  "version": "v0.2.15",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/linedesk",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "electric_secret",
+      "make": "lowercase",
+      "length": 48
+    },
+    {
+      "name": "better_auth_secret",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "secrets_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "agent_api_token",
+      "make": "lowercase",
+      "length": 48
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "lowercase",
+      "length": 12
+    },
+    {
+      "name": "livekit_api_key",
+      "value": "API${PODNEST_1}"
+    },
+    {
+      "name": "livekit_api_secret",
+      "make": "lowercase",
+      "length": 48
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "linedesk"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "linedesk"
+    },
+    {
+      "name": "ELECTRIC_SECRET",
+      "value": "${electric_secret}"
+    },
+    {
+      "name": "PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "BETTER_AUTH_SECRET",
+      "value": "${better_auth_secret}"
+    },
+    {
+      "name": "SECRETS_KEY",
+      "value": "${secrets_key}"
+    },
+    {
+      "name": "AGENT_API_TOKEN",
+      "value": "${agent_api_token}"
+    },
+    {
+      "name": "LIVEKIT_API_KEY",
+      "value": "${livekit_api_key}"
+    },
+    {
+      "name": "LIVEKIT_API_SECRET",
+      "value": "${livekit_api_secret}"
+    },
+    {
+      "name": "LIVEKIT_NODE_IP",
+      "value": "127.0.0.1"
+    },
+    {
+      "name": "LIVEKIT_USE_EXTERNAL_IP",
+      "value": "true"
+    }
+  ],
+  "web": [
+    {
+      "service": "proxy",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

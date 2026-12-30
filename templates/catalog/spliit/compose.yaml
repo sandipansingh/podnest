@@ -1,0 +1,43 @@
+# Changed by Podnest's converter from dokploy blueprints/spliit (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  spliit:
+    image: ghcr.io/spliit-app/spliit:1.19.0
+    restart: unless-stopped
+    depends_on:
+      spliit-db:
+        condition: service_healthy
+    environment:
+      DB_USERNAME: ${DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_DATA_LOCATION: ${DB_DATA_LOCATION}
+      DB_DATABASE: ${DB_DATABASE}
+      POSTGRES_PRISMA_URL: ${POSTGRES_PRISMA_URL}
+      POSTGRES_URL_NON_POOLING: ${POSTGRES_URL_NON_POOLING}
+  spliit-db:
+    image: pgvector/pgvector:pg16
+    volumes:
+      - ${DB_DATA_LOCATION}:/var/lib/DBql/data
+    environment:
+      DB_USERNAME: ${DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_DATA_LOCATION: ${DB_DATA_LOCATION}
+      DB_DATABASE: ${DB_DATABASE}
+      POSTGRES_PRISMA_URL: ${POSTGRES_PRISMA_URL}
+      POSTGRES_URL_NON_POOLING: ${POSTGRES_URL_NON_POOLING}
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_DATABASE:-spliit}
+      POSTGRES_INITDB_ARGS: --data-checksums
+      POSTGRES_HOST_AUTH_METHOD: trust
+    healthcheck:
+      test:
+        - CMD
+        - pg_isready
+        - -U
+        - ${DB_USERNAME}
+        - -d
+        - ${DB_DATABASE:-spliit}
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped

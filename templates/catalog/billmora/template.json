@@ -1,0 +1,116 @@
+{
+  "slug": "billmora",
+  "name": "Billmora",
+  "description": "Billmora (Billing Management, Operation, and Recurring Automation) is a free, open-source platform for hosting providers to manage clients, invoicing, and server provisioning.",
+  "category": "laravel",
+  "tags": [
+    "laravel",
+    "billing",
+    "hosting",
+    "automation"
+  ],
+  "docs": "https://billmora.com/docs/introduction",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/billmora",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "PODNEST_1",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "APP_KEY",
+      "value": "base64:${PODNEST_1}"
+    },
+    {
+      "name": "PODNEST_2",
+      "make": "domain"
+    },
+    {
+      "name": "APP_URL",
+      "value": "https://${PODNEST_2}"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "DB_ROOT_PASSWORD",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "REDIS_PASSWORD",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "APP_NAME",
+      "value": "Billmora"
+    },
+    {
+      "name": "APP_ENV",
+      "value": "production"
+    },
+    {
+      "name": "DB_CONNECTION",
+      "value": "mariadb"
+    },
+    {
+      "name": "DB_HOST",
+      "value": "billmora-db"
+    },
+    {
+      "name": "DB_PORT",
+      "value": "3306"
+    },
+    {
+      "name": "DB_DATABASE",
+      "value": "billmora"
+    },
+    {
+      "name": "DB_USERNAME",
+      "value": "billmora"
+    },
+    {
+      "name": "REDIS_HOST",
+      "value": "billmora-redis"
+    },
+    {
+      "name": "REDIS_PORT",
+      "value": "6379"
+    },
+    {
+      "name": "SESSION_DRIVER",
+      "value": "redis"
+    },
+    {
+      "name": "CACHE_STORE",
+      "value": "redis"
+    },
+    {
+      "name": "QUEUE_CONNECTION",
+      "value": "redis"
+    },
+    {
+      "name": "PODNEST_3",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "billmora-app",
+      "port": 8080,
+      "domain": "PODNEST_3",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

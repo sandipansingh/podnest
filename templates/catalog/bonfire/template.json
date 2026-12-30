@@ -1,0 +1,141 @@
+{
+  "slug": "bonfire",
+  "name": "Bonfire",
+  "description": "Federated social networking toolkit for communities: customizable digital spaces with ActivityPub federation, flexible boundaries and moderation tools.",
+  "category": "social",
+  "tags": [
+    "social",
+    "fediverse",
+    "activitypub"
+  ],
+  "docs": "https://docs.bonfirenetworks.org",
+  "version": "1.0.5",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/bonfire",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "secret_key_base",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "signing_salt",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "encryption_salt",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "release_cookie",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "meili_master_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "BONFIRE_HOSTNAME",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "PUBLIC_PORT",
+      "value": "80"
+    },
+    {
+      "name": "APP_NAME",
+      "value": "Bonfire"
+    },
+    {
+      "name": "UPLOAD_LIMIT",
+      "value": "20"
+    },
+    {
+      "name": "SECRET_KEY_BASE",
+      "value": "${secret_key_base}"
+    },
+    {
+      "name": "SIGNING_SALT",
+      "value": "${signing_salt}"
+    },
+    {
+      "name": "ENCRYPTION_SALT",
+      "value": "${encryption_salt}"
+    },
+    {
+      "name": "RELEASE_COOKIE",
+      "value": "${release_cookie}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "MEILI_MASTER_KEY",
+      "value": "${meili_master_key}"
+    },
+    {
+      "name": "DB_MIGRATE_INDEXES_CONCURRENTLY",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_BACKEND",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_SERVER",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_PORT",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_USER",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_DOMAIN",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_FROM",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_KEY",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "bonfire",
+      "port": 4000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,14 @@
+# Changed by Podnest's converter from dokploy blueprints/maxio (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  maxio:
+    image: ghcr.io/coollabsio/maxio:0.2.1
+    expose:
+      - 9000
+    volumes:
+      - maxio-data:/data
+    environment:
+      - MAXIO_ACCESS_KEY=${MAXIO_ACCESS_KEY}
+      - MAXIO_SECRET_KEY=${MAXIO_SECRET_KEY}
+    restart: unless-stopped
+volumes:
+  maxio-data: null

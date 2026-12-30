@@ -1,0 +1,37 @@
+{
+  "slug": "openspeedtest",
+  "name": "OpenSpeedTest",
+  "description": "OpenSpeedTest is a 100% browser-based HTML5 network performance estimation tool for accurately measuring network speed.",
+  "category": "network",
+  "tags": [
+    "network",
+    "testing",
+    "performance",
+    "monitoring",
+    "bandwidth"
+  ],
+  "docs": "https://github.com/openspeedtest/Speed-Test/wiki",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/openspeedtest",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "openspeedtest",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

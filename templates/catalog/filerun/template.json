@@ -1,0 +1,69 @@
+{
+  "slug": "filerun",
+  "name": "FileRun",
+  "description": "FileRun is a self-hosted file manager and file sharing platform.",
+  "category": "file-manager",
+  "tags": [
+    "file-manager",
+    "file-sharing",
+    "storage"
+  ],
+  "docs": "https://docs.filerun.com/docker",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/filerun",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "mysql_user",
+      "value": "filerun"
+    },
+    {
+      "name": "mysql_database",
+      "value": "filerun"
+    },
+    {
+      "name": "mysql_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "mariadb_root_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MYSQL_USER",
+      "value": "${mysql_user}"
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "value": "${mysql_database}"
+    },
+    {
+      "name": "MYSQL_PASSWORD",
+      "value": "${mysql_password}"
+    },
+    {
+      "name": "MARIADB_ROOT_PASSWORD",
+      "value": "${mariadb_root_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "filerun",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

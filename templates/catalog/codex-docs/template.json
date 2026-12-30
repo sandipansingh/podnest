@@ -1,0 +1,59 @@
+{
+  "slug": "codex-docs",
+  "name": "CodeX Docs",
+  "description": "CodeX is a comprehensive platform that brings together passionate engineers, designers, and specialists to create high-quality open-source projects. It includes Editor.js, Hawk.so, CodeX Notes, and more.",
+  "category": "documentation",
+  "tags": [
+    "documentation",
+    "development",
+    "collaboration"
+  ],
+  "docs": "https://docs.codex.so",
+  "version": "v2.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/codex-docs",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "MONGO_PASSWORD",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "AUTH_PASSWORD",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "AUTH_SECRET",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MONGO_USERNAME",
+      "value": "mongo"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "codex",
+      "port": 3000,
+      "domain": "PODNEST_1",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "docs-config.yaml",
+      "content": "# Custom Config, view Here https://github.com/codex-team/codex.docs/blob/main/docs-config.yaml\n# Can Also Be configured with ENV, see here https://docs.codex.so/configuration#override-properties-with-environment-variables\n"
+    }
+  ]
+}

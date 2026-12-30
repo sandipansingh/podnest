@@ -1,0 +1,40 @@
+{
+  "slug": "go2rtc",
+  "name": "go2rtc",
+  "description": "Ultimate camera streaming application with support for dozens formats and protocols.",
+  "category": "streaming",
+  "tags": [
+    "streaming",
+    "webrtc",
+    "video",
+    "home-assistant"
+  ],
+  "docs": "https://go2rtc.org/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/go2rtc",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "TZ",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "go2rtc",
+      "port": 1984,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

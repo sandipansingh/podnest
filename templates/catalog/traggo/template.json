@@ -1,0 +1,55 @@
+{
+  "slug": "traggo",
+  "name": "Traggo",
+  "description": "Traggo is a self-hosted, tag-based time tracking application - log your time with flexible tags instead of rigid projects, and analyze it with dashboards, lists and calendar views.",
+  "category": "time-tracking",
+  "tags": [
+    "time-tracking",
+    "productivity"
+  ],
+  "docs": "",
+  "version": "0.8.3",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/traggo",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "TRAGGO_DATABASE_DIALECT",
+      "value": "sqlite3"
+    },
+    {
+      "name": "TRAGGO_DATABASE_CONNECTION",
+      "value": "/data/traggo.db"
+    },
+    {
+      "name": "TRAGGO_DEFAULT_USER_NAME",
+      "value": "admin"
+    },
+    {
+      "name": "TRAGGO_DEFAULT_USER_PASS",
+      "value": "${admin_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "traggo",
+      "port": 3030,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

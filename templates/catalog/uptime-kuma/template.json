@@ -1,0 +1,47 @@
+{
+  "slug": "uptime-kuma",
+  "name": "Uptime Kuma",
+  "description": "Uptime Kuma is a monitoring tool for tracking the status and performance of your applications in real-time.",
+  "category": "monitoring",
+  "tags": [
+    "monitoring",
+    "status",
+    "performance",
+    "web",
+    "services",
+    "applications",
+    "real-time"
+  ],
+  "docs": "https://github.com/louislam/uptime-kuma?tab=readme-ov-file",
+  "version": "2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/uptime-kuma.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_UPTIMEKUMA",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_UPTIMEKUMA_3001",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_UPTIMEKUMA}"
+    }
+  ],
+  "web": [
+    {
+      "service": "uptime-kuma",
+      "port": 3001,
+      "domain": "SERVICE_FQDN_UPTIMEKUMA",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/uptime-kuma"
+  }
+}

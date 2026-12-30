@@ -1,0 +1,40 @@
+{
+  "slug": "stirling-pdf",
+  "name": "Stirling Pdf",
+  "description": "Stirling is a powerful web based PDF manipulation tool",
+  "category": "productivity",
+  "tags": [
+    "pdf",
+    "manipulation",
+    "web",
+    "tool"
+  ],
+  "docs": "https://github.com/Stirling-Tools/Stirling-PDF",
+  "version": "3.3.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/stirling-pdf.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_SPDF",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_SPDF_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_SPDF}"
+    }
+  ],
+  "web": [
+    {
+      "service": "stirling-pdf",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_SPDF",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

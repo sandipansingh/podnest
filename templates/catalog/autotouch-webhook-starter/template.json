@@ -1,0 +1,56 @@
+{
+  "slug": "autotouch-webhook-starter",
+  "name": "Autotouch Webhook Starter",
+  "description": "Lightweight TypeScript inbound webhook receiver and B2B lead/company sync service for Autotouch AI with HMAC-SHA256 verification and dry-run preview mode.",
+  "category": "webhooks",
+  "tags": [
+    "webhooks",
+    "crm",
+    "sales",
+    "automation"
+  ],
+  "docs": "https://www.autotouch.ai/docs/api",
+  "version": "0.1.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/autotouch-webhook-starter",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "AUTOTOUCH_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "AUTOTOUCH_API_BASE_URL",
+      "value": "https://app.autotouch.ai/api"
+    },
+    {
+      "name": "WEBHOOK_SIGNING_SECRET",
+      "value": ""
+    },
+    {
+      "name": "SYNC_COMPANIES",
+      "value": "true"
+    },
+    {
+      "name": "DRY_RUN",
+      "value": "false"
+    }
+  ],
+  "web": [
+    {
+      "service": "autotouch-webhook-starter",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}
