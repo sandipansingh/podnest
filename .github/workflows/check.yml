@@ -26,11 +26,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v6
-        if: hashFiles('dashboard/package-lock.json') != ''
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: dashboard/package-lock.json
+          check-latest: true
       - run: npm --prefix dashboard ci
         if: hashFiles('dashboard/package-lock.json') != ''
       - run: make quick BASE="$BASE"
@@ -48,11 +46,9 @@ jobs:
           persist-credentials: false
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v6
-        if: hashFiles('dashboard/package-lock.json') != ''
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: dashboard/package-lock.json
+          check-latest: true
       - run: npm --prefix dashboard ci
         if: hashFiles('dashboard/package-lock.json') != ''
       - run: make check
