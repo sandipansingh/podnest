@@ -13,7 +13,7 @@ started before the beta is out.
 
 The site is in the `site` folder. It needs Node.js 22.
 
-```sh
+```text
 cd site
 npm install
 npm run dev     # preview while writing
