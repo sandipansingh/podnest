@@ -271,6 +271,7 @@ mod tests {
             ("plans.approve", false, true),
             ("settings.update", false, false),
             ("servers.create", false, false),
+            ("servers.mount", false, false),
             ("roles.update", false, false),
             ("sso.update", false, false),
         ];
