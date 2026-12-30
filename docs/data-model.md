@@ -89,7 +89,7 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 
 | Table | Main columns |
 |---|---|
-| `databases` | service_id (unique), engine, version, username, password_sealed, database_name, public_port, tls |
+| `databases` | service_id (unique), engine, version, username, password_sealed, next_password_sealed (while a change runs), database_name, public_port, tls |
 | `backup_stores` | team_id, kind (`s3`, `sftp`, `webdav`, `local`), name, settings_sealed |
 | `backup_plans` | service_id or `platform`, store_id, schedule, time_zone, keep_count, keep_days, enabled |
 | `backups` | plan_id, service_id, store_id, state (`queued`, `running`, `done`, `failed`), size_bytes, checksum, location, reason (`schedule`, `manual`, `before_deploy`, `before_update`, `before_restore`), verified_at, verify_result, expires_at |
