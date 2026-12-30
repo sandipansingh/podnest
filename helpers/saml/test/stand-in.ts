@@ -51,7 +51,7 @@ export interface Answer {
   audience?: string | null;
   recipient?: string | null;
   method?: string;
-  nameId?: string;
+  nameId?: string | null;
   nameIdFormat?: string;
   attributes?: Record<string, string[]>;
   notBefore?: Date;
@@ -89,7 +89,10 @@ export function answer(a: Answer = {}): string {
   const assertion =
     `<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_assertion${n}" Version="2.0" IssueInstant="${now}">` +
     `<saml:Issuer>${issuer}</saml:Issuer>` +
-    `<saml:Subject><saml:NameID Format="${a.nameIdFormat ?? "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent"}">${a.nameId ?? "person-1"}</saml:NameID>` +
+    `<saml:Subject>` +
+    (a.nameId === null
+      ? ""
+      : `<saml:NameID Format="${a.nameIdFormat ?? "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent"}">${a.nameId ?? "person-1"}</saml:NameID>`) +
     `<saml:SubjectConfirmation Method="${a.method ?? "urn:oasis:names:tc:SAML:2.0:cm:bearer"}">` +
     `<saml:SubjectConfirmationData NotOnOrAfter="${until}"${attr("Recipient", recipient)}${attr("InResponseTo", requestId)}/>` +
     `</saml:SubjectConfirmation></saml:Subject>` +
