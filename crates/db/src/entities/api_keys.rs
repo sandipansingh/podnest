@@ -15,6 +15,8 @@ pub struct Model {
     pub project_id: Option<String>,
     pub expires_at: Option<i64>,
     pub last_used_at: Option<i64>,
+    /// Made for an AI. Its risky changes wait until a person approves them.
+    pub for_ai: bool,
 }
 
 #[derive(Clone, Copy, Debug, EnumIter, DeriveRelation)]
