@@ -1,0 +1,314 @@
+//! Adding, changing and removing servers.
+
+use crate::{
+    Action, Actor, ActorKind, Cx, LOCAL_SERVER, Outcome,
+    areas::servers::{
+        AddServer, CheckServer, Credentials, DeleteServer, OFFLINE, ONLINE, RestoreServer,
+        SaveHostKey, ServerRef, TrustNewKey, UpdateServer, WAITING, fingerprint,
+    },
+    preview, run,
+    testing::Team,
+    undo,
+};
+use podnest_core::{Error, Result, Secret};
+use podnest_db::{
+    entities::{audit_events, jobs, servers},
+    kinds::{JobKind, JobState},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
+        IntoActiveModel, PaginatorTrait, QueryFilter,
+    },
+    testing::both,
+};
+
+const HOST_KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ";
+const OTHER_KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAYLUcNqSMBnXFei+Kktn7GzJptfZCnjplp3J3goZn4";
+
+fn new(team: Option<&str>, host: &str) -> AddServer {
+    AddServer::new(team.map(str::to_owned), "Second", host, 22, "root", None).unwrap()
+}
+
+/// The result and the ID of its record.
+fn done<T>(result: Result<Outcome<T>>) -> (T, String) {
+    match result.unwrap() {
+        Outcome::Done { value, audit_event_id } => (value, audit_event_id),
+        Outcome::Waiting { .. } => panic!("it waits for approval"),
+    }
+}
+
+async fn add(cx: &Cx, by: &Actor, team: Option<&str>, host: &str) -> String {
+    let (ServerRef { id }, _) = done(run(cx, by, new(team, host)).await);
+    id
+}
+
+async fn row(cx: &Cx, id: &str) -> servers::Model {
+    servers::Entity::find_by_id(id).one(cx.db.read()).await.unwrap().unwrap()
+}
+
+async fn set_status(cx: &Cx, id: &str, status: &str) {
+    let tx = cx.db.begin_write().await.unwrap();
+    let mut server = row(cx, id).await.into_active_model();
+    server.status = Set(status.into());
+    server.update(&*tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// The person confirms the key by its fingerprint.
+fn trust(id: &str, key: &str) -> TrustNewKey {
+    TrustNewKey { id: id.into(), fingerprint: fingerprint(key).unwrap() }
+}
+
+fn edit(id: &str) -> UpdateServer {
+    UpdateServer { id: id.into(), ..Default::default() }
+}
+
+#[tokio::test]
+async fn a_new_server_gets_its_own_key() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let id = add(&cx, &team.owner, None, "203.0.113.7").await;
+        let server = row(&cx, &id).await;
+        assert_eq!(
+            (server.status.as_str(), server.port, server.team_id.as_deref()),
+            (WAITING, Some(22), None)
+        );
+        let credentials = Credentials::open(&cx.secrets, &server).unwrap();
+        assert!(
+            credentials.public_key.starts_with("ssh-ed25519 AAAA")
+                && credentials.public_key.ends_with(" podnest")
+        );
+        assert!(credentials.private_key.expose().contains("OPENSSH PRIVATE KEY"));
+        assert_eq!(credentials.host_key, None);
+        // The same key signs in whether Podnest made it or a person pasted it.
+        let pasted = Credentials::from_private_key(&credentials.private_key).unwrap();
+        assert_eq!(pasted.public_key, credentials.public_key);
+
+        let other = add(&cx, &team.owner, None, "203.0.113.8").await;
+        let other = Credentials::open(&cx.secrets, &row(&cx, &other).await).unwrap();
+        assert_ne!(other.public_key, credentials.public_key);
+        // Nothing private reaches the audit log.
+        for event in audit_events::Entity::find().all(cx.db.read()).await.unwrap() {
+            assert!(!format!("{event:?}").contains("PRIVATE KEY"));
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn wrong_input_is_explained() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        for host in
+            ["", "a b", "root@x.com", "http://x.com", "-oProxyCommand=x", "x.com:22", "a..b"]
+        {
+            let result = run(&cx, &team.owner, new(None, host)).await;
+            assert!(
+                matches!(result, Err(Error::Invalid { field, .. }) if field == "host"),
+                "{host}"
+            );
+        }
+        for user in ["", "a b", "-x", "a;id", "$(id)"] {
+            let mut action = new(None, "x.com");
+            action.username = user.into();
+            let result = run(&cx, &team.owner, action).await;
+            assert!(
+                matches!(result, Err(Error::Invalid { field, .. }) if field == "username"),
+                "{user}"
+            );
+        }
+        for port in [0, -1, 65536] {
+            let mut action = new(None, "x.com");
+            action.port = port;
+            assert_eq!(run(&cx, &team.owner, action).await.unwrap_err().code(), "invalid");
+        }
+        let wrong_key =
+            AddServer::new(None, "x", "x.com", 22, "root", Some(Secret::from("hunter2")));
+        let error = wrong_key.err().unwrap();
+        assert!(error.code() == "invalid" && !error.to_string().contains("hunter2"));
+        for host in ["x.com", "10.0.0.5", "2001:db8::1", "my-server"] {
+            preview(&cx, &team.owner, new(None, host)).await.unwrap();
+        }
+
+        add(&cx, &team.owner, None, "x.com").await;
+        assert_eq!(run(&cx, &team.owner, new(None, "X.com")).await.unwrap_err().code(), "conflict");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_the_first_team_manages_shared_servers() {
+    both(|db| async move {
+        let (cx, first) = Team::new(db).await;
+        let second = Team::add(&cx, "second").await;
+        let shared = add(&cx, &first.owner, None, "a.com").await;
+        let own = add(&cx, &second.owner, Some(&second.id), "b.com").await;
+
+        for actor in [&second.owner, &first.admin, &first.member] {
+            assert!(run(&cx, actor, new(None, "c.com")).await.is_err());
+            for id in [shared.as_str(), LOCAL_SERVER] {
+                let rename = UpdateServer { name: Some("mine".into()), ..edit(id) };
+                assert!(run(&cx, actor, rename).await.is_err());
+                assert!(run(&cx, actor, CheckServer { id: id.into() }).await.is_err());
+                assert!(run(&cx, actor, DeleteServer { id: id.into() }).await.is_err());
+                assert!(run(&cx, actor, trust(id, HOST_KEY)).await.is_err());
+            }
+        }
+        assert!(run(&cx, &first.owner, DeleteServer { id: own.clone() }).await.is_err());
+        done(run(&cx, &second.owner, DeleteServer { id: own }).await);
+        done(run(&cx, &first.owner, DeleteServer { id: shared }).await);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn another_address_is_another_machine() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let id = add(&cx, &team.owner, None, "a.com").await;
+        let engine = Actor::system("engine");
+        let save = |key: &str| SaveHostKey { id: id.clone(), host_key: key.into() };
+        assert_eq!(run(&cx, &engine, save("nonsense")).await.unwrap_err().code(), "invalid");
+        done(run(&cx, &engine, save(HOST_KEY)).await);
+        let host_key =
+            async || Credentials::open(&cx.secrets, &row(&cx, &id).await).unwrap().host_key;
+        assert_eq!(host_key().await.as_deref(), Some(HOST_KEY));
+        // Only a person may accept another key.
+        assert_eq!(run(&cx, &engine, save(OTHER_KEY)).await.unwrap_err().code(), "conflict");
+        assert_eq!(host_key().await.as_deref(), Some(HOST_KEY));
+
+        set_status(&cx, &id, ONLINE).await;
+        let rename =
+            UpdateServer { name: Some("New".into()), builds_at_once: Some(3), ..edit(&id) };
+        done(run(&cx, &team.owner, rename).await);
+        assert_eq!(
+            (row(&cx, &id).await.status.as_str(), host_key().await.is_some()),
+            (ONLINE, true)
+        );
+
+        let (_, event) = done(
+            run(&cx, &team.owner, UpdateServer { host: Some("b.com".into()), ..edit(&id) }).await,
+        );
+        assert_eq!((row(&cx, &id).await.status.as_str(), host_key().await), (WAITING, None));
+        undo(&cx, &team.owner, &event).await.unwrap();
+        assert_eq!(row(&cx, &id).await.host.as_deref(), Some("a.com"));
+
+        done(run(&cx, &engine, save(HOST_KEY)).await);
+        set_status(&cx, &id, OFFLINE).await;
+        let typo = TrustNewKey { id: id.clone(), fingerprint: "SHA256:abc".into() };
+        assert_eq!(run(&cx, &team.owner, typo).await.unwrap_err().code(), "invalid");
+        let other = OTHER_KEY;
+        let change = preview(&cx, &team.owner, trust(&id, other)).await.unwrap();
+        assert_eq!(change.after["fingerprint"], fingerprint(other).unwrap());
+        done(run(&cx, &team.owner, trust(&id, other)).await);
+        assert_eq!((row(&cx, &id).await.status.as_str(), host_key().await), (WAITING, None));
+        // Any other key than the confirmed one is still refused.
+        assert_eq!(run(&cx, &engine, save(HOST_KEY)).await.unwrap_err().code(), "conflict");
+        done(run(&cx, &engine, save(other)).await);
+        assert_eq!(host_key().await.as_deref(), Some(other));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_local_server_stays() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let local = || LOCAL_SERVER.to_owned();
+        let error = run(&cx, &team.owner, DeleteServer { id: local() }).await.unwrap_err();
+        assert_eq!(error.code(), "conflict");
+        let moved = UpdateServer { host: Some("a.com".into()), ..edit(LOCAL_SERVER) };
+        assert_eq!(run(&cx, &team.owner, moved).await.unwrap_err().code(), "invalid");
+        assert_eq!(
+            run(&cx, &team.owner, trust(LOCAL_SERVER, HOST_KEY)).await.unwrap_err().code(),
+            "conflict"
+        );
+        for roles in [vec![], vec!["cook".to_owned()]] {
+            let wrong = UpdateServer { roles: Some(roles), ..edit(LOCAL_SERVER) };
+            assert_eq!(run(&cx, &team.owner, wrong).await.unwrap_err().code(), "invalid");
+        }
+        for count in [0, 101] {
+            let wrong = UpdateServer { builds_at_once: Some(count), ..edit(LOCAL_SERVER) };
+            assert_eq!(run(&cx, &team.owner, wrong).await.unwrap_err().code(), "invalid");
+        }
+        let fine = UpdateServer { roles: Some(vec!["run".into()]), ..edit(LOCAL_SERVER) };
+        done(run(&cx, &team.owner, fine).await);
+        assert_eq!(row(&cx, LOCAL_SERVER).await.roles.0, serde_json::json!(["run"]));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_server_with_services_is_not_deleted() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let id = add(&cx, &team.owner, None, "a.com").await;
+        let tx = cx.db.begin_write().await.unwrap();
+        tx.execute_unprepared(&format!(
+            "INSERT INTO projects (id, team_id, name, slug) VALUES ('prj_1', '{}', 'p', 'p');
+             INSERT INTO environments (id, project_id, name, kind) VALUES ('env_1', 'prj_1', 'e', 'production');
+             INSERT INTO services (id, environment_id, server_id, kind, name, slug) VALUES ('svc_1', 'env_1', '{id}', 'app', 's', 's');",
+            team.id
+        ))
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let error = run(&cx, &team.owner, DeleteServer { id: id.clone() }).await.unwrap_err();
+        assert!(error.code() == "conflict" && error.public_message().contains("1 service"), "{error}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_deleted_server_comes_back_with_its_key() {
+    both(|db| async move {
+        // The bin finds what can come back by this name.
+        assert_eq!(RestoreServer::NAME, "servers.restore");
+        let (cx, team) = Team::new(db).await;
+        let id = add(&cx, &team.owner, None, "a.com").await;
+        let before = Credentials::open(&cx.secrets, &row(&cx, &id).await).unwrap().public_key;
+        let (_, event) = done(run(&cx, &team.owner, DeleteServer { id: id.clone() }).await);
+        assert!(servers::Entity::find_by_id(&id).one(cx.db.read()).await.unwrap().is_none());
+        undo(&cx, &team.owner, &event).await.unwrap();
+        let after = Credentials::open(&cx.secrets, &row(&cx, &id).await).unwrap().public_key;
+        assert_eq!(before, after);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_check_is_one_job_even_when_asked_twice() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let id = add(&cx, &team.owner, None, "a.com").await;
+        for _ in 0..2 {
+            done(run(&cx, &team.owner, CheckServer { id: id.clone() }).await);
+        }
+        let waiting = jobs::Entity::find()
+            .filter(jobs::Column::ServerId.eq(&id))
+            .filter(jobs::Column::Kind.eq(JobKind::Check))
+            .filter(jobs::Column::State.eq(JobState::Waiting));
+        assert_eq!(waiting.count(cx.db.read()).await.unwrap(), 1);
+    })
+    .await;
+}
+
+/// An AI that was tricked must not bring a stranger's machine in.
+#[tokio::test]
+async fn an_ai_needs_a_persons_yes_for_every_change() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let id = add(&cx, &team.owner, None, "a.com").await;
+        let ai = Actor { kind: ActorKind::Mcp, ..team.key.clone() };
+        let waits = |outcome: Outcome<ServerRef>| {
+            assert!(matches!(outcome, Outcome::Waiting { .. }), "it was done without a person");
+        };
+        waits(run(&cx, &ai, new(Some(&team.id), "b.com")).await.unwrap());
+        waits(run(&cx, &ai, UpdateServer { name: Some("x".into()), ..edit(&id) }).await.unwrap());
+        waits(run(&cx, &ai, trust(&id, OTHER_KEY)).await.unwrap());
+        waits(run(&cx, &ai, CheckServer { id: id.clone() }).await.unwrap());
+        waits(run(&cx, &ai, DeleteServer { id }).await.unwrap());
+    })
+    .await;
+}
