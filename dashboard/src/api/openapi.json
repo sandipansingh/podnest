@@ -918,6 +918,7 @@
         "type": "object"
       },
       "EditApiKey": {
+        "additionalProperties": false,
         "properties": {
           "name": {
             "type": [
@@ -1975,6 +1976,7 @@
         "type": "object"
       },
       "NewApiKey": {
+        "additionalProperties": false,
         "properties": {
           "expires_at": {
             "description": "Leave it out for a key that does not expire.",

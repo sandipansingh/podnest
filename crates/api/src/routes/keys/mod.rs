@@ -66,6 +66,15 @@ impl From<api_keys::Model> for ApiKey {
     }
 }
 
+/// Everyone in the team sees their own keys, so that they can delete one.
+fn require_read(caller: &Caller, key: &api_keys::Model) -> Result<(), Error> {
+    let own = caller.person().is_ok_and(|person| person == key.user_id);
+    if own && caller.access.sees_team(&key.team_id) {
+        return Ok(());
+    }
+    caller.require("api_keys.read", &target(key))
+}
+
 /// API keys of your teams
 #[utoipa::path(get, path = "/api-keys", operation_id = "list_api_keys", params(PageQuery),
     responses((status = 200, body = Page<ApiKey>)))]
@@ -76,9 +85,7 @@ async fn list(
 ) -> Answer<Page<ApiKey>> {
     let rows =
         api_keys::Entity::find().filter(api_keys::Column::TeamId.is_in(caller.access.team_ids()));
-    let show = |key: api_keys::Model| {
-        caller.access.allows("api_keys.read", &target(&key)).then(|| key.into())
-    };
+    let show = |key: api_keys::Model| require_read(&caller, &key).is_ok().then(|| key.into());
     let db = state.cx.db.read();
     let id_of = |key: &api_keys::Model| key.id.clone();
     let page = page.read(db, rows, api_keys::Column::Id, Order::OldestFirst, id_of, show).await?;
@@ -106,11 +113,13 @@ async fn read(
     Path(id): Path<String>,
 ) -> Answer<ApiKey> {
     let key = find(&state, &id).await?;
-    caller.require("api_keys.read", &target(&key))?;
+    require_read(&caller, &key)?;
     Ok(Json(key.into()))
 }
 
+// A mistyped limit must not give a key without one.
 #[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct NewApiKey {
     pub team_id: String,
     pub name: String,
@@ -159,6 +168,7 @@ async fn create(
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[schema(as = EditApiKey)]
+#[serde(deny_unknown_fields)]
 pub struct EditApiKeyBody {
     pub name: Option<String>,
     pub permissions: Option<Vec<String>>,
