@@ -163,7 +163,9 @@ impl World {
             headers: BTreeMap::new(),
         };
         let start = Instant::now();
-        while let Err(error) = self.caddy.apply(&[site.clone()], &self.tunnel.tls()).await {
+        while let Err(error) =
+            self.caddy.apply(std::slice::from_ref(&site), &self.tunnel.tls()).await
+        {
             assert!(start.elapsed() < Duration::from_secs(10), "{error}");
             sleep(Duration::from_millis(100)).await;
         }
