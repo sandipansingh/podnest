@@ -12,6 +12,7 @@ publish.workspace = true
 anyhow = "1"
 async-trait = "0.1"
 automod = "1"
+base64 = "0.23"
 hex = "0.4"
 hmac = "0.13"
 http = "1"
@@ -27,7 +28,6 @@ tokio = { version = "1", features = ["fs", "io-util"] }
 url = "2"
 
 [dev-dependencies]
-base64 = "0.23"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 wiremock = "0.6"
