@@ -43,6 +43,15 @@ pub trait Action: Serialize + DeserializeOwned + Send + Sync + 'static {
     /// Where the change belongs. Decides who may make it.
     async fn target(&self, tx: &WriteTx) -> Result<Target>;
 
+    /// More permissions that this needs, each with where it is needed. An action that hands out
+    /// permissions names every one of them here, so that nobody gives away more than they have.
+    /// A name may be a pattern, such as `projects.*`.
+    ///
+    /// Undo and approving a plan check them again, so do not check them in a route instead.
+    async fn needs(&self, _tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        Ok(Vec::new())
+    }
+
     /// What would happen, without doing it. Also the place to refuse wrong input. The same state
     /// must give the same answer, because a plan is only carried out if nothing has changed.
     async fn preview(&self, tx: &WriteTx) -> Result<Change>;
@@ -136,6 +145,9 @@ pub(crate) async fn check(
     let target = action.find_target(tx).await?;
     let access = Access::load(&**tx, actor, cx.clock.now_ms()).await?;
     require(&access, entry.permission, entry.name, &target)?;
+    for (permission, target) in action.find_needs(tx).await? {
+        require(&access, &permission, entry.name, &target)?;
+    }
     let change = action.show(tx).await?;
     Ok((target, change))
 }

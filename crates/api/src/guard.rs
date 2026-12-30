@@ -127,9 +127,10 @@ impl OptionalFromRequestParts<AppState> for Caller {
                 .await?;
             let key = key.filter(|key| key.expires_at.is_none_or(|end| end > now));
             let Some(key) = key else { return Ok(None) };
-            // Podnest's own MCP server says that an AI is asking.
+            // The key itself says so, because an AI could leave out a header. The header, which
+            // Podnest's own MCP server sends, can only make things stricter.
             let mcp = parts.headers.get("x-podnest-client").is_some_and(|name| name == "mcp");
-            let kind = if mcp { ActorKind::Mcp } else { ActorKind::ApiKey };
+            let kind = if mcp || key.for_ai { ActorKind::Mcp } else { ActorKind::ApiKey };
             (Actor { kind, id: key.id, ip }, None)
         } else if let Some(token) = cookie(&parts.headers, SESSION_COOKIE) {
             let session = sessions::Entity::find()

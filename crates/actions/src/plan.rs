@@ -5,7 +5,7 @@ use podnest_db::{
     WriteTx,
     entities::plans,
     kinds::PlanState,
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
     values::Json,
 };
 use serde::{Deserialize, Serialize};
@@ -93,6 +93,9 @@ async fn approve_in(
     let target = action.find_target(tx).await.map_err(outdated)?;
     require_person(actor, &access, &target)?;
     require(&access, entry.permission, APPROVE, &target)?;
+    for (permission, target) in action.find_needs(tx).await.map_err(outdated)? {
+        require(&access, &permission, APPROVE, &target)?;
+    }
 
     let asker =
         Actor { kind: ActorKind::parse(&plan.actor_type)?, id: plan.actor_id.clone(), ip: None };
@@ -198,10 +201,13 @@ async fn decide(
         ..Default::default()
     };
     record_at(tx, now, actor, event, target, &change).await?;
-    let mut plan = plan.into_active_model();
-    plan.state = Set(state);
-    plan.decided_by = Set(Some(actor.id.clone()));
-    plan.decided_at = Set(Some(now));
-    plan.update(&**tx).await?;
+    // Finds nothing if the plan was to delete its own team, because the plan went with it.
+    plans::Entity::update_many()
+        .col_expr(plans::Column::State, Expr::value(state))
+        .col_expr(plans::Column::DecidedBy, Expr::value(actor.id.clone()))
+        .col_expr(plans::Column::DecidedAt, Expr::value(now))
+        .filter(plans::Column::Id.eq(plan.id))
+        .exec(&**tx)
+        .await?;
     Ok(())
 }
