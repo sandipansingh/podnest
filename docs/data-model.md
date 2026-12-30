@@ -51,7 +51,7 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 | `teams` | name, slug (unique), require_sso, logo, colors |
 | `roles` | team_id (empty for built-in), name, permissions (JSON list), built_in |
 | `members` | team_id, user_id, role_id, project_id (empty means the whole team), environment_id (empty means all) |
-| `invites` | team_id, email, role_id, token_hash, expires_at, used_at |
+| `invites` | team_id, email, role_id, project_id (empty means the whole team), environment_id (empty means all), token_hash, expires_at, used_at |
 | `sso_connections` | team_id, kind (`oidc`, `saml`), name, settings_sealed, domains, enabled |
 | `scim_tokens` | team_id, token_hash, last_used_at |
 | `api_keys` | team_id, user_id, name, token_hash, permissions, project_id, expires_at, last_used_at |
