@@ -1,0 +1,106 @@
+//! Which deploy visitors see. The database is changed first, then Caddy. If something stops in
+//! between, `repair` brings Caddy to what the database says.
+
+use podnest_actions::areas::{deploys::RUNNING, services::Found};
+use podnest_core::{Error, Result};
+use podnest_db::{
+    WriteTx,
+    entities::{deploys, services},
+    kinds::DeployState,
+    queue::JobKind,
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+};
+
+use super::{deploy_id, rollback::wake, sleep_later};
+use crate::{Engine, work::Handler};
+
+inventory::submit! {
+    // "Resume automatic deploys" with the newest version. One that is newer still wins.
+    Handler {
+        kind: JobKind::Switch,
+        name: "switch",
+        run: |engine, job, _| Box::pin(async move {
+            let row = wake(&engine, deploy_id(&job)?).await?;
+            change(&engine, &row, Who::Newer).await.map(drop)
+        }),
+    }
+}
+
+/// When a deploy may become the live one.
+#[derive(Clone, Copy, PartialEq)]
+enum Who {
+    /// A person chose it.
+    Chosen,
+    /// Not if the live one is newer.
+    Newer,
+    /// Also not while automatic deploys are paused.
+    Automatic,
+}
+
+/// Makes a ready deploy live, whatever its number. Its container must run.
+pub async fn switch_to(engine: &Engine, service_id: &str, deploy_id: &str) -> Result<()> {
+    let row = super::find(engine, deploy_id).await?;
+    if row.service_id != service_id {
+        return Err(Error::not_found("deploy"));
+    }
+    change(engine, &row, Who::Chosen).await.map(drop)
+}
+
+/// Ends a deploy that passed its check. Returns whether it is live now.
+pub async fn finish(engine: &Engine, row: &deploys::Model) -> Result<bool> {
+    change(engine, row, Who::Automatic).await
+}
+
+async fn change(engine: &Engine, row: &deploys::Model, who: Who) -> Result<bool> {
+    let tx = engine.cx.db.begin_write().await?;
+    let (live, server_id) = save(engine, &tx, &row.id, who).await?;
+    tx.commit().await?;
+    if live && let Err(error) = engine.apply_routes(&server_id).await {
+        // The choice is saved, so repair finishes this within a minute.
+        tracing::error!("{} is live, but Caddy does not know it yet: {error}", row.id);
+    }
+    Ok(live)
+}
+
+async fn save(engine: &Engine, tx: &WriteTx, id: &str, who: Who) -> Result<(bool, String)> {
+    let now = engine.cx.clock.now_ms();
+    let row = deploys::Entity::find_by_id(id).one(&**tx).await?;
+    let row = row.ok_or_else(|| Error::not_found("deploy"))?;
+    let service = Found::find_active(&**tx, &row.service_id).await?.service;
+    let ends = who == Who::Automatic && RUNNING.contains(&row.state);
+    if !ends && row.state != DeployState::Ready {
+        return Err(super::stopped());
+    }
+    let last = match &service.live_deploy_id {
+        Some(live) => deploys::Entity::find_by_id(live).one(&**tx).await?,
+        None => None,
+    };
+    let newer = last.as_ref().is_none_or(|last| last.number < row.number);
+    let live = match who {
+        Who::Chosen => true,
+        Who::Newer => newer,
+        Who::Automatic => newer && service.auto_deploy_paused_at.is_none(),
+    };
+    let mut change = row.into_active_model();
+    if ends {
+        change.state = Set(DeployState::Ready);
+        change.ready_at = Set(Some(now));
+    }
+    if live {
+        change.live_at = Set(Some(now));
+    }
+    if ends || live {
+        change.update(&**tx).await?;
+    }
+    if !live {
+        sleep_later(engine, tx, &service, id, 0).await?;
+    } else if last.as_ref().is_none_or(|last| last.id != id) {
+        if let Some(last) = last {
+            sleep_later(engine, tx, &service, &last.id, super::sleep::GRACE_MS).await?;
+        }
+        let mut change: services::ActiveModel = service.clone().into_active_model();
+        change.live_deploy_id = Set(Some(id.to_owned()));
+        change.update(&**tx).await?;
+    }
+    Ok((live, service.server_id))
+}

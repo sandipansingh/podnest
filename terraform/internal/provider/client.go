@@ -134,11 +134,15 @@ func find[T any](ctx context.Context, c *client, path string, match func(T) bool
 			Items []T     `json:"items"`
 			Next  *string `json:"next"`
 		}
-		query := ""
+		next := path
 		if after != "" {
-			query = "?after=" + url.QueryEscape(after)
+			join := "?"
+			if strings.Contains(path, "?") {
+				join = "&"
+			}
+			next += join + "after=" + url.QueryEscape(after)
 		}
-		if err := c.do(ctx, http.MethodGet, path+query, nil, &page); err != nil {
+		if err := c.do(ctx, http.MethodGet, next, nil, &page); err != nil {
 			return nil, err
 		}
 		for _, item := range page.Items {

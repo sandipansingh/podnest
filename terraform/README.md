@@ -8,10 +8,9 @@ One provider for all three. It is not in any registry yet, so build it yourself.
 | `podnest_setting` | One setting of the whole install | its name |
 | `podnest_app` | An app | its ID |
 | `podnest_env_var` | An environment variable of an app | `app_id/variable_id` |
-| `data.podnest_environment` | Reads an environment, to put an app in | |
+| `data.podnest_environment` | Reads an environment of a project made elsewhere | |
 
-**Apps and environment variables do not work yet.** The server's routes for them are planned. The
-provider is written against their description and tested against a stand-in only.
+Apps can be set up, but not deployed yet: deploys are not built in the server.
 
 ## Build
 
@@ -64,11 +63,14 @@ pulumi package add terraform-provider ~/.podnest/bin/terraform-provider-podnest
 
 ## Good to know
 
+- Put an app in `podnest_project.x.production_environment_id`. With the data source instead, a
+  change to the project would delete the app and make it again.
 - Terraform keeps env var values in its state file, marked as sensitive. Keep that file safe.
 - Podnest never gives a secret value back. A change made outside Terraform is not noticed, and the
   first apply after an import writes the value again.
 - Destroying a project or an app moves it to Podnest's bin for 7 days.
-- A field of `source`, or `settings`, that you remove from the file keeps its value on the server.
+- A setting that you remove from `settings` goes back to its default. A field of `source` that you
+  remove keeps its value.
 
 ## Tests
 

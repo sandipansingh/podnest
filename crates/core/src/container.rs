@@ -10,6 +10,8 @@ pub struct ContainerSpec {
     pub name: String,
     pub image: String,
     pub env: BTreeMap<String, Secret>,
+    /// Empty means the image's own. Give `command` too, because Docker then ignores the image's.
+    pub entrypoint: Option<Vec<String>>,
     /// Empty means the image's own command.
     pub command: Option<Vec<String>>,
     /// Decides the network. Containers of different environments cannot reach each other.
@@ -21,12 +23,22 @@ pub struct ContainerSpec {
     /// who chose them has the permission `servers.mount`, which gives control of the server and is
     /// for the Owner alone. Named volumes do not need it.
     pub server_folders: bool,
+    /// Ports that can be reached from outside the server. Apps do not need any, because their
+    /// visitors come through Caddy.
+    pub ports: Vec<Port>,
     pub memory_mb: u64,
     /// Thousandths of a CPU core. Empty means no limit.
     pub cpu_milli: Option<u64>,
     pub labels: BTreeMap<String, String>,
     /// Whether Docker starts it again after a crash or a reboot.
     pub restart: bool,
+}
+
+/// A TCP port of a container that is opened on all addresses of the server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Port {
+    pub container: u16,
+    pub server: u16,
 }
 
 /// A volume or folder that a container can use.

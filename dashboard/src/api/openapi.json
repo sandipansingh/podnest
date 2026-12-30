@@ -2382,6 +2382,18 @@
         ],
         "type": "object"
       },
+      "NewKey": {
+        "properties": {
+          "fingerprint": {
+            "description": "Of the new key, as `ssh-keygen -l` shows it on the server, such as `SHA256:…`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fingerprint"
+        ],
+        "type": "object"
+      },
       "NewMember": {
         "properties": {
           "environment_id": {
@@ -2511,13 +2523,23 @@
       },
       "NewServer": {
         "properties": {
+          "builds_at_once": {
+            "description": "Empty means 1.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "host": {
+            "description": "Its IP address or name.",
             "type": "string"
           },
           "name": {
             "type": "string"
           },
           "port": {
+            "description": "Empty means 22.",
             "format": "int64",
             "type": [
               "integer",
@@ -2525,13 +2547,14 @@
             ]
           },
           "private_key": {
-            "description": "Empty makes a new key pair",
+            "description": "In OpenSSH's format, without a password. Empty makes a new key pair.",
             "type": [
               "string",
               "null"
             ]
           },
           "roles": {
+            "description": "`run`, `build` or both, which is also the default.",
             "items": {
               "type": "string"
             },
@@ -2541,12 +2564,14 @@
             ]
           },
           "team_id": {
+            "description": "Empty means every team can use it. Only the first team may add such a server.",
             "type": [
               "string",
               "null"
             ]
           },
           "username": {
+            "description": "Empty means `root`. Others need `sudo` without a password.",
             "type": [
               "string",
               "null"
@@ -3259,6 +3284,95 @@
         ],
         "type": "object"
       },
+      "Page_Server": {
+        "properties": {
+          "items": {
+            "items": {
+              "description": "Other teams see a shared server too, but its address stays empty for them.",
+              "properties": {
+                "builds_at_once": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "host": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/ServerKind"
+                },
+                "last_seen_at": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "port": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "roles": {
+                  "description": "`run`, `build` or both.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "status": {
+                  "description": "`waiting` until it was checked, then `online` or `offline`.",
+                  "type": "string"
+                },
+                "team_id": {
+                  "description": "Empty means every team can use it.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "username": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "kind",
+                "roles",
+                "builds_at_once",
+                "status"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_Service": {
         "properties": {
           "items": {
@@ -3739,6 +3853,7 @@
         "type": "string"
       },
       "Server": {
+        "description": "Other teams see a shared server too, but its address stays empty for them.",
         "properties": {
           "builds_at_once": {
             "format": "int64",
@@ -3774,16 +3889,18 @@
             ]
           },
           "roles": {
+            "description": "`run`, `build` or both.",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "status": {
+            "description": "`waiting` until it was checked, then `online` or `offline`.",
             "type": "string"
           },
           "team_id": {
-            "description": "Empty means every team can use it",
+            "description": "Empty means every team can use it.",
             "type": [
               "string",
               "null"
@@ -3805,6 +3922,46 @@
           "status"
         ],
         "type": "object"
+      },
+      "ServerDetails": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Server"
+          },
+          {
+            "properties": {
+              "checking": {
+                "description": "A check was ordered and has not ended.",
+                "type": "boolean"
+              },
+              "fingerprint": {
+                "description": "Of the server's own key, to compare with `ssh-keygen -l` there. Empty until the first\nconnection.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "problem": {
+                "description": "Why the last check failed, for people.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "public_key": {
+                "description": "The line to add to `.ssh/authorized_keys` on the server.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "checking"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "ServerKind": {
         "enum": [
@@ -4347,6 +4504,74 @@
         "required": [
           "id",
           "arrived"
+        ],
+        "type": "object"
+      },
+      "Tunnel": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/TunnelProblem"
+            },
+            "type": "array"
+          },
+          "state": {
+            "description": "`off`, `connecting` or `connected`",
+            "type": "string"
+          },
+          "through": {
+            "description": "`account`: Podnest makes the tunnel and its addresses. `tunnel`: you made it at Cloudflare.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "on",
+          "state",
+          "problems"
+        ],
+        "type": "object"
+      },
+      "TunnelLogin": {
+        "description": "Give one of the two.",
+        "properties": {
+          "api_token": {
+            "description": "A Cloudflare API token. Podnest then makes the tunnel and its DNS records.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tunnel_token": {
+            "description": "The token of a tunnel you made at Cloudflare, or the whole command shown there.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "TunnelProblem": {
+        "properties": {
+          "host": {
+            "description": "Empty if it is about the whole tunnel",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
         ],
         "type": "object"
       },
@@ -12850,17 +13075,21 @@
     },
     "/servers": {
       "get": {
-        "operationId": "get_servers",
+        "operationId": "list_servers",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -12874,39 +13103,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Server"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Server"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "List: servers",
-        "x-podnest-planned": true
+        "summary": "Servers you can use"
       },
       "post": {
-        "operationId": "post_servers",
+        "operationId": "create_server",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -12933,26 +13139,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -12999,8 +13189,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create: servers",
-        "x-podnest-planned": true
+        "summary": "Add a server. Put its public key on the server, then check it",
+        "x-podnest-action": "servers.create",
+        "x-podnest-permission": "servers.create"
       }
     },
     "/servers/create-in-cloud": {
@@ -13104,7 +13295,7 @@
     },
     "/servers/{id}": {
       "delete": {
-        "operationId": "delete_servers_id",
+        "operationId": "delete_server",
         "parameters": [
           {
             "in": "path",
@@ -13129,26 +13320,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -13195,11 +13370,12 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete: servers",
-        "x-podnest-planned": true
+        "summary": "Forget a server. Nothing on it is touched",
+        "x-podnest-action": "servers.delete",
+        "x-podnest-permission": "servers.delete"
       },
       "get": {
-        "operationId": "get_servers_id",
+        "operationId": "read_server",
         "parameters": [
           {
             "in": "path",
@@ -13215,18 +13391,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Server"
+                  "$ref": "#/components/schemas/ServerDetails"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Read: servers",
-        "x-podnest-planned": true
+        "summary": "One server"
       },
       "patch": {
-        "operationId": "patch_servers_id",
+        "operationId": "change_server",
         "parameters": [
           {
             "in": "path",
@@ -13261,26 +13435,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -13327,13 +13485,15 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change: servers",
-        "x-podnest-planned": true
+        "summary": "Change a server. After a new address, port or user it must be checked again",
+        "x-podnest-action": "servers.update",
+        "x-podnest-permission": "servers.update"
       }
     },
     "/servers/{id}/check": {
       "post": {
-        "operationId": "post_servers_id_check",
+        "description": "It installs Docker if it is missing. Read the server to see how it went.",
+        "operationId": "check_server",
         "parameters": [
           {
             "in": "path",
@@ -13358,26 +13518,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -13424,8 +13568,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Check that it can be used",
-        "x-podnest-planned": true
+        "summary": "Connect to a server and make it ready",
+        "x-podnest-action": "servers.check",
+        "x-podnest-permission": "servers.update"
       }
     },
     "/servers/{id}/containers": {
@@ -13585,6 +13730,296 @@
         },
         "summary": "A terminal, as a WebSocket",
         "x-podnest-planned": true
+      }
+    },
+    "/servers/{id}/trust-new-key": {
+      "post": {
+        "description": "Only the key with this fingerprint is accepted. The failed check names it: compare it with\nwhat the server itself says.",
+        "operationId": "trust_new_server_key",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Accept the new key of a server that was installed again",
+        "x-podnest-action": "servers.trust_new_key",
+        "x-podnest-permission": "servers.update"
+      }
+    },
+    "/servers/{id}/tunnel": {
+      "delete": {
+        "operationId": "switch_tunnel_off",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsChanged"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Switch the Cloudflare Tunnel off",
+        "x-podnest-action": "tunnel.switch_off",
+        "x-podnest-permission": "servers.update"
+      },
+      "get": {
+        "operationId": "read_tunnel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tunnel"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The Cloudflare Tunnel of a server"
+      },
+      "put": {
+        "operationId": "switch_tunnel_on",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TunnelLogin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsChanged"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Switch the Cloudflare Tunnel on, or change its token",
+        "x-podnest-action": "tunnel.switch_on",
+        "x-podnest-permission": "servers.update"
       }
     },
     "/servers/{id}/usage": {

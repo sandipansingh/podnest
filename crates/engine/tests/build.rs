@@ -15,7 +15,7 @@ use futures_util::stream::BoxStream;
 use podnest_core::{ContainerSpec, Error, LogLine, Result, Secret, new_id};
 use podnest_engine::{
     build::{BuildRequest, Builder, Built, IDLE, Method, fetch},
-    host::{BoxRead, ContainerState, DiskSpace, ExecOutput, Host},
+    host::{BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, ServerUsage},
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -102,7 +102,22 @@ impl Host for TestHost {
     async fn exec(&self, _: &str, _: &[String]) -> Result<ExecOutput> {
         unimplemented!()
     }
+    async fn exec_stream(&self, _: &str, _: &[String], _: Option<BoxRead>) -> Result<BoxRead> {
+        unimplemented!()
+    }
+    async fn pull_image(&self, _: &str) -> Result<()> {
+        unimplemented!()
+    }
     async fn remove_image(&self, _: &str) -> Result<()> {
+        unimplemented!()
+    }
+    async fn usage(&self) -> Result<Vec<ContainerUsage>> {
+        unimplemented!()
+    }
+    async fn server_usage(&self) -> Result<ServerUsage> {
+        unimplemented!()
+    }
+    async fn remove_volume(&self, _: &str) -> Result<()> {
         unimplemented!()
     }
 }
@@ -350,6 +365,20 @@ fn a_changed_value_is_not_taken_from_the_cache() {
             bench.build_ok(&request).await;
             let key = docker_text(&["run", "--rm", &request.image, "cat", "/key"]);
             assert_eq!(key, value);
+        }
+    });
+}
+
+#[test]
+fn a_change_that_keeps_the_size_is_built() {
+    run(async {
+        let bench = Bench::shared();
+        for page in ["one", "two"] {
+            let source = with_dockerfile("FROM busybox:1.37\nCOPY page /page\nCMD cat /page\n");
+            fs::write(source.path().join("page"), page).unwrap();
+            let request = bench.request(source.path(), Method::Auto);
+            bench.build(&request).await.0.unwrap();
+            assert_eq!(docker_text(&["run", "--rm", &request.image]), page);
         }
     });
 }
@@ -711,7 +740,7 @@ async fn answer_git(stream: TcpStream, root: PathBuf) -> std::io::Result<()> {
     stream.write_all(&out).await
 }
 
-fn refused(result: Result<()>) -> (Error, String) {
+fn refused<T: std::fmt::Debug>(result: Result<T>) -> (Error, String) {
     let error = result.unwrap_err();
     let all = format!("{error} {error:?} {}", error.public_message());
     (error, all)

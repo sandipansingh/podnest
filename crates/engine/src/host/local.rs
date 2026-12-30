@@ -12,25 +12,29 @@ use bollard::{
     errors::Error as DockerError,
     exec::{CreateExecOptions, StartExecOptions, StartExecResults},
     models::{
-        ContainerCreateBody, ContainerInspectResponse, EndpointSettings, HostConfig,
-        HostConfigLogConfig, Ipam, IpamConfig, Mount, MountType, NetworkCreateRequest,
-        NetworkingConfig, RestartPolicy, RestartPolicyNameEnum, VolumeCreateRequest,
+        ContainerCreateBody, ContainerInspectResponse, ContainerSummary, EndpointSettings,
+        HostConfig, HostConfigLogConfig, Ipam, IpamConfig, Mount, MountType, NetworkCreateRequest,
+        NetworkingConfig, PortBinding, RestartPolicy, RestartPolicyNameEnum, VolumeCreateRequest,
     },
     query_parameters::{
-        CreateContainerOptionsBuilder, ImportImageOptions, InspectImageOptions,
-        InspectNetworkOptions, ListContainersOptionsBuilder, LogsOptionsBuilder,
-        RemoveContainerOptionsBuilder, RemoveImageOptions, StopContainerOptionsBuilder,
+        CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ImportImageOptions,
+        InspectImageOptions, InspectNetworkOptions, ListContainersOptionsBuilder,
+        LogsOptionsBuilder, RemoveContainerOptionsBuilder, RemoveImageOptions, RemoveVolumeOptions,
+        StatsOptionsBuilder, StopContainerOptionsBuilder,
     },
 };
 use futures_util::{StreamExt, TryStreamExt, stream, stream::BoxStream};
-use podnest_core::{Config, ContainerSpec, Error, LogLine, OrInternal, Result, Stream};
+use podnest_core::{Config, ContainerSpec, Error, LogLine, OrInternal, Port, Result, Stream};
 use tokio::sync::OnceCell;
 use tokio_util::io::ReaderStream;
 
 use super::{
-    BoxRead, ContainerState, DiskSpace, ENVIRONMENT, ExecOutput, Host, MANAGED,
+    BoxRead, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Host, MANAGED,
+    ServerUsage, beside,
     check::{check, check_labels},
+    exec::Running,
     logs::Lines,
+    usage::{of_container, of_server},
 };
 use crate::network::network_name;
 
@@ -101,6 +105,36 @@ impl LocalHost {
             Err(error) if status(&error) == Some(404) => Ok(None),
             Err(error) => Err(explain(error, "container")),
         }
+    }
+
+    async fn run_command(&self, id: &str, command: &[String], input: bool) -> Result<Running> {
+        let (id, _) = self.find_id(id).await?;
+        let docker = self.docker().await?.clone();
+        let options = CreateExecOptions {
+            attach_stdin: Some(input),
+            attach_stdout: Some(true),
+            attach_stderr: Some(true),
+            cmd: Some(command.to_vec()),
+            ..Default::default()
+        };
+        let exec = docker.create_exec(&id, options).await.map_err(container_error)?;
+        let started = docker.start_exec(&exec.id, None::<StartExecOptions>).await;
+        match started.map_err(container_error)? {
+            StartExecResults::Attached { output, input } => {
+                Ok(Running { docker, id: exec.id, output, input })
+            }
+            StartExecResults::Detached => {
+                Err(anyhow!("Docker did not attach to the command").into())
+            }
+        }
+    }
+
+    /// Docker's short list of the containers Podnest made.
+    async fn summaries(&self, stopped_too: bool) -> Result<Vec<ContainerSummary>> {
+        let only_ours = HashMap::from([("label", vec![format!("{MANAGED}=true")])]);
+        let options =
+            ListContainersOptionsBuilder::default().all(stopped_too).filters(&only_ours).build();
+        self.docker().await?.list_containers(Some(options)).await.map_err(container_error)
     }
 
     /// The full ID and the name.
@@ -214,11 +248,23 @@ impl Host for LocalHost {
             if let Err(error) = self.remove(&created.id).await {
                 tracing::warn!("{} could not be removed after a failed start: {error}", spec.name);
             }
+            let reason = message(&error);
+            let taken = ["already allocated", "already in use"].iter().any(|t| reason.contains(t));
+            let named = |port: &&Port| {
+                let port = format!(":{}", port.server);
+                reason.split([' ', '/']).any(|word| word.ends_with(&port))
+            };
+            if let (true, Some(port)) = (taken, spec.ports.iter().find(named)) {
+                return Err(Error::conflict(format!(
+                    "The server's port {} is already in use. Please choose another one.",
+                    port.server
+                )));
+            }
             return Err(match status(&error) {
                 // A program that is missing in the image, a wrong folder and the like. The person
                 // can fix these, so they see Docker's reason.
                 Some(400 | 404 | 500) => {
-                    Error::conflict(format!("The container could not start: {}", message(&error)))
+                    Error::conflict(format!("The container could not start: {reason}"))
                 }
                 _ => explain(error, "container"),
             });
@@ -251,15 +297,8 @@ impl Host for LocalHost {
     }
 
     async fn list(&self) -> Result<Vec<ContainerState>> {
-        let only_ours = HashMap::from([("label", vec![format!("{MANAGED}=true")])]);
-        let options = ListContainersOptionsBuilder::default().all(true).filters(&only_ours).build();
-        let docker = self.docker().await?;
-        let found = docker
-            .list_containers(Some(options))
-            .await
-            .map_err(|error| explain(error, "container"))?;
         // The list lacks exit codes and restarts. Containers that vanish meanwhile are left out.
-        stream::iter(found.into_iter().filter_map(|container| container.id))
+        stream::iter(self.summaries(true).await?.into_iter().filter_map(|container| container.id))
             .map(async |id| self.state(&id).await)
             .buffered(8)
             .try_filter_map(async |state| Ok(state))
@@ -304,30 +343,31 @@ impl Host for LocalHost {
     }
 
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
-        let (id, _) = self.find_id(id).await?;
-        let docker = self.docker().await?;
-        let explain = |error| explain(error, "container");
-        let options = CreateExecOptions {
-            attach_stdout: Some(true),
-            attach_stderr: Some(true),
-            cmd: Some(command.to_vec()),
-            ..Default::default()
-        };
-        let exec = docker.create_exec(&id, options).await.map_err(explain)?;
-        let started = docker.start_exec(&exec.id, None::<StartExecOptions>).await;
-        let StartExecResults::Attached { mut output, .. } = started.map_err(explain)? else {
-            return Err(anyhow!("Docker did not attach to the command").into());
-        };
+        let mut running = self.run_command(id, command, false).await?;
         let mut result = ExecOutput::default();
-        while let Some(part) = output.try_next().await.map_err(explain)? {
+        while let Some(part) = running.next().await.map_err(container_error)? {
             match part {
                 LogOutput::StdErr { message } => result.err.extend_from_slice(&message),
                 part => result.out.extend_from_slice(&part.into_bytes()),
             }
         }
-        let ended = docker.inspect_exec(&exec.id).await.map_err(explain)?;
-        result.exit_code = ended.exit_code.context("the command was cut off")?;
+        result.exit_code = running.exit_code().await?;
         Ok(result)
+    }
+
+    async fn run_beside(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
+        let (id, name) = self.find_id(id).await?;
+        self.pull_image(beside::IMAGE).await?;
+        beside::run(self.docker().await?, &id, &name, command).await
+    }
+
+    async fn exec_stream(
+        &self,
+        id: &str,
+        command: &[String],
+        input: Option<BoxRead>,
+    ) -> Result<BoxRead> {
+        Ok(self.run_command(id, command, input.is_some()).await?.into_read(input))
     }
 
     async fn load_image(&self, tar: BoxRead) -> Result<String> {
@@ -355,6 +395,53 @@ impl Host for LocalHost {
         Ok(image.id.context("Docker returned an image without an ID")?)
     }
 
+    async fn pull_image(&self, image: &str) -> Result<()> {
+        let refuse =
+            |reason: &str| Err(Error::invalid("image", format!("The image \"{image}\" {reason}")));
+        if image.is_empty() {
+            return refuse("has no name.");
+        }
+        let docker = self.docker().await?;
+        match docker.inspect_image(image, None::<InspectImageOptions>).await {
+            Ok(_) => return Ok(()),
+            Err(error) if matches!(status(&error), Some(400 | 404)) => {}
+            Err(error) => return Err(explain(error, "image")),
+        }
+        // Without a tag, Docker would download every version there is.
+        let last_part = image.rsplit('/').next().unwrap_or(image);
+        let tag = if last_part.contains([':', '@']) { "" } else { "latest" };
+        let options = CreateImageOptionsBuilder::default().from_image(image).tag(tag).build();
+        let progress = docker.create_image(Some(options), None, None);
+        let Err(error) = progress.try_for_each(async |_| Ok(())).await else { return Ok(()) };
+        let reason = message(&error);
+        if status(&error) == Some(400) {
+            return refuse("is not a valid name. It looks like postgres:17.");
+        }
+        if status(&error) == Some(404) || reason.contains("not found") {
+            return refuse(
+                "was not found. Check its name and version. Private images are not supported yet.",
+            );
+        }
+        tracing::warn!("{image} could not be downloaded: {reason}");
+        Err(Error::conflict(format!("The image {image} could not be downloaded: {reason}")))
+    }
+
+    async fn remove_volume(&self, name: &str) -> Result<()> {
+        if name.is_empty() {
+            return Ok(());
+        }
+        let docker = self.docker().await?;
+        let removed = match docker.inspect_volume(name).await {
+            Ok(volume) if !is_managed(Some(&volume.labels)) => return Ok(()),
+            Ok(_) => docker.remove_volume(name, None::<RemoveVolumeOptions>).await,
+            Err(error) => Err(error),
+        };
+        match removed {
+            Err(error) if status(&error) != Some(404) => Err(explain(error, "volume")),
+            _ => Ok(()),
+        }
+    }
+
     async fn remove_image(&self, image: &str) -> Result<()> {
         match self.docker().await?.remove_image(image, None::<RemoveImageOptions>, None).await {
             Err(error) if status(&error) != Some(404) => Err(explain(error, "image")),
@@ -377,6 +464,41 @@ impl Host for LocalHost {
         let disks = disks.collect::<Result<Vec<_>>>()?;
         Ok(disks.into_iter().min_by_key(|disk| disk.free_bytes).context("no disk was found")?)
     }
+
+    async fn usage(&self) -> Result<Vec<ContainerUsage>> {
+        let docker = self.docker().await?;
+        // One reading each. Otherwise Docker waits a second to compare two.
+        let options = StatsOptionsBuilder::default().stream(false).one_shot(true).build();
+        let usage = async |container: ContainerSummary| {
+            let id = container.id.unwrap_or_default();
+            let stats = docker.stats(&id, Some(options.clone())).try_next().await;
+            let name = container.names.unwrap_or_default().into_iter().next().unwrap_or_default();
+            let container = ContainerUsage {
+                id,
+                name: name.trim_start_matches('/').to_owned(),
+                labels: container.labels.unwrap_or_default().into_iter().collect(),
+                ..Default::default()
+            };
+            match stats {
+                Ok(stats) => Ok(stats.and_then(|stats| of_container(container, stats))),
+                // It was removed meanwhile.
+                Err(error) if status(&error) == Some(404) => Ok(None),
+                Err(error) => Err(container_error(error)),
+            }
+        };
+        stream::iter(self.summaries(false).await?)
+            .map(usage)
+            .buffered(8)
+            .try_filter_map(async |usage| Ok(usage))
+            .try_collect()
+            .await
+    }
+
+    async fn server_usage(&self) -> Result<ServerUsage> {
+        let stat = tokio::fs::read_to_string("/proc/stat").await?;
+        let meminfo = tokio::fs::read_to_string("/proc/meminfo").await?;
+        Ok(of_server(&stat, &meminfo).context("/proc has an unknown format")?)
+    }
 }
 
 fn labels(environment_id: &str) -> HashMap<String, String> {
@@ -396,18 +518,25 @@ fn body(
     labels: HashMap<String, String>,
 ) -> ContainerCreateBody {
     let env = spec.env.iter().map(|(name, value)| format!("{name}={}", value.expose()));
+    let ports = spec.ports.iter().map(|port| {
+        let binding = PortBinding { host_port: Some(port.server.to_string()), host_ip: None };
+        (format!("{}/tcp", port.container), Some(vec![binding]))
+    });
     let endpoint = EndpointSettings { aliases: Some(spec.aliases.clone()), ..Default::default() };
     ContainerCreateBody {
         image: Some(spec.image.clone()),
         env: Some(env.collect()),
+        entrypoint: spec.entrypoint.clone(),
         cmd: spec.command.clone(),
         labels: Some(labels),
+        exposed_ports: Some(ports.clone().map(|(port, _)| port).collect()),
         host_config: Some(HostConfig {
             network_mode: Some(network.clone()),
             memory: Some(spec.memory_mb as i64 * 1024 * 1024),
             nano_cpus: spec.cpu_milli.map(|milli| milli as i64 * 1_000_000),
             pids_limit: Some(MOST_PROCESSES),
             mounts: Some(spec.mounts.iter().map(to_mount).collect()),
+            port_bindings: Some(ports.clone().collect()),
             privileged: Some(false),
             security_opt: Some(vec!["no-new-privileges".into()]),
             // Raw network access would let an app pretend to be its neighbour.
@@ -455,6 +584,7 @@ fn to_state(found: ContainerInspectResponse) -> ContainerState {
         id: found.id.unwrap_or_default(),
         name: found.name.unwrap_or_default().trim_start_matches('/').to_owned(),
         running,
+        restarting: state.restarting == Some(true),
         exit_code: state.exit_code.filter(|_| started && !running),
         restarts: found.restart_count.unwrap_or_default().try_into().unwrap_or_default(),
         out_of_memory: state.oom_killed == Some(true),
@@ -474,6 +604,10 @@ fn message(error: &DockerError) -> String {
         DockerError::DockerResponseServerError { message, .. } => message.trim().to_owned(),
         error => error.to_string(),
     }
+}
+
+pub(super) fn container_error(error: DockerError) -> Error {
+    explain(error, "container")
 }
 
 /// `what` is what the request was about, in plain words.
