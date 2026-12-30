@@ -14,7 +14,7 @@ use std::{
 use async_trait::async_trait;
 use futures_util::{StreamExt, TryStreamExt, stream::BoxStream};
 use podnest_core::{
-    Config, ContainerSpec, Error, LogLine, Mount, Result, Secret, Stream, TestClock, new_id,
+    Config, ContainerSpec, Error, LogLine, Mount, Port, Result, Secret, Stream, TestClock, new_id,
 };
 use podnest_db::{
     Db,
@@ -728,6 +728,86 @@ async fn an_image_can_be_loaded_started_and_removed() {
     host.load_image(broken).await.unwrap_err();
 }
 
+#[tokio::test]
+async fn an_image_is_downloaded_once() {
+    let host = local();
+    // No other test uses this one.
+    let image = "hello-world:linux";
+    try_docker(&["rmi", "-f", image]).ok();
+    host.pull_image(image).await.unwrap();
+    let id = inspect(image, "{{.Id}}");
+    host.pull_image(image).await.unwrap();
+    assert_eq!(inspect(image, "{{.Id}}"), id);
+    host.remove_image(image).await.unwrap();
+
+    for missing in ["hello-world:no-such-tag", "podnest-no-such-image", "Not An Image", ""] {
+        let error = host.pull_image(missing).await.unwrap_err();
+        let message = error.public_message();
+        assert!(error.code() == "invalid" && message.contains(missing), "{error}");
+        assert!(!message.contains("manifest"), "{message}");
+    }
+}
+
+#[tokio::test]
+async fn a_port_can_be_opened_to_the_outside() {
+    let host = local();
+    let env = Env::new(&host).await;
+    // A port that is free now.
+    let server = std::net::TcpListener::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port();
+    let mut spec = env.web("db");
+    spec.ports = vec![Port { container: 8080, server }];
+    let id = host.start(&spec).await.unwrap();
+    let bindings = inspect(&id, "{{json .HostConfig.PortBindings}}");
+    assert!(bindings.contains(&server.to_string()), "{bindings}");
+    eventually("it answers from outside", 10, async || {
+        let url = format!("http://127.0.0.1:{server}/");
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        match client.get(url).send().await {
+            Ok(answer) => answer.text().await.unwrap() == "hello\n",
+            Err(_) => false,
+        }
+    })
+    .await;
+
+    // Taken by another container, and by another program.
+    let listener = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+    for taken in [server, listener.local_addr().unwrap().port()] {
+        let mut second = env.web("second");
+        second.ports = vec![Port { container: 8080, server: taken }];
+        let error = host.start(&second).await.unwrap_err();
+        assert_eq!(error.code(), "conflict");
+        assert!(error.public_message().contains(&format!("port {taken} ")), "{error}");
+        assert_eq!(host.state(&second.name).await.unwrap(), None);
+    }
+    // Caddy's own, even while Caddy is stopped.
+    for port in [0, 80, 443] {
+        let mut second = env.web("second");
+        second.ports = vec![Port { container: 8080, server: port }];
+        assert_eq!(host.start(&second).await.unwrap_err().code(), "invalid", "{port}");
+    }
+}
+
+#[tokio::test]
+async fn only_podnests_unused_volumes_are_removed() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let volume = new_id("vol");
+    let mut spec = env.spec("db", "sleep 300");
+    spec.mounts = vec![Mount { source: volume.clone(), target: "/data".into(), read_only: false }];
+    let id = host.start(&spec).await.unwrap();
+    assert_eq!(host.remove_volume(&volume).await.unwrap_err().code(), "conflict");
+    host.remove(&id).await.unwrap();
+    host.remove_volume(&volume).await.unwrap();
+    assert!(try_docker(&["volume", "inspect", &volume]).is_err());
+    host.remove_volume(&volume).await.unwrap();
+    host.remove_volume("").await.unwrap();
+
+    let foreign = docker(&["volume", "create"]);
+    let _foreign = Foreign(&["volume", "rm"], foreign.clone());
+    host.remove_volume(&foreign).await.unwrap();
+    docker(&["volume", "inspect", &foreign]);
+}
+
 // ---- The engine program ----
 
 struct Engine {
@@ -852,8 +932,14 @@ impl Host for FullDisk {
     async fn load_image(&self, tar: BoxRead) -> Result<String> {
         self.0.load_image(tar).await
     }
+    async fn pull_image(&self, image: &str) -> Result<()> {
+        self.0.pull_image(image).await
+    }
     async fn remove_image(&self, image: &str) -> Result<()> {
         self.0.remove_image(image).await
+    }
+    async fn remove_volume(&self, name: &str) -> Result<()> {
+        self.0.remove_volume(name).await
     }
     async fn disk(&self) -> Result<DiskSpace> {
         Ok(DiskSpace { free_bytes: 1 << 30, ..self.0.disk().await? })

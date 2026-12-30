@@ -105,7 +105,13 @@ impl Host for TestHost {
     async fn exec_stream(&self, _: &str, _: &[String], _: Option<BoxRead>) -> Result<BoxRead> {
         unimplemented!()
     }
+    async fn pull_image(&self, _: &str) -> Result<()> {
+        unimplemented!()
+    }
     async fn remove_image(&self, _: &str) -> Result<()> {
+        unimplemented!()
+    }
+    async fn remove_volume(&self, _: &str) -> Result<()> {
         unimplemented!()
     }
 }

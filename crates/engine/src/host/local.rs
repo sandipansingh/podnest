@@ -14,16 +14,17 @@ use bollard::{
     models::{
         ContainerCreateBody, ContainerInspectResponse, EndpointSettings, HostConfig,
         HostConfigLogConfig, Ipam, IpamConfig, Mount, MountType, NetworkCreateRequest,
-        NetworkingConfig, RestartPolicy, RestartPolicyNameEnum, VolumeCreateRequest,
+        NetworkingConfig, PortBinding, RestartPolicy, RestartPolicyNameEnum, VolumeCreateRequest,
     },
     query_parameters::{
-        CreateContainerOptionsBuilder, ImportImageOptions, InspectImageOptions,
-        InspectNetworkOptions, ListContainersOptionsBuilder, LogsOptionsBuilder,
-        RemoveContainerOptionsBuilder, RemoveImageOptions, StopContainerOptionsBuilder,
+        CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ImportImageOptions,
+        InspectImageOptions, InspectNetworkOptions, ListContainersOptionsBuilder,
+        LogsOptionsBuilder, RemoveContainerOptionsBuilder, RemoveImageOptions, RemoveVolumeOptions,
+        StopContainerOptionsBuilder,
     },
 };
 use futures_util::{StreamExt, TryStreamExt, stream, stream::BoxStream};
-use podnest_core::{Config, ContainerSpec, Error, LogLine, OrInternal, Result, Stream};
+use podnest_core::{Config, ContainerSpec, Error, LogLine, OrInternal, Port, Result, Stream};
 use tokio::sync::OnceCell;
 use tokio_util::io::ReaderStream;
 
@@ -237,11 +238,23 @@ impl Host for LocalHost {
             if let Err(error) = self.remove(&created.id).await {
                 tracing::warn!("{} could not be removed after a failed start: {error}", spec.name);
             }
+            let reason = message(&error);
+            let taken = ["already allocated", "already in use"].iter().any(|t| reason.contains(t));
+            let named = |port: &&Port| {
+                let port = format!(":{}", port.server);
+                reason.split([' ', '/']).any(|word| word.ends_with(&port))
+            };
+            if let (true, Some(port)) = (taken, spec.ports.iter().find(named)) {
+                return Err(Error::conflict(format!(
+                    "The server's port {} is already in use. Please choose another one.",
+                    port.server
+                )));
+            }
             return Err(match status(&error) {
                 // A program that is missing in the image, a wrong folder and the like. The person
                 // can fix these, so they see Docker's reason.
                 Some(400 | 404 | 500) => {
-                    Error::conflict(format!("The container could not start: {}", message(&error)))
+                    Error::conflict(format!("The container could not start: {reason}"))
                 }
                 _ => explain(error, "container"),
             });
@@ -373,6 +386,53 @@ impl Host for LocalHost {
         Ok(image.id.context("Docker returned an image without an ID")?)
     }
 
+    async fn pull_image(&self, image: &str) -> Result<()> {
+        let refuse =
+            |reason: &str| Err(Error::invalid("image", format!("The image \"{image}\" {reason}")));
+        if image.is_empty() {
+            return refuse("has no name.");
+        }
+        let docker = self.docker().await?;
+        match docker.inspect_image(image, None::<InspectImageOptions>).await {
+            Ok(_) => return Ok(()),
+            Err(error) if matches!(status(&error), Some(400 | 404)) => {}
+            Err(error) => return Err(explain(error, "image")),
+        }
+        // Without a tag, Docker would download every version there is.
+        let last_part = image.rsplit('/').next().unwrap_or(image);
+        let tag = if last_part.contains([':', '@']) { "" } else { "latest" };
+        let options = CreateImageOptionsBuilder::default().from_image(image).tag(tag).build();
+        let progress = docker.create_image(Some(options), None, None);
+        let Err(error) = progress.try_for_each(async |_| Ok(())).await else { return Ok(()) };
+        let reason = message(&error);
+        if status(&error) == Some(400) {
+            return refuse("is not a valid name. It looks like postgres:17.");
+        }
+        if status(&error) == Some(404) || reason.contains("not found") {
+            return refuse(
+                "was not found. Check its name and version. Private images are not supported yet.",
+            );
+        }
+        tracing::warn!("{image} could not be downloaded: {reason}");
+        Err(Error::conflict(format!("The image {image} could not be downloaded: {reason}")))
+    }
+
+    async fn remove_volume(&self, name: &str) -> Result<()> {
+        if name.is_empty() {
+            return Ok(());
+        }
+        let docker = self.docker().await?;
+        let removed = match docker.inspect_volume(name).await {
+            Ok(volume) if !is_managed(Some(&volume.labels)) => return Ok(()),
+            Ok(_) => docker.remove_volume(name, None::<RemoveVolumeOptions>).await,
+            Err(error) => Err(error),
+        };
+        match removed {
+            Err(error) if status(&error) != Some(404) => Err(explain(error, "volume")),
+            _ => Ok(()),
+        }
+    }
+
     async fn remove_image(&self, image: &str) -> Result<()> {
         match self.docker().await?.remove_image(image, None::<RemoveImageOptions>, None).await {
             Err(error) if status(&error) != Some(404) => Err(explain(error, "image")),
@@ -414,18 +474,24 @@ fn body(
     labels: HashMap<String, String>,
 ) -> ContainerCreateBody {
     let env = spec.env.iter().map(|(name, value)| format!("{name}={}", value.expose()));
+    let ports = spec.ports.iter().map(|port| {
+        let binding = PortBinding { host_port: Some(port.server.to_string()), host_ip: None };
+        (format!("{}/tcp", port.container), Some(vec![binding]))
+    });
     let endpoint = EndpointSettings { aliases: Some(spec.aliases.clone()), ..Default::default() };
     ContainerCreateBody {
         image: Some(spec.image.clone()),
         env: Some(env.collect()),
         cmd: spec.command.clone(),
         labels: Some(labels),
+        exposed_ports: Some(ports.clone().map(|(port, _)| port).collect()),
         host_config: Some(HostConfig {
             network_mode: Some(network.clone()),
             memory: Some(spec.memory_mb as i64 * 1024 * 1024),
             nano_cpus: spec.cpu_milli.map(|milli| milli as i64 * 1_000_000),
             pids_limit: Some(MOST_PROCESSES),
             mounts: Some(spec.mounts.iter().map(to_mount).collect()),
+            port_bindings: Some(ports.clone().collect()),
             privileged: Some(false),
             security_opt: Some(vec!["no-new-privileges".into()]),
             // Raw network access would let an app pretend to be its neighbour.

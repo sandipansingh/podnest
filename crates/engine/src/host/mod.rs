@@ -84,8 +84,14 @@ pub trait Host: Send + Sync {
     /// Loads one image from the output of `docker save` or BuildKit's `type=docker`, and returns
     /// its ID.
     async fn load_image(&self, tar: BoxRead) -> Result<String>;
+    /// Downloads an image such as `postgres:17`, unless it is already on the server. The error of a
+    /// missing one is written for the person who chose it. Only public images for now.
+    async fn pull_image(&self, image: &str) -> Result<()>;
     /// Removing a missing image is fine.
     async fn remove_image(&self, image: &str) -> Result<()>;
+    /// Deletes a volume with its data, forever. Only volumes Podnest made are touched, and a missing
+    /// one is fine. `Error::Conflict` while a container uses it, even a stopped one.
+    async fn remove_volume(&self, name: &str) -> Result<()>;
     /// The disk that holds Docker's images and volumes. Fails when Docker does not answer.
     async fn disk(&self) -> Result<DiskSpace>;
 }
