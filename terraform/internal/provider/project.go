@@ -22,6 +22,8 @@ type projectModel struct {
 	Name      types.String `tfsdk:"name"`
 	Slug      types.String `tfsdk:"slug"`
 	CreatedAt types.Int64  `tfsdk:"created_at"`
+
+	ProductionEnvironmentID types.String `tfsdk:"production_environment_id"`
 }
 
 func newProjectResource() resource.Resource { return &projectResource{} }
@@ -43,6 +45,12 @@ func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"slug": schema.StringAttribute{
 				Computed:      true,
 				Description:   "Made from the first name. It stays when the project is renamed.",
+				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+			},
+			"production_environment_id": schema.StringAttribute{
+				Computed: true,
+				Description: "Every project has one. Put apps in it with this, not with the data source, " +
+					"which would make them again whenever the project changes.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			"created_at": schema.Int64Attribute{
@@ -70,6 +78,16 @@ func (r *projectResource) read(ctx context.Context, model *projectModel) (bool, 
 	model.Name = types.StringValue(row.Name)
 	model.Slug = types.StringValue(row.Slug)
 	model.CreatedAt = types.Int64Value(row.CreatedAt)
+	production, err := find(ctx, r.client, environmentsOf(row.ID), func(e environment) bool {
+		return e.Kind == "production"
+	})
+	if err != nil {
+		return false, err
+	}
+	model.ProductionEnvironmentID = types.StringNull()
+	if production != nil {
+		model.ProductionEnvironmentID = types.StringValue(production.ID)
+	}
 	return true, nil
 }
 

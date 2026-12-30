@@ -3,7 +3,6 @@
 # OpenTofu and Pulumi, and checks that a second run changes nothing.
 #
 # Needs go, cargo, curl, jq, python3, terraform and tofu. Pulumi is tested if `pulumi` is found.
-# The app part runs only once the server has the routes for apps, and says so when it does not.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
@@ -52,12 +51,6 @@ db.commit()
 PY
 
 api() { curl -s -o "$work/answer" -w '%{http_code}' -H "Authorization: Bearer $PODNEST_TOKEN" "$PODNEST_ENDPOINT/api/v1$1"; }
-apps=yes
-for path in /services /environments; do
-  [ "$(api "$path")" != 501 ] || apps=""
-done
-[ "$apps" ] || echo "NOT TESTED: apps and env vars. This server has not built /services and /environments yet."
-
 # What the server holds must match, not only what the tool says.
 project_is() { # project_is <id> <name, or "gone">
   local status
@@ -66,6 +59,16 @@ project_is() { # project_is <id> <name, or "gone">
     [ "$status" = 404 ] || { echo "project $1 is still there" >&2; exit 1; }
   else
     [ "$(jq -r .name "$work/answer")" = "$2" ] || { echo "project $1 is not named $2" >&2; exit 1; }
+  fi
+}
+app_is() { # app_is <id> <name, or "gone"> [memory_mb]
+  local status
+  status="$(api "/services/$1")"
+  if [ "$2" = gone ]; then
+    [ "$status" = 404 ] || { echo "app $1 is still there" >&2; exit 1; }
+  else
+    [ "$(jq -r '"\(.name) \(.settings.memory_mb)"' "$work/answer")" = "$2 $3" ] ||
+      { echo "app $1 is not $2 with $3 MB:" >&2; cat "$work/answer" >&2; exit 1; }
   fi
 }
 setting_is() {
@@ -88,8 +91,7 @@ for tool in terraform tofu; do
   say "$tool: $("$tool" version | head -1)"
   dir="$work/$tool"
   mkdir "$dir"
-  cp "$here/terraform/main.tf" "$dir/"
-  [ -z "$apps" ] || cp "$here/terraform/app.tf" "$dir/"
+  cp "$here"/terraform/*.tf "$dir/"
   run() { "$tool" -chdir="$dir" "$@" -no-color >"$work/$tool.log" 2>&1 || { cat "$work/$tool.log" >&2; exit 1; }; }
   vars() { echo -var "team_id=$team" -var "name=$1"; }
   unchanged() {
@@ -102,12 +104,18 @@ for tool in terraform tofu; do
   id="$("$tool" -chdir="$dir" show -json | jq -r '.values.root_module.resources[] | select(.address=="podnest_project.test").values.id')"
   project_is "$id" first
   setting_is first
+  value() { "$tool" -chdir="$dir" show -json | jq -r --arg at "$1" '.values.root_module.resources[] | select(.address==$at).values.id'; }
+  app="$(value podnest_app.test)"
+  var="$(value podnest_env_var.test)"
+  app_is "$app" "first web" 256
   echo "$tool: created"
   unchanged first
 
   run apply -auto-approve $(vars second)
   project_is "$id" second
   setting_is second
+  # memory_mb left the file, so it is back at its default.
+  app_is "$app" "second web" 512
   ! grep -q "not-a-real-secret" "$work/$tool.log" || { echo "$tool printed a secret" >&2; exit 1; }
   echo "$tool: changed"
   unchanged second
@@ -118,21 +126,18 @@ for tool in terraform tofu; do
   echo "$tool: imported"
   unchanged second
 
-  if [ "$apps" ]; then
-    app="$("$tool" -chdir="$dir" show -json | jq -r '.values.root_module.resources[] | select(.address=="podnest_app.test").values.id')"
-    var="$("$tool" -chdir="$dir" show -json | jq -r '.values.root_module.resources[] | select(.address=="podnest_env_var.test").values.id')"
-    run state rm podnest_app.test podnest_env_var.test
-    run import $(vars second) podnest_app.test "$app"
-    run import $(vars second) podnest_env_var.test "$app/$var"
-    # Podnest never gives a secret back, so the first run after an import writes it again.
-    run apply -auto-approve $(vars second)
-    echo "$tool: app and env var imported"
-    unchanged second
-  fi
+  run state rm podnest_app.test podnest_env_var.test
+  run import $(vars second) podnest_app.test "$app"
+  run import $(vars second) podnest_env_var.test "$app/$var"
+  # Podnest never gives a secret back, so the first run after an import writes it again.
+  run apply -auto-approve $(vars second)
+  echo "$tool: app and env var imported"
+  unchanged second
 
   run destroy -auto-approve $(vars second)
   project_is "$id" gone
   setting_is gone
+  app_is "$app" gone
   echo "$tool: removed"
 done
 
@@ -144,8 +149,7 @@ say "pulumi $(pulumi version 2>/dev/null | head -1)"
 export PULUMI_HOME="${PULUMI_HOME:-$work/pulumi-home}" PULUMI_BACKEND_URL="file://$work/pulumi-state" \
   PULUMI_CONFIG_PASSPHRASE=only-for-this-test PULUMI_SKIP_UPDATE_CHECK=true
 mkdir "$work/pulumi-state" "$work/pulumi"
-cp "$here/pulumi/Pulumi.yaml" "$work/pulumi/"
-[ -z "$apps" ] || cat "$here/pulumi/app.yaml" >>"$work/pulumi/Pulumi.yaml"
+cat "$here/pulumi/Pulumi.yaml" "$here/pulumi/app.yaml" >"$work/pulumi/Pulumi.yaml"
 cd "$work/pulumi"
 run() { "$@" --non-interactive >"$work/pulumi.log" 2>&1 || { cat "$work/pulumi.log" >&2; exit 1; }; }
 # The same provider, through Pulumi's bridge for Terraform providers.
@@ -175,29 +179,20 @@ setting_is fourth
 echo "pulumi: changed"
 unchanged
 
-# Projects and settings have nothing that depends on them once the app is gone.
-if [ -z "$apps" ]; then
-  run pulumi state delete "$(resource test urn)" --yes
-  run pulumi import podnest:index/project:Project test "$id" --yes --protect=false --generate-code=false
-  run pulumi state delete "$(resource setting urn)" --yes
-  run pulumi import podnest:index/setting:Setting setting name --yes --protect=false --generate-code=false
-  echo "pulumi: imported"
-  unchanged
-else
-  app="$(resource web id)"
-  var="$(resource apiKey id)"
-  run pulumi state delete "$(resource apiKey urn)" --yes
-  run pulumi state delete "$(resource web urn)" --yes
-  run pulumi import podnest:index/app:App web "$app" --yes --protect=false --generate-code=false
-  run pulumi import podnest:index/envVar:EnvVar apiKey "$app/$var" --yes --protect=false --generate-code=false
-  run pulumi up --yes --skip-preview
-  echo "pulumi: app and env var imported"
-  unchanged
-fi
+app="$(resource web id)"
+var="$(resource apiKey id)"
+run pulumi state delete "$(resource apiKey urn)" --yes
+run pulumi state delete "$(resource web urn)" --yes
+run pulumi import podnest:index/app:App web "$app" --yes --protect=false --generate-code=false
+run pulumi import podnest:index/envVar:EnvVar apiKey "$app/$var" --yes --protect=false --generate-code=false
+run pulumi up --yes --skip-preview
+echo "pulumi: app and env var imported"
+unchanged
 
 run pulumi destroy --yes --skip-preview
 project_is "$id" gone
 setting_is gone
+app_is "$app" gone
 echo "pulumi: removed"
 
 say "All passed"
