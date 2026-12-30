@@ -5,7 +5,6 @@
 //! shares with nobody but Caddy. Caddy needs `Tunnel::tls` for its sites then.
 
 mod cloudflare;
-mod token;
 
 use std::{collections::HashMap, net::Ipv4Addr, sync::Arc, time::Duration};
 
@@ -23,6 +22,7 @@ use bollard::{
     },
 };
 use futures_util::TryStreamExt;
+use podnest_actions::areas::tunnel::find_token;
 use podnest_core::{Error, OrInternal, Result, Secret};
 
 pub use cloudflare::{Cloudflare, NewTunnel, Pointed};
@@ -80,7 +80,7 @@ impl Tunnel {
     /// Makes sure the tunnel runs with this token, and that it reaches Caddy. Doing it again
     /// repairs what is missing, and leaves a tunnel alone that is as it should be.
     pub async fn switch_on(&self, token: &Secret) -> Result<()> {
-        let token = token::find(token)?;
+        let token = find_token(token)?;
         let docker = Docker::connect_with_local_defaults().internal()?;
         self.ensure_image(&docker).await?;
         self.ensure_network(&docker).await?;

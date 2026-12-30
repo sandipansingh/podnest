@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 anyhow = "1"
 async-trait = "0.1"
+base64 = "0.23"
 inventory = "0.3"
 podnest-core = { path = "../core" }
 podnest-db = { path = "../db" }
