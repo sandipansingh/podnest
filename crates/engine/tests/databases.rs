@@ -2,6 +2,7 @@
 
 use std::{path::Path, process::Command, sync::Arc, time::Duration};
 
+use podnest_actions::areas::databases::password_place;
 use podnest_core::{Config, ContainerSpec, Secret, SecretBox, new_id};
 use podnest_db::{
     Db,
@@ -12,7 +13,7 @@ use podnest_db::{
     values::Json,
 };
 use podnest_engine::{
-    databases::{Databases, next_password_place, password_place},
+    databases::Databases,
     host::{ENVIRONMENT, Host, LocalHost},
 };
 use serde_json::{Value, json};
@@ -179,7 +180,7 @@ impl Shop {
     }
 
     async fn ask_for_password(&self, password: &str) {
-        let place = next_password_place(&self.database);
+        let place = password_place(&self.database);
         let sealed = self.secrets.seal(password.as_bytes(), &place).unwrap();
         let tx = self.db.begin_write().await.unwrap();
         let mut row = self.row().await.into_active_model();
@@ -262,6 +263,13 @@ async fn a_database_keeps_its_data() {
         assert_ne!(shop.container().await.unwrap(), first);
         let memory = docker(&["inspect", "-f", "{{.HostConfig.Memory}}", &shop.name]).unwrap();
         assert_eq!(memory, (300 * 1024 * 1024).to_string());
+        assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+
+        // A person asked for a restart.
+        let second = shop.container().await.unwrap();
+        shop.settings(json!({ "memory_mb": 300, "restarted_at": 5 })).await;
+        shop.apply().await.unwrap();
+        assert_ne!(shop.container().await.unwrap(), second);
         assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
     })
     .await;

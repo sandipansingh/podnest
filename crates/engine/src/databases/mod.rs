@@ -15,6 +15,7 @@ use std::{
 
 use anyhow::{Context, anyhow};
 use futures_util::{StreamExt, TryStreamExt, stream};
+use podnest_actions::areas::databases::{Settings, password_place};
 use podnest_core::{ContainerSpec, Error, OrInternal, Result, Secret, SecretBox};
 use podnest_db::{
     Db,
@@ -27,7 +28,6 @@ use podnest_integrations::{
     Settings as ProviderSettings,
     databases::{DatabaseEngine, DbSpec},
 };
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::time::{Instant, sleep};
 
@@ -44,33 +44,6 @@ const ASK_EVERY: Duration = Duration::from_millis(500);
 /// After this many crashes it will not start by itself.
 const MOST_CRASHES: u32 = 3;
 const REPAIR_AT_ONCE: usize = 4;
-
-/// Where `databases.password_sealed` was sealed for.
-pub fn password_place(database_id: &str) -> String {
-    format!("databases.password:{database_id}")
-}
-
-/// Where `databases.next_password_sealed` was sealed for.
-pub fn next_password_place(database_id: &str) -> String {
-    format!("databases.next_password:{database_id}")
-}
-
-/// What `services.settings` holds for a database.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(default)]
-struct Settings {
-    /// Instead of the engine's own image.
-    image: Option<String>,
-    memory_mb: u64,
-    cpu_milli: Option<u64>,
-    stopped: bool,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self { image: None, memory_mb: 1024, cpu_milli: None, stopped: false }
-    }
-}
 
 /// A database with everything needed to talk to it. The commands of `engine` run in the container
 /// named `spec.name`.
@@ -123,12 +96,12 @@ impl Rows {
     /// Changes whenever the container must be replaced. It is a label, so it only holds a
     /// fingerprint, and of the password only the sealed form goes into it.
     fn made_from(&self) -> String {
-        let Settings { image, memory_mb, cpu_milli, stopped: _ } = &self.settings;
+        let Settings { limits, stopped: _, restarted_at } = &self.settings;
         let sealed = self.database.password_sealed.as_ref().map(Sealed::as_str);
         let parts = (
             (&self.database.engine, &self.database.version, sealed),
             (self.database.public_port, self.database.tls),
-            (image, memory_mb, cpu_milli),
+            (&limits.image, limits.memory_mb, limits.cpu_milli, restarted_at),
         );
         Sha256::digest(format!("{parts:?}")).iter().map(|byte| format!("{byte:02x}")).collect()
     }
@@ -266,10 +239,7 @@ impl Databases {
             .one(db)
             .await?
             .with_context(|| format!("the database {service_id} has no volume"))?;
-        let settings = match &service.settings.0 {
-            serde_json::Value::Null => Settings::default(),
-            settings => serde_json::from_value(settings.clone()).internal()?,
-        };
+        let settings = Settings::read(&service)?;
         Ok(Rows { service, database, volume, settings })
     }
 
@@ -288,8 +258,8 @@ impl Databases {
             password: self.unseal(database.password_sealed.as_ref(), &place)?,
             database: database.database_name.clone().unwrap_or_default(),
             volume: volume.id.clone(),
-            memory_mb: settings.memory_mb,
-            cpu_milli: settings.cpu_milli,
+            memory_mb: settings.limits.memory_mb,
+            cpu_milli: settings.limits.cpu_milli,
         };
         Ok(OpenDatabase { engine, spec })
     }
@@ -302,7 +272,7 @@ impl Databases {
 
     fn container(rows: &Rows, open: &OpenDatabase) -> ContainerSpec {
         let mut spec = open.engine.container(&open.spec);
-        if let Some(image) = &rows.settings.image {
+        if let Some(image) = &rows.settings.limits.image {
             spec.image.clone_from(image);
         }
         spec.labels.extend(BTreeMap::from([
@@ -389,8 +359,9 @@ impl Databases {
     async fn change_password(&self, rows: &mut Rows) -> Result<()> {
         let mut open = self.open_rows(rows)?;
         let id = rows.database.id.clone();
+        let place = password_place(&id);
         let sealed = rows.database.next_password_sealed.clone();
-        let next = self.unseal(sealed.as_ref(), &next_password_place(&id))?;
+        let next = self.unseal(sealed.as_ref(), &place)?;
 
         let command = open.engine.set_password(&open.spec, &next);
         let first = self.host.exec(&open.spec.name, &command).await?;
@@ -408,16 +379,16 @@ impl Databases {
             }
         }
 
-        let current = self.secrets.seal(next.expose().as_bytes(), &password_place(&id))?;
         let tx = self.db.begin_write().await?;
         let row = databases::Entity::find_by_id(&id).one(&*tx).await?;
         let row = row.ok_or_else(|| Error::not_found("database"))?;
         // An even newer one may have been asked for meanwhile. It stays for the next `apply`.
-        let next = row.next_password_sealed.filter(|next| Some(next) != sealed.as_ref());
+        let newer = row.next_password_sealed.filter(|next| Some(next) != sealed.as_ref());
         rows.database = databases::ActiveModel {
             id: Set(id),
-            password_sealed: Set(Some(current.into())),
-            next_password_sealed: Set(next),
+            // Both are sealed for the same place. Undo recognises the password by its sealed form.
+            password_sealed: Set(sealed),
+            next_password_sealed: Set(newer),
             ..Default::default()
         }
         .update(&*tx)
