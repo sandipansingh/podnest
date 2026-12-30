@@ -87,7 +87,6 @@ async fn doctor_sees_that_engine_is_off() {
     .await;
 }
 
-#[ignore = "waits for the routes of services in PR 58, and passes with them"]
 #[tokio::test(flavor = "multi_thread")]
 async fn an_app_is_made_and_gets_its_settings() {
     both(|db| async move {

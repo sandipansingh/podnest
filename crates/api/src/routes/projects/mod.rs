@@ -6,22 +6,24 @@ use axum::{
     http::Method,
 };
 use podnest_actions::{
-    Target,
-    areas::projects::{CreateProject, DeleteProject, ProjectRef, RenameProject},
+    Ref, Target,
+    areas::environments::{CreateEnvironment, DeleteEnvironment, Place, RenameEnvironment},
+    areas::projects::{CreateProject, DeleteProject, RenameProject},
 };
 use podnest_core::{Error, created_at_ms};
 use podnest_db::{
-    entities::projects,
+    entities::{environments, projects},
     kinds::EnvironmentKind,
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::routes;
 
 use crate::{
-    Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, PlanOnly, Query, Routes,
+    Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, Places, PlanOnly, Query,
+    Routes,
     later::{self, Id},
     list::{Order, PageQuery},
 };
@@ -46,10 +48,11 @@ pub fn routes() -> Routes {
                 "Import an export",
             ),
         ])
-        .planned(later::crud::<Environment, NewEnvironment, EditEnvironment>(
-            "/environments",
-            "environments",
-        ))
+        .read(routes!(list_environments))
+        .read(routes!(read_environment))
+        .change::<CreateEnvironment>(routes!(create_environment))
+        .change::<RenameEnvironment>(routes!(rename_environment))
+        .change::<DeleteEnvironment>(routes!(delete_environment))
         .planned(later::crud::<Tag, NewTag, EditTag>("/tags", "tags"))
 }
 
@@ -137,7 +140,7 @@ async fn create(
     caller: Caller,
     Query(plan): Query<PlanOnly>,
     Body(new): Body<NewProject>,
-) -> Result<ChangeAnswer<ProjectRef>, ApiError> {
+) -> Result<ChangeAnswer<Ref>, ApiError> {
     caller.change(&state, plan, CreateProject::new(new.team_id, new.name)).await
 }
 
@@ -156,7 +159,7 @@ async fn rename(
     Path(id): Path<String>,
     Query(plan): Query<PlanOnly>,
     Body(edit): Body<EditProject>,
-) -> Result<ChangeAnswer<ProjectRef>, ApiError> {
+) -> Result<ChangeAnswer<Ref>, ApiError> {
     caller.change(&state, plan, RenameProject { id, name: edit.name }).await
 }
 
@@ -168,7 +171,7 @@ async fn delete(
     caller: Caller,
     Path(id): Path<String>,
     Query(plan): Query<PlanOnly>,
-) -> Result<ChangeAnswer<ProjectRef>, ApiError> {
+) -> Result<ChangeAnswer<Ref>, ApiError> {
     caller.change(&state, plan, DeleteProject { id }).await
 }
 
@@ -191,8 +194,58 @@ pub struct Environment {
     pub project_id: String,
     pub name: String,
     pub kind: EnvironmentKind,
-    /// Only people who may change it can deploy to it.
-    pub locked: bool,
+}
+
+impl From<&environments::Model> for Environment {
+    fn from(row: &environments::Model) -> Self {
+        Self {
+            id: row.id.clone(),
+            project_id: row.project_id.clone(),
+            name: row.name.clone(),
+            kind: row.kind,
+        }
+    }
+}
+
+/// Only what is in one project.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct InProject {
+    project_id: Option<String>,
+}
+
+/// Environments you can see
+#[utoipa::path(get, path = "/environments", operation_id = "list_environments",
+    params(PageQuery, InProject), responses((status = 200, body = Page<Environment>)))]
+async fn list_environments(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(page): Query<PageQuery>,
+    Query(within): Query<InProject>,
+) -> Answer<Page<Environment>> {
+    let db = state.cx.db.read();
+    let places = Places::load(db, &caller.access).await?;
+    let ids = places.with(&caller.access, "environments.read", "environment");
+    let mut rows = environments::Entity::find().filter(environments::Column::Id.is_in(ids));
+    if let Some(project_id) = within.project_id {
+        rows = rows.filter(environments::Column::ProjectId.eq(project_id));
+    }
+    let id_of = |row: &environments::Model| row.id.clone();
+    let show = |row: environments::Model| Some((&row).into());
+    Ok(Json(page.read(db, rows, environments::Column::Id, Order::OldestFirst, id_of, show).await?))
+}
+
+/// One environment
+#[utoipa::path(get, path = "/environments/{id}", operation_id = "read_environment",
+    params(("id" = String, Path)), responses((status = 200, body = Environment)))]
+async fn read_environment(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Answer<Environment> {
+    let place = Place::find_active(state.cx.db.read(), &id).await?;
+    caller.require("environments.read", &place.target("environment", &id))?;
+    Ok(Json((&place.environment).into()))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -201,10 +254,47 @@ pub struct NewEnvironment {
     pub name: String,
 }
 
+/// Create an environment
+#[utoipa::path(post, path = "/environments", operation_id = "create_environment",
+    request_body = NewEnvironment, responses((status = 200, body = Changed<Id>)))]
+async fn create_environment(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<NewEnvironment>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, CreateEnvironment::new(new.project_id, new.name)).await
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct EditEnvironment {
-    pub name: Option<String>,
-    pub locked: Option<bool>,
+    pub name: String,
+}
+
+/// Rename an environment
+#[utoipa::path(patch, path = "/environments/{id}", operation_id = "change_environment",
+    params(("id" = String, Path)), request_body = EditEnvironment,
+    responses((status = 200, body = Changed<Id>)))]
+async fn rename_environment(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(edit): Body<EditEnvironment>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, RenameEnvironment { id, name: edit.name }).await
+}
+
+/// Move an environment to the bin
+#[utoipa::path(delete, path = "/environments/{id}", operation_id = "delete_environment",
+    params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
+async fn delete_environment(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, DeleteEnvironment { id }).await
 }
 
 #[derive(Debug, Serialize, ToSchema)]
