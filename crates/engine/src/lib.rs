@@ -5,4 +5,5 @@ pub mod databases;
 pub mod host;
 pub mod network;
 pub mod routes;
+pub mod saml;
 pub mod start;

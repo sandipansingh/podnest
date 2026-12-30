@@ -39,7 +39,7 @@ use super::{
     output::{BuildLog, Lines, Progress, port_of_image},
     source,
 };
-use crate::host::{Host, MANAGED};
+use crate::host::Host;
 
 /// Version 0.35.2.
 const IMAGE: &str =
@@ -573,12 +573,10 @@ fn apart(id: &str) -> String {
     format!("podnest-{id}")
 }
 
-fn labels(role: &str) -> HashMap<String, String> {
-    HashMap::from([
-        (MANAGED.into(), "true".into()),
-        // Tells the builder apart from apps.
-        ("dev.podnest.role".into(), role.into()),
-    ])
+/// Marks Podnest's own helpers, so that the uninstaller removes them even when the user keeps their
+/// apps. Only apps get `MANAGED`.
+fn labels(part: &str) -> HashMap<String, String> {
+    HashMap::from([("dev.podnest.part".into(), part.into())])
 }
 
 fn now_seconds() -> u64 {
