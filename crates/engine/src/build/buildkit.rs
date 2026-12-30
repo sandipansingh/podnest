@@ -143,7 +143,7 @@ impl Work {
     ) -> Result<Built> {
         let inner = &self.kit.0;
         let began = now_seconds();
-        inner.upload(&inner.name, "/", &format!("work/{}", self.id), recipe).await?;
+        inner.upload(&inner.name, "/", &format!("work/{}", self.id), req.app(), recipe).await?;
 
         let mut env = vec![];
         let mut command: Vec<String> = [
@@ -268,7 +268,7 @@ impl Work {
             args: vec![],
             asks_for_secrets: false,
         };
-        inner.upload(&name, "/", "podnest", &recipe).await?;
+        inner.upload(&name, "/", "podnest", "", &recipe).await?;
         docker.start_container(&name, None).await.internal()?;
 
         let options = LogsOptionsBuilder::default().follow(true).stdout(true).stderr(true).build();
@@ -401,13 +401,22 @@ impl Inner {
     }
 
     /// Packs the files and sends them without keeping them all in memory.
-    async fn upload(&self, container: &str, to: &str, prefix: &str, recipe: &Recipe) -> Result<()> {
+    async fn upload(
+        &self,
+        container: &str,
+        to: &str,
+        prefix: &str,
+        app: &str,
+        recipe: &Recipe,
+    ) -> Result<()> {
         let (write, read) = tokio::io::duplex(256 * 1024);
-        let (prefix, context) = (prefix.to_owned(), recipe.context.clone());
+        let (prefix, app) = (prefix.to_owned(), app.to_owned());
+        let context = recipe.context.clone();
         let extra = recipe.extra.clone();
         let write = SyncIoBridge::new(write);
-        let pack =
-            tokio::task::spawn_blocking(move || source::pack(write, &prefix, &context, &extra));
+        let pack = tokio::task::spawn_blocking(move || {
+            source::pack(write, &prefix, &app, &context, &extra)
+        });
         let options = UploadToContainerOptionsBuilder::default().path(to).build();
         let body = body_try_stream(ReaderStream::with_capacity(read, 64 * 1024));
         let sent = self.docker.upload_to_container(container, Some(options), body).await;

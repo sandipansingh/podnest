@@ -1,7 +1,7 @@
 use sea_orm::entity::prelude::*;
 
 use crate::kinds::{DeployState, DeployTrigger};
-use crate::values::Sealed;
+use crate::values::{Json, Sealed};
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "deploys")]
@@ -19,6 +19,8 @@ pub struct Model {
     pub url_id: String,
     /// The env vars it was built with, as sealed JSON.
     pub env_sealed: Option<Sealed>,
+    /// The settings of the app at that time. `port` is the real one once the image is built.
+    pub settings: Json,
     pub trigger: DeployTrigger,
     pub actor_id: Option<String>,
     pub tries: i64,
