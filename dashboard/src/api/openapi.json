@@ -103,6 +103,7 @@
             "type": "array"
           },
           "project_id": {
+            "description": "Empty means every project of the team.",
             "type": [
               "string",
               "null"
@@ -112,6 +113,7 @@
             "type": "string"
           },
           "user_id": {
+            "description": "Whose key it is. It can never do more than this person.",
             "type": "string"
           }
         },
@@ -540,6 +542,39 @@
             },
             "required": [
               "id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
+      "Changed_MadeApiKey": {
+        "allOf": [
+          {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "token": {
+                "description": "Shown only this once",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "token"
             ],
             "type": "object"
           },
@@ -1942,6 +1977,7 @@
       "NewApiKey": {
         "properties": {
           "expires_at": {
+            "description": "Leave it out for a key that does not expire.",
             "format": "int64",
             "type": [
               "integer",
@@ -1952,12 +1988,14 @@
             "type": "string"
           },
           "permissions": {
+            "description": "Such as `deploys.create`, `projects.*` or `*.read`. Only what you may do yourself.",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "project_id": {
+            "description": "Leave it out for every project of the team.",
             "type": [
               "string",
               "null"
@@ -2647,6 +2685,76 @@
           "provider",
           "name",
           "events"
+        ],
+        "type": "object"
+      },
+      "Page_ApiKey": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "expires_at": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "last_used_at": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "permissions": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "project_id": {
+                  "description": "Empty means every project of the team.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "team_id": {
+                  "type": "string"
+                },
+                "user_id": {
+                  "description": "Whose key it is. It can never do more than this person.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "team_id",
+                "user_id",
+                "name",
+                "permissions"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -4307,17 +4415,21 @@
     },
     "/api-keys": {
       "get": {
-        "operationId": "get_api_keys",
+        "operationId": "list_api_keys",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -4331,39 +4443,17 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/ApiKey"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_ApiKey"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "API keys",
-        "x-podnest-planned": true
+        "summary": "API keys of your teams"
       },
       "post": {
-        "operationId": "post_api_keys",
+        "description": "Only a signed-in person can do this, not a key.",
+        "operationId": "create_api_key",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -4390,26 +4480,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/MadeApiKey"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_MadeApiKey"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -4457,12 +4531,31 @@
           }
         },
         "summary": "Create an API key",
-        "x-podnest-planned": true
+        "x-podnest-action": "api_keys.create",
+        "x-podnest-permission": "me.api_keys"
+      }
+    },
+    "/api-keys/current": {
+      "get": {
+        "operationId": "read_current_api_key",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKey"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The API key that sends this request"
       }
     },
     "/api-keys/{id}": {
       "delete": {
-        "operationId": "delete_api_keys_id",
+        "description": "It stops working at once. Your own needs no permission.",
+        "operationId": "delete_api_key",
         "parameters": [
           {
             "in": "path",
@@ -4487,26 +4580,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -4554,10 +4631,11 @@
           }
         },
         "summary": "Delete an API key",
-        "x-podnest-planned": true
+        "x-podnest-action": "api_keys.delete",
+        "x-podnest-permission": "api_keys.delete"
       },
       "get": {
-        "operationId": "get_api_keys_id",
+        "operationId": "read_api_key",
         "parameters": [
           {
             "in": "path",
@@ -4576,15 +4654,14 @@
                   "$ref": "#/components/schemas/ApiKey"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "One API key",
-        "x-podnest-planned": true
+        "summary": "One API key"
       },
       "patch": {
-        "operationId": "patch_api_keys_id",
+        "description": "Only a signed-in person can do this, not a key.",
+        "operationId": "change_api_key",
         "parameters": [
           {
             "in": "path",
@@ -4619,26 +4696,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -4685,8 +4746,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change an API key",
-        "x-podnest-planned": true
+        "summary": "Change your own API key",
+        "x-podnest-action": "api_keys.change",
+        "x-podnest-permission": "me.api_keys"
       }
     },
     "/audit-events": {
