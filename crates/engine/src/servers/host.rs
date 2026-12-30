@@ -11,7 +11,10 @@ use super::{
     set_up::{Places, set_up},
 };
 use crate::{
-    host::{BoxRead, ContainerState, DiskSpace, ExecOutput, Host, LocalHost},
+    host::{
+        BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, LocalHost,
+        ServerUsage, of_server,
+    },
     routes::Caddy,
 };
 
@@ -21,6 +24,9 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 const DISK: &str = "dir=$(docker info -f '{{.DockerRootDir}}') && [ -n \"$dir\" ] || exit 1
 [ -d \"$dir\" ] || dir=/
 df -Pk \"$dir\"";
+
+const USAGE: &str = "cat /proc/stat && echo ---- && cat /proc/meminfo";
+const BETWEEN: &str = "\n----\n";
 
 /// Docker on another server. It is the same code as for this one, led through SSH.
 pub struct SshHost {
@@ -127,6 +133,35 @@ impl Host for SshHost {
 
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
         self.there(self.streams.exec(id, command)).await
+    }
+
+    async fn exec_stream(
+        &self,
+        id: &str,
+        command: &[String],
+        input: Option<BoxRead>,
+    ) -> Result<BoxRead> {
+        self.there(self.streams.exec_stream(id, command, input)).await
+    }
+
+    async fn pull_image(&self, image: &str) -> Result<()> {
+        self.there(self.streams.pull_image(image)).await
+    }
+
+    async fn remove_volume(&self, name: &str) -> Result<()> {
+        self.there(self.calls.remove_volume(name)).await
+    }
+
+    async fn usage(&self) -> Result<Vec<ContainerUsage>> {
+        self.there(self.calls.usage()).await
+    }
+
+    /// Not from `LocalHost`, which reads the files of the server Podnest runs on.
+    async fn server_usage(&self) -> Result<ServerUsage> {
+        let output = self.link.run(USAGE, b"", TIMEOUT).await?;
+        let output = String::from_utf8_lossy(&output.out);
+        let read = output.split_once(BETWEEN).and_then(|(stat, memory)| of_server(stat, memory));
+        Ok(read.with_context(|| format!("/proc on {} is unknown", self.link.login().host))?)
     }
 
     async fn load_image(&self, tar: BoxRead) -> Result<String> {

@@ -31,12 +31,13 @@ use podnest_db::{
     testing::both,
 };
 use podnest_engine::{
-    host::{ENVIRONMENT, Host, LocalHost},
+    host::{ENVIRONMENT, Host, LocalHost, ServerUsage},
     monitoring::{self, Watch},
     network::next_subnet,
     routes::{Caddy, Site, SiteTarget, Tls},
     servers::{Login, Places, Servers, SshHost, first_contact},
 };
+use tokio::io::AsyncReadExt;
 
 const IMAGE: &str = "busybox:1.37";
 const CADDY: &str = "caddy:2.11.9-alpine";
@@ -77,12 +78,11 @@ struct Machine {
 impl Machine {
     /// `options` are for its SSH server, such as `AllowStreamLocalForwarding=no`.
     async fn start(options: &[&str]) -> Self {
-        Self::start_with(options, None).await
+        Self::start_with(options, &[]).await
     }
 
-    /// `shared` is a folder that has the same path there. Its Docker runs on this computer, so a
-    /// socket that a container makes appears here.
-    async fn start_with(options: &[&str], shared: Option<&Path>) -> Self {
+    /// `volumes` are for its container, such as `/here:/there`.
+    async fn start_with(options: &[&str], volumes: &[String]) -> Self {
         static BUILT: OnceLock<()> = OnceLock::new();
         BUILT.get_or_init(|| {
             let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/machine");
@@ -100,10 +100,7 @@ impl Machine {
         let (publish, socket) =
             (format!("127.0.0.1:{port}:22"), format!("{}:/var/run/docker.sock", second_docker()));
         let mut args = vec!["run", "-d", "--name", &machine.name, "-p", &publish, "-v", &socket];
-        let shared = shared.map(|path| format!("{0}:{0}", path.display()));
-        if let Some(shared) = &shared {
-            args.extend(["-v", shared]);
-        }
+        args.extend(volumes.iter().flat_map(|volume| ["-v", volume]));
         args.push(MACHINE);
         args.extend(options.iter().flat_map(|option| ["-o", option]));
         // The first one counts.
@@ -366,7 +363,10 @@ impl Install {
     /// The server is added, but not checked yet.
     async fn new(db: Db, user: &str) -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let machine = Machine::start_with(&[], Some(folder.path())).await;
+        // The folder has the same path there. Its Docker runs on this computer, so a socket that a
+        // container makes appears here.
+        let shared = format!("{0}:{0}", folder.path().display());
+        let machine = Machine::start_with(&[], &[shared]).await;
         // Its Docker may be shared with other tests, so the names and ports are its own.
         let place = |name: &str| folder.path().join(name).to_str().unwrap().to_owned();
         let places = Places {
@@ -493,6 +493,60 @@ async fn serves_an_app(install: Install) {
     assert_eq!(answer.unwrap(), "hi");
     // Networks with a container in them cannot be removed.
     there(&["rm", "-fv", &install.places.caddy]).unwrap();
+}
+
+/// The machine is a container on this computer, so only made-up numbers show where they are from.
+#[tokio::test]
+async fn the_usage_is_that_of_the_other_server() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut volumes = Vec::new();
+    for (name, text) in [
+        ("stat", "cpu  100 0 0 400 0 0 0 0 0 0\ncpu0 100 0 0 400 0 0 0 0 0 0\n"),
+        ("meminfo", "MemTotal:  1000 kB\nMemFree:  100 kB\nMemAvailable:  600 kB\n"),
+    ] {
+        std::fs::write(folder.path().join(name), text).unwrap();
+        volumes.push(format!("{}/{name}:/proc/{name}:ro", folder.path().display()));
+    }
+    let machine = Machine::start_with(&[], &volumes).await;
+    let usage = machine.host("root").await.server_usage().await.unwrap();
+    assert_eq!(
+        usage,
+        ServerUsage {
+            cpu_busy_ns: 1_000_000_000,
+            cpu_idle_ns: 4_000_000_000,
+            memory_total_bytes: 1000 * 1024,
+            memory_used_bytes: 400 * 1024,
+        }
+    );
+}
+
+/// A database's dump and its way back.
+#[tokio::test]
+async fn data_streams_in_and_out_of_a_container() {
+    let machine = Machine::start(&[]).await;
+    let host = machine.host("root").await;
+    let env = Env::new(&host).await;
+    host.pull_image(IMAGE).await.unwrap();
+    let mut spec = env.spec("db", "sleep 60");
+    let volume = format!("{}-data", spec.name);
+    spec.mounts = vec![Mount { source: volume.clone(), target: "/data".into(), read_only: false }];
+    let id = host.start(&spec).await.unwrap();
+    let usage = host.usage().await.unwrap();
+    assert!(usage.iter().any(|one| one.id == id && one.memory_bytes > 0), "{usage:?}");
+
+    let sh = |script: &str| ["sh", "-c", script].map(str::to_owned);
+    let dump = vec![b'x'; 5_000_000];
+    let input = Box::pin(std::io::Cursor::new(dump.clone()));
+    let mut save = host.exec_stream(&id, &sh("cat > /data/dump"), Some(input)).await.unwrap();
+    save.read_to_end(&mut Vec::new()).await.unwrap();
+    let mut read = host.exec_stream(&id, &sh("cat /data/dump"), None).await.unwrap();
+    let mut back = Vec::new();
+    read.read_to_end(&mut back).await.unwrap();
+    assert!(back == dump, "{} bytes came back", back.len());
+
+    host.remove(&id).await.unwrap();
+    host.remove_volume(&volume).await.unwrap();
+    assert!(there(&["volume", "inspect", &volume]).is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]

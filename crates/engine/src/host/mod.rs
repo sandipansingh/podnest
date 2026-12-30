@@ -15,6 +15,7 @@ use podnest_core::{ContainerSpec, Error, LogLine, Result};
 use tokio::io::AsyncRead;
 
 pub use local::LocalHost;
+pub(crate) use usage::of_server;
 
 /// On every container, network and volume Podnest makes, with the value `true`. The uninstaller
 /// finds them by it.
