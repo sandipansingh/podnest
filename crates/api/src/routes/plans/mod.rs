@@ -5,14 +5,15 @@ use axum::{
     extract::{Path, State},
 };
 use podnest_actions::Target;
+use podnest_core::Error;
 use podnest_db::{
     entities::plans,
     kinds::PlanState,
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::routes;
 
 use crate::{
@@ -22,7 +23,11 @@ use crate::{
 };
 
 pub fn routes() -> Routes {
-    Routes::new().read(routes!(list)).read(routes!(approve)).read(routes!(reject))
+    Routes::new()
+        .read(routes!(list))
+        .read(routes!(read))
+        .read(routes!(approve))
+        .read(routes!(reject))
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -40,45 +45,98 @@ pub struct Plan {
     pub expires_at: i64,
 }
 
+impl Plan {
+    fn new(row: plans::Model, now_ms: i64) -> Self {
+        // An old plan is only marked as expired when someone tries to decide it.
+        let over = row.state == PlanState::Waiting && row.expires_at <= now_ms;
+        Self {
+            id: row.id,
+            team_id: row.team_id,
+            actor_type: row.actor_type,
+            actor_id: row.actor_id,
+            action: row.action,
+            preview: row.preview.0,
+            state: if over { PlanState::Expired } else { row.state },
+            decided_by: row.decided_by,
+            decided_at: row.decided_at,
+            expires_at: row.expires_at,
+        }
+    }
+}
+
+/// Everyone sees their own plans, also a key that may do nothing but its one job.
+fn require_read(caller: &Caller, plan: &plans::Model) -> Result<(), Error> {
+    let target = Target {
+        team_id: plan.team_id.clone(),
+        project_id: None,
+        environment_id: None,
+        kind: "plan",
+        id: Some(plan.id.clone()),
+    };
+    if plan.actor_id == caller.actor.id && caller.access.sees_team(&plan.team_id) {
+        return Ok(());
+    }
+    caller.require("plans.read", &target)
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct Filter {
+    /// Only plans in this state, such as `waiting`.
+    #[param(inline)]
+    state: Option<PlanState>,
+}
+
+impl Filter {
+    fn condition(&self, now_ms: i64) -> Condition {
+        let state = |state: PlanState| Condition::all().add(plans::Column::State.eq(state));
+        match self.state {
+            None => Condition::all(),
+            Some(PlanState::Waiting) => {
+                state(PlanState::Waiting).add(plans::Column::ExpiresAt.gt(now_ms))
+            }
+            Some(PlanState::Expired) => Condition::any()
+                .add(state(PlanState::Expired))
+                .add(state(PlanState::Waiting).add(plans::Column::ExpiresAt.lte(now_ms))),
+            Some(other) => state(other),
+        }
+    }
+}
+
 /// Plans, newest first
-#[utoipa::path(get, path = "/plans", operation_id = "list_plans", params(PageQuery),
+#[utoipa::path(get, path = "/plans", operation_id = "list_plans", params(PageQuery, Filter),
     responses((status = 200, body = Page<Plan>)))]
 async fn list(
     State(state): State<AppState>,
     caller: Caller,
     Query(page): Query<PageQuery>,
+    Query(filter): Query<Filter>,
 ) -> Answer<Page<Plan>> {
-    let rows = plans::Entity::find().filter(plans::Column::TeamId.is_in(caller.access.team_ids()));
     let now = state.cx.clock.now_ms();
-    let show = |plan: plans::Model| {
-        let target = Target {
-            team_id: plan.team_id.clone(),
-            project_id: None,
-            environment_id: None,
-            kind: "plan",
-            id: Some(plan.id.clone()),
-        };
-        let own = plan.actor_id == caller.actor.id;
-        let over = plan.state == PlanState::Waiting && plan.expires_at <= now;
-        if !own && !caller.access.allows("plans.read", &target) {
-            return None;
-        }
-        Some(Plan {
-            id: plan.id,
-            team_id: plan.team_id,
-            actor_type: plan.actor_type,
-            actor_id: plan.actor_id,
-            action: plan.action,
-            preview: plan.preview.0,
-            state: if over { PlanState::Expired } else { plan.state },
-            decided_by: plan.decided_by,
-            decided_at: plan.decided_at,
-            expires_at: plan.expires_at,
-        })
-    };
+    let rows = plans::Entity::find()
+        .filter(plans::Column::TeamId.is_in(caller.access.team_ids()))
+        .filter(filter.condition(now));
+    let show =
+        |plan: plans::Model| require_read(&caller, &plan).is_ok().then(|| Plan::new(plan, now));
     let db = state.cx.db.read();
     let id_of = |plan: &plans::Model| plan.id.clone();
     Ok(Json(page.read(db, rows, plans::Column::Id, Order::NewestFirst, id_of, show).await?))
+}
+
+/// One plan, such as to see whether it was approved
+#[utoipa::path(get, path = "/plans/{id}", operation_id = "read_plan",
+    params(("id" = String, Path)), responses((status = 200, body = Plan)))]
+async fn read(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Answer<Plan> {
+    let plan = plans::Entity::find_by_id(id)
+        .one(state.cx.db.read())
+        .await?
+        .ok_or_else(|| Error::not_found("plan"))?;
+    require_read(&caller, &plan)?;
+    Ok(Json(Plan::new(plan, state.cx.clock.now_ms())))
 }
 
 /// Approve a plan and carry it out
