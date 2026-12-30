@@ -31,7 +31,10 @@ pub mod previews;
 pub mod projects;
 pub mod request_logs;
 pub mod roles;
+pub mod scim_group_members;
+pub mod scim_groups;
 pub mod scim_tokens;
+pub mod scim_users;
 pub mod servers;
 pub mod service_servers;
 pub mod service_tags;
@@ -54,7 +57,7 @@ pub mod volumes;
 #[macro_export]
 macro_rules! each_table {
     ($call:ident) => {
-        $call!(main: alerts, api_keys, audit_events, backup_plans, backup_stores, backups, build_logs, certificates, connections, crons, databases, deploy_hooks, deploys, domains, env_vars, environments, invites, jobs, limits, linked_accounts, members, notification_targets, passkeys, plans, previews, projects, roles, scim_tokens, servers, service_servers, service_tags, services, sessions, settings, sources, sso_connections, tags, teams, templates, undo_steps, users, volumes);
+        $call!(main: alerts, api_keys, audit_events, backup_plans, backup_stores, backups, build_logs, certificates, connections, crons, databases, deploy_hooks, deploys, domains, env_vars, environments, invites, jobs, limits, linked_accounts, members, notification_targets, passkeys, plans, previews, projects, roles, scim_group_members, scim_groups, scim_tokens, scim_users, servers, service_servers, service_tags, services, sessions, settings, sources, sso_connections, tags, teams, templates, undo_steps, users, volumes);
         $call!(usage: request_logs, uptime_checks, usage_samples);
     };
 }
