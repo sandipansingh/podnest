@@ -41,6 +41,10 @@ pub trait Host: Send + Sync {
     /// `<container>.<network>`, and Docker would prefer an alias with exactly that text, so an app
     /// could receive the visitors of another one or of the dashboard. Folders that lead to control
     /// of the server cannot be mounted.
+    ///
+    /// `Error::Forbidden` for any other folder of the server unless `server_folders` is set, and
+    /// `Error::Conflict` for a volume of another environment. Labels that start with `com.docker.`
+    /// or `dev.podnest.part` are dropped, and an image that has the second kind is refused.
     async fn start(&self, spec: &ContainerSpec) -> Result<String>;
     /// Asks a container to stop, and kills it after `grace`. Stopping a stopped one is fine.
     async fn stop(&self, id: &str, grace: Duration) -> Result<()>;
