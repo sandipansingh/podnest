@@ -6,6 +6,7 @@ use podnest_db::{
     WriteTx,
     entities::{environments, projects, services, volumes},
     kinds::EnvironmentKind,
+    queue::{self, JobKind, NewJob},
     sea_orm::{
         ActiveModelTrait,
         ActiveValue::Set,
@@ -171,7 +172,7 @@ impl Action for DeleteProject {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let project = find_active(tx, &self.id).await?;
-        move_children(tx, &self.id, None, Some(cx.clock.now_ms())).await?;
+        move_children(cx, tx, &self.id, None, Some(cx.clock.now_ms())).await?;
         let mut row = project.into_active_model();
         row.deleted_at = Set(Some(cx.clock.now_ms()));
         let project = row.update(&**tx).await?;
@@ -214,9 +215,9 @@ impl Action for RestoreProject {
         Ok(Change { before, after, warnings: Vec::new() })
     }
 
-    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let project = find(tx, &self.id).await?;
-        move_children(tx, &self.id, project.deleted_at, None).await?;
+        move_children(cx, tx, &self.id, project.deleted_at, None).await?;
         let mut row = project.into_active_model();
         row.deleted_at = Set(None);
         let project = row.update(&**tx).await?;
@@ -291,6 +292,7 @@ pub(crate) fn same_time(column: impl ColumnTrait, at: Option<i64>) -> Expr {
 /// Everything in a project carries the same time as the project itself. What went into the bin
 /// earlier has another time, so it stays there when the project comes back.
 async fn move_children(
+    cx: &Cx,
     tx: &WriteTx,
     project_id: &str,
     from: Option<i64>,
@@ -301,7 +303,7 @@ async fn move_children(
         .column(services::Column::Id)
         .filter(services::Column::EnvironmentId.in_subquery(environment_ids(project_id)))
         .into_query();
-    move_services(tx, services, from, to).await?;
+    move_services(cx, tx, services, from, to).await?;
     environments::Entity::update_many()
         .col_expr(environments::Column::DeletedAt, Expr::value(to))
         .filter(environments::Column::ProjectId.eq(project_id))
@@ -322,11 +324,20 @@ pub(crate) fn services_in<'a>(environments: impl IntoIterator<Item = &'a str>) -
 
 /// Moves services and their volumes into or out of the bin.
 pub(crate) async fn move_services(
+    cx: &Cx,
     tx: &WriteTx,
     ids: SelectStatement,
     from: Option<i64>,
     to: Option<i64>,
 ) -> Result<()> {
+    let servers: Vec<String> = services::Entity::find()
+        .select_only()
+        .column(services::Column::ServerId)
+        .distinct()
+        .filter(services::Column::Id.in_subquery(ids.clone()))
+        .into_tuple()
+        .all(&**tx)
+        .await?;
     volumes::Entity::update_many()
         .col_expr(volumes::Column::DeletedAt, Expr::value(to))
         .filter(volumes::Column::ServiceId.in_subquery(ids.clone()))
@@ -339,5 +350,21 @@ pub(crate) async fn move_services(
         .filter(same_time(services::Column::DeletedAt, from))
         .exec(&**tx)
         .await?;
+    for server in servers {
+        repair(cx, tx, server).await?;
+    }
+    Ok(())
+}
+
+/// Lets `engine` start, stop and route what this change needs, now instead of within a minute.
+async fn repair(cx: &Cx, tx: &WriteTx, server_id: String) -> Result<()> {
+    let job = NewJob {
+        kind: JobKind::Update,
+        payload: json!({ "handler": "repair" }),
+        group_key: Some(format!("repair:{server_id}")),
+        server_id,
+        run_at_ms: cx.clock.now_ms(),
+    };
+    queue::enqueue(tx, job).await?;
     Ok(())
 }
