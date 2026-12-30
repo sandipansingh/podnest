@@ -1,0 +1,52 @@
+{
+  "slug": "wg-easy",
+  "name": "WG-Easy",
+  "description": "WG-Easy is a simple and user-friendly WireGuard VPN server with a web interface for easy management.",
+  "category": "vpn",
+  "tags": [
+    "vpn",
+    "wireguard",
+    "networking"
+  ],
+  "docs": "https://wg-easy.github.io/wg-easy/latest/getting-started/",
+  "version": "15",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/wg-easy",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "cap_add",
+    "host_path",
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "wg_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "WIREGUARD_HOST",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "WIREGUARD_PASSWORD",
+      "value": "${wg_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "wg-easy",
+      "port": 51821,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

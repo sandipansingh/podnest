@@ -1,0 +1,52 @@
+{
+  "slug": "seq",
+  "name": "Seq",
+  "description": "Seq is a self-hosted search, analysis, and alerting server for structured application logs and events.",
+  "category": "logging",
+  "tags": [
+    "logging",
+    "observability",
+    "monitoring"
+  ],
+  "docs": "https://datalust.co/docs",
+  "version": "2025.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/seq",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "ACCEPT_EULA",
+      "value": "Y"
+    },
+    {
+      "name": "SEQ_API_CANONICALURI",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "SEQ_FIRSTRUN_ADMINPASSWORD",
+      "value": "${admin_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "seq",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

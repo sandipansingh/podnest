@@ -1,0 +1,45 @@
+{
+  "slug": "sillytavern",
+  "name": "SillyTavern",
+  "description": "SillyTavern is a web interface for interacting with large language models, with character cards, chat history, and support for many model APIs. This template runs it with basic authentication enabled.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "llm",
+    "chat",
+    "frontend"
+  ],
+  "docs": "https://docs.sillytavern.app",
+  "version": "1.19.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/sillytavern",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "SILLYTAVERN_BASICAUTHUSER_PASSWORD",
+      "value": "${admin_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "sillytavern",
+      "port": 8000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

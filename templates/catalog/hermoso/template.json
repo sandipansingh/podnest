@@ -1,0 +1,62 @@
+{
+  "slug": "hermoso",
+  "name": "Hermoso",
+  "description": "Open-source AI marketing platform. Make image and video ads, post to social channels, run ad campaigns, send email and automate DMs from any AI agent over MCP.",
+  "category": "marketing",
+  "tags": [
+    "marketing",
+    "ai",
+    "mcp",
+    "social-media"
+  ],
+  "docs": "https://github.com/hermoso-ai/hermoso/tree/main/apps/server",
+  "version": "0.1.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/hermoso",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "server_token",
+      "make": "password",
+      "length": 48
+    },
+    {
+      "name": "secret_key",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "HERMOSO_PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "HERMOSO_SERVER_TOKEN",
+      "value": "${server_token}"
+    },
+    {
+      "name": "HERMOSO_SECRET_KEY",
+      "value": "${secret_key}"
+    },
+    {
+      "name": "HERMOSO_API_KEY",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "hermoso",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

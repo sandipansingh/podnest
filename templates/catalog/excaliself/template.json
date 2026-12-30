@@ -1,0 +1,98 @@
+{
+  "slug": "excaliself",
+  "name": "Excaliself",
+  "description": "Self-hosted Excalidraw for you and your team: an open-source alternative to Excalidraw+. Shared drawings, folders, live collaboration, comments and SSO, stored in Postgres.",
+  "category": "whiteboard",
+  "tags": [
+    "whiteboard",
+    "diagrams",
+    "collaboration",
+    "self-hosted"
+  ],
+  "docs": "https://excaliself.com/docs/",
+  "version": "0.15.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/excaliself",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "auth_secret",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "BETTER_AUTH_SECRET",
+      "value": "${auth_secret}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "GOOGLE_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "GOOGLE_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "MICROSOFT_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "MICROSOFT_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "MICROSOFT_TENANT_ID",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_ISSUER",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_NAME",
+      "make": "input"
+    },
+    {
+      "name": "SSO_ALLOWED_DOMAINS",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "excaliself",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

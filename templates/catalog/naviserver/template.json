@@ -1,0 +1,72 @@
+{
+  "slug": "naviserver",
+  "name": "NaviServer",
+  "description": "A lightweight Minecraft server manager with a web interface, CLI, automatic JVM management, monitoring, and support for Vanilla, Paper, Fabric, Forge, and NeoForge.",
+  "category": "minecraft",
+  "tags": [
+    "minecraft",
+    "game-server",
+    "self-hosted",
+    "management"
+  ],
+  "docs": "https://github.com/andre-carbajal/NaviServer/wiki",
+  "version": "2.4.5",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/naviserver",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "naviserver_secret_key",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "naviserver_cli_token",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "NAVISERVER_HOST",
+      "value": "0.0.0.0"
+    },
+    {
+      "name": "NAVISERVER_PORT",
+      "value": "23008"
+    },
+    {
+      "name": "NAVISERVER_ALLOWED_ORIGINS",
+      "value": ""
+    },
+    {
+      "name": "NAVISERVER_SECRET_KEY",
+      "value": "${naviserver_secret_key}"
+    },
+    {
+      "name": "NAVISERVER_CLI_TOKEN",
+      "value": "${naviserver_cli_token}"
+    },
+    {
+      "name": "CURSEFORGE_API_KEY",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "naviserver",
+      "port": 23008,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

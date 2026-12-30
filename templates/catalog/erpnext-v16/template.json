@@ -1,0 +1,129 @@
+{
+  "slug": "erpnext-v16",
+  "name": "ERPNext",
+  "description": "100% Open Source and highly customizable ERP software.",
+  "category": "frappe",
+  "tags": [
+    "frappe",
+    "erp",
+    "accounts",
+    "manufacturing",
+    "retail",
+    "sales",
+    "pos"
+  ],
+  "docs": "https://docs.frappe.io/erpnext",
+  "version": "version-16",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/erpnext-v16",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_root_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SITE_NAME",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    },
+    {
+      "name": "DB_ROOT_PASSWORD",
+      "value": "${db_root_password}"
+    },
+    {
+      "name": "MIGRATE",
+      "value": "1"
+    },
+    {
+      "name": "ENABLE_DB",
+      "value": "1"
+    },
+    {
+      "name": "DB_HOST",
+      "value": "db"
+    },
+    {
+      "name": "CREATE_SITE",
+      "value": "1"
+    },
+    {
+      "name": "CONFIGURE",
+      "value": "1"
+    },
+    {
+      "name": "REGENERATE_APPS_TXT",
+      "value": "1"
+    },
+    {
+      "name": "INSTALL_APP_ARGS",
+      "value": "--install-app erpnext"
+    },
+    {
+      "name": "ENABLE_SCHEDULER",
+      "value": "1"
+    },
+    {
+      "name": "IMAGE_NAME",
+      "value": "docker.io/frappe/erpnext"
+    },
+    {
+      "name": "VERSION",
+      "value": "version-16"
+    },
+    {
+      "name": "FRAPPE_SITE_NAME_HEADER",
+      "value": ""
+    },
+    {
+      "name": "DB_VERSION",
+      "value": "11.8.6"
+    },
+    {
+      "name": "SITE_VOLUME_TYPE",
+      "value": ""
+    },
+    {
+      "name": "SITE_VOLUME_OPTS",
+      "value": ""
+    },
+    {
+      "name": "SITE_VOLUME_DEV",
+      "value": ""
+    },
+    {
+      "name": "PULL_POLICY",
+      "make": "input"
+    },
+    {
+      "name": "DB_PORT",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "frontend",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

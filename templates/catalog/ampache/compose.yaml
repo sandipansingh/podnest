@@ -1,0 +1,16 @@
+# Changed by Podnest's converter from dokploy blueprints/ampache (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  ampache:
+    image: ampache/ampache:latest
+    restart: unless-stopped
+    expose:
+      - 80
+    volumes:
+      - config:/var/www/config
+      - log:/var/log/ampache
+      - mysql:/var/lib/mysql
+      - ${MEDIA_PATH}:/media
+volumes:
+  config: {}
+  log: {}
+  mysql: {}

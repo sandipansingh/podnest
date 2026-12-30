@@ -1,0 +1,38 @@
+{
+  "slug": "owncast",
+  "name": "Owncast",
+  "description": "Owncast is a self-hosted live video streaming and chat server for use with existing broadcasting software.",
+  "category": "streaming",
+  "tags": [
+    "streaming",
+    "live-video",
+    "chat",
+    "broadcasting",
+    "self-hosted",
+    "rtmp"
+  ],
+  "docs": "https://owncast.online/docs/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/owncast",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "owncast",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

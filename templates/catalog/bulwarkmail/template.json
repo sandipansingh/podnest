@@ -1,0 +1,45 @@
+{
+  "slug": "bulwarkmail",
+  "name": "Bulwark Webmail",
+  "description": "Bulwark is a self-hosted webmail client for JMAP mail servers such as Stalwart: mail, calendar, contacts, and files behind one login, plus an admin dashboard. You bring your own mail server; Bulwark is the interface.",
+  "category": "email",
+  "tags": [
+    "email",
+    "webmail",
+    "jmap",
+    "mail",
+    "stalwart"
+  ],
+  "docs": "https://bulwarkmail.org/docs",
+  "version": "1.21.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/bulwarkmail",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "HOSTNAME",
+      "value": "0.0.0.0"
+    },
+    {
+      "name": "PORT",
+      "value": "3000"
+    }
+  ],
+  "web": [
+    {
+      "service": "bulwarkmail",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

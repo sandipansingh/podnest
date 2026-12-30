@@ -547,6 +547,13 @@ fn buildkit_sleeps_when_idle() {
         bench.build_ok(&request).await;
         let done = Instant::now();
         assert!(bench.running());
+        // The uninstaller finds Podnest's helpers by `part`. `managed` is for the user's apps.
+        for (kind, labels) in [("container", ".Config.Labels"), ("volume", ".Labels")] {
+            let format = format!("{{{{json {labels}}}}}");
+            let labels = docker_text(&[kind, "inspect", "-f", &format, &bench.name]);
+            assert!(labels.contains(r#""dev.podnest.part":"buildkit""#), "{kind}: {labels}");
+            assert!(!labels.contains("dev.podnest.managed"), "{kind}: {labels}");
+        }
         // A build in between starts the wait again.
         tokio::time::sleep(Duration::from_secs(2)).await;
         bench.build_ok(&request).await;

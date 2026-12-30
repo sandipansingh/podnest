@@ -1,0 +1,80 @@
+{
+  "slug": "posthog",
+  "name": "PostHog",
+  "description": "PostHog is an open-source product analytics platform with feature flags and session replay. Self-host it on your own server with Dokploy, which deploys PostHog as a Docker Compose service in a few clicks.",
+  "category": "analytics",
+  "tags": [
+    "analytics",
+    "product-analytics",
+    "feature-flags",
+    "session-replay",
+    "ab-testing"
+  ],
+  "docs": "https://posthog.com/docs/self-host",
+  "version": "master-2026-07-14",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/posthog",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "secret_key",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "salt_keys",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "POSTHOG_VERSION",
+      "value": "1e7b36ebe0da38a738fed250d175809a899ef422"
+    },
+    {
+      "name": "POSTHOG_NODE_VERSION",
+      "value": "sha-82ea668"
+    },
+    {
+      "name": "POSTHOG_SITE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "POSTHOG_SECURE_COOKIES",
+      "value": "false"
+    },
+    {
+      "name": "POSTHOG_SECRET_KEY",
+      "value": "${secret_key}"
+    },
+    {
+      "name": "POSTHOG_ENCRYPTION_SALT_KEYS",
+      "value": "${salt_keys}"
+    }
+  ],
+  "web": [
+    {
+      "service": "proxy",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "db-init/create-extra-dbs.sh",
+      "content": "#!/bin/bash\n# Creates the auxiliary databases PostHog services can point at\n# (mirrors docker/postgres-init-scripts in the PostHog repo)\nset -e\nset -u\n\nfor db in cyclotron posthog_persons behavioral_cohorts; do\n    DB_EXISTS=$(psql -U \"$POSTGRES_USER\" -tAc \"SELECT 1 FROM pg_database WHERE datname='$db'\")\n    if [ -z \"$DB_EXISTS\" ]; then\n        echo \"Creating database '$db'...\"\n        psql -U \"$POSTGRES_USER\" -c \"CREATE DATABASE $db;\"\n        psql -U \"$POSTGRES_USER\" -c \"GRANT ALL PRIVILEGES ON DATABASE $db TO $POSTGRES_USER;\"\n    fi\ndone\n"
+    },
+    {
+      "path": "livestream/configs.yml",
+      "content": "debug: false\nkafka:\n    brokers: 'kafka:9092'\n    topic: 'events_plugin_ingestion'\n    group_id: 'livestream'\n    security_protocol: 'PLAINTEXT'\n    session_recording_enabled: true\n    session_recording_security_protocol: 'PLAINTEXT'\nconsumers:\n    event:\n        enabled: true\n        brokers: 'kafka:9092'\n        topic: 'events_plugin_ingestion'\n        security_protocol: 'PLAINTEXT'\n        group_id: 'livestream'\n    session_recording:\n        enabled: true\n        brokers: 'kafka:9092'\n        topic: 'session_recording_snapshot_item_events'\n        security_protocol: 'PLAINTEXT'\n        group_id: 'livestream-session-recordings'\n    notification:\n        enabled: false\nmmdb:\n    path: 'GeoLite2-City.mmdb'\n"
+    }
+  ]
+}

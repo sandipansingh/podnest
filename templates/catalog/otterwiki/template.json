@@ -1,0 +1,36 @@
+{
+  "slug": "otterwiki",
+  "name": "Otter Wiki",
+  "description": "An Otter Wiki is a simple, lightweight, and fast wiki engine built with Python and Flask. It provides a user-friendly interface for creating and managing wiki content with markdown support.",
+  "category": "wiki",
+  "tags": [
+    "wiki",
+    "documentation",
+    "knowledge-base",
+    "markdown"
+  ],
+  "docs": "https://github.com/redimp/otterwiki/wiki",
+  "version": "2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/otterwiki",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "otterwiki",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

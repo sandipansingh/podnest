@@ -1,0 +1,42 @@
+{
+  "slug": "librespeed",
+  "name": "Librespeed",
+  "description": "Self-hosted lightweight Speed Test.",
+  "category": "devtools",
+  "tags": [
+    "speedtest",
+    "internet-speed"
+  ],
+  "docs": "https://github.com/librespeed/speedtest",
+  "version": "6.3.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/librespeed.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_LIBRESPEED",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_LIBRESPEED_82",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_LIBRESPEED}"
+    }
+  ],
+  "web": [
+    {
+      "service": "librespeed",
+      "port": 82,
+      "domain": "SERVICE_FQDN_LIBRESPEED",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/librespeed"
+  }
+}

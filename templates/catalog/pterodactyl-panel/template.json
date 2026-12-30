@@ -1,0 +1,143 @@
+{
+  "slug": "pterodactyl-panel",
+  "name": "Pterodactyl Panel",
+  "description": "Pterodactyl is a free, open-source game server management panel",
+  "category": "media",
+  "tags": [
+    "game",
+    "game server",
+    "management",
+    "panel",
+    "minecraft"
+  ],
+  "docs": "https://pterodactyl.io/",
+  "version": "v1.15.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/pterodactyl-panel.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_PTERODACTYL",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_PTERODACTYL_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_PTERODACTYL}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQLROOT",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_MYSQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_HASHIDS",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "ADMIN_EMAIL",
+      "make": "input",
+      "value": "admin@example.com"
+    },
+    {
+      "name": "SERVICE_USER_ADMIN",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "ADMIN_FIRSTNAME",
+      "make": "input",
+      "value": "Admin"
+    },
+    {
+      "name": "ADMIN_LASTNAME",
+      "make": "input",
+      "value": "User"
+    },
+    {
+      "name": "SERVICE_PASSWORD_ADMIN",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "PTERODACTYL_HTTPS",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "SERVICE_URL_PTERODACTYL",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_PTERODACTYL}"
+    },
+    {
+      "name": "TIMEZONE",
+      "make": "input",
+      "value": "UTC"
+    },
+    {
+      "name": "APP_SERVICE_AUTHOR",
+      "make": "input",
+      "value": "author@example.com"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "make": "input",
+      "value": "debug"
+    },
+    {
+      "name": "MAIL_FROM",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_DRIVER",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_HOST",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_PORT",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_ENCRYPTION",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "pterodactyl",
+      "port": 80,
+      "domain": "SERVICE_FQDN_PTERODACTYL",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "etc/entrypoint.sh",
+      "content": "#!/bin/sh\nset -e\n\n echo \"Setting logs permissions...\"\n chown -R nginx: /app/storage/logs/\n\n USER_EXISTS=$(php artisan tinker --no-ansi --execute='echo \\Pterodactyl\\Models\\User::where(\"email\", \"'\"$ADMIN_EMAIL\"'\")->exists() ? \"1\" : \"0\";')\n\n if [ \"$USER_EXISTS\" = \"0\" ]; then\n   echo \"Admin User does not exist, creating user now.\"\n   php artisan p:user:make --no-interaction \\\n     --admin=1 \\\n     --email=\"$ADMIN_EMAIL\" \\\n     --username=\"$ADMIN_USERNAME\" \\\n     --name-first=\"$ADMIN_FIRSTNAME\" \\\n     --name-last=\"$ADMIN_LASTNAME\" \\\n     --password=\"$ADMIN_PASSWORD\"\n   echo \"Admin user created successfully!\"\n else\n   echo \"Admin User already exists, skipping creation.\"\n fi\n\n exec supervisord --nodaemon\n"
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "slug": "agentdvr",
+  "name": "Agent DVR",
+  "description": "Agent DVR is a comprehensive video surveillance software with motion detection, alerts, and remote access capabilities.",
+  "category": "surveillance",
+  "tags": [
+    "surveillance",
+    "security",
+    "video",
+    "monitoring",
+    "dvr",
+    "camera"
+  ],
+  "docs": "https://www.ispyconnect.com/userguide-agent-dvr.aspx",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/agentdvr",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "timezone",
+      "value": "America/New_York"
+    },
+    {
+      "name": "TIMEZONE",
+      "value": "${timezone}"
+    }
+  ],
+  "web": [
+    {
+      "service": "agentdvr",
+      "port": 8090,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,21 @@
+# Changed by Podnest's converter from coolify templates/compose/cyberchef.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  cyberchef:
+    image: ghcr.io/gchq/cyberchef:11.5.0
+    platform: linux/amd64
+    environment:
+      SERVICE_URL_CYBERCHEF_8080: ${SERVICE_URL_CYBERCHEF_8080}
+    volumes:
+      - cyberchef-data:/app/data
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://127.0.0.1:8080
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+volumes:
+  cyberchef-data: null

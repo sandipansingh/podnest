@@ -1,0 +1,35 @@
+{
+  "slug": "motioneye",
+  "name": "MotionEye",
+  "description": "Web frontend for the motion daemon to view and manage cameras, with motion detection and recording.",
+  "category": "cameras",
+  "tags": [
+    "cameras",
+    "surveillance",
+    "video"
+  ],
+  "docs": "https://github.com/motioneye-project/motioneye/wiki",
+  "version": "0.44.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/motioneye",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "motioneye",
+      "port": 8765,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

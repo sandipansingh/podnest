@@ -1,0 +1,98 @@
+{
+  "slug": "affinepro",
+  "name": "Affine Pro",
+  "description": "AFFiNE is a workspace for notes, docs, and whiteboards, and an alternative to Notion. Self-host it on your own server with Dokploy, which deploys AFFiNE as a Docker Compose service in a few clicks.",
+  "category": "collaboration",
+  "tags": [
+    "collaboration",
+    "self-hosted",
+    "productivity",
+    "project-management"
+  ],
+  "docs": "https://docs.affine.pro/",
+  "version": "stable",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/affinepro",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "redis_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "mailer_host",
+      "value": ""
+    },
+    {
+      "name": "mailer_port",
+      "value": "587"
+    },
+    {
+      "name": "mailer_user",
+      "value": ""
+    },
+    {
+      "name": "mailer_password",
+      "value": ""
+    },
+    {
+      "name": "mailer_sender",
+      "value": ""
+    },
+    {
+      "name": "DOMAIN",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "REDIS_PASSWORD",
+      "value": "${redis_password}"
+    },
+    {
+      "name": "MAILER_HOST",
+      "value": "${mailer_host}"
+    },
+    {
+      "name": "MAILER_PORT",
+      "value": "${mailer_port}"
+    },
+    {
+      "name": "MAILER_USER",
+      "value": "${mailer_user}"
+    },
+    {
+      "name": "MAILER_PASSWORD",
+      "value": "${mailer_password}"
+    },
+    {
+      "name": "MAILER_SENDER",
+      "value": "${mailer_sender}"
+    }
+  ],
+  "web": [
+    {
+      "service": "affinepro",
+      "port": 3010,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

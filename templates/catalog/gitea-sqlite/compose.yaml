@@ -1,0 +1,25 @@
+# Changed by Podnest's converter from dokploy blueprints/gitea-sqlite (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  gitea:
+    image: docker.gitea.com/gitea:1.24.4
+    restart: unless-stopped
+    environment:
+      - USER_UID=1000
+      - USER_GID=1000
+    volumes:
+      - gitea-data:/data
+    expose:
+      - "3000"
+      - "22"
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - --spider
+        - http://localhost:3000/
+      interval: 15s
+      timeout: 5s
+      retries: 10
+volumes:
+  gitea-data: {}

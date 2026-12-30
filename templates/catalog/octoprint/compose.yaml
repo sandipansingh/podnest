@@ -1,0 +1,13 @@
+# Changed by Podnest's converter from dokploy blueprints/octoprint (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  octoprint:
+    image: octoprint/octoprint:1.11.8
+    restart: unless-stopped
+    expose:
+      - 5000
+    environment:
+      - TZ=UTC
+    volumes:
+      - octoprint_data:/octoprint
+volumes:
+  octoprint_data: {}

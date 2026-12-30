@@ -1,0 +1,47 @@
+{
+  "slug": "archivebox",
+  "name": "ArchiveBox",
+  "description": "ArchiveBox is a self-hosted internet archiving solution for saving websites, media, and documents.",
+  "category": "archive",
+  "tags": [
+    "archive",
+    "bookmarks",
+    "web"
+  ],
+  "docs": "https://docs.archivebox.io/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/archivebox",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "ALLOWED_HOSTS",
+      "value": "*"
+    },
+    {
+      "name": "PUBLIC_INDEX",
+      "value": "True"
+    },
+    {
+      "name": "PUBLIC_SNAPSHOTS",
+      "value": "True"
+    }
+  ],
+  "web": [
+    {
+      "service": "archivebox",
+      "port": 8000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

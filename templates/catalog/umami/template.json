@@ -1,0 +1,63 @@
+{
+  "slug": "umami",
+  "name": "Umami",
+  "description": "Umami is web analytics platform which provides insights into visitor behavior without compromising user privacy.",
+  "category": "analytics",
+  "tags": [
+    "analytics",
+    "insights",
+    "privacy"
+  ],
+  "docs": "https://umami.is",
+  "version": "3.5.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/umami.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_UMAMI",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_UMAMI_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_UMAMI}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input",
+      "value": "umami"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_UMAMI",
+      "make": "password",
+      "length": 64
+    }
+  ],
+  "web": [
+    {
+      "service": "umami",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_UMAMI",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/umami"
+  }
+}

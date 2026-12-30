@@ -1,0 +1,77 @@
+{
+  "slug": "silentsuite",
+  "name": "SilentSuite",
+  "description": "SilentSuite is an end-to-end encrypted calendar, contacts, tasks and notes suite: your browser encrypts the data before it reaches this server. It needs a domain with HTTPS, and syncs with the SilentSuite Android app and the Bridge for CalDAV/CardDAV apps.",
+  "category": "calendar",
+  "tags": [
+    "calendar",
+    "contacts",
+    "privacy",
+    "self-hosted",
+    "productivity"
+  ],
+  "docs": "https://github.com/silentsuite-io/silentsuite/blob/main/self-host/dokploy/README.md",
+  "version": "v0.5.26-beta",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/silentsuite",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "installation_password",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "registration_signing",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "db_password",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "SILENTSUITE_INSTALLATION_PASSWORD",
+      "value": "${installation_password}"
+    },
+    {
+      "name": "SILENTSUITE_REGISTRATION_SIGNING",
+      "value": "${registration_signing}"
+    },
+    {
+      "name": "SILENTSUITE_DB_PASSWORD",
+      "value": "${db_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "silentsuite",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "silentsuite/router.conf",
+      "content": "# SilentSuite app router: one origin for the web app and the Etebase server.\n# Keeps the external Host (including port), binary bodies, POST trailing slashes\n# and websocket upgrades. Adds no authorization or registration headers.\n\nmap $http_upgrade $connection_upgrade {\n    default upgrade;\n    ''      close;\n}\n\nserver {\n    listen 8080;\n    server_name _;\n\n    access_log off;\n    # HTTP error records append the request line; nginx cannot redact it here.\n    # Discard request-specific errors, including proxy failures. Master/startup\n    # diagnostics retain the image's main error logger.\n    error_log /dev/null;\n    client_max_body_size 64m;\n\n    proxy_http_version 1.1;\n    proxy_set_header Host $http_host;\n    proxy_set_header Upgrade $http_upgrade;\n    proxy_set_header Connection $connection_upgrade;\n    proxy_redirect off;\n    proxy_read_timeout 3600s;\n    proxy_send_timeout 3600s;\n\n    location /api/ {\n        proxy_request_buffering off;\n        proxy_buffering off;\n        proxy_pass http://silentsuite-server:3735;\n    }\n\n    location / {\n        proxy_pass http://silentsuite-web:3000;\n    }\n}\n"
+    },
+    {
+      "path": "silentsuite/init.sh",
+      "content": "#!/bin/sh\n# One-shot preparation of SilentSuite's own bind-mounted directories.\n# Runs as root in the server image only to give that image's user ownership of /data\n# and /config, and to write the private server configuration. It touches nothing else.\nset -eu\n\ncase \"${DATABASE_PASSWORD:-}\" in\n  '' | *[!0-9a-f]*)\n    echo \"[init] database password is missing or not lowercase hex\" >&2\n    exit 1\n    ;;\nesac\n\nuid=\"$(id -u etebase)\"\ngid=\"$(id -g etebase)\"\n\n# Older pinned images already use the original account and lack this helper.\nif [ -x /usr/local/libexec/upgrade-volume-owner ]; then\n  /usr/local/libexec/upgrade-volume-owner\nfi\n# Keep the server user from replacing entries while root prepares the mounts.\nchown 0:0 /data /config\nchmod 700 /data /config\nfor path in /data/media /data/static /data/secret.txt /config/etebase-server.ini; do\n  if [ -L \"$path\" ]; then\n    echo \"[init] refusing a symbolic link at $path\" >&2\n    exit 1\n  fi\ndone\nmkdir -p /data/media /data/static\nchown -h \"$uid:$gid\" /data/media /data/static\nif [ -e /data/secret.txt ]; then\n  [ -f /data/secret.txt ] && [ \"$(stat -c %h /data/secret.txt)\" = 1 ] || exit 1\n  chown -h \"$uid:$gid\" /data/secret.txt\n  chmod 600 /data/secret.txt\nfi\n\numask 077\ntmp=$(mktemp /config/.etebase-server.ini.XXXXXX)\ntrap 'rm -f \"$tmp\"' EXIT\ncat > \"$tmp\" <<EOF\n[global]\nsecret_file = /data/secret.txt\ndebug = false\nstatic_root = /data/static\nmedia_root = /data/media\n\n[allowed_hosts]\nallowed_host1 = *\n\n[database]\nengine = django.db.backends.postgresql\nname = silentsuite\nuser = silentsuite\npassword = ${DATABASE_PASSWORD}\nhost = silentsuite-postgres\nport = 5432\nEOF\nchown \"$uid:$gid\" \"$tmp\"\nchmod 600 \"$tmp\"\nmv -T \"$tmp\" /config/etebase-server.ini\ntrap - EXIT\nchown \"$uid:$gid\" /config /data\necho \"[init] server directories prepared\"\n"
+    },
+    {
+      "path": "silentsuite/server-start.sh",
+      "content": "#!/bin/sh\n# SilentSuite Umbrel package startup wrapper.\n#\n# Runs the same server lifecycle as the shared image entrypoint — collectstatic,\n# database migrations, then uvicorn with two workers — with two package-runtime\n# guarantees the image entrypoint does not provide:\n#   1. HTTP access logging and WebSocket connection INFO records are disabled.\n#      Explicit startup messages and Uvicorn warnings/errors remain available.\n#   2. umask 077, so files the server creates under /data start private and the\n#      first-boot secret is never group/world-readable, even briefly.\n#\n# No Django superuser step exists here: the package never configures one.\nset -eu\n\numask 077\ncd /app\n\n# Parity with the image entrypoint: explicit arguments run directly.\nif [ \"$#\" -gt 0 ]; then\n  exec \"$@\"\nfi\n\necho \"[package-start] collecting static assets...\"\npython manage.py collectstatic --noinput --verbosity 0\n\necho \"[package-start] applying database migrations...\"\npython manage.py migrate --noinput\n\necho \"[package-start] starting uvicorn (access and connection logs disabled)...\"\nTRUSTED_PROXY_IPS=\"${TRUSTED_PROXY_IPS:-127.0.0.1}\"\nexec uvicorn etebase_server.asgi:application \\\n    --host 0.0.0.0 --port 3735 \\\n    --workers 2 --proxy-headers --no-access-log --log-level warning \\\n    --forwarded-allow-ips \"$TRUSTED_PROXY_IPS\"\n"
+    }
+  ]
+}

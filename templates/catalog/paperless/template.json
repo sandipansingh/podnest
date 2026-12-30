@@ -1,0 +1,54 @@
+{
+  "slug": "paperless",
+  "name": "Paperless",
+  "description": "Paperless-ngx is a community-supported open-source document management system that transforms your physical documents into a searchable online archive so you can keep, well, less paper.",
+  "category": "productivity",
+  "tags": [],
+  "docs": "https://docs.paperless-ngx.com/configuration/",
+  "version": "3.4.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/paperless.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_PAPERLESS",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_PAPERLESS_8000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_PAPERLESS}"
+    },
+    {
+      "name": "SERVICE_URL_PAPERLESS",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_PAPERLESS}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_PAPERLESS",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_PAPERLESS",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_REALBASE64_64_PAPERLESS",
+      "make": "base64",
+      "length": 64
+    }
+  ],
+  "web": [
+    {
+      "service": "paperless",
+      "port": 8000,
+      "domain": "SERVICE_FQDN_PAPERLESS",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

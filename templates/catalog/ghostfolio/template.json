@@ -1,0 +1,62 @@
+{
+  "slug": "ghostfolio",
+  "name": "Ghostfolio",
+  "description": "Ghostfolio is an open-source wealth management software that helps you track your assets — stocks, ETFs, cryptocurrencies and bank accounts — with performance, allocation and dividend analytics.",
+  "category": "finance",
+  "tags": [
+    "finance",
+    "portfolio",
+    "investing"
+  ],
+  "docs": "https://ghostfol.io/en/resources",
+  "version": "3.100.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/ghostfolio",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "access_token_salt",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "jwt_secret_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "ACCESS_TOKEN_SALT",
+      "value": "${access_token_salt}"
+    },
+    {
+      "name": "JWT_SECRET_KEY",
+      "value": "${jwt_secret_key}"
+    }
+  ],
+  "web": [
+    {
+      "service": "ghostfolio",
+      "port": 3333,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

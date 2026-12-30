@@ -328,6 +328,7 @@ CREATE TABLE databases (
     version TEXT NOT NULL,
     username TEXT,
     password_sealed TEXT,
+    next_password_sealed TEXT,
     database_name TEXT,
     public_port BIGINT,
     tls BOOLEAN NOT NULL DEFAULT FALSE

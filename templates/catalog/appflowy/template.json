@@ -1,0 +1,543 @@
+{
+  "slug": "appflowy",
+  "name": "App Flowy",
+  "description": "AppFlowy is a workspace app for notes, docs, and projects, and an open-source alternative to Notion. Self-host it on your own server with Dokploy, which deploys AppFlowy as a Docker Compose service in a few clicks.",
+  "category": "productivity",
+  "tags": [
+    "productivity",
+    "self-hosted",
+    "notes",
+    "knowledge-base",
+    "notion-alternative"
+  ],
+  "docs": "https://docs.appflowy.io/docs",
+  "version": "0.9.3",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/appflowy",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "FQDN",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "SCHEME",
+      "value": "https"
+    },
+    {
+      "name": "WS_SCHEME",
+      "value": "wss"
+    },
+    {
+      "name": "APPFLOWY_BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "APPFLOWY_WEBSOCKET_BASE_URL",
+      "value": "wss://${main_domain}/ws/v2"
+    },
+    {
+      "name": "APPFLOWY_WEB_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "API_EXTERNAL_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}/gotrue"
+    },
+    {
+      "name": "TZ",
+      "value": "UTC"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "email"
+    },
+    {
+      "name": "GOTRUE_ADMIN_EMAIL",
+      "value": "${PODNEST_1}"
+    },
+    {
+      "name": "PODNEST_2",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "GOTRUE_ADMIN_PASSWORD",
+      "value": "${PODNEST_2}"
+    },
+    {
+      "name": "GOTRUE_DISABLE_SIGNUP",
+      "value": "false"
+    },
+    {
+      "name": "POSTGRES_HOST",
+      "value": "postgres"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "appflowy"
+    },
+    {
+      "name": "PODNEST_3",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${PODNEST_3}"
+    },
+    {
+      "name": "POSTGRES_PORT",
+      "value": "5432"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "appflowy"
+    },
+    {
+      "name": "REDIS_HOST",
+      "value": "redis"
+    },
+    {
+      "name": "REDIS_PORT",
+      "value": "6379"
+    },
+    {
+      "name": "PODNEST_4",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "GOTRUE_JWT_SECRET",
+      "value": "${PODNEST_4}"
+    },
+    {
+      "name": "GOTRUE_JWT_EXP",
+      "value": "7200"
+    },
+    {
+      "name": "GOTRUE_JWT_ADMIN_GROUP_NAME",
+      "value": "supabase_admin"
+    },
+    {
+      "name": "GOTRUE_DB_DRIVER",
+      "value": "postgres"
+    },
+    {
+      "name": "GOTRUE_DATABASE_URL",
+      "value": "postgres://appflowy:${POSTGRES_PASSWORD}@postgres:5432/appflowy?search_path=auth"
+    },
+    {
+      "name": "PORT",
+      "value": "9999"
+    },
+    {
+      "name": "GOTRUE_SITE_URL",
+      "value": "appflowy-flutter://"
+    },
+    {
+      "name": "GOTRUE_URI_ALLOW_LIST",
+      "value": "**"
+    },
+    {
+      "name": "GOTRUE_SMTP_HOST",
+      "value": ""
+    },
+    {
+      "name": "GOTRUE_SMTP_PORT",
+      "value": "465"
+    },
+    {
+      "name": "GOTRUE_SMTP_USER",
+      "value": ""
+    },
+    {
+      "name": "GOTRUE_SMTP_PASS",
+      "value": ""
+    },
+    {
+      "name": "GOTRUE_SMTP_ADMIN_EMAIL",
+      "value": "${GOTRUE_ADMIN_EMAIL}"
+    },
+    {
+      "name": "GOTRUE_SMTP_MAX_FREQUENCY",
+      "value": "1ns"
+    },
+    {
+      "name": "GOTRUE_RATE_LIMIT_EMAIL_SENT",
+      "value": "100"
+    },
+    {
+      "name": "GOTRUE_MAILER_AUTOCONFIRM",
+      "value": "true"
+    },
+    {
+      "name": "GOTRUE_MAILER_URLPATHS_CONFIRMATION",
+      "value": "/gotrue/verify"
+    },
+    {
+      "name": "GOTRUE_MAILER_URLPATHS_INVITE",
+      "value": "/gotrue/verify"
+    },
+    {
+      "name": "GOTRUE_MAILER_URLPATHS_RECOVERY",
+      "value": "/gotrue/verify"
+    },
+    {
+      "name": "GOTRUE_MAILER_URLPATHS_EMAIL_CHANGE",
+      "value": "/gotrue/verify"
+    },
+    {
+      "name": "GOTRUE_MAILER_TEMPLATES_MAGIC_LINK",
+      "value": ""
+    },
+    {
+      "name": "GOTRUE_EXTERNAL_GOOGLE_ENABLED",
+      "value": "false"
+    },
+    {
+      "name": "GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID",
+      "value": ""
+    },
+    {
+      "name": "GOTRUE_EXTERNAL_GOOGLE_SECRET",
+      "value": ""
+    },
+    {
+      "name": "GOTRUE_EXTERNAL_GOOGLE_REDIRECT_URI",
+      "value": "${PODNEST_SCHEME}://${main_domain}/gotrue/callback"
+    },
+    {
+      "name": "GOTRUE_EXTERNAL_GITHUB_ENABLED",
+      "value": "false"
+    },
+    {
+      "name": "GOTRUE_EXTERNAL_GITHUB_CLIENT_ID",
+      "value": ""
+    },
+    {
+      "name": "GOTRUE_EXTERNAL_GITHUB_SECRET",
+      "value": ""
+    },
+    {
+      "name": "GOTRUE_EXTERNAL_GITHUB_REDIRECT_URI",
+      "value": "${PODNEST_SCHEME}://${main_domain}/gotrue/callback"
+    },
+    {
+      "name": "GOTRUE_EXTERNAL_DISCORD_ENABLED",
+      "value": "false"
+    },
+    {
+      "name": "GOTRUE_EXTERNAL_DISCORD_CLIENT_ID",
+      "value": ""
+    },
+    {
+      "name": "GOTRUE_EXTERNAL_DISCORD_SECRET",
+      "value": ""
+    },
+    {
+      "name": "GOTRUE_EXTERNAL_DISCORD_REDIRECT_URI",
+      "value": "${PODNEST_SCHEME}://${main_domain}/gotrue/callback"
+    },
+    {
+      "name": "GOTRUE_SAML_ENABLED",
+      "value": "false"
+    },
+    {
+      "name": "GOTRUE_SAML_PRIVATE_KEY",
+      "value": ""
+    },
+    {
+      "name": "RUST_LOG",
+      "value": "info"
+    },
+    {
+      "name": "APPFLOWY_ENVIRONMENT",
+      "value": "production"
+    },
+    {
+      "name": "APPFLOWY_DATABASE_URL",
+      "value": "postgres://appflowy:${POSTGRES_PASSWORD}@postgres:5432/appflowy"
+    },
+    {
+      "name": "APPFLOWY_REDIS_URI",
+      "value": "redis://redis:6379"
+    },
+    {
+      "name": "APPFLOWY_GOTRUE_JWT_SECRET",
+      "value": "${GOTRUE_JWT_SECRET}"
+    },
+    {
+      "name": "APPFLOWY_GOTRUE_JWT_EXP",
+      "value": "7200"
+    },
+    {
+      "name": "APPFLOWY_GOTRUE_BASE_URL",
+      "value": "http://gotrue:9999"
+    },
+    {
+      "name": "APPFLOWY_ACCESS_CONTROL",
+      "value": "true"
+    },
+    {
+      "name": "APPFLOWY_DATABASE_MAX_CONNECTIONS",
+      "value": "40"
+    },
+    {
+      "name": "APPFLOWY_WEBSOCKET_MAILBOX_SIZE",
+      "value": "6000"
+    },
+    {
+      "name": "APPFLOWY_MAILER_SMTP_HOST",
+      "value": ""
+    },
+    {
+      "name": "APPFLOWY_MAILER_SMTP_PORT",
+      "value": "465"
+    },
+    {
+      "name": "APPFLOWY_MAILER_SMTP_USERNAME",
+      "value": ""
+    },
+    {
+      "name": "APPFLOWY_MAILER_SMTP_EMAIL",
+      "value": ""
+    },
+    {
+      "name": "APPFLOWY_MAILER_SMTP_PASSWORD",
+      "value": ""
+    },
+    {
+      "name": "APPFLOWY_MAILER_SMTP_TLS_KIND",
+      "value": "wrapper"
+    },
+    {
+      "name": "MINIO_HOST",
+      "value": "minio"
+    },
+    {
+      "name": "MINIO_PORT",
+      "value": "9000"
+    },
+    {
+      "name": "APPFLOWY_S3_USE_MINIO",
+      "value": "true"
+    },
+    {
+      "name": "APPFLOWY_S3_CREATE_BUCKET",
+      "value": "true"
+    },
+    {
+      "name": "APPFLOWY_S3_MINIO_URL",
+      "value": "http://minio:9000"
+    },
+    {
+      "name": "PODNEST_5",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "APPFLOWY_S3_ACCESS_KEY",
+      "value": "${PODNEST_5}"
+    },
+    {
+      "name": "PODNEST_6",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "APPFLOWY_S3_SECRET_KEY",
+      "value": "${PODNEST_6}"
+    },
+    {
+      "name": "APPFLOWY_S3_BUCKET",
+      "value": "appflowy"
+    },
+    {
+      "name": "APPFLOWY_S3_REGION",
+      "value": "us-east-1"
+    },
+    {
+      "name": "APPFLOWY_S3_PRESIGNED_URL_ENDPOINT",
+      "value": "${PODNEST_SCHEME}://${main_domain}/minio-api"
+    },
+    {
+      "name": "ADMIN_FRONTEND_REDIS_URL",
+      "value": "redis://redis:6379"
+    },
+    {
+      "name": "ADMIN_FRONTEND_GOTRUE_URL",
+      "value": "http://gotrue:9999"
+    },
+    {
+      "name": "ADMIN_FRONTEND_APPFLOWY_CLOUD_URL",
+      "value": "http://appflowy_cloud:8000"
+    },
+    {
+      "name": "ADMIN_FRONTEND_PATH_PREFIX",
+      "value": "/console"
+    },
+    {
+      "name": "AI_OPENAI_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "DEFAULT_AI_MODEL",
+      "value": "gpt-4o-mini"
+    },
+    {
+      "name": "DEFAULT_AI_COMPLETION_MODEL",
+      "value": "gpt-4o-mini"
+    },
+    {
+      "name": "AZURE_OPENAI_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "AZURE_OPENAI_ENDPOINT",
+      "value": ""
+    },
+    {
+      "name": "AZURE_OPENAI_API_VERSION",
+      "value": ""
+    },
+    {
+      "name": "AI_SERVER_HOST",
+      "value": "ai"
+    },
+    {
+      "name": "AI_SERVER_PORT",
+      "value": "5001"
+    },
+    {
+      "name": "AI_DATABASE_URL",
+      "value": "postgresql+psycopg://appflowy:${POSTGRES_PASSWORD}@postgres:5432/appflowy"
+    },
+    {
+      "name": "AI_REDIS_URL",
+      "value": "redis://redis:6379"
+    },
+    {
+      "name": "AI_USE_MINIO",
+      "value": "true"
+    },
+    {
+      "name": "AI_MINIO_URL",
+      "value": "http://minio:9000"
+    },
+    {
+      "name": "AI_APPFLOWY_HOST",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "APPFLOWY_EMBEDDING_CHUNK_SIZE",
+      "value": "2000"
+    },
+    {
+      "name": "APPFLOWY_EMBEDDING_CHUNK_OVERLAP",
+      "value": "200"
+    },
+    {
+      "name": "APPFLOWY_WORKER_REDIS_URL",
+      "value": "redis://redis:6379"
+    },
+    {
+      "name": "APPFLOWY_WORKER_ENVIRONMENT",
+      "value": "production"
+    },
+    {
+      "name": "APPFLOWY_WORKER_DATABASE_URL",
+      "value": "postgres://appflowy:${POSTGRES_PASSWORD}@postgres:5432/appflowy"
+    },
+    {
+      "name": "APPFLOWY_WORKER_DATABASE_NAME",
+      "value": "appflowy"
+    },
+    {
+      "name": "APPFLOWY_WORKER_IMPORT_TICK_INTERVAL",
+      "value": "30"
+    },
+    {
+      "name": "APPFLOWY_INDEXER_ENABLED",
+      "value": "true"
+    },
+    {
+      "name": "APPFLOWY_INDEXER_DATABASE_URL",
+      "value": "postgres://appflowy:${POSTGRES_PASSWORD}@postgres:5432/appflowy"
+    },
+    {
+      "name": "APPFLOWY_INDEXER_REDIS_URL",
+      "value": "redis://redis:6379"
+    },
+    {
+      "name": "APPFLOWY_INDEXER_EMBEDDING_BUFFER_SIZE",
+      "value": "5000"
+    },
+    {
+      "name": "APPFLOWY_COLLABORATE_MULTI_THREAD",
+      "value": "false"
+    },
+    {
+      "name": "APPFLOWY_COLLABORATE_REMOVE_BATCH_SIZE",
+      "value": "100"
+    },
+    {
+      "name": "NGINX_PORT",
+      "value": "80"
+    },
+    {
+      "name": "NGINX_TLS_PORT",
+      "value": "443"
+    },
+    {
+      "name": "GOTRUE_VERSION",
+      "value": "latest"
+    },
+    {
+      "name": "APPFLOWY_CLOUD_VERSION",
+      "value": "latest"
+    },
+    {
+      "name": "APPFLOWY_ADMIN_FRONTEND_VERSION",
+      "value": "latest"
+    },
+    {
+      "name": "APPFLOWY_AI_VERSION",
+      "value": "latest"
+    },
+    {
+      "name": "APPFLOWY_WORKER_VERSION",
+      "value": "latest"
+    },
+    {
+      "name": "APPFLOWY_WEB_VERSION",
+      "value": "latest"
+    }
+  ],
+  "web": [
+    {
+      "service": "nginx",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "nginx/nginx.conf",
+      "content": "# Minimal nginx configuration for AppFlowy-Cloud\n# Self Hosted AppFlowy Cloud user should alter this file to suit their needs,\n# or use the appflowy.site.conf in external_proxy_config/nginx if they are using\n# an external proxy.\n\nevents {\n    worker_connections 1024;\n}\n\nhttp {\n    # docker dns resolver\n    resolver 127.0.0.11 valid=10s;\n    #error_log /var/log/nginx/error.log debug;\n\n    map $http_upgrade $connection_upgrade {\n        default upgrade;\n        '' close;\n    }\n\n    map $http_origin $cors_origin {\n        # AppFlowy Web origin\n        \"~^http://localhost:3000$\" $http_origin;\n        default \"null\";\n    }\n\n    server {\n        listen 8080;\n\n        # https://github.com/nginxinc/nginx-prometheus-exporter\n        location = /stub_status {\n            stub_status;\n        }\n    }\n\n\n    server {\n\n        listen 80;\n        client_max_body_size 10M;\n\n        underscores_in_headers on;\n        set $appflowy_cloud_backend \"http://appflowy_cloud:8000\";\n        set $gotrue_backend \"http://gotrue:9999\";\n        set $admin_frontend_backend \"http://admin_frontend:3000\";\n        set $appflowy_web_backend \"http://appflowy_web:80\";\n        set $minio_backend \"http://minio:9001\";\n        set $minio_api_backend \"http://minio:9000\";\n        # Host name for minio, used internally within docker compose\n        set $minio_internal_host \"minio:9000\";\n        set $pgadmin_backend \"http://pgadmin:80\";\n\n        # GoTrue\n        location /gotrue/ {\n            if ($request_method = 'OPTIONS') {\n                add_header 'Access-Control-Allow-Origin' $cors_origin always;\n                add_header 'Access-Control-Allow-Credentials' 'true' always;\n                add_header 'Access-Control-Allow-Headers' '*' always;\n                add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, PATCH, OPTIONS' always;\n                add_header 'Access-Control-Max-Age' 3600 always;\n                add_header 'Content-Type' 'text/plain charset=UTF-8' always;\n                add_header 'Content-Length' 0 always;\n                return 204;\n            }\n\n            proxy_pass $gotrue_backend;\n\n            rewrite ^/gotrue(/.*)$ $1 break;\n\n            # Allow headers like redirect_to to be handed over to the gotrue\n            # for correct redirecting\n            proxy_set_header Host $http_host;\n            proxy_pass_request_headers on;\n        }\n\n        # WebSocket\n        location /ws {\n            proxy_pass $appflowy_cloud_backend;\n\n            proxy_http_version 1.1;\n            proxy_set_header Upgrade $http_upgrade;\n            proxy_set_header Connection \"Upgrade\";\n            proxy_set_header Host $host;\n            proxy_read_timeout 86400s;\n        }\n\n        location /api {\n            proxy_pass $appflowy_cloud_backend;\n            proxy_set_header X-Request-Id $request_id;\n            proxy_set_header Host $http_host;\n\n            # Set CORS headers for other requests\n            if ($request_method = 'OPTIONS') {\n                add_header 'Access-Control-Allow-Origin' $cors_origin always;\n                add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, PATCH, OPTIONS' always;\n                add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization, Accept, Client-Version, Device-Id' always;\n                add_header 'Access-Control-Max-Age' 3600 always;\n                return 204;\n            }\n\n            add_header 'Access-Control-Allow-Origin' $cors_origin always;\n            add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, PATCH, OPTIONS' always;\n            add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization, Accept, Client-Version, Device-Id' always;\n            add_header 'Access-Control-Max-Age' 3600 always;\n\n            location ~* ^/api/workspace/([a-zA-Z0-9_-]+)/publish$ {\n                proxy_pass $appflowy_cloud_backend;\n                proxy_request_buffering off;\n                client_max_body_size 256M;\n                if ($request_method = 'OPTIONS') {\n                    add_header 'Access-Control-Allow-Origin' $cors_origin always;\n                    add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, PATCH, OPTIONS' always;\n                    add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization, Accept, Client-Version, Device-Id' always;\n                    add_header 'Access-Control-Max-Age' 3600 always;\n                    return 204;\n                }\n\n                add_header 'Access-Control-Allow-Origin' $cors_origin always;\n                add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, PATCH, OPTIONS' always;\n                add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization, Accept, Client-Version, Device-Id' always;\n                add_header 'Access-Control-Max-Age' 3600 always;\n            }\n\n            # AppFlowy-Cloud\n            location /api/chat {\n                proxy_pass $appflowy_cloud_backend;\n\n                proxy_http_version 1.1;\n                proxy_set_header Connection \"\";\n                chunked_transfer_encoding on;\n                proxy_buffering off;\n                proxy_cache off;\n\n                proxy_read_timeout 600s;\n                proxy_connect_timeout 600s;\n                proxy_send_timeout 600s;\n            }\n\n            location /api/import {\n                proxy_pass $appflowy_cloud_backend;\n\n                # Set headers\n                proxy_set_header X-Request-Id $request_id;\n                proxy_set_header Host $http_host;\n\n                # Handle CORS\n                add_header 'Access-Control-Allow-Origin' $cors_origin always;\n                add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, PATCH, OPTIONS' always;\n                add_header 'Access-Control-Allow-Headers' 'Content-Type, Authorization, Accept, Device-Id' always;\n                add_header 'Access-Control-Max-Age' 3600 always;\n\n                # Timeouts\n                proxy_read_timeout 600s;\n                proxy_connect_timeout 600s;\n                proxy_send_timeout 600s;\n\n                # Disable buffering for large file uploads\n                proxy_request_buffering off;\n                proxy_buffering off;\n                proxy_cache off;\n                client_max_body_size 2G;\n            }\n        }\n\n        # Minio Web UI\n        # Derive from: https://min.io/docs/minio/linux/integrations/setup-nginx-proxy-with-minio.html\n        # Optional Module, comment this section if you did not deploy minio in docker-compose.yml\n        # This endpoint is meant to be used for the MinIO Web UI, accessible via the admin portal\n        location /minio/ {\n            proxy_pass $minio_backend;\n\n            rewrite ^/minio/(.*) /$1 break;\n            proxy_set_header Host $http_host;\n            proxy_set_header X-Real-IP $remote_addr;\n            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n            proxy_set_header X-Forwarded-Proto $scheme;\n            proxy_set_header X-NginX-Proxy true;\n\n            ## This is necessary to pass the correct IP to be hashed\n            real_ip_header X-Real-IP;\n\n            proxy_connect_timeout 300s;\n\n            ## To support websockets in MinIO versions released after January 2023\n            proxy_http_version 1.1;\n            proxy_set_header Upgrade $http_upgrade;\n            proxy_set_header Connection \"upgrade\";\n            # Some environments may encounter CORS errors (Kubernetes + Nginx Ingress)\n            # Uncomment the following line to set the Origin request to an empty string\n            # proxy_set_header Origin '';\n\n            chunked_transfer_encoding off;\n        }\n\n        # Optional Module, comment this section if you did not deploy minio in docker-compose.yml\n        # This is used for presigned url, which is needs to be exposed to the AppFlowy client application.\n        location /minio-api/ {\n            proxy_pass $minio_api_backend;\n\n            # Set the host to internal host because the presigned url was signed against the internal host\n            proxy_set_header Host $minio_internal_host;\n            proxy_set_header X-Real-IP $remote_addr;\n            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n            proxy_set_header X-Forwarded-Proto $scheme;\n\n            rewrite ^/minio-api/(.*) /$1 break;\n\n            proxy_connect_timeout 300s;\n            # Default is HTTP/1, keepalive is only enabled in HTTP/1.1\n            proxy_http_version 1.1;\n            proxy_set_header Connection \"\";\n            chunked_transfer_encoding off;\n        }\n\n        # PgAdmin\n        # Optional Module, comment this section if you did not deploy pgadmin in docker-compose.yml\n        location /pgadmin/ {\n            set $pgadmin pgadmin;\n            proxy_pass $pgadmin_backend;\n\n            proxy_set_header X-Script-Name /pgadmin;\n            proxy_set_header X-Scheme $scheme;\n            proxy_set_header Host $host;\n            proxy_redirect off;\n        }\n\n        # Admin Frontend\n        # Optional Module, comment this section if you did not deploy admin_frontend in docker-compose.yml\n        location /console {\n            proxy_pass $admin_frontend_backend;\n\n            proxy_set_header X-Scheme $scheme;\n            proxy_set_header Host $host;\n        }\n\n        # AppFlowy Web\n        location / {\n            proxy_pass $appflowy_web_backend;\n            proxy_set_header X-Scheme $scheme;\n            proxy_set_header Host $host;\n        }\n    }\n\n}\n"
+    }
+  ],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/appflowy.yaml"
+  }
+}

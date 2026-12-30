@@ -1,0 +1,90 @@
+{
+  "slug": "pocketrun",
+  "name": "PocketRun",
+  "description": "PocketRun is a self-hosted backend for personal projects. One instance gives every project a JSON key-value store with access tokens and roles, HTML micro-pages on short slugs and short links with QR codes and visit analytics, all managed from a web panel.",
+  "category": "backend",
+  "tags": [
+    "backend",
+    "database",
+    "url-shortener",
+    "self-hosted"
+  ],
+  "docs": "https://github.com/odutradev/pocketrun#readme",
+  "version": "1.8.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/pocketrun",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "panel_domain",
+      "make": "domain"
+    },
+    {
+      "name": "api_domain",
+      "make": "domain"
+    },
+    {
+      "name": "links_domain",
+      "make": "domain"
+    },
+    {
+      "name": "jwt_secret",
+      "make": "password",
+      "length": 48
+    },
+    {
+      "name": "page_access_secret",
+      "make": "password",
+      "length": 48
+    },
+    {
+      "name": "API_URL",
+      "value": "${PODNEST_SCHEME}://${api_domain}"
+    },
+    {
+      "name": "LINKS_URL",
+      "value": "${PODNEST_SCHEME}://${links_domain}"
+    },
+    {
+      "name": "ADMIN_CORS_ALLOWED_ORIGINS",
+      "value": "${PODNEST_SCHEME}://${panel_domain}"
+    },
+    {
+      "name": "ALLOW_HTTP",
+      "value": "true"
+    },
+    {
+      "name": "JWT_SECRET",
+      "value": "${jwt_secret}"
+    },
+    {
+      "name": "PAGE_ACCESS_SECRET",
+      "value": "${page_access_secret}"
+    }
+  ],
+  "web": [
+    {
+      "service": "pocketrun",
+      "port": 80,
+      "domain": "panel_domain",
+      "path": "/"
+    },
+    {
+      "service": "pocketrun-api",
+      "port": 80,
+      "domain": "api_domain",
+      "path": "/"
+    },
+    {
+      "service": "pocketrun-api",
+      "port": 80,
+      "domain": "links_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

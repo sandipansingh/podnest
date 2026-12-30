@@ -1,0 +1,18 @@
+# Changed by Podnest's converter from dokploy blueprints/openbot (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  openbot:
+    image: ghcr.io/nightly-labs/openbot:0.87.0
+    restart: unless-stopped
+    security_opt:
+      - seccomp=../files/seccomp.json
+      - no-new-privileges:true
+    shm_size: 1g
+    stop_grace_period: 60s
+    environment:
+      - OPENBOT_SETUP_PAGE_PORT=8080
+    expose:
+      - "8080"
+    volumes:
+      - data:/data
+volumes:
+  data: null
