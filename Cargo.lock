@@ -258,6 +258,7 @@ dependencies = [
  "tower",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]
@@ -276,6 +277,7 @@ dependencies = [
  "sync_wrapper",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]
@@ -2438,8 +2440,15 @@ version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aab41826031698d6ffcd9cff78ef56ef998e39dc7e5067cdfebe373842d4723b"
 dependencies = [
+ "getrandom 0.4.4",
  "phc",
 ]
+
+[[package]]
+name = "pastey"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
 
 [[package]]
 name = "pbkdf2"
@@ -2474,6 +2483,7 @@ checksum = "44dc769b75f93afdddd8c7fa12d685292ddeff1e66f7f0f3a234cf1818afe892"
 dependencies = [
  "base64ct",
  "ctutils",
+ "getrandom 0.4.4",
 ]
 
 [[package]]
@@ -2556,6 +2566,29 @@ dependencies = [
 [[package]]
 name = "podnest-api"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "axum",
+ "base64 0.23.1",
+ "futures-util",
+ "getrandom 0.4.4",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "podnest-actions",
+ "podnest-core",
+ "podnest-db",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+ "tower",
+ "tracing",
+ "utoipa",
+ "utoipa-axum",
+]
 
 [[package]]
 name = "podnest-cli"
@@ -2577,6 +2610,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.27",
  "ulid",
+ "utoipa",
 ]
 
 [[package]]
@@ -2585,9 +2619,11 @@ version = "0.1.0"
 dependencies = [
  "podnest-core",
  "sea-orm",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "utoipa",
 ]
 
 [[package]]
@@ -2604,6 +2640,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "podnest-actions",
  "podnest-core",
  "podnest-db",
  "reqwest",
@@ -2659,8 +2696,12 @@ version = "0.1.0"
 name = "podnest-server"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "clap",
+ "podnest-actions",
+ "podnest-api",
  "podnest-core",
+ "podnest-db",
  "podnest-engine",
  "tempfile",
  "tokio",
@@ -4313,6 +4354,7 @@ dependencies = [
  "tokio",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]
@@ -4507,6 +4549,42 @@ name = "utf_types"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
+
+[[package]]
+name = "utoipa"
+version = "6.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8765fe27aeff71012a3f90fa474cf1df863a7d0dd81ed25de4e63fff2544994f"
+dependencies = [
+ "indexmap 2.15.0",
+ "serde",
+ "serde_json",
+ "utoipa-gen",
+]
+
+[[package]]
+name = "utoipa-axum"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "865319162dc3d0032e1e40ed11bd49d5b78e8ef576740589fd6823e2e9977423"
+dependencies = [
+ "axum",
+ "pastey",
+ "tower-layer",
+ "tower-service",
+ "utoipa",
+]
+
+[[package]]
+name = "utoipa-gen"
+version = "6.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d935f1c83fdf8b88f09bbe050d0cea78ea4afee6d7b0317403228c1200b2c8ab"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.13",
+]
 
 [[package]]
 name = "valuable"

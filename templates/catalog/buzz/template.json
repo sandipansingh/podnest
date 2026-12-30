@@ -1,0 +1,136 @@
+{
+  "slug": "buzz",
+  "name": "Buzz",
+  "description": "Self-hostable workspace where humans and AI agents collaborate on a Nostr relay you own.",
+  "category": "messaging",
+  "tags": [
+    "buzz",
+    "chat",
+    "nostr",
+    "agents",
+    "ai",
+    "collaboration",
+    "relay",
+    "block"
+  ],
+  "docs": "https://github.com/block/buzz",
+  "version": "-0.3.0}",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/buzz.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_BUZZ",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_BUZZ_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_BUZZ}"
+    },
+    {
+      "name": "BUZZ_TAG",
+      "make": "input",
+      "value": "0.3.0"
+    },
+    {
+      "name": "SERVICE_URL_BUZZ",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_BUZZ}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input",
+      "value": "buzz"
+    },
+    {
+      "name": "SERVICE_PASSWORD_REDIS",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_MINIO",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MINIO",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "BUZZ_S3_BUCKET",
+      "make": "input",
+      "value": "buzz-media"
+    },
+    {
+      "name": "SERVICE_HEX_64_RELAYKEY",
+      "make": "hex",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_HEX_64_GITHMAC",
+      "make": "hex",
+      "length": 64
+    },
+    {
+      "name": "BUZZ_AUTO_MIGRATE",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "BUZZ_GIT_CONFORMANCE_PROBE",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "BUZZ_REQUIRE_AUTH_TOKEN",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "BUZZ_REQUIRE_RELAY_MEMBERSHIP",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "BUZZ_ALLOW_NIP_OA_AUTH",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "RELAY_OWNER_PUBKEY",
+      "make": "input"
+    },
+    {
+      "name": "RUST_LOG",
+      "make": "input",
+      "value": "buzz_relay=info,buzz_db=info,buzz_auth=info,buzz_pubsub=info,tower_http=info"
+    }
+  ],
+  "web": [
+    {
+      "service": "buzz",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_BUZZ",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/buzz"
+  }
+}

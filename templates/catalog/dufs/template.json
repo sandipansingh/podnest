@@ -1,0 +1,44 @@
+{
+  "slug": "dufs",
+  "name": "Dufs",
+  "description": "Dufs is a single-binary file server written in Rust - serve and browse files over HTTP with uploads, downloads, searching, WebDAV, access control and a clean web UI.",
+  "category": "files",
+  "tags": [
+    "files",
+    "file-server",
+    "sharing"
+  ],
+  "docs": "",
+  "version": "0.47.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/dufs",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "DUFS_ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "dufs",
+      "port": 5000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,211 @@
+{
+  "slug": "opnform",
+  "name": "Opnform",
+  "description": "OpnForm is an open-source form builder that lets you create beautiful forms and share them anywhere. It's super fast, you don't need to know how to code",
+  "category": "productivity",
+  "tags": [
+    "opnform",
+    "form",
+    "survey",
+    "cloud",
+    "open-source",
+    "self-hosted",
+    "docker",
+    "no-code",
+    "embeddable"
+  ],
+  "docs": "https://docs.opnform.com/introduction",
+  "version": "1.31.8",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/opnform.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_NGINX",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_NGINX",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_NGINX}"
+    },
+    {
+      "name": "SERVICE_BASE64_APIKEY",
+      "make": "string",
+      "length": 32
+    },
+    {
+      "name": "APP_DEBUG",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "make": "input",
+      "value": "debug"
+    },
+    {
+      "name": "FILESYSTEM_DRIVER",
+      "make": "input",
+      "value": "local"
+    },
+    {
+      "name": "MAIL_MAILER",
+      "make": "input",
+      "value": "log"
+    },
+    {
+      "name": "MAIL_HOST",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_PORT",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_USERNAME",
+      "make": "input",
+      "value": "your@email.com"
+    },
+    {
+      "name": "MAIL_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_ENCRYPTION",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_FROM_ADDRESS",
+      "make": "input",
+      "value": "your@email.com"
+    },
+    {
+      "name": "MAIL_FROM_NAME",
+      "make": "input",
+      "value": "OpnForm"
+    },
+    {
+      "name": "AWS_ACCESS_KEY_ID",
+      "make": "input"
+    },
+    {
+      "name": "AWS_SECRET_ACCESS_KEY",
+      "make": "input"
+    },
+    {
+      "name": "AWS_DEFAULT_REGION",
+      "make": "input",
+      "value": "us-east-1"
+    },
+    {
+      "name": "AWS_BUCKET",
+      "make": "input"
+    },
+    {
+      "name": "OPEN_AI_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "TELEGRAM_BOT_ID",
+      "make": "input"
+    },
+    {
+      "name": "TELEGRAM_BOT_TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_REDIS",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "POSTGRESQL_DATABASE",
+      "make": "input",
+      "value": "opnform"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRESQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRESQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_FRONTAPISECRET",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "PUBLIC_UPLOADS_RATE_LIMIT_PER_MINUTE",
+      "make": "input",
+      "value": "30"
+    },
+    {
+      "name": "PUBLIC_UPLOADS_RATE_LIMIT_PER_HOUR",
+      "make": "input",
+      "value": "300"
+    },
+    {
+      "name": "JWT_TTL",
+      "make": "input",
+      "value": "1440"
+    },
+    {
+      "name": "SERVICE_PASSWORD_JWTSECRET",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "JWT_SKIP_IP_UA_VALIDATION",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "H_CAPTCHA_SITE_KEY",
+      "make": "input"
+    },
+    {
+      "name": "H_CAPTCHA_SECRET_KEY",
+      "make": "input"
+    },
+    {
+      "name": "RE_CAPTCHA_SITE_KEY",
+      "make": "input"
+    },
+    {
+      "name": "RE_CAPTCHA_SECRET_KEY",
+      "make": "input"
+    },
+    {
+      "name": "SHOW_OFFICIAL_TEMPLATES",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "NUXT_PUBLIC_LICENSE_API_ENDPOINT",
+      "make": "input",
+      "value": "https://api.opnform.com"
+    }
+  ],
+  "web": [
+    {
+      "service": "nginx",
+      "port": 80,
+      "domain": "SERVICE_FQDN_NGINX",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "nginx/nginx.conf",
+      "content": "map $original_uri $api_uri {\n    ~^/api(/.*$) $1;\n    default $original_uri;\n}\n\nserver {\n    listen 80 default_server;\n    root /usr/share/nginx/html/public;\n\n    access_log /dev/stdout;\n    error_log /dev/stderr error;\n\n    index index.html index.htm index.php;\n\n    location / {\n        proxy_http_version 1.1;\n        proxy_pass http://opnform-ui:3000;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-Host $host;\n        proxy_set_header X-Forwarded-Port $server_port;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection \"Upgrade\";\n    }\n\n    # Proxy Nuxt icon requests to client container\n    location ^~ /api/_nuxt_icon/ {\n        proxy_http_version 1.1;\n        proxy_pass http://opnform-ui:3000;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-Host $host;\n        proxy_set_header X-Forwarded-Port $server_port;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection \"Upgrade\";\n    }\n\n    location ~/(api|open|local\\/temp|forms\\/assets)/ {\n        set $original_uri $uri;\n        try_files $uri $uri/ /index.php$is_args$args;\n    }\n\n    location ~ \\.php$ {\n        fastcgi_split_path_info ^(.+\\.php)(/.+)$;\n        fastcgi_pass opnform-api:9000;\n        fastcgi_index index.php;\n        include fastcgi_params;\n        fastcgi_param SCRIPT_FILENAME /usr/share/nginx/html/public/index.php;\n        fastcgi_param REQUEST_URI $api_uri;\n    }\n}\n"
+    }
+  ]
+}

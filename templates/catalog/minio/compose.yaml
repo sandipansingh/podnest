@@ -1,0 +1,17 @@
+# Changed by Podnest's converter from dokploy blueprints/minio (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  minio:
+    image: pgsty/minio:RELEASE.2026-06-18T00-00-00Z
+    restart: unless-stopped
+    volumes:
+      - minio-data:/data
+    environment:
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
+      - MINIO_BROWSER_REDIRECT_URL=${MINIO_BROWSER_REDIRECT_URL}
+    command: server /data --console-address ":9001"
+    expose:
+      - 9000
+      - 9001
+volumes:
+  minio-data: null

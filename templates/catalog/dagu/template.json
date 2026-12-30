@@ -1,0 +1,50 @@
+{
+  "slug": "dagu",
+  "name": "Dagu",
+  "description": "Dagu is a self-contained workflow engine with a Web UI. Schedule and orchestrate jobs as DAGs defined in declarative YAML, with no DBMS required.",
+  "category": "workflow",
+  "tags": [
+    "workflow",
+    "automation",
+    "scheduler",
+    "cron",
+    "devops"
+  ],
+  "docs": "https://docs.dagu.sh",
+  "version": "2.25.4",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/dagu",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "ADMIN_USERNAME",
+      "value": "admin"
+    },
+    {
+      "name": "ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "dagu",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

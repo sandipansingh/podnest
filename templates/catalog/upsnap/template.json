@@ -1,0 +1,65 @@
+{
+  "slug": "upsnap",
+  "name": "Upsnap",
+  "description": "Upsnap is a simple network device monitor and dashboard built on PocketBase.",
+  "category": "network",
+  "tags": [
+    "network",
+    "monitoring",
+    "dashboard",
+    "self-hosted"
+  ],
+  "docs": "https://github.com/seriousm4x/upsnap#readme",
+  "version": "5",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/upsnap",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "upsnap_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "TZ",
+      "value": "Europe/Berlin"
+    },
+    {
+      "name": "UPSNAP_INTERVAL",
+      "value": "*/10 * * * * *"
+    },
+    {
+      "name": "UPSNAP_SCAN_RANGE",
+      "value": "192.168.1.0/24"
+    },
+    {
+      "name": "UPSNAP_SCAN_TIMEOUT",
+      "value": "500ms"
+    },
+    {
+      "name": "UPSNAP_PING_PRIVILEGED",
+      "value": "true"
+    },
+    {
+      "name": "UPSNAP_WEBSITE_TITLE",
+      "value": "Upsnap Network Monitor"
+    }
+  ],
+  "web": [
+    {
+      "service": "upsnap",
+      "port": 8090,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

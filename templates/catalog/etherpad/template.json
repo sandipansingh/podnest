@@ -1,0 +1,109 @@
+{
+  "slug": "etherpad",
+  "name": "Etherpad",
+  "description": "Etherpad is a real-time collaborative text editor that allows multiple users to edit documents simultaneously.",
+  "category": "collaboration",
+  "tags": [
+    "collaboration",
+    "text-editor",
+    "real-time"
+  ],
+  "docs": "https://github.com/ether/etherpad-lite/wiki",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/etherpad",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "NODE_ENV",
+      "value": "production"
+    },
+    {
+      "name": "ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    },
+    {
+      "name": "DB_CHARSET",
+      "value": "utf8mb4"
+    },
+    {
+      "name": "DB_HOST",
+      "value": "postgres"
+    },
+    {
+      "name": "DB_NAME",
+      "value": "etherpad"
+    },
+    {
+      "name": "DB_PASS",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "DB_PORT",
+      "value": "5432"
+    },
+    {
+      "name": "DB_TYPE",
+      "value": "postgres"
+    },
+    {
+      "name": "DB_USER",
+      "value": "admin"
+    },
+    {
+      "name": "DEFAULT_PAD_TEXT",
+      "value": " "
+    },
+    {
+      "name": "DISABLE_IP_LOGGING",
+      "value": "false"
+    },
+    {
+      "name": "SOFFICE",
+      "value": "null"
+    },
+    {
+      "name": "TRUST_PROXY",
+      "value": "true"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "etherpad"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "admin"
+    }
+  ],
+  "web": [
+    {
+      "service": "app",
+      "port": 9001,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

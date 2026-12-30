@@ -1,0 +1,107 @@
+{
+  "slug": "weaviate",
+  "name": "Weaviate",
+  "description": "Weaviate is an open-source vector database that stores both objects and vectors, allowing for combining vector search with structured filtering.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "vector-database",
+    "semantic-search",
+    "machine-learning",
+    "bm25",
+    "embeddings",
+    "llm"
+  ],
+  "docs": "https://weaviate.io/developers/weaviate",
+  "version": "1.40.5",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/weaviate.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_WEAVIATE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_WEAVIATE_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_WEAVIATE}"
+    },
+    {
+      "name": "DISABLE_TELEMETRY",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "QUERY_DEFAULTS_LIMIT",
+      "make": "input",
+      "value": "1000"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "make": "input",
+      "value": "info"
+    },
+    {
+      "name": "GOMEMLIMIT",
+      "make": "input",
+      "value": "1024MiB"
+    },
+    {
+      "name": "GOMAXPROCS",
+      "make": "input",
+      "value": "2"
+    },
+    {
+      "name": "AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "AUTHORIZATION_ADMINLIST_USERS",
+      "make": "input",
+      "value": "admin@example.com"
+    },
+    {
+      "name": "AUTHENTICATION_APIKEY_USERS",
+      "make": "input",
+      "value": "admin@example.com"
+    },
+    {
+      "name": "AUTHENTICATION_APIKEY_ENABLED",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "SERVICE_PASSWORD_APIKEYS",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "ENABLE_MODULES",
+      "make": "input",
+      "value": "text2vec-openai,generative-openai,qna-openai"
+    },
+    {
+      "name": "CLUSTER_HOSTNAME",
+      "make": "input",
+      "value": "node1"
+    }
+  ],
+  "web": [
+    {
+      "service": "weaviate",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_WEAVIATE",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/weaviate"
+  }
+}

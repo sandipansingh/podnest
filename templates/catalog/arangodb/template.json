@@ -1,0 +1,44 @@
+{
+  "slug": "arangodb",
+  "name": "ArangoDB",
+  "description": "ArangoDB is a native multi-model database with flexible data models for documents, graphs, and key-values. Build high performance applications using a convenient SQL-like query language or JavaScript extensions.",
+  "category": "database",
+  "tags": [
+    "database",
+    "graph-database",
+    "nosql"
+  ],
+  "docs": "https://www.arangodb.com/docs/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/arangodb",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "arango_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "ARANGO_PASSWORD",
+      "value": "${arango_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "arangodb",
+      "port": 8529,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

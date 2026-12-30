@@ -1,0 +1,80 @@
+{
+  "slug": "moltbot",
+  "name": "Moltbot",
+  "description": "WhatsApp gateway CLI with Pi RPC agent - self-hosted AI-powered messaging platform",
+  "category": "whatsapp",
+  "tags": [
+    "whatsapp",
+    "ai",
+    "messaging",
+    "chatbot",
+    "gateway",
+    "self-hosted",
+    "automation"
+  ],
+  "docs": "https://docs.molt.bot",
+  "version": "2026.1.25",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/moltbot",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "gateway_token",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "CLAWDBOT_GATEWAY_TOKEN",
+      "value": "${gateway_token}"
+    },
+    {
+      "name": "CLAWDBOT_GATEWAY_PORT",
+      "value": "18789"
+    },
+    {
+      "name": "CLAWDBOT_BRIDGE_PORT",
+      "value": "18790"
+    },
+    {
+      "name": "CLAWDBOT_GATEWAY_BIND",
+      "value": "lan"
+    },
+    {
+      "name": "CLAWDBOT_PLUGINS",
+      "value": "discord,memory-core"
+    },
+    {
+      "name": "OPENROUTER_API_KEY",
+      "value": "YOUR-API-KEY"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "domain"
+    },
+    {
+      "name": "CLAUDE_AI_SESSION_KEY",
+      "make": "input"
+    },
+    {
+      "name": "CLAUDE_WEB_SESSION_KEY",
+      "make": "input"
+    },
+    {
+      "name": "CLAUDE_WEB_COOKIE",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "moltbot-gateway",
+      "port": 18789,
+      "domain": "PODNEST_1",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

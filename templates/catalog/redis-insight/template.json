@@ -1,0 +1,40 @@
+{
+  "slug": "redis-insight",
+  "name": "Redis Insight",
+  "description": "Redis Insight is the official visual GUI for Redis by Redis - browse and edit keys, run commands in the built-in CLI, profile queries and monitor your Redis databases.",
+  "category": "redis",
+  "tags": [
+    "redis",
+    "database",
+    "monitoring",
+    "gui"
+  ],
+  "docs": "https://redis.io/insight/",
+  "version": "3.10.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/redis-insight",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "redis-insight",
+      "port": 5540,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/redis-insight.yaml"
+  }
+}

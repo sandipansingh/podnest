@@ -1,0 +1,75 @@
+{
+  "slug": "logto",
+  "name": "Logto",
+  "description": "A comprehensive identity solution covering both the front and backend, complete with pre-built infrastructure and enterprise-grade solutions.",
+  "category": "auth",
+  "tags": [
+    "logto",
+    "identity",
+    "login",
+    "authentication",
+    "oauth",
+    "oidc",
+    "openid"
+  ],
+  "docs": "https://docs.logto.io/docs/tutorials/get-started/#logto-oss-self-hosted",
+  "version": "${TAG-1.46.0}",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/logto.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_LOGTO",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_LOGTO",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_LOGTO}"
+    },
+    {
+      "name": "TAG",
+      "make": "input",
+      "value": "1.46.0"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input",
+      "value": "logto"
+    },
+    {
+      "name": "LOGTO_ENDPOINT",
+      "make": "input"
+    },
+    {
+      "name": "LOGTO_ADMIN_ENDPOINT",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "logto",
+      "port": 3001,
+      "domain": "SERVICE_FQDN_LOGTO",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/logto"
+  }
+}

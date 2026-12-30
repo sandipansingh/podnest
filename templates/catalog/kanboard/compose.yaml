@@ -1,0 +1,15 @@
+# Changed by Podnest's converter from dokploy blueprints/kanboard (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  kanboard:
+    image: kanboard/kanboard:v1.2.58
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      - TZ=UTC
+    volumes:
+      - data:/var/www/app/data
+      - plugins:/var/www/app/plugins
+volumes:
+  data: {}
+  plugins: {}

@@ -1,0 +1,80 @@
+{
+  "slug": "garage-with-ui",
+  "name": "Garage S3 with Web UI",
+  "description": "Garage is an open-source distributed object storage service tailored for self-hosting. For authentication in the web-ui please go to https://github.com/khairul169/garage-webui?tab=readme-ov-file#authentication",
+  "category": "storage",
+  "tags": [
+    "storage",
+    "object-storage"
+  ],
+  "docs": "https://garagehq.deuxfleurs.fr/documentation/quick-start/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/garage-with-ui",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "domain"
+    },
+    {
+      "name": "webui_domain",
+      "value": "web-ui.${PODNEST_1}"
+    },
+    {
+      "name": "admin_token",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "metrics_token",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "API_BASE_URL",
+      "value": "http://garage:3903"
+    },
+    {
+      "name": "S3_ENDPOINT_URL",
+      "value": "http://garage:3900"
+    },
+    {
+      "name": "AUTH_USER_PASS",
+      "value": ""
+    },
+    {
+      "name": "PODNEST_2",
+      "make": "lowercase",
+      "length": 64
+    }
+  ],
+  "web": [
+    {
+      "service": "garage",
+      "port": 3900,
+      "domain": "main_domain",
+      "path": "/"
+    },
+    {
+      "service": "garage-webui",
+      "port": 3909,
+      "domain": "webui_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "garage.toml",
+      "content": "metadata_dir = \"/var/lib/garage/meta\"\ndata_dir = \"/var/lib/garage/data\"\ndb_engine = \"sqlite\"\nmetadata_auto_snapshot_interval = \"6h\"\n\nreplication_factor = 1\ncompression_level = 2\n\nrpc_bind_addr = \"[::]:3901\"\nrpc_public_addr = \"localhost:3901\" # Required\nrpc_secret = \"${PODNEST_2}\"\n\n[s3_api]\ns3_region = \"garage\"\napi_bind_addr = \"[::]:3900\"\nroot_domain = \".s3.domain.com\"\n\n[s3_web] # Optional, if you want to expose bucket as web\nbind_addr = \"[::]:3902\"\nroot_domain = \".web.domain.com\"\nindex = \"index.html\"\n\n[admin] # Required\napi_bind_addr = \"[::]:3903\"\nadmin_token = \"${admin_token}\"\nmetrics_require_token = true\nmetrics_token = \"${metrics_token}\"\n"
+    }
+  ]
+}

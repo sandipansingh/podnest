@@ -1,0 +1,58 @@
+{
+  "slug": "atlantis",
+  "name": "Atlantis",
+  "description": "Terraform pull request automation: plan and apply from PR comments, with a web UI for locks and logs.",
+  "category": "terraform",
+  "tags": [
+    "terraform",
+    "devops",
+    "automation"
+  ],
+  "docs": "https://www.runatlantis.io/docs",
+  "version": "0.50.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/atlantis",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "github_user",
+      "value": "atlantis-bot"
+    },
+    {
+      "name": "github_token",
+      "make": "password",
+      "length": 20
+    },
+    {
+      "name": "webhook_secret",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "repo_allowlist",
+      "value": "github.com/example/*"
+    },
+    {
+      "name": "web_password",
+      "make": "password",
+      "length": 20
+    }
+  ],
+  "web": [
+    {
+      "service": "atlantis",
+      "port": 4141,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,65 @@
+{
+  "slug": "dumbbudget",
+  "name": "DumbBudget",
+  "description": "DumbBudget is a simple, self-hosted budget tracking service with PIN protection and no database required.",
+  "category": "budget",
+  "tags": [
+    "budget",
+    "finance",
+    "self-hosted",
+    "simple"
+  ],
+  "docs": "https://github.com/DumbWareio/DumbBudget/blob/main/README.md",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/dumbbudget",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "dumbbudget_pin",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "DUMBBUDGET_PIN",
+      "value": "${dumbbudget_pin}"
+    },
+    {
+      "name": "BASE_URL",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "CURRENCY",
+      "value": "USD"
+    },
+    {
+      "name": "SITE_TITLE",
+      "value": "DumbBudget"
+    },
+    {
+      "name": "INSTANCE_NAME",
+      "value": ""
+    },
+    {
+      "name": "ALLOWED_ORIGINS",
+      "value": "${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "dumbbudget",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

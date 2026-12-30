@@ -1,0 +1,34 @@
+{
+  "slug": "tessera",
+  "name": "Tessera",
+  "description": "Self-hosted file and note sharing that cleans up after itself. Expiring links, optional passwords and download limits, with an admin panel built in.",
+  "category": "file-sharing",
+  "tags": [
+    "file-sharing",
+    "storage"
+  ],
+  "docs": "https://tessera-docs-three.vercel.app",
+  "version": "1.0.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/tessera",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "tessera",
+      "port": 12923,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

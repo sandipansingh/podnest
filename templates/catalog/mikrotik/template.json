@@ -1,0 +1,28 @@
+{
+  "slug": "mikrotik",
+  "name": "MikroTik RouterOS",
+  "description": "MikroTik RouterOS CHR running in a container — routing and firewall managed with WinBox, WebFig and SSH, with an SSTP passthrough on host port 1010.",
+  "category": "networking",
+  "tags": [
+    "networking",
+    "vpn",
+    "router"
+  ],
+  "docs": "https://help.mikrotik.com/docs/",
+  "version": "7.20.4",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/mikrotik",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "cap_add",
+    "devices",
+    "ports",
+    "privileged"
+  ],
+  "variables": [],
+  "web": [],
+  "files": []
+}

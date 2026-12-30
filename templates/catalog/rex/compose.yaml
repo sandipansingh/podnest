@@ -1,0 +1,22 @@
+# Changed by Podnest's converter from dokploy blueprints/rex (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  rex:
+    image: ghcr.io/debridmediamanager/rex:0.7.0
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      - REX_CLAIM=${REX_CLAIM}
+    volumes:
+      - rex-config:/config
+    stop_grace_period: 30s
+  rex-addons:
+    image: ghcr.io/debridmediamanager/rex-addons:0.12.2
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - rex-addons-data:/data
+    depends_on:
+      - rex
+volumes:
+  rex-config: null
+  rex-addons-data: null

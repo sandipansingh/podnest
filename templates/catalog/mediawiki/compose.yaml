@@ -1,0 +1,22 @@
+# Changed by Podnest's converter from coolify templates/compose/mediawiki.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  mediawiki:
+    image: mediawiki:1.46.2
+    environment:
+      SERVICE_URL_MEDIAWIKI_80: ${SERVICE_URL_MEDIAWIKI_80}
+    volumes:
+      - mediawiki-images:/var/www/html/images
+      - mediawiki-sqlite:/var/www/html/data
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://localhost:80
+      interval: 5s
+      timeout: 20s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  mediawiki-images: null
+  mediawiki-sqlite: null

@@ -1,0 +1,102 @@
+{
+  "slug": "prefect",
+  "name": "Prefect",
+  "description": "Prefect is an orchestration and observability platform that empowers developers to build and scale workflows quickly.",
+  "category": "automation",
+  "tags": [
+    "workflow",
+    "orchestration",
+    "data-pipeline",
+    "python",
+    "automation",
+    "data-processing",
+    "data-integration",
+    "etl"
+  ],
+  "docs": "https://www.prefect.io/",
+  "version": "3-latest",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/prefect.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_PREFECT",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_PREFECT_4200",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_PREFECT}"
+    },
+    {
+      "name": "SERVICE_URL_PREFECT",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_PREFECT}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input",
+      "value": "prefect"
+    },
+    {
+      "name": "SERVICE_PASSWORD_APIKEY",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "PREFECT_EXPERIMENTAL_WARN",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "PREFECT_EXPERIMENTAL_ENABLE_SCHEDULE_CONCURRENCY",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "PREFECT_RUNNER_SERVER_ENABLE",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "DEFAULT_POOL_NAME",
+      "make": "input",
+      "value": "default"
+    },
+    {
+      "name": "DEFAULT_WORKER_NAME",
+      "make": "input",
+      "value": "worker1"
+    },
+    {
+      "name": "DEFAULT_POOL_LIMIT",
+      "make": "input",
+      "value": "1"
+    }
+  ],
+  "web": [
+    {
+      "service": "prefect",
+      "port": 4200,
+      "domain": "SERVICE_FQDN_PREFECT",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/prefect"
+  }
+}

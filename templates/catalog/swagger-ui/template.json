@@ -1,0 +1,43 @@
+{
+  "slug": "swagger-ui",
+  "name": "Swagger UI",
+  "description": "Swagger UI renders interactive API documentation from an OpenAPI specification. This template serves it from a single tiny nginx container; point SWAGGER_JSON_URL at your spec (defaults to the public Petstore demo).",
+  "category": "api",
+  "tags": [
+    "api",
+    "documentation",
+    "openapi"
+  ],
+  "docs": "https://swagger.io/docs/open-source-tools/swagger-ui/",
+  "version": "5.36.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/swagger-ui",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "swagger_json_url",
+      "value": "https://petstore3.swagger.io/api/v3/openapi.json"
+    },
+    {
+      "name": "SWAGGER_JSON_URL",
+      "value": "${swagger_json_url}"
+    }
+  ],
+  "web": [
+    {
+      "service": "swagger-ui",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,68 @@
+# Changed by Podnest's converter from dokploy blueprints/montara-mail (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  montara-mail:
+    image: ghcr.io/montara-project/montara-mail-agent/community:v1.8.0
+    restart: unless-stopped
+    expose:
+      - 8080
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ENV: production
+      PORT: 8080
+      APP_NAME: montara-mail-agent
+      APP_SECRET: ${APP_SECRET}
+      DB_DSN: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
+      MIGRATE_ON_BOOT: "true"
+      SEED_ON_BOOT: "true"
+      SUPER_USER: ${SUPER_USER}
+      AUTH_BASE_URL: https://${BASE_URL}
+      FROM_ADDRESS: ${FROM_ADDRESS}
+      RESEND_API_KEY: ${RESEND_API_KEY}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET}
+      OAUTH_GOOGLE_CLIENT_ID: ${OAUTH_GOOGLE_CLIENT_ID}
+      OAUTH_GOOGLE_CLIENT_SECRET: ${OAUTH_GOOGLE_CLIENT_SECRET}
+      OAUTH_MICROSOFT_CLIENT_ID: ${OAUTH_MICROSOFT_CLIENT_ID}
+      OAUTH_MICROSOFT_CLIENT_SECRET: ${OAUTH_MICROSOFT_CLIENT_SECRET}
+      OAUTH_YAHOO_CLIENT_ID: ${OAUTH_YAHOO_CLIENT_ID}
+      OAUTH_YAHOO_CLIENT_SECRET: ${OAUTH_YAHOO_CLIENT_SECRET}
+      OAUTH_ZOHO_CLIENT_ID: ${OAUTH_ZOHO_CLIENT_ID}
+      OAUTH_ZOHO_CLIENT_SECRET: ${OAUTH_ZOHO_CLIENT_SECRET}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES}
+      CORS_ALLOWED_ORIGINS: https://${BASE_URL}
+      SENTRY_DSN: ${SENTRY_DSN}
+      MAIL_SYNC_INTERVAL: 5m
+      ALLOW_PRIVATE_HOSTS: "false"
+      ACTIVITY_LOG_RETENTION: 8760h
+      AGENT_AUTO_DRAFT_INTERVAL: 1h
+      AGENT_AUTO_DRAFT_DAILY_CAP: "10"
+      TOKEN_USAGE_RETENTION: 4320h
+    healthcheck:
+      test:
+        - CMD
+        - /app/healthcheck
+      interval: 5m
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+volumes:
+  postgres-data: null

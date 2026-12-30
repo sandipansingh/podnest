@@ -1,0 +1,48 @@
+{
+  "slug": "opengist",
+  "name": "OpenGist",
+  "description": "OpenGist is a self-hosted pastebin alternative.",
+  "category": "pastebin",
+  "tags": [
+    "pastebin",
+    "code",
+    "snippets",
+    "self-hosted"
+  ],
+  "docs": "https://github.com/thomiceli/opengist",
+  "version": "1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/opengist",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "UID",
+      "value": "1001"
+    },
+    {
+      "name": "GID",
+      "value": "1001"
+    },
+    {
+      "name": "OG_LOG_LEVEL",
+      "value": "info"
+    }
+  ],
+  "web": [
+    {
+      "service": "opengist",
+      "port": 6157,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,15 @@
+# Changed by Podnest's converter from dokploy blueprints/maily (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  maily:
+    image: ghcr.io/stormsia/maily:0.9.1
+    restart: unless-stopped
+    expose:
+      - 8477
+    environment:
+      MAILY_PORT: 8477
+      MAILY_API_KEY: ${MAILY_API_KEY}
+      MAILY_SECRET_KEY: ${MAILY_SECRET_KEY:-}
+    volumes:
+      - maily_data:/data
+volumes:
+  maily_data: null

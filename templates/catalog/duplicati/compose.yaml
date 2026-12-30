@@ -1,0 +1,27 @@
+# Changed by Podnest's converter from coolify templates/compose/duplicati.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  duplicati:
+    image: lscr.io/linuxserver/duplicati:v2.4.1.0_stable_2026-10-29-ls318
+    environment:
+      SERVICE_URL_DUPLICATI_8200: ${SERVICE_URL_DUPLICATI_8200}
+      PUID: "1000"
+      PGID: "1000"
+      TZ: ${TZ:-Europe/London}
+      SETTINGS_ENCRYPTION_KEY: ${SERVICE_PASSWORD_ENCRYPT}
+      DUPLICATI__WEBSERVICE_PASSWORD: ${SERVICE_PASSWORD_WEB}
+    volumes:
+      - duplicati-config:/config
+      - duplicati-backups:/backups
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://127.0.0.1:8200
+      interval: 2s
+      timeout: 10s
+      retries: 15
+    restart: unless-stopped
+volumes:
+  duplicati-config: null
+  duplicati-backups: null
