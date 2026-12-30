@@ -192,6 +192,9 @@ async fn someone_new_joins_with_an_invite() {
             (&me["email"], &me["teams"][0]["role"]),
             (&json!("new@b.example"), &json!("Member"))
         );
+        // Joining signs in like every other way does.
+        let list = web.call(&admin, "GET /audit-events", Value::Null).await.is(200);
+        assert_eq!(names(&list, "action")[..2], ["sign_in", "invites.accept"]);
         let sign_in = json!({ "email": "new@b.example", "password": "a long password" });
         web.call("", "POST /sign-in", sign_in).await.is(200);
 

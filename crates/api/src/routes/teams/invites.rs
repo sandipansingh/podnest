@@ -3,7 +3,7 @@
 use axum::{
     Json,
     extract::{FromRequestParts, Path, State},
-    http::{header, request::Parts},
+    http::request::Parts,
     response::{IntoResponse, Response},
 };
 use podnest_actions::{
@@ -25,7 +25,7 @@ use crate::{
     guard,
     later::Id,
     list::{Order, PageQuery},
-    routes::auth::password::{Visitor, clean_email, hash_password, start_session},
+    routes::auth::password::{SignedIn, Visitor, clean_email, hash_password, sign_in_done},
 };
 
 pub fn add(routes: Routes) -> Routes {
@@ -201,12 +201,6 @@ pub struct AcceptInvite {
     pub password: Option<Secret>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
-pub struct Joined {
-    pub user_id: String,
-    pub team_id: String,
-}
-
 /// The visitor's address, for the audit log.
 struct Address(Option<std::net::IpAddr>);
 
@@ -223,7 +217,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Address {
 /// Someone who has an account signs in first, so an invite never replaces a password or a second
 /// factor. Everyone else gets an account and is signed in.
 #[utoipa::path(post, path = "/sign-in/invite", operation_id = "accept_invite",
-    request_body = AcceptInvite, responses((status = 200, body = Joined)))]
+    request_body = AcceptInvite, responses((status = 200, body = SignedIn)))]
 async fn accept_invite(
     State(state): State<AppState>,
     caller: Option<Caller>,
@@ -246,7 +240,7 @@ async fn accept_invite(
         let tx = state.cx.db.begin_write().await?;
         actions::accept(&tx, &caller.actor, &hash, now).await?;
         tx.commit().await?;
-        return Ok(Json(Joined { user_id: person.to_owned(), team_id }).into_response());
+        return Ok(Json(SignedIn { user_id: person.to_owned() }).into_response());
     }
 
     let sign_in_first = || Error::conflict("You already have an account. Sign in first.");
@@ -277,7 +271,10 @@ async fn accept_invite(
     .exec_without_returning(&*tx)
     .await?;
     actions::accept(&tx, &Actor::person(&user_id, ip), &hash, now).await?;
-    let cookie = start_session(&tx, &user_id, &visitor, now).await?;
-    tx.commit().await?;
-    Ok(([(header::SET_COOKIE, cookie)], Json(Joined { user_id, team_id })).into_response())
+    let answer = sign_in_done(&tx, &user_id, &visitor, "invite", now).await?;
+    // Refused when the team began to ask for company login just now. Then no account is made.
+    if answer.status().is_success() {
+        tx.commit().await?;
+    }
+    Ok(answer)
 }
