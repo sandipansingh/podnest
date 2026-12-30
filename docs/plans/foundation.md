@@ -179,7 +179,7 @@ pub struct NewJob { pub kind: JobKind, pub payload: serde_json::Value, pub serve
 pub async fn enqueue(tx: &WriteTx, job: NewJob) -> Result<String>;
 pub async fn claim(db: &Db, clock: &dyn Clock, worker: &str, server_id: &str, kind: JobKind, at_once: u32) -> Result<Option<Job>>;
 pub async fn heartbeat(db: &Db, clock: &dyn Clock, job_id: &str, worker: &str) -> Result<bool>;  // false: canceled or taken over
-pub async fn finish(db: &Db, clock: &dyn Clock, job_id: &str, error: Option<String>) -> Result<()>;
+pub async fn finish(db: &Db, clock: &dyn Clock, job_id: &str, worker: &str, error: Option<String>) -> Result<bool>;  // false: no longer this worker's job
 pub async fn cancel_waiting(tx: &WriteTx, group_key: &str) -> Result<Vec<String>>;
 pub async fn recover(db: &Db, clock: &dyn Clock, server_id: &str) -> Result<Recovered>;          // Recovered { again: Vec<String>, gave_up: Vec<String> }
 ```
