@@ -355,6 +355,12 @@ impl Host for LocalHost {
         Ok(result)
     }
 
+    async fn run_beside(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
+        let (id, name) = self.find_id(id).await?;
+        self.pull_image(beside::IMAGE).await?;
+        beside::run(self.docker().await?, &id, &name, command).await
+    }
+
     async fn exec_stream(
         &self,
         id: &str,
@@ -362,11 +368,6 @@ impl Host for LocalHost {
         input: Option<BoxRead>,
     ) -> Result<BoxRead> {
         Ok(self.run_command(id, command, input.is_some()).await?.into_read(input))
-    }
-
-    async fn run_beside(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
-        let (id, name) = self.find_id(id).await?;
-        beside::run(self.docker().await?, &id, &name, command).await
     }
 
     async fn load_image(&self, tar: BoxRead) -> Result<String> {

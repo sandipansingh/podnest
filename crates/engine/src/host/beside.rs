@@ -9,30 +9,29 @@ use bollard::{
     container::LogOutput,
     models::{ContainerCreateBody, HostConfig},
     query_parameters::{
-        CreateContainerOptionsBuilder, CreateImageOptionsBuilder, InspectImageOptions,
-        LogsOptionsBuilder, RemoveContainerOptionsBuilder,
+        CreateContainerOptionsBuilder, ListContainersOptionsBuilder, LogsOptionsBuilder,
+        RemoveContainerOptionsBuilder,
     },
 };
-use futures_util::{StreamExt, TryStreamExt};
-use podnest_core::{OrInternal, Result};
+use futures_util::TryStreamExt;
+use podnest_core::{OrInternal, Result, new_id};
 
 use super::ExecOutput;
 
-const IMAGE: &str = "busybox:1.37";
+pub const IMAGE: &str = "busybox:1.37";
 const MB: i64 = 1024 * 1024;
 
-/// `name` is the name of the app's container.
+/// Needs `IMAGE`. `name` is the name of the app's container.
 pub async fn run(docker: &Docker, id: &str, name: &str, command: &[String]) -> Result<ExecOutput> {
-    if docker.inspect_image(IMAGE, None::<InspectImageOptions>).await.is_err() {
-        let options = CreateImageOptionsBuilder::default().from_image(IMAGE).build();
-        let mut pull = docker.create_image(Some(options), None, None);
-        while let Some(step) = pull.next().await {
-            step.with_context(|| format!("could not download {IMAGE}"))?;
-        }
-    }
-    let beside = Beside { docker: docker.clone(), name: format!("podnest-beside-{name}") };
+    let start = format!("podnest-beside-{name}-");
     // Left behind by a crash.
-    remove(docker, &beside.name).await;
+    let mine = HashMap::from([("name", vec![start.as_str()])]);
+    let options = ListContainersOptionsBuilder::default().all(true).filters(&mine).build();
+    for old in docker.list_containers(Some(options)).await.internal()? {
+        remove(docker, old.id.as_deref().unwrap_or_default()).await;
+    }
+    // A new name each time, because the last one may only be removed in a moment.
+    let beside = Beside { docker: docker.clone(), name: new_id(&start) };
     let body = ContainerCreateBody {
         image: Some(IMAGE.into()),
         cmd: Some(command.to_vec()),

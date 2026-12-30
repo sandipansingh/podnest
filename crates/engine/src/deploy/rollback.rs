@@ -1,11 +1,11 @@
 //! Going back to an earlier deploy. Nothing is built: its image, env vars and settings are still
 //! there.
 
-use podnest_actions::areas::services::Found;
+use podnest_actions::areas::{deploys::open_env, services::Found};
 use podnest_core::{Error, Result};
 use podnest_db::{entities::deploys, kinds::DeployState, queue::JobKind};
 
-use super::{check, deploy_id, find, log, start, switch::switch_to};
+use super::{check, deploy_id, find, log, start, switch::switch_to, values};
 use crate::{Engine, work::Handler};
 
 inventory::submit! {
@@ -42,13 +42,15 @@ pub(super) async fn wake(engine: &Engine, deploy_id: &str) -> Result<deploys::Mo
         check::check(&*host, &row).await
     }
     .await;
-    if let Err(error) = &result {
-        let log = log::Writer::start(engine, deploy_id, &Default::default()).await?;
-        log.say(&format!("It could not go live again: {}", error.public_message())).await;
-        log.finish().await;
-        if !awake {
-            host.remove(&row.id).await.ok();
-        }
+    let Err(error) = result else { return Ok(row) };
+    // The reason can hold what the app printed.
+    let hidden = values(&open_env(&engine.cx, &row)?);
+    let log = log::Writer::start(engine, deploy_id, &hidden).await?;
+    let reason = log.hide(&error.public_message());
+    log.say(&format!("It could not go live again: {reason}")).await;
+    log.finish().await;
+    if !awake {
+        host.remove(&row.id).await.ok();
     }
-    result.map(|()| row)
+    Err(if matches!(error, Error::Internal(_)) { error } else { Error::conflict(reason) })
 }
