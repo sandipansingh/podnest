@@ -3,7 +3,7 @@
 mod caddy;
 mod config;
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, net::Ipv4Addr};
 
 pub use caddy::Caddy;
 
@@ -50,6 +50,11 @@ pub enum Tls {
     Public { email: Option<String> },
     /// Caddy's own, which browsers do not trust. For tests and private networks.
     Internal,
+    /// None here, because a Cloudflare Tunnel brings the visitors and Cloudflare holds the
+    /// certificates. `from` is the tunnel's address in its network with Caddy. Only what comes
+    /// from there is believed about a visitor, and everybody else is led to HTTPS, which means
+    /// through the tunnel.
+    Tunnel { from: Ipv4Addr },
     /// Plain HTTP only.
     Off,
 }
