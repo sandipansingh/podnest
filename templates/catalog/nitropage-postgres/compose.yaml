@@ -1,0 +1,20 @@
+# Changed by Podnest's converter from dokploy blueprints/nitropage-postgres (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  nitropage:
+    image: codeberg.org/nitropage/nitropage:0.70.3
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://nitropage:${DB_PASSWORD}@postgres:5432/nitropage
+    depends_on:
+      - postgres
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: nitropage
+      POSTGRES_USER: nitropage
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - nitropage-pgdata:/var/lib/postgresql/data
+volumes:
+  nitropage-pgdata: null

@@ -1,0 +1,39 @@
+{
+  "slug": "statusnook",
+  "name": "Statusnook",
+  "description": "Statusnook is an open-source status page and monitoring tool - deploy a status page for your services and start monitoring endpoints in minutes, with alerts and a public history page.",
+  "category": "monitoring",
+  "tags": [
+    "monitoring",
+    "status-page",
+    "uptime"
+  ],
+  "docs": "https://get.statusnook.com",
+  "version": "0.3.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/statusnook",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "statusnook",
+      "port": 8000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/statusnook.yaml"
+  }
+}

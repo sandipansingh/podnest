@@ -1,0 +1,63 @@
+{
+  "slug": "netbird-proxy",
+  "name": "Netbird Proxy",
+  "description": "NetBird reverse proxy. Expose services of your NetBird network to the internet, with automatic TLS certificates.",
+  "category": "vpn",
+  "tags": [
+    "wireguard",
+    "reverse-proxy",
+    "vpn",
+    "zero-trust-network-access",
+    "open source"
+  ],
+  "docs": "https://docs.netbird.io/selfhosted/migration/enable-reverse-proxy",
+  "version": "0.83.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/netbird-proxy.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "NB_PROXY_TOKEN",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "NB_PROXY_MANAGEMENT_ADDRESS",
+      "make": "input",
+      "value": "https://api.netbird.io:443"
+    },
+    {
+      "name": "NB_PROXY_DOMAIN",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "NB_PROXY_PRIVATE",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "NB_PROXY_ACME_CERTIFICATES",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "NB_PROXY_ALLOW_INSECURE",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "NB_PROXY_LOG_LEVEL",
+      "make": "input",
+      "value": "info"
+    }
+  ],
+  "web": [],
+  "files": []
+}

@@ -1,0 +1,52 @@
+{
+  "slug": "ackee",
+  "name": "Ackee",
+  "description": "Ackee is a self-hosted analytics tool for your website.",
+  "category": "analytics",
+  "tags": [
+    "analytics",
+    "self-hosted"
+  ],
+  "docs": "https://docs.ackee.electerious.com/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/ackee",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "ACKEE_USERNAME",
+      "value": "default"
+    },
+    {
+      "name": "ACKEE_PASSWORD",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "MONGO_INITDB_ROOT_PASSWORD",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "ACKEE_MONGODB",
+      "value": "mongodb://mongo:${MONGO_INITDB_ROOT_PASSWORD}@mongo:27017"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "ackee",
+      "port": 3000,
+      "domain": "PODNEST_1",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

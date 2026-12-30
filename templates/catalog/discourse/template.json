@@ -1,0 +1,65 @@
+{
+  "slug": "discourse",
+  "name": "Discourse",
+  "description": "Discourse is forum software for running online communities. Self-host it on your own server with Dokploy, which deploys Discourse as a Docker Compose service in a few clicks.",
+  "category": "forum",
+  "tags": [
+    "forum",
+    "community",
+    "discussion"
+  ],
+  "docs": "https://meta.discourse.org/",
+  "version": "2026.1.4",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/discourse",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_email",
+      "make": "email"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "redis_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "DISCOURSE_HOST",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "DISCOURSE_ADMIN_EMAIL",
+      "value": "${admin_email}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "REDIS_PASSWORD",
+      "value": "${redis_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "discourse-app",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

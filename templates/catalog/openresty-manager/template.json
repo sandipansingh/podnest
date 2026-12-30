@@ -1,0 +1,40 @@
+{
+  "slug": "openresty-manager",
+  "name": "OpenResty Manager",
+  "description": "The easiest using, powerful and beautiful OpenResty Manager (Nginx Enhanced Version) , open source alternative to OpenResty Edge, which can enable you to easily reverse proxy your websites with security running at home or internet, including Access Control, HTTP Flood Protection, Free SSL, without having to know too much about OpenResty or Let's Encrypt.",
+  "category": "web",
+  "tags": [
+    "web",
+    "proxy",
+    "security",
+    "self-hosted",
+    "openresty",
+    "nginx"
+  ],
+  "docs": "https://github.com/Safe3/openresty-manager",
+  "version": "1.2.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/openresty-manager",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "host_path"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "openresty-manager",
+      "port": 34567,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

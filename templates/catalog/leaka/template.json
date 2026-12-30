@@ -1,0 +1,85 @@
+{
+  "slug": "leaka",
+  "name": "Leaka",
+  "description": "Leaka is an open-source AI testing platform for web apps. Describe a test in plain English, and an AI runs it in a real browser and shows what broke, with screenshots.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "testing",
+    "automation"
+  ],
+  "docs": "https://github.com/Ary0520/Leaka-AI#readme",
+  "version": "0.1.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/leaka",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "leaka_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "password",
+      "length": 43
+    },
+    {
+      "name": "secret_store_key",
+      "value": "${PODNEST_1}="
+    },
+    {
+      "name": "LEAKA_PASSWORD",
+      "value": "${leaka_password}"
+    },
+    {
+      "name": "SECRET_STORE_KEY",
+      "value": "${secret_store_key}"
+    },
+    {
+      "name": "LLM_PROVIDER",
+      "value": "openai"
+    },
+    {
+      "name": "OPENAI_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "ANTHROPIC_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "OPENROUTER_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "LEAKA_SSRF_ALLOW_HOSTS",
+      "make": "input"
+    },
+    {
+      "name": "OLLAMA_BASE_URL",
+      "make": "input"
+    },
+    {
+      "name": "LEAKA_SEED_DEMO",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "leaka",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,56 @@
+{
+  "slug": "graylog",
+  "name": "Graylog",
+  "description": "Graylog Open collects, indexes, and searches logs, with dashboards and alerts. Includes MongoDB and OpenSearch.",
+  "category": "monitoring",
+  "tags": [
+    "monitoring",
+    "logging"
+  ],
+  "docs": "https://go2docs.graylog.org/",
+  "version": "7.1.9",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/graylog",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "password_secret",
+      "make": "password",
+      "length": 96
+    },
+    {
+      "name": "GRAYLOG_ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    },
+    {
+      "name": "GRAYLOG_PASSWORD_SECRET",
+      "value": "${password_secret}"
+    },
+    {
+      "name": "GRAYLOG_HTTP_EXTERNAL_URI",
+      "value": "${PODNEST_SCHEME}://${main_domain}/"
+    }
+  ],
+  "web": [
+    {
+      "service": "graylog",
+      "port": 9000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

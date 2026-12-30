@@ -1,0 +1,38 @@
+{
+  "slug": "odoo-17",
+  "name": "Odoo",
+  "description": "Odoo is a free and open source business management software that helps you manage your company's operations.",
+  "category": "erp",
+  "tags": [
+    "erp"
+  ],
+  "docs": "https://www.odoo.com/documentation/",
+  "version": "17.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/odoo_17",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "web",
+      "port": 8069,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "config/odoo.conf",
+      "content": "[options]\naddons_path = /mnt/extra-addons\ndata_dir = /var/lib/odoo\nproxy_mode = True\n"
+    }
+  ]
+}

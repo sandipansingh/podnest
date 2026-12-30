@@ -1,0 +1,38 @@
+{
+  "slug": "whoogle",
+  "name": "Whoogle",
+  "description": "Whoogle is a self-hosted, privacy-focused search engine front-end for accessing Google search results without tracking and data collection.",
+  "category": "search",
+  "tags": [
+    "privacy",
+    "search engine"
+  ],
+  "docs": "https://github.com/benbusby/whoogle-search?tab=readme-ov-file",
+  "version": "1.2.4",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/whoogle.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_WHOOGLE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_WHOOGLE_5000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_WHOOGLE}"
+    }
+  ],
+  "web": [
+    {
+      "service": "whoogle",
+      "port": 5000,
+      "domain": "SERVICE_FQDN_WHOOGLE",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

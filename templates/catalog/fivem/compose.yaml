@@ -1,0 +1,20 @@
+# Changed by Podnest's converter from dokploy blueprints/fivem (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  fivem:
+    image: spritsail/fivem:latest
+    restart: unless-stopped
+    tty: true
+    stdin_open: true
+    environment:
+      - LICENSE_KEY=${license_key}
+      - RCON_PASSWORD=${rcon_password}
+      - NO_DEFAULT_CONFIG=${NO_DEFAULT_CONFIG:-}
+    volumes:
+      - fivem_config:/config
+      - fivem_txdata:/txData
+    ports:
+      - 30120:30120
+      - 30120:30120/udp
+volumes:
+  fivem_config: null
+  fivem_txdata: null

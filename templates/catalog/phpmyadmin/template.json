@@ -1,0 +1,41 @@
+{
+  "slug": "phpmyadmin",
+  "name": "Phpmyadmin",
+  "description": "phpMyAdmin is a web-based database management tool for administering your MySQL and MariaDB databases through a user-friendly interface.",
+  "category": "database",
+  "tags": [
+    "database management"
+  ],
+  "docs": "https://phpmyadmin.net",
+  "version": "5.2.3",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/phpmyadmin.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_PHPMYADMIN",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_PHPMYADMIN",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_PHPMYADMIN}"
+    }
+  ],
+  "web": [
+    {
+      "service": "phpmyadmin",
+      "port": 80,
+      "domain": "SERVICE_FQDN_PHPMYADMIN",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/phpmyadmin"
+  }
+}

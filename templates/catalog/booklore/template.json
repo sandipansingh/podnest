@@ -1,0 +1,78 @@
+{
+  "slug": "booklore",
+  "name": "Booklore",
+  "description": "Booklore is an application for managing and serving book-related data, backed by a MariaDB database.",
+  "category": "books",
+  "tags": [
+    "books",
+    "library",
+    "database",
+    "mariadb"
+  ],
+  "docs": "https://github.com/booklore-app/BookLore/tree/develop/docs",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/booklore",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "app_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "db_root_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "BOOKLORE_IMAGE_TAG",
+      "value": "latest"
+    },
+    {
+      "name": "PUID",
+      "value": "1000"
+    },
+    {
+      "name": "PGID",
+      "value": "1000"
+    },
+    {
+      "name": "TZ",
+      "value": "Etc/UTC"
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "value": "booklore"
+    },
+    {
+      "name": "MYSQL_USER",
+      "value": "booklore"
+    },
+    {
+      "name": "MYSQL_PASSWORD",
+      "value": "${app_password}"
+    },
+    {
+      "name": "MYSQL_ROOT_PASSWORD",
+      "value": "${db_root_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "booklore",
+      "port": 6060,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,99 @@
+{
+  "slug": "ente",
+  "name": "Ente Photos",
+  "description": "Ente Photos is an end-to-end encrypted, open-source alternative to Google Photos and iCloud — back up, organize and share your photos and videos with encryption only you control.",
+  "category": "photos",
+  "tags": [
+    "photos",
+    "privacy",
+    "backup"
+  ],
+  "docs": "https://ente.io/help",
+  "version": "c2e571c",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/ente",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "api_domain",
+      "make": "domain"
+    },
+    {
+      "name": "albums_domain",
+      "make": "domain"
+    },
+    {
+      "name": "s3_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "minio_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "MINIO_PASSWORD",
+      "value": "${minio_password}"
+    },
+    {
+      "name": "PHOTOS_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "API_URL",
+      "value": "${PODNEST_SCHEME}://${api_domain}"
+    },
+    {
+      "name": "ALBUMS_URL",
+      "value": "${PODNEST_SCHEME}://${albums_domain}"
+    },
+    {
+      "name": "S3_ENDPOINT",
+      "value": "${PODNEST_SCHEME}://${s3_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "ente",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    },
+    {
+      "service": "museum",
+      "port": 8080,
+      "domain": "api_domain",
+      "path": "/"
+    },
+    {
+      "service": "albums",
+      "port": 3002,
+      "domain": "albums_domain",
+      "path": "/"
+    },
+    {
+      "service": "s3",
+      "port": 9000,
+      "domain": "s3_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

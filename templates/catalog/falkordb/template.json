@@ -1,0 +1,73 @@
+{
+  "slug": "falkordb",
+  "name": "FalkorDB",
+  "description": "A high-performance graph database for knowledge graphs, GraphRAG, agent memory, fraud detection and other relationship-heavy workloads. Includes the FalkorDB Browser interface.",
+  "category": "database",
+  "tags": [
+    "database",
+    "graph-database",
+    "knowledge-graph",
+    "graphrag",
+    "ai",
+    "redis"
+  ],
+  "docs": "https://docs.falkordb.com/",
+  "version": "4.20.4",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/falkordb",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "falkordb_url",
+      "value": "https://${main_domain}"
+    },
+    {
+      "name": "falkordb_password",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "auth_secret",
+      "make": "base64",
+      "length": 48
+    },
+    {
+      "name": "encryption_key",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "FALKORDB_PASSWORD",
+      "value": "${falkordb_password}"
+    },
+    {
+      "name": "AUTH_URL",
+      "value": "${falkordb_url}"
+    },
+    {
+      "name": "AUTH_SECRET",
+      "value": "${auth_secret}"
+    },
+    {
+      "name": "ENCRYPTION_KEY",
+      "value": "${encryption_key}"
+    }
+  ],
+  "web": [
+    {
+      "service": "falkordb",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

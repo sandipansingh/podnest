@@ -1,0 +1,46 @@
+{
+  "slug": "budget-board",
+  "name": "Budget Board",
+  "description": "Self-hosted budgeting app with a web UI and a server backed by PostgreSQL.",
+  "category": "finance",
+  "tags": [
+    "finance",
+    "postgres",
+    "self-hosted",
+    "docker",
+    "compose"
+  ],
+  "docs": "https://budgetboard.net/",
+  "version": "release",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/budget-board",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "budget-board-client",
+      "port": 6253,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

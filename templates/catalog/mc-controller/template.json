@@ -1,0 +1,86 @@
+{
+  "slug": "mc-controller",
+  "name": "MC Controller",
+  "description": "A self-hosted Minecraft control panel for creating and managing multiple Vanilla, Fabric, Forge, NeoForge, Paper, Spigot, Bukkit, and CurseForge servers.",
+  "category": "gaming",
+  "tags": [
+    "gaming",
+    "minecraft",
+    "management"
+  ],
+  "docs": "https://github.com/Nargor/mc-controller#readme",
+  "version": "1.0.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/mc-controller",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "docker_socket"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "jwt_secret",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "image_tag",
+      "value": "1.0.2"
+    },
+    {
+      "name": "curseforge_api_key",
+      "value": ""
+    },
+    {
+      "name": "minecraft_bind_ip",
+      "value": "0.0.0.0"
+    },
+    {
+      "name": "port_range_start",
+      "value": "25565"
+    },
+    {
+      "name": "port_range_end",
+      "value": "25600"
+    },
+    {
+      "name": "JWT_SECRET",
+      "value": "${jwt_secret}"
+    },
+    {
+      "name": "IMAGE_TAG",
+      "value": "${image_tag}"
+    },
+    {
+      "name": "CURSEFORGE_API_KEY",
+      "value": "${curseforge_api_key}"
+    },
+    {
+      "name": "MC_BIND_IP",
+      "value": "${minecraft_bind_ip}"
+    },
+    {
+      "name": "PORT_RANGE_START",
+      "value": "${port_range_start}"
+    },
+    {
+      "name": "PORT_RANGE_END",
+      "value": "${port_range_end}"
+    }
+  ],
+  "web": [
+    {
+      "service": "mc-controller",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

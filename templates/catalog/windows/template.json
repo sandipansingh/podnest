@@ -1,0 +1,66 @@
+{
+  "slug": "windows",
+  "name": "Windows (dockerized)",
+  "description": "Windows inside a Docker container.",
+  "category": "self-hosted",
+  "tags": [
+    "self-hosted",
+    "open-source",
+    "os"
+  ],
+  "docs": "https://github.com/dockur/windows?tab=readme-ov-file#how-do-i-use-it",
+  "version": "4.00",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/windows",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "cap_add",
+    "devices"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "VERSION",
+      "value": "win11"
+    },
+    {
+      "name": "DISK_SIZE",
+      "value": "64G"
+    },
+    {
+      "name": "RAM_SIZE",
+      "value": "4G"
+    },
+    {
+      "name": "CPU_CORES",
+      "value": "2"
+    },
+    {
+      "name": "USERNAME",
+      "value": "Dokploy"
+    },
+    {
+      "name": "PASSWORD",
+      "value": ""
+    },
+    {
+      "name": "LANGUAGE",
+      "value": "English"
+    }
+  ],
+  "web": [
+    {
+      "service": "windows",
+      "port": 8006,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

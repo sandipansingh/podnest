@@ -1,0 +1,121 @@
+{
+  "slug": "airbyte",
+  "name": "Airbyte",
+  "description": "Open-source data movement for ELT pipelines and AI agents.",
+  "category": "analytics",
+  "tags": [
+    "analytics",
+    "data",
+    "elt",
+    "pipeline"
+  ],
+  "docs": "https://docs.airbyte.com",
+  "version": "2.2.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/airbyte.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "privileged"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_AIRBYTE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_AIRBYTE_8001",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_AIRBYTE}"
+    },
+    {
+      "name": "DATABASE_DB",
+      "make": "input",
+      "value": "db-airbyte"
+    },
+    {
+      "name": "DATABASE_USER",
+      "make": "input",
+      "value": "airbyte"
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MINIO_ROOT_USER",
+      "make": "input",
+      "value": "minio"
+    },
+    {
+      "name": "SERVICE_PASSWORD_MINIO",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_AIRBYTEADMIN",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_AIRBYTECLIENTID",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_AIRBYTECLIENTSECRET",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_AIRBYTEJWTSECRET",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "AIRBYTE_ENABLE_UNSAFE_CODE",
+      "make": "input",
+      "value": "false"
+    }
+  ],
+  "web": [
+    {
+      "service": "server",
+      "port": 8001,
+      "domain": "SERVICE_FQDN_AIRBYTE",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "scripts/init-rustfs.sh",
+      "content": "#!/bin/sh\n\nset -eu\n\nuntil rc alias set airbyte \"$RUSTFS_ENDPOINT\" \"$RUSTFS_ACCESS_KEY\" \"$RUSTFS_SECRET_KEY\" >/dev/null 2>&1; do\n  sleep 2\ndone\n\nfor bucket in airbyte-bucket state-storage airbyte-dev-logs; do\n  rc bucket create --ignore-existing \"airbyte/$bucket\"\ndone\n"
+    },
+    {
+      "path": "config/temporal-dynamicconfig.yaml",
+      "content": "frontend.enableClientVersionCheck:\n  - value: true\n    constraints: {}\nhistory.persistenceMaxQPS:\n  - value: 3000\n    constraints: {}\nfrontend.persistenceMaxQPS:\n  - value: 3000\n    constraints: {}\nfrontend.historyMgrNumConns:\n  - value: 30\n    constraints: {}\nfrontend.throttledLogRPS:\n  - value: 20\n    constraints: {}\nfrontend.enableUpdateWorkflowExecution:\n  - value: true\nfrontend.enableUpdateWorkflowExecutionAsyncAccepted:\n  - value: true\nhistory.historyMgrNumConns:\n  - value: 50\n    constraints: {}\nsystem.advancedVisibilityWritingMode:\n  - value: \"off\"\n    constraints: {}\nhistory.defaultActivityRetryPolicy:\n  - value:\n      InitialIntervalInSeconds: 1\n      MaximumIntervalCoefficient: 100.0\n      BackoffCoefficient: 2.0\n      MaximumAttempts: 0\nhistory.defaultWorkflowRetryPolicy:\n  - value:\n      InitialIntervalInSeconds: 1\n      MaximumIntervalCoefficient: 100.0\n      BackoffCoefficient: 2.0\n      MaximumAttempts: 0\nlimit.blobSize.error:\n  - value: 15728640\n    constraints: {}\nlimit.blobSize.warn:\n  - value: 10485760\n    constraints: {}\n"
+    },
+    {
+      "path": "config/docker-dns.Corefile",
+      "content": ".:53 {\n  bind eth0\n  errors\n  cache 30\n  forward . 127.0.0.11\n}\n"
+    },
+    {
+      "path": "config/k3s-resources.yaml",
+      "content": "apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: airbyte-admin\n  namespace: default\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata:\n  name: airbyte-admin-role\n  namespace: default\nrules:\n  - apiGroups: [\"*\"]\n    resources:\n      - configmaps\n      - endpoints\n      - jobs\n      - pods\n      - pods/log\n      - pods/exec\n      - pods/attach\n      - secrets\n    verbs: [get, list, watch, create, update, patch, delete]\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata:\n  name: airbyte-admin-binding\n  namespace: default\nroleRef:\n  apiGroup: rbac.authorization.k8s.io\n  kind: Role\n  name: airbyte-admin-role\nsubjects:\n  - kind: ServiceAccount\n    name: airbyte-admin\n    namespace: default\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: airbyte-db-svc\n  namespace: default\nspec:\n  type: ExternalName\n  externalName: db\n  ports:\n    - name: postgresql\n      port: 5432\n      protocol: TCP\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: airbyte-minio-svc\n  namespace: default\nspec:\n  type: ExternalName\n  externalName: rustfs\n  ports:\n    - name: api\n      port: 9000\n      protocol: TCP\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: airbyte-temporal\n  namespace: default\nspec:\n  type: ExternalName\n  externalName: temporal\n  ports:\n    - name: grpc\n      port: 7233\n      protocol: TCP\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: airbyte-airbyte-server-svc\n  namespace: default\nspec:\n  type: ExternalName\n  externalName: server\n  ports:\n    - name: http\n      port: 8001\n      protocol: TCP\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: airbyte-workload-api-server-svc\n  namespace: default\nspec:\n  type: ExternalName\n  externalName: workload-api-server\n  ports:\n    - name: http\n      port: 8007\n      protocol: TCP\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: airbyte-airbyte-manifest-server-svc\n  namespace: default\nspec:\n  type: ExternalName\n  externalName: manifest-server\n  ports:\n    - name: http\n      port: 8080\n      protocol: TCP\n---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: coredns\n  namespace: kube-system\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata:\n  name: system:coredns\nrules:\n  - apiGroups: [\"\"]\n    resources: [endpoints, services, pods, namespaces]\n    verbs: [list, watch]\n  - apiGroups: [discovery.k8s.io]\n    resources: [endpointslices]\n    verbs: [list, watch]\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding\nmetadata:\n  name: system:coredns\nroleRef:\n  apiGroup: rbac.authorization.k8s.io\n  kind: ClusterRole\n  name: system:coredns\nsubjects:\n  - kind: ServiceAccount\n    name: coredns\n    namespace: kube-system\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: coredns\n  namespace: kube-system\ndata:\n  Corefile: |\n    .:53 {\n        errors\n        health\n        ready\n        kubernetes cluster.local in-addr.arpa ip6.arpa {\n            pods insecure\n            fallthrough\n        }\n        cache 30\n        loop\n        reload\n        loadbalance\n        forward . 127.0.0.1:1053\n    }\n    .:1053 {\n        bind 127.0.0.1\n        errors\n        rewrite stop name regex ^(.+?)(\\.[^.]+\\.svc\\.cluster\\.local|\\.svc\\.cluster\\.local|\\.cluster\\.local)\\.$ {1} answer auto\n        forward . {$AIRBYTE_K3S_IP}\n    }\n---\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: coredns\n  namespace: kube-system\n  labels:\n    k8s-app: kube-dns\nspec:\n  replicas: 1\n  selector:\n    matchLabels:\n      k8s-app: kube-dns\n  template:\n    metadata:\n      labels:\n        k8s-app: kube-dns\n    spec:\n      priorityClassName: system-cluster-critical\n      serviceAccountName: coredns\n      nodeSelector:\n        kubernetes.io/os: linux\n      tolerations:\n        - key: CriticalAddonsOnly\n          operator: Exists\n        - key: node-role.kubernetes.io/control-plane\n          operator: Exists\n        - key: node-role.kubernetes.io/master\n          operator: Exists\n          effect: NoSchedule\n      containers:\n        - name: coredns\n          image: rancher/mirrored-coredns-coredns:1.14.7\n          imagePullPolicy: IfNotPresent\n          args: [-conf, /etc/coredns/Corefile]\n          env:\n            - name: AIRBYTE_K3S_IP\n              valueFrom:\n                fieldRef:\n                  fieldPath: status.hostIP\n          resources:\n            limits:\n              memory: 170Mi\n            requests:\n              cpu: 100m\n              memory: 70Mi\n          ports:\n            - name: dns\n              containerPort: 53\n              protocol: UDP\n            - name: dns-tcp\n              containerPort: 53\n              protocol: TCP\n          volumeMounts:\n            - name: config\n              mountPath: /etc/coredns\n              readOnly: true\n          securityContext:\n            allowPrivilegeEscalation: false\n            capabilities:\n              add: [NET_BIND_SERVICE]\n              drop: [ALL]\n            readOnlyRootFilesystem: true\n          livenessProbe:\n            httpGet:\n              path: /health\n              port: 8080\n            initialDelaySeconds: 60\n            periodSeconds: 10\n          readinessProbe:\n            httpGet:\n              path: /ready\n              port: 8181\n            periodSeconds: 2\n      dnsPolicy: Default\n      volumes:\n        - name: config\n          configMap:\n            name: coredns\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: kube-dns\n  namespace: kube-system\n  labels:\n    k8s-app: kube-dns\n    kubernetes.io/cluster-service: \"true\"\n    kubernetes.io/name: CoreDNS\nspec:\n  selector:\n    k8s-app: kube-dns\n  clusterIP: 10.43.0.10\n  ports:\n    - name: dns\n      port: 53\n      protocol: UDP\n    - name: dns-tcp\n      port: 53\n      protocol: TCP\n"
+    },
+    {
+      "path": "scripts/bootstrap-k3s.sh",
+      "content": "#!/bin/sh\n\nset -eu\n\nsource_config=/kube/kubeconfig.yaml\nclient_config=/kube/config.yaml\n\nuntil [ -s \"$source_config\" ]; do\n  sleep 1\ndone\n\nsed 's|server: https://127.0.0.1:6443|server: https://k3s:6443|' \\\n  \"$source_config\" > \"$client_config\"\nchmod 0644 \"$client_config\"\n\n/bin/kubectl --kubeconfig \"$client_config\" \\\n  config set-context --current --namespace=default >/dev/null\n\nuntil /bin/kubectl --kubeconfig \"$client_config\" get --raw=/readyz >/dev/null 2>&1; do\n  sleep 2\ndone\n\n/bin/kubectl --kubeconfig \"$client_config\" apply -f /config/k3s-resources.yaml\n\n/bin/kubectl --kubeconfig \"$client_config\" \\\n  --namespace kube-system rollout status deployment/coredns --timeout=180s\n\n/bin/kubectl --kubeconfig \"$client_config\" create secret generic airbyte-auth-secrets \\\n  --namespace default \\\n  --from-literal=instance-admin-password=\"$AIRBYTE_ADMIN_PASSWORD\" \\\n  --from-literal=instance-admin-client-id=\"$AIRBYTE_ADMIN_CLIENT_ID\" \\\n  --from-literal=instance-admin-client-secret=\"$AIRBYTE_ADMIN_CLIENT_SECRET\" \\\n  --from-literal=jwt-signature-secret=\"$AIRBYTE_JWT_SIGNATURE_SECRET\" \\\n  --dry-run=client -o yaml | \\\n  /bin/kubectl --kubeconfig \"$client_config\" apply -f -\n\n/bin/kubectl --kubeconfig \"$client_config\" create secret generic airbyte-airbyte-secrets \\\n  --namespace default \\\n  --from-literal=AIRBYTE_DUMMY_SECRET=dummy \\\n  --from-literal=AB_INSTANCE_ADMIN_PASSWORD=\"$AIRBYTE_ADMIN_PASSWORD\" \\\n  --from-literal=AB_INSTANCE_ADMIN_CLIENT_ID=\"$AIRBYTE_ADMIN_CLIENT_ID\" \\\n  --from-literal=AB_INSTANCE_ADMIN_CLIENT_SECRET=\"$AIRBYTE_ADMIN_CLIENT_SECRET\" \\\n  --from-literal=AB_JWT_SIGNATURE_SECRET=\"$AIRBYTE_JWT_SIGNATURE_SECRET\" \\\n  --from-literal=DATABASE_USER=\"$DATABASE_USER\" \\\n  --from-literal=DATABASE_PASSWORD=\"$DATABASE_PASSWORD\" \\\n  --from-literal=CONFIG_DATABASE_REPLICA_USER=\"$DATABASE_USER\" \\\n  --from-literal=CONFIG_DATABASE_REPLICA_PASSWORD=\"$DATABASE_PASSWORD\" \\\n  --from-literal=AWS_ACCESS_KEY_ID=\"$MINIO_ROOT_USER\" \\\n  --from-literal=AWS_SECRET_ACCESS_KEY=\"$MINIO_ROOT_PASSWORD\" \\\n  --from-literal=DATAPLANE_CLIENT_ID= \\\n  --from-literal=DATAPLANE_CLIENT_SECRET= \\\n  --dry-run=client -o yaml | \\\n  /bin/kubectl --kubeconfig \"$client_config\" apply -f -\n"
+    },
+    {
+      "path": "scripts/export-dataplane-credentials.sh",
+      "content": "#!/bin/sh\n\nset -eu\n\nkubeconfig=/kube/config.yaml\nnamespace=default\nsecret_name=airbyte-auth-secrets\ncredentials_dir=/credentials\nclient_id_file=\"$credentials_dir/dataplane-client-id\"\nclient_secret_file=\"$credentials_dir/dataplane-client-secret\"\nclient_id_tmp=\"$credentials_dir/.dataplane-client-id.$$\"\nclient_secret_tmp=\"$credentials_dir/.dataplane-client-secret.$$\"\n\numask 022\nmkdir -p \"$credentials_dir\"\ntrap 'rm -f \"$client_id_tmp\" \"$client_secret_tmp\"' 0 1 2 15\n\nclient_id_b64=$(\n  /bin/kubectl --kubeconfig \"$kubeconfig\" \\\n    --namespace \"$namespace\" \\\n    get secret \"$secret_name\" \\\n    -o 'jsonpath={.data.dataplane-client-id}'\n)\nclient_secret_b64=$(\n  /bin/kubectl --kubeconfig \"$kubeconfig\" \\\n    --namespace \"$namespace\" \\\n    get secret \"$secret_name\" \\\n    -o 'jsonpath={.data.dataplane-client-secret}'\n)\n\n[ -n \"$client_id_b64\" ] || {\n  echo \"The bootloader did not create a data-plane client ID.\" >&2\n  exit 1\n}\n[ -n \"$client_secret_b64\" ] || {\n  echo \"The bootloader did not create a data-plane client secret.\" >&2\n  exit 1\n}\n\nprintf '%s' \"$client_id_b64\" | base64 -d > \"$client_id_tmp\"\nprintf '%s' \"$client_secret_b64\" | base64 -d > \"$client_secret_tmp\"\n\nclient_id=$(cat \"$client_id_tmp\")\nif ! printf '%s' \"$client_id\" | grep -Eq \\\n  '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'; then\n  echo \"The bootloader returned an invalid data-plane client ID.\" >&2\n  exit 1\nfi\n\nmv -f \"$client_id_tmp\" \"$client_id_file\"\nmv -f \"$client_secret_tmp\" \"$client_secret_file\"\ntrap - 0 1 2 15\n"
+    },
+    {
+      "path": "scripts/start-workload-launcher.sh",
+      "content": "#!/bin/sh\n\nset -eu\n\nclient_id_file=/credentials/dataplane-client-id\nclient_secret_file=/credentials/dataplane-client-secret\n\n[ -s \"$client_id_file\" ] || {\n  echo \"Missing generated data-plane client ID.\" >&2\n  exit 1\n}\n\n[ -s \"$client_secret_file\" ] || {\n  echo \"Missing generated data-plane client secret.\" >&2\n  exit 1\n}\n\nDATAPLANE_CLIENT_ID=$(cat \"$client_id_file\")\nDATAPLANE_CLIENT_SECRET=$(cat \"$client_secret_file\")\nexport DATAPLANE_CLIENT_ID DATAPLANE_CLIENT_SECRET\n\nexec /entrypoint.sh \"$@\"\n"
+    }
+  ]
+}

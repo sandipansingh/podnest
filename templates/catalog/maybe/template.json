@@ -1,0 +1,73 @@
+{
+  "slug": "maybe",
+  "name": "Maybe",
+  "description": "Maybe is a self-hosted finance tracking application designed to simplify budgeting and expenses.",
+  "category": "finance",
+  "tags": [
+    "finance",
+    "self-hosted"
+  ],
+  "docs": "https://github.com/maybe-finance/maybe/blob/main/docs/hosting/docker.md",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/maybe",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "secret_key_base",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "synth_api_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "SECRET_KEY_BASE",
+      "value": "${secret_key_base}"
+    },
+    {
+      "name": "SELF_HOSTED",
+      "value": "true"
+    },
+    {
+      "name": "SYNTH_API_KEY",
+      "value": "${synth_api_key}"
+    },
+    {
+      "name": "RAILS_FORCE_SSL",
+      "value": "false"
+    },
+    {
+      "name": "RAILS_ASSUME_SSL",
+      "value": "false"
+    },
+    {
+      "name": "GOOD_JOB_EXECUTION_MODE",
+      "value": "async"
+    }
+  ],
+  "web": [
+    {
+      "service": "app",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "uploads",
+      "content": "This is where user uploads will be stored"
+    }
+  ]
+}

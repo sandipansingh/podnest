@@ -1,0 +1,52 @@
+{
+  "slug": "easyappointments",
+  "name": "Easyappointments",
+  "description": "Schedule Anything. Let's start with easy! Get the best free online appointment scheduler on your server, today.",
+  "category": "productivity",
+  "tags": [
+    "calendar",
+    "scheduling",
+    "database"
+  ],
+  "docs": "https://easyappointments.org/",
+  "version": "1.6.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/easyappointments.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_EASYAPPOINTMENTS",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_EASYAPPOINTMENTS_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_EASYAPPOINTMENTS}"
+    },
+    {
+      "name": "SERVICE_URL_EASYAPPOINTMENTS",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_EASYAPPOINTMENTS}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_EASYAPPOINTMENTS",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "easyappointments",
+      "port": 80,
+      "domain": "SERVICE_FQDN_EASYAPPOINTMENTS",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/easyappointments"
+  }
+}

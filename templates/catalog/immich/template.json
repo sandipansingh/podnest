@@ -1,0 +1,80 @@
+{
+  "slug": "immich",
+  "name": "Immich",
+  "description": "Self-hosted photo and video management solution.",
+  "category": "media",
+  "tags": [
+    "photo",
+    "video",
+    "management",
+    "server",
+    "cloud",
+    "storage",
+    "sharing",
+    "metadata",
+    "face",
+    "recognition"
+  ],
+  "docs": "https://immich.app/docs/overview/introduction",
+  "version": "-v3.4.1}",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/immich.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_IMMICH",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_IMMICH_2283",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_IMMICH}"
+    },
+    {
+      "name": "IMMICH_VERSION",
+      "make": "input",
+      "value": "v3.4.1"
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "DB_DATABASE_NAME",
+      "make": "input",
+      "value": "immich"
+    },
+    {
+      "name": "TZ",
+      "make": "input",
+      "value": "Etc/UTC"
+    },
+    {
+      "name": "DB_STORAGE_TYPE",
+      "make": "input",
+      "value": "SSD"
+    }
+  ],
+  "web": [
+    {
+      "service": "immich",
+      "port": 2283,
+      "domain": "SERVICE_FQDN_IMMICH",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/immich"
+  }
+}

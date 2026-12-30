@@ -1,0 +1,83 @@
+{
+  "slug": "gitea-mysql",
+  "name": "Gitea (MySQL)",
+  "description": "Gitea bundled with MySQL 8.",
+  "category": "git",
+  "tags": [
+    "git",
+    "scm",
+    "mysql",
+    "developer-tools",
+    "self-hosted"
+  ],
+  "docs": "https://docs.gitea.com/",
+  "version": "1.24.4",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/gitea-mysql",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "db_root_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "USER_UID",
+      "value": "1000"
+    },
+    {
+      "name": "USER_GID",
+      "value": "1000"
+    },
+    {
+      "name": "GITEA__database__DB_TYPE",
+      "value": "mysql"
+    },
+    {
+      "name": "GITEA__database__HOST",
+      "value": "mysql:3306"
+    },
+    {
+      "name": "GITEA__database__NAME",
+      "value": "gitea"
+    },
+    {
+      "name": "GITEA__database__USER",
+      "value": "gitea"
+    },
+    {
+      "name": "GITEA__database__PASSWD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "GITEA_DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "MYSQL_ROOT_PASSWORD",
+      "value": "${db_root_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "gitea",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

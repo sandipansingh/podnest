@@ -1,0 +1,56 @@
+{
+  "slug": "feasible",
+  "name": "Feasible",
+  "description": "Feasible is self-hosted web analytics with no cookies: one Go binary with a SQLite database per account.",
+  "category": "analytics",
+  "tags": [
+    "analytics",
+    "self-hosted",
+    "privacy"
+  ],
+  "docs": "https://feasible.lol/docs/self-hosting/",
+  "version": "0.0.79",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/feasible",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "ingest_salt",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "FEASIBLE_APP_BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "FEASIBLE_OPERATOR_EMAIL",
+      "value": "admin@${main_domain}"
+    },
+    {
+      "name": "FEASIBLE_INGEST_SALT",
+      "value": "${ingest_salt}"
+    },
+    {
+      "name": "FEASIBLE_INGEST_TRUSTED_PROXIES",
+      "value": "10.0.0.0/8,172.16.0.0/12"
+    }
+  ],
+  "web": [
+    {
+      "service": "feasible",
+      "port": 19301,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

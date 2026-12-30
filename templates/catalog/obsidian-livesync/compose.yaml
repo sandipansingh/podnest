@@ -1,0 +1,24 @@
+# Changed by Podnest's converter from coolify templates/compose/obsidian-livesync.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  couchdb:
+    image: couchdb:3.5.3
+    environment:
+      SERVICE_FQDN_COUCHDB_5984: ${SERVICE_FQDN_COUCHDB_5984}
+      COUCHDB_USER: ${SERVICE_USER_COUCHDB}
+      COUCHDB_PASSWORD: ${SERVICE_PASSWORD_64_COUCHDB}
+      MAX_DOCUMENT_SIZE: ${MAX_DOCUMENT_SIZE:-52428800}
+      MAX_HTTP_REQUEST_SIZE: ${MAX_HTTP_REQUEST_SIZE:-67108864}
+    volumes:
+      - ./files/local.ini:/opt/couchdb/etc/local.ini
+      - couchdb-data:/opt/couchdb/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - curl -f -u "$${COUCHDB_USER}:$${COUCHDB_PASSWORD}" http://localhost:5984/_up
+      interval: 30s
+      timeout: 10s
+      start_period: 40s
+      retries: 3
+    restart: unless-stopped
+volumes:
+  couchdb-data: null

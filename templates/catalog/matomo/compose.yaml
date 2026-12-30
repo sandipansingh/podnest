@@ -1,0 +1,28 @@
+# Changed by Podnest's converter from dokploy blueprints/matomo (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  matomo:
+    image: matomo:5.1-apache
+    restart: always
+    environment:
+      - MATOMO_DATABASE_HOST=${MATOMO_DATABASE_HOST}
+      - MATOMO_DATABASE_DB=${MATOMO_DATABASE_DB}
+      - MATOMO_DATABASE_USER=${MATOMO_DATABASE_USER}
+      - MATOMO_DATABASE_PASSWORD=${MATOMO_DATABASE_PASSWORD}
+    volumes:
+      - matomo:/var/www/html
+    depends_on:
+      - db
+  db:
+    image: mariadb:10.11
+    restart: always
+    command: --max-allowed-packet=64MB
+    environment:
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
+      - MYSQL_DATABASE=${MYSQL_DATABASE}
+      - MYSQL_USER=${MYSQL_USER}
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD}
+    volumes:
+      - db:/var/lib/mysql
+volumes:
+  matomo: null
+  db: null

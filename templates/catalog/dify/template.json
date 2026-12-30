@@ -1,0 +1,420 @@
+{
+  "slug": "dify",
+  "name": "Dify",
+  "description": "Dify is an open-source LLM app development platform. Dify's intuitive interface combines AI workflow, RAG pipeline, agent capabilities, model management, observability features and more, letting you quickly go from prototype to production.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "weaviate",
+    "openai",
+    "gpt",
+    "llm",
+    "lmops",
+    "dify",
+    "redis",
+    "postgres",
+    "qdrant",
+    "RAG",
+    "agent"
+  ],
+  "docs": "https://docs.dify.ai",
+  "version": "latest",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/dify.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_DIFY",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_DIFY_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_DIFY}"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "make": "input",
+      "value": "INFO"
+    },
+    {
+      "name": "DEBUG",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "FLASK_DEBUG",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_SECRETKEY",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_USER_INITPASSWORD",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "CONSOLE_WEB_URL",
+      "make": "input"
+    },
+    {
+      "name": "CONSOLE_API_URL",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_API_URL",
+      "make": "input"
+    },
+    {
+      "name": "APP_WEB_URL",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_URL_DIFY",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_DIFY}"
+    },
+    {
+      "name": "INTERNAL_FILES_URL",
+      "make": "input",
+      "value": "http://api:5001"
+    },
+    {
+      "name": "MIGRATION_ENABLED",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "CONSOLE_CORS_ALLOW_ORIGINS",
+      "make": "input",
+      "value": "*"
+    },
+    {
+      "name": "WEB_API_CORS_ALLOW_ORIGINS",
+      "make": "input",
+      "value": "*"
+    },
+    {
+      "name": "SERVER_WORKER_CLASS",
+      "make": "input",
+      "value": "gevent"
+    },
+    {
+      "name": "GUNICORN_TIMEOUT",
+      "make": "input",
+      "value": "360"
+    },
+    {
+      "name": "CELERY_WORKER_AMOUNT",
+      "make": "input",
+      "value": "4"
+    },
+    {
+      "name": "RESPECT_XFORWARD_HEADERS_ENABLED",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_REDIS",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "REDIS_KEEPALIVE",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "STORAGE_TYPE",
+      "make": "input",
+      "value": "opendal"
+    },
+    {
+      "name": "OPENDAL_SCHEME",
+      "make": "input",
+      "value": "fs"
+    },
+    {
+      "name": "OPENDAL_FS_ROOT",
+      "make": "input",
+      "value": "storage"
+    },
+    {
+      "name": "SERVICE_PASSWORD_WEAVIATE",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_SANDBOX",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_PLUGINDAEMON",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "PLUGIN_DAEMON_TIMEOUT",
+      "make": "input",
+      "value": "600.0"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_PLUGININNER",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "PLUGIN_MAX_PACKAGE_SIZE",
+      "make": "input",
+      "value": "52428800"
+    },
+    {
+      "name": "MARKETPLACE_ENABLED",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "MARKETPLACE_API_URL",
+      "make": "input",
+      "value": "https://marketplace.dify.ai"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_AGENTAPI",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "NEXT_PUBLIC_ENABLE_AGENT_V2",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "MAIL_TYPE",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_DEFAULT_SEND_FROM",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_SERVER",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_PORT",
+      "make": "input",
+      "value": "465"
+    },
+    {
+      "name": "SMTP_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_USE_TLS",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "SMTP_OPPORTUNISTIC_TLS",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "API_SENTRY_DSN",
+      "make": "input"
+    },
+    {
+      "name": "APP_API_URL",
+      "make": "input"
+    },
+    {
+      "name": "MARKETPLACE_URL",
+      "make": "input",
+      "value": "https://marketplace.dify.ai"
+    },
+    {
+      "name": "TEXT_GENERATION_TIMEOUT_MS",
+      "make": "input",
+      "value": "60000"
+    },
+    {
+      "name": "ALLOW_EMBED",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "CSP_WHITELIST",
+      "make": "input"
+    },
+    {
+      "name": "WEB_SENTRY_DSN",
+      "make": "input"
+    },
+    {
+      "name": "NEXT_TELEMETRY_DISABLED",
+      "make": "input",
+      "value": "1"
+    },
+    {
+      "name": "POSTGRES_MAX_CONNECTIONS",
+      "make": "input",
+      "value": "200"
+    },
+    {
+      "name": "POSTGRES_SHARED_BUFFERS",
+      "make": "input",
+      "value": "128MB"
+    },
+    {
+      "name": "POSTGRES_WORK_MEM",
+      "make": "input",
+      "value": "4MB"
+    },
+    {
+      "name": "POSTGRES_MAINTENANCE_WORK_MEM",
+      "make": "input",
+      "value": "64MB"
+    },
+    {
+      "name": "POSTGRES_EFFECTIVE_CACHE_SIZE",
+      "make": "input",
+      "value": "4096MB"
+    },
+    {
+      "name": "SANDBOX_GIN_MODE",
+      "make": "input",
+      "value": "release"
+    },
+    {
+      "name": "SANDBOX_WORKER_TIMEOUT",
+      "make": "input",
+      "value": "15"
+    },
+    {
+      "name": "SANDBOX_ENABLE_NETWORK",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "PIP_MIRROR_URL",
+      "make": "input"
+    },
+    {
+      "name": "FORCE_VERIFYING_SIGNATURE",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "PLUGIN_PYTHON_ENV_INIT_TIMEOUT",
+      "make": "input",
+      "value": "120"
+    },
+    {
+      "name": "PLUGIN_MAX_EXECUTION_TIMEOUT",
+      "make": "input",
+      "value": "600"
+    },
+    {
+      "name": "DIFY_AGENT_RUNTIME_BACKEND",
+      "make": "input",
+      "value": "local"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_AGENTSANDBOX",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "DIFY_AGENT_E2B_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_AGENTSERVER",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SHELLCTL_ENABLE_PATH_ISOLATION",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "WEAVIATE_QUERY_DEFAULTS_LIMIT",
+      "make": "input",
+      "value": "25"
+    },
+    {
+      "name": "SERVICE_USER_WEAVIATE",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "WEAVIATE_DISABLE_TELEMETRY",
+      "make": "input",
+      "value": "false"
+    }
+  ],
+  "web": [
+    {
+      "service": "nginx",
+      "port": 80,
+      "domain": "SERVICE_FQDN_DIFY",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "volumes/sandbox/conf/config.yaml",
+      "content": "app:\n  port: 8194\n  debug: False\n  key: dify-sandbox\nmax_workers: 4\nmax_requests: 50\nworker_timeout: 5\nenable_network: True\nallowed_syscalls:\nproxy:\n  socks5: ''\n  http: ''\n  https: ''\n"
+    },
+    {
+      "path": "agent_backend/entrypoint.sh",
+      "content": "#!/bin/sh\n# DIFY_AGENT_SERVER_SECRET_KEY must be unpadded base64url of 32 bytes. Derive it from the generated secret.\nif [ -z \"$DIFY_AGENT_SERVER_SECRET_KEY\" ]; then\n  DIFY_AGENT_SERVER_SECRET_KEY=$(python -c 'import base64, hashlib, os; print(base64.urlsafe_b64encode(hashlib.sha256(os.environ[\"DIFY_AGENT_SERVER_SECRET\"].encode()).digest()).rstrip(b\"=\").decode())')\n  export DIFY_AGENT_SERVER_SECRET_KEY\nfi\nexec uvicorn dify_agent.server.app:app --host 0.0.0.0 --port 5050\n"
+    },
+    {
+      "path": "ssrf_proxy/squid-agent.conf",
+      "content": "# All traffic on this proxy is restricted to:\n#   - agent_backend /agent-stub/* endpoints\n#   - Dify API /files/* endpoints (signed upload/download URLs)\n# External internet is allowed; all other private-network destinations are denied.\ninclude /etc/squid/dify_common.conf\n\nacl dst_agent_backend dstdomain agent_backend\nacl dst_dify_api dstdomain api\nacl path_files urlpath_regex -i ^/files/\nacl path_agent_stub urlpath_regex -i ^/agent-stub/\n\nhttp_port 3128\n\nhttp_access deny !Safe_ports\nhttp_access deny CONNECT !SSL_ports\nhttp_access allow dst_agent_backend path_agent_stub\nhttp_access allow dst_dify_api path_files\nhttp_access deny to_private_networks\nhttp_access allow all\n"
+    },
+    {
+      "path": "ssrf_proxy/dify_common.conf",
+      "content": "acl client_localnet src 0.0.0.1-0.255.255.255\nacl client_localnet src 10.0.0.0/8\nacl client_localnet src 100.64.0.0/10\nacl client_localnet src 169.254.0.0/16\nacl client_localnet src 172.16.0.0/12\nacl client_localnet src 192.168.0.0/16\nacl client_localnet src fc00::/7\nacl client_localnet src fe80::/10\n\nacl to_private_networks dst 0.0.0.0/8\nacl to_private_networks dst 10.0.0.0/8\nacl to_private_networks dst 100.64.0.0/10\nacl to_private_networks dst 127.0.0.0/8\nacl to_private_networks dst 169.254.0.0/16\nacl to_private_networks dst 172.16.0.0/12\nacl to_private_networks dst 192.168.0.0/16\nacl to_private_networks dst 224.0.0.0/4\nacl to_private_networks dst 240.0.0.0/4\nacl to_private_networks dst ::/128\nacl to_private_networks dst ::1/128\nacl to_private_networks dst ::ffff:0:0/96\nacl to_private_networks dst ::/96\nacl to_private_networks dst fc00::/7\nacl to_private_networks dst fe80::/10\n\nacl SSL_ports port 443\nacl Safe_ports port 80\nacl Safe_ports port 21\nacl Safe_ports port 443\nacl Safe_ports port 70\nacl Safe_ports port 210\nacl Safe_ports port 1025-65535\nacl Safe_ports port 280\nacl Safe_ports port 488\nacl Safe_ports port 591\nacl Safe_ports port 777\nacl CONNECT method CONNECT\n\ntcp_outgoing_address 0.0.0.0\n\ncoredump_dir /var/spool/squid\nrefresh_pattern ^ftp: 1440 20% 10080\nrefresh_pattern ^gopher: 1440 0% 1440\nrefresh_pattern -i (/cgi-bin/|\\?) 0 0% 0\nrefresh_pattern . 0 20% 4320\n\nclient_request_buffer_max_size 100 MB\n\nmax_filedescriptors 65536\nconnect_timeout 30 seconds\nrequest_timeout 2 minutes\nread_timeout 2 minutes\nclient_lifetime 5 minutes\nshutdown_lifetime 30 seconds\n\nserver_persistent_connections on\nclient_persistent_connections on\npersistent_request_timeout 30 seconds\npconn_timeout 1 minute\n\nclient_db on\nserver_idle_pconn_timeout 2 minutes\nclient_idle_pconn_timeout 2 minutes\n\nquick_abort_min 16 KB\nquick_abort_max 16 MB\nquick_abort_pct 95\n\nmemory_cache_mode disk\ncache_mem 256 MB\nmaximum_object_size_in_memory 512 KB\n\ndns_timeout 30 seconds\ndns_retransmit_interval 5 seconds\n\naccess_log daemon:/var/log/squid/access.log\n"
+    },
+    {
+      "path": "ssrf_proxy/squid.conf",
+      "content": "include /etc/squid/dify_common.conf\n\nacl allowed_domains dstdomain .marketplace.dify.ai\n\nhttp_port 3128\n\nhttp_access deny !Safe_ports\nhttp_access deny CONNECT !SSL_ports\nhttp_access allow localhost manager\nhttp_access deny manager\nhttp_access deny to_private_networks\nhttp_access allow allowed_domains\nhttp_access allow client_localnet\nhttp_access allow localhost\nhttp_access deny all\n"
+    },
+    {
+      "path": "ssrf_proxy/dify_common.conf",
+      "content": "acl client_localnet src 0.0.0.1-0.255.255.255\nacl client_localnet src 10.0.0.0/8\nacl client_localnet src 100.64.0.0/10\nacl client_localnet src 169.254.0.0/16\nacl client_localnet src 172.16.0.0/12\nacl client_localnet src 192.168.0.0/16\nacl client_localnet src fc00::/7\nacl client_localnet src fe80::/10\n\nacl to_private_networks dst 0.0.0.0/8\nacl to_private_networks dst 10.0.0.0/8\nacl to_private_networks dst 100.64.0.0/10\nacl to_private_networks dst 127.0.0.0/8\nacl to_private_networks dst 169.254.0.0/16\nacl to_private_networks dst 172.16.0.0/12\nacl to_private_networks dst 192.168.0.0/16\nacl to_private_networks dst 224.0.0.0/4\nacl to_private_networks dst 240.0.0.0/4\nacl to_private_networks dst ::/128\nacl to_private_networks dst ::1/128\nacl to_private_networks dst ::ffff:0:0/96\nacl to_private_networks dst ::/96\nacl to_private_networks dst fc00::/7\nacl to_private_networks dst fe80::/10\n\nacl SSL_ports port 443\nacl Safe_ports port 80\nacl Safe_ports port 21\nacl Safe_ports port 443\nacl Safe_ports port 70\nacl Safe_ports port 210\nacl Safe_ports port 1025-65535\nacl Safe_ports port 280\nacl Safe_ports port 488\nacl Safe_ports port 591\nacl Safe_ports port 777\nacl CONNECT method CONNECT\n\ntcp_outgoing_address 0.0.0.0\n\ncoredump_dir /var/spool/squid\nrefresh_pattern ^ftp: 1440 20% 10080\nrefresh_pattern ^gopher: 1440 0% 1440\nrefresh_pattern -i (/cgi-bin/|\\?) 0 0% 0\nrefresh_pattern . 0 20% 4320\n\nclient_request_buffer_max_size 100 MB\n\nmax_filedescriptors 65536\nconnect_timeout 30 seconds\nrequest_timeout 2 minutes\nread_timeout 2 minutes\nclient_lifetime 5 minutes\nshutdown_lifetime 30 seconds\n\nserver_persistent_connections on\nclient_persistent_connections on\npersistent_request_timeout 30 seconds\npconn_timeout 1 minute\n\nclient_db on\nserver_idle_pconn_timeout 2 minutes\nclient_idle_pconn_timeout 2 minutes\n\nquick_abort_min 16 KB\nquick_abort_max 16 MB\nquick_abort_pct 95\n\nmemory_cache_mode disk\ncache_mem 256 MB\nmaximum_object_size_in_memory 512 KB\n\ndns_timeout 30 seconds\ndns_retransmit_interval 5 seconds\n\naccess_log daemon:/var/log/squid/access.log\n"
+    },
+    {
+      "path": "nginx/default.conf",
+      "content": "server {\n  listen 80;\n  server_name _;\n  resolver 127.0.0.11 valid=30s ipv6=off;\n  client_max_body_size 100M;\n\n  proxy_set_header Host $host;\n  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n  proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n  proxy_http_version 1.1;\n  proxy_set_header Connection \"\";\n  proxy_buffering off;\n  proxy_read_timeout 3600s;\n  proxy_send_timeout 3600s;\n\n  location /console/api {\n    set $api_upstream api:5001;\n    proxy_pass http://$api_upstream;\n  }\n\n  location /api {\n    set $api_upstream api:5001;\n    proxy_pass http://$api_upstream;\n  }\n\n  location /v1 {\n    set $api_upstream api:5001;\n    proxy_pass http://$api_upstream;\n  }\n\n  location /openapi {\n    set $api_upstream api:5001;\n    proxy_pass http://$api_upstream;\n  }\n\n  location /files {\n    set $api_upstream api:5001;\n    proxy_pass http://$api_upstream;\n  }\n\n  location /mcp {\n    set $api_upstream api:5001;\n    proxy_pass http://$api_upstream;\n  }\n\n  location /triggers {\n    set $api_upstream api:5001;\n    proxy_pass http://$api_upstream;\n  }\n\n  location /callbacks/human-input/v2/im/ {\n    set $api_upstream api:5001;\n    proxy_pass http://$api_upstream;\n  }\n\n  location /e/ {\n    set $plugin_daemon_upstream plugin_daemon:5002;\n    proxy_pass http://$plugin_daemon_upstream;\n    proxy_set_header Dify-Hook-Url $http_x_forwarded_proto://$host$request_uri;\n  }\n\n  location /explore {\n    set $web_upstream web:3000;\n    proxy_pass http://$web_upstream;\n  }\n\n  location / {\n    set $web_upstream web:3000;\n    proxy_pass http://$web_upstream;\n  }\n}\n"
+    }
+  ],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/dify"
+  }
+}

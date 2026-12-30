@@ -1,0 +1,39 @@
+{
+  "slug": "drawnix",
+  "name": "Drawnix",
+  "description": "Drawnix is an application for generating and managing visual content, powered by pubuzhixing/drawnix Docker image.",
+  "category": "visualization",
+  "tags": [
+    "visualization",
+    "content-generation"
+  ],
+  "docs": "https://github.com/plait-board/drawnix/blob/develop/README_en.md#docker",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/drawnix",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "drawnix",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "app/config.txt",
+      "content": "# Placeholder content - customize if the application requires persistent configuration\n"
+    }
+  ]
+}
