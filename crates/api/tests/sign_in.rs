@@ -165,3 +165,25 @@ async fn a_disabled_person_is_out_at_once() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn whoever_sets_podnest_up_owns_the_install() {
+    both(|db| async move {
+        let (web, token) = Web::fresh(db.clone()).await;
+        let cookie = kept(web.call("", "POST /setup", setup(token)).await.cookie);
+        // A team with a lower ID, as after a clock that was wrong, changes nothing.
+        let tx = db.begin_write().await.unwrap();
+        podnest_db::entities::teams::Entity::insert(podnest_db::entities::teams::ActiveModel {
+            id: Set("team_0".into()),
+            name: Set("Other".into()),
+            slug: Set("other".into()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        web.call(&cookie, "GET /settings", Value::Null).await.is(200);
+    })
+    .await;
+}

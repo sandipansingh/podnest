@@ -8,6 +8,10 @@ pub struct Model {
     pub team_id: String,
     pub email: String,
     pub role_id: String,
+    /// Empty means the whole team.
+    pub project_id: Option<String>,
+    /// Empty means every environment.
+    pub environment_id: Option<String>,
     pub token_hash: String,
     pub expires_at: i64,
     pub used_at: Option<i64>,
