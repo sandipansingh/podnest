@@ -4,7 +4,7 @@
 |---|---|
 | `install.sh` | What people run: `curl -fsSL https://podnest.dev/install.sh \| sudo bash`. Checks the server, installs Docker, asks for the two domains, starts Podnest |
 | `server/` | The files of one version. They travel inside the Podnest image, so scripts and program always fit together |
-| `server/podnest-admin` | `status`, `update`, `back`, `recover`, `uninstall` |
+| `server/podnest-admin` | `status`, `update`, `back`, `recover`, `uninstall`. Passes `reset-password`, `reset-two-factor` and `change-email` on to `podnest-server admin` |
 | `tests/` | See below |
 
 ## On the server
@@ -30,13 +30,18 @@ A note in `updates/in-progress` says how far it got. If the server loses power, 
 `back` also returns Podnest's database, so deploys and settings made since the update are undone. It
 saves today's state first and prints the command that brings it back.
 
+The dashboard can ask for an update too. `engine` writes a version or `latest` to `update-request`, next to
+its socket. systemd notices, and `podnest-admin requested-update` runs the same update as root. It answers in
+`update-status.json` with `state` (`running`, `done` or `failed`), `version`, `message` and `at`. `web` sees
+that folder read-only, so it cannot ask by itself.
+
 A new Caddy version is only installed with `update --with-caddy`, because it pauses sites for a moment.
 
 ## What the image must do
 
 The scripts depend on this. Change both sides together.
 
-- The start program takes `web` or `engine`.
+- The start program takes `web`, `engine` or `admin`, and is also in the path as `podnest-server`.
 - The label `org.opencontainers.image.version` holds the version, such as `0.1.0`. The newest release is
   also tagged `latest`.
 - `/usr/share/podnest` holds everything in `install/server`.

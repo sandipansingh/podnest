@@ -7,7 +7,10 @@ app=/opt/podnest
 data=/var/lib/podnest
 copies=$data/updates
 marker=$copies/in-progress # exists only while an update runs. Says what to do if it is cut off
-unit=/etc/systemd/system/podnest-recover.service
+units=/etc/systemd/system
+request=$data/run/engine/update-request # written by engine, when someone presses "Update"
+answer=$data/run/engine/update-status.json # our answer to it
+version_pattern='^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*$'
 swapfile=/swapfile.podnest
 user=10001 # web, engine and Caddy run as this user, see compose.yml
 
@@ -21,6 +24,10 @@ Usage: podnest-admin <command>
   back [--to COPY]             Go back to the version before the last update
   recover                      Finish an update that was cut off
   uninstall [--remove-apps] [--remove-app-data] [--remove-podnest-data]
+
+  reset-password [EMAIL]       Give someone a new password
+  reset-two-factor [EMAIL]     Switch off someone's two-factor codes
+  change-email OLD NEW         Change the address someone signs in with
 
 Add --yes to answer yes to "Continue?". It never deletes apps or data by itself.
 T
@@ -81,9 +88,10 @@ start() {
   chmod 644 "$app/caddy.json"
   ln -sfn "$app/podnest-admin" /usr/local/bin/podnest-admin
   if [ -d /run/systemd/system ]; then
-    cp "$app/files/podnest-recover.service" "$unit"
+    cp "$app"/files/podnest-*.service "$app"/files/podnest-*.path "$units/"
     systemctl daemon-reload
     systemctl -q enable podnest-recover.service
+    systemctl -q enable --now podnest-update.path
   fi
 
   if uses_postgres; then
@@ -186,7 +194,7 @@ fetch() { # version, folder. Downloads the image, sets $found to its version, co
   image=$(setting PODNEST_IMAGE) from=$1
   docker pull -q "$image:$from" >/dev/null || fail "Could not download $image:$from. Nothing was changed."
   found=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image:$from")
-  [[ $found =~ ^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*$ ]] || fail "The image $image:$from does not say which version it is."
+  [[ $found =~ $version_pattern ]] || fail "The image $image:$from does not say which version it is."
   [ "$found" = "$from" ] || docker tag "$image:$from" "$image:$found"
   container=$(docker create "$image:$found")
   rm -rf "$2"
@@ -281,6 +289,50 @@ replace_caddy() { # image, networks to join
   return 1
 }
 
+# Tells the dashboard how an update goes. engine and web read this file.
+tell() { # state, one sentence
+  local text new
+  text=$(printf '%s' "$2" | tr -d '\000-\037"\\')
+  new=$(mktemp "$data/status.XXXXXX")
+  printf '{"state":"%s","version":"%s","message":"%s","at":%s}\n' "$1" "$(setting PODNEST_VERSION)" "$text" "$(date +%s)" >"$new"
+  chown "$user:$user" "$new"
+  mv "$new" "$answer"
+}
+
+# Runs when engine has written a request. engine is an ordinary user, so do not trust the text.
+requested_update() {
+  local version output
+  [ -e "$request" ] || return 0
+  version=$(head -c 100 "$request" | head -n 1) || version=
+  rm -f "$request"
+  if [ "$version" != latest ] && [[ ! $version =~ $version_pattern ]]; then
+    tell failed "The update was not started, because the request is not a version."
+    return 1
+  fi
+  tell running "The update to $version is running."
+  if output=$("$app/podnest-admin" update --version "$version" 2>&1); then
+    tell "done" "Podnest is on version $(setting PODNEST_VERSION)."
+    say "$output"
+  else
+    say "$output"
+    output=$(printf '%s\n' "$output" | sed -n 's/^Error: //p' | tail -n 1)
+    tell failed "${output:-The update stopped without a reason. See: journalctl -u podnest-update}"
+    return 1
+  fi
+}
+
+# Commands about people belong to the program itself. These only reach it.
+pass_on() {
+  local terminal=()
+  if [ "$(docker inspect -f '{{.State.Running}}' podnest-web 2>/dev/null)" = true ]; then
+    [ ! -t 0 ] || terminal=(-t)
+    docker exec -i "${terminal[@]}" podnest-web podnest-server admin "$@"
+  else
+    [ -t 0 ] || terminal=(-T)
+    compose --progress quiet run --rm --no-deps "${terminal[@]}" web admin "$@"
+  fi
+}
+
 back() {
   local dir name now old undone
   recover quiet
@@ -336,6 +388,9 @@ recover() {
   esac
   "$app/podnest-admin" start || fail "Podnest did not start. The copy is in $copies/$name"
   rm -rf "$marker" "${copies:?}/$name"
+  if grep -qs '"state":"running"' "$answer"; then
+    tell failed "The update was cut off. Podnest is back on version $(setting PODNEST_VERSION)."
+  fi
   trap - HUP INT TERM
   say "Podnest is on version $(setting PODNEST_VERSION)."
 }
@@ -390,9 +445,10 @@ uninstall() {
   { docker images -q "$image"; docker images -q "$image-saml"; } | sort -u | xargs -r docker rmi -f >/dev/null 2>&1 || true
   docker rmi "$caddy" "$postgres" >/dev/null 2>&1 || true # refused if something else uses them
 
-  if [ -e "$unit" ]; then
+  if [ -d /run/systemd/system ]; then
+    systemctl -q disable --now podnest-update.path || true
     systemctl -q disable podnest-recover.service || true
-    rm -f "$unit"
+    rm -f "$units"/podnest-recover.service "$units"/podnest-update.service "$units"/podnest-update.path
     systemctl daemon-reload
   fi
   if [ -e $swapfile ]; then
@@ -418,9 +474,10 @@ uninstall() {
 }
 
 main() {
-  local args=() command=${1:-help} arg
+  local args=() command=${1:-help} arg everything
   yes=0
   [ $# = 0 ] || shift
+  everything=("$@")
   for arg in "$@"; do
     if [ "$arg" = --yes ]; then yes=1; else args+=("$arg"); fi
   done
@@ -431,6 +488,8 @@ main() {
   umask 077
   case $command in
     status) status ;;
+    reset-password | reset-two-factor | change-email) pass_on "$command" "${everything[@]}" ;;
+    requested-update) requested_update ;;
     start | update | back | recover | uninstall)
       docker info >/dev/null 2>&1 || fail "Docker is not running."
       only_one "$command"

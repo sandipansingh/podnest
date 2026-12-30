@@ -36,6 +36,16 @@ notes() { site $domain /test/notes; }
 mode() { stat -c %a "$1"; }
 id_of() { docker inspect -f '{{.Id}}' "$1"; }
 
+run_dir=/var/lib/podnest/run/engine
+ask_for_update() { # what engine does when someone presses "Update" in the dashboard
+  rm -f $run_dir/update-status.json
+  docker exec podnest-engine sh -c 'echo "$1" >'$run_dir/update-request sh "$1" || return 1
+  if [ -d /run/systemd/system ]; then
+    for _ in $(seq 120); do grep -Eqs 'done|failed' $run_dir/update-status.json && break; sleep 1; done
+  else podnest-admin requested-update >/dev/null 2>&1 </dev/null; fi
+  docker exec podnest-web cat $run_dir/update-status.json >"$work/out"
+}
+
 build() { # build version schema break caddy-tag
   docker build -q -f "$here/stand-in/Dockerfile" --build-arg VERSION="$1" --build-arg SCHEMA="$2" --build-arg BREAK="$3" \
     --build-arg CADDY_IMAGE="$registry/caddy:$4" --build-arg POSTGRES_IMAGE="$registry/postgres:17" -t "$image:$1" "$install" >/dev/null &&
@@ -168,6 +178,23 @@ scenario() {
   check "going back can be undone" admin back --yes --to "$undone"
   check "with the newer data" is "$(version) $(notes)" '0.2.0 ["first", "second"]'
 
+  echo "== $db: updates from the dashboard, and terminal commands"
+  check "web cannot ask for an update by itself" no docker exec podnest-web sh -c "echo latest >$run_dir/update-request"
+  check "engine can" ask_for_update latest
+  check "the answer is valid JSON" python3 -m json.tool "$work/out"
+  check "and says it is done" said '"state":"done","version":"0\.2\.0"'
+  check "the request is gone" test ! -e $run_dir/update-request
+  ask_for_update 'x"; touch /tmp/podnest-bad; "'
+  check "refuses a request that is not a version" said '"state":"failed".*not a version'
+  check "without running it" test ! -e /tmp/podnest-bad
+  ask_for_update 0.3.0
+  check "a failed update says so" said '"state":"failed","version":"0\.2\.0".*update to 0\.3\.0 failed'
+  check "passes a command on" is "$(echo hello | podnest-admin reset-password 'a b@example.com' --yes 2>&1)" 'admin ["reset-password", "a b@example.com", "--yes"] stdin: hello'
+  docker stop -t 0 podnest-web >/dev/null
+  check "also while web is stopped" is "$(podnest-admin change-email a b 2>/dev/null </dev/null | tr -d '\n')" 'admin ["change-email", "a", "b"] stdin: '
+  check "nothing is left of that" is "$(docker ps -aq --filter label=com.docker.compose.oneoff=True)" ""
+  docker start podnest-web >/dev/null; for _ in $(seq 20); do version >/dev/null 2>&1 && break; sleep 0.3; done
+
   echo "== $db: updates that fail"
   newest 0.3.0
   SECONDS=0
@@ -180,7 +207,9 @@ scenario() {
   for _ in $(seq 80); do docker inspect -f '{{.Config.Image}} {{.State.Running}}' podnest-web 2>/dev/null | grep '0.4.0 true' >/dev/null && break; sleep 0.25; done
   kill -9 $update; wait $update 2>/dev/null
   check "an update cut off half way is noticed" test -s /var/lib/podnest/updates/in-progress
+  echo '{"state":"running","version":"0.4.0","message":"","at":1}' >$run_dir/update-status.json
   check "and repaired" admin recover
+  check "the dashboard hears about it" grep '"state":"failed","version":"0.2.0"' $run_dir/update-status.json
   check "to the version and data from before" is "$(version) $(notes)" '0.2.0 ["first", "second"]'
   docker stop -t 0 podnest-web podnest-engine >/dev/null; mkdir /var/lib/podnest/updates/half
   echo "copying half" >/var/lib/podnest/updates/in-progress
@@ -216,7 +245,7 @@ scenario() {
   check "removes everything when told to" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
   check "no image of ours is left" is "$(docker images -q $image-saml)" ""
   check "the images of apps are gone" is "$(docker images -q podnest-test-app)" ""
-  check "nothing is left" is "$(docker ps -aq --filter label=dev.podnest.managed)$(docker volume ls -q --filter name=podnest)$(docker network ls -q --filter name=podnest)$(ls -d /opt/podnest /var/lib/podnest /swapfile.podnest /etc/systemd/system/podnest-recover.service 2>/dev/null)" ""
+  check "nothing is left" is "$(docker ps -aq --filter label=dev.podnest.managed)$(docker volume ls -q --filter name=podnest)$(docker network ls -q --filter name=podnest)$(ls -d /opt/podnest /var/lib/podnest /swapfile.podnest /etc/systemd/system/podnest-*.* 2>/dev/null)" ""
 }
 
 cleanup() {
