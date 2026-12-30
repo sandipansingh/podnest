@@ -44,9 +44,9 @@ pub async fn newest(url: &Secret, branch: Option<&str>) -> Result<Commit> {
     let git = Git { config: config.path(), folder: folder.path(), remote: &remote };
     let wanted = branch.map_or_else(|| "HEAD".to_owned(), |branch| format!("refs/heads/{branch}"));
     let args = ["ls-remote", "--symref", "--", &remote.address, &wanted];
-    let listed = tokio::time::timeout(LONGEST_LIST, git.run(&args)).await.map_err(|_| {
-        Error::invalid("source", "The Git server did not answer within a minute.")
-    })?;
+    let listed = tokio::time::timeout(LONGEST_LIST, git.run(&args))
+        .await
+        .map_err(|_| Error::invalid("source", "The Git server did not answer within a minute."))?;
     let listed = listed.map_err(|failure| failure.explain(None))?;
     let mut found = Commit { branch: branch.unwrap_or_default().to_owned(), ..Default::default() };
     for line in listed.lines() {
@@ -219,7 +219,8 @@ impl GitFailure {
     fn explain(self, commit: Option<&str>) -> Error {
         let text = self.0.to_lowercase();
         let any = |parts: &[&str]| parts.iter().any(|part| text.contains(part));
-        let gone = ["not our ref", "couldn't find remote ref", "no such remote ref", "unadvertised"];
+        let gone =
+            ["not our ref", "couldn't find remote ref", "no such remote ref", "unadvertised"];
         if let Some(commit) = commit
             && any(&gone)
         {

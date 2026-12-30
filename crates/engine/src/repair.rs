@@ -77,7 +77,8 @@ pub async fn repair(engine: &Engine) -> Result<RepairReport> {
 pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairReport> {
     let db = engine.cx.db.read();
     let host = engine.host(server_id)?;
-    let mut report = RepairReport { failed: give_up(engine, server_id).await?, ..Default::default() };
+    let mut report =
+        RepairReport { failed: give_up(engine, server_id).await?, ..Default::default() };
 
     // The containers first, so that one that goes live in the meantime is not taken for an old one.
     let containers: HashMap<String, _> = host
@@ -179,10 +180,8 @@ async fn stop_later(engine: &Engine, row: &deploys::Model) -> Result<bool> {
 /// Deploys whose job the queue gave up, because it was interrupted too often.
 async fn give_up(engine: &Engine, server_id: &str) -> Result<Vec<String>> {
     let db = engine.cx.db.read();
-    let open = deploys::Entity::find()
-        .filter(deploys::Column::State.is_in(RUNNING))
-        .all(db)
-        .await?;
+    let open =
+        deploys::Entity::find().filter(deploys::Column::State.is_in(RUNNING)).all(db).await?;
     let mut failed = Vec::new();
     for row in open {
         let tx = engine.cx.db.begin_write().await?;

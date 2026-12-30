@@ -77,7 +77,8 @@ async fn save_all(db: Db, deploy_id: String, mut next: i64, mut lines: mpsc::Rec
             next += 1;
             next <= MOST_LINES + 1
         });
-        let rows = batch.drain(..).zip(first..).map(|(line, sequence)| row(&deploy_id, line, sequence));
+        let rows =
+            batch.drain(..).zip(first..).map(|(line, sequence)| row(&deploy_id, line, sequence));
         if let Err(error) = save(&db, rows.collect()).await {
             // A build is worth more than its log.
             tracing::warn!("lines of the log of {deploy_id} are lost: {error}");

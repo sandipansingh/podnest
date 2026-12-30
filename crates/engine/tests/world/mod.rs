@@ -136,7 +136,8 @@ impl World {
         fs::create_dir(&config.data_dir).unwrap();
         let (cx, team) = Team::new(db).await;
         let project = CreateProject::new(&team.id, "My Shop");
-        let Outcome::Done { value: output, .. } = act(&cx, &team.owner, project).await.unwrap() else {
+        let Outcome::Done { value: output, .. } = act(&cx, &team.owner, project).await.unwrap()
+        else {
             panic!("it waits for approval")
         };
         let environment = environments::Entity::find()

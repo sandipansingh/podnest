@@ -47,7 +47,9 @@ pub async fn check(host: &dyn Host, row: &deploys::Model) -> Result<()> {
             return Err(explain_crash(host, &state, settings.memory_mb).await);
         }
         if over {
-            return Err(problem.unwrap_or_else(|| Error::conflict("The app did not start in time.")));
+            return Err(
+                problem.unwrap_or_else(|| Error::conflict("The app did not start in time."))
+            );
         }
         if !state.running {
             sleep(LOOK_EVERY).await;

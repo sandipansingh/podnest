@@ -21,9 +21,7 @@ use podnest_db::{
     entities::deploys,
     kinds::DeployState,
     queue::{Job, JobKind},
-    sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel,
-    },
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
     values::Json,
 };
 use serde_json::json;
@@ -166,7 +164,8 @@ async fn steps(
 /// The container of a deploy, made from its own image, env vars and settings.
 pub(crate) fn spec(engine: &Engine, found: &Found, row: &deploys::Model) -> Result<ContainerSpec> {
     let settings = AppSettings::read(&row.settings.0)?;
-    let gone = || Error::conflict("This version is not on the server any more. Please deploy it again.");
+    let gone =
+        || Error::conflict("This version is not on the server any more. Please deploy it again.");
     let mut env = values(&open_env(&engine.cx, row)?);
     env.insert("PORT".to_owned(), port(row).to_string().into());
     let command = settings.start_command;
@@ -305,8 +304,9 @@ fn method(method: &BuildMethod) -> Method {
 /// Half of the server's memory, so that live sites keep the other half.
 fn build_memory_mb() -> u64 {
     let info = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
-    let total = info.lines().find_map(|line| line.strip_prefix("MemTotal:")).and_then(|rest| {
-        rest.trim().trim_end_matches(" kB").parse::<u64>().ok()
-    });
+    let total = info
+        .lines()
+        .find_map(|line| line.strip_prefix("MemTotal:"))
+        .and_then(|rest| rest.trim().trim_end_matches(" kB").parse::<u64>().ok());
     total.map_or(2048, |kb| kb / 1024 / 2).clamp(1024, 8192)
 }
