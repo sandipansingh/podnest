@@ -1675,6 +1675,21 @@
         ],
         "type": "object"
       },
+      "LastDeploy": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DeployState"
+          }
+        },
+        "required": [
+          "id",
+          "state"
+        ],
+        "type": "object"
+      },
       "Limit": {
         "properties": {
           "cpu_milli": {
@@ -1809,6 +1824,110 @@
         "required": [
           "id",
           "token"
+        ],
+        "type": "object"
+      },
+      "MapDomain": {
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "redirect_to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "service_id",
+          "host",
+          "path",
+          "status"
+        ],
+        "type": "object"
+      },
+      "MapLink": {
+        "description": "One service uses another, because its env vars name the other one's address.",
+        "properties": {
+          "env_vars": {
+            "description": "The names of the env vars, never their values",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "from": {
+            "description": "The service that has the env vars",
+            "type": "string"
+          },
+          "to": {
+            "description": "The service they point to",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "env_vars"
+        ],
+        "type": "object"
+      },
+      "MapService": {
+        "properties": {
+          "engine": {
+            "description": "Only for a database, such as `postgres`",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ServiceKind"
+          },
+          "last_deploy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LastDeploy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "live": {
+            "description": "Whether visitors see one of its deploys",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "environment_id",
+          "kind",
+          "name",
+          "live"
         ],
         "type": "object"
       },
@@ -3440,6 +3559,41 @@
           "name",
           "slug",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "ProjectMap": {
+        "properties": {
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/MapDomain"
+            },
+            "type": "array"
+          },
+          "environments": {
+            "items": {
+              "$ref": "#/components/schemas/Environment"
+            },
+            "type": "array"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/MapLink"
+            },
+            "type": "array"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/MapService"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "environments",
+          "services",
+          "domains",
+          "links"
         ],
         "type": "object"
       },
@@ -11367,6 +11521,33 @@
         },
         "summary": "Export for Podnest or Docker Compose",
         "x-podnest-planned": true
+      }
+    },
+    "/projects/{id}/map": {
+      "get": {
+        "operationId": "read_project_map",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectMap"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The services and domains of a project, and which service uses which"
       }
     },
     "/providers": {
