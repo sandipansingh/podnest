@@ -100,11 +100,12 @@ impl Action for RemovePasskey {
         let own = own.all(&**tx).await?;
         let passkey = own.iter().find(|passkey| passkey.id == self.id);
         let passkey = passkey.ok_or_else(|| Error::not_found("passkey"))?;
-        if own.len() == 1 && find_user(tx, &self.user_id).await?.password_hash.is_none() {
-            if !has_linked_account(tx, &self.user_id).await? {
-                let message = "This passkey is your only way to sign in. Add another one first.";
-                return Err(Error::conflict(message));
-            }
+        if own.len() == 1
+            && find_user(tx, &self.user_id).await?.password_hash.is_none()
+            && !has_linked_account(tx, &self.user_id).await?
+        {
+            let message = "This passkey is your only way to sign in. Add another one first.";
+            return Err(Error::conflict(message));
         }
         let before = json!({ "passkey": passkey.id, "name": passkey.name });
         Ok(Change { before, ..Default::default() })

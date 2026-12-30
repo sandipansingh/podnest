@@ -17,9 +17,7 @@
     "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
     "license": "Apache-2.0"
   },
-  "needs": [
-    "host_path"
-  ],
+  "needs": [],
   "variables": [
     {
       "name": "SERVICE_FQDN_METABASE",
