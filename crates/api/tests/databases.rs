@@ -403,7 +403,7 @@ async fn a_database_is_opened_to_the_internet() {
         let (web, team, id) = with_database(db).await;
         let owner = web.session(&team.owner).await;
         let line = format!("POST /databases/{id}/public-access");
-        web.call(&owner, &line, json!({ "enabled": true, "port": 80 })).await.fails(422, "invalid");
+        web.call(&owner, &line, json!({ "enabled": true, "port": 80 })).await.fails(400, "invalid");
         let answer = web.call(&owner, &line, json!({ "enabled": true, "port": 15432 })).await;
         assert!(!answer.text.contains("PRIVATE KEY"));
         answer.is(200);

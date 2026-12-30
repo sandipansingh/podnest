@@ -111,6 +111,14 @@ const MARIADB: Sample = Sample {
     read: mysql!("mariadb", "SELECT v FROM t"),
 };
 
+const MONGODB: Sample = Sample {
+    engine: "mongodb",
+    version: "8.0",
+    image: "mongo:8.0",
+    write: r#"mongosh --quiet "$1" --eval 'db.t.insertOne({ v: "kept" })'"#,
+    read: r#"mongosh --quiet "$1" --eval 'print(db.t.findOne().v)'"#,
+};
+
 /// PostgreSQL that asks for its password everywhere, as other databases do.
 const STRICT: Sample = Sample { engine: "strict", ..POSTGRES };
 
@@ -742,6 +750,7 @@ whole_lives! {
     clickhouse: CLICKHOUSE,
     mysql: MYSQL,
     mariadb: MARIADB,
+    mongodb: MONGODB,
 }
 
 async fn a_tunnel_reaches(sample: &'static Sample) {
