@@ -1,0 +1,88 @@
+{
+  "slug": "movary",
+  "name": "Movary",
+  "description": "Movary is a self-hosted platform for tracking and managing your watched movies using TMDB.",
+  "category": "media",
+  "tags": [
+    "media",
+    "movies",
+    "movie-tracker",
+    "self-hosted",
+    "plex",
+    "jellyfin",
+    "emby",
+    "kodi",
+    "trakt",
+    "letterboxd",
+    "netflix",
+    "tmdb",
+    "statistics",
+    "rating"
+  ],
+  "docs": "https://docs.movary.org/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/movary",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "tmdb_api_key",
+      "value": ""
+    },
+    {
+      "name": "mysql_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "mysql_root_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MOVARY_VERSION",
+      "value": "latest"
+    },
+    {
+      "name": "MYSQL_VERSION",
+      "value": "8.0"
+    },
+    {
+      "name": "TMDB_API_KEY",
+      "value": "${tmdb_api_key}"
+    },
+    {
+      "name": "MYSQL_PASSWORD",
+      "value": "${mysql_password}"
+    },
+    {
+      "name": "MYSQL_ROOT_PASSWORD",
+      "value": "${mysql_root_password}"
+    },
+    {
+      "name": "APP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "APP_ENV",
+      "value": "production"
+    }
+  ],
+  "web": [
+    {
+      "service": "movary",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

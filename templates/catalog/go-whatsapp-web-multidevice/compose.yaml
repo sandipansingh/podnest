@@ -1,0 +1,18 @@
+# Changed by Podnest's converter from dokploy blueprints/go-whatsapp-web-multidevice (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  whatsapp:
+    image: aldinokemal2104/go-whatsapp-web-multidevice
+    restart: always
+    expose:
+      - "3080"
+    volumes:
+      - whatsapp:/app/storages
+    command:
+      - rest
+      - --basic-auth=${WA_USER}:${WA_PASSWORD}
+      - --port=3080
+      - --debug=true
+      - --os=Chrome
+      - --account-validation=false
+volumes:
+  whatsapp: null

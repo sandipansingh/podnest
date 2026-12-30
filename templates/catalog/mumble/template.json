@@ -1,0 +1,50 @@
+{
+  "slug": "mumble",
+  "name": "Mumble",
+  "description": "Mumble is an open-source, low-latency, high-quality voice chat software primarily intended for use while gaming.",
+  "category": "voice-chat",
+  "tags": [
+    "voice-chat",
+    "communication",
+    "gaming",
+    "voip"
+  ],
+  "docs": "https://www.mumble.info/documentation/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/mumble",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "superuser_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "welcome_text",
+      "value": "Welcome to Mumble Server! Low-latency voice chat."
+    },
+    {
+      "name": "max_users",
+      "value": "50"
+    },
+    {
+      "name": "SUPERUSER_PASSWORD",
+      "value": "${superuser_password}"
+    },
+    {
+      "name": "WELCOME_TEXT",
+      "value": "${welcome_text}"
+    },
+    {
+      "name": "MAX_USERS",
+      "value": "${max_users}"
+    }
+  ],
+  "web": [],
+  "files": []
+}

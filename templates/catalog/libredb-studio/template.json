@@ -1,0 +1,65 @@
+{
+  "slug": "libredb-studio",
+  "name": "LibreDB Studio",
+  "description": "The open-source SQL IDE you host yourself. Query PostgreSQL, MySQL, Oracle, SQL Server, MongoDB, Redis, ClickHouse, Cassandra and more from your browser, forty-two drivers reaching sixty-nine named engines.",
+  "category": "database",
+  "tags": [
+    "database",
+    "sql"
+  ],
+  "docs": "https://libredb.org/",
+  "version": "1.3.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/libredb-studio",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "user_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "jwt_secret",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    },
+    {
+      "name": "USER_PASSWORD",
+      "value": "${user_password}"
+    },
+    {
+      "name": "JWT_SECRET",
+      "value": "${jwt_secret}"
+    },
+    {
+      "name": "PODNEST_1",
+      "value": "undefined"
+    },
+    {
+      "name": "ADMIN_PASSWORD_RESET",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "libredb-studio",
+      "port": 3000,
+      "domain": "PODNEST_1",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

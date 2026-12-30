@@ -1,0 +1,14 @@
+# Changed by Podnest's converter from dokploy blueprints/esphome (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  esphome:
+    image: ghcr.io/esphome/esphome:2026.11.1
+    restart: unless-stopped
+    environment:
+      - ESPHOME_USERNAME=admin
+      - ESPHOME_PASSWORD=${ESPHOME_PASSWORD}
+    volumes:
+      - esphome_config:/config
+    expose:
+      - "6052"
+volumes:
+  esphome_config: null

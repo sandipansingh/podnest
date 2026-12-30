@@ -1,0 +1,47 @@
+{
+  "slug": "goatcounter",
+  "name": "GoatCounter",
+  "description": "GoatCounter is an open source web analytics platform available as a free donation-supported hosted service or self-hosted app. It aims to offer easy to use and meaningful privacy-friendly web analytics as an alternative to Google Analytics or Matomo.",
+  "category": "analytics",
+  "tags": [
+    "analytics",
+    "privacy"
+  ],
+  "docs": "https://www.goatcounter.com/help/",
+  "version": "2.7.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/goatcounter",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "goatcounter_domain",
+      "make": "domain"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "goatcounter",
+      "port": 8080,
+      "domain": "goatcounter_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/goatcounter.yaml"
+  }
+}

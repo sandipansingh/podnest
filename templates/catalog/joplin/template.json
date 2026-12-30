@@ -1,0 +1,51 @@
+{
+  "slug": "joplin",
+  "name": "Joplin",
+  "description": "Self-hosted sync server for Joplin",
+  "category": "productivity",
+  "tags": [
+    "joplin"
+  ],
+  "docs": "https://github.com/laurent22/joplin/blob/dev/packages/server/README.md",
+  "version": "3.7.5",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/joplin.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_JOPLIN",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_JOPLIN_22300",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_JOPLIN}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_POSTGRES",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_URL_JOPLIN",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_JOPLIN}"
+    }
+  ],
+  "web": [
+    {
+      "service": "joplin",
+      "port": 22300,
+      "domain": "SERVICE_FQDN_JOPLIN",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

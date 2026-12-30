@@ -1,0 +1,61 @@
+{
+  "slug": "inngest",
+  "name": "Inngest",
+  "description": "Durable workflow engine for background jobs, queues and scheduled tasks.",
+  "category": "automation",
+  "tags": [
+    "queue",
+    "workflow",
+    "jobs",
+    "events",
+    "background",
+    "automation"
+  ],
+  "docs": "https://www.inngest.com/docs/self-hosting",
+  "version": "v1.53.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/inngest.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_INNGEST",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_INNGEST_8288",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_INNGEST}"
+    },
+    {
+      "name": "SERVICE_HEX_32_EVENTKEY",
+      "make": "hex",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_HEX_32_SIGNINGKEY",
+      "make": "hex",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "inngest",
+      "port": 8288,
+      "domain": "SERVICE_FQDN_INNGEST",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/inngest"
+  }
+}

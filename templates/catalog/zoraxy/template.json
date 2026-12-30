@@ -1,0 +1,35 @@
+{
+  "slug": "zoraxy",
+  "name": "Zoraxy",
+  "description": "Zoraxy is a general purpose HTTP reverse proxy and forwarding tool - manage proxy hosts, TLS certificates, load balancing, redirection and access control from a simple web interface.",
+  "category": "reverse-proxy",
+  "tags": [
+    "reverse-proxy",
+    "networking",
+    "proxy"
+  ],
+  "docs": "",
+  "version": "3.3.5",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/zoraxy",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "zoraxy",
+      "port": 8000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

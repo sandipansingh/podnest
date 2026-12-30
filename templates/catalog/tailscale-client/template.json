@@ -1,0 +1,47 @@
+{
+  "slug": "tailscale-client",
+  "name": "Tailscale Client",
+  "description": "Tailscale securely connects your devices over the internet using WireGuard.",
+  "category": "networking",
+  "tags": [
+    "vpn",
+    "wireguard",
+    "remote-access"
+  ],
+  "docs": "https://tailscale.com/kb",
+  "version": "v1.104.7",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/tailscale-client.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "cap_add",
+    "devices"
+  ],
+  "variables": [
+    {
+      "name": "TS_HOSTNAME",
+      "make": "input",
+      "value": "coolify-ts"
+    },
+    {
+      "name": "TS_AUTHKEY",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "TS_STATE_DIR",
+      "make": "input",
+      "value": "/var/lib/tailscale"
+    },
+    {
+      "name": "TS_USERSPACE",
+      "make": "input",
+      "value": "false"
+    }
+  ],
+  "web": [],
+  "files": []
+}

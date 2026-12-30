@@ -1,0 +1,96 @@
+{
+  "slug": "ghost",
+  "name": "Ghost",
+  "description": "Ghost is a content management system (CMS) and blogging platform.",
+  "category": "cms",
+  "tags": [
+    "cms",
+    "blog",
+    "content",
+    "management",
+    "system"
+  ],
+  "docs": "https://ghost.org",
+  "version": "6",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/ghost.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_GHOST",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_GHOST_2368",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_GHOST}"
+    },
+    {
+      "name": "SERVICE_URL_GHOST",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_GHOST}"
+    },
+    {
+      "name": "SERVICE_USER_MYSQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "make": "input",
+      "value": "ghost"
+    },
+    {
+      "name": "MAIL_OPTIONS_AUTH_PASS",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_OPTIONS_AUTH_USER",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_OPTIONS_SECURE",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "MAIL_OPTIONS_PORT",
+      "make": "input",
+      "value": "465"
+    },
+    {
+      "name": "MAIL_OPTIONS_SERVICE",
+      "make": "input",
+      "value": "Mailgun"
+    },
+    {
+      "name": "MAIL_OPTIONS_HOST",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQLROOT",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "ghost",
+      "port": 2368,
+      "domain": "SERVICE_FQDN_GHOST",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/ghost"
+  }
+}

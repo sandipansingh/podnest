@@ -1,0 +1,15 @@
+# Changed by Podnest's converter from dokploy blueprints/openresty-manager (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  openresty-manager:
+    image: uusec/openresty-manager:latest
+    restart: always
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/resolv.conf:/etc/resolv.conf:ro
+      - om_acme:/opt/om/acme
+      - om_data:/opt/om/data
+      - om_conf:/opt/om/nginx/conf
+volumes:
+  om_acme: null
+  om_data: null
+  om_conf: null

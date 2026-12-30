@@ -1,0 +1,118 @@
+{
+  "slug": "foundryvtt",
+  "name": "Foundryvtt",
+  "description": "Foundry Virtual Tabletop is a self-hosted & modern roleplaying platform",
+  "category": "games",
+  "tags": [
+    "foundryvtt",
+    "foundry",
+    "vtt",
+    "ttrpg",
+    "roleplaying"
+  ],
+  "docs": "https://foundryvtt.com/kb/",
+  "version": "14.370.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/foundryvtt.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_FOUNDRY",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_FOUNDRY_30000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_FOUNDRY}"
+    },
+    {
+      "name": "FOUNDRY_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "FOUNDRY_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "FOUNDRY_RELEASE_URL",
+      "make": "input"
+    },
+    {
+      "name": "FOUNDRY_LICENSE_KEY",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_FOUNDRY",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "FOUNDRY_HOSTNAME",
+      "make": "input"
+    },
+    {
+      "name": "FOUNDRY_ROUTE_PREFIX",
+      "make": "input"
+    },
+    {
+      "name": "FOUNDRY_PROXY_PORT",
+      "make": "input",
+      "value": "80"
+    },
+    {
+      "name": "FOUNDRY_PROXY_SSL",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "FOUNDRY_AWS_CONFIG",
+      "make": "input"
+    },
+    {
+      "name": "FOUNDRY_LANGUAGE",
+      "make": "input",
+      "value": "en.core"
+    },
+    {
+      "name": "FOUNDRY_CSS_THEME",
+      "make": "input",
+      "value": "foundry"
+    },
+    {
+      "name": "FOUNDRY_MINIFY_STATIC_FILES",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "FOUNDRY_WORLD",
+      "make": "input"
+    },
+    {
+      "name": "FOUNDRY_TELEMETRY",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "TIMEZONE",
+      "make": "input",
+      "value": "UTC"
+    },
+    {
+      "name": "FOUNDRY_DATA",
+      "make": "input",
+      "value": "/data/foundryvtt"
+    }
+  ],
+  "web": [
+    {
+      "service": "foundryvtt",
+      "port": 30000,
+      "domain": "SERVICE_FQDN_FOUNDRY",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

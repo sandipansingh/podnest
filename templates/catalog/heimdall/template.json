@@ -1,0 +1,44 @@
+{
+  "slug": "heimdall",
+  "name": "Heimdall",
+  "description": "Heimdall is a dashboard for managing and organizing your server applications.",
+  "category": "productivity",
+  "tags": [
+    "dashboard",
+    "server",
+    "applications",
+    "interface"
+  ],
+  "docs": "https://github.com/linuxserver/Heimdall",
+  "version": "2.8.4",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/heimdall.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_HEIMDALL",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_HEIMDALL",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_HEIMDALL}"
+    }
+  ],
+  "web": [
+    {
+      "service": "heimdall",
+      "port": 80,
+      "domain": "SERVICE_FQDN_HEIMDALL",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/heimdall"
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "slug": "opensearch",
+  "name": "Opensearch",
+  "description": "OpenSearch is an open-source search and analytics engine.",
+  "category": "search",
+  "tags": [
+    "search",
+    "engine",
+    "fulltext",
+    "full",
+    "text",
+    "opensearch"
+  ],
+  "docs": "https://docs.opensearch.org/latest",
+  "version": "3.10.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/opensearch.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_OPENSEARCH",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_OPENSEARCH_9200",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_OPENSEARCH}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_OPENSEARCH",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "opensearch",
+      "port": 9200,
+      "domain": "SERVICE_FQDN_OPENSEARCH",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,52 @@
+{
+  "slug": "couchdb",
+  "name": "CouchDB",
+  "description": "CouchDB is a document-oriented NoSQL database that excels at replication and horizontal scaling.",
+  "category": "database",
+  "tags": [
+    "database",
+    "storage"
+  ],
+  "docs": "https://docs.couchdb.org/en/stable/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/couchdb",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "username",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "COUCHDB_USER",
+      "value": "${username}"
+    },
+    {
+      "name": "COUCHDB_PASSWORD",
+      "value": "${password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "couchdb",
+      "port": 5984,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

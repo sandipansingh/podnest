@@ -1,0 +1,45 @@
+{
+  "slug": "opensign",
+  "name": "OpenSign",
+  "description": "Open-source e-signature platform: templates, multi-signer workflows and audit trails.",
+  "category": "e-signature",
+  "tags": [
+    "e-signature",
+    "documents",
+    "pdf"
+  ],
+  "docs": "https://github.com/OpenSignLabs/OpenSign",
+  "version": "v3.3.3",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/opensign",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "master_key",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "mongo_password",
+      "make": "password",
+      "length": 20
+    }
+  ],
+  "web": [
+    {
+      "service": "opensign-ingress",
+      "port": 3001,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

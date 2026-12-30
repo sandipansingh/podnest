@@ -1,0 +1,56 @@
+{
+  "slug": "playmat",
+  "name": "Playmat",
+  "description": "Self-hosted web client and server for XMage, the open-source Magic: The Gathering rules engine. Play against AI, Career mode, or friends in any browser with no desktop install required.",
+  "category": "gaming",
+  "tags": [
+    "gaming",
+    "card-game",
+    "mtg"
+  ],
+  "docs": "https://arcanite24.github.io/playmat/docs/server.html",
+  "version": "v0.4.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/playmat",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "MAIN_DOMAIN",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "XMAGE_ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    },
+    {
+      "name": "XMAGE_MEMORY",
+      "value": "2g"
+    },
+    {
+      "name": "XMAGE_SERVER_NAME",
+      "value": "Playmat"
+    }
+  ],
+  "web": [
+    {
+      "service": "playmat",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

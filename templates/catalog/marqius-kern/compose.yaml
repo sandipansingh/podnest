@@ -1,0 +1,28 @@
+# Changed by Podnest's converter from dokploy blueprints/marqius-kern (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  marqius-kern:
+    image: marqius/kern:0.12.20
+    restart: unless-stopped
+    environment:
+      MARQIUS_LICENCE: ${MARQIUS_LICENCE:-}
+      KERN_GOTENBERG_VERSION: ${KERN_GOTENBERG_VERSION:-8.40.0}
+      GOTENBERG_API_BASIC_AUTH_USERNAME: ${GOTENBERG_API_BASIC_AUTH_USERNAME}
+      GOTENBERG_API_BASIC_AUTH_PASSWORD: ${GOTENBERG_API_BASIC_AUTH_PASSWORD}
+    command:
+      - gotenberg
+      - --api-enable-basic-auth
+      - --api-disable-health-check-logging
+    volumes:
+      - marqius-kern-fonts:/tmp/marqius-kern-fonts
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -fsS
+        - http://localhost:3000/health
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+volumes:
+  marqius-kern-fonts: {}

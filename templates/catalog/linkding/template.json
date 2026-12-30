@@ -1,0 +1,121 @@
+{
+  "slug": "linkding",
+  "name": "Linkding",
+  "description": "Linkding is a self-hosted bookmark manager with a clean and simple interface.",
+  "category": "bookmark-manager",
+  "tags": [
+    "bookmark-manager",
+    "self-hosted"
+  ],
+  "docs": "https://github.com/sissbruecker/linkding/tree/master/docs",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/linkding",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "superuser_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "csrf_trusted_origins",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "LD_CONTEXT_PATH",
+      "value": ""
+    },
+    {
+      "name": "LD_SUPERUSER_NAME",
+      "value": ""
+    },
+    {
+      "name": "LD_SUPERUSER_PASSWORD",
+      "value": "${superuser_password}"
+    },
+    {
+      "name": "LD_DISABLE_BACKGROUND_TASKS",
+      "value": "False"
+    },
+    {
+      "name": "LD_DISABLE_URL_VALIDATION",
+      "value": "False"
+    },
+    {
+      "name": "LD_ENABLE_AUTH_PROXY",
+      "value": "False"
+    },
+    {
+      "name": "LD_AUTH_PROXY_USERNAME_HEADER",
+      "value": ""
+    },
+    {
+      "name": "LD_AUTH_PROXY_LOGOUT_URL",
+      "value": ""
+    },
+    {
+      "name": "LD_CSRF_TRUSTED_ORIGINS",
+      "value": "${csrf_trusted_origins}"
+    },
+    {
+      "name": "LD_DB_ENGINE",
+      "value": ""
+    },
+    {
+      "name": "LD_DB_DATABASE",
+      "value": ""
+    },
+    {
+      "name": "LD_DB_USER",
+      "value": ""
+    },
+    {
+      "name": "LD_DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "LD_DB_HOST",
+      "value": ""
+    },
+    {
+      "name": "LD_DB_PORT",
+      "value": ""
+    },
+    {
+      "name": "LD_DB_OPTIONS",
+      "value": "{}"
+    }
+  ],
+  "web": [
+    {
+      "service": "linkding",
+      "port": 9090,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "files/linkding-data",
+      "content": ""
+    }
+  ],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/linkding.yaml"
+  }
+}

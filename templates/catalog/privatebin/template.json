@@ -1,0 +1,42 @@
+{
+  "slug": "privatebin",
+  "name": "Privatebin",
+  "description": "PrivateBin is a minimalist, open source online pastebin where the server has zero knowledge of pasted data.",
+  "category": "security",
+  "tags": [
+    "text",
+    "sharing"
+  ],
+  "docs": "https://github.com/PrivateBin/PrivateBin/blob/master/doc/README.md",
+  "version": "2.1.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/privatebin.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_PRIVATEBIN",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_PRIVATEBIN_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_PRIVATEBIN}"
+    }
+  ],
+  "web": [
+    {
+      "service": "privatebin",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_PRIVATEBIN",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/privatebin"
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "slug": "domoticz",
+  "name": "Domoticz",
+  "description": "Home automation system to monitor and control devices and sensors from a web dashboard.",
+  "category": "home-automation",
+  "tags": [
+    "home-automation",
+    "iot",
+    "dashboard"
+  ],
+  "docs": "https://wiki.domoticz.com",
+  "version": "2025.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/domoticz",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "domoticz",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,45 @@
+{
+  "slug": "carbone",
+  "name": "Carbone",
+  "description": "Carbone is a high-performance, self-hosted document generation engine. It allows you to generate reports, invoices, and documents in various formats (e.g., PDF, DOCX, XLSX) using JSON data and template-based rendering.",
+  "category": "document-generation",
+  "tags": [
+    "document-generation",
+    "automation",
+    "reporting",
+    "productivity"
+  ],
+  "docs": "https://carbone.io/documentation/design/overview/getting-started.html",
+  "version": "4.25.5",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/carbone",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "carbone_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "CARBONE_KEY",
+      "value": "${carbone_key}"
+    }
+  ],
+  "web": [
+    {
+      "service": "carbone",
+      "port": 4000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

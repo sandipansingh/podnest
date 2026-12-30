@@ -1,0 +1,26 @@
+# Changed by Podnest's converter from dokploy blueprints/legejo (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  legejo:
+    image: slurvdjur/legejo:1.33.0
+    restart: unless-stopped
+    expose:
+      - "3000"
+    volumes:
+      - legejo-data:/data
+    environment:
+      LEGEJO_ADMIN_USER: ${LEGEJO_ADMIN_USER}
+      LEGEJO_ADMIN_PASSWORD: ${LEGEJO_ADMIN_PASSWORD}
+      LEGEJO_PUBLIC_URL: ${LEGEJO_PUBLIC_URL}
+      LEGEJO_SMTP_HOST: ${LEGEJO_SMTP_HOST}
+      LEGEJO_SMTP_PORT: ${LEGEJO_SMTP_PORT}
+      LEGEJO_SMTP_USER: ${LEGEJO_SMTP_USER}
+      LEGEJO_SMTP_PASSWORD: ${LEGEJO_SMTP_PASSWORD}
+      LEGEJO_MAIL_FROM: ${LEGEJO_MAIL_FROM}
+      LEGEJO_FULLTEXT: ${LEGEJO_FULLTEXT}
+      LEGEJO_MCP: ${LEGEJO_MCP}
+      LEGEJO_AI_API_KEY: ${LEGEJO_AI_API_KEY}
+      LEGEJO_OIDC_ISSUER: ${LEGEJO_OIDC_ISSUER}
+      LEGEJO_OIDC_CLIENT_ID: ${LEGEJO_OIDC_CLIENT_ID}
+      LEGEJO_OIDC_CLIENT_SECRET: ${LEGEJO_OIDC_CLIENT_SECRET}
+volumes:
+  legejo-data: null

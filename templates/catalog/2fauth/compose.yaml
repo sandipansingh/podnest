@@ -1,0 +1,14 @@
+# Changed by Podnest's converter from dokploy blueprints/2fauth (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  2fauth:
+    image: 2fauth/2fauth:9.0.1
+    restart: unless-stopped
+    environment:
+      - APP_URL=${APP_URL}
+      - APP_KEY=${APP_KEY}
+    volumes:
+      - 2fauth_data:/2fauth
+    expose:
+      - "8000"
+volumes:
+  2fauth_data: null

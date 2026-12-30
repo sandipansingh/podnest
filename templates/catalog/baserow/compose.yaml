@@ -1,0 +1,11 @@
+# Changed by Podnest's converter from dokploy blueprints/baserow (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  baserow:
+    image: baserow/baserow:1.25.2
+    environment:
+      BASEROW_PUBLIC_URL: http://${BASEROW_HOST}
+    volumes:
+      - baserow_data:/baserow/data
+    restart: unless-stopped
+volumes:
+  baserow_data: null

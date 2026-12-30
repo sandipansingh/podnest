@@ -1,0 +1,54 @@
+{
+  "slug": "typesense",
+  "name": "Typesense",
+  "description": "Cutting-edge, in-memory search engine for mere mortals. Knowledge of rocket science optional.",
+  "category": "search",
+  "tags": [
+    "search",
+    "search-engine",
+    "search-api",
+    "elasticsearch-alternative"
+  ],
+  "docs": "https://typesense.org/docs",
+  "version": "30.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/typesense.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_TYPESENSE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_TYPESENSE_8108",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_TYPESENSE}"
+    },
+    {
+      "name": "TYPESENSE_ENABLE_CORS",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "TYPESENSE_API_KEY",
+      "make": "input",
+      "required": true
+    }
+  ],
+  "web": [
+    {
+      "service": "typesense",
+      "port": 8108,
+      "domain": "SERVICE_FQDN_TYPESENSE",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/typesense"
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "slug": "rsshub",
+  "name": "RSSHub",
+  "description": "RSSHub is the world's largest RSS network, consisting of over 5,000 global instances.RSSHub delivers millions of contents aggregated from all kinds of sources, our vibrant open source community is ensuring the deliver of RSSHub's new routes, new features and bug fixes.",
+  "category": "rss",
+  "tags": [
+    "rss",
+    "api",
+    "self-hosted"
+  ],
+  "docs": "https://docs.rsshub.app/",
+  "version": "1.0.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/rsshub",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "rsshub",
+      "port": 1200,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

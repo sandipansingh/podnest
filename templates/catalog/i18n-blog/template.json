@@ -1,0 +1,74 @@
+{
+  "slug": "i18n-blog",
+  "name": "i18n Blog (Kuno)",
+  "description": "Kuno is an internationalized blogging platform with a backend built in Go and a frontend in Next.js.",
+  "category": "blog",
+  "tags": [
+    "blog",
+    "i18n",
+    "nextjs",
+    "go",
+    "web"
+  ],
+  "docs": "https://github.com/xuemian168/kuno#readme",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/i18n-blog",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "jwt_secret",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "recovery_mode",
+      "value": "false"
+    },
+    {
+      "name": "NEXT_PUBLIC_API_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}/api"
+    },
+    {
+      "name": "DB_PATH",
+      "value": "/app/data/blog.db"
+    },
+    {
+      "name": "UPLOAD_DIR",
+      "value": "/app/data/uploads"
+    },
+    {
+      "name": "GIN_MODE",
+      "value": "release"
+    },
+    {
+      "name": "NODE_ENV",
+      "value": "production"
+    },
+    {
+      "name": "JWT_SECRET",
+      "value": "${jwt_secret}"
+    },
+    {
+      "name": "RECOVERY_MODE",
+      "value": "${recovery_mode}"
+    }
+  ],
+  "web": [
+    {
+      "service": "kuno",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,182 @@
+{
+  "slug": "peerdb",
+  "name": "PeerDB",
+  "description": "Data integration platform that synchronizes and federates data across databases with a unified API.",
+  "category": "database",
+  "tags": [
+    "database",
+    "integration",
+    "sync",
+    "sql",
+    "workflow"
+  ],
+  "docs": "https://docs.peerdb.io",
+  "version": "v0.35.5",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/peerdb",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "peerdb_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "minio_root_user",
+      "value": "_peerdb_minioadmin"
+    },
+    {
+      "name": "minio_root_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "nextauth_secret",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "PEERDB_PASSWORD",
+      "value": "${peerdb_password}"
+    },
+    {
+      "name": "PEERDB_CATALOG_HOST",
+      "value": "catalog"
+    },
+    {
+      "name": "PEERDB_CATALOG_PORT",
+      "value": "5432"
+    },
+    {
+      "name": "PEERDB_CATALOG_USER",
+      "value": "postgres"
+    },
+    {
+      "name": "PEERDB_CATALOG_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "PEERDB_CATALOG_DATABASE",
+      "value": "postgres"
+    },
+    {
+      "name": "PEERDB_FLOW_SERVER_ADDRESS",
+      "value": "grpc://flow-api:8112"
+    },
+    {
+      "name": "NEXTAUTH_URL",
+      "value": "http://localhost:3000"
+    },
+    {
+      "name": "NEXTAUTH_SECRET",
+      "value": "${nextauth_secret}"
+    },
+    {
+      "name": "DATABASE_URL",
+      "value": "postgres://postgres:${postgres_password}@catalog:5432/postgres"
+    },
+    {
+      "name": "PEERDB_FLOW_SERVER_HTTP",
+      "value": "http://flow-api:8113"
+    },
+    {
+      "name": "PEERDB_EXPERIMENTAL_ENABLE_SCRIPTING",
+      "value": "true"
+    },
+    {
+      "name": "MINIO_ROOT_USER",
+      "value": "${minio_root_user}"
+    },
+    {
+      "name": "MINIO_ROOT_PASSWORD",
+      "value": "${minio_root_password}"
+    },
+    {
+      "name": "PEERDB_CLICKHOUSE_AWS_REGION",
+      "value": "us-east-1"
+    },
+    {
+      "name": "PEERDB_CLICKHOUSE_AWS_ENDPOINT_URL_S3",
+      "value": "http://minio:9000"
+    },
+    {
+      "name": "PEERDB_CLICKHOUSE_AWS_S3_BUCKET_NAME",
+      "value": "peerdbbucket"
+    },
+    {
+      "name": "PEERDB_ALLOWED_TARGETS",
+      "value": ""
+    },
+    {
+      "name": "PEERDB_CLICKHOUSE_ALLOWED_DOMAINS",
+      "value": ""
+    },
+    {
+      "name": "AWS_ACCESS_KEY_ID",
+      "value": ""
+    },
+    {
+      "name": "AWS_SECRET_ACCESS_KEY",
+      "value": ""
+    },
+    {
+      "name": "AWS_REGION",
+      "value": ""
+    },
+    {
+      "name": "AWS_ENDPOINT",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "peerdb-ui",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    },
+    {
+      "service": "minio",
+      "port": 9001,
+      "domain": "main_domain",
+      "path": "/"
+    },
+    {
+      "service": "temporal-ui",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "postgresql.conf",
+      "content": "listen_addresses = '*'\n\nwal_level = logical\nmax_wal_senders = 4\nmax_replication_slots = 4\n"
+    },
+    {
+      "path": "docker-entrypoint-initdb.d/pg-hba-replication.sh",
+      "content": "#!/bin/sh\necho \"host replication $POSTGRES_USER 0.0.0.0/0 trust\" >> \"$PGDATA/pg_hba.conf\"\n"
+    },
+    {
+      "path": "temporal-dynamicconfig/production-sql.yaml",
+      "content": "limit.maxIDLength:\n  - value: 255\n    constraints: {}\nsystem.forceSearchAttributesCacheRefreshOnRead:\n  - value: false\n    constraints: {}\nfrontend.enableUpdateWorkflowExecution:\n  - value: true\n"
+    },
+    {
+      "path": "scripts/mirror-name-search.sh",
+      "content": "#!/bin/sh\n\nsleep 5\n\n# Check if MirrorName attribute exists\nif ! temporal operator search-attribute list | grep -w MirrorName >/dev/null 2>&1; then\n    # If not, create MirrorName attribute\n    temporal operator search-attribute create --name MirrorName --type Text --namespace default\nfi\n\ntini -s -- sleep infinity\n"
+    }
+  ]
+}

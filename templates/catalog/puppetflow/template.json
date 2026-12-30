@@ -1,0 +1,101 @@
+{
+  "slug": "puppetflow",
+  "name": "Puppetflow",
+  "description": "A self-hosted browser automation platform for building, running, and monitoring JavaScript workflows powered by Puppeteer.",
+  "category": "automation",
+  "tags": [
+    "automation",
+    "browser",
+    "workflow"
+  ],
+  "docs": "https://docs.puppetflow.com/",
+  "version": "v2026.11.7",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/puppetflow",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "stream_domain",
+      "make": "domain"
+    },
+    {
+      "name": "app_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "browser_stream_secret",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "pinokio_token",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "instance_id",
+      "make": "lowercase",
+      "length": 8
+    },
+    {
+      "name": "LANG",
+      "value": "C.UTF-8"
+    },
+    {
+      "name": "LANGUAGE",
+      "value": "en-US"
+    },
+    {
+      "name": "CONNECTION_TIMEOUT_MS",
+      "value": "60000000"
+    },
+    {
+      "name": "APP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "APP_KEY",
+      "value": "base64:${app_key}"
+    },
+    {
+      "name": "BROWSER_STREAM_PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${stream_domain}"
+    },
+    {
+      "name": "BROWSER_STREAM_SECRET",
+      "value": "${browser_stream_secret}"
+    },
+    {
+      "name": "PINOKIO_TOKEN",
+      "value": "${pinokio_token}"
+    },
+    {
+      "name": "PUPPETFLOW_INSTANCE_ID",
+      "value": "${instance_id}"
+    }
+  ],
+  "web": [
+    {
+      "service": "puppetflow",
+      "port": 8000,
+      "domain": "main_domain",
+      "path": "/"
+    },
+    {
+      "service": "stream-server",
+      "port": 6080,
+      "domain": "stream_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

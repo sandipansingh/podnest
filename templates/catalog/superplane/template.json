@@ -1,0 +1,164 @@
+{
+  "slug": "superplane",
+  "name": "Superplane",
+  "description": "Open source factory for one-shot engineering",
+  "category": "automation",
+  "tags": [
+    "automation",
+    "ai",
+    "ci",
+    "workflows"
+  ],
+  "docs": "https://docs.superplane.com/",
+  "version": "-v1.0.0}",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/superplane.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "docker_socket"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_APP",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_APP_8000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_APP}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input",
+      "value": "superplane"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_RABBITMQ",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_RABBITMQ",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SUPERPLANE_VERSION",
+      "make": "input",
+      "value": "v1.0.0"
+    },
+    {
+      "name": "SERVICE_URL_APP",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_APP}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_JWT",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_SESSION",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_BLOBSIGNING",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "ENCRYPTION_MASTER_KEYS",
+      "make": "input"
+    },
+    {
+      "name": "RUNNER_VERSION",
+      "make": "input",
+      "value": "v0.2.1"
+    },
+    {
+      "name": "RESEND_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_FROM_NAME",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_FROM_ADDRESS",
+      "make": "input"
+    },
+    {
+      "name": "GITHUB_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "GITHUB_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "GOOGLE_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "GOOGLE_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "ANTHROPIC_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "SENTRY_DSN",
+      "make": "input"
+    },
+    {
+      "name": "SENTRY_ENVIRONMENT",
+      "make": "input",
+      "value": "single-host"
+    },
+    {
+      "name": "INSTALLATION_ADMIN_TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "FLEET_MANAGER_VERSION",
+      "make": "input",
+      "value": "v0.1.6"
+    },
+    {
+      "name": "FLEET_MANAGER_ID",
+      "make": "input"
+    },
+    {
+      "name": "RUNNER_FLEET_ID",
+      "make": "input",
+      "value": "e1-large-amd64"
+    },
+    {
+      "name": "RUNNER_ARCH",
+      "make": "input",
+      "value": "amd64"
+    }
+  ],
+  "web": [
+    {
+      "service": "app",
+      "port": 8000,
+      "domain": "SERVICE_FQDN_APP",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,40 @@
+{
+  "slug": "rclone",
+  "name": "Rclone",
+  "description": "Sync files to and from cloud storage, with the rclone web GUI for managing remotes and transfers.",
+  "category": "storage",
+  "tags": [
+    "storage",
+    "sync",
+    "files"
+  ],
+  "docs": "https://rclone.org/docs/",
+  "version": "1.76.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/rclone",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 20
+    }
+  ],
+  "web": [
+    {
+      "service": "proxy",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

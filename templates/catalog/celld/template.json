@@ -1,0 +1,81 @@
+{
+  "slug": "celld",
+  "name": "Celld",
+  "description": "Self-hosted, distributed Durable Objects powered by Deno.",
+  "category": "backend",
+  "tags": [
+    "deno",
+    "durable-objects",
+    "workers",
+    "sqlite",
+    "distributed",
+    "backend",
+    "serverless"
+  ],
+  "docs": "https://celld.dev/docs",
+  "version": "-v0.6.3}",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/celld.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_CELLD",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_CELLD_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_CELLD}"
+    },
+    {
+      "name": "CELLD_VERSION",
+      "make": "input",
+      "value": "v0.6.3"
+    },
+    {
+      "name": "CELLD_BUCKET",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "S3_ENDPOINT",
+      "make": "input"
+    },
+    {
+      "name": "AWS_REGION",
+      "make": "input",
+      "value": "us-east-1"
+    },
+    {
+      "name": "AWS_ACCESS_KEY_ID",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "AWS_SECRET_ACCESS_KEY",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "AWS_SESSION_TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "RUST_LOG",
+      "make": "input",
+      "value": "info"
+    }
+  ],
+  "web": [
+    {
+      "service": "celld",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_CELLD",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

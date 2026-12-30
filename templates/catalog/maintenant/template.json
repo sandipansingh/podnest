@@ -1,0 +1,60 @@
+{
+  "slug": "maintenant",
+  "name": "maintenant",
+  "description": "Self-hosted monitoring for Docker, Swarm and Kubernetes in a single Go binary that uses about 100 MB of RAM. maintenant has no login of its own, so this template puts an nginx basic-auth proxy in front of it: the user is admin and the password is the AUTH_PASSWORD variable in the Environment tab. Heartbeat pings and the public status page stay reachable without auth.",
+  "category": "monitoring",
+  "tags": [
+    "monitoring",
+    "docker",
+    "alerts"
+  ],
+  "docs": "https://docs.maintenant.dev/",
+  "version": "1.10.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/maintenant",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "docker_socket",
+    "host_path"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "auth_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "AUTH_USER",
+      "value": "admin"
+    },
+    {
+      "name": "AUTH_PASSWORD",
+      "value": "${auth_password}"
+    },
+    {
+      "name": "MAINTENANT_BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "maintenant",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "default.conf",
+      "content": "server {\n    listen 8080;\n    server_name _;\n\n    auth_basic \"maintenant\";\n    auth_basic_user_file /tmp/htpasswd;\n\n    proxy_http_version 1.1;\n    proxy_set_header Host $host;\n    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n\n    location ~ ^/((ping|status|assets|screenshots)(/|$)|workbox-|favicon|icon|(sw|registerSW)[.]js$|manifest[.]webmanifest$|apple-touch-icon[.]png$|logo[.]svg$) {\n        auth_basic off;\n        proxy_pass http://maintenant-app:8080;\n    }\n\n    location / {\n        proxy_pass http://maintenant-app:8080;\n    }\n}\n"
+    }
+  ]
+}

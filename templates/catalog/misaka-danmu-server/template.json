@@ -1,0 +1,88 @@
+{
+  "slug": "misaka-danmu-server",
+  "name": "Misaka Danmu Server",
+  "description": "A self-hosted danmaku (bullet comments) server for live streaming and video platforms.",
+  "category": "streaming",
+  "tags": [
+    "streaming",
+    "danmaku",
+    "live"
+  ],
+  "docs": "https://github.com/l429609201/misaka_danmu_server#readme",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/misaka-danmu-server",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "db_user",
+      "value": "danmuapi"
+    },
+    {
+      "name": "db_name",
+      "value": "danmuapi"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "${db_user}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "${db_name}"
+    },
+    {
+      "name": "DANMUAPI_DATABASE__TYPE",
+      "value": "postgresql"
+    },
+    {
+      "name": "DANMUAPI_DATABASE__HOST",
+      "value": "postgres"
+    },
+    {
+      "name": "DANMUAPI_DATABASE__PORT",
+      "value": "5432"
+    },
+    {
+      "name": "DANMUAPI_DATABASE__NAME",
+      "value": "${db_name}"
+    },
+    {
+      "name": "DANMUAPI_DATABASE__USER",
+      "value": "${db_user}"
+    },
+    {
+      "name": "DANMUAPI_DATABASE__PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "DANMUAPI_ADMIN__INITIAL_USER",
+      "value": "admin"
+    }
+  ],
+  "web": [
+    {
+      "service": "danmu-app",
+      "port": 7768,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

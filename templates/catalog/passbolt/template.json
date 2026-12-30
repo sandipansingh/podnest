@@ -1,0 +1,64 @@
+{
+  "slug": "passbolt",
+  "name": "Passbolt",
+  "description": "Passbolt Community Edition (CE) API. The JSON API for the open source password manager for teams!",
+  "category": "auth",
+  "tags": [
+    "security",
+    "credentials",
+    "password-manager",
+    "open source"
+  ],
+  "docs": "https://www.passbolt.com/ce/docker",
+  "version": "5.18.0-1-ce",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/passbolt.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_PASSBOLT",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_PASSBOLT",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_PASSBOLT}"
+    },
+    {
+      "name": "SERVICE_USER_PASSBOLT",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_PASSBOLT",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MYSQL_DB",
+      "make": "input",
+      "value": "passbolt-db"
+    },
+    {
+      "name": "SERVICE_PASSWORD_ROOTMARIADB",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "passbolt",
+      "port": 80,
+      "domain": "SERVICE_FQDN_PASSBOLT",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/passbolt"
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "slug": "tubesync",
+  "name": "TubeSync",
+  "description": "YouTube PVR that automatically downloads new videos from subscribed channels and playlists.",
+  "category": "media",
+  "tags": [
+    "media",
+    "youtube",
+    "downloader"
+  ],
+  "docs": "https://github.com/meeb/tubesync#readme",
+  "version": "0.19.4",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/tubesync",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "django_secret_key",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "tubesync",
+      "port": 4848,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

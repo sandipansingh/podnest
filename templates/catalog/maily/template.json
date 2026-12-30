@@ -1,0 +1,49 @@
+{
+  "slug": "maily",
+  "name": "Maily",
+  "description": "Temporary email REST API gateway with multi-provider rotation, real-time SSE streaming, and persistent storage.",
+  "category": "email",
+  "tags": [
+    "email",
+    "api",
+    "gateway",
+    "temporary-email"
+  ],
+  "docs": "https://github.com/stormsia/maily#readme",
+  "version": "0.9.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/maily",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "api_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MAILY_API_KEY",
+      "value": "${api_key}"
+    },
+    {
+      "name": "MAILY_SECRET_KEY",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "maily",
+      "port": 8477,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

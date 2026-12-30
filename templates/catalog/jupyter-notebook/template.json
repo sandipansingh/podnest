@@ -1,0 +1,44 @@
+{
+  "slug": "jupyter-notebook",
+  "name": "Jupyter Notebook",
+  "description": "Jupyter Notebook (with JupyterLab) from the official Jupyter Docker Stacks base-notebook image - create and share documents with live Python code, equations, visualizations and narrative text, with persistent storage for your notebooks.",
+  "category": "python",
+  "tags": [
+    "python",
+    "notebook",
+    "development"
+  ],
+  "docs": "https://jupyter-notebook.readthedocs.io",
+  "version": "7.0.6",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/jupyter-notebook",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "jupyter_token",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "JUPYTER_TOKEN",
+      "value": "${jupyter_token}"
+    }
+  ],
+  "web": [
+    {
+      "service": "jupyter-notebook",
+      "port": 8888,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

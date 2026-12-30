@@ -1,0 +1,109 @@
+{
+  "slug": "corsfix",
+  "name": "Corsfix",
+  "description": "Corsfix is an open source CORS proxy platform for fetching APIs from browser applications, with origin and target allowlists, encrypted API secrets, response caching, and a management dashboard.",
+  "category": "proxy",
+  "tags": [
+    "proxy",
+    "developer-tools",
+    "networking"
+  ],
+  "docs": "https://corsfix.com/docs/open-source/self-hosting",
+  "version": "8899bb15e71c7238285ccefc4c95a0cd47daeaf0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/corsfix",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "app_domain",
+      "make": "domain"
+    },
+    {
+      "name": "proxy_domain",
+      "make": "domain"
+    },
+    {
+      "name": "mongodb_password",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "redis_password",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "kek_version_1",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "auth_secret",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "APP_DOMAIN",
+      "value": "${app_domain}"
+    },
+    {
+      "name": "AUTH_URL",
+      "value": "${PODNEST_SCHEME}://${app_domain}"
+    },
+    {
+      "name": "PROXY_DOMAIN",
+      "value": "${proxy_domain}"
+    },
+    {
+      "name": "MONGODB_PASSWORD",
+      "value": "${mongodb_password}"
+    },
+    {
+      "name": "REDIS_PASSWORD",
+      "value": "${redis_password}"
+    },
+    {
+      "name": "KEK_VERSION_1",
+      "value": "${kek_version_1}"
+    },
+    {
+      "name": "AUTH_SECRET",
+      "value": "${auth_secret}"
+    },
+    {
+      "name": "DISABLE_SIGNUP",
+      "value": "false"
+    },
+    {
+      "name": "RPM",
+      "value": "180"
+    },
+    {
+      "name": "ALLOWED_ORIGINS",
+      "value": ""
+    },
+    {
+      "name": "ALLOWED_TARGETS",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "corsfix",
+      "port": 3000,
+      "domain": "app_domain",
+      "path": "/"
+    },
+    {
+      "service": "corsfix-proxy",
+      "port": 80,
+      "domain": "proxy_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}
