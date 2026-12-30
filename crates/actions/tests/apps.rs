@@ -530,6 +530,10 @@ async fn an_ai_needs_approval_to_change_what_runs() {
 
         // It may deploy, but only what a person set up.
         assert_eq!(shop.ai(CreateDeploy::new(&app, None)).await, None);
+        // Any commit may be from a stranger's fork, so choosing one is choosing the code.
+        let commit = || CreateDeploy::new(&app, Some("0123456789abcdef".into()));
+        let chosen = shop.ai(commit()).await.expect("a chosen commit");
+        assert_eq!(deploys_of(&shop).await, [None]);
         assert_eq!(shop.service(&app).await.settings.0, json!({}));
         let source = SourceSpec::find(shop.db.read(), &app).await.unwrap().unwrap();
         assert_eq!(source.repo.as_deref(), Some("https://git.example/shop.git"));
@@ -538,8 +542,21 @@ async fn an_ai_needs_approval_to_change_what_runs() {
 
         done(approve(&shop.cx, &shop.team.owner, &start).await.unwrap());
         assert_eq!(shop.service(&app).await.settings.0["start_command"], "env");
+        done(approve(&shop.cx, &shop.team.owner, &chosen).await.unwrap());
+        done(run(&shop.cx, &shop.team.key, commit()).await.unwrap());
+        shop.go(commit()).await;
+        let sha = Some("0123456789abcdef".to_owned());
+        assert_eq!(deploys_of(&shop).await, [None, sha.clone(), sha.clone(), sha]);
     })
     .await;
+}
+
+/// The commit that each deploy asked for, oldest first.
+async fn deploys_of(shop: &Shop) -> Vec<Option<String>> {
+    let query = podnest_db::entities::deploys::Entity::find()
+        .order_by_asc(podnest_db::entities::deploys::Column::Number);
+    let rows = query.all(shop.db.read()).await.unwrap();
+    rows.into_iter().map(|row| row.commit_sha).collect()
 }
 
 #[tokio::test]

@@ -18,6 +18,10 @@ pub struct Model {
     pub target_type: String,
     pub target_id: Option<String>,
     pub target_name: Option<String>,
+    /// What the item is a part of, such as the app of an env var.
+    pub scope_name: Option<String>,
+    /// Whether there is a new value that only `podnest_actions::reveal` shows.
+    pub hidden_value: bool,
     pub actor_type: String,
     pub actor_id: String,
     pub action: String,

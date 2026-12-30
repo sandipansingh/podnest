@@ -5,11 +5,11 @@ mod common;
 use std::time::Duration;
 
 use common::{Reply, Web, request};
-use podnest_actions::{ROLE_ADMIN, testing::Team};
+use podnest_actions::{ROLE_ADMIN, ROLE_MEMBER, testing::Team};
 use podnest_api::guard;
 use podnest_core::new_id;
 use podnest_db::{
-    entities::{api_keys, members, plans},
+    entities::{api_keys, audit_events, members, plans},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
     testing::both,
     values::Json,
@@ -308,6 +308,173 @@ async fn a_plan_names_the_one_item_it_changes() {
         web.call(&owner, &rename, json!({ "name": "Blog" })).await.is(200);
         let shown = web.call(&owner, &format!("GET /plans/{plan}"), Value::Null).await.is(200);
         assert_eq!(shown["target_name"], "Shop");
+    })
+    .await;
+}
+
+/// An app called "Web" in a new project.
+async fn app(web: &Web, owner: &str, team: &Team, project: &str) -> (String, String) {
+    let project = web.new_project(owner, team, project).await;
+    let line = format!("GET /environments?project_id={project}");
+    let environments = web.call(owner, &line, Value::Null).await.is(200);
+    let new = json!({
+        "environment_id": environments["items"][0]["id"],
+        "kind": "app",
+        "name": "Web",
+        "source": { "kind": "github", "repo": "someone/shop" },
+    });
+    let made = web.call(owner, "POST /services", new).await.is(200);
+    (project, made["id"].as_str().unwrap().to_owned())
+}
+
+/// Only for one project, or the whole team.
+async fn make_admin(web: &Web, team: &Team, project: Option<&str>, role: &str) {
+    let tx = web.cx.db.begin_write().await.unwrap();
+    members::Entity::update_many()
+        .col_expr(members::Column::RoleId, Expr::value(role))
+        .col_expr(members::Column::ProjectId, Expr::value(project.map(str::to_owned)))
+        .filter(members::Column::UserId.eq(&team.member.id))
+        .exec(&*tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// Otherwise the person would approve `NODE_OPTIONS` without knowing what it is set to.
+#[tokio::test]
+async fn a_person_looks_at_a_new_value_before_approving_it() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let owner = web.session(&team.owner).await;
+        let ai = new_key(&web, &team, None).await;
+        let (project, id) = app(&web, &owner, &team, "Shop").await;
+        let path = format!("/services/{id}/env-vars");
+        let old = json!({ "name": "OLD", "value": "long-ago" });
+        let old = web.call(&owner, &format!("POST {path}"), old).await.is(200);
+        let old = format!("{path}/{}", old["id"].as_str().unwrap());
+
+        let hidden = json!({ "name": "A", "value": "hunter2" });
+        let visible = json!({ "name": "B", "value": "hunter2", "secret": false });
+        let new = ask(&web, &ai, &format!("POST {path}"), hidden).await;
+        let open = ask(&web, &ai, &format!("POST {path}"), visible).await;
+        let edit = ask(&web, &ai, &format!("PATCH {old}"), json!({ "value": "hunter2" })).await;
+        let flag = ask(&web, &ai, &format!("PATCH {old}"), json!({ "build_time": false })).await;
+        let gone = ask(&web, &ai, &format!("DELETE {old}"), Value::Null).await;
+
+        // The plan says what happens to which variable of which app, but not the value.
+        for (plan, name, before, after, hides) in [
+            (&new, "A", false, true, true),
+            (&open, "B", false, true, true),
+            (&edit, "OLD", true, true, true),
+            (&flag, "OLD", true, true, false),
+            (&gone, "OLD", true, false, false),
+        ] {
+            let shown = web.call(&owner, &format!("GET /plans/{plan}"), Value::Null).await.is(200);
+            assert_eq!(shown["target_name"], name);
+            assert_eq!(
+                (&shown["scope_name"], &shown["hidden_value"]),
+                (&json!("Web"), &json!(hides))
+            );
+            let preview = &shown["preview"];
+            for (side, there) in [("before", before), ("after", after)] {
+                assert_eq!(preview[side].is_object(), there, "{shown}");
+                if there {
+                    assert_eq!(preview[side]["scope_type"], "service");
+                    assert_eq!(preview[side]["scope_id"], json!(id));
+                }
+            }
+            assert!(!shown.to_string().contains("hunter2"), "{shown}");
+        }
+
+        let reveal = |plan: &str| format!("POST /plans/{plan}/reveal");
+        for plan in [&new, &open, &edit] {
+            let shown = web.call(&owner, &reveal(plan), Value::Null).await.is(200);
+            assert_eq!(shown, json!({ "values": { "value": "hunter2" } }));
+        }
+        for plan in [&flag, &gone] {
+            web.call(&owner, &reveal(plan), Value::Null).await.fails(409, "conflict");
+        }
+
+        // Looking is in the history, with who and what, but without the value.
+        let events = audit_events::Entity::find().all(db.read()).await.unwrap();
+        assert!(!format!("{events:?}").contains("hunter2"));
+        let looks: Vec<_> = events.iter().filter(|event| event.action == "plans.reveal").collect();
+        assert_eq!(looks.len(), 3);
+        assert_eq!(looks[0].actor_id.as_ref(), Some(&team.owner.id));
+        assert_eq!(looks[0].target_type, "env var");
+        assert_eq!(
+            looks[0].after.as_ref().unwrap().0,
+            json!({ "plan_id": new, "shown": ["value"] })
+        );
+
+        // Looking decides nothing. After the decision there is nothing left to look at.
+        web.call(&owner, &format!("POST /plans/{new}/approve"), Value::Null).await.is(200);
+        web.call(&owner, &format!("POST /plans/{open}/reject"), Value::Null).await.is(200);
+        for plan in [&new, &open] {
+            web.call(&owner, &reveal(plan), Value::Null).await.fails(409, "conflict");
+        }
+        web.call(&owner, &format!("GET /projects/{project}"), Value::Null).await.is(200);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_a_person_who_may_approve_looks_at_a_value() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let owner = web.session(&team.owner).await;
+        let ai = new_key(&web, &team, None).await;
+        let (shop, id) = app(&web, &owner, &team, "Shop").await;
+        let (blog, _) = app(&web, &owner, &team, "Blog").await;
+        let new = json!({ "name": "A", "value": "hunter2" });
+        let plan = ask(&web, &ai, &format!("POST /services/{id}/env-vars"), new).await;
+        let reveal = format!("POST /plans/{plan}/reveal");
+
+        web.call("", &reveal, Value::Null).await.fails(401, "signed_out");
+        for mcp in [true, false] {
+            with_key(&web, &ai, mcp, &reveal, Value::Null).await.fails(403, "forbidden");
+        }
+        let person = web.session(&team.member).await;
+        for (project, role) in [(None, ROLE_MEMBER), (Some(&blog), ROLE_ADMIN)] {
+            make_admin(&web, &team, project.map(String::as_str), role).await;
+            web.call(&person, &reveal, Value::Null).await.fails(403, "forbidden");
+        }
+        let stranger = web.session(&Team::add(&web.cx, "Other").await.owner).await;
+        web.call(&stranger, &reveal, Value::Null).await.fails(404, "not_found");
+        make_admin(&web, &team, Some(&shop), ROLE_ADMIN).await;
+        web.call(&person, &reveal, Value::Null).await.is(200);
+
+        let events = audit_events::Entity::find().all(db.read()).await.unwrap();
+        let count = |name: &str| events.iter().filter(|event| event.action == name).count();
+        assert_eq!((count("plans.reveal"), count("plans.reveal.refused")), (1, 4));
+        assert!(!format!("{events:?}").contains("hunter2"));
+    })
+    .await;
+}
+
+/// Undoing brings back a value that Podnest never shows again. An AI's plan must not be a way to
+/// see it.
+#[tokio::test]
+async fn an_older_value_is_not_shown() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let ai = new_key(&web, &team, None).await;
+        let (_, id) = app(&web, &owner, &team, "Shop").await;
+        let path = format!("/services/{id}/env-vars");
+        let new = json!({ "name": "A", "value": "hunter2" });
+        let var = web.call(&owner, &format!("POST {path}"), new).await.is(200);
+        let line = format!("DELETE {path}/{}", var["id"].as_str().unwrap());
+        let gone = web.call(&owner, &line, Value::Null).await.is(200);
+        let undo = format!("POST /audit-events/{}/undo", gone["audit_event_id"].as_str().unwrap());
+        let plan = ask(&web, &ai, &undo, Value::Null).await;
+
+        let shown = web.call(&owner, &format!("GET /plans/{plan}"), Value::Null).await.is(200);
+        assert_eq!(shown["hidden_value"], false);
+        let reveal = format!("POST /plans/{plan}/reveal");
+        let message = web.call(&owner, &reveal, Value::Null).await.fails(409, "conflict");
+        assert!(message.contains("older"), "{message}");
+        web.call(&owner, &format!("POST /plans/{plan}/approve"), Value::Null).await.is(200);
     })
     .await;
 }

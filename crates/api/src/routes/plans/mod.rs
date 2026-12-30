@@ -1,8 +1,11 @@
 //! Changes that wait for a person's approval.
 
+use std::collections::BTreeMap;
+
 use axum::{
     Json,
     extract::{Path, State},
+    http::{HeaderName, header::CACHE_CONTROL},
 };
 use podnest_actions::Target;
 use podnest_core::Error;
@@ -28,6 +31,7 @@ pub fn routes() -> Routes {
         .read(routes!(read))
         .read(routes!(approve))
         .read(routes!(reject))
+        .read(routes!(reveal))
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -43,6 +47,10 @@ pub struct Plan {
     pub target_type: String,
     pub target_id: Option<String>,
     pub target_name: Option<String>,
+    /// What the item is a part of, such as the app of an env var.
+    pub scope_name: Option<String>,
+    /// Whether the plan sets a value that is not in `preview`. `POST /plans/{id}/reveal` shows it.
+    pub hidden_value: bool,
     pub actor_type: String,
     pub actor_id: String,
     pub action: String,
@@ -68,6 +76,8 @@ impl Plan {
             target_type: row.target_type,
             target_id: row.target_id,
             target_name: row.target_name,
+            scope_name: row.scope_name,
+            hidden_value: row.hidden_value,
             actor_type: row.actor_type,
             actor_id: row.actor_id,
             action: row.action,
@@ -178,4 +188,26 @@ async fn reject(
 ) -> Answer<Id> {
     podnest_actions::reject(&state.cx, &caller.actor, &id).await?;
     Ok(Json(Id { id }))
+}
+
+#[derive(Serialize, ToSchema)]
+struct Revealed {
+    /// By name. An env var has only `value`.
+    values: BTreeMap<&'static str, String>,
+}
+
+/// Show the new values that a plan hides
+///
+/// Only for a signed-in person who may approve it, and only while it waits. It is written to the
+/// history, without the values.
+#[utoipa::path(post, path = "/plans/{id}/reveal", operation_id = "reveal_plan",
+    params(("id" = String, Path)), responses((status = 200, body = Revealed)))]
+async fn reveal(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Result<([(HeaderName, &'static str); 1], Json<Revealed>), ApiError> {
+    let values = podnest_actions::reveal(&state.cx, &caller.actor, &id).await?;
+    let values = values.into_iter().map(|(name, value)| (name, value.expose().to_owned()));
+    Ok(([(CACHE_CONTROL, "no-store")], Json(Revealed { values: values.collect() })))
 }

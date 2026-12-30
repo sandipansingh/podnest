@@ -42,6 +42,7 @@ pub const EXEMPT: &[(&str, &str)] = &[
     ("/bin/{id}/restore", "runs an action through podnest_actions::undo"),
     ("/plans/{id}/approve", "runs an action through podnest_actions::approve"),
     ("/plans/{id}/reject", "podnest_actions::reject"),
+    ("/plans/{id}/reveal", "podnest_actions::reveal"),
 ];
 
 /// Who sent the request. A handler that has this as an argument answers 401 without a valid

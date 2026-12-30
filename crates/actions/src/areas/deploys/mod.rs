@@ -89,6 +89,11 @@ impl Action for CreateDeploy {
     const RISK: Risk = Risk::Safe;
     type Output = Ref;
 
+    /// Whoever chooses the commit chooses the code, which may even be from a stranger's fork.
+    fn risk(&self) -> Risk {
+        if self.commit_sha.is_some() { Risk::Risky } else { Self::RISK }
+    }
+
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         let found = Found::find_active(&**tx, &self.service_id).await?;
         Ok(found.place.target("deploy", &self.id))

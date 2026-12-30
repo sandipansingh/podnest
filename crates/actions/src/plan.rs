@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use podnest_core::{Error, OrInternal, Result, new_id};
+use podnest_core::{Error, OrInternal, Result, Secret, new_id};
 use podnest_db::{
     WriteTx,
     entities::{self, plans},
@@ -24,6 +24,8 @@ use crate::{
 
 const EXPIRES_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 const APPROVE: &str = "plans.approve";
+/// Only the name of the record. It needs the same permissions as approving.
+const REVEAL: &str = "plans.reveal";
 
 /// What is sealed in a plan.
 #[derive(Serialize, Deserialize)]
@@ -43,6 +45,9 @@ pub(crate) async fn save<T>(
     change: Change,
 ) -> Result<Outcome<T>> {
     let id = new_id("plan");
+    // What a part belongs to, such as the app of an env var. A removed one has only `before`.
+    let side = if change.after.is_null() { &change.before } else { &change.after };
+    let scope_name = name_of(tx, side["scope_id"].as_str()).await?;
     let mut target_name = name_of(tx, target.id.as_deref()).await?;
     if target_name.is_none() && target.id.is_some() {
         // It does not exist yet, so only the change knows its name.
@@ -62,6 +67,8 @@ pub(crate) async fn save<T>(
         target_type: Set(target.kind.to_owned()),
         target_id: Set(target.id.clone()),
         target_name: Set(target_name),
+        scope_name: Set(scope_name),
+        hidden_value: Set(undo_of.is_none() && !action.hidden_values().is_empty()),
         actor_type: Set(actor.kind.as_str().to_owned()),
         actor_id: Set(actor.id.clone()),
         action: Set(name.to_owned()),
@@ -127,22 +134,90 @@ async fn approve_in(
     actor: &Actor,
     plan_id: &str,
 ) -> Result<Outcome<Value>, Stop> {
+    let Checked { plan, asker, action, undo_of, target, change } =
+        check_plan(cx, tx, actor, plan_id, APPROVE).await?;
+    let outdated = |error: Error| outdated(&plan.id, error);
+    if let Some(event) = &undo_of {
+        open_step(tx, event).await.map_err(outdated)?;
+    }
+
+    let (value, undo) = action.make(cx, tx).await.map_err(outdated)?;
+    let name = action.entry().name;
+    let event = finish(cx, tx, &asker, name, &target, &change, undo, undo_of.as_deref()).await?;
+    decide(cx, tx, actor, plan, &target, PlanState::Approved).await?;
+    Ok(Outcome::Done { value, audit_event_id: event })
+}
+
+/// Shows the new values that a plan hides, to a person who may approve it. It is recorded, without
+/// the values.
+pub async fn reveal(cx: &Cx, actor: &Actor, plan_id: &str) -> Result<Vec<(&'static str, Secret)>> {
+    let tx = cx.db.begin_write().await?;
+    let result = reveal_in(cx, &tx, actor, plan_id).await;
+    settle(cx, tx, actor, result).await
+}
+
+async fn reveal_in(
+    cx: &Cx,
+    tx: &WriteTx,
+    actor: &Actor,
+    plan_id: &str,
+) -> Result<Vec<(&'static str, Secret)>, Stop> {
+    let Checked { plan, action, undo_of, target, .. } =
+        check_plan(cx, tx, actor, plan_id, REVEAL).await?;
+    if undo_of.is_some() {
+        // It is a value that was here before, and those are never shown again.
+        let message = "This plan brings back an older value, which is not shown.";
+        return Err(Error::conflict(message).into());
+    }
+    let values = action.hidden_values();
+    if values.is_empty() {
+        return Err(Error::conflict("This plan has no hidden value.").into());
+    }
+    let shown: Vec<_> = values.iter().map(|(name, _)| *name).collect();
+    let after = json!({ "plan_id": plan.id, "shown": shown });
+    let change = Change { after, ..Default::default() };
+    record_at(tx, cx.clock.now_ms(), actor, REVEAL, &target, &change).await?;
+    Ok(values)
+}
+
+/// A plan that can still be carried out, by someone who may approve it.
+struct Checked {
+    plan: plans::Model,
+    asker: Actor,
+    action: Box<dyn AnyAction>,
+    undo_of: Option<String>,
+    target: Target,
+    change: Change,
+}
+
+fn outdated(plan_id: &str, error: Error) -> Stop {
+    match error {
+        // Not the plan's fault, so it can be tried again.
+        Error::Internal(_) => Stop::Failed(error),
+        _ => Stop::Plan { plan_id: plan_id.to_owned(), state: PlanState::Failed, error },
+    }
+}
+
+/// `event` is what a refusal is recorded as.
+async fn check_plan(
+    cx: &Cx,
+    tx: &WriteTx,
+    actor: &Actor,
+    plan_id: &str,
+    event: &str,
+) -> Result<Checked, Stop> {
     let (plan, access) = find(cx, tx, actor, plan_id).await?;
     let asked = cx.secrets.open(plan.args_sealed.as_str(), &place(&plan.id))?;
     let Asked { args, undo_of } = serde_json::from_slice(&asked).internal()?;
     let action = cx.registry.parse(&plan.action, args)?;
     let entry = action.entry();
-    let outdated = |error: Error| match error {
-        // Not the plan's fault, so it can be tried again.
-        Error::Internal(_) => Stop::Failed(error),
-        _ => Stop::Plan { plan_id: plan.id.clone(), state: PlanState::Failed, error },
-    };
+    let outdated = |error: Error| outdated(&plan.id, error);
 
     let target = action.find_target(tx).await.map_err(outdated)?;
-    require_person(actor, &access, &target)?;
-    require(&access, entry.permission, APPROVE, &target)?;
+    require_person(actor, &access, &target, event)?;
+    require(&access, entry.permission, event, &target)?;
     for (permission, target) in action.find_needs(tx).await.map_err(outdated)? {
-        require(&access, &permission, APPROVE, &target)?;
+        require(&access, &permission, event, &target)?;
     }
 
     let asker =
@@ -166,15 +241,7 @@ async fn approve_in(
             "Something changed since this was planned, so it was not done. Ask for it again.",
         )));
     }
-    if let Some(event) = &undo_of {
-        open_step(tx, event).await.map_err(outdated)?;
-    }
-
-    let (value, undo) = action.make(cx, tx).await.map_err(outdated)?;
-    let event =
-        finish(cx, tx, &asker, entry.name, &target, &change, undo, undo_of.as_deref()).await?;
-    decide(cx, tx, actor, plan, &target, PlanState::Approved).await?;
-    Ok(Outcome::Done { value, audit_event_id: event })
+    Ok(Checked { plan, asker, action, undo_of, target, change })
 }
 
 /// Turns a plan down. It needs `plans.approve`.
@@ -183,7 +250,7 @@ pub async fn reject(cx: &Cx, actor: &Actor, plan_id: &str) -> Result<()> {
     let result = async {
         let (plan, access) = find(cx, &tx, actor, plan_id).await?;
         let target = plan_target(&plan);
-        require_person(actor, &access, &target)?;
+        require_person(actor, &access, &target, APPROVE)?;
         decide(cx, &tx, actor, plan, &target, PlanState::Rejected).await?;
         Ok(())
     }
@@ -216,13 +283,18 @@ async fn find(
 }
 
 /// Only a person decides. Otherwise an AI could approve its own plan with a key.
-fn require_person(actor: &Actor, access: &Access, target: &Target) -> Result<(), Stop> {
+fn require_person(
+    actor: &Actor,
+    access: &Access,
+    target: &Target,
+    event: &str,
+) -> Result<(), Stop> {
     let person = matches!(actor.kind, ActorKind::Person | ActorKind::System);
     if person || !access.sees_team(&target.team_id) {
-        return require(access, APPROVE, APPROVE, target);
+        return require(access, APPROVE, event, target);
     }
     Err(Stop::Refused {
-        event: format!("{APPROVE}.refused"),
+        event: format!("{event}.refused"),
         target: Box::new(target.clone()),
         error: Error::Forbidden { permission: APPROVE.to_owned() },
     })
