@@ -7,3 +7,4 @@ pub mod network;
 pub mod routes;
 pub mod saml;
 pub mod start;
+pub mod updates;

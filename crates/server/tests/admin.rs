@@ -125,7 +125,7 @@ async fn a_password_is_reset_and_everyone_who_used_the_old_one_is_out() {
         assert!(done.ok, "{}", done.text);
         assert!(done.text.contains(OWNER) && !done.text.contains(PASSWORD), "{}", done.text);
         assert!(install.is_password(&owner, PASSWORD).await);
-        assert_eq!(install.signed_in().await, [install.team.member.id.clone()]);
+        assert_eq!(install.signed_in().await, std::slice::from_ref(&install.team.member.id));
 
         let record = install.last_record().await;
         assert_eq!(record.action, "system.reset_password");
@@ -192,7 +192,7 @@ async fn a_lost_phone_no_longer_locks_anyone_out() {
         let owner = install.user(&install.team.owner.id).await;
         assert!(owner.totp_sealed.is_none());
         assert_eq!(passkeys::Entity::find().count(install.cx.db.read()).await.unwrap(), 0);
-        assert_eq!(install.signed_in().await, [install.team.member.id.clone()]);
+        assert_eq!(install.signed_in().await, std::slice::from_ref(&install.team.member.id));
         assert_eq!(install.last_record().await.action, "system.reset_two_factor");
     })
     .await;

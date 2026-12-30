@@ -15,6 +15,7 @@ registry=127.0.0.1:5056
 image=$registry/podnest
 domain=deploy.podnest.test
 password="correct horse battery"
+asked=/var/lib/podnest/run/engine/update-request
 work=$(mktemp -d)
 passed=0 failed=0
 export PODNEST_HEALTH_SECONDS=60
@@ -81,11 +82,16 @@ scenario() {
   check "web, engine and Caddy together stay under 150 MB" under_150_mb
 
   newest "$second"
-  check "updates" admin update
+  check "the dashboard asks for an update" is "$(code POST /system/update)" 200
+  for _ in $(seq 20); do [ -e "$asked" ] && break; sleep 0.5; done
+  check "engine passes it to the server" is "$(cat "$asked")" latest
+  # systemd does this by itself where there is one. Then there is nothing left to do here.
+  check "updates" admin requested-update
+  check "and says how it went" is "$(call GET /system/version | grep -o '"state":"[a-z]*"')" '"state":"done"'
   check "runs the new version" is "$(version)" "$second"
   check "still signed in, with the data" is "$(projects)" '"name":"one" '
   new_project two
-  echo "$password again" | docker exec -i podnest-web podnest-server admin reset-password >"$work/out" 2>&1
+  echo "$password again" | podnest-admin reset-password >"$work/out" 2>&1
   check "a password is reset from the server's terminal" grep -q 'ada@example.com is changed' "$work/out"
   check "the old session has ended" is "$(code GET /me)" 401
   check "the old password no longer works" is "$(sign_in "$password")" 401

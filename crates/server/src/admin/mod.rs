@@ -3,11 +3,9 @@
 
 mod recover;
 
-use std::sync::Arc;
-
 use clap::Subcommand;
-use podnest_actions::{Action, Actor, Cx, Outcome, Registry, run};
-use podnest_core::{Config, Error, Result, SecretBox, SystemClock};
+use podnest_actions::{Action, Actor, Cx, Outcome, run};
+use podnest_core::{Config, Error, Result};
 use podnest_db::Db;
 
 #[derive(Subcommand)]
@@ -27,12 +25,7 @@ pub enum Command {
 }
 
 pub async fn main(config: &Config, command: Command) -> Result<()> {
-    let cx = Cx {
-        db: Db::connect(&config.database_url).await?,
-        secrets: Arc::new(SecretBox::load_or_create(&config.key_file())?),
-        clock: Arc::new(SystemClock),
-        registry: Arc::new(Registry::collect()),
-    };
+    let cx = crate::cx(config, Db::connect(&config.database_url).await?)?;
     match command {
         Command::ResetPassword { email } => recover::reset_password(&cx, email).await,
         Command::ResetTwoFactor { email } => recover::reset_two_factor(&cx, email).await,

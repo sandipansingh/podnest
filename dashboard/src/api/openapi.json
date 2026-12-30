@@ -4148,6 +4148,32 @@
         ],
         "type": "object"
       },
+      "UpdateStatus": {
+        "description": "How an update is going. `web` restarts in the middle of it, so keep asking.",
+        "properties": {
+          "at": {
+            "description": "When this was last written.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "message": {
+            "description": "For people.",
+            "type": "string"
+          },
+          "state": {
+            "description": "`waiting`, `running`, `done` or `failed`. After `failed`, the version from before runs.",
+            "type": "string"
+          },
+          "tried": {
+            "description": "The version it wanted to install. Empty while that is not known.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
       "Usage": {
         "properties": {
           "at": {
@@ -4189,6 +4215,17 @@
         "properties": {
           "engine": {
             "$ref": "#/components/schemas/EngineHealth"
+          },
+          "update": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UpdateStatus",
+                "description": "The last update. Empty if there was none."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "version": {
             "type": "string"
@@ -17912,7 +17949,7 @@
     },
     "/system/update": {
       "post": {
-        "operationId": "post_system_update",
+        "operationId": "update_podnest",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -17929,26 +17966,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -17995,8 +18016,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Update Podnest",
-        "x-podnest-planned": true
+        "summary": "Update Podnest to the newest version. Hosted sites keep running",
+        "x-podnest-action": "system.update",
+        "x-podnest-permission": "system.update"
       }
     },
     "/system/version": {
