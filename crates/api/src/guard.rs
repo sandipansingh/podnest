@@ -25,7 +25,9 @@ use utoipa::openapi::path::{Operation, PathItem};
 
 use crate::{ApiError, AppState, answer::ChangeAnswer};
 
-pub const SESSION_COOKIE: &str = "podnest_session";
+/// Browsers take a cookie with `__Host-` only from this exact address. Otherwise an app on a domain
+/// below ours could sign a visitor in to somebody else's account.
+pub const SESSION_COOKIE: &str = "__Host-podnest_session";
 
 /// Changes that no action makes, with the reason. Each one writes its own audit record. A test
 /// fails for every other changing route that has no action.
@@ -123,9 +125,10 @@ impl OptionalFromRequestParts<AppState> for Caller {
                 .await?;
             let key = key.filter(|key| key.expires_at.is_none_or(|end| end > now));
             let Some(key) = key else { return Ok(None) };
-            // Podnest's own MCP server says that an AI is asking.
+            // The key itself says so, because an AI could leave out a header. The header, which
+            // Podnest's own MCP server sends, can only make things stricter.
             let mcp = parts.headers.get("x-podnest-client").is_some_and(|name| name == "mcp");
-            let kind = if mcp { ActorKind::Mcp } else { ActorKind::ApiKey };
+            let kind = if mcp || key.for_ai { ActorKind::Mcp } else { ActorKind::ApiKey };
             (Actor { kind, id: key.id, ip }, None)
         } else if let Some(token) = cookie(&parts.headers, SESSION_COOKIE) {
             let session = sessions::Entity::find()
@@ -193,6 +196,14 @@ pub fn address(parts: &Parts) -> IpAddr {
     private.then(forwarded).flatten().or(peer).unwrap_or(IpAddr::from([0, 0, 0, 0]))
 }
 
+/// What tries from this address are counted under. With IPv6, one person has a whole /64.
+pub fn counted_address(ip: IpAddr) -> String {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => ip.to_string(),
+        IpAddr::V6(ip) => format!("{:x}/64", ip.to_bits() >> 64),
+    }
+}
+
 /// Refuses changes that another website sends through the visitor's browser.
 ///
 /// The session cookie is `SameSite=Lax`, but that still lets in other apps on the same domain,
@@ -254,18 +265,27 @@ impl Tries {
 
     pub fn wrong(&self, names: &[&str], now_ms: i64) {
         let mut tries = self.lock();
-        if tries.len() >= MOST_NAMES {
+        if tries.len() + names.len() > MOST_NAMES {
             let start = now_ms - TRIES_WITHIN.as_millis() as i64;
             tries.retain(|_, times| times.back().is_some_and(|at| *at > start));
         }
+        if tries.len() + names.len() > MOST_NAMES {
+            // Forgets names with few tries first, so filling the list does not free one that is
+            // under attack.
+            let mut counts: Vec<_> = tries
+                .iter()
+                .map(|(name, times)| (times.len(), times.back().copied(), name))
+                .collect();
+            counts.sort_unstable();
+            let few: Vec<_> =
+                counts.iter().take(MOST_NAMES / 10).map(|(_, _, name)| (*name).clone()).collect();
+            few.iter().for_each(|name| drop(tries.remove(name)));
+        }
         for name in names {
-            // Known names are still counted when there is no room for new ones.
-            if tries.len() < MOST_NAMES || tries.contains_key(*name) {
-                let times = tries.entry((*name).to_owned()).or_default();
-                times.push_back(now_ms);
-                if times.len() > TRIES {
-                    times.pop_front();
-                }
+            let times = tries.entry((*name).to_owned()).or_default();
+            times.push_back(now_ms);
+            if times.len() > TRIES {
+                times.pop_front();
             }
         }
     }
@@ -285,5 +305,34 @@ impl Tries {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, VecDeque<i64>>> {
         self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_person_has_one_ipv6_network() {
+        let name = |ip: &str| counted_address(ip.parse().unwrap());
+        assert_eq!(name("2001:db8:1:2::1"), name("2001:db8:1:2:ffff::9"));
+        assert_ne!(name("2001:db8:1:2::1"), name("2001:db8:1:3::1"));
+        assert_eq!(name("::ffff:203.0.113.7"), name("203.0.113.7"));
+        assert_ne!(name("203.0.113.7"), name("203.0.113.8"));
+    }
+
+    #[test]
+    fn many_names_do_not_free_the_one_under_attack() {
+        let tries = Tries::default();
+        (0..TRIES).for_each(|_| tries.wrong(&["ada@example.com"], 0));
+        for number in 0..3 * MOST_NAMES {
+            tries.wrong(&[&format!("{number}@example.com")], 1);
+        }
+        assert!(tries.check(&["ada@example.com"], 1).is_err());
+        assert!(tries.lock().len() <= MOST_NAMES);
+        // New names are counted too, although the list was full.
+        (0..TRIES).for_each(|_| tries.wrong(&["bob@example.com"], 1));
+        assert!(tries.check(&["bob@example.com"], 1).is_err());
+        assert!(tries.check(&["ada@example.com"], TRIES_WITHIN.as_millis() as i64).is_ok());
     }
 }
