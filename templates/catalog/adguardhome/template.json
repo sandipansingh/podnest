@@ -1,0 +1,38 @@
+{
+  "slug": "adguardhome",
+  "name": "AdGuard Home",
+  "description": "AdGuard Home is a network-wide ad and tracker blocker. Self-host it on your own server with Dokploy, which deploys AdGuard Home as a Docker Compose service in a few clicks.",
+  "category": "privacy",
+  "tags": [
+    "privacy",
+    "security",
+    "dns",
+    "ad-blocking"
+  ],
+  "docs": "https://github.com/AdguardTeam/AdGuardHome/wiki",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/adguardhome",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "adguardhome",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

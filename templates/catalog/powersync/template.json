@@ -1,0 +1,65 @@
+{
+  "slug": "powersync",
+  "name": "PowerSync",
+  "description": "PowerSync is a sync engine for local-first apps. Syncs PostgreSQL data to mobile devices and browsers with real-time replication.",
+  "category": "sync",
+  "tags": [
+    "sync",
+    "database",
+    "local-first",
+    "postgresql",
+    "realtime"
+  ],
+  "docs": "https://docs.powersync.com/",
+  "version": "1.21.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/powersync",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "admin_token",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "jwks_key",
+      "make": "password",
+      "length": 48
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "powersync",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/probes/liveness"
+    }
+  ],
+  "files": [
+    {
+      "path": "powersync.yaml",
+      "content": "telemetry:\n  disable_telemetry_sharing: true\n\n# Replication source: the bundled Postgres (wal_level=logical).\n# Point this at your own database to sync real data.\nreplication:\n  connections:\n    - type: postgresql\n      uri: postgresql://powersync:${postgres_password}@postgres:5432/powersync\n      sslmode: disable\n\n# Bucket storage. Must be a different database than the replication source.\nstorage:\n  type: postgresql\n  uri: postgresql://powersync:${postgres_password}@postgres:5432/powersync_storage\n  sslmode: disable\n\nport: 8080\n\n# Sync rules: syncs the demo \"lists\" table to all clients.\n# Edit these for your own schema: https://docs.powersync.com/usage/sync-rules\nsync_rules:\n  content: |\n    bucket_definitions:\n      global:\n        data:\n          - SELECT * FROM lists\n\nclient_auth:\n  # HS256 key for signing development tokens.\n  # See https://docs.powersync.com/installation/authentication-setup/custom\n  jwks:\n    keys:\n      - kty: oct\n        alg: HS256\n        kid: powersync-dev\n        k: ${jwks_key}\n  audience: [\"powersync\"]\n\napi:\n  tokens:\n    - ${admin_token}\n"
+    },
+    {
+      "path": "init-powersync.sql",
+      "content": "-- Separate database for PowerSync bucket storage.\nCREATE DATABASE powersync_storage OWNER powersync;\n\n-- Demo table synced by the default sync rules.\nCREATE TABLE lists (\n  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),\n  name text NOT NULL,\n  created_at timestamptz NOT NULL DEFAULT now()\n);\n\nINSERT INTO lists (name) VALUES ('Welcome to PowerSync');\n\n-- Publication used by PowerSync logical replication.\nCREATE PUBLICATION powersync FOR ALL TABLES;\n"
+    }
+  ]
+}

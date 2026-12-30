@@ -1,0 +1,13 @@
+# Changed by Podnest's converter from dokploy blueprints/statusnook (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  statusnook:
+    image: goksan/statusnook:latest@sha256:9b2c87213312b1856d52d576d7512aeae71190437b502739f352feba0bcc12e0
+    restart: unless-stopped
+    environment:
+      - PORT=8000
+    expose:
+      - "8000"
+    volumes:
+      - statusnook-data:/app/statusnook-data
+volumes:
+  statusnook-data: null

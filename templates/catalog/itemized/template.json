@@ -1,0 +1,53 @@
+{
+  "slug": "itemized",
+  "name": "Itemized",
+  "description": "Self-hosted household inventory management, expiration tracking, barcode scanning, push notifications, and universal QR label printing.",
+  "category": "inventory",
+  "tags": [
+    "inventory",
+    "pantry",
+    "household",
+    "barcode",
+    "self-hosted"
+  ],
+  "docs": "https://itemizedapp.com/docs/",
+  "version": "1.2.4",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/itemized",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "timezone",
+      "value": "Etc/UTC"
+    },
+    {
+      "name": "BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "TRUST_PROXY",
+      "value": "true"
+    },
+    {
+      "name": "TZ",
+      "value": "${timezone}"
+    }
+  ],
+  "web": [
+    {
+      "service": "itemized",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

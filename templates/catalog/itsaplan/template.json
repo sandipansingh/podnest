@@ -1,0 +1,169 @@
+{
+  "slug": "itsaplan",
+  "name": "It's a Plan",
+  "description": "It's a Plan is an open-source project management and issue tracking platform where people and AI agents work together.",
+  "category": "project-management",
+  "tags": [
+    "project-management",
+    "issue-tracking",
+    "ai"
+  ],
+  "docs": "https://github.com/croffasia/itsaplan/blob/main/docs/self-hosting.md",
+  "version": "1.10.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/itsaplan",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "api_domain",
+      "value": "api.${main_domain}"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "auth_secret",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "encryption_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "s3_access_key",
+      "make": "username"
+    },
+    {
+      "name": "s3_secret_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "itsaplan"
+    },
+    {
+      "name": "VERSION",
+      "value": "1.10.0"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "itsaplan"
+    },
+    {
+      "name": "BETTER_AUTH_SECRET",
+      "value": "${auth_secret}"
+    },
+    {
+      "name": "APP_ENCRYPTION_KEY",
+      "value": "${encryption_key}"
+    },
+    {
+      "name": "API_URL",
+      "value": "https://${api_domain}"
+    },
+    {
+      "name": "APP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "S3_BUCKET",
+      "value": "planner-attachments"
+    },
+    {
+      "name": "S3_ACCESS_KEY_ID",
+      "value": "${s3_access_key}"
+    },
+    {
+      "name": "S3_SECRET_ACCESS_KEY",
+      "value": "${s3_secret_key}"
+    },
+    {
+      "name": "S3_REGION",
+      "value": "us-east-1"
+    },
+    {
+      "name": "S3_FORCE_PATH_STYLE",
+      "value": "true"
+    },
+    {
+      "name": "BACKUP_RETENTION_DAYS",
+      "value": "30"
+    },
+    {
+      "name": "SKIP_PRE_MIGRATION_BACKUP",
+      "make": "input"
+    },
+    {
+      "name": "COOKIE_DOMAIN",
+      "make": "input"
+    },
+    {
+      "name": "CLIENT_IP_HEADER",
+      "make": "input"
+    },
+    {
+      "name": "TRUSTED_PROXIES",
+      "make": "input"
+    },
+    {
+      "name": "GIT_WEBHOOK_BASE_URL",
+      "make": "input"
+    },
+    {
+      "name": "SSRF_ALLOWED_HOSTS",
+      "make": "input"
+    },
+    {
+      "name": "TELEMETRY_DISABLED",
+      "make": "input"
+    },
+    {
+      "name": "DO_NOT_TRACK",
+      "make": "input"
+    },
+    {
+      "name": "TELEMETRY_DEBUG",
+      "make": "input"
+    },
+    {
+      "name": "PRIVACY_URL",
+      "make": "input"
+    },
+    {
+      "name": "TERMS_URL",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "api",
+      "port": 3000,
+      "domain": "api_domain",
+      "path": "/"
+    },
+    {
+      "service": "web",
+      "port": 3001,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,131 @@
+{
+  "slug": "arche",
+  "name": "Arche",
+  "description": "Arche is a self-hosted AI workspace platform that spawns per-user OpenCode coding containers backed by a shared Knowledge Base. Requires the `arche-internal` external Docker network and `/opt/arche/{kb-content,kb-config,users}` directories on the host before deploy. Images are linux/amd64 by default; override `ARCHE_WEB_IMAGE` and `ARCHE_WORKSPACE_IMAGE` to the `-arm64` tag variants for ARM64 hosts.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "coding",
+    "workspace",
+    "self-hosted",
+    "llm"
+  ],
+  "docs": "https://github.com/peaberry-studio/arche#readme",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/arche",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "docker_socket",
+    "host_path"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "session_pepper",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "encryption_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "internal_token",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "gateway_token_secret",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "connector_oauth_state_secret",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "seed_admin_email",
+      "make": "email"
+    },
+    {
+      "name": "seed_admin_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "ARCHE_DOMAIN",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "ARCHE_SESSION_PEPPER",
+      "value": "${session_pepper}"
+    },
+    {
+      "name": "ARCHE_ENCRYPTION_KEY",
+      "value": "${encryption_key}"
+    },
+    {
+      "name": "ARCHE_INTERNAL_TOKEN",
+      "value": "${internal_token}"
+    },
+    {
+      "name": "ARCHE_GATEWAY_TOKEN_SECRET",
+      "value": "${gateway_token_secret}"
+    },
+    {
+      "name": "ARCHE_CONNECTOR_OAUTH_STATE_SECRET",
+      "value": "${connector_oauth_state_secret}"
+    },
+    {
+      "name": "ARCHE_SEED_ADMIN_EMAIL",
+      "value": "${seed_admin_email}"
+    },
+    {
+      "name": "ARCHE_SEED_ADMIN_PASSWORD",
+      "value": "${seed_admin_password}"
+    },
+    {
+      "name": "ARCHE_SEED_ADMIN_SLUG",
+      "value": "admin"
+    },
+    {
+      "name": "ARCHE_WEB_IMAGE",
+      "value": "ghcr.io/peaberry-studio/arche/web:latest"
+    },
+    {
+      "name": "ARCHE_WORKSPACE_IMAGE",
+      "value": "ghcr.io/peaberry-studio/arche/workspace:latest"
+    },
+    {
+      "name": "OPENCODE_NETWORK",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "web",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

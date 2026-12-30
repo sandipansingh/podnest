@@ -1,0 +1,58 @@
+{
+  "slug": "postgres-extensor",
+  "name": "PostgreSQL with 80+ Extensions",
+  "description": "The official PostgreSQL 18 image with 80+ tested extensions preinstalled: pgvector, PostGIS, TimescaleDB, pgmq, pg_cron, pg_duckdb, Apache AGE, pg_graphql and more. Multi-arch (amd64, arm64).",
+  "category": "database",
+  "tags": [
+    "database",
+    "postgres",
+    "postgresql",
+    "vector",
+    "pgvector",
+    "postgis",
+    "timescaledb",
+    "ai"
+  ],
+  "docs": "https://github.com/ruxwez/postgres/blob/main/.docs/included-extensions.md",
+  "version": "18-v1.1.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/postgres-extensor",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "postgres_user",
+      "make": "username"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "postgres_db",
+      "value": "postgres"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "${postgres_user}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "${postgres_db}"
+    },
+    {
+      "name": "SHARED_PRELOAD_LIBRARIES",
+      "value": "pg_stat_statements,pg_cron"
+    }
+  ],
+  "web": [],
+  "files": []
+}

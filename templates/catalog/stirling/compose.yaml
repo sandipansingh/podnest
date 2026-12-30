@@ -1,0 +1,22 @@
+# Changed by Podnest's converter from dokploy blueprints/stirling (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  stirling-pdf:
+    image: docker.stirlingpdf.com/stirlingtools/stirling-pdf:latest
+    expose:
+      - 8080
+    volumes:
+      - stirling_pdf_trainingdata:/usr/share/tessdata
+      - stirling_pdf_extraconfigs:/configs
+      - stirling_pdf_customfiles:/customFiles/
+      - stirling_pdf_logs:/logs/
+      - stirling_pdf_pipeline:/pipeline/
+    environment:
+      - DOCKER_ENABLE_SECURITY=false
+      - LANGS=en_GB
+    restart: unless-stopped
+volumes:
+  stirling_pdf_trainingdata: null
+  stirling_pdf_extraconfigs: null
+  stirling_pdf_customfiles: null
+  stirling_pdf_logs: null
+  stirling_pdf_pipeline: null

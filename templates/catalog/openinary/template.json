@@ -1,0 +1,78 @@
+{
+  "slug": "openinary",
+  "name": "Openinary",
+  "description": "Openinary is a self-hosted Cloudinary alternative.",
+  "category": "media",
+  "tags": [
+    "media",
+    "images",
+    "videos",
+    "cloudinary-alternative",
+    "developer-tools"
+  ],
+  "docs": "https://docs.openinary.dev",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/openinary",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "image_tag",
+      "value": "latest"
+    },
+    {
+      "name": "better_auth_secret",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "better_auth_url",
+      "value": "http://${main_domain}"
+    },
+    {
+      "name": "allowed_origin",
+      "value": "http://${main_domain}"
+    },
+    {
+      "name": "next_public_api_base_url",
+      "value": "/api"
+    },
+    {
+      "name": "IMAGE_TAG",
+      "value": "${image_tag}"
+    },
+    {
+      "name": "BETTER_AUTH_SECRET",
+      "value": "${better_auth_secret}"
+    },
+    {
+      "name": "BETTER_AUTH_URL",
+      "value": "${better_auth_url}"
+    },
+    {
+      "name": "ALLOWED_ORIGIN",
+      "value": "${allowed_origin}"
+    },
+    {
+      "name": "NEXT_PUBLIC_API_BASE_URL",
+      "value": "${next_public_api_base_url}"
+    }
+  ],
+  "web": [
+    {
+      "service": "openinary",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

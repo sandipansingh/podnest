@@ -1,0 +1,35 @@
+{
+  "slug": "wekan",
+  "name": "WeKan",
+  "description": "Open-source collaborative kanban board application (Trello alternative) built with Meteor.",
+  "category": "kanban",
+  "tags": [
+    "kanban",
+    "project-management",
+    "collaboration"
+  ],
+  "docs": "https://github.com/wekan/wekan/wiki",
+  "version": "13.64",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/wekan",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "wekan",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,100 @@
+{
+  "slug": "seaweedfs",
+  "name": "Seaweedfs",
+  "description": "SeaweedFS is a simple and highly scalable distributed file system. Compatible with S3, with an admin web interface.",
+  "category": "storage",
+  "tags": [
+    "object",
+    "storage",
+    "server",
+    "s3",
+    "api"
+  ],
+  "docs": "https://github.com/seaweedfs/seaweedfs",
+  "version": "4.53",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/seaweedfs.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_S3",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_S3_8333",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_S3}"
+    },
+    {
+      "name": "SERVICE_FQDN_ADMIN",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_ADMIN_23646",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ADMIN}"
+    },
+    {
+      "name": "SERVICE_USER_S3",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_S3",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "AWS_ACCESS_KEY_ID",
+      "make": "input"
+    },
+    {
+      "name": "AWS_SECRET_ACCESS_KEY",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_ADMIN",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_ADMIN",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SEAWEED_USER_ADMIN",
+      "make": "input"
+    },
+    {
+      "name": "SEAWEED_PASSWORD_ADMIN",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "seaweedfs-master",
+      "port": 8333,
+      "domain": "SERVICE_FQDN_S3",
+      "path": "/"
+    },
+    {
+      "service": "seaweedfs-admin",
+      "port": 23646,
+      "domain": "SERVICE_FQDN_ADMIN",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "base-config.json",
+      "content": "{\n  \"identities\": [\n    {\n      \"name\": \"anonymous\",\n      \"actions\": [\n        \"Read\"\n      ]\n    },\n    {\n      \"name\": \"admin\",\n      \"credentials\": [\n        {\n          \"accessKey\": \"env:AWS_ACCESS_KEY_ID\",\n          \"secretKey\": \"env:AWS_SECRET_ACCESS_KEY\"\n        }\n      ],\n      \"actions\": [\n        \"Admin\",\n        \"Read\",\n        \"ReadAcp\",\n        \"List\",\n        \"Tagging\",\n        \"Write\",\n        \"WriteAcp\"\n      ]\n    }\n  ]\n}\n"
+    }
+  ],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/seaweedfs"
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "slug": "moodle",
+  "name": "Moodle",
+  "description": "Moodle is the world's most popular open-source learning management system: build courses with activities and resources, quizzes, assignments, grades and certificates for schools, universities and workplace training.",
+  "category": "lms",
+  "tags": [
+    "lms",
+    "education",
+    "e-learning"
+  ],
+  "docs": "https://docs.moodle.org",
+  "version": "5.3",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/moodle",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "moodle_admin_password",
+      "value": "Md1!${PODNEST_1}"
+    },
+    {
+      "name": "SITE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "MOODLE_ADMIN_PASSWORD",
+      "value": "${moodle_admin_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "moodle",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

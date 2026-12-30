@@ -1,0 +1,38 @@
+{
+  "slug": "openfamily",
+  "name": "OpenFamily",
+  "description": "Self-hosted family organizer with shared calendars, chores, shopping lists, recipes, meal planning, pantry and household budget. Web/PWA and Android clients; AGPL-3.0.",
+  "category": "family",
+  "tags": [
+    "family",
+    "calendar",
+    "productivity",
+    "shopping",
+    "budget",
+    "self-hosted"
+  ],
+  "docs": "https://github.com/NexaFlowFrance/OpenFamily/blob/main/INSTALLATION.md",
+  "version": "2.2.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/openfamily",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "openfamily",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

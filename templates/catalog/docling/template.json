@@ -1,0 +1,60 @@
+{
+  "slug": "docling",
+  "name": "Docling",
+  "description": "Convert documents (PDF, DOCX, PPTX, images, HTML) to Markdown, JSON, and more using AI-powered document processing.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "document",
+    "pdf",
+    "ocr",
+    "markdown",
+    "extraction",
+    "ibm",
+    "rag",
+    "nlp"
+  ],
+  "docs": "https://github.com/DS4SD/docling-serve",
+  "version": "v1.38.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/docling.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_DOCLING",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_DOCLING_5001",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_DOCLING}"
+    },
+    {
+      "name": "DOCLING_SERVE_ENABLE_UI",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "DOCLING_SERVE_LOG_LEVEL",
+      "make": "input",
+      "value": "WARNING"
+    },
+    {
+      "name": "DOCLING_NUM_THREADS",
+      "make": "input",
+      "value": "4"
+    }
+  ],
+  "web": [
+    {
+      "service": "docling-serve",
+      "port": 5001,
+      "domain": "SERVICE_FQDN_DOCLING",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

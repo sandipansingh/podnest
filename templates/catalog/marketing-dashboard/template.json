@@ -1,0 +1,111 @@
+{
+  "slug": "marketing-dashboard",
+  "name": "Marketing Dashboard",
+  "description": "Self-hosted marketing operations dashboard for product-led growth, checkout analytics, paid media, SEO signals, and Stripe readiness.",
+  "category": "analytics",
+  "tags": [
+    "analytics",
+    "marketing",
+    "self-hosted",
+    "postgresql",
+    "nextjs"
+  ],
+  "docs": "https://github.com/abel-yelin/marketing-dashboard/blob/main/docs/production-deployment.md",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/marketing-dashboard",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "marketing_dashboard"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "marketing_dashboard"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "DATABASE_URL",
+      "value": "postgresql://marketing_dashboard:${postgres_password}@postgres:5432/marketing_dashboard?schema=public"
+    },
+    {
+      "name": "DIRECT_URL",
+      "value": "postgresql://marketing_dashboard:${postgres_password}@postgres:5432/marketing_dashboard?schema=public"
+    },
+    {
+      "name": "MARKETING_APP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "MARKETING_COLLECTOR_UPSTREAM_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}/api/ingest/browser"
+    },
+    {
+      "name": "MARKETING_SESSION_TIMEOUT_MINUTES",
+      "value": "30"
+    },
+    {
+      "name": "MARKETING_PROXY_TIMEOUT_MS",
+      "value": "4000"
+    },
+    {
+      "name": "MARKETING_INGEST_MAX_BODY_BYTES",
+      "value": "65536"
+    },
+    {
+      "name": "MARKETING_INGEST_IP_RATE_LIMIT",
+      "value": "300"
+    },
+    {
+      "name": "MARKETING_INGEST_CLIENT_RATE_LIMIT",
+      "value": "1200"
+    },
+    {
+      "name": "MARKETING_INGEST_RATE_LIMIT_WINDOW_MS",
+      "value": "60000"
+    },
+    {
+      "name": "MARKETING_ENABLE_PILOT_API",
+      "value": "false"
+    },
+    {
+      "name": "MARKETING_DASHBOARD_ADMIN_USER",
+      "value": "admin"
+    },
+    {
+      "name": "MARKETING_DASHBOARD_ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "marketing-dashboard",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

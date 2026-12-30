@@ -1,0 +1,49 @@
+{
+  "slug": "readeck",
+  "name": "Readeck",
+  "description": "Simple web application that lets you save the precious readable content of web pages you like and want to keep forever.",
+  "category": "productivity",
+  "tags": [
+    "read-it-later",
+    "pocket-alternative",
+    "omnivore-alternative",
+    "instapaper-alternative"
+  ],
+  "docs": "https://readeck.org/en/docs/",
+  "version": "0.23.5",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/readeck.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_READECK",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_READECK",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_READECK}"
+    },
+    {
+      "name": "READECK_USE_X_FORWARDED",
+      "make": "input",
+      "value": "true"
+    }
+  ],
+  "web": [
+    {
+      "service": "readeck",
+      "port": 8000,
+      "domain": "SERVICE_FQDN_READECK",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/readeck"
+  }
+}

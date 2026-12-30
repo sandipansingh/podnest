@@ -1,0 +1,90 @@
+{
+  "slug": "bolt-diy",
+  "name": "bolt.diy",
+  "description": "Prompt, run, edit, and deploy full-stack web applications using any LLM you want!",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "self-hosted",
+    "development",
+    "chatbot",
+    "ide",
+    "llm"
+  ],
+  "docs": "https://stackblitz-labs.github.io/bolt.diy/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/bolt.diy",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "GROQ_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "HuggingFace_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "OPENAI_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "ANTHROPIC_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "OPEN_ROUTER_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "GOOGLE_GENERATIVE_AI_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "OLLAMA_API_BASE_URL",
+      "value": "http://127.0.0.1:11434"
+    },
+    {
+      "name": "XAI_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "TOGETHER_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "TOGETHER_API_BASE_URL",
+      "value": ""
+    },
+    {
+      "name": "AWS_BEDROCK_CONFIG",
+      "value": ""
+    },
+    {
+      "name": "DEFAULT_NUM_CTX",
+      "value": "32768"
+    },
+    {
+      "name": "VITE_LOG_LEVEL",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "app",
+      "port": 5173,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,8 @@
+# Changed by Podnest's converter from dokploy blueprints/neko (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  neko:
+    image: ghcr.io/m1k1o/neko/firefox:latest
+    restart: unless-stopped
+    shm_size: 2gb
+    ports:
+      - 52000-52100:52000-52100/udp

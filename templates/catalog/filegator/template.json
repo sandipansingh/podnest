@@ -1,0 +1,35 @@
+{
+  "slug": "filegator",
+  "name": "FileGator",
+  "description": "FileGator is a simple self-hosted web file manager with multi-user support.",
+  "category": "files",
+  "tags": [
+    "files",
+    "file-manager",
+    "self-hosted"
+  ],
+  "docs": "https://docs.filegator.io/",
+  "version": "7.14.3",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/filegator",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "filegator",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

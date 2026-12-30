@@ -1,0 +1,52 @@
+{
+  "slug": "openhands",
+  "name": "OpenHands",
+  "description": "OpenHands is an open-source platform for running and managing AI agents.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "agents",
+    "llm",
+    "openai"
+  ],
+  "docs": "https://github.com/all-hands-ai/OpenHands",
+  "version": "0.1.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/openhands",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "docker_socket"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "openhands_api_key",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SANDBOX_RUNTIME_CONTAINER_IMAGE",
+      "value": "docker.all-hands.dev/all-hands-ai/runtime:0.50-nikolaik"
+    }
+  ],
+  "web": [
+    {
+      "service": "openhands",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": ".openhands/config.toml",
+      "content": "###################### OpenHands Configuration Example ######################\n#\n# All settings have default values, so you only need to uncomment and\n# modify what you want to change\n# The fields within each section are sorted in alphabetical order.\n#\n##############################################################################\n\n#################################### Core ####################################\n# General core configurations\n##############################################################################\n[core]\n# workspace_base = \"./workspace\"\n# cache_dir = \"/tmp/cache\"\n# debug = false\n# disable_color = false\n# save_trajectory_path=\"./trajectories\"\n# save_screenshots_in_trajectory = false\n# replay_trajectory_path = \"\"\n# file_store_path = \"/tmp/file_store\"\n# file_store = \"memory\"\n# file_uploads_max_file_size_mb = 0\n# enable_browser = true\n# max_budget_per_task = 0.0\n# max_iterations = 500\n# workspace_mount_path_in_sandbox = \"/workspace\"\n# workspace_mount_path = \"\"\n# workspace_mount_rewrite = \"\"\n# run_as_openhands = true\n# runtime = \"docker\"\n# default_agent = \"CodeActAgent\"\n# jwt_secret = \"\"\n# file_uploads_restrict_file_types = false\n# file_uploads_allowed_extensions = [\".*\"]\n# enable_default_condenser = true\n# max_concurrent_conversations = 3\n# conversation_max_age_seconds = 864000  # 10 days\n\n#################################### LLM #####################################\n# Configuration for LLM models (group name starts with 'llm')\n##############################################################################\n[llm]\n# API key to use. It is being sourced from the Dokploy template variables.\napi_key = \"${openhands_api_key}\" # API Key\n# base_url = \"\"\n# api_version = \"\"\n# reasoning_effort = \"medium\"\n# input_cost_per_token = 0.0\n# output_cost_per_token = 0.0\n# custom_llm_provider = \"\"\n# max_message_chars = 10000\n# max_input_tokens = 0\n# max_output_tokens = 0\nmodel = \"gpt-4o\"\n# num_retries = 8\n# retry_max_wait = 120\n# retry_min_wait = 15\n# retry_multiplier = 2.0\n# drop_params = false\n# modify_params = true\n# caching_prompt = true\n# ollama_base_url = \"\"\n# temperature = 0.0\n# timeout = 0\n# top_p = 1.0\n# disable_vision = true\n# custom_tokenizer = \"\"\n# native_tool_calling = None\n# safety_settings = []\n\n[llm.draft_editor]\n# correct_num = 5\n\n[llm.gpt4o-mini]\napi_key = \"${openhands_api_key}\" # API Key\nmodel = \"gpt-4o\"\n\n#################################### Agent ###################################\n# Configuration for agents\n##############################################################################\n[agent]\nenable_Browse = true\n# enable_llm_editor = false\nenable_editor = true\nenable_jupyter = true\nenable_cmd = true\nenable_think = true\nenable_finish = true\n# llm_config = 'your-llm-config-group'\n# enable_prompt_extensions = true\n# disabled_microagents = []\nenable_history_truncation = true\n# enable_condensation_request = false\n\n#################################### Sandbox ###################################\n# Configuration for the sandbox\n##############################################################################\n[sandbox]\n# timeout = 120\n# user_id = 1000\n# base_container_image = \"nikolaik/python-nodejs:python3.12-nodejs22\"\n# use_host_network = false\n# runtime_extra_build_args = [\"--network=host\", \"--add-host=host.docker.internal:host-gateway\"]\n# enable_auto_lint = false\n# initialize_plugins = true\n# runtime_extra_deps = \"\"\n# runtime_startup_env_vars = {}\n# browsergym_eval_env = \"\"\n# platform = \"\"\n# force_rebuild_runtime = false\n# runtime_container_image = \"\"\n# keep_runtime_alive = false\n# pause_closed_runtimes = false\n# close_delay = 300\n# rm_all_containers = false\n# enable_gpu = false\n# cuda_visible_devices = ''\n# docker_runtime_kwargs = {}\n# vscode_port = 41234\n# volumes = \"/my/host/dir:/workspace:rw,/path2:/workspace/path2:ro\"\n\n#################################### Security ###################################\n# Configuration for security features\n##############################################################################\n[security]\n# confirmation_mode = false\n# security_analyzer = \"\"\n# enable_security_analyzer = false\n\n#################################### Condenser #################################\n# Condensers control how conversation history is managed\n##############################################################################\n[condenser]\ntype = \"noop\"\n"
+    }
+  ]
+}

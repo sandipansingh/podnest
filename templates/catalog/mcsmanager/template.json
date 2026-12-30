@@ -1,0 +1,38 @@
+{
+  "slug": "mcsmanager",
+  "name": "MCSManager",
+  "description": "A modern dashboard for managing Minecraft servers. Primarily focused on Minecraft, but also supports other games and features a UI that's easy for beginners to use and supports i18n.",
+  "category": "minecraft",
+  "tags": [
+    "minecraft",
+    "game-server",
+    "management",
+    "dashboard"
+  ],
+  "docs": "https://github.com/MCSManager/MCSManager#readme",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/mcsmanager",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "docker_socket"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "web",
+      "port": 23333,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

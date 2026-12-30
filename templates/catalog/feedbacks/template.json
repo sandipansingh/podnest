@@ -1,0 +1,117 @@
+{
+  "slug": "feedbacks",
+  "name": "Feedbacks",
+  "description": "Self-hosted website feedback, browser evidence and MCP handoff for coding assistants. Ships with private SeaweedFS S3 storage; external S3 is optional.",
+  "category": "collaboration",
+  "tags": [
+    "collaboration",
+    "developer-tools"
+  ],
+  "docs": "https://feedbacks.softinator.ai/docs/guide/self-host",
+  "version": "0.2.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/feedbacks",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "organization_id",
+      "make": "uuid"
+    },
+    {
+      "name": "s3_access_key",
+      "make": "lowercase",
+      "length": 20
+    },
+    {
+      "name": "s3_secret_key",
+      "make": "lowercase",
+      "length": 40
+    },
+    {
+      "name": "APP_ORIGIN",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "ORGANIZATION_ID",
+      "value": "${organization_id}"
+    },
+    {
+      "name": "TRUST_PROXY_HOPS",
+      "value": "1"
+    },
+    {
+      "name": "S3_ACCESS_KEY_ID",
+      "value": "${s3_access_key}"
+    },
+    {
+      "name": "S3_SECRET_ACCESS_KEY",
+      "value": "${s3_secret_key}"
+    },
+    {
+      "name": "DATABASE_POOL_MAX",
+      "make": "input"
+    },
+    {
+      "name": "S3_ENDPOINT",
+      "make": "input"
+    },
+    {
+      "name": "S3_REGION",
+      "make": "input"
+    },
+    {
+      "name": "S3_BUCKET",
+      "make": "input"
+    },
+    {
+      "name": "TURNSTILE_SITE_KEY",
+      "make": "input"
+    },
+    {
+      "name": "TURNSTILE_SECRET_KEY",
+      "make": "input"
+    },
+    {
+      "name": "GITHUB_APPS_JSON",
+      "make": "input"
+    },
+    {
+      "name": "GITHUB_APP_ID",
+      "make": "input"
+    },
+    {
+      "name": "GITHUB_APP_SLUG",
+      "make": "input"
+    },
+    {
+      "name": "GITHUB_APP_PRIVATE_KEY_BASE64",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "feedbacks",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

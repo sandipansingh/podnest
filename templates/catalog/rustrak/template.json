@@ -1,0 +1,63 @@
+{
+  "slug": "rustrak",
+  "name": "Rustrak",
+  "description": "Self-hosted error tracking compatible with Sentry SDKs. Server only, written in Rust: 32 MB of memory at idle, with SQLite storage. No external database required.",
+  "category": "monitoring",
+  "tags": [
+    "monitoring",
+    "error-tracking",
+    "sentry",
+    "rust",
+    "observability"
+  ],
+  "docs": "https://rustrak.github.io/rustrak/getting-started/overview",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/rustrak",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "session_secret_key",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "admin_email",
+      "make": "email"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "create_superuser",
+      "value": "${admin_email}:${admin_password}"
+    },
+    {
+      "name": "SESSION_SECRET_KEY",
+      "value": "${session_secret_key}"
+    },
+    {
+      "name": "CREATE_SUPERUSER",
+      "value": "${create_superuser}"
+    }
+  ],
+  "web": [
+    {
+      "service": "rustrak",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

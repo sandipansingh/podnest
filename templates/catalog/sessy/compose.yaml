@@ -1,0 +1,21 @@
+# Changed by Podnest's converter from coolify templates/compose/sessy.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  sessy:
+    image: ghcr.io/marckohlbrugge/sessy:main
+    environment:
+      SERVICE_URL_SESSY_80: ${SERVICE_URL_SESSY_80}
+      SECRET_KEY_BASE: $SERVICE_HEX_64_SESSYSECRET
+      HTTP_AUTH_USERNAME: $SERVICE_USER_SESSY
+      HTTP_AUTH_PASSWORD: $SERVICE_PASSWORD_SESSY
+    volumes:
+      - sessy-data:/rails/storage
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - curl -sf http://127.0.0.1:80 || [ $? -eq 22 ]
+      interval: 5s
+      timeout: 10s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  sessy-data: null

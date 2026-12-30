@@ -1,0 +1,54 @@
+{
+  "slug": "macos",
+  "name": "MacOS (dockerized)",
+  "description": "MacOS inside a Docker container.",
+  "category": "self-hosted",
+  "tags": [
+    "self-hosted",
+    "open-source",
+    "os"
+  ],
+  "docs": "https://github.com/dockur/macos?tab=readme-ov-file#how-do-i-use-it",
+  "version": "1.14",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/macos",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "cap_add",
+    "devices"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "VERSION",
+      "value": "15"
+    },
+    {
+      "name": "DISK_SIZE",
+      "value": "64G"
+    },
+    {
+      "name": "RAM_SIZE",
+      "value": "4G"
+    },
+    {
+      "name": "CPU_CORES",
+      "value": "2"
+    }
+  ],
+  "web": [
+    {
+      "service": "macos",
+      "port": 8006,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

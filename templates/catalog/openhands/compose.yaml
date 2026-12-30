@@ -1,0 +1,21 @@
+# Changed by Podnest's converter from dokploy blueprints/openhands (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  openhands:
+    image: docker.all-hands.dev/all-hands-ai/openhands:latest
+    restart: unless-stopped
+    expose:
+      - "3000"
+    environment:
+      - SANDBOX_RUNTIME_CONTAINER_IMAGE=${SANDBOX_RUNTIME_CONTAINER_IMAGE}
+      - WORKSPACE_MOUNT_PATH=/opt/workspace_base
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - openhands-config:/.openhands
+      - openhands-workspace:/opt/workspace_base
+    stdin_open: true
+    tty: true
+volumes:
+  openhands-config: {}
+  openhands-workspace: {}

@@ -1,0 +1,39 @@
+{
+  "slug": "cup",
+  "name": "Cup",
+  "description": "Cup is a self-hosted Docker container management UI.",
+  "category": "docker",
+  "tags": [
+    "docker",
+    "container",
+    "management",
+    "ui",
+    "self-hosted"
+  ],
+  "docs": "https://cup.sergi0g.dev/docs",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/cup",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "docker_socket"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "cup",
+      "port": 8000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

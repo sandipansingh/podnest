@@ -1,0 +1,21 @@
+# Changed by Podnest's converter from coolify templates/compose/freshrss.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  freshrss:
+    image: freshrss/freshrss:1.30.4
+    environment:
+      SERVICE_URL_FRESHRSS_80: ${SERVICE_URL_FRESHRSS_80}
+      CRON_MIN: ${CRON_MIN:-1,31}
+    volumes:
+      - freshrss-data:/var/www/FreshRSS/data
+      - freshrss-extensions:/var/www/FreshRSS/extensions
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - bash -c ':> /dev/tcp/127.0.0.1/80' || exit 1
+      interval: 5s
+      timeout: 20s
+      retries: 3
+    restart: unless-stopped
+volumes:
+  freshrss-data: null
+  freshrss-extensions: null

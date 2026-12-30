@@ -1,0 +1,11 @@
+# Changed by Podnest's converter from coolify templates/compose/vert.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  vert:
+    image: ghcr.io/vert-sh/vert:latest
+    environment:
+      SERVICE_URL_VERT_80: ${SERVICE_URL_VERT_80}
+      PUB_VERT_URL: ${SERVICE_URL_VERT_80}
+      PUB_HOSTNAME: ${SERVICE_URL_VERT_80}
+      PUB_PORT: "80"
+      PUB_ENV: production
+    restart: unless-stopped

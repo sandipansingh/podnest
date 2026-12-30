@@ -1,0 +1,124 @@
+{
+  "slug": "bugsink",
+  "name": "Bugsink",
+  "description": "Self-hosted Error Tracking.",
+  "category": "monitoring",
+  "tags": [
+    "python",
+    "error-tracking",
+    "django",
+    "postgresql"
+  ],
+  "docs": "https://www.bugsink.com/docs/",
+  "version": "2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/bugsink.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_BUGSINK",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_BUGSINK_8000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_BUGSINK}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input",
+      "value": "bugsink"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_BUGSINK",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "BUGSINK_ADMIN_EMAIL",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "SERVICE_PASSWORD_BUGSINK",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_URL_BUGSINK",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_BUGSINK}"
+    },
+    {
+      "name": "SITE_TITLE",
+      "make": "input",
+      "value": "Bugsink"
+    },
+    {
+      "name": "TIME_ZONE",
+      "make": "input",
+      "value": "UTC"
+    },
+    {
+      "name": "PHONEHOME",
+      "make": "input",
+      "value": "False"
+    },
+    {
+      "name": "EMAIL_HOST",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_PORT",
+      "make": "input",
+      "value": "587"
+    },
+    {
+      "name": "EMAIL_HOST_USER",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_HOST_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_USE_TLS",
+      "make": "input",
+      "value": "True"
+    },
+    {
+      "name": "EMAIL_USE_SSL",
+      "make": "input",
+      "value": "False"
+    },
+    {
+      "name": "DEFAULT_FROM_EMAIL",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "web",
+      "port": 8000,
+      "domain": "SERVICE_FQDN_BUGSINK",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/bugsink"
+  }
+}

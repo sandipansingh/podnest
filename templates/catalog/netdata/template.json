@@ -1,0 +1,53 @@
+{
+  "slug": "netdata",
+  "name": "Netdata",
+  "description": "Netdata is a real-time monitoring tool for system and application performance. Self-host it on your own server with Dokploy, which deploys Netdata as a Docker Compose service in a few clicks.",
+  "category": "monitoring",
+  "tags": [
+    "monitoring",
+    "metrics",
+    "analytics",
+    "performance",
+    "infrastructure"
+  ],
+  "docs": "https://learn.netdata.cloud/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/netdata",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "cap_add",
+    "docker_socket",
+    "host_path"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "NETDATA_CLAIM_TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "NETDATA_CLAIM_URL",
+      "make": "input"
+    },
+    {
+      "name": "NETDATA_CLAIM_ROOMS",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "netdata",
+      "port": 19999,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

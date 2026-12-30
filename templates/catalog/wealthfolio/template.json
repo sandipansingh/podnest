@@ -1,0 +1,64 @@
+{
+  "slug": "wealthfolio",
+  "name": "Wealthfolio",
+  "description": "Private investment, net-worth and spending tracker with a self-hosted web app.",
+  "category": "finance",
+  "tags": [
+    "finance",
+    "investments",
+    "portfolio"
+  ],
+  "docs": "https://wealthfolio.ai/docs/guide/self-hosting/docker-compose/",
+  "version": "3.13.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/wealthfolio",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "secret_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "auth_password_hash",
+      "value": ""
+    },
+    {
+      "name": "auth_required",
+      "value": "false"
+    },
+    {
+      "name": "WF_SECRET_KEY",
+      "value": "${secret_key}"
+    },
+    {
+      "name": "WF_AUTH_PASSWORD_HASH",
+      "value": "${auth_password_hash}"
+    },
+    {
+      "name": "WF_AUTH_REQUIRED",
+      "value": "${auth_required}"
+    },
+    {
+      "name": "WF_CORS_ALLOW_ORIGINS",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "wealthfolio",
+      "port": 8088,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

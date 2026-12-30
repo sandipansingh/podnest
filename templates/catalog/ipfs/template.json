@@ -1,0 +1,51 @@
+{
+  "slug": "ipfs",
+  "name": "IPFS (Kubo)",
+  "description": "IPFS (Kubo) is a decentralized peer-to-peer file sharing and storage network node. Host your own IPFS gateway and API.",
+  "category": "storage",
+  "tags": [
+    "storage",
+    "decentralized",
+    "p2p",
+    "self-hosted"
+  ],
+  "docs": "https://docs.ipfs.tech/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/ipfs",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "gateway_domain",
+      "make": "domain"
+    },
+    {
+      "name": "api_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "ipfs",
+      "port": 8080,
+      "domain": "gateway_domain",
+      "path": "/"
+    },
+    {
+      "service": "ipfs",
+      "port": 5001,
+      "domain": "api_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "container-init.d/001-configure-api.sh",
+      "content": "#!/bin/sh\nipfs config Addresses.API /ip4/0.0.0.0/tcp/5001\nipfs config --json API.HTTPHeaders.Access-Control-Allow-Origin '[\"*\"]'\nipfs config --json API.HTTPHeaders.Access-Control-Allow-Methods '[\"PUT\", \"POST\", \"GET\"]'\n"
+    }
+  ]
+}

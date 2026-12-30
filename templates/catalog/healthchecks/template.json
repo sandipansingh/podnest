@@ -1,0 +1,113 @@
+{
+  "slug": "healthchecks",
+  "name": "Healthchecks",
+  "description": "Healthchecks is an open-source cron job and background task monitoring service that alerts you when your scheduled jobs fail to check in. Registration is closed by default: create the first admin by running ./manage.py createsuperuser in the healthchecks container terminal.",
+  "category": "monitoring",
+  "tags": [
+    "monitoring",
+    "cron",
+    "alerting"
+  ],
+  "docs": "https://healthchecks.io/docs/self_hosted_docker/",
+  "version": "v4.4",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/healthchecks",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "secret_key",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "DEBUG",
+      "value": "False"
+    },
+    {
+      "name": "DB_NAME",
+      "value": "healthchecks"
+    },
+    {
+      "name": "DB_USER",
+      "value": "healthchecks"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "SECRET_KEY",
+      "value": "${secret_key}"
+    },
+    {
+      "name": "SITE_ROOT",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "SITE_NAME",
+      "value": "Healthchecks"
+    },
+    {
+      "name": "ALLOWED_HOSTS",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "PING_ENDPOINT",
+      "value": "${PODNEST_SCHEME}://${main_domain}/ping/"
+    },
+    {
+      "name": "REGISTRATION_OPEN",
+      "value": "False"
+    },
+    {
+      "name": "DEFAULT_FROM_EMAIL",
+      "value": "healthchecks@${main_domain}"
+    },
+    {
+      "name": "EMAIL_HOST",
+      "value": ""
+    },
+    {
+      "name": "EMAIL_PORT",
+      "value": "587"
+    },
+    {
+      "name": "EMAIL_HOST_USER",
+      "value": ""
+    },
+    {
+      "name": "EMAIL_HOST_PASSWORD",
+      "value": ""
+    },
+    {
+      "name": "EMAIL_USE_TLS",
+      "value": "True"
+    }
+  ],
+  "web": [
+    {
+      "service": "healthchecks",
+      "port": 8000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/healthchecks.yaml"
+  }
+}

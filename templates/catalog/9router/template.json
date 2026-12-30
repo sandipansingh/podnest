@@ -1,0 +1,66 @@
+{
+  "slug": "9router",
+  "name": "9router",
+  "description": "Free AI coding gateway. Routes Claude Code, Codex, Cursor, Cline, Copilot requests to 40+ LLM providers with auto-fallback and token savings.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "gateway",
+    "routing",
+    "coding",
+    "llm",
+    "providers"
+  ],
+  "docs": "https://github.com/decolua/9router",
+  "version": "0.5.116",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/9router.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_9ROUTER",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_9ROUTER_20128",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_9ROUTER}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_PASSWORD",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_JWTSECRET",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_PASSWORD_KEYSECRET",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_HEX_64_HMACSALT",
+      "make": "hex",
+      "length": 64
+    }
+  ],
+  "web": [
+    {
+      "service": "9router",
+      "port": 20128,
+      "domain": "SERVICE_FQDN_9ROUTER",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/9router"
+  }
+}

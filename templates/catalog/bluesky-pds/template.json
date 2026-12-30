@@ -1,0 +1,115 @@
+{
+  "slug": "bluesky-pds",
+  "name": "Bluesky Pds",
+  "description": "Bluesky PDS (Personal Data Server)",
+  "category": "backend",
+  "tags": [
+    "bluesky",
+    "pds",
+    "platform"
+  ],
+  "docs": "https://github.com/bluesky-social/pds",
+  "version": "0.4.5051",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/bluesky-pds.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_PDS",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_PDS_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_PDS}"
+    },
+    {
+      "name": "SERVICE_HEX_64_JWTSECRET",
+      "make": "hex",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_PASSWORD_ADMIN",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "PDS_ADMIN_EMAIL",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_HEX_64_ROTATIONKEY",
+      "make": "hex",
+      "length": 64
+    },
+    {
+      "name": "PDS_DATA_DIRECTORY",
+      "make": "input",
+      "value": "/pds"
+    },
+    {
+      "name": "PDS_BLOB_UPLOAD_LIMIT",
+      "make": "input",
+      "value": "104857600"
+    },
+    {
+      "name": "PDS_DID_PLC_URL",
+      "make": "input",
+      "value": "https://plc.directory"
+    },
+    {
+      "name": "PDS_EMAIL_FROM_ADDRESS",
+      "make": "input"
+    },
+    {
+      "name": "PDS_EMAIL_SMTP_URL",
+      "make": "input"
+    },
+    {
+      "name": "PDS_BSKY_APP_VIEW_URL",
+      "make": "input",
+      "value": "https://api.bsky.app"
+    },
+    {
+      "name": "PDS_BSKY_APP_VIEW_DID",
+      "make": "input",
+      "value": "did:web:api.bsky.app"
+    },
+    {
+      "name": "PDS_REPORT_SERVICE_URL",
+      "make": "input",
+      "value": "https://mod.bsky.app/xrpc/com.atproto.moderation.createReport"
+    },
+    {
+      "name": "PDS_REPORT_SERVICE_DID",
+      "make": "input",
+      "value": "did:plc:ar7c4by46qjdydhdevvrndac"
+    },
+    {
+      "name": "PDS_CRAWLERS",
+      "make": "input",
+      "value": "https://bsky.network"
+    },
+    {
+      "name": "LOG_ENABLED",
+      "make": "input",
+      "value": "true"
+    }
+  ],
+  "web": [
+    {
+      "service": "pds",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_PDS",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/bluesky-pds"
+  }
+}

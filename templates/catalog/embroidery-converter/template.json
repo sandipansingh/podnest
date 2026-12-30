@@ -1,0 +1,39 @@
+{
+  "slug": "embroidery-converter",
+  "name": "Embroidery File Converter",
+  "description": "A browser-only viewer and converter for PES, DST, JEF, EXP and VP3 embroidery files. Files never leave the device: the container only serves a static page. A TypeScript port of pystitch (the library Ink/Stitch uses), free and MIT licensed. Made by MavenWright, the team behind StitchKit. SHOW_CREDIT=false removes the footer link.",
+  "category": "utilities",
+  "tags": [
+    "utilities",
+    "media",
+    "embroidery"
+  ],
+  "docs": "https://github.com/mavenwright/embroidery-converter#readme",
+  "version": "1.0.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/embroidery-converter",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "SHOW_CREDIT",
+      "value": "true"
+    }
+  ],
+  "web": [
+    {
+      "service": "embroidery-converter",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

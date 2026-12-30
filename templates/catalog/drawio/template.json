@@ -1,0 +1,114 @@
+{
+  "slug": "drawio",
+  "name": "draw.io",
+  "description": "draw.io is a configurable diagramming/whiteboarding visualization application.",
+  "category": "drawing",
+  "tags": [
+    "drawing",
+    "diagrams"
+  ],
+  "docs": "https://www.drawio.com/docs/",
+  "version": "24.7.17",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/drawio",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "DRAWIO_HOST",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "DRAWIO_BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "DRAWIO_SERVER_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}/"
+    },
+    {
+      "name": "DRAWIO_CSP_HEADER",
+      "make": "input"
+    },
+    {
+      "name": "DRAWIO_VIEWER_URL",
+      "make": "input"
+    },
+    {
+      "name": "DRAWIO_LIGHTBOX_URL",
+      "make": "input"
+    },
+    {
+      "name": "DRAWIO_CONFIG",
+      "make": "input"
+    },
+    {
+      "name": "DRAWIO_GOOGLE_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "DRAWIO_GOOGLE_APP_ID",
+      "make": "input"
+    },
+    {
+      "name": "DRAWIO_GOOGLE_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "DRAWIO_GOOGLE_VIEWER_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "DRAWIO_GOOGLE_VIEWER_APP_ID",
+      "make": "input"
+    },
+    {
+      "name": "DRAWIO_GOOGLE_VIEWER_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "DRAWIO_MSGRAPH_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "DRAWIO_MSGRAPH_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "DRAWIO_MSGRAPH_TENANT_ID",
+      "make": "input"
+    },
+    {
+      "name": "DRAWIO_GITLAB_ID",
+      "make": "input"
+    },
+    {
+      "name": "DRAWIO_GITLAB_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "DRAWIO_GITLAB_URL",
+      "make": "input"
+    },
+    {
+      "name": "DRAWIO_CLOUD_CONVERT_APIKEY",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "drawio",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

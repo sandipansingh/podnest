@@ -1,0 +1,87 @@
+{
+  "slug": "cakephp",
+  "name": "CakePHP 5",
+  "description": "CakePHP 5 starter app running on the themusicdev/php-apache 8.5 Apache + PHP runtime image, backed by MariaDB. Fork the starter repo, build your app, and deploy it on Dokploy in a few clicks.",
+  "category": "php",
+  "tags": [
+    "php",
+    "framework",
+    "cakephp",
+    "website"
+  ],
+  "docs": "https://book.cakephp.org/5/en/index.html",
+  "version": "1.0.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/cakephp",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "root_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "database_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "database_username",
+      "make": "username"
+    },
+    {
+      "name": "database_name",
+      "value": "cakephp"
+    },
+    {
+      "name": "security_salt",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "app_debug",
+      "value": "false"
+    },
+    {
+      "name": "DEBUG",
+      "value": "${app_debug}"
+    },
+    {
+      "name": "SECURITY_SALT",
+      "value": "${security_salt}"
+    },
+    {
+      "name": "MARIADB_ROOT_PASSWORD",
+      "value": "${root_password}"
+    },
+    {
+      "name": "MARIADB_DATABASE",
+      "value": "${database_name}"
+    },
+    {
+      "name": "MARIADB_USER",
+      "value": "${database_username}"
+    },
+    {
+      "name": "MARIADB_PASSWORD",
+      "value": "${database_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "cakephp",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}
