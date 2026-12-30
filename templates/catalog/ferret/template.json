@@ -1,0 +1,44 @@
+{
+  "slug": "ferret",
+  "name": "Ferret",
+  "description": "Self-hosted home inventory: find anything you own. Photos, barcodes, QR labels, warranties, maintenance and an insurance report, with a REST API, an MCP server and optional AI on your own models.",
+  "category": "inventory",
+  "tags": [
+    "inventory",
+    "home",
+    "self-hosted",
+    "mcp"
+  ],
+  "docs": "https://github.com/ferret-project/ferret/tree/main/apps/docs/hosting",
+  "version": "2026.11.4",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/ferret",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "TRUSTED_PROXIES",
+      "value": "172.16.0.0/12"
+    }
+  ],
+  "web": [
+    {
+      "service": "ferret",
+      "port": 8787,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

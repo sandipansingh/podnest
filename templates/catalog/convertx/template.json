@@ -1,0 +1,112 @@
+{
+  "slug": "convertx",
+  "name": "ConvertX",
+  "description": "ConvertX is a service for converting media files, with optional user registration and file management features.",
+  "category": "media",
+  "tags": [
+    "media",
+    "converter",
+    "ffmpeg"
+  ],
+  "docs": "https://github.com/c4illin/ConvertX#environment-variables",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/convertx",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "jwt_secret",
+      "make": "hex",
+      "length": 64
+    },
+    {
+      "name": "account_registration",
+      "value": "false"
+    },
+    {
+      "name": "http_allowed",
+      "value": "true"
+    },
+    {
+      "name": "allow_unauthenticated",
+      "value": "false"
+    },
+    {
+      "name": "auto_delete_every_n_hours",
+      "value": "24"
+    },
+    {
+      "name": "webroot",
+      "value": ""
+    },
+    {
+      "name": "ffmpeg_args",
+      "value": ""
+    },
+    {
+      "name": "hide_history",
+      "value": "false"
+    },
+    {
+      "name": "language",
+      "value": "en"
+    },
+    {
+      "name": "JWT_SECRET",
+      "value": "${jwt_secret}"
+    },
+    {
+      "name": "ACCOUNT_REGISTRATION",
+      "value": "${account_registration}"
+    },
+    {
+      "name": "HTTP_ALLOWED",
+      "value": "${http_allowed}"
+    },
+    {
+      "name": "ALLOW_UNAUTHENTICATED",
+      "value": "${allow_unauthenticated}"
+    },
+    {
+      "name": "AUTO_DELETE_EVERY_N_HOURS",
+      "value": "${auto_delete_every_n_hours}"
+    },
+    {
+      "name": "WEBROOT",
+      "value": "${webroot}"
+    },
+    {
+      "name": "FFMPEG_ARGS",
+      "value": "${ffmpeg_args}"
+    },
+    {
+      "name": "HIDE_HISTORY",
+      "value": "${hide_history}"
+    },
+    {
+      "name": "LANGUAGE",
+      "value": "${language}"
+    }
+  ],
+  "web": [
+    {
+      "service": "convertx",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/convertx.yaml"
+  }
+}

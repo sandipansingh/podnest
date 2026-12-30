@@ -1,0 +1,59 @@
+{
+  "slug": "calibre-web",
+  "name": "Calibre Web",
+  "description": "Calibre-web is a web app providing a clean interface for browsing, reading and downloading eBooks.",
+  "category": "media",
+  "tags": [
+    "calibre",
+    "calibre-web",
+    "ebook",
+    "library",
+    "epub",
+    "ereader",
+    "kindle",
+    "book",
+    "reader"
+  ],
+  "docs": "https://github.com/linuxserver/docker-calibre-web",
+  "version": "0.6.27",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/calibre-web.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_CALIBRE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_CALIBRE_8083",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_CALIBRE}"
+    },
+    {
+      "name": "TZ",
+      "make": "input",
+      "value": "Etc/UTC"
+    },
+    {
+      "name": "DOCKER_MODS",
+      "make": "input",
+      "value": "linuxserver/mods:universal-calibre"
+    }
+  ],
+  "web": [
+    {
+      "service": "calibre-web",
+      "port": 8083,
+      "domain": "SERVICE_FQDN_CALIBRE",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/calibre-web"
+  }
+}

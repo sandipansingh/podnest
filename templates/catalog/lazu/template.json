@@ -1,0 +1,89 @@
+{
+  "slug": "lazu",
+  "name": "Lazu",
+  "description": "Lazu is an open-source AI gateway in Go with a double-entry billing ledger, per-key hard spend caps, and multi-provider routing for OpenAI, Anthropic, Gemini, and video generation APIs.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "llm",
+    "gateway",
+    "api"
+  ],
+  "docs": "https://lazu.ai/docs",
+  "version": "v0.7.304",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/lazu",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "redis_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "root_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "session_secret",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "crypto_secret",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "FRONTEND_BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "REDIS_PASSWORD",
+      "value": "${redis_password}"
+    },
+    {
+      "name": "ROOT_USERNAME",
+      "value": "root"
+    },
+    {
+      "name": "ROOT_PASSWORD",
+      "value": "${root_password}"
+    },
+    {
+      "name": "SESSION_SECRET",
+      "value": "${session_secret}"
+    },
+    {
+      "name": "CRYPTO_SECRET",
+      "value": "${crypto_secret}"
+    }
+  ],
+  "web": [
+    {
+      "service": "lazu",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

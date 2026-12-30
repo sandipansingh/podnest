@@ -1,0 +1,38 @@
+{
+  "slug": "writefreely",
+  "name": "WriteFreely",
+  "description": "WriteFreely is a minimalist, Markdown-first blogging platform. This template runs it with SQLite and an init service that writes the config, initializes the database and generates keys automatically, so no SSH setup is needed.",
+  "category": "blog",
+  "tags": [
+    "blog",
+    "fediverse"
+  ],
+  "docs": "https://writefreely.org/docs",
+  "version": "0.17.3",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/writefreely",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "app_url",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "writefreely",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

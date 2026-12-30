@@ -1,0 +1,18 @@
+# Changed by Podnest's converter from coolify templates/compose/privatebin.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  privatebin:
+    image: privatebin/nginx-fpm-alpine:2.1.1
+    environment:
+      SERVICE_URL_PRIVATEBIN_8080: ${SERVICE_URL_PRIVATEBIN_8080}
+    volumes:
+      - privatebin_data:/srv/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - wget -qO- http://127.0.0.1:8080/
+      interval: 5s
+      timeout: 20s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  privatebin_data: null

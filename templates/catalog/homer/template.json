@@ -1,0 +1,35 @@
+{
+  "slug": "homer",
+  "name": "Homer",
+  "description": "Homer is a very simple static homepage for your server - a dead-simple, fast dashboard for all your services, configured with a single YAML file and searchable from the keyboard.",
+  "category": "dashboard",
+  "tags": [
+    "dashboard",
+    "homepage",
+    "startpage"
+  ],
+  "docs": "https://github.com/bastienwirtz/homer",
+  "version": "26.12.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/homer",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "homer",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

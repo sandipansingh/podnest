@@ -1,0 +1,48 @@
+{
+  "slug": "invoiceplane",
+  "name": "InvoicePlane",
+  "description": "Self-hosted invoicing app for quotes, invoices, clients and payments.",
+  "category": "invoicing",
+  "tags": [
+    "invoicing",
+    "finance",
+    "business"
+  ],
+  "docs": "https://wiki.invoiceplane.com",
+  "version": "1.7.2.6",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/invoiceplane",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "app_url",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "db_password",
+      "value": "${PODNEST_1}"
+    }
+  ],
+  "web": [
+    {
+      "service": "invoiceplane",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

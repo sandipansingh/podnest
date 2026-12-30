@@ -1,0 +1,67 @@
+{
+  "slug": "alltube",
+  "name": "AllTube",
+  "description": "AllTube Download is an application designed to facilitate the downloading of videos from YouTube and other video sites. It provides an HTML GUI for youtube-dl with video conversion capabilities and JSON API support.",
+  "category": "media",
+  "tags": [
+    "media",
+    "video",
+    "downloader"
+  ],
+  "docs": "https://github.com/Rudloff/alltube/wiki",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/alltube",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "title",
+      "value": "My AllTube Site"
+    },
+    {
+      "name": "convert",
+      "value": "true"
+    },
+    {
+      "name": "stream",
+      "value": "true"
+    },
+    {
+      "name": "remux",
+      "value": "true"
+    },
+    {
+      "name": "TITLE",
+      "value": "${title}"
+    },
+    {
+      "name": "CONVERT",
+      "value": "${convert}"
+    },
+    {
+      "name": "STREAM",
+      "value": "${stream}"
+    },
+    {
+      "name": "REMUX",
+      "value": "${remux}"
+    }
+  ],
+  "web": [
+    {
+      "service": "alltube",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

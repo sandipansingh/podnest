@@ -1,0 +1,15 @@
+# Changed by Podnest's converter from dokploy blueprints/itemized (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  itemized:
+    image: ghcr.io/itemizedapp/itemized:1.2.4
+    restart: unless-stopped
+    expose:
+      - "8080"
+    environment:
+      - BASE_URL=${BASE_URL}
+      - TRUST_PROXY=${TRUST_PROXY}
+      - TZ=${TZ}
+    volumes:
+      - itemized-data:/data
+volumes:
+  itemized-data: null

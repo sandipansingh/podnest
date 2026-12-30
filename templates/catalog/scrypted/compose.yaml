@@ -1,0 +1,12 @@
+# Changed by Podnest's converter from dokploy blueprints/scrypted (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  scrypted:
+    image: ghcr.io/koush/scrypted:latest
+    environment:
+      - SCRYPTED_WEBHOOK_UPDATE_AUTHORIZATION=${SCRYPTED_WEBHOOK_UPDATE_AUTHORIZATION}
+      - SCRYPTED_WEBHOOK_UPDATE=http://${main_domain}:10444/v1/update
+    volumes:
+      - ./files/scrypted-volume:/server/volume
+    restart: unless-stopped
+    logging:
+      driver: none

@@ -1,0 +1,50 @@
+{
+  "slug": "stalwart",
+  "name": "Stalwart",
+  "description": "Modern mail server platform",
+  "category": "Mail",
+  "tags": [
+    "mail",
+    "smtp",
+    "imap",
+    "pop3",
+    "jmap",
+    "email",
+    "sieve",
+    "messaging"
+  ],
+  "docs": "https://stalw.art/docs/",
+  "version": "v1.1.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/stalwart.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_STALWART",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_STALWART_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_STALWART}"
+    }
+  ],
+  "web": [
+    {
+      "service": "stalwart",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_STALWART",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/stalwart"
+  }
+}

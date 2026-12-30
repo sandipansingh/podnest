@@ -19,6 +19,13 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# Hashing a password takes seconds without this.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 strip = "symbols"

@@ -1,0 +1,94 @@
+{
+  "slug": "espocrm",
+  "name": "Espocrm",
+  "description": "EspoCRM is a free and open-source CRM platform.",
+  "category": "productivity",
+  "tags": [
+    "crm",
+    "self-hosted",
+    "open-source",
+    "workflow",
+    "automation",
+    "project management"
+  ],
+  "docs": "https://docs.espocrm.com",
+  "version": "10",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/espocrm.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_ESPOCRM",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_ESPOCRM",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ESPOCRM}"
+    },
+    {
+      "name": "SERVICE_FQDN_ESPOCRM_WEBSOCKET",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_ESPOCRM_WEBSOCKET_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ESPOCRM_WEBSOCKET}"
+    },
+    {
+      "name": "ESPOCRM_ADMIN_USERNAME",
+      "make": "input",
+      "value": "admin"
+    },
+    {
+      "name": "SERVICE_PASSWORD_ADMIN",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MARIADB_DATABASE",
+      "make": "input",
+      "value": "espocrm"
+    },
+    {
+      "name": "SERVICE_USER_MARIADB",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MARIADB",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_URL_ESPOCRM_WEBSOCKET",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ESPOCRM_WEBSOCKET}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_ROOT",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "espocrm",
+      "port": 80,
+      "domain": "SERVICE_FQDN_ESPOCRM",
+      "path": "/"
+    },
+    {
+      "service": "espocrm-websocket",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_ESPOCRM_WEBSOCKET",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/espocrm"
+  }
+}

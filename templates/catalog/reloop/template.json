@@ -1,0 +1,256 @@
+{
+  "slug": "reloop",
+  "name": "Reloop",
+  "description": "Open-source email platform for transactional mail, campaigns and inbound, with its own KumoMTA delivery and spam filtering.",
+  "category": "email",
+  "tags": [
+    "email",
+    "smtp",
+    "transactional",
+    "campaigns",
+    "newsletter",
+    "self-hosted"
+  ],
+  "docs": "https://reloop.sh/docs/self-host/dokploy",
+  "version": "2026.10.06",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/reloop",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "links_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "redis_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "RELOOP_VERSION",
+      "value": "latest"
+    },
+    {
+      "name": "BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "HOST_DOMAIN",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "SMTP_HOSTNAME",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "TRACKING_DOMAIN",
+      "value": "${links_domain}"
+    },
+    {
+      "name": "TRACKING_BASE_URL",
+      "value": "${PODNEST_SCHEME}://${links_domain}"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "reloop"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "reloop"
+    },
+    {
+      "name": "REDIS_PASSWORD",
+      "value": "${redis_password}"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "BETTER_AUTH_SECRET",
+      "value": "${PODNEST_1}"
+    },
+    {
+      "name": "PODNEST_2",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "RELOOP_INTERNAL_SECRET",
+      "value": "${PODNEST_2}"
+    },
+    {
+      "name": "PODNEST_3",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "TRACKING_SECRET",
+      "value": "${PODNEST_3}"
+    },
+    {
+      "name": "PODNEST_4",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "PREFERENCES_SECRET",
+      "value": "${PODNEST_4}"
+    },
+    {
+      "name": "PODNEST_5",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "WEBHOOK_ENCRYPTION_KEY",
+      "value": "${PODNEST_5}"
+    },
+    {
+      "name": "PODNEST_6",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "ADMIN_SETUP_KEY",
+      "value": "${PODNEST_6}"
+    },
+    {
+      "name": "SETUP_MODE",
+      "value": "true"
+    },
+    {
+      "name": "PODNEST_7",
+      "make": "username"
+    },
+    {
+      "name": "WORKBENCH_USER",
+      "value": "${PODNEST_7}"
+    },
+    {
+      "name": "PODNEST_8",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "WORKBENCH_PASS",
+      "value": "${PODNEST_8}"
+    },
+    {
+      "name": "APP_NAME",
+      "value": "Reloop"
+    },
+    {
+      "name": "DISABLE_SIGNUP",
+      "value": "true"
+    },
+    {
+      "name": "DISABLE_ORG_CREATION",
+      "value": "false"
+    },
+    {
+      "name": "RELOOP_SENDER_DOMAIN",
+      "value": ""
+    },
+    {
+      "name": "RELOOP_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "SMTP_HOST",
+      "value": ""
+    },
+    {
+      "name": "SMTP_PORT",
+      "value": "587"
+    },
+    {
+      "name": "SMTP_USER",
+      "value": ""
+    },
+    {
+      "name": "SMTP_PASSWORD",
+      "value": ""
+    },
+    {
+      "name": "SMTP_SECURE",
+      "value": "false"
+    },
+    {
+      "name": "S3_ENDPOINT",
+      "value": ""
+    },
+    {
+      "name": "S3_ACCESS_KEY",
+      "value": ""
+    },
+    {
+      "name": "S3_SECRET_KEY",
+      "value": ""
+    },
+    {
+      "name": "S3_BUCKET",
+      "value": "reloop-uploads"
+    },
+    {
+      "name": "S3_REGION",
+      "value": "us-east-1"
+    },
+    {
+      "name": "DKIM_SELECTOR",
+      "make": "input"
+    },
+    {
+      "name": "DNS_RESOLVERS",
+      "make": "input"
+    },
+    {
+      "name": "KUMOMTA_MIN_FREE_SPACE",
+      "make": "input"
+    },
+    {
+      "name": "KUMOMTA_MIN_FREE_INODES",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "proxy",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    },
+    {
+      "service": "links",
+      "port": 3005,
+      "domain": "links_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "Caddyfile",
+      "content": "{\n\tauto_https off\n\tservers {\n\t\ttrusted_proxies static private_ranges\n\t}\n}\n\nhttp:// {\n\tencode zstd gzip\n\n\thandle /dashboard* {\n\t\treverse_proxy dashboard:3000\n\t}\n\thandle /docs* {\n\t\tredir https://reloop.sh{uri} 302\n\t}\n\thandle /preferences* {\n\t\treverse_proxy links:3005\n\t}\n\thandle /redirect* {\n\t\treverse_proxy links:3005\n\t}\n\n\thandle /api/auth* {\n\t\treverse_proxy auth:8000\n\t}\n\thandle /api/domain* {\n\t\treverse_proxy domain:8011\n\t}\n\thandle /api/api-key* {\n\t\treverse_proxy api-key:8012\n\t}\n\thandle /api/webhook* {\n\t\treverse_proxy webhook:8013\n\t}\n\thandle /api/contacts* {\n\t\treverse_proxy contacts:8014\n\t}\n\thandle /api/mail* {\n\t\treverse_proxy mail:8015\n\t}\n\thandle /api/logs* {\n\t\treverse_proxy logs:8016\n\t}\n\thandle /api/workflow* {\n\t\treverse_proxy workflow:8017\n\t}\n\thandle /api/upload* {\n\t\treverse_proxy upload:8018\n\t}\n\thandle /api/template* {\n\t\treverse_proxy template:8019\n\t}\n\thandle /api/campaigns* {\n\t\treverse_proxy campaigns:8027\n\t}\n\thandle /api/inbox* {\n\t\treverse_proxy inbox:8028\n\t}\n\thandle /api/email* {\n\t\treverse_proxy email:8022\n\t}\n\n\t@removed path /api/credits* /api/tool* /api/admin*\n\thandle @removed {\n\t\trespond 404\n\t}\n\n\thandle {\n\t\tredir /* /dashboard 302\n\t}\n}\n"
+    }
+  ]
+}

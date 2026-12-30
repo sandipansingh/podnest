@@ -1,0 +1,77 @@
+{
+  "slug": "glitchtip",
+  "name": "Glitchtip",
+  "description": "GlitchTip is a error tracking system.",
+  "category": "monitoring",
+  "tags": [
+    "error",
+    "tracking",
+    "sentry"
+  ],
+  "docs": "https://glitchtip.com",
+  "version": "7.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/glitchtip.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_GLITCHTIP",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_GLITCHTIP_8000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_GLITCHTIP}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRESQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRESQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRESQL_DATABASE",
+      "make": "input",
+      "value": "glitchtip"
+    },
+    {
+      "name": "SERVICE_BASE64_64_ENCRYPTION",
+      "make": "string",
+      "length": 64
+    },
+    {
+      "name": "EMAIL_URL",
+      "make": "input",
+      "value": "consolemail://"
+    },
+    {
+      "name": "SERVICE_URL_GLITCHTIP",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_GLITCHTIP}"
+    },
+    {
+      "name": "DEFAULT_FROM_EMAIL",
+      "make": "input",
+      "value": "test@example.com"
+    }
+  ],
+  "web": [
+    {
+      "service": "web",
+      "port": 8000,
+      "domain": "SERVICE_FQDN_GLITCHTIP",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/glitchtip"
+  }
+}

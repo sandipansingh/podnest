@@ -1,0 +1,83 @@
+{
+  "slug": "reactive-resume",
+  "name": "Reactive Resume",
+  "description": "A one-of-a-kind resume builder that keeps your privacy in mind.",
+  "category": "productivity",
+  "tags": [
+    "reactive-resume",
+    "resume-builder",
+    "open-source",
+    "2fa"
+  ],
+  "docs": "https://docs.rxresu.me/self-hosting/docker",
+  "version": "v6",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/reactive-resume.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_REACTIVERESUME",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_REACTIVERESUME_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_REACTIVERESUME}"
+    },
+    {
+      "name": "SERVICE_URL_REACTIVERESUME",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_REACTIVERESUME}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input",
+      "value": "reactive_resume"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_AUTHSECRET",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_ENCRYPTIONSECRET",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "FLAG_DISABLE_SIGNUPS",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "FLAG_DISABLE_EMAIL_AUTH",
+      "make": "input",
+      "value": "false"
+    }
+  ],
+  "web": [
+    {
+      "service": "reactive-resume",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_REACTIVERESUME",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/reactive-resume"
+  }
+}

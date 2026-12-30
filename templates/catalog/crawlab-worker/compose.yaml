@@ -1,0 +1,19 @@
+# Changed by Podnest's converter from dokploy blueprints/crawlab-worker (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  crawlab-worker:
+    image: crawlabteam/crawlab:latest
+    restart: unless-stopped
+    environment:
+      - CRAWLAB_NODE_MASTER=N
+      - CRAWLAB_GRPC_ADDRESS=${MASTER_GRPC_ADDRESS}
+      - CRAWLAB_FS_FILER_URL=${MASTER_FILER_URL}
+    volumes:
+      - crawlab-worker-data:/root/.crawlab
+      - crawlab-worker-app:/data
+    deploy:
+      resources:
+        limits:
+          cpus: ${CPU_LIMIT:-0.8}
+volumes:
+  crawlab-worker-data: null
+  crawlab-worker-app: null

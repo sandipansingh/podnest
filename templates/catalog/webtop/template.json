@@ -1,0 +1,36 @@
+{
+  "slug": "webtop",
+  "name": "Webtop",
+  "description": "Webtop is a LinuxServer.io container with a full Ubuntu XFCE desktop environment accessible from any modern web browser - a complete desktop that runs in a tab.",
+  "category": "desktop",
+  "tags": [
+    "desktop",
+    "remote-desktop",
+    "browser",
+    "ubuntu"
+  ],
+  "docs": "https://docs.linuxserver.io/images/docker-webtop",
+  "version": "ubuntu-xfce",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/webtop",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "webtop",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

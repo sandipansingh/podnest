@@ -1,0 +1,45 @@
+{
+  "slug": "emqx",
+  "name": "EMQX",
+  "description": "A scalable and reliable MQTT broker for AI, IoT, IIoT and connected vehicles",
+  "category": "broker",
+  "tags": [
+    "broker",
+    "iot",
+    "mqtt"
+  ],
+  "docs": "https://docs.emqx.com",
+  "version": "6.0.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/emqx",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "PODNEST_1",
+      "value": "emqx.yourdomain.com"
+    },
+    {
+      "name": "PODNEST_2",
+      "value": "broker.yourdomain.com"
+    }
+  ],
+  "web": [
+    {
+      "service": "emqx",
+      "port": 18083,
+      "domain": "PODNEST_1",
+      "path": "/"
+    },
+    {
+      "service": "emqx",
+      "port": 8083,
+      "domain": "PODNEST_2",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,48 @@
+{
+  "slug": "2fauth",
+  "name": "2FAuth",
+  "description": "2FAuth is a self-hosted web app for managing two-factor authentication tokens: organize all your 2FA accounts, generate codes in the browser, and sign in with passkeys or WebAuthn.",
+  "category": "security",
+  "tags": [
+    "security",
+    "2fa",
+    "authentication"
+  ],
+  "docs": "https://docs.2fauth.app",
+  "version": "9.0.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/2fauth",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "app_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "APP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "APP_KEY",
+      "value": "${app_key}"
+    }
+  ],
+  "web": [
+    {
+      "service": "2fauth",
+      "port": 8000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,13 @@
+# Changed by Podnest's converter from dokploy blueprints/embystat (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  embystat:
+    image: uping/embystat:beta-linux-x64
+    restart: unless-stopped
+    expose:
+      - 6555
+    environment:
+      - TZ=Africa/Cairo
+    volumes:
+      - config:/app/config
+volumes:
+  config: {}

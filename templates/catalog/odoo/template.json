@@ -1,0 +1,55 @@
+{
+  "slug": "odoo",
+  "name": "Odoo",
+  "description": "Odoo is a suite of open-source business apps that cover all your company needs.",
+  "category": "productivity",
+  "tags": [
+    "business",
+    "apps",
+    "CRM",
+    "eCommerce",
+    "accounting",
+    "inventory",
+    "point of sale",
+    "project management",
+    "open-source"
+  ],
+  "docs": "https://www.odoo.com/",
+  "version": "20",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/odoo.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_ODOO",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_ODOO_8069",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ODOO}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "odoo",
+      "port": 8069,
+      "domain": "SERVICE_FQDN_ODOO",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

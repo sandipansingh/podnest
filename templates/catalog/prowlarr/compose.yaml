@@ -1,0 +1,24 @@
+# Changed by Podnest's converter from coolify templates/compose/prowlarr.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:2.7.0.5723-ls168
+    environment:
+      SERVICE_URL_PROWLARR_9696: ${SERVICE_URL_PROWLARR_9696}
+      _APP_URL: $SERVICE_URL_PROWLARR
+      PUID: "1000"
+      PGID: "1000"
+      TZ: ${TZ:-America/Toronto}
+    volumes:
+      - prowlarr-config:/config
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://localhost:9696/ping
+      interval: 2s
+      timeout: 10s
+      retries: 15
+    restart: unless-stopped
+volumes:
+  prowlarr-config: null

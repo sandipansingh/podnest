@@ -1,0 +1,291 @@
+{
+  "slug": "langfuse",
+  "name": "Langfuse",
+  "description": "Langfuse is an open-source LLM engineering platform that helps teams collaboratively debug, analyze, and iterate on their LLM applications.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "qdrant",
+    "weaviate",
+    "langchain",
+    "openai",
+    "gpt",
+    "llm",
+    "lmops",
+    "langfuse",
+    "llmops",
+    "tracing",
+    "observation",
+    "metrics"
+  ],
+  "docs": "https://langfuse.com/docs",
+  "version": "4",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/langfuse.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_LANGFUSE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_LANGFUSE",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_LANGFUSE}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input",
+      "value": "langfuse-db"
+    },
+    {
+      "name": "SERVICE_PASSWORD_SALT",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_HEX_64_ENCRYPTIONKEY",
+      "make": "hex",
+      "length": 64
+    },
+    {
+      "name": "TELEMETRY_ENABLED",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "SERVICE_USER_CLICKHOUSE",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_CLICKHOUSE",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "LANGFUSE_USE_AZURE_BLOB",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "LANGFUSE_S3_EVENT_UPLOAD_BUCKET",
+      "make": "input",
+      "value": "langfuse"
+    },
+    {
+      "name": "LANGFUSE_S3_EVENT_UPLOAD_REGION",
+      "make": "input",
+      "value": "auto"
+    },
+    {
+      "name": "LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID",
+      "make": "input"
+    },
+    {
+      "name": "LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY",
+      "make": "input"
+    },
+    {
+      "name": "LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT",
+      "make": "input"
+    },
+    {
+      "name": "LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "LANGFUSE_S3_EVENT_UPLOAD_PREFIX",
+      "make": "input",
+      "value": "events/"
+    },
+    {
+      "name": "LANGFUSE_S3_MEDIA_UPLOAD_BUCKET",
+      "make": "input",
+      "value": "langfuse"
+    },
+    {
+      "name": "LANGFUSE_S3_MEDIA_UPLOAD_REGION",
+      "make": "input",
+      "value": "auto"
+    },
+    {
+      "name": "LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID",
+      "make": "input"
+    },
+    {
+      "name": "LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY",
+      "make": "input"
+    },
+    {
+      "name": "LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT",
+      "make": "input"
+    },
+    {
+      "name": "LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "LANGFUSE_S3_MEDIA_UPLOAD_PREFIX",
+      "make": "input",
+      "value": "media/"
+    },
+    {
+      "name": "LANGFUSE_S3_BATCH_EXPORT_ENABLED",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "LANGFUSE_S3_BATCH_EXPORT_BUCKET",
+      "make": "input",
+      "value": "langfuse"
+    },
+    {
+      "name": "LANGFUSE_S3_BATCH_EXPORT_PREFIX",
+      "make": "input",
+      "value": "exports/"
+    },
+    {
+      "name": "LANGFUSE_S3_BATCH_EXPORT_REGION",
+      "make": "input",
+      "value": "auto"
+    },
+    {
+      "name": "LANGFUSE_S3_BATCH_EXPORT_ENDPOINT",
+      "make": "input"
+    },
+    {
+      "name": "LANGFUSE_S3_BATCH_EXPORT_EXTERNAL_ENDPOINT",
+      "make": "input"
+    },
+    {
+      "name": "LANGFUSE_S3_BATCH_EXPORT_ACCESS_KEY_ID",
+      "make": "input"
+    },
+    {
+      "name": "LANGFUSE_S3_BATCH_EXPORT_SECRET_ACCESS_KEY",
+      "make": "input"
+    },
+    {
+      "name": "LANGFUSE_S3_BATCH_EXPORT_FORCE_PATH_STYLE",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "LANGFUSE_INGESTION_QUEUE_DELAY_MS",
+      "make": "input",
+      "value": "1"
+    },
+    {
+      "name": "LANGFUSE_INGESTION_CLICKHOUSE_WRITE_INTERVAL_MS",
+      "make": "input",
+      "value": "1000"
+    },
+    {
+      "name": "SERVICE_PASSWORD_REDIS",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "EMAIL_FROM_ADDRESS",
+      "make": "input",
+      "value": "admin@example.com"
+    },
+    {
+      "name": "SMTP_CONNECTION_URL",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_BASE64_NEXTAUTHSECRET",
+      "make": "string",
+      "length": 32
+    },
+    {
+      "name": "AUTH_DISABLE_SIGNUP",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "HOSTNAME",
+      "make": "input",
+      "value": "0.0.0.0"
+    },
+    {
+      "name": "LANGFUSE_INIT_ORG_ID",
+      "make": "input",
+      "value": "my-org"
+    },
+    {
+      "name": "LANGFUSE_INIT_ORG_NAME",
+      "make": "input",
+      "value": "My Org"
+    },
+    {
+      "name": "LANGFUSE_INIT_PROJECT_ID",
+      "make": "input",
+      "value": "my-project"
+    },
+    {
+      "name": "LANGFUSE_INIT_PROJECT_NAME",
+      "make": "input",
+      "value": "My Project"
+    },
+    {
+      "name": "LANGFUSE_INIT_USER_EMAIL",
+      "make": "input",
+      "value": "admin@example.com"
+    },
+    {
+      "name": "SERVICE_USER_LANGFUSE",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_LANGFUSE",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_URL_LANGFUSE_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_LANGFUSE}"
+    },
+    {
+      "name": "CLICKHOUSE_DB",
+      "make": "input",
+      "value": "default"
+    }
+  ],
+  "web": [
+    {
+      "service": "langfuse",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_LANGFUSE",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/langfuse"
+  }
+}

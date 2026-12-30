@@ -1,0 +1,51 @@
+{
+  "slug": "gopeed",
+  "name": "Gopeed",
+  "description": "Gopeed is a high-speed download manager for HTTP, BitTorrent and magnet links with a web UI. Downloads and app storage are kept in persistent volumes.",
+  "category": "download-manager",
+  "tags": [
+    "download-manager",
+    "torrent"
+  ],
+  "docs": "https://gopeed.com/docs",
+  "version": "2.0.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/gopeed",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "gopeed_username",
+      "value": "admin"
+    },
+    {
+      "name": "gopeed_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "GOPEED_USERNAME",
+      "value": "${gopeed_username}"
+    },
+    {
+      "name": "GOPEED_PASSWORD",
+      "value": "${gopeed_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "gopeed",
+      "port": 9999,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,141 @@
+{
+  "slug": "ihatemoney",
+  "name": "I Hate Money",
+  "description": "I Hate Money is a web application for managing shared expenses among groups of people. It helps you track who owes what to whom, making it easy to split bills and manage group finances.",
+  "category": "budget",
+  "tags": [
+    "budget",
+    "finance",
+    "expense-sharing",
+    "self-hosted",
+    "money-management",
+    "group-finances"
+  ],
+  "docs": "https://ihatemoney.readthedocs.io/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/ihatemoney",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "ADMIN_PASSWORD",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MAIL_USERNAME",
+      "make": "username"
+    },
+    {
+      "name": "MAIL_PASSWORD",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SECRET_KEY",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "DEBUG",
+      "value": "False"
+    },
+    {
+      "name": "ACTIVATE_DEMO_PROJECT",
+      "value": "True"
+    },
+    {
+      "name": "ACTIVATE_ADMIN_DASHBOARD",
+      "value": "False"
+    },
+    {
+      "name": "ALLOW_PUBLIC_PROJECT_CREATION",
+      "value": "True"
+    },
+    {
+      "name": "BABEL_DEFAULT_TIMEZONE",
+      "value": "UTC"
+    },
+    {
+      "name": "GREENLET_TEST_CPP",
+      "value": "no"
+    },
+    {
+      "name": "MAIL_DEFAULT_SENDER",
+      "value": "Budget manager <admin@example.com>"
+    },
+    {
+      "name": "MAIL_PORT",
+      "value": "25"
+    },
+    {
+      "name": "MAIL_SERVER",
+      "value": "localhost"
+    },
+    {
+      "name": "MAIL_USE_SSL",
+      "value": "False"
+    },
+    {
+      "name": "MAIL_USE_TLS",
+      "value": "False"
+    },
+    {
+      "name": "SESSION_COOKIE_SECURE",
+      "value": "True"
+    },
+    {
+      "name": "SHOW_ADMIN_EMAIL",
+      "value": "True"
+    },
+    {
+      "name": "SQLALCHEMY_DATABASE_URI",
+      "value": "sqlite:////database/ihatemoney.db"
+    },
+    {
+      "name": "SQLALCHEMY_TRACK_MODIFICATIONS",
+      "value": "False"
+    },
+    {
+      "name": "APPLICATION_ROOT",
+      "value": "/"
+    },
+    {
+      "name": "ENABLE_CAPTCHA",
+      "value": "False"
+    },
+    {
+      "name": "LEGAL_LINK",
+      "value": ""
+    },
+    {
+      "name": "PORT",
+      "value": "8000"
+    },
+    {
+      "name": "PUID",
+      "value": "0"
+    },
+    {
+      "name": "PGID",
+      "value": "0"
+    }
+  ],
+  "web": [
+    {
+      "service": "ihatemoney",
+      "port": 8000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,82 @@
+# Changed by Podnest's converter from dokploy blueprints/colanode (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+  valkey:
+    image: valkey/valkey:8.1
+    restart: always
+    command:
+      - valkey-server
+      - --requirepass
+      - ${VALKEY_PASSWORD}
+    volumes:
+      - valkey_data:/data
+  minio:
+    image: minio/minio:RELEASE.2025-04-08T15-41-24Z
+    restart: always
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_BROWSER: on
+      MINIO_DOMAIN: minio
+      MINIO_ADDRESS: :9000
+      MINIO_CONSOLE_ADDRESS: :9001
+    volumes:
+      - minio_data:/data
+    entrypoint: sh
+    command: -c 'mkdir -p /data/colanode-avatars /data/colanode-files && minio server /data --address ":9000" --console-address ":9001"'
+  server:
+    image: ghcr.io/colanode/server:latest
+    restart: always
+    depends_on:
+      - postgres
+      - valkey
+      - minio
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      SERVER_NAME: ${SERVER_NAME}
+      SERVER_AVATAR: ${SERVER_AVATAR}
+      SERVER_MODE: standalone
+      ACCOUNT_VERIFICATION_TYPE: automatic
+      ACCOUNT_OTP_TIMEOUT: "600"
+      ACCOUNT_ALLOW_GOOGLE_LOGIN: "false"
+      USER_STORAGE_LIMIT: "10737418240"
+      USER_MAX_FILE_SIZE: "104857600"
+      POSTGRES_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      REDIS_URL: redis://:${VALKEY_PASSWORD}@valkey:6379/0
+      REDIS_DB: "0"
+      REDIS_JOBS_QUEUE_NAME: jobs
+      REDIS_JOBS_QUEUE_PREFIX: colanode
+      REDIS_EVENTS_CHANNEL: events
+      S3_AVATARS_ENDPOINT: http://minio:9000
+      S3_AVATARS_ACCESS_KEY: ${MINIO_ROOT_USER}
+      S3_AVATARS_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      S3_AVATARS_BUCKET_NAME: colanode-avatars
+      S3_AVATARS_REGION: us-east-1
+      S3_AVATARS_FORCE_PATH_STYLE: "true"
+      STORAGE_S3_ENDPOINT: http://minio:9000
+      STORAGE_S3_ACCESS_KEY: ${MINIO_ROOT_USER}
+      STORAGE_S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      STORAGE_S3_BUCKET: colanode-files
+      STORAGE_S3_REGION: us-east-1
+      STORAGE_S3_FORCE_PATH_STYLE: "true"
+      SMTP_ENABLED: ${SMTP_ENABLED}
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT}
+      SMTP_USER: ${SMTP_USER}
+      SMTP_PASSWORD: ${SMTP_PASSWORD}
+      SMTP_EMAIL_FROM: ${SMTP_EMAIL_FROM}
+      SMTP_EMAIL_FROM_NAME: ${SMTP_EMAIL_FROM_NAME}
+      AI_ENABLED: "false"
+volumes:
+  postgres_data: null
+  valkey_data: null
+  minio_data: null

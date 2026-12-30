@@ -1,0 +1,19 @@
+# Changed by Podnest's converter from dokploy blueprints/trmnl-larapaper (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  trmnl-larapaper:
+    image: ghcr.io/usetrmnl/larapaper:0.46.0
+    environment:
+      - APP_URL=${APP_URL}
+      - PHP_OPCACHE_ENABLE=${PHP_OPCACHE_ENABLE}
+      - DEPLOY_VARIANT="dokploy"
+      - DB_DATABASE=database/storage/database.sqlite
+      - APP_TIMEZONE=${APP_TIMEZONE}
+      - REGISTRATION_ENABLED=${REGISTRATION_ENABLED}
+      - FORCE_HTTPS=${FORCE_HTTPS}
+    restart: always
+    volumes:
+      - trmnl-database:/var/www/html/database/storage
+      - trmnl-storage:/var/www/html/storage/app/public/images/generated
+volumes:
+  trmnl-database: null
+  trmnl-storage: null

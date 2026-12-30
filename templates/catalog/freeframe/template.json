@@ -1,0 +1,213 @@
+{
+  "slug": "freeframe",
+  "name": "FreeFrame",
+  "description": "FreeFrame is an open-source, self-hostable alternative to Frame.io: frame-accurate video, image and audio review with annotations, version comparison, share links and approvals.",
+  "category": "media",
+  "tags": [
+    "media",
+    "video",
+    "collaboration",
+    "file-sharing",
+    "self-hosted"
+  ],
+  "docs": "https://github.com/Techiebutler/freeframe/blob/main/docs/deployment.md",
+  "version": "1.22.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/freeframe",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "storage_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "redis_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "jwt_secret",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "s3_access_key",
+      "value": "freeframe"
+    },
+    {
+      "name": "s3_secret_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "frontend_url",
+      "value": "http://${main_domain}"
+    },
+    {
+      "name": "database_url",
+      "value": "postgresql://freeframe:${postgres_password}@freeframe-postgres:5432/freeframe"
+    },
+    {
+      "name": "redis_url",
+      "value": "redis://:${redis_password}@freeframe-redis:6379/0"
+    },
+    {
+      "name": "s3_endpoint",
+      "value": "http://freeframe-silo:9000"
+    },
+    {
+      "name": "s3_public_endpoint",
+      "value": "http://${storage_domain}"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "freeframe"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "freeframe"
+    },
+    {
+      "name": "REDIS_PASSWORD",
+      "value": "${redis_password}"
+    },
+    {
+      "name": "DATABASE_URL",
+      "value": "${database_url}"
+    },
+    {
+      "name": "REDIS_URL",
+      "value": "${redis_url}"
+    },
+    {
+      "name": "JWT_SECRET",
+      "value": "${jwt_secret}"
+    },
+    {
+      "name": "FRONTEND_URL",
+      "value": "${frontend_url}"
+    },
+    {
+      "name": "S3_STORAGE",
+      "value": "minio"
+    },
+    {
+      "name": "S3_ENDPOINT",
+      "value": "${s3_endpoint}"
+    },
+    {
+      "name": "S3_PUBLIC_ENDPOINT",
+      "value": "${s3_public_endpoint}"
+    },
+    {
+      "name": "S3_ACCESS_KEY",
+      "value": "${s3_access_key}"
+    },
+    {
+      "name": "S3_SECRET_KEY",
+      "value": "${s3_secret_key}"
+    },
+    {
+      "name": "S3_BUCKET",
+      "value": "freeframe"
+    },
+    {
+      "name": "S3_REGION",
+      "value": "us-east-1"
+    },
+    {
+      "name": "TRANSCODING_CONCURRENCY",
+      "value": "2"
+    },
+    {
+      "name": "TRANSCODER_CPU_LIMIT",
+      "value": ""
+    },
+    {
+      "name": "TRANSCODER_QUALITIES",
+      "value": "1080p,720p,360p"
+    },
+    {
+      "name": "TRANSCODER_SOURCE_COPY",
+      "value": "false"
+    },
+    {
+      "name": "API_WORKERS",
+      "value": "4"
+    },
+    {
+      "name": "UPLOAD_CONCURRENCY",
+      "value": "5"
+    },
+    {
+      "name": "MAIL_PROVIDER",
+      "value": "smtp"
+    },
+    {
+      "name": "MAIL_FROM_ADDRESS",
+      "value": "noreply@${main_domain}"
+    },
+    {
+      "name": "MAIL_FROM_NAME",
+      "value": "FreeFrame"
+    },
+    {
+      "name": "SMTP_HOST",
+      "value": ""
+    },
+    {
+      "name": "SMTP_PORT",
+      "value": "587"
+    },
+    {
+      "name": "SMTP_USER",
+      "value": ""
+    },
+    {
+      "name": "SMTP_PASSWORD",
+      "value": ""
+    },
+    {
+      "name": "SMTP_USE_TLS",
+      "value": "true"
+    }
+  ],
+  "web": [
+    {
+      "service": "freeframe",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    },
+    {
+      "service": "freeframe-api",
+      "port": 8000,
+      "domain": "main_domain",
+      "path": "/api"
+    },
+    {
+      "service": "freeframe-silo",
+      "port": 9000,
+      "domain": "storage_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

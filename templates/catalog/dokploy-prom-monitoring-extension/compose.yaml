@@ -1,0 +1,12 @@
+# Changed by Podnest's converter from dokploy blueprints/dokploy-prom-monitoring-extension (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  dokploy-monitoring:
+    image: dokploy/monitoring:canary
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - monitoring-data:/app/data
+    environment:
+      METRICS_CONFIG: ${METRICS_CONFIG}
+volumes:
+  monitoring-data: {}

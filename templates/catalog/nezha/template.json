@@ -1,0 +1,35 @@
+{
+  "slug": "nezha",
+  "name": "Nezha",
+  "description": "Nezha is a lightweight server monitoring and operations tool - a self-hosted dashboard for real-time status, alerts and remote management of all your servers from one place.",
+  "category": "monitoring",
+  "tags": [
+    "monitoring",
+    "server",
+    "dashboard"
+  ],
+  "docs": "https://nezha.wiki/",
+  "version": "1.9.10",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/nezha",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "nezha",
+      "port": 8008,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}
