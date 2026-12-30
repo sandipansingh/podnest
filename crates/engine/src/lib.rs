@@ -9,3 +9,4 @@ pub mod routes;
 pub mod saml;
 pub mod servers;
 pub mod start;
+pub mod tunnel;

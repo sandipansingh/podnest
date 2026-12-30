@@ -1,5 +1,7 @@
 //! Servers, and what runs on them.
 
+mod tunnel;
+
 use axum::{
     Json,
     extract::{Path, State},
@@ -30,7 +32,7 @@ use crate::{
 };
 
 pub fn routes() -> Routes {
-    Routes::new()
+    tunnel::add_to(Routes::new())
         .read(routes!(list))
         .read(routes!(read))
         .change::<AddServer>(routes!(create))
