@@ -26,4 +26,4 @@ podnest-api = { path = "../api" }
 podnest-db = { path = "../db" }
 rmcp = { version = "3.17", default-features = false, features = ["client"] }
 tempfile = "3"
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync"] }

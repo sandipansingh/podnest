@@ -29,7 +29,10 @@ impl Api {
                  http:// works only for this computer. It must not hold a name or password.",
             )
         })?;
-        let client = Client::builder()
+        let builder = Client::builder();
+        // A proxy reads what goes over http://, and that includes the key.
+        let builder = if url.scheme() == "http" { builder.no_proxy() } else { builder };
+        let client = builder
             .user_agent(concat!("podnest-mcp/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(30))
