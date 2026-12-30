@@ -6,10 +6,10 @@
 
 use std::{
     cell::Cell,
-    collections::{BTreeMap, HashSet},
+    collections::HashMap,
     ffi::OsStr,
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     os::unix::{
         ffi::OsStrExt,
         fs::{OpenOptionsExt, symlink},
@@ -17,7 +17,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use flate2::read::MultiGzDecoder;
+use flate2::bufread::GzDecoder;
 use podnest_core::{Error, OrInternal, Result};
 use tar::{Archive, Entry, EntryType, PaxExtensions};
 
@@ -25,15 +25,20 @@ const MB: u64 = 1024 * 1024;
 
 /// The biggest archive that is accepted. Whoever receives it can stop reading there.
 pub const LARGEST_UPLOAD: u64 = 500 * MB;
-const LIMITS: Limits = Limits { bytes: 1024 * MB, items: 100_000, links: 10_000 };
+const LIMITS: Limits =
+    Limits { bytes: 1024 * MB, items: 100_000, links: 10_000, link_parts: 500_000 };
 
-/// Longer names are not needed by anyone, and Linux stops at 4096 with the server's own folders.
-const LONGEST_PATH: usize = 2048;
+/// Longer paths are not needed by anyone, and all links are kept in memory for a while.
+const LONGEST_PATH: usize = 1024;
+/// How many folders inside each other a path may name. Each step works on the whole path, and
+/// deleting a very deep folder can need more open files than Linux allows.
+const DEEPEST: usize = 100;
 const LONGEST_NAME: usize = 255;
 /// A block of extra fields, which has to be read into memory.
 const LONGEST_FIELDS: u64 = 64 * 1024;
-/// How many steps finding the end of one link may take.
-const LONGEST_WALK: usize = 4096;
+/// How many links one path may go through, as on Linux. Each can add a long target, so without this
+/// one small link could fill the memory.
+const MOST_FOLLOWED: usize = 40;
 
 #[derive(Clone, Copy)]
 struct Limits {
@@ -42,6 +47,8 @@ struct Limits {
     /// Files, folders and links. A small archive can hold millions of empty ones.
     items: usize,
     links: usize,
+    /// The names in the targets of links, counted again each time a link is followed.
+    link_parts: usize,
 }
 
 /// Unpacks `archive` into the empty folder `into`.
@@ -65,10 +72,9 @@ fn unpack_within(archive: File, into: &Path, limits: Limits) -> Result<()> {
         return Err(Error::Internal(anyhow::anyhow!("the folder for an upload is not empty")));
     }
     let too_big = Cell::new(false);
-    let zip = MultiGzDecoder::new(io::BufReader::new(archive));
+    let zip = GzDecoder::new(BufReader::new(archive));
     let content = Limited { from: zip, left: limits.bytes, too_big: &too_big };
-    let mut unpacking =
-        Unpacking { into, limits, items: 0, folders: HashSet::new(), links: BTreeMap::new() };
+    let mut unpacking = Unpacking { into, limits, items: 0, links: HashMap::new() };
     unpacking.run(content).map_err(|problem| match problem {
         // Reading stopped at the limit, so what the reader makes of that does not matter.
         _ if too_big.get() => refused(format!(
@@ -125,17 +131,19 @@ struct Before {
     link: Option<Vec<u8>>,
 }
 
+/// Where each link is, and what it points to.
+type Links = HashMap<PathBuf, PathBuf>;
+type Content<'a> = Limited<'a, GzDecoder<BufReader<File>>>;
+
 struct Unpacking<'a> {
     into: &'a Path,
     limits: Limits,
     items: usize,
-    folders: HashSet<PathBuf>,
-    /// Where each link is, and what it points to.
-    links: BTreeMap<PathBuf, PathBuf>,
+    links: Links,
 }
 
 impl Unpacking<'_> {
-    fn run(&mut self, content: impl Read) -> Result<(), Problem> {
+    fn run(&mut self, content: Content) -> Result<(), Problem> {
         let mut archive = Archive::new(content);
         let mut before = Before::default();
         // Raw, because the library would read a name of any length into memory.
@@ -151,7 +159,12 @@ impl Unpacking<'_> {
             }
         }
         // The rest holds the checksum, which shows whether everything arrived.
-        io::copy(&mut archive.into_inner(), &mut io::sink()).map_err(Problem::Archive)?;
+        let mut content = archive.into_inner();
+        io::copy(&mut content, &mut io::sink()).map_err(Problem::Archive)?;
+        // A file can hold millions of empty zips, one after the other, that cost only time.
+        if !content.from.into_inner().fill_buf().map_err(Problem::Archive)?.is_empty() {
+            return Err(Problem::Archive(io::Error::other("there is more after the end")));
+        }
         if self.items == 0 {
             return Err(refused("The upload holds no files.").into());
         }
@@ -236,25 +249,25 @@ impl Unpacking<'_> {
 
     /// Makes a folder and those above it. One that is there already is fine.
     fn make_folder(&mut self, path: &Path) -> Result<()> {
-        if path.as_os_str().is_empty() || self.folders.contains(path) {
+        if path.as_os_str().is_empty() {
             return Ok(());
         }
-        let mut folder = PathBuf::new();
-        for part in path.components() {
-            folder.push(part);
-            if !self.folders.contains(&folder) {
-                self.count(path)?;
-                fs::create_dir(self.into.join(&folder)).map_err(|e| not_written(&folder, e))?;
-                self.folders.insert(folder.clone());
-            }
+        let folder = self.into.join(path);
+        match fs::symlink_metadata(&folder) {
+            Ok(found) if found.is_dir() => return Ok(()),
+            Ok(_) => return Err(twice(path)),
+            Err(_) => {}
         }
-        Ok(())
+        self.make_folder_of(path)?;
+        self.count(path)?;
+        fs::create_dir(folder).map_err(|error| not_written(path, error))
     }
 
     fn make_links(&mut self) -> Result<()> {
         // All are checked first, because where one ends can depend on the others.
+        let mut parts = self.limits.link_parts;
         for link in self.links.keys() {
-            stays_inside(&self.links, link)?;
+            stays_inside(&self.links, link, &mut parts)?;
         }
         let links = std::mem::take(&mut self.links);
         // The folders first, so that none is made through a link.
@@ -269,32 +282,47 @@ impl Unpacking<'_> {
 }
 
 /// Follows a link through all others, the way Linux would, but without touching the disk.
-fn stays_inside(links: &BTreeMap<PathBuf, PathBuf>, link: &Path) -> Result<()> {
-    let outside = || {
-        refused(format!(
-            "The link \"{}\" leads out of the app's folder, so it cannot be uploaded.",
-            link.display()
-        ))
-    };
+/// `parts` is how many more names may be looked at, for all links together.
+fn stays_inside(links: &Links, link: &Path, parts: &mut usize) -> Result<()> {
+    let bad = |what: &str| Err(refused(format!("The link \"{}\" {what}.", link.display())));
     let mut at = link.parent().unwrap_or(Path::new("")).to_owned();
+    let mut depth = at.components().count();
     // The next part is last.
-    let mut ahead: Vec<Component> = links[link].components().rev().collect();
-    for _ in 0..LONGEST_WALK {
-        let Some(part) = ahead.pop() else { return Ok(()) };
-        match part {
-            Component::CurDir => {}
-            Component::Normal(name) => {
+    let mut ahead: Vec<Component> = vec![];
+    let mut next = Some(&links[link]);
+    let mut followed = 0;
+    loop {
+        if let Some(to) = next.take() {
+            followed += 1;
+            if followed > MOST_FOLLOWED {
+                return bad("never ends");
+            }
+            let before = ahead.len();
+            ahead.extend(to.components().rev());
+            let Some(left) = parts.checked_sub(ahead.len() - before) else {
+                return Err(refused("The links in the upload are too long to be followed."));
+            };
+            *parts = left;
+        }
+        match ahead.pop() {
+            None => return Ok(()),
+            Some(Component::CurDir) => {}
+            Some(Component::Normal(name)) => {
                 at.push(name);
-                if let Some(to) = links.get(&at) {
+                next = links.get(&at);
+                if next.is_some() {
                     at.pop();
-                    ahead.extend(to.components().rev());
+                } else {
+                    depth += 1;
+                }
+                if depth > DEEPEST {
+                    return bad("goes through too many folders");
                 }
             }
-            Component::ParentDir if at.pop() => {}
-            _ => return Err(outside()),
+            Some(Component::ParentDir) if at.pop() => depth -= 1,
+            Some(_) => return bad("leads out of the app's folder, so it cannot be uploaded"),
         }
     }
-    Err(refused(format!("The link \"{}\" never ends.", link.display())))
 }
 
 /// A path below the app's folder, without "./". Empty for the folder itself.
@@ -314,6 +342,11 @@ fn clean(path: &[u8]) -> Result<PathBuf> {
                 return Err(refused(format!("\"{shown}\" is outside the app's folder.")));
             }
         }
+    }
+    if clean.components().count() > DEEPEST {
+        return Err(refused(format!(
+            "\"{shown}\" is too deep. A path may have up to {DEEPEST} folders."
+        )));
     }
     if path.len() > LONGEST_PATH {
         return Err(refused(format!("The name \"{shown}\" is too long or not valid.")));
@@ -349,6 +382,12 @@ fn read_fields(entry: &mut Entry<impl Read>, before: &mut Before) -> Result<(), 
             b"linkpath" => before.link = Some(field.value_bytes().into()),
             // Only for files over 8 GB. Ignoring it would read the file's content as headers.
             b"size" => return Err(refused("The upload has a file that is too big.").into()),
+            // The content is only the filled parts, and the real name is in another field.
+            key if key.starts_with(b"GNU.sparse.") => {
+                return Err(
+                    refused("The upload has a sparse file. Pack it as a normal file.").into()
+                );
+            }
             _ => {}
         }
     }
@@ -394,7 +433,7 @@ mod tests {
 
     use super::*;
 
-    const SMALL: Limits = Limits { bytes: 64 * 1024, items: 20, links: 5 };
+    const SMALL: Limits = Limits { bytes: 64 * 1024, items: 20, links: 5, link_parts: 100 };
 
     /// Writes any name into a header, also those the library refuses.
     fn header(kind: EntryType, name: &str, size: usize) -> Header {
@@ -578,6 +617,46 @@ mod tests {
         unpacked(|tar| link(tar, "link", "")).refused("not valid");
     }
 
+    fn links(all: impl IntoIterator<Item = (String, String)>) -> Links {
+        all.into_iter().map(|(link, to)| (link.into(), to.into())).collect()
+    }
+
+    #[test]
+    fn a_link_is_followed_forty_times_as_on_linux() {
+        let chain =
+            |length: u32| links((0..length).map(|i| (format!("{i}"), format!("{}", i + 1))));
+        let follow = |links: &Links| stays_inside(links, Path::new("0"), &mut 1000);
+        follow(&chain(40)).unwrap();
+        let error = follow(&chain(41)).unwrap_err();
+        assert!(error.public_message().contains("never ends"), "{error}");
+    }
+
+    #[test]
+    fn following_links_has_one_limit_for_all_of_them() {
+        // A small link that adds 500 names each time it is followed.
+        let grows = links([("a".into(), "a/".repeat(500))]);
+        let mut parts = 2100;
+        let error = stays_inside(&grows, Path::new("a"), &mut parts).unwrap_err();
+        assert!(error.public_message().contains("too long"), "{error}");
+        assert_eq!(parts, 100);
+
+        // Each is fine alone, but they share what is left.
+        let round = |i: u32| (format!("l{i}"), format!("{}z", "y/../".repeat(12)));
+        unpacked(|tar| link(tar, "l", &round(0).1)).result.unwrap();
+        unpacked(|tar| (0..5).map(round).for_each(|(name, to)| link(tar, &name, &to)))
+            .refused("too long");
+    }
+
+    #[test]
+    fn deep_folders_are_refused() {
+        let deep = |folders: usize| format!("{}f", "d/".repeat(folders));
+        let clean = |folders| clean(deep(folders).as_bytes());
+        clean(99).unwrap();
+        assert!(clean(100).unwrap_err().public_message().contains("too deep"));
+        let error = stays_inside(&links([("a".into(), deep(100))]), Path::new("a"), &mut 1000);
+        assert!(error.unwrap_err().public_message().contains("too many folders"));
+    }
+
     #[test]
     fn nothing_is_written_through_a_link() {
         for first in [true, false] {
@@ -636,6 +715,12 @@ mod tests {
         })
         .refused("hard link");
         unpacked(|tar| link_as(tar, EntryType::Link, "b", "/etc/shadow")).refused("hard link");
+        // The newer way to write a sparse file, which looks like a normal one.
+        unpacked(|tar| {
+            tar.append_pax_extensions([("GNU.sparse.major", b"1".as_slice())]).unwrap();
+            file(tar, "GNUSparseFile.0/a");
+        })
+        .refused("sparse");
     }
 
     #[test]
@@ -675,7 +760,7 @@ mod tests {
             let error = unpack_within(sent(&bytes), into.path(), limits).unwrap_err();
             assert!(error.public_message().contains("too long"), "{error}");
         }
-        for name in ["n".repeat(256), "n/".repeat(1500)] {
+        for name in ["n".repeat(256), format!("{}/", "n".repeat(200)).repeat(6)] {
             unpacked(|tar| {
                 put(tar, EntryType::GNULongName, "x", name.as_bytes());
                 file(tar, "a");
@@ -713,6 +798,8 @@ mod tests {
         // The zip is whole, but the tar in it ends early.
         Unpacked::bytes(&zip(&plain[..2000])).refused("damaged");
         Unpacked::bytes(&plain).refused("damaged");
+        // Something after the end, such as many empty zips.
+        Unpacked::bytes(&[&good[..], &zip(b"")].concat()).refused("damaged");
         Unpacked::bytes(b"").refused("damaged");
         unpacked(|_| {}).refused("no files");
     }
