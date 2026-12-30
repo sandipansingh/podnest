@@ -1,0 +1,16 @@
+# Changed by Podnest's converter from dokploy blueprints/traggo (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  traggo:
+    image: traggo/server:0.8.3
+    restart: unless-stopped
+    environment:
+      - TRAGGO_DATABASE_DIALECT=${TRAGGO_DATABASE_DIALECT}
+      - TRAGGO_DATABASE_CONNECTION=${TRAGGO_DATABASE_CONNECTION}
+      - TRAGGO_DEFAULT_USER_NAME=${TRAGGO_DEFAULT_USER_NAME}
+      - TRAGGO_DEFAULT_USER_PASS=${TRAGGO_DEFAULT_USER_PASS}
+    expose:
+      - "3030"
+    volumes:
+      - traggo-data:/data
+volumes:
+  traggo-data: null

@@ -1,0 +1,14 @@
+# Changed by Podnest's converter from dokploy blueprints/pwpush (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  pwpush:
+    image: pglombardo/pwpush:2.20.0
+    restart: unless-stopped
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - SECRET_KEY_BASE=${SECRET_KEY_BASE}
+    expose:
+      - "5100"
+    volumes:
+      - pwpush-db:/opt/PasswordPusher/db
+volumes:
+  pwpush-db: null

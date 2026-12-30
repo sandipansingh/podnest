@@ -1,0 +1,15 @@
+# Changed by Podnest's converter from dokploy blueprints/go2rtc (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  go2rtc:
+    image: alexxit/go2rtc:1.9.14
+    restart: unless-stopped
+    expose:
+      - 1984
+      - 8554
+      - 8555
+    environment:
+      - TZ=${TZ}
+    volumes:
+      - go2rtc-config:/config
+volumes:
+  go2rtc-config: {}

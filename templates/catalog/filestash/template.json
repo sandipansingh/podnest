@@ -1,0 +1,55 @@
+{
+  "slug": "filestash",
+  "name": "Filestash",
+  "description": "Filestash is the enterprise-grade file manager connecting your storage with your identity provider and authorisations.",
+  "category": "file-manager",
+  "tags": [
+    "file-manager",
+    "document-editor",
+    "self-hosted"
+  ],
+  "docs": "https://www.filestash.app/docs/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/filestash",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "APPLICATION_URL",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "CANARY",
+      "value": "true"
+    },
+    {
+      "name": "OFFICE_URL",
+      "value": "http://wopi_server:9980"
+    },
+    {
+      "name": "OFFICE_FILESTASH_URL",
+      "value": "http://app:8334"
+    },
+    {
+      "name": "OFFICE_REWRITE_URL",
+      "value": "http://127.0.0.1:9980"
+    }
+  ],
+  "web": [
+    {
+      "service": "app",
+      "port": 8334,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

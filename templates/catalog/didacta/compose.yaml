@@ -1,0 +1,103 @@
+# Changed by Podnest's converter from dokploy blueprints/didacta (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  didacta:
+    image: ghcr.io/va360labs/didacta-community:0.0.1-alpha.107
+    restart: unless-stopped
+    expose:
+      - 3000
+    volumes:
+      - didacta-data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -fsS
+        - http://127.0.0.1:4000/healthz
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+    environment:
+      NODE_ENV: ${NODE_ENV}
+      DIDACTA_CORE_VERSION: ${DIDACTA_CORE_VERSION}
+      WEB_PUBLIC_URL: ${WEB_PUBLIC_URL}
+      WEB_PUBLIC_ALLOWED_HOSTS: ${WEB_PUBLIC_ALLOWED_HOSTS}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      ADMIN_DATABASE_URL: ${ADMIN_DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      AUTH_SECRET: ${AUTH_SECRET}
+      DIDACTA_SETUP_TOKEN: ${DIDACTA_SETUP_TOKEN}
+      API_PORT: ${API_PORT}
+      WEB_PORT: ${WEB_PORT}
+      STORAGE_DRIVER: ${STORAGE_DRIVER}
+      STORAGE_ROOT: ${STORAGE_ROOT}
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT}
+      SMTP_USER: ${SMTP_USER}
+      SMTP_PASS: ${SMTP_PASS}
+      SMTP_SECURE: ${SMTP_SECURE}
+      SMTP_FROM: ${SMTP_FROM}
+      DIDACTA_LICENSE_KEY: ${DIDACTA_LICENSE_KEY}
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    volumes:
+      - didacta-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    environment:
+      NODE_ENV: ${NODE_ENV}
+      DIDACTA_CORE_VERSION: ${DIDACTA_CORE_VERSION}
+      WEB_PUBLIC_URL: ${WEB_PUBLIC_URL}
+      WEB_PUBLIC_ALLOWED_HOSTS: ${WEB_PUBLIC_ALLOWED_HOSTS}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      ADMIN_DATABASE_URL: ${ADMIN_DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      AUTH_SECRET: ${AUTH_SECRET}
+      DIDACTA_SETUP_TOKEN: ${DIDACTA_SETUP_TOKEN}
+      API_PORT: ${API_PORT}
+      WEB_PORT: ${WEB_PORT}
+      STORAGE_DRIVER: ${STORAGE_DRIVER}
+      STORAGE_ROOT: ${STORAGE_ROOT}
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT}
+      SMTP_USER: ${SMTP_USER}
+      SMTP_PASS: ${SMTP_PASS}
+      SMTP_SECURE: ${SMTP_SECURE}
+      SMTP_FROM: ${SMTP_FROM}
+      DIDACTA_LICENSE_KEY: ${DIDACTA_LICENSE_KEY}
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - didacta-redis-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - redis-cli
+        - ping
+      interval: 5s
+      timeout: 3s
+      retries: 10
+volumes:
+  didacta-data:
+    driver: local
+  didacta-postgres-data:
+    driver: local
+  didacta-redis-data:
+    driver: local

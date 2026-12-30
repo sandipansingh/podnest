@@ -1,0 +1,53 @@
+{
+  "slug": "keyzori",
+  "name": "Keyzori",
+  "description": "Self-hosted software license server with customer management, device access controls, sessions, and usage metering through an HTTP API and CLI.",
+  "category": "licensing",
+  "tags": [
+    "licensing",
+    "security",
+    "developer-tools"
+  ],
+  "docs": "https://github.com/keyzori/keyzori/wiki",
+  "version": "93b5d75ac8e5a4cd0740bfe1a46b5663674767fb",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/keyzori",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_key",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "postgres_password",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "KEYZORI_ADMIN_KEY",
+      "value": "${admin_key}"
+    },
+    {
+      "name": "KEYZORI_POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "keyzori",
+      "port": 6284,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

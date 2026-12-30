@@ -1,0 +1,34 @@
+{
+  "slug": "keydb",
+  "name": "KeyDB",
+  "description": "KeyDB is a high-performance fork of Redis with multithreading, active replication, and flash storage support.",
+  "category": "database",
+  "tags": [
+    "database",
+    "cache",
+    "redis",
+    "key-value"
+  ],
+  "docs": "https://docs.keydb.dev/docs/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/keydb",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "keydb_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "KEYDB_PASSWORD",
+      "value": "${keydb_password}"
+    }
+  ],
+  "web": [],
+  "files": []
+}

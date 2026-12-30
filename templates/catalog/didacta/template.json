@@ -1,0 +1,139 @@
+{
+  "slug": "didacta",
+  "name": "Didacta",
+  "description": "Didacta is a fair-code, self-hosted learning platform (LMS) with multi-tenant isolation, a public course catalog, enrollment flows, gamification and a module marketplace.",
+  "category": "education",
+  "tags": [
+    "education",
+    "lms",
+    "elearning",
+    "courses"
+  ],
+  "docs": "https://docs.didacta.io",
+  "version": "0.0.1-alpha.107",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/didacta",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "auth_secret",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "setup_token",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "NODE_ENV",
+      "value": "production"
+    },
+    {
+      "name": "DIDACTA_CORE_VERSION",
+      "value": "0.0.1-alpha.107"
+    },
+    {
+      "name": "WEB_PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "WEB_PUBLIC_ALLOWED_HOSTS",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "didacta"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "didacta"
+    },
+    {
+      "name": "ADMIN_DATABASE_URL",
+      "value": "postgresql://didacta:${postgres_password}@postgres:5432/didacta?schema=public"
+    },
+    {
+      "name": "REDIS_URL",
+      "value": "redis://redis:6379"
+    },
+    {
+      "name": "AUTH_SECRET",
+      "value": "${auth_secret}"
+    },
+    {
+      "name": "DIDACTA_SETUP_TOKEN",
+      "value": "${setup_token}"
+    },
+    {
+      "name": "API_PORT",
+      "value": "4000"
+    },
+    {
+      "name": "WEB_PORT",
+      "value": "3000"
+    },
+    {
+      "name": "STORAGE_DRIVER",
+      "value": "local"
+    },
+    {
+      "name": "STORAGE_ROOT",
+      "value": "/app/data/storage"
+    },
+    {
+      "name": "SMTP_HOST",
+      "value": ""
+    },
+    {
+      "name": "SMTP_PORT",
+      "value": "587"
+    },
+    {
+      "name": "SMTP_USER",
+      "value": ""
+    },
+    {
+      "name": "SMTP_PASS",
+      "value": ""
+    },
+    {
+      "name": "SMTP_SECURE",
+      "value": "false"
+    },
+    {
+      "name": "SMTP_FROM",
+      "value": ""
+    },
+    {
+      "name": "DIDACTA_LICENSE_KEY",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "didacta",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

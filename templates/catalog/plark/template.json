@@ -1,0 +1,35 @@
+{
+  "slug": "plark",
+  "name": "Plark",
+  "description": "Self-hosted Website Builder",
+  "category": "cms",
+  "tags": [
+    "cms",
+    "content-management",
+    "blog"
+  ],
+  "docs": "https://plark.com/get-started",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/plark",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "plark",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

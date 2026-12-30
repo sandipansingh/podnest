@@ -1,0 +1,57 @@
+{
+  "slug": "heym",
+  "name": "Heym Core",
+  "description": "Heym Core is a free, source-available runtime for AI agents. Build visual workflows, connect models and tools, and inspect each run on your own infrastructure.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "agents",
+    "automation",
+    "workflows"
+  ],
+  "docs": "https://heym.run/docs/getting-started/running-and-deployment",
+  "version": "0.0.188",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/heym",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "FRONTEND_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "email"
+    },
+    {
+      "name": "HEYM_ADMIN_EMAILS",
+      "value": "${PODNEST_1}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "heym",
+      "port": 4017,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,104 @@
+{
+  "slug": "directus-with-postgresql",
+  "name": "Directus With Postgresql",
+  "description": "Directus wraps databases with a dynamic API, and provides an intuitive app for managing its content.",
+  "category": "cms",
+  "tags": [
+    "directus",
+    "cms",
+    "database",
+    "sql"
+  ],
+  "docs": "https://directus.io",
+  "version": "12",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/directus-with-postgresql.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_DIRECTUS",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_DIRECTUS_8055",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_DIRECTUS}"
+    },
+    {
+      "name": "SERVICE_BASE64_64_KEY",
+      "make": "string",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_BASE64_64_SECRET",
+      "make": "string",
+      "length": 64
+    },
+    {
+      "name": "ADMIN_EMAIL",
+      "make": "input",
+      "value": "admin@example.com"
+    },
+    {
+      "name": "SERVICE_PASSWORD_ADMIN",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRESQL_DATABASE",
+      "make": "input",
+      "value": "directus"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRESQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRESQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "IP_TRUST_PROXY",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "CORS_ENABLED",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "CORS_ORIGIN",
+      "make": "input"
+    },
+    {
+      "name": "CORS_METHODS",
+      "make": "input",
+      "value": "GET,POST,PATCH,DELETE,OPTIONS"
+    },
+    {
+      "name": "CORS_ALLOWED_HEADERS",
+      "make": "input",
+      "value": "Content-Type,Authorization"
+    },
+    {
+      "name": "CORS_CREDENTIALS",
+      "make": "input",
+      "value": "true"
+    }
+  ],
+  "web": [
+    {
+      "service": "directus",
+      "port": 8055,
+      "domain": "SERVICE_FQDN_DIRECTUS",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

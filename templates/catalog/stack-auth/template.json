@@ -1,0 +1,119 @@
+{
+  "slug": "stack-auth",
+  "name": "Stack Auth",
+  "description": "Open-source Auth0/Clerk alternative. Stack Auth is a free and open source authentication tool that allows you to authenticate your users.",
+  "category": "authentication",
+  "tags": [
+    "authentication",
+    "auth",
+    "authorization"
+  ],
+  "docs": "https://docs.stack-auth.com/next/overview",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/stack-auth",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "dashboard_domain",
+      "make": "domain"
+    },
+    {
+      "name": "api_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "stack_auth_api_url",
+      "value": "${api_domain}"
+    },
+    {
+      "name": "stack_auth_dashboard_url",
+      "value": "${dashboard_domain}"
+    },
+    {
+      "name": "stack_auth_postgres_host",
+      "value": "stack-auth-db"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "postgres"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "stackframe"
+    },
+    {
+      "name": "NEXT_PUBLIC_STACK_API_URL",
+      "value": "http://${stack_auth_api_url}"
+    },
+    {
+      "name": "NEXT_PUBLIC_STACK_DASHBOARD_URL",
+      "value": "http://${stack_auth_dashboard_url}"
+    },
+    {
+      "name": "STACK_DATABASE_CONNECTION_STRING",
+      "value": "postgres://postgres:${postgres_password}@${stack_auth_postgres_host}/stackframe"
+    },
+    {
+      "name": "STACK_DIRECT_DATABASE_CONNECTION_STRING",
+      "value": "postgres://postgres:${postgres_password}@${stack_auth_postgres_host}/stackframe"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "STACK_SERVER_SECRET",
+      "value": "${PODNEST_1}"
+    },
+    {
+      "name": "STACK_SEED_INTERNAL_PROJECT_ALLOW_LOCALHOST",
+      "value": "true"
+    },
+    {
+      "name": "STACK_SEED_INTERNAL_PROJECT_SIGN_UP_ENABLED",
+      "value": "true"
+    },
+    {
+      "name": "STACK_RUN_MIGRATIONS",
+      "value": "true"
+    },
+    {
+      "name": "STACK_RUN_SEED_SCRIPT",
+      "value": "true"
+    },
+    {
+      "name": "STACK_EMAIL_HOST",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "stack-auth",
+      "port": 8102,
+      "domain": "stack_auth_api_url",
+      "path": "/"
+    },
+    {
+      "service": "stack-auth",
+      "port": 8101,
+      "domain": "stack_auth_dashboard_url",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

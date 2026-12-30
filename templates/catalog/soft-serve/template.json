@@ -1,0 +1,81 @@
+{
+  "slug": "soft-serve",
+  "name": "Soft Serve",
+  "description": "Soft Serve is a self-hosted Git server with an SSH TUI, HTTP Git access, Git LFS support, and simple repository management.",
+  "category": "git",
+  "tags": [
+    "git",
+    "ssh",
+    "developer-tools",
+    "self-hosted"
+  ],
+  "docs": "https://github.com/charmbracelet/soft-serve/blob/main/README.md",
+  "version": "v0.11.6",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/soft-serve",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "server_name",
+      "value": "Soft Serve"
+    },
+    {
+      "name": "initial_admin_keys",
+      "value": ""
+    },
+    {
+      "name": "http_public_url",
+      "value": "http://${main_domain}"
+    },
+    {
+      "name": "ssh_public_url",
+      "value": "ssh://${main_domain}:23231"
+    },
+    {
+      "name": "log_level",
+      "value": "info"
+    },
+    {
+      "name": "SOFT_SERVE_NAME",
+      "value": "${server_name}"
+    },
+    {
+      "name": "SOFT_SERVE_INITIAL_ADMIN_KEYS",
+      "value": "${initial_admin_keys}"
+    },
+    {
+      "name": "SOFT_SERVE_HTTP_PUBLIC_URL",
+      "value": "${http_public_url}"
+    },
+    {
+      "name": "SOFT_SERVE_SSH_PUBLIC_URL",
+      "value": "${ssh_public_url}"
+    },
+    {
+      "name": "SOFT_SERVE_LOG_LEVEL",
+      "value": "${log_level}"
+    }
+  ],
+  "web": [
+    {
+      "service": "soft-serve",
+      "port": 23232,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "README.md",
+      "content": "# Soft Serve\n\nThis template deploys Soft Serve, a self-hosted Git server with an SSH TUI, HTTP Git access, Git LFS support, and a lightweight web endpoint.\n\n## First Start\n\nSet `initial_admin_keys` to one or more SSH public keys before the first deployment. Soft Serve uses this value to create the initial `admin` user. The keys are consumed during initialization, so changing this variable later does not rewrite an already initialized data volume.\n\nExample value:\n\n```text\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... your-name\n```\n\n## HTTP Access\n\nThe Dokploy domain routes to Soft Serve's HTTP listener:\n\n- HTTP public URL: `http://${main_domain}`\n- HTTP Git clone example: `git clone http://${main_domain}/repo.git`\n\nSet `http_public_url` to `https://${main_domain}` before deploying if your Dokploy domain enforces TLS.\n\nPrivate HTTP access uses tokens created through the SSH admin interface.\n\n## SSH and Git Protocol Ports\n\nSoft Serve also listens inside the deployment on:\n\n- SSH/TUI: `23231`\n- Stats: `23233`\n- Git protocol: `9418`\n\nThis template does not publish host TCP ports directly. Expose the SSH or Git protocol ports separately in Dokploy if you need direct terminal/TUI access, then use the configured `ssh_public_url` for clone commands.\n\n## Storage\n\nRepositories, configuration, keys, and the default SQLite database are stored in the persistent `soft-serve-data` volume mounted at `/soft-serve`.\n"
+    }
+  ]
+}

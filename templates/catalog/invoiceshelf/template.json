@@ -1,0 +1,64 @@
+{
+  "slug": "invoiceshelf",
+  "name": "InvoiceShelf",
+  "description": "InvoiceShelf is a self-hosted open source invoicing system for freelancers and small businesses.",
+  "category": "invoice",
+  "tags": [
+    "invoice",
+    "business",
+    "finance"
+  ],
+  "docs": "https://github.com/InvoiceShelf/invoiceshelf#readme",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/invoiceshelf",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "db_username",
+      "value": "invoiceshelf"
+    },
+    {
+      "name": "db_database",
+      "value": "invoiceshelf"
+    },
+    {
+      "name": "INVOICESHELF_HOST",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "DB_USERNAME",
+      "value": "${db_username}"
+    },
+    {
+      "name": "DB_DATABASE",
+      "value": "${db_database}"
+    }
+  ],
+  "web": [
+    {
+      "service": "invoiceshelf-app",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,82 @@
+{
+  "slug": "customermates",
+  "name": "Customermates",
+  "description": "Customermates is a CRM for contacts, organizations, deals, services and tasks, with a REST API, webhooks and an MCP endpoint for external AI clients. Self-hosted, it runs on PostgreSQL 16 and uses the Starter feature set.",
+  "category": "crm",
+  "tags": [
+    "crm",
+    "sales",
+    "business"
+  ],
+  "docs": "https://customermates.com/docs/self-hosting",
+  "version": "sha-4f4d61c",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/customermates",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "lowercase",
+      "length": 16
+    },
+    {
+      "name": "auth_secret",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "cron_secret",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "BETTER_AUTH_SECRET",
+      "value": "${auth_secret}"
+    },
+    {
+      "name": "CRON_SECRET",
+      "value": "${cron_secret}"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "customermates"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "customermates"
+    },
+    {
+      "name": "RESEND_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "RESEND_OPERATOR_EMAIL",
+      "value": "mail@your-company.com"
+    }
+  ],
+  "web": [
+    {
+      "service": "customermates",
+      "port": 4000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

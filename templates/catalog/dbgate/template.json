@@ -1,0 +1,52 @@
+{
+  "slug": "dbgate",
+  "name": "DbGate",
+  "description": "DbGate is a modern web-based database manager for MySQL, PostgreSQL, SQL Server, MongoDB, Redis, SQLite and more — browse data, run queries, import and export, all from one interface.",
+  "category": "database",
+  "tags": [
+    "database",
+    "sql",
+    "management"
+  ],
+  "docs": "https://docs.dbgate.io",
+  "version": "7.3.6",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/dbgate",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "dbgate_login",
+      "make": "username"
+    },
+    {
+      "name": "dbgate_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "LOGIN",
+      "value": "${dbgate_login}"
+    },
+    {
+      "name": "PASSWORD",
+      "value": "${dbgate_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "dbgate",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

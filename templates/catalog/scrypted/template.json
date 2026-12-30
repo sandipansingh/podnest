@@ -1,0 +1,50 @@
+{
+  "slug": "scrypted",
+  "name": "Scrypted",
+  "description": "Scrypted is a home automation platform that integrates with various smart home devices and provides NVR capabilities for video surveillance.",
+  "category": "home-automation",
+  "tags": [
+    "home-automation",
+    "nvr",
+    "smart-home",
+    "surveillance"
+  ],
+  "docs": "https://docs.scrypted.app/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/scrypted",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "SCRYPTED_WEBHOOK_UPDATE_AUTHORIZATION",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SCRYPTED_WEBHOOK_UPDATE",
+      "value": "${PODNEST_SCHEME}://${main_domain}:10444/v1/update"
+    }
+  ],
+  "web": [
+    {
+      "service": "scrypted",
+      "port": 11080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "files/scrypted-volume",
+      "content": ""
+    }
+  ]
+}

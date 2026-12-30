@@ -1,0 +1,93 @@
+{
+  "slug": "flatnotes-totp",
+  "name": "Flatnotes (TOTP)",
+  "description": "Flatnotes with TOTP authentication enabled (username + password + one-time passcode).",
+  "category": "notes",
+  "tags": [
+    "notes",
+    "productivity",
+    "markdown",
+    "self-hosted",
+    "totp",
+    "2fa"
+  ],
+  "docs": "https://github.com/dullage/flatnotes",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/flatnotes-totp",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "username",
+      "make": "username"
+    },
+    {
+      "name": "password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "secret_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "totp_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "PUID",
+      "value": "1000"
+    },
+    {
+      "name": "PGID",
+      "value": "1000"
+    },
+    {
+      "name": "FLATNOTES_AUTH_TYPE",
+      "value": "totp"
+    },
+    {
+      "name": "FLATNOTES_USERNAME",
+      "value": "${username}"
+    },
+    {
+      "name": "FLATNOTES_PASSWORD",
+      "value": "${password}"
+    },
+    {
+      "name": "FLATNOTES_SECRET_KEY",
+      "value": "${secret_key}"
+    },
+    {
+      "name": "FLATNOTES_TOTP_KEY",
+      "value": "${totp_key}"
+    },
+    {
+      "name": "FLATNOTES_SESSION_EXPIRY_DAYS",
+      "value": "30"
+    },
+    {
+      "name": "FLATNOTES_PATH_PREFIX",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "flatnotes",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

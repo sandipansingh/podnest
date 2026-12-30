@@ -1,0 +1,117 @@
+{
+  "slug": "wupnext",
+  "name": "WupNext",
+  "description": "WupNext is a self-hosted to-do and task queue app: groups, subtasks, deadlines, a built-in pomodoro timer, email reminders, and an MCP server so an AI client can work the board. Server-rendered Django with HTMX, backed by SQLite.",
+  "category": "todo",
+  "tags": [
+    "todo",
+    "tasks",
+    "productivity",
+    "pomodoro",
+    "mcp",
+    "django",
+    "self-hosted"
+  ],
+  "docs": "",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/wupnext",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "secret_key",
+      "make": "password",
+      "length": 50
+    },
+    {
+      "name": "admin_username",
+      "value": "admin"
+    },
+    {
+      "name": "admin_email",
+      "make": "email"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "from_email",
+      "value": "wupnext <onboarding@resend.dev>"
+    },
+    {
+      "name": "resend_api_key",
+      "value": ""
+    },
+    {
+      "name": "SECRET_KEY",
+      "value": "${secret_key}"
+    },
+    {
+      "name": "ALLOWED_HOSTS",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "CSRF_TRUSTED_ORIGINS",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "SITE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "MCP_BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "DEFAULT_FROM_EMAIL",
+      "value": "${from_email}"
+    },
+    {
+      "name": "RESEND_API_KEY",
+      "value": "${resend_api_key}"
+    },
+    {
+      "name": "DJANGO_SUPERUSER_USERNAME",
+      "value": "${admin_username}"
+    },
+    {
+      "name": "DJANGO_SUPERUSER_EMAIL",
+      "value": "${admin_email}"
+    },
+    {
+      "name": "DJANGO_SUPERUSER_PASSWORD",
+      "value": "${admin_password}"
+    },
+    {
+      "name": "Q_WORKERS",
+      "value": "2"
+    },
+    {
+      "name": "Q_TIMEOUT",
+      "value": "60"
+    },
+    {
+      "name": "Q_RETRY",
+      "value": "120"
+    }
+  ],
+  "web": [
+    {
+      "service": "wupnext",
+      "port": 8000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

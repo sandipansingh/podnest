@@ -1,0 +1,69 @@
+{
+  "slug": "louez",
+  "name": "Louez",
+  "description": "Open-source equipment rental platform: a branded booking storefront with live availability, plus a back office for reservations, customers, PDF contracts and revenue statistics. Ships with its database and a private image store, and installs its own schema on first boot.",
+  "category": "rental",
+  "tags": [
+    "rental",
+    "booking",
+    "reservations",
+    "inventory",
+    "ecommerce",
+    "business"
+  ],
+  "docs": "https://github.com/Synapsr/Louez#readme",
+  "version": "2.1.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/louez",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "LOUEZ_HOST",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${PODNEST_1}"
+    },
+    {
+      "name": "PODNEST_2",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "DB_ROOT_PASSWORD",
+      "value": "${PODNEST_2}"
+    },
+    {
+      "name": "PODNEST_3",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MINIO_PASSWORD",
+      "value": "${PODNEST_3}"
+    }
+  ],
+  "web": [
+    {
+      "service": "louez",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

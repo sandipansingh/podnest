@@ -1,0 +1,51 @@
+{
+  "slug": "dexio",
+  "name": "Dexio",
+  "description": "One wiki for all your agents. AI agents read and write linked markdown pages over MCP from any machine, and people see what they know in a web app: the link graph, every page and its history.",
+  "category": "wiki",
+  "tags": [
+    "wiki",
+    "knowledge-base",
+    "markdown",
+    "mcp",
+    "ai",
+    "agents"
+  ],
+  "docs": "https://github.com/dexio-wiki/dexio/blob/main/deploy/README.md",
+  "version": "1.0.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/dexio",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "secret_key",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "DEXIO_PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "DEXIO_SECRET_KEY",
+      "value": "${secret_key}"
+    }
+  ],
+  "web": [
+    {
+      "service": "dexio",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

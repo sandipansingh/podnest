@@ -1,0 +1,35 @@
+{
+  "slug": "octoprint",
+  "name": "OctoPrint",
+  "description": "OctoPrint is the web interface for your 3D printer — control and monitor prints remotely, upload G-code, watch progress and webcam feeds, and extend it with plugins, all from the browser.",
+  "category": "3d-printing",
+  "tags": [
+    "3d-printing",
+    "maker",
+    "monitoring"
+  ],
+  "docs": "https://docs.octoprint.org",
+  "version": "1.11.8",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/octoprint",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "octoprint",
+      "port": 5000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

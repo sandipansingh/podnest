@@ -1,0 +1,88 @@
+{
+  "slug": "gami-fied",
+  "name": "Gami.Fied",
+  "description": "Gami.Fied is a gamification engine for any app. Send events from your app and it handles XP, levels, badges, streaks, challenges, leaderboards and a reward store, with a dashboard to manage it all. Deploy it with Dokploy as a Docker Compose service in a few clicks.",
+  "category": "gamification",
+  "tags": [
+    "gamification",
+    "developer-tools",
+    "api"
+  ],
+  "docs": "https://gami.fied.cc/docs/",
+  "version": "1.3.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/gami-fied",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "GAMI_VERSION",
+      "value": "1.3.2"
+    },
+    {
+      "name": "PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${PODNEST_1}"
+    },
+    {
+      "name": "PODNEST_2",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "REDIS_PASSWORD",
+      "value": "${PODNEST_2}"
+    },
+    {
+      "name": "PODNEST_3",
+      "make": "base64",
+      "length": 48
+    },
+    {
+      "name": "BETTER_AUTH_SECRET",
+      "value": "${PODNEST_3}"
+    },
+    {
+      "name": "PODNEST_4",
+      "make": "base64",
+      "length": 48
+    },
+    {
+      "name": "ENCRYPTION_MASTER_KEY",
+      "value": "${PODNEST_4}"
+    },
+    {
+      "name": "PODNEST_5",
+      "make": "base64",
+      "length": 48
+    },
+    {
+      "name": "PLATFORM_BOOTSTRAP_SECRET",
+      "value": "${PODNEST_5}"
+    }
+  ],
+  "web": [
+    {
+      "service": "gami-dashboard",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

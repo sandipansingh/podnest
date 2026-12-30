@@ -1,0 +1,69 @@
+{
+  "slug": "tela",
+  "name": "tela",
+  "description": "Self-hostable, markdown-native team wiki with live collaboration, full-text and semantic search, WebDAV sync, public spaces, Slidev decks, PDF export, and a built-in MCP server so AI agents are first-class editors.",
+  "category": "wiki",
+  "tags": [
+    "wiki",
+    "documentation",
+    "knowledge-base",
+    "markdown",
+    "collaboration",
+    "ai"
+  ],
+  "docs": "https://telawiki.com/public/spaces/16",
+  "version": "0.7.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/tela",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "pg_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "share_secret",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "api_key_secret",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "TELA_PUBLIC_BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "TELA_PG_PASSWORD",
+      "value": "${pg_password}"
+    },
+    {
+      "name": "TELA_SHARE_SECRET",
+      "value": "${share_secret}"
+    },
+    {
+      "name": "TELA_API_KEY_SECRET",
+      "value": "${api_key_secret}"
+    }
+  ],
+  "web": [
+    {
+      "service": "proxy",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}
