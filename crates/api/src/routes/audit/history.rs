@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use podnest_actions::Target;
+use podnest_actions::{Target, instance_team};
 use podnest_core::{Error, Result};
 use podnest_db::{
     Db,
@@ -91,35 +91,46 @@ pub struct Search {
     pub to: Option<i64>,
 }
 
-/// The teams whose whole log the caller may read.
-///
-/// A record does not say which project it was about. So only people whose role covers the whole
-/// team see its log.
-pub fn readable_teams(caller: &Caller) -> Vec<String> {
-    let mut teams = caller.access.team_ids();
-    teams.retain(|team_id| {
-        let target = Target {
-            team_id: team_id.clone(),
-            project_id: None,
-            environment_id: None,
-            kind: "record",
-            id: None,
-        };
-        caller.access.allows("audit.read", &target)
-    });
-    teams
+fn log_of(team_id: String) -> Target {
+    Target { team_id, project_id: None, environment_id: None, kind: "audit log", id: None }
+}
+
+/// The log of the whole install, which belongs to the first team.
+pub async fn install_log(db: &Db) -> Result<Target> {
+    Ok(log_of(instance_team(db.read()).await?))
+}
+
+/// The records a caller may see.
+async fn visible(db: &Db, caller: &Caller) -> Result<Condition> {
+    use audit_events::Column;
+
+    let access = &caller.access;
+    let own_teams = access.team_ids();
+    // A record does not say which project it was about. So only people whose role covers the whole
+    // team see its log.
+    let mut whole = own_teams.clone();
+    whole.retain(|team_id| access.allows("audit.read", &log_of(team_id.clone())));
+    // Everyone sees what they did themselves, such as their own sign-ins. But not in a team that
+    // they left.
+    let own = Condition::all()
+        .add(Column::ActorId.eq(caller.actor.id.as_str()))
+        .add(Column::TeamId.is_null().or(Column::TeamId.is_in(own_teams)));
+    let mut visible = Condition::any().add(Column::TeamId.is_in(whole)).add(own);
+    // Records without a team, such as failed sign-ins, are about people of every team. So only
+    // whoever runs the install sees them.
+    let install = install_log(db).await?;
+    if access.allows("audit.read", &install) && access.allows("settings.update", &install) {
+        visible = visible.add(Column::TeamId.is_null());
+    }
+    Ok(visible)
 }
 
 impl Search {
     /// The records that fit, out of those the caller may see.
-    pub fn rows(&self, caller: &Caller) -> Result<Select<audit_events::Entity>> {
+    pub async fn rows(&self, db: &Db, caller: &Caller) -> Result<Select<audit_events::Entity>> {
         use audit_events::Column;
 
-        let visible = Condition::any()
-            .add(Column::TeamId.is_in(readable_teams(caller)))
-            // Everyone sees what they did themselves, such as their own sign-ins.
-            .add(Column::ActorId.eq(caller.actor.id.as_str()));
-        let mut rows = audit_events::Entity::find().filter(visible);
+        let mut rows = audit_events::Entity::find().filter(visible(db, caller).await?);
         for (column, wanted) in [
             (Column::Action, &self.action),
             (Column::ActorType, &self.actor_type),

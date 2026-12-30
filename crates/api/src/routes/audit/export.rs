@@ -64,8 +64,8 @@ pub async fn export(
     Query(FormatQuery { format }): Query<FormatQuery>,
     Query(search): Query<Search>,
 ) -> Result<Response, ApiError> {
-    let rows = search.rows(&caller)?;
     let db = state.cx.db.clone();
+    let rows = search.rows(&db, &caller).await?;
     let first = match format {
         Format::Csv => Some(format!("{COLUMNS}\r\n")),
         Format::Json => None,

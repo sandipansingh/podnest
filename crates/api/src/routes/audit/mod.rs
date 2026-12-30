@@ -22,7 +22,7 @@ use utoipa_axum::routes;
 
 use self::{
     export::{__path_export, export},
-    history::{AuditEvent, Search, describe, readable_teams},
+    history::{AuditEvent, Search, describe, install_log},
 };
 use crate::{
     Answer, ApiError, AppState, Caller, ChangeAnswer, Changed, Page, PlanOnly, Query, Routes,
@@ -63,7 +63,7 @@ async fn list(
     Query(search): Query<Search>,
 ) -> Answer<Page<AuditEvent>> {
     let db = &state.cx.db;
-    let rows = search.rows(&caller)?;
+    let rows = search.rows(db, &caller).await?;
     let id = audit_events::Column::Id;
     let id_of = |event: &audit_events::Model| event.id.clone();
     let Page { items, next } =
@@ -85,13 +85,11 @@ static CHECK: Mutex<()> = Mutex::const_new(());
 
 /// Check that nobody changed or removed a record
 ///
-/// The records of all teams form one chain, so this checks the whole install.
+/// The records of all teams form one chain, so this checks the whole install. Only the first team may do it.
 #[utoipa::path(get, path = "/audit-events/check", operation_id = "check_audit_events",
     responses((status = 200, body = AuditCheck)))]
 async fn check(State(state): State<AppState>, caller: Caller) -> Answer<AuditCheck> {
-    if readable_teams(&caller).is_empty() {
-        return Err(Error::Forbidden { permission: "audit.read".to_owned() }.into());
-    }
+    caller.require("audit.read", &install_log(&state.cx.db).await?)?;
     let _alone = CHECK.lock().await;
     let records = audit_events::Entity::find().count(state.cx.db.read()).await?;
     let first_broken = first_broken_record(&state.cx.db).await?;

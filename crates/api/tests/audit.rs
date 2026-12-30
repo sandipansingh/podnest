@@ -2,11 +2,12 @@
 mod common;
 
 use async_trait::async_trait;
-use common::Web;
+use common::{Web, request};
 use podnest_actions::{
     Action, Actor, Change, Cx, Outcome, Risk, Target, Undo, mark, record, register_action, run,
     testing::Team,
 };
+use podnest_api::guard;
 use podnest_core::{Result, Secret};
 use podnest_db::{Db, WriteTx, sea_orm::ConnectionTrait, testing::both};
 use serde::{Deserialize, Serialize};
@@ -389,6 +390,90 @@ async fn undo_needs_the_permission_for_the_change_itself() {
         let admin = web.session(&team.admin).await;
         web.call(&admin, &undo, Value::Null).await.is(200);
         web.call(&owner, &format!("GET /projects/{id}"), Value::Null).await.is(404);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_the_first_team_checks_the_log_of_the_whole_install() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let other = Team::add(&web.cx, "other").await;
+        let check = "GET /audit-events/check";
+        for stranger in [&other.owner, &other.member] {
+            let stranger = web.session(stranger).await;
+            web.call(&stranger, check, Value::Null).await.fails(404, "not_found");
+        }
+        let owner = web.session(&team.owner).await;
+        web.call(&owner, check, Value::Null).await.is(200);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn who_leaves_a_team_no_longer_reads_its_records() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let admin = web.session(&team.admin).await;
+        web.new_project(&admin, &team, "Secret plan").await;
+        write(&web.cx, &team.admin, "sign_in", &target("", "user"), Value::Null).await;
+        assert_eq!(events(&web, &admin, "").await.len(), 2);
+        let leave = format!("DELETE FROM members WHERE user_id = '{}'", team.admin.id);
+        sql(&web.cx.db, &leave).await;
+        // Their own sign-ins belong to no team.
+        assert_eq!(actions(&events(&web, &admin, "").await), ["sign_in"]);
+        assert!(events(&web, &admin, "q=secret").await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_the_owner_of_the_install_sees_records_without_a_team() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let other = Team::add(&web.cx, "other").await;
+        let nobody = Actor::person("", None);
+        write(&web.cx, &nobody, "sign_in.refused", &target("", "user"), Value::Null).await;
+        let owner = web.session(&team.owner).await;
+        assert_eq!(actions(&events(&web, &owner, "").await), ["sign_in.refused"]);
+        // They hold the addresses of people from every team.
+        for person in [&team.admin, &team.member, &other.owner] {
+            let person = web.session(person).await;
+            assert!(events(&web, &person, "").await.is_empty());
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_limited_key_reads_only_its_own_records() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let owner = web.session(&team.owner).await;
+        let id = web.new_project(&owner, &team, "Shop").await;
+        write(&web.cx, &team.key, "tests.by_key", &target(&team.id, "x"), Value::Null).await;
+        let hash = guard::hash_token("pod_test");
+        sql(&db, &format!("UPDATE api_keys SET token_hash = '{hash}'")).await;
+        let read = async |path: &str| {
+            let mut request = request("", &format!("GET /audit-events{path}"), Value::Null);
+            request.headers_mut().insert("authorization", "Bearer pod_test".parse().unwrap());
+            web.send(request).await
+        };
+        for (limit, all) in [
+            (r#"permissions = '["*"]', project_id = NULL"#.to_owned(), true),
+            (r#"permissions = '["audit.read"]', project_id = NULL"#.to_owned(), true),
+            (r#"permissions = '["projects.*"]', project_id = NULL"#.to_owned(), false),
+            (format!(r#"permissions = '["*"]', project_id = '{id}'"#), false),
+        ] {
+            sql(&db, &format!("UPDATE api_keys SET {limit}")).await;
+            let expected =
+                if all { vec!["tests.by_key", "projects.create"] } else { vec!["tests.by_key"] };
+            let list = read("").await.is(200);
+            assert_eq!(actions(list["items"].as_array().unwrap()), expected, "{limit}");
+            let export = read("/export?format=json").await.text;
+            assert_eq!(export.lines().count(), expected.len(), "{limit}");
+            assert_eq!(read("/check").await.status, if all { 200 } else { 403 }, "{limit}");
+        }
     })
     .await;
 }

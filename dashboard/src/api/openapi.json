@@ -4482,7 +4482,7 @@
     },
     "/audit-events/check": {
       "get": {
-        "description": "The records of all teams form one chain, so this checks the whole install.",
+        "description": "The records of all teams form one chain, so this checks the whole install. Only the first team may do it.",
         "operationId": "check_audit_events",
         "responses": {
           "200": {
