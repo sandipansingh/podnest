@@ -1,0 +1,52 @@
+//! Gets the code of a service. New kinds of source are added here.
+
+use std::path::Path;
+
+use podnest_actions::areas::services::SourceSpec;
+use podnest_core::{Error, Result, Secret};
+use podnest_db::kinds::SourceKind;
+
+use crate::build::{Commit, fetch, is_on, newest};
+
+/// Puts the files of a commit, or of the newest one, into an empty folder. A commit that is not
+/// `trusted` must be on the service's branch.
+pub async fn get(
+    source: &SourceSpec,
+    commit: Option<&str>,
+    trusted: bool,
+    into: &Path,
+) -> Result<Commit> {
+    let url = address(source)?;
+    let mut wanted = Commit::default();
+    match commit {
+        // Git servers only give out whole ones.
+        Some(commit) if !matches!(commit.len(), 40 | 64) => {
+            return Err(Error::invalid("commit_sha", "Please give the full ID of the commit."));
+        }
+        Some(commit) => {
+            // It would run with the app's secrets.
+            if !trusted && !is_on(&url, source.branch.as_deref(), commit).await? {
+                let branch = source.branch.as_deref().unwrap_or("main");
+                return Err(Error::invalid(
+                    "commit_sha",
+                    format!("The commit {} is not on the branch \"{branch}\".", &commit[..7]),
+                ));
+            }
+            wanted.id = commit.to_owned();
+        }
+        None => wanted = newest(&url, source.branch.as_deref()).await?,
+    }
+    let got = fetch(&url, &wanted.id, into).await?;
+    Ok(Commit { branch: wanted.branch, ..got })
+}
+
+fn address(source: &SourceSpec) -> Result<Secret> {
+    let repo = source.repo.as_deref().unwrap_or_default();
+    match source.kind {
+        // Private repositories come with the connections.
+        _ if source.connection_id.is_some() => Err(Error::NotBuiltYet),
+        SourceKind::Git => Ok(repo.into()),
+        SourceKind::Github => Ok(format!("https://github.com/{repo}.git").into()),
+        SourceKind::Image | SourceKind::Upload | SourceKind::Inline => Err(Error::NotBuiltYet),
+    }
+}
