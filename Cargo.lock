@@ -2468,6 +2468,7 @@ dependencies = [
  "podnest-actions",
  "podnest-core",
  "podnest-db",
+ "podnest-integrations",
  "rcgen",
  "reqwest",
  "rustix",

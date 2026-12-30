@@ -22,6 +22,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 podnest-actions = { path = "../actions" }
 podnest-core = { path = "../core" }
 podnest-db = { path = "../db" }
+podnest-integrations = { path = "../integrations" }
 reqwest = { version = "0.13", features = ["json", "query"] }
 rustix = { version = "1", features = ["fs", "process"] }
 serde = { version = "1", features = ["derive"] }
