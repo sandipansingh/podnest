@@ -91,6 +91,25 @@ async fn an_older_change_of_the_settings_cannot_be_undone_after_a_newer_one() {
 }
 
 #[tokio::test]
+async fn changes_can_be_undone_one_after_the_other() {
+    both(|db| async move {
+        let (web, _team, owner, one) = start(db).await;
+        let before = settings(&web, &one).await;
+        let edit = |url: &str| json!({ "settings": { "url": url } });
+        let patch = format!("PATCH {one}");
+        let first = web.call(&owner, &patch, edit("https://b.example.com")).await.is(200);
+        let second = web.call(&owner, &patch, edit("https://c.example.com")).await.is(200);
+        let third = web.call(&owner, &format!("DELETE {one}"), Value::Null).await.is(200);
+        for done in [third, second, first] {
+            let id = done["audit_event_id"].as_str().unwrap();
+            web.call(&owner, &format!("POST /audit-events/{id}/undo"), Value::Null).await.is(200);
+        }
+        assert_eq!(settings(&web, &one).await, before);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn secrets_are_never_shown() {
     both(|db| async move {
         let (web, _team, owner, one) = start(db).await;

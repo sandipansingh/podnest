@@ -10,7 +10,7 @@ use podnest_db::{
     WriteTx,
     entities::notification_targets,
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, ModelTrait},
-    values::Json,
+    values::{Json, Sealed},
 };
 use podnest_integrations::{notifications::Notifier, open};
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,10 @@ pub struct CreateNotificationTarget {
     #[serde(with = "fields")]
     pub settings: Fields,
     pub events: Vec<String>,
+    /// Only for an undo: how these settings were sealed before. Sealing them anew would look like
+    /// a newer change, and the change before could no longer be undone.
+    #[serde(default)]
+    sealed_before: Option<String>,
 }
 
 impl CreateNotificationTarget {
@@ -48,7 +52,7 @@ impl CreateNotificationTarget {
         settings: Fields,
         events: Vec<String>,
     ) -> Self {
-        Self { id: new_id("ntt"), team_id, provider, name, settings, events }
+        Self { id: new_id("ntt"), team_id, provider, name, settings, events, sealed_before: None }
     }
 }
 
@@ -83,7 +87,12 @@ impl Action for CreateNotificationTarget {
             team_id: Set(self.team_id.clone()),
             provider: Set(self.provider.clone()),
             name: Set(clean_name(&self.name)?),
-            settings_sealed: Set(seal(&cx.secrets, &self.id, &self.settings)?.into()),
+            settings_sealed: Set(seal(
+                &cx.secrets,
+                &self.id,
+                &self.settings,
+                self.sealed_before.as_deref(),
+            )?),
             events: Set(Json(json!(self.events))),
         };
         let row = row.insert(&**tx).await?;
@@ -131,6 +140,21 @@ pub struct ChangeNotificationTarget {
     #[serde(with = "fields")]
     pub settings: Fields,
     pub events: Option<Vec<String>>,
+    /// Only for an undo: how these settings were sealed before. Sealing them anew would look like
+    /// a newer change, and the change before could no longer be undone.
+    #[serde(default)]
+    sealed_before: Option<String>,
+}
+
+impl ChangeNotificationTarget {
+    pub fn new(
+        id: String,
+        name: Option<String>,
+        settings: Fields,
+        events: Option<Vec<String>>,
+    ) -> Self {
+        Self { id, name, settings, events, sealed_before: None }
+    }
 }
 
 register_action!(ChangeNotificationTarget);
@@ -170,6 +194,7 @@ impl Action for ChangeNotificationTarget {
             name: self.name.as_ref().map(|_| old.name.clone()),
             settings: Fields::new(),
             events: self.events.as_ref().map(|_| events_of(&old)),
+            sealed_before: Some(old.settings_sealed.as_str().to_owned()),
         };
         let mut row = old.clone().into_active_model();
         if let Some(name) = &self.name {
@@ -187,7 +212,8 @@ impl Action for ChangeNotificationTarget {
                 undo.settings.insert(field.clone(), before.flatten());
             }
             check_provider(&old.provider, &settings)?;
-            row.settings_sealed = Set(seal(&cx.secrets, &old.id, &settings)?.into());
+            row.settings_sealed =
+                Set(seal(&cx.secrets, &old.id, &settings, self.sealed_before.as_deref())?);
         }
         let row = row.update(&**tx).await?;
         let undo = Undo::Run {
@@ -250,6 +276,7 @@ impl Action for DeleteNotificationTarget {
             name: row.name.clone(),
             settings: read_settings(&cx.secrets, &row)?,
             events: events_of(&row),
+            sealed_before: Some(row.settings_sealed.as_str().to_owned()),
         };
         row.delete(&**tx).await?;
         let undo = Undo::Run {
@@ -303,9 +330,16 @@ fn check_events(events: &[String]) -> Result<()> {
     }
 }
 
-fn seal(secrets: &SecretBox, id: &str, settings: &Fields) -> Result<String> {
+/// Uses the seal from before if it holds exactly these settings.
+fn seal(secrets: &SecretBox, id: &str, settings: &Fields, before: Option<&str>) -> Result<Sealed> {
     let plain = fields::serialize(settings, serde_json::value::Serializer).internal()?;
-    secrets.seal(plain.to_string().as_bytes(), &place(id))
+    let plain = plain.to_string().into_bytes();
+    if let Some(before) = before
+        && secrets.open(before, &place(id)).is_ok_and(|old| old[..] == plain[..])
+    {
+        return Ok(before.to_owned().into());
+    }
+    Ok(secrets.seal(&plain, &place(id))?.into())
 }
 
 fn place(id: &str) -> String {

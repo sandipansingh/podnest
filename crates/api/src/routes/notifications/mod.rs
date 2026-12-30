@@ -186,7 +186,7 @@ async fn change(
     Body(edit): Body<EditNotificationTarget>,
 ) -> Result<ChangeAnswer<TargetRef>, ApiError> {
     let settings = fields(edit.settings.unwrap_or_default())?;
-    let action = ChangeNotificationTarget { id, name: edit.name, settings, events: edit.events };
+    let action = ChangeNotificationTarget::new(id, edit.name, settings, edit.events);
     caller.change(&state, plan, action).await
 }
 
