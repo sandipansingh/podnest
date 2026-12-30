@@ -1,9 +1,15 @@
 //! Google: <https://developers.google.com/identity/openid-connect/openid-connect>
+//!
+//! Google calls an address of another company verified if it was so when the account was made. It
+//! can have a new owner since, so only Gmail addresses count as verified here. Addresses of Google
+//! Workspace could count too, but telling them apart needs the claim `hd`. See
+//! <https://developers.google.com/identity/gsi/web/guides/verify-google-id-token>
 
+use async_trait::async_trait;
 use podnest_core::{Error, Result};
 use url::Url;
 
-use super::{SignInProvider, oidc::Oidc};
+use super::{Callback, Profile, SignInProvider, SignInStart, oidc::Oidc};
 use crate::{Field, Label, Provider, Settings};
 
 const ISSUER: &str = "https://accounts.google.com";
@@ -24,13 +30,31 @@ inventory::submit! {
         ],
         open: |settings| {
             let issuer = Url::parse(ISSUER).map_err(|error| Error::Internal(error.into()))?;
-            google(issuer, settings)
+            Ok(Box::new(Google::new(issuer, settings)?))
         },
     }
 }
 
-fn google(issuer: Url, settings: Settings) -> Result<Box<dyn SignInProvider>> {
-    Ok(Box::new(Oidc::new("Google", issuer, settings)?))
+struct Google(Oidc);
+
+impl Google {
+    fn new(issuer: Url, settings: Settings) -> Result<Self> {
+        Ok(Self(Oidc::new("Google", issuer, settings)?))
+    }
+}
+
+#[async_trait]
+impl SignInProvider for Google {
+    async fn start(&self, redirect: &str) -> Result<SignInStart> {
+        self.0.start(redirect).await
+    }
+
+    async fn finish(&self, callback: &Callback) -> Result<Profile> {
+        let profile = self.0.finish(callback).await?;
+        let gmail = |email: &String| email.to_ascii_lowercase().ends_with("@gmail.com");
+        let email_verified = profile.email_verified && profile.email.as_ref().is_some_and(gmail);
+        Ok(Profile { email_verified, ..profile })
+    }
 }
 
 /// A stand-in for a provider that uses OpenID Connect. Microsoft's tests use it too.
@@ -96,6 +120,7 @@ pub(super) mod stand_in {
         pub audience: &'static str,
         pub nonce: Option<&'static str>,
         pub expired: bool,
+        pub email: &'static str,
         pub email_verified: Option<bool>,
     }
 
@@ -145,6 +170,7 @@ pub(super) mod stand_in {
                 audience: "podnest",
                 nonce: None,
                 expired: false,
+                email: "ada@gmail.com",
                 email_verified: Some(true),
             }
         }
@@ -157,7 +183,7 @@ pub(super) mod stand_in {
                 false => now + Duration::from_secs(60),
             };
             let person = StandardClaims::new(SubjectIdentifier::new("user-1".into()))
-                .set_email(Some(EndUserEmail::new("ada@example.com".into())))
+                .set_email(Some(EndUserEmail::new(token.email.into())))
                 .set_email_verified(token.email_verified);
             let nonce = token.nonce.unwrap_or(start.kept.nonce.expose()).to_owned();
             let claims = CoreIdTokenClaims::new(
@@ -258,10 +284,9 @@ pub(super) mod stand_in {
 #[cfg(test)]
 mod tests {
     use super::{stand_in::*, *};
-    use crate::sign_in::Profile;
 
     fn open(stand_in: &StandIn) -> Box<dyn SignInProvider> {
-        google(stand_in.url(), settings()).unwrap()
+        Box::new(Google::new(stand_in.url(), settings()).unwrap())
     }
 
     #[test]
@@ -281,7 +306,7 @@ mod tests {
         stand_in.hand_out(&start, stand_in.token()).await;
         let expected = Profile {
             subject: "user-1".into(),
-            email: Some("ada@example.com".into()),
+            email: Some("ada@gmail.com".into()),
             email_verified: true,
             name: None,
         };
@@ -290,13 +315,24 @@ mod tests {
 
     #[tokio::test]
     async fn an_email_is_verified_only_if_google_says_so() {
-        for said in [Some(false), None] {
+        for (email, said, verified) in [
+            ("Ada@Gmail.com", Some(true), true),
+            ("ada@gmail.com", Some(false), false),
+            ("ada@gmail.com", None, false),
+            // Google checked it once, but it can have a new owner since.
+            ("ada@example.com", Some(true), false),
+            ("ada@notgmail.com", Some(true), false),
+            ("ada@gmail.com.example.com", Some(true), false),
+        ] {
             let stand_in = StandIn::start("").await;
             let google = open(&stand_in);
             let start = google.start(REDIRECT).await.unwrap();
-            stand_in.hand_out(&start, Token { email_verified: said, ..stand_in.token() }).await;
+            stand_in
+                .hand_out(&start, Token { email, email_verified: said, ..stand_in.token() })
+                .await;
             let profile = google.finish(&back(&start)).await.unwrap();
-            assert!(!profile.email_verified, "{said:?}");
+            assert_eq!(profile.email.as_deref(), Some(email));
+            assert_eq!(profile.email_verified, verified, "{email} {said:?}");
         }
     }
 
