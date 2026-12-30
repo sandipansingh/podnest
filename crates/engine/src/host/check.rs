@@ -5,7 +5,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use podnest_core::{ContainerSpec, Error, Result};
+use podnest_core::{ContainerSpec, Error, Port, Result};
 
 /// Docker refuses less than this.
 const LEAST_MEMORY_MB: u64 = 6;
@@ -42,6 +42,22 @@ pub fn check(spec: &ContainerSpec, private: &[PathBuf]) -> Result<()> {
     }
     if spec.memory_mb < LEAST_MEMORY_MB {
         return Err(Error::invalid("memory_mb", "An app needs a memory limit of at least 6 MB."));
+    }
+    for (i, port) in spec.ports.iter().enumerate() {
+        if port.container == 0 || port.server == 0 {
+            return Err(Error::invalid("ports", "A port is a number from 1 to 65535."));
+        }
+        // Refused even while Caddy is stopped, because it could not start again.
+        if [80, 443].contains(&port.server) {
+            return Err(Error::invalid(
+                "ports",
+                format!("The server's port {} is needed for all websites.", port.server),
+            ));
+        }
+        let twice = |other: &Port| other.server == port.server || other.container == port.container;
+        if spec.ports[..i].iter().any(twice) {
+            return Err(Error::invalid("ports", "A port can be opened only once."));
+        }
     }
     for (name, value) in &spec.env {
         // Checked here because Docker's own message about these repeats the value.
@@ -228,6 +244,22 @@ mod tests {
         // Many ready-made services read the server's time zone. Changing it is another matter.
         mounting_as("/etc/localtime", false, true).unwrap();
         assert_eq!(mounting_as("/etc/localtime", true, false).unwrap_err().code(), "invalid");
+    }
+
+    #[test]
+    fn a_port_is_opened_once() {
+        let opening = |ports: &[(u16, u16)]| {
+            let port = |&(container, server): &(u16, u16)| Port { container, server };
+            let ports = ports.iter().map(port).collect();
+            check(
+                &ContainerSpec { name: "db".into(), memory_mb: 64, ports, ..Default::default() },
+                &[],
+            )
+        };
+        opening(&[(5432, 5432), (8080, 15432)]).unwrap();
+        for ports in [[(1, 2000), (2, 2000)], [(1, 2000), (1, 2001)]] {
+            assert_eq!(opening(&ports).unwrap_err().code(), "invalid");
+        }
     }
 
     #[test]
