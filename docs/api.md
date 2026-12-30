@@ -32,6 +32,7 @@ Errors always have one shape:
 | `signed_out` | 401 | No valid session or key |
 | `forbidden` | 403 | The permission is missing. The message names it |
 | `sign_in_again` | 403 | Changing how you sign in needs a sign-in from the last 10 minutes. After it, send the same request again |
+| `company_login_needed` | 403 | The password, code or passkey was right, but the person's team allows only company login |
 | `not_found` | 404 | It does not exist, or the caller may not know that it does |
 | `conflict` | 409 | Something newer is in the way. The message says what |
 | `too_many` | 429 | Too many tries |
@@ -79,6 +80,8 @@ form by itself. Adding an integration needs no dashboard work.
   the device has already checked a finger, a face or a PIN.
 - **Two-factor codes:** `POST /me/two-factor` gives the secret and changes nothing. They are on after
   `POST /me/two-factor/confirm` with a first code, which also gives 10 recovery codes.
+- **Only company login:** if a team allows nothing else, its people cannot sign in with a password or
+  a passkey. Owners of that team still can, so that they can repair a company login that is broken.
 
 ## Permissions
 

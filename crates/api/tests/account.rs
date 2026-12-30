@@ -5,6 +5,7 @@ mod common;
 use std::{sync::Arc, time::Duration};
 
 use common::{Reply, Web};
+use podnest_actions::{Actor, ROLE_ADMIN, ROLE_OWNER, areas::password::ChangePassword, run};
 use podnest_api::guard;
 use podnest_core::{Clock, SystemClock, TestClock};
 use podnest_db::{
@@ -342,4 +343,62 @@ async fn two_factor_codes_can_be_switched_off() {
 #[test]
 fn the_cookie_is_only_for_this_address() {
     assert!(guard::SESSION_COOKIE.starts_with("__Host-"));
+}
+
+async fn ada_id(db: &Db) -> String {
+    users::Entity::find().one(db.read()).await.unwrap().unwrap().id
+}
+
+/// Ada owns her own team, but that says nothing about the strict one.
+#[tokio::test]
+async fn a_team_with_only_company_login_refuses_the_password() {
+    both(|db| async move {
+        let ada = Ada::new(db.clone()).await;
+        let id = ada_id(&db).await;
+        ada.web.join_strict_team(&id, ROLE_ADMIN).await;
+        let refused = ada.try_password(PASSWORD).await;
+        assert!(refused.cookie.is_none());
+        refused.fails(403, "company_login_needed");
+        // Whoever does not know the password learns nothing about it.
+        ada.try_password("not it at all").await.fails(401, "signed_out");
+
+        // A new password does not get around it.
+        let hash = podnest_api::routes::auth::password::hash_password("a new long password".into())
+            .await
+            .unwrap();
+        run(&ada.web.cx, &Actor::system("reset"), ChangePassword::reset(&id, hash)).await.unwrap();
+        ada.try_password("a new long password").await.fails(403, "company_login_needed");
+
+        let events = audit_events::Entity::find().all(db.read()).await.unwrap();
+        let refused = events.iter().filter(|event| event.action == "sign_in.refused");
+        assert_eq!(refused.count(), 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_two_factor_code_does_not_replace_the_company_login() {
+    both(|db| async move {
+        let ada = Ada::new(db.clone()).await;
+        let (secret, _) = ada.two_factor(&ada.sign_in().await).await;
+        // It is also asked in the second step, because the team may have become strict since.
+        let ticket = ada.ticket().await;
+        ada.web.join_strict_team(&ada_id(&db).await, ROLE_ADMIN).await;
+        let body = json!({ "ticket": ticket, "code": ada.code(&secret) });
+        let refused = ada.post("", "/sign-in/two-factor", body).await;
+        assert!(refused.cookie.is_none());
+        refused.fails(403, "company_login_needed");
+    })
+    .await;
+}
+
+/// Otherwise nobody could repair a company login that is broken.
+#[tokio::test]
+async fn the_owner_of_a_team_with_only_company_login_still_gets_in() {
+    both(|db| async move {
+        let ada = Ada::new(db.clone()).await;
+        ada.web.join_strict_team(&ada_id(&db).await, ROLE_OWNER).await;
+        ada.sign_in().await;
+    })
+    .await;
 }

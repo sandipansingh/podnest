@@ -1,10 +1,6 @@
 //! Codes from an authenticator app, as a second step after the password.
 
-use axum::{
-    Json,
-    extract::State,
-    response::{IntoResponse, Response},
-};
+use axum::{Json, extract::State, response::Response};
 use podnest_actions::areas::{
     password::AccountRef,
     two_factor::{self as codes, DisableTwoFactor, EnableTwoFactor, RenewRecoveryCodes, Used},
@@ -16,8 +12,7 @@ use utoipa::ToSchema;
 use utoipa_axum::routes;
 
 use super::password::{
-    Fresh, SignedIn, Visitor, counted_names, record_failed, refused, session_answer, sign_in_done,
-    ticket,
+    Fresh, SignedIn, Visitor, counted_names, record_failed, refused, sign_in_done, ticket,
 };
 use crate::{
     Answer, ApiError, AppState, Body, ChangeAnswer, Changed, PlanOnly, Query, Routes, guard,
@@ -192,9 +187,9 @@ async fn sign_in(
         Used::App => "password and code",
         Used::Recovery => "password and recovery code",
     };
-    let cookie = sign_in_done(&tx, &user.id, &visitor, with, now).await?;
+    let answer = sign_in_done(&tx, &user.id, &visitor, with, now).await?;
     tx.commit().await?;
     state.tries.clear(&account);
     names.iter().skip(1).for_each(|ip| state.tries.right(ip));
-    Ok(session_answer(cookie, user.id).into_response())
+    Ok(answer)
 }

@@ -11,7 +11,7 @@ use std::{
 use axum::{
     Json,
     extract::{Path, State},
-    response::{IntoResponse, Response},
+    response::Response,
 };
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 use podnest_actions::areas::passkeys::{AddPasskey, PasskeyRef, RemovePasskey};
@@ -33,8 +33,7 @@ use webauthn_rs::prelude::{
 };
 
 use super::password::{
-    Fresh, SignedIn, Visitor, counted_names, record_failed, refused, session_answer, sign_in_done,
-    ticket,
+    Fresh, SignedIn, Visitor, counted_names, record_failed, refused, sign_in_done, ticket,
 };
 use crate::{
     Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, PlanOnly, Query, Routes,
@@ -261,10 +260,10 @@ async fn sign_in(
         return Ok(refused("This passkey was not accepted. Try again."));
     };
     passkey.update(&*tx).await?;
-    let cookie = sign_in_done(&tx, &user_id, &visitor, "passkey", now).await?;
+    let answer = sign_in_done(&tx, &user_id, &visitor, "passkey", now).await?;
     tx.commit().await?;
     names.iter().for_each(|ip| state.tries.right(ip));
-    Ok(session_answer(cookie, user_id).into_response())
+    Ok(answer)
 }
 
 /// Whose passkey it is, and what to save about its use. Empty if anything is not right.

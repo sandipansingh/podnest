@@ -5,16 +5,16 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, Secret};
 use podnest_db::{
     WriteTx,
-    entities::{members, sessions, users},
+    entities::{members, sessions, teams, users},
     sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
-        QueryOrder,
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
+        IntoActiveModel, QueryFilter, QueryOrder,
     },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::{Action, Change, Cx, Risk, Target, Undo, register_action};
+use crate::{Action, Change, Cx, ROLE_OWNER, Risk, Target, Undo, register_action};
 
 /// The account of a person, as what a change is about. The record goes to their first team.
 pub async fn account(tx: &WriteTx, user_id: &str) -> Result<Target> {
@@ -35,6 +35,23 @@ pub async fn account(tx: &WriteTx, user_id: &str) -> Result<Target> {
 pub async fn find_user(tx: &WriteTx, user_id: &str) -> Result<users::Model> {
     let user = users::Entity::find_by_id(user_id).one(&**tx).await?;
     user.ok_or_else(|| Error::not_found("user"))
+}
+
+/// Whether one of the person's teams allows only company login. Then no password, code or passkey
+/// lets them in.
+///
+/// An Owner of that team is let in, or nobody could repair a company login that is broken.
+pub async fn needs_company_login(db: &impl ConnectionTrait, user_id: &str) -> Result<bool> {
+    let joined =
+        members::Entity::find().filter(members::Column::UserId.eq(user_id)).all(db).await?;
+    let strict = teams::Entity::find()
+        .filter(teams::Column::Id.is_in(joined.iter().map(|member| &member.team_id)))
+        .filter(teams::Column::RequireSso.eq(true))
+        .all(db)
+        .await?;
+    let owns =
+        |member: &members::Model| member.role_id == ROLE_OWNER && member.project_id.is_none();
+    Ok(strict.iter().any(|team| !joined.iter().any(|one| one.team_id == team.id && owns(one))))
 }
 
 #[derive(Debug, Serialize)]

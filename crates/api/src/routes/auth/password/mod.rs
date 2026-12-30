@@ -17,7 +17,7 @@ use axum::{
 };
 use podnest_actions::{
     Actor, ActorKind, Change, ROLE_OWNER, Target,
-    areas::password::{AccountRef, ChangePassword, account},
+    areas::password::{AccountRef, ChangePassword, account, needs_company_login},
     record, set_instance_team,
 };
 use podnest_core::{Error, OrInternal, Result, Secret, clean_name, new_id, slug};
@@ -249,8 +249,7 @@ async fn sign_in(
         let ticket = two_factor::first_step(&state, &user)?;
         (StatusCode::ACCEPTED, Json(CodeNeeded { ticket })).into_response()
     } else {
-        let cookie = sign_in_done(&tx, &user.id, &visitor, "password", now).await?;
-        session_answer(cookie, user.id).into_response()
+        sign_in_done(&tx, &user.id, &visitor, "password", now).await?
     };
     tx.commit().await?;
     state.tries.clear(&email);
@@ -377,8 +376,9 @@ pub(super) async fn record_failed(
     Ok(())
 }
 
-/// Records a sign-in and starts the session. `with` says how, such as "passkey". Returns the
-/// `Set-Cookie` header.
+/// Ends every sign-in that is not a company login: starts the session, or refuses because a team of
+/// the person allows only company login. `with` says how, such as "passkey". Commit in both cases,
+/// so that it is recorded.
 ///
 /// Check before it that the person is not disabled. After a password it needs a two-factor code
 /// if they are on.
@@ -388,11 +388,18 @@ pub async fn sign_in_done(
     visitor: &Visitor,
     with: &str,
     now_ms: i64,
-) -> Result<String> {
+) -> Result<Response> {
     let actor = Actor::person(user_id, known(visitor));
     let change = Change { after: json!({ "with": with }), ..Default::default() };
-    record(tx, &actor, "sign_in", &account(tx, user_id).await?, &change).await?;
-    start_session(tx, user_id, visitor, now_ms).await
+    let target = account(tx, user_id).await?;
+    if needs_company_login(&**tx, user_id).await? {
+        record(tx, &actor, "sign_in.refused", &target, &change).await?;
+        let message = "Your team allows only company login. Sign in with your company account.";
+        return Ok(crate::answer::error(403, "company_login_needed", message, None));
+    }
+    record(tx, &actor, "sign_in", &target, &change).await?;
+    let cookie = start_session(tx, user_id, visitor, now_ms).await?;
+    Ok(session_answer(cookie, user_id.to_owned()).into_response())
 }
 
 /// The answer to a sign-in that worked.
@@ -400,7 +407,9 @@ pub fn session_answer(cookie: String, user_id: String) -> impl IntoResponse {
     ([(header::SET_COOKIE, cookie)], Json(SignedIn { user_id }))
 }
 
-/// Makes a session and returns the `Set-Cookie` header for it. Every way to sign in ends here.
+/// Makes a session and returns the `Set-Cookie` header for it. Only setup and company login call this
+/// themselves. Every other way to sign in ends in [`sign_in_done`].
+///
 /// It replaces the session that this browser had for the same person.
 pub async fn start_session(
     tx: &WriteTx,

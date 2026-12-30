@@ -3,10 +3,15 @@
 mod common;
 
 use common::{Reply, Web};
+use podnest_actions::{ROLE_ADMIN, ROLE_OWNER};
+use podnest_core::new_id;
 use podnest_db::{
-    entities::{passkeys, users},
+    Db,
+    entities::{linked_accounts, passkeys, sso_connections, users},
+    kinds::SsoKind,
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
     testing::both,
+    values::Json,
 };
 use serde_json::{Value, json};
 use webauthn_authenticator_rs::{WebauthnAuthenticator, softpasskey::SoftPasskey};
@@ -188,6 +193,71 @@ async fn a_passkey_can_be_removed_but_not_the_last_way_in() {
         web.call("", "POST /sign-in/passkey", body).await.fails(401, "signed_out");
         let body = answer(&web, &mut second, HOME).await;
         web.call("", "POST /sign-in/passkey", body).await.is(200);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_team_with_only_company_login_refuses_the_passkey() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        for (person, role, status) in
+            [(&team.member, ROLE_ADMIN, 403), (&team.admin, ROLE_OWNER, 200)]
+        {
+            let mut phone = Phone::new();
+            let cookie = web.fresh_session(person).await;
+            add(&web, &cookie, &mut phone, "My phone").await.is(200);
+            web.join_strict_team(&person.id, role).await;
+            let body = answer(&web, &mut phone, HOME).await;
+            let done = web.call("", "POST /sign-in/passkey", body).await;
+            assert_eq!(done.cookie.is_some(), status == 200);
+            let done = done.is(status);
+            if status == 403 {
+                assert_eq!(done["error"]["code"], "company_login_needed");
+            }
+        }
+    })
+    .await;
+}
+
+async fn connect(db: &Db, team: &str, user: &str, enabled: bool) {
+    let tx = db.begin_write().await.unwrap();
+    let id = new_id("sso");
+    sso_connections::Entity::insert(sso_connections::ActiveModel {
+        id: Set(id.clone()),
+        team_id: Set(team.to_owned()),
+        kind: Set(SsoKind::Oidc),
+        name: Set("Acme".to_owned()),
+        settings_sealed: Set("x".to_owned().into()),
+        domains: Set(Json(json!([]))),
+        enabled: Set(enabled),
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    linked_accounts::Entity::insert(linked_accounts::ActiveModel {
+        id: Set(new_id("lnk")),
+        user_id: Set(user.to_owned()),
+        provider: Set(format!("sso:{id}:confirmed")),
+        subject: Set(id),
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_company_login_that_is_off_is_no_way_in() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let cookie = web.fresh_session(&team.member).await;
+        let done = add(&web, &cookie, &mut Phone::new(), "My phone").await.is(200);
+        let remove = format!("DELETE /me/passkeys/{}", done["id"].as_str().unwrap());
+        connect(&db, &team.id, &team.member.id, false).await;
+        web.call(&cookie, &remove, Value::Null).await.fails(409, "conflict");
+        connect(&db, &team.id, &team.member.id, true).await;
+        web.call(&cookie, &remove, Value::Null).await.is(200);
     })
     .await;
 }
