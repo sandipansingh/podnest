@@ -1,0 +1,7 @@
+{
+  "name": "podnest-sample-node",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=22.12.0" }
+}
