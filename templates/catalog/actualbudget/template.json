@@ -43,5 +43,6 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/actualbudget"
-  }
+  },
+  "fixed": true
 }
