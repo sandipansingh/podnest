@@ -14,13 +14,10 @@ They win over your own assumptions. [docs/data-model.md](docs/data-model.md) and
 
 ## Commands
 
-`make dev` says "not built yet" until the later tasks of the
-[foundation plan](docs/plans/foundation.md) are merged.
-
 | Command | Does |
 |---|---|
 | `make setup` | Installs what the other commands need |
-| `make dev` | Runs `web`, `engine`, Caddy and the dashboard on this machine |
+| `make dev` | Runs `web`, `engine`, Caddy and the dashboard on this machine, at http://localhost:5173 |
 | `make check` | Format, lint and all tests on SQLite and PostgreSQL. Run it before every pull request |
 | `make quick` | Only format and shared-folder checks, in seconds |
 | `make format` | Formats all code. `cargo fmt` misses the areas' files |
