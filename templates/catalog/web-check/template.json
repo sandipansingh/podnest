@@ -1,0 +1,43 @@
+{
+  "slug": "web-check",
+  "name": "Web Check",
+  "description": "All-in-one OSINT tool for analysing any website",
+  "category": "monitoring",
+  "tags": [
+    "osint",
+    "website",
+    "analysis"
+  ],
+  "docs": "https://github.com/lissy93/web-check",
+  "version": "2.4.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/web-check.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_WEBCHECK",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_WEBCHECK_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_WEBCHECK}"
+    }
+  ],
+  "web": [
+    {
+      "service": "web-check",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_WEBCHECK",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/web-check"
+  }
+}

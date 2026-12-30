@@ -1,0 +1,43 @@
+{
+  "slug": "ampache",
+  "name": "Ampache",
+  "description": "Ampache is a web-based audio/video streaming application and file manager allowing you to access your music & videos from anywhere, using almost any internet enabled device.",
+  "category": "media",
+  "tags": [
+    "media",
+    "music",
+    "streaming"
+  ],
+  "docs": "https://github.com/ampache/ampache/wiki",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/ampache",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "media_path",
+      "value": "/path/to/your/media"
+    },
+    {
+      "name": "MEDIA_PATH",
+      "value": "${media_path}"
+    }
+  ],
+  "web": [
+    {
+      "service": "ampache",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

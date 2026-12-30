@@ -1,0 +1,63 @@
+{
+  "slug": "rustfs",
+  "name": "RustFS",
+  "description": "RustFS is a high-performance, S3-compatible distributed object storage system built in Rust. 2.3x faster than MinIO for small objects, with full S3 API compatibility.",
+  "category": "storage",
+  "tags": [
+    "storage",
+    "s3",
+    "object-storage",
+    "rust"
+  ],
+  "docs": "https://docs.rustfs.com/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/rustfs",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "console_domain",
+      "make": "domain"
+    },
+    {
+      "name": "api_domain",
+      "make": "domain"
+    },
+    {
+      "name": "access_key",
+      "value": "rustfsadmin"
+    },
+    {
+      "name": "secret_key",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "RUSTFS_ACCESS_KEY",
+      "value": "${access_key}"
+    },
+    {
+      "name": "RUSTFS_SECRET_KEY",
+      "value": "${secret_key}"
+    }
+  ],
+  "web": [
+    {
+      "service": "rustfs",
+      "port": 9001,
+      "domain": "console_domain",
+      "path": "/"
+    },
+    {
+      "service": "rustfs",
+      "port": 9000,
+      "domain": "api_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

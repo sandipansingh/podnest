@@ -1,0 +1,50 @@
+# Changed by Podnest's converter from dokploy blueprints/flagsmith (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+volumes:
+  pgdata: null
+services:
+  postgres:
+    image: postgres:15.5-alpine
+    environment:
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD}
+      POSTGRES_DB: flagsmith
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -d flagsmith -U postgres
+      interval: 2s
+      timeout: 2s
+      retries: 20
+      start_period: 20s
+    restart: unless-stopped
+  flagsmith:
+    image: docker.flagsmith.com/flagsmith/flagsmith:2.177.1
+    environment:
+      DATABASE_URL: postgresql://postgres:${DATABASE_PASSWORD}@postgres:5432/flagsmith
+      USE_POSTGRES_FOR_ANALYTICS: "true"
+      ENVIRONMENT: production
+      DJANGO_ALLOWED_HOSTS: "*"
+      FLAGSMITH_DOMAIN: ${FLAGSMITH_DOMAIN:-localhost:8000}
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY}
+      TASK_RUN_METHOD: TASK_PROCESSOR
+      PROMETHEUS_ENABLED: "true"
+    expose:
+      - 8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+  flagsmith-task-processor:
+    image: docker.flagsmith.com/flagsmith/flagsmith:2.177.1
+    environment:
+      DATABASE_URL: postgresql://postgres:${DATABASE_PASSWORD}@postgres:5432/flagsmith
+      USE_POSTGRES_FOR_ANALYTICS: "true"
+      DJANGO_ALLOWED_HOSTS: "*"
+      PROMETHEUS_ENABLED: "true"
+    expose:
+      - 8000
+    depends_on:
+      - flagsmith
+    command: run-task-processor
+    restart: unless-stopped

@@ -1,0 +1,54 @@
+{
+  "slug": "nakama",
+  "name": "Nakama",
+  "description": "AI agent platform for teams: a shared workspace where agents get their own tools, skills, memory and channels (Telegram, WhatsApp, Discord, Slack) with orgs, invites and roles built in.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "agents",
+    "automation"
+  ],
+  "docs": "https://ahmadrosid.github.io/nakama/",
+  "version": "0.4.71",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/nakama",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "docker_socket"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "nakama_secrets_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "NAKAMA_HOST",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "NAKAMA_SECRETS_KEY",
+      "value": "${nakama_secrets_key}"
+    },
+    {
+      "name": "NAKAMA_VERSION",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "nakama",
+      "port": 4310,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

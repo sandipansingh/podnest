@@ -1,0 +1,44 @@
+{
+  "slug": "gitea-sqlite",
+  "name": "Gitea (SQLite)",
+  "description": "Self-hosted Git service using SQLite for a simple one-container setup.",
+  "category": "git",
+  "tags": [
+    "git",
+    "scm",
+    "developer-tools",
+    "self-hosted"
+  ],
+  "docs": "https://docs.gitea.com/",
+  "version": "1.24.4",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/gitea-sqlite",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "USER_UID",
+      "value": "1000"
+    },
+    {
+      "name": "USER_GID",
+      "value": "1000"
+    }
+  ],
+  "web": [
+    {
+      "service": "gitea",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

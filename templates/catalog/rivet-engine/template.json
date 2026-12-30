@@ -1,0 +1,47 @@
+{
+  "slug": "rivet-engine",
+  "name": "Rivet Engine",
+  "description": "Build and scale stateful workloads with long-lived processes",
+  "category": "development",
+  "tags": [
+    "stateful",
+    "actors",
+    "realtime",
+    "backend",
+    "serverless",
+    "postgresql"
+  ],
+  "docs": "https://www.rivet.dev/docs",
+  "version": "3.1.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/rivet-engine.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_RIVET",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_RIVET_6420",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_RIVET}"
+    },
+    {
+      "name": "SERVICE_BASE64_TOKEN",
+      "make": "string",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "rivet-engine",
+      "port": 6420,
+      "domain": "SERVICE_FQDN_RIVET",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,11 @@
+# Changed by Podnest's converter from dokploy blueprints/spacedrive (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  server:
+    image: ghcr.io/spacedriveapp/spacedrive/server:latest
+    expose:
+      - 8080
+    environment:
+      - SD_AUTH=${SD_USERNAME}:${SD_PASSWORD}
+    volumes:
+      - /var/spacedrive:/var/spacedrive
+    restart: unless-stopped

@@ -1,0 +1,52 @@
+{
+  "slug": "flaresolverr",
+  "name": "FlareSolverr",
+  "description": "FlareSolverr is a proxy server to bypass Cloudflare and DDoS-GUARD protection.",
+  "category": "proxy",
+  "tags": [
+    "proxy",
+    "cloudflare",
+    "bypass",
+    "ddos-guard"
+  ],
+  "docs": "https://github.com/FlareSolverr/FlareSolverr",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/flaresolverr",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "value": "info"
+    },
+    {
+      "name": "LOG_HTML",
+      "value": "false"
+    },
+    {
+      "name": "CAPTCHA_SOLVER",
+      "value": "none"
+    },
+    {
+      "name": "TZ",
+      "value": "Europe/London"
+    }
+  ],
+  "web": [
+    {
+      "service": "flaresolverr",
+      "port": 8191,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

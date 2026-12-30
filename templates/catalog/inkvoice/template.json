@@ -1,0 +1,62 @@
+{
+  "slug": "inkvoice",
+  "name": "Inkvoice",
+  "description": "Open-source invoicing for freelancers and small teams: invoices, online payments (Stripe & PayPal), expenses, multi-currency and reports.",
+  "category": "invoicing",
+  "tags": [
+    "invoicing",
+    "billing",
+    "finance",
+    "self-hosted"
+  ],
+  "docs": "https://docs.inkvoice.app",
+  "version": "0.3.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/inkvoice",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_user",
+      "value": "admin"
+    },
+    {
+      "name": "admin_pass",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "jwt_secret",
+      "make": "password",
+      "length": 48
+    },
+    {
+      "name": "ADMIN_USER",
+      "value": "${admin_user}"
+    },
+    {
+      "name": "ADMIN_PASS",
+      "value": "${admin_pass}"
+    },
+    {
+      "name": "JWT_SECRET",
+      "value": "${jwt_secret}"
+    }
+  ],
+  "web": [
+    {
+      "service": "inkvoice",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

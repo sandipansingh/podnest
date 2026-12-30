@@ -1,0 +1,119 @@
+{
+  "slug": "snapp",
+  "name": "Snapp",
+  "description": "Snapp is a self-hosted screenshot sharing service with user management and authentication.",
+  "category": "screenshot",
+  "tags": [
+    "screenshot",
+    "sharing",
+    "self-hosted",
+    "authentication"
+  ],
+  "docs": "https://github.com/UraniaDev/snapp",
+  "version": "0.9-rc-020",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/snapp",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "token_secret",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "DATABASE_URL",
+      "value": "file:./db.sqlite"
+    },
+    {
+      "name": "DATABASE_PROVIDER",
+      "value": "sqlite"
+    },
+    {
+      "name": "DISABLED_EMAIL_AND_PASSWORD",
+      "value": "false"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "value": "debug"
+    },
+    {
+      "name": "ORIGIN",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "PORT",
+      "value": "3000"
+    },
+    {
+      "name": "ADMIN_USERNAME",
+      "value": "admin"
+    },
+    {
+      "name": "ADMIN_EMAIL",
+      "value": "info@example.org"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "ADMIN_PASSWORD",
+      "value": "${PODNEST_1}"
+    },
+    {
+      "name": "TOKEN_SECRET",
+      "value": "${token_secret}"
+    },
+    {
+      "name": "ENABLE_SIGNUP",
+      "value": "true"
+    },
+    {
+      "name": "ENABLED_MFA",
+      "value": "false"
+    },
+    {
+      "name": "PUBLIC_URL",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "APPNAME",
+      "value": "Snapp"
+    },
+    {
+      "name": "PUBLIC_EXTRA_GROUPS_EDITABLE",
+      "value": "true"
+    },
+    {
+      "name": "URLS_VIA_GROUPS_ONLY",
+      "value": "false"
+    },
+    {
+      "name": "HOST",
+      "value": "0.0.0.0"
+    }
+  ],
+  "web": [
+    {
+      "service": "snapp",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "files/snapp-db/db.sqlite",
+      "content": "# SQLite database file for Snapp\n"
+    }
+  ]
+}

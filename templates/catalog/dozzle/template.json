@@ -1,0 +1,46 @@
+{
+  "slug": "dozzle",
+  "name": "Dozzle",
+  "description": "Dozzle is a simple and lightweight web UI for Docker logs.",
+  "category": "devtools",
+  "tags": [
+    "dozzle",
+    "docker",
+    "logs",
+    "web-ui"
+  ],
+  "docs": "https://dozzle.dev/guide/getting-started#running-with-docker",
+  "version": "v11.4.3",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/dozzle.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "docker_socket"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_DOZZLE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_DOZZLE_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_DOZZLE}"
+    }
+  ],
+  "web": [
+    {
+      "service": "dozzle",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_DOZZLE",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/dozzle"
+  }
+}

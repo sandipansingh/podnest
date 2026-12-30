@@ -1,0 +1,61 @@
+{
+  "slug": "blender",
+  "name": "Blender",
+  "description": "Blender is a free and open-source 3D creation suite. It supports the entire 3D pipelineâ€”modeling, rigging, animation, simulation, rendering, compositing and motion tracking, video editing and 2D animation pipeline.",
+  "category": "3d",
+  "tags": [
+    "3d",
+    "rendering",
+    "animation"
+  ],
+  "docs": "https://docs.blender.org/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/blender",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "gpu"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "PUID",
+      "value": "1000"
+    },
+    {
+      "name": "PGID",
+      "value": "1000"
+    },
+    {
+      "name": "TZ",
+      "value": "Etc/UTC"
+    },
+    {
+      "name": "SUBFOLDER",
+      "value": "/"
+    },
+    {
+      "name": "NVIDIA_VISIBLE_DEVICES",
+      "value": "all"
+    },
+    {
+      "name": "NVIDIA_DRIVER_CAPABILITIES",
+      "value": "all"
+    }
+  ],
+  "web": [
+    {
+      "service": "blender",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

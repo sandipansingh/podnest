@@ -1,0 +1,27 @@
+# Changed by Podnest's converter from coolify templates/compose/mailpit.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  mailpit:
+    image: axllent/mailpit:v1.33.1
+    ports:
+      - 1025:1025
+    volumes:
+      - mailpit-data:/data
+      - ./files/htpasswd:/data/htpasswd
+    environment:
+      SERVICE_URL_MAILPIT_8025: ${SERVICE_URL_MAILPIT_8025}
+      MP_MAX_MESSAGES: "5000"
+      MP_DATABASE: /data/mailpit.db
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+      MP_UI_AUTH_FILE: /data/htpasswd
+    healthcheck:
+      test:
+        - CMD
+        - /mailpit
+        - readyz
+      interval: 5s
+      timeout: 20s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  mailpit-data: null

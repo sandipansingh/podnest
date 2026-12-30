@@ -1,0 +1,40 @@
+{
+  "slug": "next-image-transformation",
+  "name": "Next Image Transformation",
+  "description": "Next Image Transformation is an open-source, self-hostable image optimization service — a drop-in replacement for Vercel's Next.js Image Optimization. A Bun API translates requests for the bundled imgproxy service, resizing, cropping and converting images on the fly.",
+  "category": "images",
+  "tags": [
+    "images",
+    "optimization",
+    "nextjs",
+    "imgproxy"
+  ],
+  "docs": "https://github.com/coollabsio/next-image-transformation#readme",
+  "version": "0.0.3",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/next-image-transformation",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "next-image-transformation",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/next-image-transformation.yaml"
+  }
+}

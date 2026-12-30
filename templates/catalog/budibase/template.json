@@ -1,0 +1,106 @@
+{
+  "slug": "budibase",
+  "name": "Budibase",
+  "description": "Low code platform for building business apps and workflows in minutes. Supports PostgreSQL, MySQL, MSSQL, MongoDB, Rest API, Docker, K8s, and more.",
+  "category": "automation",
+  "tags": [
+    "budibase",
+    "low-code",
+    "business-apps",
+    "workflow",
+    "automation",
+    "postgresql",
+    "mysql",
+    "mssql",
+    "mongodb",
+    "docker",
+    "kubernetes"
+  ],
+  "docs": "https://docs.budibase.com/docs/docker-compose",
+  "version": "v4.0.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/budibase.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_BUDIBASE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_BUDIBASE_10000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_BUDIBASE}"
+    },
+    {
+      "name": "SERVICE_USER_COUCHDB",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_COUCHDB",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_MINIO",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MINIO",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_BASE64_128_BUDIBASE",
+      "make": "string",
+      "length": 128
+    },
+    {
+      "name": "BUDIBASE_ENVIRONMENT",
+      "make": "input",
+      "value": "PRODUCTION"
+    },
+    {
+      "name": "SERVICE_BASE64_64_BUDIBASEAPI",
+      "make": "string",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_BASE64_64_BUDIBASE",
+      "make": "string",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_BASE64_64_BUDIBASEJWT",
+      "make": "string",
+      "length": 64
+    },
+    {
+      "name": "ENABLE_ANALYTICS",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "SERVICE_PASSWORD_REDIS",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "proxy-service",
+      "port": 10000,
+      "domain": "SERVICE_FQDN_BUDIBASE",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/budibase"
+  }
+}

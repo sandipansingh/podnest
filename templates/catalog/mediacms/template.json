@@ -1,0 +1,55 @@
+{
+  "slug": "mediacms",
+  "name": "MediaCMS",
+  "description": "MediaCMS is an open-source video and media CMS. It is a modern, full-featured solution for managing and streaming media content.",
+  "category": "media",
+  "tags": [
+    "media",
+    "video",
+    "cms",
+    "streaming",
+    "self-hosted"
+  ],
+  "docs": "https://docs.mediacms.io/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/mediacms",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "web",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

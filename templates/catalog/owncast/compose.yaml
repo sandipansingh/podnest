@@ -1,0 +1,12 @@
+# Changed by Podnest's converter from dokploy blueprints/owncast (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  owncast:
+    image: owncast/owncast:latest
+    restart: unless-stopped
+    volumes:
+      - owncast-data:/app/data
+    expose:
+      - 8080
+      - 1935
+volumes:
+  owncast-data: {}

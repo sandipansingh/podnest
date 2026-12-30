@@ -1,0 +1,50 @@
+# Changed by Podnest's converter from dokploy blueprints/marblesend (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  marblesend:
+    image: ghcr.io/marblesend/marblesend:1.10.7
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      MARBLESEND_SETUP_TOKEN: ${SETUP_TOKEN}
+    volumes:
+      - marblesend-app:/var/www/html
+    depends_on:
+      db:
+        condition: service_healthy
+  worker:
+    image: ghcr.io/marblesend/marblesend:1.10.7
+    restart: unless-stopped
+    user: www-data
+    entrypoint:
+      - sh
+      - -c
+    command:
+      - while true; do if [ -f /var/www/html/app/config/config.php ]; then php /var/www/html/worker.php; fi; sleep 60; done
+    volumes:
+      - marblesend-app:/var/www/html
+    depends_on:
+      - marblesend
+      - db
+  db:
+    image: mariadb:10.11
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: marblesend
+      MARIADB_USER: marblesend
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    volumes:
+      - marblesend-db:/var/lib/mysql
+    healthcheck:
+      test:
+        - CMD
+        - healthcheck.sh
+        - --connect
+        - --innodb_initialized
+      interval: 10s
+      timeout: 5s
+      retries: 10
+volumes:
+  marblesend-app: {}
+  marblesend-db: {}

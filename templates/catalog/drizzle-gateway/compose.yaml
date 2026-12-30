@@ -1,0 +1,13 @@
+# Changed by Podnest's converter from dokploy blueprints/drizzle-gateway (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  drizzle-gateway:
+    image: ghcr.io/drizzle-team/gateway:latest
+    restart: always
+    environment:
+      PORT: "4983"
+      STORE_PATH: /app
+      MASTERPASS: ${MASTERPASS}
+    volumes:
+      - drizzle-gateway:/app
+volumes:
+  drizzle-gateway: null

@@ -1,0 +1,57 @@
+{
+  "slug": "fmd-server",
+  "name": "FMD Server",
+  "description": "A server to communicate with the FMD Android app, to locate and control your devices.",
+  "category": "phone",
+  "tags": [
+    "phone",
+    "security",
+    "gps",
+    "location"
+  ],
+  "docs": "https://fmd-foss.org/docs/fmd-server/overview",
+  "version": "0.16.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/fmd-server",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "registration_token",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "FMD_REGISTRATIONTOKEN",
+      "value": "${registration_token}"
+    },
+    {
+      "name": "FMD_USERIDLENGTH",
+      "value": "5"
+    },
+    {
+      "name": "FMD_MAXSAVEDLOC",
+      "value": "1000"
+    },
+    {
+      "name": "FMD_MAXSAVEDPIC",
+      "value": "10"
+    }
+  ],
+  "web": [
+    {
+      "service": "fmd-server",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

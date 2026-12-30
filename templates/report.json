@@ -1,0 +1,151 @@
+{
+  "listed": 956,
+  "from_dokploy": 622,
+  "from_coolify": 334,
+  "skipped": [
+    {
+      "slug": "almog-evolution-api",
+      "reason": "almog-evolution-api has to build its image"
+    },
+    {
+      "slug": "azimutt",
+      "reason": "hidden by its own project"
+    },
+    {
+      "slug": "brightbean-studio",
+      "reason": "migrate has to build its image"
+    },
+    {
+      "slug": "budge",
+      "reason": "hidden by its own project"
+    },
+    {
+      "slug": "chaskiq",
+      "reason": "hidden by its own project"
+    },
+    {
+      "slug": "creed",
+      "reason": "creed has to build its image"
+    },
+    {
+      "slug": "edgedb",
+      "reason": "hidden by its own project"
+    },
+    {
+      "slug": "emdash",
+      "reason": "emdash has to build its image"
+    },
+    {
+      "slug": "fitv-video-starter",
+      "reason": "fitv-video-starter has to build its image"
+    },
+    {
+      "slug": "harbor",
+      "reason": "harbor-init has to build its image"
+    },
+    {
+      "slug": "heyo-docs",
+      "reason": "heyo-docs has to build its image"
+    },
+    {
+      "slug": "keygen-ce",
+      "reason": "portal has to build its image"
+    },
+    {
+      "slug": "kokoro-tts",
+      "reason": "kokoro-tts has to build its image"
+    },
+    {
+      "slug": "litequeen",
+      "reason": "hidden by its own project"
+    },
+    {
+      "slug": "mautic5",
+      "reason": "hidden by its own project"
+    },
+    {
+      "slug": "minio-community-edition",
+      "reason": "hidden by its own project"
+    },
+    {
+      "slug": "multica",
+      "reason": "backend has to build its image"
+    },
+    {
+      "slug": "nebulynk",
+      "reason": "frontend has to build its image"
+    },
+    {
+      "slug": "nod",
+      "reason": "nod reads an env file that is not there"
+    },
+    {
+      "slug": "observium",
+      "reason": "hidden by its own project"
+    },
+    {
+      "slug": "opendots",
+      "reason": "opendots has to build its image"
+    },
+    {
+      "slug": "openstatus",
+      "reason": "db-migrate has to build its image"
+    },
+    {
+      "slug": "orangehrm",
+      "reason": "hidden by its own project"
+    },
+    {
+      "slug": "orca-server",
+      "reason": "orca-server has to build its image"
+    },
+    {
+      "slug": "owncloud",
+      "reason": "hidden by its own project"
+    },
+    {
+      "slug": "pingvinshare-with-clamav",
+      "reason": "hidden by its own project"
+    },
+    {
+      "slug": "pocketpress",
+      "reason": "pocketpress has to build its image"
+    },
+    {
+      "slug": "snapdrop",
+      "reason": "hidden by its own project"
+    },
+    {
+      "slug": "soketi-app-manager",
+      "reason": "hidden by its own project"
+    },
+    {
+      "slug": "streamflow",
+      "reason": "streamflow has to build its image"
+    },
+    {
+      "slug": "trypost",
+      "reason": "trypost has to build its image"
+    },
+    {
+      "slug": "vvveb",
+      "reason": "hidden by its own project"
+    },
+    {
+      "slug": "vvveb-with-mariadb",
+      "reason": "hidden by its own project"
+    },
+    {
+      "slug": "vvveb-with-mysql",
+      "reason": "hidden by its own project"
+    },
+    {
+      "slug": "xsshunter",
+      "reason": "xsshunterexpress-service has to build its image"
+    },
+    {
+      "slug": "zep",
+      "reason": "hidden by its own project"
+    }
+  ]
+}

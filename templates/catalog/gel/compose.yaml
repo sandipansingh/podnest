@@ -1,0 +1,17 @@
+# Changed by Podnest's converter from dokploy blueprints/gel (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  gel:
+    image: geldata/gel:6
+    restart: unless-stopped
+    expose:
+      - 5656
+    environment:
+      - GEL_SERVER_SECURITY=${GEL_SERVER_SECURITY}
+      - GEL_SERVER_PASSWORD=${GEL_SERVER_PASSWORD}
+      - GEL_SERVER_TLS_CERT_MODE=generate_self_signed
+      - GEL_SERVER_HTTP_ENDPOINT_SECURITY=optional
+      - GEL_SERVER_ADMIN_UI=enabled
+    volumes:
+      - gel-data:/var/lib/gel/data
+volumes:
+  gel-data: {}

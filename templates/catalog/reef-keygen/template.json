@@ -1,0 +1,40 @@
+{
+  "slug": "reef-keygen",
+  "name": "Reef Chain - Keys Generator",
+  "description": "Generates 3 Validators keys for a custom Reef Chain cluster",
+  "category": "reef-chain",
+  "tags": [
+    "reef-chain",
+    "keys generator",
+    "self-hosted",
+    "keys"
+  ],
+  "docs": "https://docs.reef.io/",
+  "version": "1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/reef-keygen",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "PORT",
+      "value": "48765"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "reef-keygen",
+      "port": 48765,
+      "domain": "PODNEST_1",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

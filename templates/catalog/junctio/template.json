@@ -1,0 +1,54 @@
+{
+  "slug": "junctio",
+  "name": "Junctio",
+  "description": "Self-hosted MCP gateway that puts stdio, Docker and remote MCP servers behind one endpoint per client, with API key or OAuth downstream auth and upstream tokens refreshed before they expire.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "mcp",
+    "gateway",
+    "oauth",
+    "developer-tools"
+  ],
+  "docs": "https://junctio.org/docs/",
+  "version": "0.3.3",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/junctio",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "junctio_secret",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "JUNCTIO_SECRET",
+      "value": "${junctio_secret}"
+    },
+    {
+      "name": "JUNCTIO_BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "JUNCTIO_TRUST_PROXY",
+      "value": "true"
+    }
+  ],
+  "web": [
+    {
+      "service": "junctio",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

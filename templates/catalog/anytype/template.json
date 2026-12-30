@@ -1,0 +1,25 @@
+{
+  "slug": "anytype",
+  "name": "Anytype",
+  "description": "Anytype is a private, offline-first app for notes and personal knowledge. Self-host it on your own server with Dokploy, which deploys Anytype as a Docker Compose service in a few clicks.",
+  "category": "note-taking",
+  "tags": [
+    "note-taking",
+    "local-first",
+    "peer-to-peer"
+  ],
+  "docs": "https://doc.anytype.io/anytype-docs",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/anytype",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [],
+  "web": [],
+  "files": []
+}

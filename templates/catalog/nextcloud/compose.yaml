@@ -1,0 +1,25 @@
+# Changed by Podnest's converter from coolify templates/compose/nextcloud.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  nextcloud:
+    image: lscr.io/linuxserver/nextcloud:35.0.3
+    environment:
+      SERVICE_URL_NEXTCLOUD_80: ${SERVICE_URL_NEXTCLOUD_80}
+      PUID: "1000"
+      PGID: "1000"
+      TZ: ${TZ:-Europe/Madrid}
+    volumes:
+      - nextcloud-config:/config
+      - nextcloud-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://127.0.0.1:80/status.php
+      interval: 30s
+      timeout: 10s
+      retries: 15
+    restart: unless-stopped
+volumes:
+  nextcloud-config: null
+  nextcloud-data: null

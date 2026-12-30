@@ -1,0 +1,53 @@
+{
+  "slug": "gel",
+  "name": "Gel",
+  "description": "Gel is a next-generation graph-relational database (formerly EdgeDB) with a built-in migration system, expressive query language, and first-class TypeScript/Python support.",
+  "category": "database",
+  "tags": [
+    "database",
+    "graph-database",
+    "edgedb",
+    "typescript"
+  ],
+  "docs": "https://docs.geldata.com/",
+  "version": "6",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/gel",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "gel_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "gel_security",
+      "value": "strict"
+    },
+    {
+      "name": "GEL_SERVER_PASSWORD",
+      "value": "${gel_password}"
+    },
+    {
+      "name": "GEL_SERVER_SECURITY",
+      "value": "${gel_security}"
+    }
+  ],
+  "web": [
+    {
+      "service": "gel",
+      "port": 5656,
+      "domain": "main_domain",
+      "path": "/ui"
+    }
+  ],
+  "files": []
+}

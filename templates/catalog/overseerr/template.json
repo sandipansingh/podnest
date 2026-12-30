@@ -1,0 +1,54 @@
+{
+  "slug": "overseerr",
+  "name": "Overseerr",
+  "description": "Seerr (formerly Overseerr) is a request management and media discovery tool for Jellyfin, Plex, and Emby.",
+  "category": "media",
+  "tags": [
+    "media",
+    "request",
+    "plex",
+    "jellyfin",
+    "emby",
+    "sonarr",
+    "radarr",
+    "seerr"
+  ],
+  "docs": "https://docs.seerr.dev/getting-started/docker",
+  "version": "v3.5.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/overseerr.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_OVERSEERR",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_OVERSEERR_5055",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_OVERSEERR}"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "make": "input",
+      "value": "info"
+    },
+    {
+      "name": "TZ",
+      "make": "input",
+      "value": "America/Toronto"
+    }
+  ],
+  "web": [
+    {
+      "service": "overseerr",
+      "port": 5055,
+      "domain": "SERVICE_FQDN_OVERSEERR",
+      "path": "/"
+    }
+  ],
+  "files": []
+}
