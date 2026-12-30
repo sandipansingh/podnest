@@ -5,6 +5,7 @@
 //! steps: save it, then `apply`.
 
 mod network;
+pub mod tunnel;
 mod volume;
 
 use std::{

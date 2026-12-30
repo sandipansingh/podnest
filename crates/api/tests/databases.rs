@@ -1,14 +1,34 @@
 mod common;
 
+use std::sync::{Arc, Mutex};
+
+use axum::http::HeaderName;
 use common::Web;
+use futures_util::{SinkExt, StreamExt};
 use podnest_actions::{
     Outcome,
     areas::databases::{CreateDatabase, NewDatabase},
     run,
     testing::Team,
 };
-use podnest_db::{Db, entities::*, sea_orm::EntityTrait, testing::both};
+use podnest_api::guard;
+use podnest_db::{
+    Db,
+    entities::*,
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    },
+    testing::both,
+};
 use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream, UnixListener},
+};
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream,
+    tungstenite::{self, Message, client::IntoClientRequest},
+};
 
 /// A database made as `POST /services` does it.
 async fn with_database(db: Db) -> (Web, Team, String) {
@@ -213,6 +233,165 @@ async fn a_stranger_cannot_tell_that_a_database_exists() {
                 web.call(&member, &line(&id), body).await.fails(403, "forbidden");
             }
         }
+    })
+    .await;
+}
+
+/// An `engine` that repeats what it gets, and notes what it was asked for.
+fn stand_in_engine(web: &Web, answer: &'static str) -> Arc<Mutex<Vec<String>>> {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let listener = UnixListener::bind(web.folder.path().join("engine.sock")).unwrap();
+    let notes = asked.clone();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(stream.read_u8().await.unwrap());
+            }
+            let head = String::from_utf8(head).unwrap();
+            if head.contains("/tunnel") {
+                notes.lock().unwrap().push(head.lines().next().unwrap().to_owned());
+            }
+            stream.write_all(answer.as_bytes()).await.unwrap();
+            tokio::spawn(async move {
+                let (mut from, mut to) = stream.split();
+                tokio::io::copy(&mut from, &mut to).await.ok();
+            });
+        }
+    });
+    asked
+}
+
+const CONNECTED: &str =
+    "HTTP/1.1 101 Switching Protocols\r\nconnection: upgrade\r\nupgrade: tcp\r\n\r\n";
+
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+/// Opens a tunnel over a real connection. The error is the status and the answer.
+async fn tunnel(web: &Web, id: &str, headers: &[(&str, &str)]) -> Result<Socket, (u16, String)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(axum::serve(listener, web.router.clone()).into_future());
+    let mut request =
+        format!("ws://{address}/api/v1/databases/{id}/tunnel").into_client_request().unwrap();
+    for (name, value) in headers {
+        let name = HeaderName::from_bytes(name.as_bytes()).unwrap();
+        request.headers_mut().insert(name, value.parse().unwrap());
+    }
+    match tokio_tungstenite::connect_async(request).await {
+        Ok((socket, _)) => Ok(socket),
+        Err(tungstenite::Error::Http(answer)) => {
+            let body = answer.body().clone().unwrap_or_default();
+            Err((answer.status().as_u16(), String::from_utf8(body).unwrap()))
+        }
+        Err(error) => panic!("{error}"),
+    }
+}
+
+async fn opened(web: &Web) -> Vec<audit_events::Model> {
+    audit_events::Entity::find()
+        .filter(audit_events::Column::Action.eq("databases.tunnel"))
+        .all(web.cx.db.read())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_tunnel_carries_bytes_both_ways() {
+    both(|db| async move {
+        let (web, team, id) = with_database(db).await;
+        let asked = stand_in_engine(&web, CONNECTED);
+        let owner = web.session(&team.owner).await;
+        let mut socket = tunnel(&web, &id, &[("cookie", &owner)]).await.unwrap();
+        for bytes in [vec![0, 159, 146, 150], vec![7; 300_000]] {
+            socket.send(Message::binary(bytes.clone())).await.unwrap();
+            let mut back = Vec::new();
+            while back.len() < bytes.len() {
+                match socket.next().await.unwrap().unwrap() {
+                    Message::Binary(part) => back.extend(part),
+                    other => panic!("{other:?}"),
+                }
+            }
+            assert!(back == bytes);
+        }
+        socket.send(Message::Ping("still there".into())).await.unwrap();
+        let answer = socket.next().await.unwrap().unwrap();
+        assert_eq!(answer, Message::Pong("still there".into()));
+        socket.close(None).await.unwrap();
+
+        let environment =
+            environments::Entity::find().one(web.cx.db.read()).await.unwrap().unwrap();
+        let expected = format!(
+            "GET /databases/{id}/tunnel?name=shop-db&environment_id={}&port=5432 HTTP/1.1",
+            environment.id
+        );
+        assert_eq!(*asked.lock().unwrap(), [expected]);
+
+        // A program opens many connections. One record an hour says enough.
+        tunnel(&web, &id, &[("cookie", &owner)]).await.unwrap();
+        let records = opened(&web).await;
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].target_id.as_ref(), Some(&id));
+        let admin = web.session(&team.admin).await;
+        tunnel(&web, &id, &[("cookie", &admin)]).await.unwrap();
+        assert_eq!(opened(&web).await.len(), 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_tunnel_is_refused_before_it_opens() {
+    both(|db| async move {
+        let (web, team, id) = with_database(db).await;
+        let asked = stand_in_engine(&web, CONNECTED);
+        let owner = web.session(&team.owner).await;
+        let member = web.session(&team.member).await;
+        let stranger = web.session(&Team::add(&web.cx, "other").await.owner).await;
+        let key = api_keys::Entity::find_by_id(&team.key.id).one(web.cx.db.read()).await.unwrap();
+        let mut key = key.unwrap().into_active_model();
+        key.token_hash = Set(guard::hash_token("pod_secret"));
+        let tx = web.cx.db.begin_write().await.unwrap();
+        key.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let key = "Bearer pod_secret";
+        for (status, headers) in [
+            (401, vec![]),
+            (403, vec![("cookie", &*member)]),
+            (404, vec![("cookie", &*stranger)]),
+            // An AI would work on the data without anyone approving it.
+            (403, vec![("authorization", key), ("x-podnest-client", "mcp")]),
+            // Another website in the same browser. The cookie alone would let it in.
+            (403, vec![("cookie", &*owner), ("origin", "https://shop.example.com")]),
+        ] {
+            let (got, text) = tunnel(&web, &id, &headers).await.unwrap_err();
+            assert_eq!(got, status, "{headers:?}: {text}");
+            assert!(text.contains("\"error\""), "{text}");
+        }
+        assert!(asked.lock().unwrap().is_empty());
+        assert!(opened(&web).await.is_empty());
+        tunnel(&web, &id, &[("authorization", key)]).await.unwrap();
+
+        let line = format!("GET /databases/{id}/tunnel");
+        web.call(&owner, &line, Value::Null).await.fails(400, "invalid");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_tunnel_says_why_it_cannot_connect() {
+    const STOPPED: &str = "HTTP/1.1 409 Conflict\r\ncontent-type: application/json\r\n\
+        content-length: 87\r\n\r\n\
+        {\"error\":{\"code\":\"conflict\",\"message\":\"This database is not running.\",\"field\":null}}   ";
+    both(|db| async move {
+        let (web, team, id) = with_database(db).await;
+        let owner = web.session(&team.owner).await;
+        let (status, _) = tunnel(&web, &id, &[("cookie", &owner)]).await.unwrap_err();
+        assert_eq!(status, 409, "engine is not there");
+        stand_in_engine(&web, STOPPED);
+        let (status, text) = tunnel(&web, &id, &[("cookie", &owner)]).await.unwrap_err();
+        assert_eq!(status, 409, "{text}");
+        assert!(text.contains("This database is not running."), "{text}");
+        assert!(opened(&web).await.is_empty());
     })
     .await;
 }

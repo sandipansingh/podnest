@@ -1,14 +1,19 @@
 //! What only databases have. Creating one is `POST /services` with the kind `database`.
 
+mod tunnel;
+
 use axum::{
     Json,
-    extract::{Path, State},
-    http::Method,
+    extract::{Path, State, WebSocketUpgrade, ws::rejection::WebSocketUpgradeRejection},
+    http::{HeaderMap, Method, header},
+    response::Response,
 };
 use podnest_actions::{
-    LOCAL_SERVER, Ref,
+    ActorKind, LOCAL_SERVER, Ref,
     areas::{
-        databases::{self, ChangeDatabase, CreateDatabase, Limits, NewDatabase, SetPassword},
+        databases::{
+            self, ChangeDatabase, CreateDatabase, Limits, NewDatabase, OpenTunnel, SetPassword,
+        },
         services::Found,
     },
 };
@@ -20,18 +25,21 @@ use utoipa_axum::routes;
 
 use crate::{
     Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, PlanOnly, Query, Routes,
+    answer,
     later::{self, Id},
     routes::services::{EditService, NewService},
 };
 
 pub fn routes() -> Routes {
-    Routes::new().read(routes!(connection)).change::<SetPassword>(routes!(set_password)).planned([
-        later::change::<PublicAccess, Id>(
+    Routes::new()
+        .read(routes!(connection))
+        .read(routes!(open_tunnel))
+        .change::<SetPassword>(routes!(set_password))
+        .planned([later::change::<PublicAccess, Id>(
             Method::POST,
             "/databases/{id}/public-access",
             "Open it to the internet, or close it",
-        ),
-    ])
+        )])
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -72,6 +80,44 @@ async fn connection(
         public_port: found.public_port,
         url_without_password: found.url_without_password,
     }))
+}
+
+/// Connect to it from your own computer, as a WebSocket
+///
+/// One WebSocket is one connection to the database, and carries its bytes in binary messages. The
+/// database still asks for its password. An AI cannot use this.
+#[utoipa::path(get, path = "/databases/{id}/tunnel", operation_id = "open_database_tunnel",
+    params(("id" = String, Path)), responses((status = 101, description = "Connected")))]
+async fn open_tunnel(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+) -> Result<Response, ApiError> {
+    let (target, found) = databases::connection(state.cx.db.read(), &id).await?;
+    caller.require("databases.update", &target)?;
+    // Nobody approves a GET. And a browser sends the session cookie also when another website on
+    // the same domain opens a WebSocket, but then it always says so.
+    if caller.actor.kind == ActorKind::Mcp || headers.contains_key(header::ORIGIN) {
+        let message = "Only the podnest command line tool can open this, not an AI or a website.";
+        return Ok(answer::error(403, "forbidden", message, None));
+    }
+    let upgrade = upgrade.map_err(|_| Error::invalid("", "This address needs a WebSocket."))?;
+
+    let environment_id = target.environment_id.unwrap_or_default();
+    let path = format!(
+        "/databases/{id}/tunnel?name={}&environment_id={environment_id}&port={}",
+        found.host, found.port
+    );
+    let database = tunnel::connect(&state.config.engine_socket, &path).await?;
+    let record = OpenTunnel { id };
+    if !record.is_recorded(&state.cx, &caller.actor).await? {
+        podnest_actions::run(&state.cx, &caller.actor, record).await?;
+    }
+    Ok(upgrade
+        .max_message_size(tunnel::LARGEST_MESSAGE)
+        .on_upgrade(move |socket| tunnel::carry(socket, database)))
 }
 
 #[derive(Deserialize, ToSchema)]

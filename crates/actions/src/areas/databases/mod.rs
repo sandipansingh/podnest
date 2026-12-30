@@ -8,6 +8,7 @@ mod password;
 mod state;
 #[cfg(test)]
 mod tests;
+mod tunnel;
 
 use std::collections::BTreeMap;
 
@@ -34,6 +35,7 @@ use crate::{
 
 pub use password::SetPassword;
 pub use state::{DeleteDatabase, RestartDatabase, RestoreDatabase, StartDatabase, StopDatabase};
+pub use tunnel::OpenTunnel;
 
 /// The name of the job's handler in `engine`. The job's payload also holds the `service_id`.
 pub const APPLY: &str = "databases.apply";

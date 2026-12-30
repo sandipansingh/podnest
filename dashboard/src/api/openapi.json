@@ -6893,6 +6893,28 @@
         "x-podnest-planned": true
       }
     },
+    "/databases/{id}/tunnel": {
+      "get": {
+        "description": "One WebSocket is one connection to the database, and carries its bytes in binary messages. The\ndatabase still asks for its password. An AI cannot use this.",
+        "operationId": "open_database_tunnel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Connected"
+          }
+        },
+        "summary": "Connect to it from your own computer, as a WebSocket"
+      }
+    },
     "/deploys": {
       "get": {
         "operationId": "list_deploys",
