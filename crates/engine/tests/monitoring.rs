@@ -1,0 +1,296 @@
+//! Sites, disks and servers in trouble, from the check to the message at a stand-in webhook.
+
+mod monitoring_common;
+
+use std::{sync::atomic::Ordering, time::Duration};
+
+use monitoring_common::{GB, Install, answer};
+use podnest_db::{
+    entities::{alerts, domains, services, uptime_checks},
+    kinds::AlertState,
+    sea_orm::{EntityTrait, PaginatorTrait, sea_query::Expr},
+    testing::both,
+};
+use podnest_engine::monitoring::notify;
+use podnest_integrations::notifications::{Fact, Level, Notice};
+use serde_json::json;
+
+async fn alert(install: &Install) -> alerts::Model {
+    alerts::Entity::find().one(install.db.read()).await.unwrap().expect("an alert")
+}
+
+#[tokio::test]
+async fn a_site_that_goes_down_sends_one_alert_and_one_when_it_is_back() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        install.minute().await;
+        answer(&install.site, 502).await;
+        install.minute().await;
+        assert_eq!(install.work().await, 0, "one failed check may be a hiccup");
+        for _ in 0..3 {
+            install.minute().await;
+            install.work().await;
+        }
+        let sent = install.sent().await;
+        assert_eq!(sent, [("site.down".into(), "my-shop is down".into())]);
+        let open = alert(&install).await;
+        assert_eq!((open.rule.as_str(), open.state), ("site.down", AlertState::Open));
+        assert_eq!(open.service_id.as_deref(), Some(install.service_id.as_str()));
+        assert_eq!(open.team_id, install.team_id);
+
+        answer(&install.site, 200).await;
+        install.minute().await;
+        install.work().await;
+        assert_eq!(install.events().await, ["site.down", "site.back"]);
+        let closed = alert(&install).await;
+        assert_eq!(closed.state, AlertState::Closed);
+        assert!(closed.closed_at.unwrap() > closed.opened_at);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_site_that_does_not_answer_at_all_is_down() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        let tx = install.db.begin_write().await.unwrap();
+        domains::Entity::update_many()
+            // Nobody listens on port 1.
+            .col_expr(domains::Column::Host, Expr::value("127.0.0.1:1"))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        install.minute().await;
+        install.minute().await;
+        install.work().await;
+        assert_eq!(install.events().await, ["site.down"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn every_check_of_a_site_is_saved() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        install.minute().await;
+        // A redirect or a missing page is an answer too.
+        answer(&install.site, 404).await;
+        install.minute().await;
+        answer(&install.site, 500).await;
+        install.minute().await;
+        let mut checks = uptime_checks::Entity::find().all(install.db.usage()).await.unwrap();
+        checks.sort_by_key(|check| check.at);
+        assert_eq!(checks.iter().map(|check| check.ok).collect::<Vec<_>>(), [true, true, false]);
+        assert!(checks.iter().all(|check| check.service_id == install.service_id));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn old_checks_are_removed() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        install.minute().await;
+        install.clock.advance(Duration::from_secs(31 * 24 * 60 * 60));
+        install.minute().await;
+        assert_eq!(uptime_checks::Entity::find().count(install.db.usage()).await.unwrap(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_full_disk_sends_one_alert_and_one_when_there_is_room() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        install.minute().await;
+        *install.host.free_bytes.lock().unwrap() = 15 * GB;
+        for _ in 0..3 {
+            install.minute().await;
+            install.work().await;
+        }
+        let full = ("disk.full".to_owned(), "The disk of main is 85% full".to_owned());
+        assert_eq!(install.sent().await, [full]);
+        assert_eq!(alert(&install).await.server_id.as_deref(), Some(install.server_id.as_str()));
+
+        // Just below the limit it would go back and forth.
+        *install.host.free_bytes.lock().unwrap() = 21 * GB;
+        install.minute().await;
+        assert_eq!(install.work().await, 0);
+        *install.host.free_bytes.lock().unwrap() = 40 * GB;
+        install.minute().await;
+        install.work().await;
+        assert_eq!(install.events().await, ["disk.full", "disk.ok"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_lost_server_sends_one_alert_and_nothing_about_its_sites() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        install.minute().await;
+        install.set_server("offline").await;
+        answer(&install.site, 502).await;
+        for _ in 0..3 {
+            install.minute().await;
+            install.work().await;
+        }
+        let lost = ("server.lost".to_owned(), "The server main does not answer".to_owned());
+        assert_eq!(install.sent().await, [lost]);
+        assert_eq!(install.host.asked.load(Ordering::SeqCst), 1, "its disk is not asked either");
+
+        answer(&install.site, 200).await;
+        install.set_server("online").await;
+        install.minute().await;
+        install.work().await;
+        assert_eq!(install.events().await, ["server.lost", "server.back"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn sites_are_left_alone_while_it_is_switched_off() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        answer(&install.site, 502).await;
+        install.minute().await;
+        install.minute().await;
+        install.work().await;
+        assert_eq!(alert(&install).await.state, AlertState::Open);
+
+        install.switch(false).await;
+        install.site.reset().await;
+        install.minute().await;
+        install.minute().await;
+        assert_eq!(install.work().await, 0);
+        assert!(install.site.received_requests().await.unwrap().is_empty());
+        // Nobody looks at it any more, so it must not stay open for ever.
+        assert_eq!(alert(&install).await.state, AlertState::Closed);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn lost_servers_and_full_disks_are_reported_even_when_it_is_switched_off() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        install.switch(false).await;
+        *install.host.free_bytes.lock().unwrap() = GB;
+        install.minute().await;
+        install.set_server("offline").await;
+        install.minute().await;
+        install.work().await;
+        assert_eq!(install.events().await, ["disk.full", "server.lost"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_server_that_was_never_connected_is_not_lost() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        install.set_server("waiting").await;
+        install.minute().await;
+        assert_eq!(install.work().await, 0);
+        assert_eq!(install.host.asked.load(Ordering::SeqCst), 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_deleted_site_closes_its_alert_without_a_message() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        answer(&install.site, 502).await;
+        install.minute().await;
+        install.minute().await;
+        install.work().await;
+        let tx = install.db.begin_write().await.unwrap();
+        services::Entity::update_many()
+            .col_expr(services::Column::DeletedAt, Expr::value(1_i64))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        install.minute().await;
+        assert_eq!(install.work().await, 0);
+        assert_eq!(alert(&install).await.state, AlertState::Closed);
+    })
+    .await;
+}
+
+fn notice() -> Notice {
+    Notice {
+        event: "deploy.failed".into(),
+        level: Level::Error,
+        title: "my-shop did not deploy".into(),
+        text: "Two\nlines".into(),
+        facts: vec![Fact { name: "Branch".into(), value: "main".into() }],
+        url: Some("https://deploy.example.com/x".into()),
+        at_ms: 5,
+    }
+}
+
+#[tokio::test]
+async fn any_area_can_send_a_message_and_it_arrives_unchanged() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        let tx = install.db.begin_write().await.unwrap();
+        notify::send(&tx, &install.clock, &install.team_id, &notice()).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(install.work().await, 1);
+        let request = &install.webhook.received_requests().await.unwrap()[0];
+        let body: serde_json::Value = request.body_json().unwrap();
+        assert_eq!(body, serde_json::to_value(notice()).unwrap());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_target_only_gets_the_events_it_asked_for() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        let url = install.webhook.uri();
+        for events in [json!([]), json!(["site.*"]), json!(["deploy.ready"]), json!(["deploy.*"])] {
+            install.add_target(&url, events).await;
+        }
+        install.add_target(&url, json!(["deploy.failed", "deploy.*"])).await;
+        let tx = install.db.begin_write().await.unwrap();
+        notify::send(&tx, &install.clock, &install.team_id, &notice()).await.unwrap();
+        tx.commit().await.unwrap();
+        // The first target gets everything.
+        assert_eq!(install.work().await, 3);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_message_that_does_not_arrive_is_tried_again() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        answer(&install.webhook, 503).await;
+        let tx = install.db.begin_write().await.unwrap();
+        notify::send(&tx, &install.clock, &install.team_id, &notice()).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(install.work().await, 1);
+        assert_eq!(install.work().await, 0, "not right away");
+        answer(&install.webhook, 204).await;
+        install.clock.advance(Duration::from_secs(60));
+        assert_eq!(install.work().await, 1);
+        assert_eq!(install.events().await, ["deploy.failed"]);
+
+        // It does not go on for ever.
+        answer(&install.webhook, 503).await;
+        let tx = install.db.begin_write().await.unwrap();
+        notify::send(&tx, &install.clock, &install.team_id, &notice()).await.unwrap();
+        tx.commit().await.unwrap();
+        let mut tries = 0;
+        for _ in 0..10 {
+            tries += install.work().await;
+            install.clock.advance(Duration::from_secs(60 * 60));
+        }
+        assert_eq!(tries, 4);
+    })
+    .await;
+}
