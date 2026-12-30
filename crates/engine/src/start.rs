@@ -114,7 +114,7 @@ async fn listen(socket: &FilePath) -> anyhow::Result<UnixListener> {
 async fn look_for_jobs(engine: &Engine, database_url: &str, look: Look) {
     let mut said = String::new();
     let db = loop {
-        match Db::connect(database_url).await {
+        match open(database_url).await {
             Ok(db) => break db,
             Err(error) => {
                 // The same reason is logged once, not every two seconds.
@@ -141,6 +141,13 @@ async fn look_for_jobs(engine: &Engine, database_url: &str, look: Look) {
         }
         timeout(LOOK_EVERY, engine.wake.notified()).await.ok();
     }
+}
+
+async fn open(database_url: &str) -> Result<Db> {
+    let db = Db::connect(database_url).await?;
+    // The server's own row. web adds it too, but engine may start first.
+    podnest_actions::seed(&db).await?;
+    Ok(db)
 }
 
 /// Jobs whose worker went away: engine was killed, or the server lost power.
