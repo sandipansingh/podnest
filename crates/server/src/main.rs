@@ -1,4 +1,6 @@
 mod admin;
+mod dashboard;
+mod engine;
 mod web;
 
 use std::{io::IsTerminal, process::ExitCode, sync::Arc};
@@ -7,9 +9,7 @@ use clap::{Parser, Subcommand};
 use podnest_actions::{Cx, Registry};
 use podnest_core::{Config, Error, Result, SecretBox, SystemClock};
 use podnest_db::Db;
-use podnest_engine::{host::LocalHost, start, updates::Updates};
 use tokio::signal::unix::{SignalKind, signal};
-use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
 
 /// The Podnest server.
@@ -86,21 +86,7 @@ async fn admin(command: admin::Command) -> Result<()> {
 async fn engine() -> Result<()> {
     start_log();
     let config = Config::from_env()?;
-    let host = Arc::new(LocalHost::from_env(&config)?);
-    // Task 12 of the foundation plan starts the jobs here. Until then the others wait in the
-    // database.
-    let updates = Arc::new(OnceCell::new());
-    let looking = config.clone();
-    let look: start::Look = Arc::new(move |db| {
-        let (updates, config) = (updates.clone(), looking.clone());
-        Box::pin(async move {
-            let updates = updates.get_or_try_init(async || -> Result<Updates> {
-                Ok(Updates::new(cx(&config, db)?, config.engine_socket))
-            });
-            updates.await?.look().await
-        })
-    });
-    start::run(&config, host, look, stop_signal()?).await
+    engine::run(&config, stop_signal()?).await
 }
 
 /// What every change needs, for all three modes.
