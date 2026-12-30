@@ -1,0 +1,83 @@
+{
+  "slug": "open-notebook",
+  "name": "Open Notebook",
+  "description": "Open Notebook with SurrealDB for data storage and AI-powered features.",
+  "category": "notebook",
+  "tags": [
+    "notebook",
+    "ai",
+    "database",
+    "surrealdb"
+  ],
+  "docs": "https://www.open-notebook.ai/get-started.html",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/open_notebook",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "surrealdb_port",
+      "value": "8000"
+    },
+    {
+      "name": "open_notebook_port",
+      "value": "8502"
+    },
+    {
+      "name": "SURREAL_URL",
+      "value": "ws://surrealdb:8000/rpc"
+    },
+    {
+      "name": "SURREAL_USER",
+      "value": "root"
+    },
+    {
+      "name": "SURREAL_PASSWORD",
+      "value": "root"
+    },
+    {
+      "name": "SURREAL_NAMESPACE",
+      "value": "open_notebook"
+    },
+    {
+      "name": "SURREAL_DATABASE",
+      "value": "staging"
+    },
+    {
+      "name": "PODNEST_1",
+      "value": "surrealdb-${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "surrealdb",
+      "port": 8000,
+      "domain": "PODNEST_1",
+      "path": "/"
+    },
+    {
+      "service": "open_notebook",
+      "port": 8502,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "files/surreal_data",
+      "content": ""
+    },
+    {
+      "path": "files/notebook_data",
+      "content": ""
+    }
+  ]
+}

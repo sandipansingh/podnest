@@ -1,0 +1,40 @@
+{
+  "slug": "blackcandy",
+  "name": "Black Candy",
+  "description": "Self-hosted music streaming server and personal music center with web and mobile apps.",
+  "category": "music",
+  "tags": [
+    "music",
+    "streaming",
+    "media"
+  ],
+  "docs": "https://github.com/blackcandy-org/blackcandy#readme",
+  "version": "3.2.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/blackcandy",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "secret_key_base",
+      "make": "base64",
+      "length": 48
+    }
+  ],
+  "web": [
+    {
+      "service": "proxy",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

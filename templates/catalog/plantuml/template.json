@@ -1,0 +1,35 @@
+{
+  "slug": "plantuml",
+  "name": "PlantUML Server",
+  "description": "Renders UML and other diagrams from text through a web UI and HTTP API.",
+  "category": "plantuml",
+  "tags": [
+    "plantuml",
+    "diagrams",
+    "uml"
+  ],
+  "docs": "https://plantuml.com",
+  "version": "1.2026.10",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/plantuml",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "plantuml",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

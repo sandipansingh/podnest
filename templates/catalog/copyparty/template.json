@@ -1,0 +1,44 @@
+{
+  "slug": "copyparty",
+  "name": "Copyparty",
+  "description": "Copyparty is a portable file server that turns almost any device into a file server with resumable uploads and downloads, deduplication, a media player, thumbnails and a web UI - all in one file.",
+  "category": "file-sharing",
+  "tags": [
+    "file-sharing",
+    "files",
+    "media"
+  ],
+  "docs": "https://github.com/9001/copyparty",
+  "version": "1.20.29",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/copyparty",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "COPYPARTY_ADMIN_PASSWORD",
+      "value": "<redacted>"
+    }
+  ],
+  "web": [
+    {
+      "service": "copyparty",
+      "port": 3923,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

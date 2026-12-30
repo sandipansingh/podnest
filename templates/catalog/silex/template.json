@@ -1,0 +1,48 @@
+{
+  "slug": "silex",
+  "name": "Silex",
+  "description": "Silex is a free and open-source website builder for professional designers. It lets you create static websites visually with a drag-and-drop editor, custom CSS and JavaScript, and publish them anywhere.",
+  "category": "website-builder",
+  "tags": [
+    "website-builder",
+    "no-code",
+    "static-site"
+  ],
+  "docs": "https://docs.silex.me",
+  "version": "3.7.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/silex",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "session_secret",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SILEX_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "SILEX_SESSION_SECRET",
+      "value": "${session_secret}"
+    }
+  ],
+  "web": [
+    {
+      "service": "silex",
+      "port": 6805,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

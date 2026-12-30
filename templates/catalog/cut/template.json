@@ -1,0 +1,43 @@
+{
+  "slug": "cut",
+  "name": "Cut",
+  "description": "A tiny, self-hosted URL shortener — short links that are entirely yours, with per-link passwords, expiries, and click limits.",
+  "category": "url-shortener",
+  "tags": [
+    "url-shortener",
+    "links"
+  ],
+  "docs": "https://github.com/MendyLanda/cut#readme",
+  "version": "0.1.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/cut",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "cut",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

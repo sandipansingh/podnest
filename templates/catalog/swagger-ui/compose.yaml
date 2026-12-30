@@ -1,0 +1,9 @@
+# Changed by Podnest's converter from dokploy blueprints/swagger-ui (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  swagger-ui:
+    image: swaggerapi/swagger-ui:v5.36.0
+    restart: unless-stopped
+    environment:
+      - SWAGGER_JSON_URL=${SWAGGER_JSON_URL:-https://petstore3.swagger.io/api/v3/openapi.json}
+    expose:
+      - "8080"

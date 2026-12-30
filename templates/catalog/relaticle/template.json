@@ -1,0 +1,208 @@
+{
+  "slug": "relaticle",
+  "name": "Relaticle",
+  "description": "Open-source CRM your AI agents can read and update: companies, people, opportunities, tasks and notes. REST API, self-hosted or cloud.",
+  "category": "crm",
+  "tags": [
+    "crm",
+    "business"
+  ],
+  "docs": "https://relaticle.com/docs",
+  "version": "3.12.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/relaticle",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "app_key",
+      "value": "base64:${PODNEST_1}"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "APP_KEY",
+      "value": "${app_key}"
+    },
+    {
+      "name": "APP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "APP_NAME",
+      "make": "input"
+    },
+    {
+      "name": "APP_ENV",
+      "make": "input"
+    },
+    {
+      "name": "APP_DEBUG",
+      "make": "input"
+    },
+    {
+      "name": "APP_TIMEZONE",
+      "make": "input"
+    },
+    {
+      "name": "TRUSTED_HOSTS",
+      "make": "input"
+    },
+    {
+      "name": "TRUSTED_PROXIES",
+      "make": "input"
+    },
+    {
+      "name": "HSTS_MAX_AGE",
+      "make": "input"
+    },
+    {
+      "name": "HSTS_INCLUDE_SUBDOMAINS",
+      "make": "input"
+    },
+    {
+      "name": "CSP_MODE",
+      "make": "input"
+    },
+    {
+      "name": "CSP_SCRIPT_SRC",
+      "make": "input"
+    },
+    {
+      "name": "CSP_STYLE_SRC",
+      "make": "input"
+    },
+    {
+      "name": "CSP_IMG_SRC",
+      "make": "input"
+    },
+    {
+      "name": "CSP_FONT_SRC",
+      "make": "input"
+    },
+    {
+      "name": "CSP_CONNECT_SRC",
+      "make": "input"
+    },
+    {
+      "name": "CSP_FRAME_SRC",
+      "make": "input"
+    },
+    {
+      "name": "APP_PANEL_DOMAIN",
+      "make": "input"
+    },
+    {
+      "name": "SYSADMIN_DOMAIN",
+      "make": "input"
+    },
+    {
+      "name": "SYSADMIN_SESSION_DRIVER",
+      "make": "input"
+    },
+    {
+      "name": "SYSADMIN_SESSION_CONNECTION",
+      "make": "input"
+    },
+    {
+      "name": "SYSADMIN_SESSION_LIFETIME",
+      "make": "input"
+    },
+    {
+      "name": "SYSADMIN_SESSION_EXPIRE_ON_CLOSE",
+      "make": "input"
+    },
+    {
+      "name": "REQUIRE_EMAIL_VERIFICATION",
+      "make": "input"
+    },
+    {
+      "name": "LOG_CHANNEL",
+      "make": "input"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "make": "input"
+    },
+    {
+      "name": "DB_DATABASE",
+      "make": "input"
+    },
+    {
+      "name": "DB_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "REDIS_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "SESSION_SECURE_COOKIE",
+      "make": "input"
+    },
+    {
+      "name": "CHAT_RATE_LIMIT_PER_MINUTE",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_MAILER",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_HOST",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_PORT",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_ENCRYPTION",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_FROM_ADDRESS",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_FROM_NAME",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "relaticle",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

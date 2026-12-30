@@ -1,0 +1,16 @@
+# Changed by Podnest's converter from dokploy blueprints/anubis (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  anubis:
+    image: ghcr.io/techarohq/anubis:latest
+    restart: unless-stopped
+    expose:
+      - "8923"
+    environment:
+      - TARGET=${TARGET}
+      - BIND=:8923
+      - COOKIE_DOMAIN=${COOKIE_DOMAIN}
+      - DIFFICULTY=${DIFFICULTY}
+      - OG_PASSTHROUGH=${OG_PASSTHROUGH}
+      - OG_EXPIRY_TIME=${OG_EXPIRY_TIME}
+      - OG_CACHE_CONSIDER_HOST=${OG_CACHE_CONSIDER_HOST}
+      - SERVE_ROBOTS_TXT=${SERVE_ROBOTS_TXT}

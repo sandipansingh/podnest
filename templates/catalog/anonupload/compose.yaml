@@ -1,0 +1,15 @@
+# Changed by Podnest's converter from dokploy blueprints/anonupload (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  anonupload:
+    image: ghcr.io/supernova3339/anonfiles:1
+    restart: unless-stopped
+    expose:
+      - 80
+    environment:
+      - ADMIN_EMAIL=${ADMIN_EMAIL}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD}
+      - CONTACT_EMAIL=${CONTACT_EMAIL}
+    volumes:
+      - uploads:/var/www/html/uploads
+volumes:
+  uploads: {}

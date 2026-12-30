@@ -1,0 +1,35 @@
+# Changed by Podnest's converter from dokploy blueprints/certmate (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  certmate:
+    image: fabriziosalmi/certmate:2.60.0
+    environment:
+      - FLASK_ENV=production
+      - SECRET_KEY=${SECRET_KEY}
+      - API_BEARER_TOKEN=${API_BEARER_TOKEN}
+      - BEHIND_PROXY=${BEHIND_PROXY}
+      - CLOUDFLARE_TOKEN=${CLOUDFLARE_TOKEN}
+      - LETSENCRYPT_EMAIL=${LETSENCRYPT_EMAIL}
+      - LOG_LEVEL=${LOG_LEVEL}
+    expose:
+      - 8000
+    volumes:
+      - certmate_certificates:/app/certificates
+      - certmate_data:/app/data
+      - certmate_logs:/app/logs
+      - certmate_backups:/app/backups
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://localhost:8000/health
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+volumes:
+  certmate_certificates: null
+  certmate_data: null
+  certmate_logs: null
+  certmate_backups: null

@@ -1,0 +1,15 @@
+# Changed by Podnest's converter from coolify templates/compose/web-check.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  web-check:
+    image: lissy93/web-check:2.4.2
+    environment:
+      SERVICE_URL_WEBCHECK_3000: ${SERVICE_URL_WEBCHECK_3000}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - healthcheck.js
+      interval: 5s
+      timeout: 20s
+      retries: 10
+    restart: unless-stopped

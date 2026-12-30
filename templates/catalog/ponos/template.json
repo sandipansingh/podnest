@@ -1,0 +1,97 @@
+{
+  "slug": "ponos",
+  "name": "Ponos",
+  "description": "A harness around Claude Code that runs your tasks — code or not — from Notion or its own board: a ticket comes back as a pull request on GitHub, a text, an action carried out or a post, and nothing ships until you say yes. Web console, Telegram and Slack.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "ai-agent",
+    "automation",
+    "claude",
+    "developer-tools",
+    "notion",
+    "github"
+  ],
+  "docs": "https://github.com/hermez-agency/ponos/blob/main/guide/server.md#install-with-dokploy",
+  "version": "0.2.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/ponos",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "api_token",
+      "make": "password",
+      "length": 48
+    },
+    {
+      "name": "PONOS_WEB_EMAIL",
+      "value": "admin@${main_domain}"
+    },
+    {
+      "name": "PONOS_WEB_PASSWORD",
+      "value": "${admin_password}"
+    },
+    {
+      "name": "PONOS_WEB_TOKEN",
+      "value": "${api_token}"
+    },
+    {
+      "name": "CLAUDE_CODE_OAUTH_TOKEN",
+      "value": ""
+    },
+    {
+      "name": "ANTHROPIC_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "OPENROUTER_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "GH_TOKEN",
+      "value": ""
+    },
+    {
+      "name": "PONOS_NOTION_TOKEN",
+      "value": ""
+    },
+    {
+      "name": "PONOS_TELEGRAM_TOKEN",
+      "value": ""
+    },
+    {
+      "name": "PONOS_SLACK_TOKEN",
+      "value": ""
+    },
+    {
+      "name": "PONOS_LANGUAGE",
+      "value": "en"
+    },
+    {
+      "name": "TZ",
+      "value": "UTC"
+    }
+  ],
+  "web": [
+    {
+      "service": "ponos",
+      "port": 8787,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

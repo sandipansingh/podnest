@@ -1,0 +1,44 @@
+{
+  "slug": "mage-ai",
+  "name": "Mage Ai",
+  "description": "Build, run, and manage data pipelines for integrating and transforming data.",
+  "category": "automation",
+  "tags": [
+    "data",
+    "dbt",
+    "etl",
+    "pipelines"
+  ],
+  "docs": "https://docs.mage.ai",
+  "version": "0.9.80",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/mage-ai.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_MAGEAI",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_MAGEAI_6789",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_MAGEAI}"
+    }
+  ],
+  "web": [
+    {
+      "service": "mage-ai",
+      "port": 6789,
+      "domain": "SERVICE_FQDN_MAGEAI",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/mage-ai"
+  }
+}

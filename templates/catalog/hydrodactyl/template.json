@@ -1,0 +1,58 @@
+{
+  "slug": "hydrodactyl",
+  "name": "Hydrodactyl",
+  "description": "Hydrodactyl is a modern, performance-focused game server management panel forked from Pterodactyl with smaller bundles and a reimagined interface.",
+  "category": "gaming",
+  "tags": [
+    "gaming",
+    "dashboard",
+    "self-hosted"
+  ],
+  "docs": "https://hydrodactyl.dev/docs/hydrodactyl",
+  "version": "v6.4.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/hydrodactyl",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "DOMAIN",
+      "make": "domain"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "domain"
+    },
+    {
+      "name": "ADMIN_EMAIL",
+      "value": "admin@${PODNEST_1}"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "DB_ROOT_PASSWORD",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "APP_SECRET",
+      "make": "base64",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "panel",
+      "port": 80,
+      "domain": "DOMAIN",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

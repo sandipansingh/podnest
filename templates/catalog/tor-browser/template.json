@@ -1,0 +1,68 @@
+{
+  "slug": "tor-browser",
+  "name": "Tor Browser",
+  "description": "A Dockerized Tor Browser accessible via web VNC (noVNC) and VNC client.",
+  "category": "privacy",
+  "tags": [
+    "privacy",
+    "security",
+    "browser",
+    "tor"
+  ],
+  "docs": "https://hub.docker.com/r/domistyle/tor-browser",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/tor-browser",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "display_width",
+      "value": "1920"
+    },
+    {
+      "name": "display_height",
+      "value": "1080"
+    },
+    {
+      "name": "keep_app_running",
+      "value": "1"
+    },
+    {
+      "name": "timezone",
+      "value": "Europe/Vienna"
+    },
+    {
+      "name": "DISPLAY_WIDTH",
+      "value": "${display_width}"
+    },
+    {
+      "name": "DISPLAY_HEIGHT",
+      "value": "${display_height}"
+    },
+    {
+      "name": "KEEP_APP_RUNNING",
+      "value": "${keep_app_running}"
+    },
+    {
+      "name": "TZ",
+      "value": "${timezone}"
+    }
+  ],
+  "web": [
+    {
+      "service": "tor",
+      "port": 5800,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

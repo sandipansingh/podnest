@@ -1,0 +1,52 @@
+{
+  "slug": "orderrestro",
+  "name": "OrderRestro",
+  "description": "OrderRestro is a free, open-source, offline-first restaurant management platform: point of sale, live kitchen display, table and QR ordering, reservations, inventory and customer loyalty.",
+  "category": "restaurant",
+  "tags": [
+    "restaurant",
+    "pos",
+    "business"
+  ],
+  "docs": "https://github.com/Raktim94/nodedr-restaurant-pos#readme",
+  "version": "1.49.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/orderrestro",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "CORS_ORIGIN",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "COOKIE_SECURE",
+      "value": "true"
+    }
+  ],
+  "web": [
+    {
+      "service": "orderrestro",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

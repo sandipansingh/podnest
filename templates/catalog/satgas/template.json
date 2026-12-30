@@ -1,0 +1,49 @@
+{
+  "slug": "satgas",
+  "name": "Satgas",
+  "description": "Your own AI team, self-hosted. Describe what you want, and a lead hires the right agents, runs them in parallel on the model you choose, and puts the results on a shared canvas you can watch and edit.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "agents",
+    "developer-tools",
+    "self-hosted"
+  ],
+  "docs": "https://github.com/zeative/satgas#self-hosting",
+  "version": "0.1.13",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/satgas",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "sign_in_token",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SATGAS_PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "SATGAS_TOKEN",
+      "value": "${sign_in_token}"
+    }
+  ],
+  "web": [
+    {
+      "service": "satgas",
+      "port": 4317,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,20 @@
+# Changed by Podnest's converter from dokploy blueprints/adguardhome (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  adguardhome:
+    image: adguard/adguardhome:latest
+    restart: unless-stopped
+    ports:
+      - 53:53/tcp
+      - 53:53/udp
+      - 67:67/udp
+      - 68:68/tcp
+      - 853:853/tcp
+      - 853:853/udp
+    expose:
+      - 6060
+    volumes:
+      - adguardhome-work:/opt/adguardhome/work
+      - adguardhome-conf:/opt/adguardhome/conf
+volumes:
+  adguardhome-work: {}
+  adguardhome-conf: {}

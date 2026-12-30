@@ -1,0 +1,54 @@
+{
+  "slug": "freellmapi",
+  "name": "FreeLLMAPI",
+  "description": "FreeLLMAPI aggregates free tiers from 29 LLM providers into a single OpenAI-compatible endpoint with smart routing, automatic failover, per-key rate tracking, and encrypted key storage.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "proxy",
+    "llm",
+    "openai-compatible",
+    "developer-tools"
+  ],
+  "docs": "https://github.com/tashfeenahmed/freellmapi/blob/main/docs/install.md",
+  "version": "v0.8.4",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/freellmapi",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "encryption_key",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "NODE_ENV",
+      "value": "production"
+    },
+    {
+      "name": "PORT",
+      "value": "3001"
+    },
+    {
+      "name": "ENCRYPTION_KEY",
+      "value": "${encryption_key}"
+    }
+  ],
+  "web": [
+    {
+      "service": "freellmapi",
+      "port": 3001,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

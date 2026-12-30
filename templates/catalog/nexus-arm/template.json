@@ -1,0 +1,43 @@
+{
+  "slug": "nexus-arm",
+  "name": "Nexus Arm",
+  "description": "Open source Universal Repository Manager (ARM version, community edition), the initial password of admin is in /nexus-data/admin.password in the container",
+  "category": "devtools",
+  "tags": [
+    "repository",
+    "manager",
+    "open source",
+    "docker",
+    "docker",
+    "registry",
+    "container"
+  ],
+  "docs": "https://help.sonatype.com/en/sonatype-nexus-repository.html",
+  "version": "3.77.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/nexus-arm.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_NEXUS",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_NEXUS_8081",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_NEXUS}"
+    }
+  ],
+  "web": [
+    {
+      "service": "nexus",
+      "port": 8081,
+      "domain": "SERVICE_FQDN_NEXUS",
+      "path": "/"
+    }
+  ],
+  "files": []
+}
