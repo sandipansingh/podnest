@@ -1,0 +1,305 @@
+import type { Page } from '@playwright/test'
+import { expect, setUp, test } from './podnest.ts'
+
+async function newProject(page: Page, name = 'My Shop') {
+  await page.getByRole('button', { name: 'New project' }).click()
+  await page.getByLabel('Name', { exact: true }).fill(name)
+  await page.getByRole('button', { name: 'Create project' }).click()
+  await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible()
+}
+
+async function newApp(page: Page, name = 'Web') {
+  await page.getByRole('link', { name: 'New app' }).first().click()
+  await page.getByLabel('Name', { exact: true }).fill(name)
+  await page.getByLabel('Repository', { exact: true }).fill('https://github.com/acme/web')
+  await page.getByRole('button', { name: 'Create without deploying' }).click()
+  await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible()
+}
+
+const tab = (page: Page, name: string) =>
+  page.getByRole('navigation', { name: 'Parts' }).getByRole('link', { name })
+
+test('a project is renamed, deleted and brought back', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await newProject(page)
+
+  await tab(page, 'Settings').click()
+  await page.getByLabel('Name', { exact: true }).fill('Our Shop')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByRole('heading', { name: 'Our Shop', level: 1 })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Delete project' }).click()
+  const question = page.getByRole('dialog', { name: 'Delete the project Our Shop?' })
+  await page.keyboard.press('Escape')
+  await expect(question).toBeHidden()
+  await page.getByRole('button', { name: 'Delete project' }).click()
+  await question.getByRole('button', { name: 'Delete project' }).click()
+
+  await expect(page.getByText('You have no projects yet.')).toBeVisible()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByRole('link', { name: 'Our Shop' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeHidden()
+})
+
+test('environments are added, renamed and deleted, but production stays', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  await newProject(page)
+  await tab(page, 'Settings').click()
+
+  const environments = page.getByRole('region', { name: 'Environments' })
+  await environments.getByRole('button', { name: 'New environment' }).click()
+  await environments.getByLabel('Name', { exact: true }).fill('staging')
+  await environments.getByRole('button', { name: 'Create environment' }).click()
+  await expect(environments.getByText('staging')).toBeVisible()
+
+  await environments.getByRole('button', { name: 'Rename staging' }).click()
+  await environments.getByLabel('Name', { exact: true }).fill('testing')
+  await environments.getByRole('button', { name: 'Save' }).click()
+  await expect(environments.getByText('testing')).toBeVisible()
+
+  await expect(environments.getByRole('button', { name: 'Delete production' })).toHaveCount(0)
+  await environments.getByRole('button', { name: 'Delete testing' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete environment' }).click()
+  await expect(environments.getByText('testing')).toBeHidden()
+
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(environments.getByText('testing')).toBeVisible()
+})
+
+test('an app from Git is created with its env vars and deployed', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await newProject(page)
+  await page.getByRole('link', { name: 'New app' }).first().click()
+
+  await page.getByLabel('Name', { exact: true }).fill('Web')
+  await page.getByLabel('Repository', { exact: true }).fill('http://user:pass@example.com/web')
+  await page.getByRole('button', { name: 'Create and deploy' }).click()
+  await expect(page.getByText(/Do not put a password or token in the address/)).toBeVisible()
+
+  await page.getByLabel('Repository', { exact: true }).fill('https://github.com/acme/web.git')
+  await page.getByLabel('Env vars').fill('API_URL=https://api.example.com\nTOKEN="abc def"')
+  await page.getByRole('button', { name: 'Create and deploy' }).click()
+
+  await expect(page.getByRole('heading', { name: 'Web', level: 1 })).toBeVisible()
+  await expect(page.getByText('acme/web')).toBeVisible()
+  // Only `web` runs in this test, so nothing takes the deploy out of the queue.
+  await expect(page.getByText('Waiting')).toBeVisible()
+  await tab(page, 'Env vars').click()
+  await expect(page.getByRole('row', { name: /API_URL/ })).toBeVisible()
+  await expect(page.getByRole('row', { name: /TOKEN/ })).toBeVisible()
+  await expect(page.getByText('abc def')).toHaveCount(0)
+})
+
+test('a wrong value under "More settings" is shown, not hidden', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await newProject(page)
+  await page.getByRole('link', { name: 'New app' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Web')
+  await page.getByLabel('Repository', { exact: true }).fill('acme/web')
+  await page.getByText('More settings').click()
+  await page.getByLabel('Folder of the app').fill('../other')
+  await page.getByText('More settings').click()
+  await expect(page.getByLabel('Folder of the app')).toBeHidden()
+  await page.getByRole('button', { name: 'Create and deploy' }).click()
+  await expect(page.getByText(/must be inside the repo/)).toBeVisible()
+})
+
+test('a private repo is read with a connection', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await newProject(page)
+  // Connections have no route yet.
+  const me = await (await page.request.get(`${podnest.url}/api/v1/me`)).json()
+  const connection = {
+    id: 'con_1',
+    team_id: me.teams[0].id,
+    kind: 'git',
+    provider: 'gitlab',
+    name: 'Our GitLab',
+    status: 'ok',
+  }
+  const repo = { name: 'acme/web', url: 'https://gitlab.example.com/acme/web.git', private: true }
+  await page.route('**/api/v1/connections?*', (route) =>
+    route.fulfill({ json: { items: [connection], next: null } }),
+  )
+  await page.route('**/api/v1/connections/con_1/repos?*', (route) =>
+    route.fulfill({ json: { items: [repo], next: null } }),
+  )
+  let sent: unknown
+  await page.route('**/api/v1/services', (route) => {
+    sent = route.request().postDataJSON().source
+    return route.abort()
+  })
+  await page.getByRole('link', { name: 'New app' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Web')
+  await page.getByLabel('Read it with').selectOption('Our GitLab')
+  await expect(page.locator('datalist option')).toHaveCount(1)
+  await page.getByLabel('Repository', { exact: true }).fill('acme/web')
+  await page.getByRole('button', { name: 'Create and deploy' }).click()
+  await expect(page.getByRole('alert')).toContainText('Podnest does not answer')
+  expect(sent).toEqual({
+    kind: 'git',
+    repo: repo.url,
+    connection_id: 'con_1',
+    branch: null,
+    root_dir: '',
+  })
+})
+
+test('an app can come from a Docker image', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await newProject(page)
+  await page.getByRole('link', { name: 'New app' }).first().click()
+  await page.getByLabel('Name', { exact: true }).fill('Proxy')
+  await page.getByRole('radio', { name: 'Docker image' }).check()
+  await page.getByLabel('Image', { exact: true }).fill('nginx:1.29')
+  await page.getByText('More settings').click()
+  await page.getByLabel('Port').fill('80')
+  await page.getByRole('button', { name: 'Create without deploying' }).click()
+
+  await expect(page.getByRole('heading', { name: 'Proxy', level: 1 })).toBeVisible()
+  await expect(page.getByText('nginx:1.29')).toBeVisible()
+  await expect(page.getByText('Not deployed yet')).toBeVisible()
+  await tab(page, 'Settings').click()
+  await expect(page.getByLabel('Port')).toHaveValue('80')
+})
+
+test('the settings of an app are checked, saved and put back', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await newProject(page)
+  await newApp(page)
+  await tab(page, 'Settings').click()
+
+  await page.getByLabel('Health check path').fill('healthz')
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(page.getByText(/It must start with \//)).toBeVisible()
+
+  await page.getByLabel('Health check path').fill('/healthz')
+  await page.getByLabel('Branch').fill('release')
+  await page.getByLabel('How to build').selectOption('Dockerfile')
+  await page.getByLabel('Path of the Dockerfile').fill('docker/Dockerfile')
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(page.getByRole('status')).toContainText('next deploy')
+
+  await page.reload()
+  await expect(page.getByLabel('Health check path')).toHaveValue('/healthz')
+  await expect(page.getByLabel('Branch')).toHaveValue('release')
+  await expect(page.getByLabel('Path of the Dockerfile')).toHaveValue('docker/Dockerfile')
+
+  await page.getByLabel('Health check path').fill('/up')
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByLabel('Health check path')).toHaveValue('/healthz')
+})
+
+test('an app is deleted and brought back', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await newProject(page)
+  await newApp(page)
+  await tab(page, 'Settings').click()
+  await page.getByRole('button', { name: 'Delete app' }).click()
+  const question = page.getByRole('dialog', { name: 'Delete the app Web?' })
+  await question.getByRole('button', { name: 'Delete app' }).click()
+  await expect(page.getByRole('heading', { name: 'My Shop', level: 1 })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Web' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByRole('link', { name: 'Web' })).toBeVisible()
+})
+
+test('env vars are added, replaced and deleted, and secrets are never shown', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  await newProject(page)
+  await newApp(page)
+  await tab(page, 'Env vars').click()
+  await expect(page.getByText('This app has no env vars yet.')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Add env vars' }).click()
+  await page.getByLabel('Env vars', { exact: true }).fill('PLAIN=hello')
+  await page.getByLabel('Secret').uncheck()
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(page.getByRole('row', { name: /PLAIN.*hello/ })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Add env vars' }).click()
+  await page.getByLabel('Env vars', { exact: true }).fill('KEY=first')
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(page.getByRole('row', { name: /KEY.*Saved, hidden/ })).toBeVisible()
+
+  // The same name again is refused, and the message says which one.
+  await page.getByRole('button', { name: 'Add env vars' }).click()
+  await page.getByLabel('Env vars', { exact: true }).fill('KEY=again')
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('KEY is already set here.')
+  await page.getByRole('button', { name: 'Cancel' }).click()
+
+  await page.getByRole('button', { name: 'Change PLAIN' }).click()
+  await page.getByLabel('New value').fill('bye')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByRole('row', { name: /PLAIN.*bye/ })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Delete KEY' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete env var' }).click()
+  await expect(page.getByRole('row', { name: /KEY/ })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByRole('row', { name: /KEY/ })).toBeVisible()
+})
+
+test('someone who may only look sees no buttons that change something', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  await newProject(page)
+  await newApp(page)
+  // Inviting people has no route yet, so the answer of `/me` is changed instead.
+  await page.route('**/api/v1/me', async (route) => {
+    const answer = await route.fetch()
+    const me = await answer.json()
+    for (const team of me.teams) Object.assign(team, { role: 'Viewer', permissions: ['*.read'] })
+    await route.fulfill({ response: answer, json: me })
+  })
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Web', level: 1 })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Deploy' })).toHaveCount(0)
+  await tab(page, 'Settings').click()
+  await expect(page.getByLabel('Health check path')).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Save settings' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Delete app' })).toHaveCount(0)
+  await page.getByRole('link', { name: 'My Shop' }).click()
+  await expect(page.getByRole('link', { name: 'Web' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'New app' })).toHaveCount(0)
+})
+
+test('the bin says that it is planned until its route is built', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await page.getByRole('link', { name: 'Bin' }).click()
+  await expect(page.getByRole('heading', { name: 'Bin' })).toBeVisible()
+  await expect(page.getByText('Planned')).toBeVisible()
+})
+
+test('the bin lists what was deleted and brings it back', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const day = 24 * 60 * 60 * 1000
+  let items = [
+    {
+      id: 'svc_1',
+      kind: 'service',
+      name: 'Old shop',
+      deleted_at: Date.now() - day,
+      purged_at: Date.now() + 6 * day,
+    },
+  ]
+  await page.route('**/api/v1/bin?*', (route) => route.fulfill({ json: { items, next: null } }))
+  await page.route('**/api/v1/bin/svc_1/restore', (route) => {
+    items = []
+    return route.fulfill({ json: { id: 'svc_1', audit_event_id: 'aud_1' } })
+  })
+  await page.getByRole('link', { name: 'Bin' }).click()
+  await expect(page.getByRole('row', { name: /Old shop/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Restore Old shop' }).click()
+  await expect(page.getByText('The bin is empty.')).toBeVisible()
+})
