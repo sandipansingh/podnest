@@ -13,6 +13,7 @@ use podnest_db::{
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, QueryOrder},
     testing::both,
 };
+use reqwest::Method;
 use serde_json::{Value, json};
 
 const TOKEN: &str = "pod_test";
@@ -21,15 +22,27 @@ struct Podnest {
     cx: podnest_actions::Cx,
     team: Team,
     ai: Ai,
+    url: String,
 }
 
 impl Podnest {
+    /// Calls the API like a program that the AI wrote, past the MCP server.
+    async fn directly(&self, method: Method, path: &str, body: Value) -> (u16, Value) {
+        let request = reqwest::Client::new()
+            .request(method, format!("{}/api/v1{path}", self.url))
+            .bearer_auth(TOKEN)
+            .json(&body);
+        let answer = request.send().await.unwrap();
+        (answer.status().as_u16(), answer.json().await.unwrap())
+    }
+
     async fn start(db: Db) -> Self {
         let (cx, team) = Team::new(db).await;
         let tx = cx.db.begin_write().await.unwrap();
         let key = api_keys::Entity::find_by_id(&team.key.id).one(&*tx).await.unwrap().unwrap();
         let mut key = key.into_active_model();
         key.token_hash = Set(guard::hash_token(TOKEN));
+        key.for_ai = Set(true);
         key.update(&*tx).await.unwrap();
         tx.commit().await.unwrap();
 
@@ -37,8 +50,9 @@ impl Podnest {
         let router = app(cx.clone(), EngineClient::new(&config.engine_socket), &config).0;
         let mut current = ai_key();
         current["team_id"] = json!(team.id);
-        let ai = Ai::connect(&serve(with_current_key(router, current)).await, TOKEN).await;
-        Self { cx, team, ai }
+        let url = serve(with_current_key(router, current)).await;
+        let ai = Ai::connect(&url, TOKEN).await;
+        Self { cx, team, ai, url }
     }
 
     async fn new_project(&self, name: &str) -> String {
@@ -211,6 +225,67 @@ async fn errors_and_planned_operations_are_said_plainly() {
                 podnest.ai.call("read", json!({ "operation": name, "path": path })).await;
             assert!(failed && error.contains("not built yet"), "{error}");
         }
+    })
+    .await;
+}
+
+/// The server holds a risky change back, not this program.
+#[tokio::test]
+async fn an_ai_that_goes_past_the_mcp_server_needs_approval_too() {
+    both(|db| async move {
+        let podnest = Podnest::start(db).await;
+        let id = podnest.new_project("Shop").await;
+        let (status, waiting) =
+            podnest.directly(Method::DELETE, &format!("/projects/{id}"), Value::Null).await;
+        assert_eq!(status, 202, "{waiting}");
+        let plan = waiting["plan_id"].as_str().unwrap();
+        for verb in ["approve", "reject"] {
+            let path = format!("/plans/{plan}/{verb}");
+            assert_eq!(podnest.directly(Method::POST, &path, Value::Null).await.0, 403);
+        }
+        let settings = json!({ "values": { "mcp.allowed_actions": ["projects.delete"] } });
+        assert_eq!(podnest.directly(Method::PATCH, "/settings", settings).await.0, 202);
+        assert!(!podnest.is_deleted(&id).await);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_ai_sets_up_an_app_and_never_reads_its_secrets() {
+    both(|db| async move {
+        let podnest = Podnest::start(db).await;
+        let ai = &podnest.ai;
+        let project = podnest.new_project("Shop").await;
+        let environments = ai.ok("read", json!({ "operation": "GET /environments" })).await;
+        let environments = data(&environments);
+        let environment = &environments["items"][0];
+        assert_eq!(environment["project_id"], json!(project));
+
+        let made = ai
+            .ok(
+                "make_change",
+                json!({ "operation": "POST /services", "body": {
+                    "environment_id": environment["id"], "kind": "app", "name": "web",
+                    "source": { "kind": "image", "repo": "nginx", "root_dir": "",
+                                "watch_paths": [] } } }),
+            )
+            .await;
+        let service = data(&made)["id"].clone();
+        let variable = json!({
+            "operation": "POST /services/{id}/env-vars", "path": { "id": service },
+            "body": { "name": "API_TOKEN", "value": "hunter2", "secret": true } });
+        for tool in ["preview_change", "make_change"] {
+            let text = ai.ok(tool, variable.clone()).await;
+            assert!(!text.contains("hunter2"), "{text}");
+        }
+        for operation in ["GET /services/{id}/env-vars", "GET /services/{id}"] {
+            let read = json!({ "operation": operation, "path": { "id": service } });
+            let text = ai.ok("read", read).await;
+            assert!(!text.contains("hunter2"), "{text}");
+        }
+        let delete = json!({ "operation": "DELETE /services/{id}", "path": { "id": service } });
+        let waiting = ai.ok("make_change", delete).await;
+        assert!(waiting.contains("Nothing was done yet"), "{waiting}");
     })
     .await;
 }
