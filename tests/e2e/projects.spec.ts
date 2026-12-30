@@ -58,15 +58,15 @@ test('environments are added, renamed and deleted, but production stays', async 
   await environments.getByRole('button', { name: 'Rename staging' }).click()
   await environments.getByLabel('Name', { exact: true }).fill('testing')
   await environments.getByRole('button', { name: 'Save' }).click()
-  await expect(environments.getByText('testing')).toBeVisible()
+  await expect(environments.getByText('testing', { exact: true })).toBeVisible()
 
   await expect(environments.getByRole('button', { name: 'Delete production' })).toHaveCount(0)
   await environments.getByRole('button', { name: 'Delete testing' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete environment' }).click()
-  await expect(environments.getByText('testing')).toBeHidden()
+  await expect(environments.getByText('testing', { exact: true })).toBeHidden()
 
   await page.getByRole('button', { name: 'Undo' }).click()
-  await expect(environments.getByText('testing')).toBeVisible()
+  await expect(environments.getByText('testing', { exact: true })).toBeVisible()
 })
 
 test('an app from Git is created with its env vars and deployed', async ({ page, podnest }) => {
