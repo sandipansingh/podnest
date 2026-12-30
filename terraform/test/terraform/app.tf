@@ -1,16 +1,14 @@
-# Copied next to main.tf only when the server has the routes for apps.
-data "podnest_environment" "production" {
-  project_id = podnest_project.test.id
-  name       = "production"
-}
-
 resource "podnest_app" "test" {
-  environment_id = data.podnest_environment.production.id
+  environment_id = podnest_project.test.production_environment_id
   name           = "${var.name} web"
   source = {
     kind = "image"
     repo = "nginx:alpine"
   }
+  # The second run takes memory_mb out again.
+  settings = jsonencode({
+    for k, v in { port = 80, memory_mb = var.name == "first" ? 256 : null } : k => v if v != null
+  })
 }
 
 resource "podnest_env_var" "test" {
