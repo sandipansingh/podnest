@@ -1,5 +1,5 @@
 //! Teams, members, roles, invites and limits over HTTP. What each change checks is tested in
-//! `crates/actions/tests/teams.rs`.
+//! `crates/actions/src/areas/teams/tests.rs`.
 mod common;
 
 use common::Web;
@@ -178,9 +178,7 @@ async fn someone_new_joins_with_an_invite() {
         let look = web.call("", "POST /sign-in/invite/check", json!({ "token": token })).await;
         assert_eq!(
             look.is(200),
-            json!({
-                "team": "team", "email": "new@b.example", "role": "Member", "has_account": false,
-            })
+            json!({ "team": "team", "email": "new@b.example", "role": "Member" })
         );
         let join = |password: &str| json!({ "token": token, "name": "New", "password": password });
         web.call("", "POST /sign-in/invite", join("short")).await.fails(400, "invalid");
@@ -216,8 +214,9 @@ async fn an_invite_is_no_way_into_an_account_that_exists() {
         let new = json!({ "team_id": team.id, "email": email, "role_id": ROLE_ADMIN });
         let token = invite(&web, &owner, new).await;
         let join = json!({ "token": token, "name": "Me", "password": "a long password" });
+        // Whoever sent the invite has the link too, and must not learn that this account exists.
         let look = web.call("", "POST /sign-in/invite/check", join.clone()).await.is(200);
-        assert_eq!(look["has_account"], true);
+        assert_eq!(look, json!({ "team": "team", "email": email, "role": "Admin" }));
 
         let refused = web.call("", "POST /sign-in/invite", join.clone()).await;
         assert!(refused.cookie.is_none());
@@ -232,6 +231,40 @@ async fn an_invite_is_no_way_into_an_account_that_exists() {
         web.call(&invited, "POST /sign-in/invite", json!({ "token": token })).await.is(200);
         let me = web.call(&invited, "GET /me", Value::Null).await.is(200);
         assert_eq!(me["teams"].as_array().unwrap().len(), 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn someone_who_was_removed_cannot_come_back_with_another_invite() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let admin = web.session(&team.admin).await;
+        let project = web.new_project(&admin, &team, "Shop").await;
+        let mut new = json!({ "team_id": team.id, "email": "a@b.example", "role_id": ROLE_MEMBER });
+        let whole_team = invite(&web, &admin, new.clone()).await;
+        new["project_id"] = json!(project);
+        let one_project = invite(&web, &admin, new.clone()).await;
+        new["email"] = json!("other@b.example");
+        let for_other = invite(&web, &admin, new).await;
+
+        let join = json!({ "token": one_project, "name": "A", "password": "a long password" });
+        let joined = web.call("", "POST /sign-in/invite", join).await;
+        let cookie = joined.cookie.clone().unwrap();
+        let cookie = cookie.split(';').next().unwrap();
+        let user = joined.is(200)["user_id"].clone();
+        let list = web.call(&admin, "GET /members", Value::Null).await.is(200);
+        let items = list["items"].as_array().unwrap();
+        let member = items.iter().find(|item| item["user_id"] == user).unwrap();
+        let line = format!("DELETE /members/{}", text(&member["id"]));
+        let shown = web.call(&admin, &format!("{line}?plan=true"), Value::Null).await;
+        assert!(shown.text.contains("open invites"), "{}", shown.text);
+        web.call(&admin, &line, Value::Null).await.is(200);
+
+        let again = json!({ "token": whole_team });
+        web.call(cookie, "POST /sign-in/invite", again).await.fails(404, "not_found");
+        let look = json!({ "token": for_other });
+        web.call("", "POST /sign-in/invite/check", look).await.is(200);
     })
     .await;
 }

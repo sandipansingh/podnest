@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{api_keys, members, users},
+    entities::{api_keys, invites, members, users},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
         PaginatorTrait, QueryFilter,
@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{check_place, given, keeps_an_owner, roles, undo_with};
-use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, register_action};
+use crate::{Action, Change, Cx, ROLE_OWNER, Ref, Risk, Target, Undo, register_action};
 
 /// One role of one person. There can be several in a team, each for another place.
 #[derive(Clone, Serialize, Deserialize)]
@@ -53,6 +53,11 @@ impl Membership {
             kind: "member",
             id: Some(self.id.clone()),
         }
+    }
+
+    /// Whether this is one of the roles that `keeps_an_owner` counts.
+    fn owns_the_team(&self) -> bool {
+        self.role_id == ROLE_OWNER && self.project_id.is_none() && self.environment_id.is_none()
     }
 
     /// Everything the role can do, in its place.
@@ -141,6 +146,23 @@ async fn delete_keys_of_strangers(tx: &WriteTx, team_id: &str, user_id: &str) ->
             .exec(&**tx)
             .await?;
     }
+    Ok(())
+}
+
+/// Deletes the open invites of someone who has no role in the team any more, so that they cannot
+/// come back with one.
+async fn delete_invites_of_strangers(tx: &WriteTx, team_id: &str, user_id: &str) -> Result<()> {
+    if is_in_team(tx, team_id, user_id).await? {
+        return Ok(());
+    }
+    let person = users::Entity::find_by_id(user_id).one(&**tx).await?;
+    let person = person.ok_or_else(|| Error::not_found("person"))?;
+    invites::Entity::delete_many()
+        .filter(invites::Column::TeamId.eq(team_id))
+        .filter(invites::Column::Email.eq(person.email))
+        .filter(invites::Column::UsedAt.is_null())
+        .exec(&**tx)
+        .await?;
     Ok(())
 }
 
@@ -304,7 +326,9 @@ impl Action for ChangeMember {
         row.project_id = Set(new.project_id.clone());
         row.environment_id = Set(new.environment_id.clone());
         row.update(&**tx).await?;
-        keeps_an_owner(tx, &new.team_id).await?;
+        if old.owns_the_team() {
+            keeps_an_owner(tx, &new.team_id).await?;
+        }
         let back = Self {
             id: old.id,
             role_id: Some(old.role_id),
@@ -316,7 +340,8 @@ impl Action for ChangeMember {
     }
 }
 
-/// Takes one role away. With the last one the person leaves the team, and their keys end.
+/// Takes one role away. With the last one the person leaves the team, and their keys
+/// and open invites end.
 #[derive(Serialize, Deserialize)]
 pub struct RemoveMember {
     id: String,
@@ -347,16 +372,22 @@ impl Action for RemoveMember {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let before = find(tx, &self.id).await?.describe(tx).await?;
-        let warnings =
-            vec!["With their last role here, their API keys of this team are deleted.".to_owned()];
+        // An invite does not save who sent it, so a person has to look.
+        let warnings = vec![
+            "With their last role here, their API keys of this team are deleted.".to_owned(),
+            "Invites that they sent to others still work. Check the open invites.".to_owned(),
+        ];
         Ok(Change { before, after: Value::Null, warnings })
     }
 
     async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let old = find(tx, &self.id).await?;
         members::Entity::delete_by_id(&self.id).exec(&**tx).await?;
-        keeps_an_owner(tx, &old.team_id).await?;
+        if old.owns_the_team() {
+            keeps_an_owner(tx, &old.team_id).await?;
+        }
         delete_keys_of_strangers(tx, &old.team_id, &old.user_id).await?;
+        delete_invites_of_strangers(tx, &old.team_id, &old.user_id).await?;
         let undo = undo_with(RestoreMember::NAME, &RestoreMember(old), Value::Null)?;
         Ok((Ref { id: self.id.clone() }, undo))
     }

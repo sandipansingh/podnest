@@ -1737,10 +1737,6 @@
           "email": {
             "type": "string"
           },
-          "has_account": {
-            "description": "Then the person signs in first. Otherwise they choose a name and a password.",
-            "type": "boolean"
-          },
           "role": {
             "type": "string"
           },
@@ -1751,8 +1747,7 @@
         "required": [
           "team",
           "email",
-          "role",
-          "has_account"
+          "role"
         ],
         "type": "object"
       },
@@ -17386,6 +17381,7 @@
     },
     "/sign-in/invite/check": {
       "post": {
+        "description": "Changes nothing. It does not say whether the person has an account, because whoever sent the\ninvite can ask too. The page offers both signing in and making an account.",
         "operationId": "check_invite",
         "requestBody": {
           "content": {
@@ -17408,7 +17404,7 @@
             }
           }
         },
-        "summary": "What an invite is for. Changes nothing"
+        "summary": "What an invite is for"
       }
     },
     "/sign-in/passkey": {

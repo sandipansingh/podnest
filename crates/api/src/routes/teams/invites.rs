@@ -159,8 +159,6 @@ pub struct InviteDetails {
     pub team: String,
     pub email: String,
     pub role: String,
-    /// Then the person signs in first. Otherwise they choose a name and a password.
-    pub has_account: bool,
 }
 
 async fn find_open(state: &AppState, token: &Secret) -> Result<invites::Model> {
@@ -174,7 +172,10 @@ async fn has_account(db: &impl ConnectionTrait, email: &str) -> Result<bool> {
     Ok(user.is_some())
 }
 
-/// What an invite is for. Changes nothing
+/// What an invite is for
+///
+/// Changes nothing. It does not say whether the person has an account, because whoever sent the
+/// invite can ask too. The page offers both signing in and making an account.
 #[utoipa::path(post, path = "/sign-in/invite/check", operation_id = "check_invite",
     request_body = InviteToken, responses((status = 200, body = InviteDetails)))]
 async fn check_invite(
@@ -186,12 +187,7 @@ async fn check_invite(
     let missing = || Error::not_found("invite");
     let team = teams::Entity::find_by_id(&invite.team_id).one(db).await?.ok_or_else(missing)?;
     let role = roles::Entity::find_by_id(&invite.role_id).one(db).await?.ok_or_else(missing)?;
-    Ok(Json(InviteDetails {
-        team: team.name,
-        role: role.name,
-        has_account: has_account(db, &invite.email).await?,
-        email: invite.email,
-    }))
+    Ok(Json(InviteDetails { team: team.name, role: role.name, email: invite.email }))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

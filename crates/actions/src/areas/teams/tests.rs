@@ -668,3 +668,42 @@ async fn limits_count_everything_below_them() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_role_that_something_still_gives_is_not_deleted() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let owner = &team.owner;
+        let made = id(run(&cx, owner, role(&team, "QA", &["logs.read"])).await);
+        let delete = || DeleteRole { id: made.clone() };
+        run(&cx, owner, CreateInvite::new(&team.id, "a@b.example", &made, "url", "hash"))
+            .await
+            .unwrap();
+        refused(run(&cx, owner, delete()).await, "conflict");
+        // Nobody sees an expired invite, so nobody could take it back.
+        sql(&db, "UPDATE invites SET expires_at = 1").await;
+
+        let group = format!(
+            "INSERT INTO scim_groups (id, team_id, name, role_id) VALUES ('grp', '{}', 'QA', '{made}')",
+            team.id
+        );
+        sql(&db, &group).await;
+        refused(run(&cx, owner, delete()).await, "conflict");
+        sql(&db, "UPDATE scim_groups SET role_id = NULL").await;
+        run(&cx, owner, delete()).await.unwrap();
+        assert_eq!(podnest_db::entities::invites::Entity::find().count(db.read()).await.unwrap(), 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_team_without_an_active_owner_can_still_be_tidied_up() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        sql(&db, &format!("UPDATE users SET disabled_at = 1 WHERE id = '{}'", team.owner.id)).await;
+        let member = member_of(&db, &team.id, &team.member).await;
+        run(&cx, &team.admin, change_role(&member, ROLE_ADMIN)).await.unwrap();
+        run(&cx, &team.admin, RemoveMember::new(&member.id)).await.unwrap();
+    })
+    .await;
+}

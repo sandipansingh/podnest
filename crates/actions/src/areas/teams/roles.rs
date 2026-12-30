@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, clean_name, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{invites, members, roles},
+    entities::{invites, members, roles, scim_groups},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, IntoActiveModel,
         PaginatorTrait, QueryFilter,
@@ -269,17 +269,24 @@ impl Action for DeleteRole {
         if people.count(&**tx).await? > 0 {
             return Err(Error::conflict("Someone still has this role. Give them another first."));
         }
-        let invites = invites::Entity::find()
-            .filter(invites::Column::RoleId.eq(&*self.id))
-            .filter(invites::Column::UsedAt.is_null());
-        if invites.count(&**tx).await? > 0 {
-            return Err(Error::conflict("An invite still uses this role. Take it back first."));
+        let groups = scim_groups::Entity::find().filter(scim_groups::Column::RoleId.eq(&*self.id));
+        if groups.count(&**tx).await? > 0 {
+            let message = "A group of your company login gives this role. Change the group first.";
+            return Err(Error::conflict(message));
         }
         let before = describe(&role.name, &permissions(&role)?);
         Ok(Change { before, ..Default::default() })
     }
 
-    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        // Not in the preview, which does not know the time. Expired ones go with the role.
+        let open = invites::Entity::find()
+            .filter(invites::Column::RoleId.eq(&*self.id))
+            .filter(invites::Column::UsedAt.is_null())
+            .filter(invites::Column::ExpiresAt.gt(cx.clock.now_ms()));
+        if open.count(&**tx).await? > 0 {
+            return Err(Error::conflict("An invite still uses this role. Take it back first."));
+        }
         let (role, team_id) = find_own(tx, &self.id).await?;
         let back = CreateRole {
             id: role.id.clone(),
