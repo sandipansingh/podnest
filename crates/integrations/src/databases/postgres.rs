@@ -45,7 +45,8 @@ SQL
 const CHECK: &str = r#"exec pg_dump -U "$1" -d "$2" > /dev/null"#;
 
 /// Runs as root before the image's own start, which then changes to the user `postgres`. The files
-/// are not in the volume, so they are never copied with the data.
+/// are not in the volume, so they are never copied with the data. The folder stays with root: an app
+/// can run programs as `postgres`, and could otherwise put a link there that root writes through.
 const START_WITH_TLS: &str = r#"
 set -e
 folder=/etc/podnest-tls
@@ -55,7 +56,7 @@ mkdir -p "$folder"
     printf '%s\n' "$PODNEST_TLS_CERT" > "$folder/cert.pem"
     printf '%s\n' "$PODNEST_TLS_KEY" > "$folder/key.pem"
 )
-chown -R postgres "$folder"
+chown postgres "$folder/cert.pem" "$folder/key.pem"
 unset PODNEST_TLS_CERT PODNEST_TLS_KEY
 exec docker-entrypoint.sh postgres -c ssl=on \
     -c ssl_cert_file="$folder/cert.pem" -c ssl_key_file="$folder/key.pem"
@@ -207,9 +208,14 @@ mod tests {
             let out = docker.arg(&spec.image).args(spec.command.iter().flatten()).output().unwrap();
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             let container = Self(String::from_utf8(out.stdout).unwrap().trim().to_owned());
+            container.wait(db);
+            container
+        }
+
+        fn wait(&self, db: &DbSpec) {
             for _ in 0..120 {
-                if container.run(&Postgres.ready(db), b"").status.success() {
-                    return container;
+                if self.run(&Postgres.ready(db), b"").status.success() {
+                    return;
                 }
                 sleep(Duration::from_millis(250));
             }
@@ -347,12 +353,18 @@ mod tests {
             assert_eq!(asks("require"), "t", "{version}");
             assert_eq!(asks("disable"), "f", "{version}");
 
+            // The start script runs again.
+            Command::new("docker").args(["restart", "-t", "5", &container.0]).output().unwrap();
+            container.wait(&db);
+            assert_eq!(asks("require"), "t", "{version}");
+
             // Only the database's user can read the key, and the database does not keep it around.
             let show = |script: &str| {
                 let command = ["sh", "-c", script].map(String::from);
                 String::from_utf8(container.ok(&command, b"")).unwrap().trim().to_owned()
             };
             assert_eq!(show("stat -c '%U %a' /etc/podnest-tls/key.pem"), "postgres 600");
+            assert_eq!(show("stat -c '%U %a' /etc/podnest-tls"), "root 755");
             assert_eq!(show("su postgres -c 'grep -c PODNEST_TLS /proc/1/environ || true'"), "0");
         }
     }

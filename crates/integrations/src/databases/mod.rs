@@ -24,7 +24,10 @@ pub trait DatabaseEngine: Send + Sync {
     ///
     /// If `db.tls` is set, connections with TLS work and plain ones still do too. Pass the
     /// certificate and its key as environment values, and let a start script write them to files
-    /// that only the database's user can read. An engine without TLS returns an error instead.
+    /// that only the database's user can read. Their folder must stay with root and outside the
+    /// volume: the script runs as root at every start, and an app can run programs as the database's
+    /// user, so it could put a link there that root writes through. An engine without TLS returns an
+    /// error instead.
     fn container(&self, db: &DbSpec) -> Result<ContainerSpec>;
 
     /// Works once the database accepts connections over the network, and not before.
