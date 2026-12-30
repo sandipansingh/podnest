@@ -17,6 +17,10 @@ pub struct ContainerSpec {
     /// Extra names it answers to inside its environment's network.
     pub aliases: Vec<String>,
     pub mounts: Vec<Mount>,
+    /// Whether `mounts` may hold folders of the server. Set it only after checking that the person
+    /// who chose them has the permission `servers.mount`, which gives control of the server and is
+    /// for the Owner alone. Named volumes do not need it.
+    pub server_folders: bool,
     pub memory_mb: u64,
     /// Thousandths of a CPU core. Empty means no limit.
     pub cpu_milli: Option<u64>,

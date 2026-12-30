@@ -28,8 +28,10 @@ use tokio::sync::OnceCell;
 use tokio_util::io::ReaderStream;
 
 use super::{
-    BoxRead, ContainerState, DiskSpace, ENVIRONMENT, ExecOutput, Host, MANAGED, check::check,
-    exec::Running, logs::Lines,
+    BoxRead, ContainerState, DiskSpace, ENVIRONMENT, ExecOutput, Host, MANAGED,
+    check::{check, check_labels},
+    exec::Running,
+    logs::Lines,
 };
 use crate::network::network_name;
 
@@ -141,11 +143,14 @@ impl LocalHost {
             })
             .await
             .map_err(|error| explain(error, "volume"))?;
-        if is_managed(Some(&volume.labels)) {
+        // The name may come from a person, such as in a Compose file.
+        if is_managed(Some(&volume.labels))
+            && volume.labels.get(ENVIRONMENT).is_some_and(|owner| owner == environment_id)
+        {
             return Ok(());
         }
         Err(Error::conflict(format!(
-            "The volume {name} already exists on this server and does not belong to Podnest."
+            "The volume {name} already exists on this server and belongs to something else."
         )))
     }
 
@@ -210,17 +215,21 @@ impl Host for LocalHost {
             .inspect_network(&network, None::<InspectNetworkOptions>)
             .await
             .map_err(|error| explain(error, "environment's network"))?;
-        docker
+        let image = docker
             .inspect_image(&spec.image, None::<InspectImageOptions>)
             .await
             .map_err(|error| explain(error, "image"))?;
+        let image_labels = image.config.and_then(|config| config.labels).unwrap_or_default();
+        let mut all_labels = check_labels(&spec.labels, &image_labels)?;
+        // Podnest's own labels win, so that nobody can hide a container from it.
+        all_labels.extend(labels(&spec.environment_id));
         for mount in spec.mounts.iter().filter(|mount| !mount.source.starts_with('/')) {
             self.ensure_volume(&mount.source, &spec.environment_id).await?;
         }
 
         let options = CreateContainerOptionsBuilder::default().name(&spec.name).build();
         let created = docker
-            .create_container(Some(options), body(spec, network))
+            .create_container(Some(options), body(spec, network, all_labels))
             .await
             .map_err(|error| explain(error, "image"))?;
         if let Err(error) = docker.start_container(&created.id, None).await {
@@ -399,17 +408,18 @@ fn is_managed(labels: Option<&HashMap<String, String>>) -> bool {
     labels.and_then(|labels| labels.get(MANAGED)).is_some_and(|value| value == "true")
 }
 
-fn body(spec: &ContainerSpec, network: String) -> ContainerCreateBody {
+fn body(
+    spec: &ContainerSpec,
+    network: String,
+    labels: HashMap<String, String>,
+) -> ContainerCreateBody {
     let env = spec.env.iter().map(|(name, value)| format!("{name}={}", value.expose()));
-    // Podnest's own labels win, so that nobody can hide a container from it.
-    let mut all_labels: HashMap<String, String> = spec.labels.clone().into_iter().collect();
-    all_labels.extend(labels(&spec.environment_id));
     let endpoint = EndpointSettings { aliases: Some(spec.aliases.clone()), ..Default::default() };
     ContainerCreateBody {
         image: Some(spec.image.clone()),
         env: Some(env.collect()),
         cmd: spec.command.clone(),
-        labels: Some(all_labels),
+        labels: Some(labels),
         host_config: Some(HostConfig {
             network_mode: Some(network.clone()),
             memory: Some(spec.memory_mb as i64 * 1024 * 1024),
