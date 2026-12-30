@@ -1,0 +1,143 @@
+//! A `web` without a network: requests go straight into the router.
+#![allow(dead_code)] // Not every test file uses everything.
+
+use std::{path::Path, sync::Arc};
+
+use axum::{Router, body::Body, http::Request};
+use http_body_util::BodyExt;
+use podnest_actions::{Actor, Cx, testing::Team};
+use podnest_api::{EngineClient, app, guard};
+use podnest_core::{Config, new_id};
+use podnest_db::{
+    Db,
+    entities::sessions,
+    sea_orm::{ActiveValue::Set, EntityTrait},
+};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+pub struct Web {
+    pub router: Router,
+    pub cx: Cx,
+    pub folder: Arc<tempfile::TempDir>,
+}
+
+pub struct Reply {
+    pub status: u16,
+    pub cookie: Option<String>,
+    pub text: String,
+}
+
+impl Reply {
+    pub fn json(&self) -> Value {
+        serde_json::from_str(&self.text).unwrap_or_else(|_| panic!("not JSON: {}", self.text))
+    }
+
+    #[track_caller]
+    pub fn is(self, status: u16) -> Value {
+        assert_eq!(self.status, status, "{}", self.text);
+        if self.text.is_empty() { Value::Null } else { self.json() }
+    }
+
+    #[track_caller]
+    pub fn fails(self, status: u16, code: &str) -> String {
+        let body = self.is(status);
+        assert_eq!(body["error"]["code"], code, "{body}");
+        body["error"]["message"].as_str().unwrap().to_owned()
+    }
+}
+
+pub fn config(folder: &Path) -> Config {
+    Config {
+        data_dir: folder.to_owned(),
+        engine_socket: folder.join("engine.sock"),
+        dashboard_domain: Some("deploy.example.com".to_owned()),
+        ..Config::default()
+    }
+}
+
+impl Web {
+    pub fn new(cx: &Cx) -> Self {
+        let folder = Arc::new(tempfile::tempdir().unwrap());
+        let config = config(folder.path());
+        let engine = EngineClient::new(&config.engine_socket);
+        Self { router: app(cx.clone(), engine, &config).0, cx: cx.clone(), folder }
+    }
+
+    pub async fn with_team(db: Db) -> (Self, Team) {
+        let (cx, team) = Team::new(db).await;
+        (Self::new(&cx), team)
+    }
+
+    /// A `web` nobody has set up yet, and the token of its setup link.
+    pub async fn fresh(db: Db) -> (Self, &'static str) {
+        podnest_actions::seed(&db).await.unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let secrets = podnest_core::SecretBox::load_or_create(&folder.path().join("key")).unwrap();
+        let cx = Cx {
+            db,
+            secrets: Arc::new(secrets),
+            clock: Arc::new(podnest_core::SystemClock),
+            registry: Arc::new(podnest_actions::Registry::collect()),
+        };
+        let web = Self::new(&cx);
+        std::fs::write(web.folder.path().join("setup-token"), "right-token\n").unwrap();
+        (web, "right-token")
+    }
+
+    /// Signs this person in without a password and returns the cookie.
+    pub async fn session(&self, person: &Actor) -> String {
+        let token = guard::new_token("").unwrap();
+        let tx = self.cx.db.begin_write().await.unwrap();
+        sessions::Entity::insert(sessions::ActiveModel {
+            id: Set(new_id("ses")),
+            user_id: Set(person.id.clone()),
+            token_hash: Set(guard::hash_token(&token)),
+            last_seen_at: Set(self.cx.clock.now_ms()),
+            expires_at: Set(self.cx.clock.now_ms() + 60_000),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        format!("podnest_session={token}")
+    }
+
+    pub async fn send(&self, request: Request<Body>) -> Reply {
+        let answer = self.router.clone().oneshot(request).await.unwrap();
+        let cookie = answer.headers().get("set-cookie");
+        let cookie = cookie.map(|cookie| cookie.to_str().unwrap().to_owned());
+        let status = answer.status().as_u16();
+        let body = answer.into_body().collect().await.unwrap().to_bytes();
+        Reply { status, cookie, text: String::from_utf8(body.to_vec()).unwrap() }
+    }
+
+    /// `line` is like `GET /projects`. Null sends no body.
+    pub async fn call(&self, cookie: &str, line: &str, body: Value) -> Reply {
+        self.send(request(cookie, line, body)).await
+    }
+
+    pub async fn new_project(&self, cookie: &str, team: &Team, name: &str) -> String {
+        let new = json!({ "team_id": team.id, "name": name });
+        let done = self.call(cookie, "POST /projects", new).await.is(200);
+        done["id"].as_str().unwrap().to_owned()
+    }
+}
+
+pub fn request(cookie: &str, line: &str, body: Value) -> Request<Body> {
+    let (method, path) = line.split_once(' ').unwrap();
+    let mut request = Request::builder()
+        .method(method)
+        .uri(format!("/api/v1{path}"))
+        .header("host", "deploy.example.com");
+    if !cookie.is_empty() {
+        request = request.header("cookie", cookie);
+    }
+    if body.is_null() {
+        request.body(Body::empty()).unwrap()
+    } else {
+        let request = request.header("content-type", "application/json");
+        request.body(Body::from(body.to_string())).unwrap()
+    }
+}
