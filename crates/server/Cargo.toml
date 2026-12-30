@@ -1,0 +1,12 @@
+[package]
+name = "podnest-server"
+description = "The program podnest-server with the modes web, engine and admin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
