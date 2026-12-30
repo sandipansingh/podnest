@@ -1,3 +1,4 @@
+mod dashboard;
 mod web;
 
 use std::{io::IsTerminal, process::ExitCode, sync::Arc};
