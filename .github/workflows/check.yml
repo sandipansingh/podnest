@@ -33,7 +33,9 @@ jobs:
         if: hashFiles('dashboard/package-lock.json') != ''
       - run: make quick BASE="$BASE"
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          # The branch it goes into, as merged here. The base in the event can be older, and then other
+          # people's merged changes look like this pull request's own.
+          BASE: HEAD^1
           PR_TITLE: ${{ github.event.pull_request.title }}
 
   full:
