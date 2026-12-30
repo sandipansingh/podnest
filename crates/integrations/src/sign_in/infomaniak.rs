@@ -19,7 +19,8 @@ inventory::submit! {
                 "client_id",
                 "Client ID",
                 "Create an application of the type web in the Infomaniak Manager, under your \
-                 profile > Applications.",
+                 profile > Applications. As its redirect URL, enter Podnest's full callback \
+                 address.",
             ),
             Field::secret(
                 "client_secret",

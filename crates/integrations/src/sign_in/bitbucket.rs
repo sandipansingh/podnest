@@ -25,7 +25,9 @@ inventory::submit! {
                 "client_id",
                 "Key",
                 "Add an OAuth consumer in Bitbucket under Workspace settings > OAuth consumers. \
-                 Give it the permissions Email and Read under Account.",
+                 As its callback URL, enter Podnest's full callback address, not only the start \
+                 of it, because Bitbucket accepts every address below. Give it the permissions \
+                 Email and Read under Account.",
             ),
             Field::secret("client_secret", "Secret", "From the same consumer."),
         ],

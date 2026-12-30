@@ -19,7 +19,8 @@ inventory::submit! {
                 "client_id",
                 "Application ID",
                 "Create an application in GitLab under your profile > Applications. Tick \
-                 \"Confidential\" and the scopes openid, profile and email.",
+                 \"Confidential\" and the scopes openid, profile and email. As its redirect URI, \
+                 enter Podnest's full callback address.",
             ),
             Field::secret("client_secret", "Secret", "From the same application."),
             Field::text(

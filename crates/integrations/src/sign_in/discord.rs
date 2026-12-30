@@ -20,7 +20,7 @@ inventory::submit! {
                 "client_id",
                 "Client ID",
                 "Create an application at https://discord.com/developers/applications and open \
-                 its page OAuth2.",
+                 its page OAuth2. Add Podnest's full callback address there under Redirects.",
             ),
             Field::secret("client_secret", "Client secret", "From the same page."),
         ],
