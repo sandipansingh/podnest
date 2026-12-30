@@ -215,6 +215,8 @@ async fn a_key_expires() {
         };
         let past = web.call(&owner, "POST /api-keys", new(now)).await.is(400);
         assert_eq!(past["error"]["field"], "expires_at");
+        let look = web.call(&owner, "POST /api-keys?plan=true", new(now + 1000)).await.is(200);
+        assert_eq!(look["change"]["after"]["expires_at"], now + 1000);
         let (_, key) = web.new_key_with(&owner, new(now + 1000)).await;
         web.with_key(&key, "GET /projects", Value::Null).await.is(200);
         team.clock.advance(Duration::from_secs(1));

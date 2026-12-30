@@ -69,7 +69,7 @@ register_action!(CreateApiKey);
 impl Action for CreateApiKey {
     const NAME: &'static str = "api_keys.create";
     const PERMISSION: &'static str = OWN;
-    const RISK: Risk = Risk::Safe;
+    const RISK: Risk = Risk::Risky;
     type Output = KeyRef;
 
     async fn target(&self, _tx: &WriteTx) -> Result<Target> {
@@ -80,7 +80,13 @@ impl Action for CreateApiKey {
         let permissions = clean_permissions(&self.permissions)?;
         let project = self.project_id.as_deref();
         check_power(tx, &self.team_id, &self.user_id, project, &permissions).await?;
-        let after = describe(&self.id, &clean_name(&self.name)?, &json!(permissions), project);
+        let after = describe(
+            &self.id,
+            &clean_name(&self.name)?,
+            &json!(permissions),
+            project,
+            self.expires_at,
+        );
         Ok(Change { after, ..Default::default() })
     }
 
@@ -93,7 +99,13 @@ impl Action for CreateApiKey {
         let undo = Undo::Run {
             action: DeleteOwnApiKey::NAME,
             args: json!({ "id": self.id }),
-            expects: describe(&self.id, &name, &permissions, self.project_id.as_deref()),
+            expects: describe(
+                &self.id,
+                &name,
+                &permissions,
+                self.project_id.as_deref(),
+                self.expires_at,
+            ),
         };
         api_keys::Entity::insert(api_keys::ActiveModel {
             id: Set(self.id.clone()),
@@ -127,7 +139,7 @@ register_action!(EditApiKey);
 impl Action for EditApiKey {
     const NAME: &'static str = "api_keys.change";
     const PERMISSION: &'static str = OWN;
-    const RISK: Risk = Risk::Safe;
+    const RISK: Risk = Risk::Risky;
     type Output = KeyRef;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -180,7 +192,7 @@ impl EditApiKey {
     fn after(&self, key: &api_keys::Model) -> Result<Value> {
         let name = self.name.as_deref().map_or_else(|| Ok(key.name.clone()), clean_name)?;
         let permissions = json!(self.permissions_after(key)?);
-        Ok(describe(&key.id, &name, &permissions, key.project_id.as_deref()))
+        Ok(describe(&key.id, &name, &permissions, key.project_id.as_deref(), key.expires_at))
     }
 }
 
@@ -285,11 +297,23 @@ async fn find(tx: &WriteTx, id: &str) -> Result<api_keys::Model> {
 }
 
 fn describe_row(key: &api_keys::Model) -> Value {
-    describe(&key.id, &key.name, &key.permissions.0, key.project_id.as_deref())
+    describe(&key.id, &key.name, &key.permissions.0, key.project_id.as_deref(), key.expires_at)
 }
 
-fn describe(id: &str, name: &str, permissions: &Value, project_id: Option<&str>) -> Value {
-    json!({ "id": id, "name": name, "permissions": permissions, "project_id": project_id })
+fn describe(
+    id: &str,
+    name: &str,
+    permissions: &Value,
+    project_id: Option<&str>,
+    expires_at: Option<i64>,
+) -> Value {
+    json!({
+        "id": id,
+        "name": name,
+        "permissions": permissions,
+        "project_id": project_id,
+        "expires_at": expires_at,
+    })
 }
 
 /// Sorted and without repeats. Each is `*` or `<thing>.<verb>`, where both parts may be `*`.

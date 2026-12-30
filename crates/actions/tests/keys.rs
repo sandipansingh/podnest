@@ -23,9 +23,10 @@ async fn only_the_person_themselves_makes_their_key() {
 }
 
 #[test]
-fn an_ai_asks_before_it_deletes_a_key() {
+fn everything_about_keys_is_risky() {
     let registry = Registry::collect();
-    let risk = |name: &str| registry.entries().find(|entry| entry.name == name).unwrap().risk;
-    assert_eq!(risk("api_keys.delete"), Risk::Risky);
-    assert_eq!(risk("api_keys.delete_own"), Risk::Risky);
+    let keys: Vec<_> =
+        registry.entries().filter(|entry| entry.name.starts_with("api_keys.")).collect();
+    assert_eq!(keys.len(), 4);
+    assert!(keys.iter().all(|entry| entry.risk == Risk::Risky));
 }
