@@ -57,6 +57,9 @@ A fix can hold any of these:
 the other collection's version. Change what is wrong in the converter instead, with a test, when many
 templates fail the same way.
 
+The converter replaces `minio/minio`, which is gone from Docker Hub, with the community fork
+`pgsty/minio`.
+
 ## The format
 
 `compose.yaml` takes every changing value as `${NAME}`. Mounted files are under `./files/`.
