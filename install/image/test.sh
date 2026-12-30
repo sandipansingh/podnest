@@ -85,12 +85,19 @@ scenario() {
   check "runs the new version" is "$(version)" "$second"
   check "still signed in, with the data" is "$(projects)" '"name":"one" '
   new_project two
+  echo "$password again" | docker exec -i podnest-web podnest-server admin reset-password >"$work/out" 2>&1
+  check "a password is reset from the server's terminal" grep -q 'ada@example.com is changed' "$work/out"
+  check "the old session has ended" is "$(code GET /me)" 401
+  check "the old password no longer works" is "$(sign_in "$password")" 401
+  check "the new one does" is "$(sign_in "$password again")" 200
 
   newest "$broken"
   check "a broken version is refused" no admin update
   check "and Podnest is back with its data" is "$(version) $(projects)" "$second \"name\":\"one\" \"name\":\"two\" "
 
   check "goes back" admin back --yes
+  # The database is the old one again, and so are its password and sessions.
+  sign_in "$password" >/dev/null
   check "to the version and data from before" is "$(version) $(projects)" "$first \"name\":\"one\" "
 
   check "uninstalls" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
