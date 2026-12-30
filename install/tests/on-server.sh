@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# Installs, updates, goes back and uninstalls on THIS machine, with a stand-in image.
+# It needs root and a machine you can throw away: it removes everything Podnest has there.
+#
+#   PODNEST_THROWAWAY=yes install/tests/on-server.sh [sqlite|postgres]
+#
+# Without an argument it runs both. Docker must already be there, because the stand-in is built here.
+# So this does not show that the installer can install Docker. clean-system.sh tests most of that.
+set -uo pipefail
+[ "${PODNEST_THROWAWAY:-}" = yes ] || { echo "Set PODNEST_THROWAWAY=yes on a machine you can throw away."; exit 2; }
+[ ! -e /opt/podnest ] && [ ! -e /var/lib/podnest ] || { echo "Podnest is already here. Refusing."; exit 2; }
+
+here=$(cd "$(dirname "$0")" && pwd)
+install=$(dirname "$here")
+registry=127.0.0.1:5055
+image=$registry/podnest
+domain=deploy.podnest.test
+work=$(mktemp -d)
+passed=0 failed=0
+export PODNEST_HEALTH_SECONDS=30
+
+check() { # check "what should be true" command...
+  local what=$1; shift
+  if "$@" >"$work/check" 2>&1; then passed=$((passed + 1)); echo "  ok    $what"
+  else failed=$((failed + 1)); echo "  FAIL  $what"; sed 's/^/          /' "$work/check" | tail -8; fi
+}
+no() { ! "$@"; }
+is() { [ "$1" = "$2" ] || { echo "got: $1"; echo "expected: $2"; return 1; }; }
+admin() { podnest-admin "$@" >"$work/out" 2>&1 </dev/null; }
+said() { grep -qE -- "$1" "$work/out" || { cat "$work/out"; return 1; }; }
+site() { curl -ksS -m 5 --noproxy "$1" --resolve "$1:443:127.0.0.1" "https://$1$2"; }
+status() { site "$1" "$2" -o /dev/null >/dev/null; curl -ksS -m 5 -o /dev/null -w '%{http_code}' --noproxy "$1" --resolve "$1:443:127.0.0.1" "https://$1$2"; }
+version() { site $domain /api/v1/system/health | sed 's/.*"version": "\(.*\)".*/\1/'; }
+notes() { site $domain /test/notes; }
+mode() { stat -c %a "$1"; }
+id_of() { docker inspect -f '{{.Id}}' "$1"; }
+
+build() { # build version schema break caddy-tag
+  docker build -q -f "$here/stand-in/Dockerfile" --build-arg VERSION="$1" --build-arg SCHEMA="$2" --build-arg BREAK="$3" \
+    --build-arg CADDY_IMAGE="$registry/caddy:$4" --build-arg POSTGRES_IMAGE="$registry/postgres:17" -t "$image:$1" "$install" >/dev/null &&
+    docker push -q "$image:$1" >/dev/null
+}
+newest() { docker pull -q "$image:$1" >/dev/null && docker tag "$image:$1" "$image:latest" && docker push -q "$image:latest" >/dev/null; }
+forget() { docker images -q "$image" | sort -u | xargs -r docker rmi -f >/dev/null; }
+
+prepare() {
+  if [ ! -d "$here/stand-in/wheels" ]; then
+    python3 -m pip download -q --only-binary :all: -d "$here/stand-in/wheels" pg8000 || exit 2
+  fi
+  docker rm -f podnest-test-registry >/dev/null 2>&1
+  docker run -d --name podnest-test-registry -p $registry:5000 registry:2 >/dev/null || exit 2
+  for tag in one two; do docker pull -q caddy:2.11.9-alpine >/dev/null; docker tag caddy:2.11.9-alpine $registry/caddy:$tag; docker push -q $registry/caddy:$tag; done >/dev/null
+  docker pull -q postgres:17-alpine >/dev/null; docker tag postgres:17-alpine $registry/postgres:17; docker push -q $registry/postgres:17 >/dev/null
+  build 0.1.0 1 "" one && build 0.2.0 2 "" one && build 0.3.0 2 crash one && build 0.4.0 2 hang one && build 0.5.0 2 "" two || exit 2
+}
+
+install_podnest() {
+  bash "$install/install.sh" --domain $domain --apps-domain apps.podnest.test --image $image --tls internal \
+    --server-ip 192.0.2.10 --yes "$@" >"$work/out" 2>&1 </dev/null
+}
+
+hosted_app() { # what engine will do: an app on a network of its own, and a route to it
+  docker network create --label dev.podnest.managed=true podnest-test-env >/dev/null
+  docker volume create --label dev.podnest.managed=true podnest-test-files >/dev/null
+  docker run -d --name podnest-test-app --label dev.podnest.managed=true --restart unless-stopped --network podnest-test-env \
+    -v podnest-test-files:/files caddy:2.11.9-alpine caddy respond --listen :8080 "hello from the app" >/dev/null
+  docker network connect podnest-test-env podnest-caddy
+  curl -fsS --unix-socket /run/caddy/admin.sock -X POST -H 'Content-Type: application/json' http://localhost/config/apps/http/servers/podnest/routes \
+    -d '{"match":[{"host":["app.apps.podnest.test"]}],"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"podnest-test-app:8080"}]}]}'
+}
+app_answers() { for _ in $(seq 20); do [ "$(site app.apps.podnest.test / 2>/dev/null)" = "hello from the app" ] && return; sleep 0.5; done; site app.apps.podnest.test /; return 1; }
+visit() { # keeps visiting the app until the file "visiting" is gone
+  : >"$work/visiting"; : >"$work/visits"
+  while [ -e "$work/visiting" ]; do site app.apps.podnest.test / >>"$work/visits" 2>&1; echo >>"$work/visits"; sleep 0.05; done
+}
+all_visits_good() { rm -f "$work/visiting"; wait "$visitor"; echo "$(wc -l <"$work/visits") visits"; [ "$(wc -l <"$work/visits")" -gt 20 ] && ! grep -vx "hello from the app" "$work/visits"; }
+
+scenario() {
+  local db=$1 before token
+  echo; echo "== $db: install"
+  newest 0.1.0; forget
+  check "installs" install_podnest --database "$db" || true
+  check "prints the setup link" said "https://$domain/setup\?token=[0-9a-f]{64}"
+  token=$(grep -oE 'token=[0-9a-f]{64}' "$work/out" | head -1)
+  check "shows both DNS records" said 'A +\*\.apps\.podnest\.test +192\.0\.2\.10'
+  check "says to save the key file" said /var/lib/podnest/data/secret.key
+  check "runs the newest version" is "$(version)" 0.1.0
+  check "pins that version instead of 'latest'" grep -qx PODNEST_VERSION=0.1.0 /opt/podnest/.env
+  check "web reaches engine over the socket" is "$(site $domain /test/engine)" '"HTTP/1.0 200 OK"'
+  check "web has no Docker socket" is "$(docker inspect -f '{{json .Mounts}}' podnest-web | grep -c docker.sock)" 0
+  check "web has no extra rights" is "$(docker inspect -f '{{.HostConfig.CapDrop}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.SecurityOpt}}' podnest-web)" "[ALL] true [no-new-privileges:true]"
+  check "web cannot see certificates or update copies" no docker exec podnest-web ls /var/lib/podnest/caddy /var/lib/podnest/updates
+  check "only Caddy is reachable from outside" is "$(docker ps -q --filter name=^podnest-web$ --filter name=^podnest-engine$ --filter name=^podnest-postgres$ | xargs docker inspect -f '{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}{{.HostPort}}{{end}}{{end}}' | tr -d '\n')" ""
+  check "Caddy's admin is not on a port" no docker exec podnest-caddy wget -qO- -T 2 http://127.0.0.1:2019/config/
+  check "settings are private" is "$(mode /opt/podnest/.env) $(mode /var/lib/podnest) $(mode /run/podnest) $(mode /run/caddy)" "600 700 700 700"
+  check "the setup link works once" is "$(status $domain "/setup?token=wrong") $(site $domain "/setup?$token") $(status $domain "/setup?$token")" "403 {} 403"
+  before=$(id_of podnest-web)
+  install_podnest --database "$db"
+  check "installing again changes nothing" is "$(id_of podnest-web)" "$before"
+  check "and says how to update" said "podnest-admin update"
+  site $domain "/test/add?note=first" >/dev/null
+  hosted_app
+  check "a hosted app answers" app_answers
+
+  echo "== $db: update"
+  newest 0.2.0; before=$(id_of podnest-caddy)
+  visit & visitor=$!
+  check "updates" admin update
+  check "hosted sites miss no visit" all_visits_good
+  check "runs the new version" is "$(version)" 0.2.0
+  check "keeps the data" is "$(notes)" '["first"]'
+  check "does not touch Caddy" is "$(id_of podnest-caddy)" "$before"
+  admin update; check "a second update has nothing to do" said "already"
+  check "refuses to 'update' to an older version" no admin update --version 0.1.0
+
+  echo "== $db: go back"
+  site $domain "/test/add?note=second" >/dev/null
+  check "asks first, and does nothing without an answer" no admin back
+  check "still on the new version" is "$(version)" 0.2.0
+  check "goes back" admin back --yes
+  check "runs the old version" is "$(version)" 0.1.0
+  check "with the data from before the update" is "$(notes)" '["first"]'
+  check "a hosted app still answers" app_answers
+  check "nothing older to go back to" no admin back --yes
+  undone=$(basename /var/lib/podnest/updates/*_undone)
+  check "going back can be undone" admin back --yes --to "$undone"
+  check "with the newer data" is "$(version) $(notes)" '0.2.0 ["first", "second"]'
+
+  echo "== $db: updates that fail"
+  newest 0.3.0
+  SECONDS=0
+  check "a version that crashes is reported" no admin update
+  check "without waiting for the whole time limit" test $SECONDS -lt 18
+  check "with its own words" said "broken on purpose"
+  check "and the old one is back with its data" is "$(version) $(notes)" '0.2.0 ["first", "second"]'
+  newest 0.4.0
+  PODNEST_HEALTH_SECONDS=12 podnest-admin update >/dev/null 2>&1 </dev/null & local update=$!
+  for _ in $(seq 80); do docker inspect -f '{{.Config.Image}} {{.State.Running}}' podnest-web 2>/dev/null | grep '0.4.0 true' >/dev/null && break; sleep 0.25; done
+  kill -9 $update; wait $update 2>/dev/null
+  check "an update cut off half way is noticed" test -s /var/lib/podnest/updates/in-progress
+  check "and repaired" admin recover
+  check "to the version and data from before" is "$(version) $(notes)" '0.2.0 ["first", "second"]'
+  docker stop -t 0 podnest-web podnest-engine >/dev/null; mkdir /var/lib/podnest/updates/half
+  echo "copying half" >/var/lib/podnest/updates/in-progress
+  check "an update cut off while copying is repaired" admin recover
+  check "without using the half copy" is "$(version) $(notes) $(ls -d /var/lib/podnest/updates/half 2>/dev/null)" '0.2.0 ["first", "second"] '
+  docker stop podnest-test-registry >/dev/null
+  check "no internet: the update fails before stopping anything" no admin update
+  check "and Podnest still runs" is "$(version)" 0.2.0
+  docker start podnest-test-registry >/dev/null; sleep 1
+
+  echo "== $db: Caddy"
+  newest 0.5.0; before=$(id_of podnest-caddy)
+  check "an update that wants a newer Caddy leaves the old one" admin update
+  check "and says so" said "with-caddy"
+  check "Caddy was not replaced" is "$(id_of podnest-caddy)" "$before"
+  check "needs a yes to replace Caddy" no admin update --with-caddy
+  check "replaces Caddy when asked" admin update --with-caddy --yes
+  check "with the new one" is "$(docker inspect -f '{{.Config.Image}}' podnest-caddy)" "$registry/caddy:two"
+  check "a hosted app answers again without engine's help" app_answers
+  check "keeps at most three update copies" test "$(ls -d /var/lib/podnest/updates/*_update | wc -l)" -le 3
+
+  echo "== $db: uninstall"
+  check "asks first, and does nothing without an answer" no admin uninstall
+  check "still there" is "$(version)" 0.5.0
+  check "uninstalls" admin uninstall --yes
+  check "Podnest is gone" is "$(docker ps -aq --filter name=^podnest-web$ --filter name=^podnest-engine$ --filter name=^podnest-caddy$ --filter name=^podnest-postgres$)$(ls -d /opt/podnest /usr/local/bin/podnest-admin 2>/dev/null)$(docker images -q $image)" ""
+  check "the hosted app still runs" is "$(docker inspect -f '{{.State.Running}}' podnest-test-app)" true
+  check "it says that data was kept, and where" said "/var/lib/podnest"
+  check "installs again on the kept data" install_podnest
+  check "with everything still there" is "$(version) $(notes)" '0.5.0 ["first", "second"]'
+  check "and no new setup link" no said "setup\?token"
+  check "removes everything when told to" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
+  check "nothing is left" is "$(docker ps -aq --filter label=dev.podnest.managed)$(docker volume ls -q --filter name=podnest)$(docker network ls -q --filter name=podnest)$(ls -d /opt/podnest /var/lib/podnest /run/podnest /run/caddy /swapfile.podnest /etc/systemd/system/podnest-recover.service 2>/dev/null)" ""
+}
+
+cleanup() {
+  rm -f "$work/visiting"
+  docker rm -f podnest-test-registry podnest-test-app >/dev/null 2>&1
+  docker images --format '{{.Repository}}:{{.Tag}}' | grep "^$registry/" | xargs -r docker rmi -f >/dev/null 2>&1
+  rm -rf "$work"
+}
+trap cleanup EXIT
+prepare
+for db in ${1:-sqlite postgres}; do scenario "$db"; done
+echo; echo "$passed passed, $failed failed"
+[ "$failed" = 0 ]
