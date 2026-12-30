@@ -8,13 +8,20 @@
   },
   "scripts": {
     "dev": "ASTRO_TELEMETRY_DISABLED=1 astro dev",
-    "build": "ASTRO_TELEMETRY_DISABLED=1 astro build",
+    "build": "ASTRO_TELEMETRY_DISABLED=1 astro build --force",
     "preview": "ASTRO_TELEMETRY_DISABLED=1 astro preview",
     "test": "node --test test/*.test.js",
     "check": "npm run build && npm test"
   },
   "dependencies": {
     "@astrojs/starlight": "^0.43.4",
+    "@fontsource-variable/inter-tight": "^6.0.2",
+    "@fontsource-variable/jetbrains-mono": "^6.0.2",
     "astro": "^7.5.5"
+  },
+  "overrides": {
+    "css-select": "^7.0.0",
+    "css-what": "^8.1.0",
+    "domutils": "^4.1.2"
   }
 }

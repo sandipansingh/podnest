@@ -1,6 +1,6 @@
-use std::{ops::Deref, path::Path, time::Duration};
+use std::{fs::File, ops::Deref, path::Path, time::Duration};
 
-use podnest_core::{Error, Result};
+use podnest_core::{Error, OrInternal, Result};
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction, DbBackend,
     SqliteTransactionMode, TransactionOptions, TransactionTrait,
@@ -42,6 +42,7 @@ impl Db {
         if let Some(folder) = Path::new(file).parent() {
             std::fs::create_dir_all(folder)?;
         }
+        let _alone = one_at_a_time(format!("{file}-start")).await?;
         // Writers take turns inside the program, so they only wait for the other program's lock.
         let write = Database::connect(sqlite(file, 1, "FULL", false)).await?;
         let usage_file = match file.strip_suffix(".db") {
@@ -103,6 +104,20 @@ impl Deref for WriteTx {
     fn deref(&self) -> &DatabaseTransaction {
         &self.0
     }
+}
+
+/// Waits until no other program is opening the database. Dropping the file lets the next one in.
+///
+/// Switching a new file to WAL fails at once with "database is locked" if two programs do it
+/// together, because SQLite does not use its own waiting time for that step. The lock is on a file
+/// next to the database, since closing the database file itself would drop SQLite's own locks.
+async fn one_at_a_time(file: String) -> Result<File> {
+    let lock = move || {
+        let file = File::options().create(true).append(true).open(file)?;
+        file.lock()?;
+        std::io::Result::Ok(file)
+    };
+    Ok(tokio::task::spawn_blocking(lock).await.internal()??)
 }
 
 async fn begin(connection: &DatabaseConnection) -> Result<WriteTx> {

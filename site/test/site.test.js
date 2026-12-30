@@ -85,3 +85,46 @@ test('links inside the site go somewhere', () => {
   }
   assert.deepEqual(broken, []);
 });
+
+const design = join(root, '../dashboard/design');
+
+test('the site is dark only', () => {
+  for (const file of htmlFiles()) {
+    const html = readFileSync(file, 'utf8');
+    assert.match(html, /<html[^>]*data-theme="dark"/, relative(dist, file));
+    assert.doesNotMatch(html, /<starlight-theme-select|prefers-color-scheme: light\)/, relative(dist, file));
+  }
+});
+
+test('colors come from the design tokens', () => {
+  const css = readFileSync(join(root, 'src/styles/theme.css'), 'utf8');
+  assert.match(css, /dashboard\/design\/tokens\.css/);
+  assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|\b(rgb|hsl)a?\(/i);
+});
+
+test('pages show the logo and browser icons', () => {
+  const html = page('');
+  assert.match(html, /<img[^>]*src="[^"]*logo-white[^"]*\.svg"/);
+  assert.match(html, /<link rel="shortcut icon" href="\/favicon\.svg"/);
+  assert.match(html, /<link rel="apple-touch-icon" href="\/app-icon-180\.png"/);
+  for (const name of ['favicon.svg', 'app-icon-180.png']) {
+    assert.ok(readFileSync(join(dist, name)).equals(readFileSync(join(design, 'logo', name))), `${name} differs from dashboard/design`);
+  }
+});
+
+test('the fonts and their licenses are served by the site', () => {
+  const files = walk(dist);
+  for (const font of ['inter-tight', 'jetbrains-mono']) {
+    assert.ok(files.some((f) => f.includes(font) && f.endsWith('.woff2')), `${font} is missing`);
+    assert.match(readFileSync(join(dist, `licenses/${font}-OFL.txt`), 'utf8'), /SIL OPEN FONT LICENSE/i);
+  }
+});
+
+test('every file a page loads is there', () => {
+  for (const file of htmlFiles()) {
+    const html = readFileSync(file, 'utf8');
+    for (const [, path] of html.matchAll(/<(?:link|script|img)\b[^>]*\s(?:href|src)="(\/[^"/][^"?#]*\.\w+)"/g)) {
+      assert.ok(existsSync(join(dist, path)), `${relative(dist, file)}: ${path}`);
+    }
+  }
+});

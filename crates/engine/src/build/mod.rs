@@ -1,0 +1,254 @@
+//! Turns an app's source code into an image on the server.
+//!
+//! `fetch` gets one commit. `build` finds out how to build it, and runs the build in BuildKit,
+//! which has a container with a memory limit of its own and sleeps when nobody builds.
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, OnceLock},
+    time::Duration,
+};
+
+use podnest_core::{Error, LogLine, Result, Secret};
+use sha2::{Digest, Sha256};
+use tokio_util::sync::CancellationToken;
+
+use crate::host::Host;
+use buildkit::BuildKit;
+use output::BuildLog;
+
+mod buildkit;
+mod dockerfile;
+mod output;
+mod railpack;
+mod source;
+mod static_site;
+
+pub use source::fetch;
+
+/// How long BuildKit stays awake after the last build.
+pub const IDLE: Duration = Duration::from_secs(60);
+
+const CONTAINER: &str = "podnest-buildkit";
+/// Linux takes at most 128 KB in one environment variable, name included.
+const LONGEST_VALUE: usize = 100 * 1024;
+
+pub enum Method {
+    /// The repo's `Dockerfile` if there is one, otherwise Railpack.
+    Auto,
+    Dockerfile {
+        path: String,
+    },
+    /// Serves a folder of finished files.
+    Static {
+        dir: String,
+    },
+    Railpack,
+}
+
+pub struct BuildRequest {
+    pub source: PathBuf,
+    /// The app's folder inside `source`. Empty means all of it. Other paths start from here.
+    pub root_dir: String,
+    pub method: Method,
+    /// Reaches the build as secrets. A Dockerfile gets only those it asks for.
+    pub env: BTreeMap<String, Secret>,
+    /// The name and tag of the new image.
+    pub image: String,
+    /// Builds that run at the same time share the sum of their limits.
+    pub memory_mb: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Built {
+    pub image_id: String,
+    /// The port the image says it listens on: its `PORT`, or else its only `EXPOSE`.
+    pub port: Option<u16>,
+    /// What was sent to Docker. Layers that came compressed are counted compressed.
+    pub size_bytes: u64,
+}
+
+pub type LogSender = tokio::sync::mpsc::Sender<LogLine>;
+
+/// Builds an image with the server's one BuildKit and loads it into `host`.
+///
+/// `Error::Invalid` with the field `build` holds the reason a person should see. Triggering `stop`
+/// ends the build with `Error::Conflict`.
+pub async fn build(
+    host: &dyn Host,
+    req: &BuildRequest,
+    log: LogSender,
+    stop: CancellationToken,
+) -> Result<Built> {
+    builder()?.build(host, req, log, stop).await
+}
+
+/// Puts BuildKit to sleep if a crash left it running. `engine` calls this when it starts.
+pub async fn stop_leftovers() -> Result<()> {
+    builder()?.stop_leftovers().await
+}
+
+fn builder() -> Result<&'static Builder> {
+    static BUILDER: OnceLock<Builder> = OnceLock::new();
+    if let Some(builder) = BUILDER.get() {
+        return Ok(builder);
+    }
+    let builder = Builder::new(CONTAINER, IDLE)?;
+    Ok(BUILDER.get_or_init(|| builder))
+}
+
+/// One BuildKit container and what is needed to use it. Everything but tests uses `build`.
+pub struct Builder {
+    kit: BuildKit,
+    /// Railpack's program and its BuildKit frontend are the same image, so they always match.
+    /// `PODNEST_RAILPACK_IMAGE` replaces it, for servers that must use a mirror.
+    pub railpack_image: String,
+    /// For each app, a fingerprint of the values it was last built with.
+    last_values: Mutex<HashMap<String, String>>,
+}
+
+/// What BuildKit has to do, worked out by one of the methods.
+struct Recipe {
+    /// The folder that is sent to BuildKit.
+    context: PathBuf,
+    /// Files written by Podnest. They are kept apart from the app's own.
+    extra: Vec<(&'static str, Vec<u8>)>,
+    /// Arguments for `buildctl build`. The work folder is the current folder, with the context in
+    /// `app` and the extra files in `extra`.
+    args: Vec<String>,
+    /// Whether it is a Dockerfile that uses secrets. Railpack handles changed values itself.
+    asks_for_secrets: bool,
+}
+
+impl Builder {
+    /// `name` is the name of the container and of the volume with its cache.
+    pub fn new(name: &str, idle: Duration) -> Result<Self> {
+        Ok(Self {
+            kit: BuildKit::new(name, idle)?,
+            railpack_image: std::env::var("PODNEST_RAILPACK_IMAGE")
+                .ok()
+                .filter(|image| !image.is_empty())
+                .unwrap_or_else(|| railpack::IMAGE.into()),
+            last_values: Mutex::default(),
+        })
+    }
+
+    pub async fn stop_leftovers(&self) -> Result<()> {
+        self.kit.stop_leftovers().await
+    }
+
+    pub async fn build(
+        &self,
+        host: &dyn Host,
+        req: &BuildRequest,
+        log: LogSender,
+        stop: CancellationToken,
+    ) -> Result<Built> {
+        check(req)?;
+        let root = source::folder(&req.source, &req.root_dir)?;
+        host.disk().await?.check_room_for_build()?;
+        let log = BuildLog::new(log, &req.env);
+        let work = self.kit.work();
+        let result = tokio::select! {
+            biased;
+            _ = stop.cancelled() => Err(Error::conflict("The build was stopped.")),
+            result = self.run(host, req, &root, &work, &log) => result,
+        };
+        work.finish().await;
+        result
+    }
+
+    async fn run(
+        &self,
+        host: &dyn Host,
+        req: &BuildRequest,
+        root: &Path,
+        work: &buildkit::Work,
+        log: &BuildLog,
+    ) -> Result<Built> {
+        // Worked out first, so that a wrong path is reported before anything is started.
+        let recipe = match &req.method {
+            Method::Dockerfile { path } => Some(dockerfile::recipe(root, path)?),
+            Method::Auto if root.join(dockerfile::DEFAULT).exists() => {
+                Some(dockerfile::recipe(root, dockerfile::DEFAULT)?)
+            }
+            Method::Static { dir } => Some(static_site::recipe(root, dir)?),
+            Method::Auto | Method::Railpack => None,
+        };
+        log.say("Preparing the build").await;
+        work.start(req.memory_mb).await?;
+        let mut recipe = match recipe {
+            Some(recipe) => recipe,
+            None => railpack::recipe(work, &self.railpack_image, root, req, log).await?,
+        };
+        // Cache folders, such as npm's, are never shared between apps.
+        let app = req.image.rsplit_once(':').map_or(req.image.as_str(), |(name, _)| name);
+        recipe.args.push(format!("--opt=build-arg:BUILDKIT_CACHE_MOUNT_NS={app}"));
+
+        // BuildKit does not notice when only a secret's value changed, and would reuse a layer made
+        // with the old one. The values are remembered only after a build that worked, because one
+        // that failed can leave layers of either kind.
+        let values = fingerprint(&req.env);
+        let same = self.last_values().remove(app).is_some_and(|last| last == values);
+        if recipe.asks_for_secrets && !same {
+            recipe.args.push("--no-cache".into());
+        }
+        let built = work.solve(host, req, &recipe, log).await?;
+        self.last_values().insert(app.to_owned(), values);
+        Ok(built)
+    }
+
+    fn last_values(&self) -> MutexGuard<'_, HashMap<String, String>> {
+        self.last_values.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+fn check(req: &BuildRequest) -> Result<()> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._-/:".contains(c);
+    if req.image.is_empty() || !req.image.chars().all(plain) {
+        return Err(Error::invalid("image", "The image name is not valid."));
+    }
+    if req.memory_mb < 64 {
+        return Err(Error::invalid("memory_mb", "A build needs at least 64 MB of memory."));
+    }
+    for (name, value) in &req.env {
+        let plain = |c: char| c.is_ascii_alphanumeric() || "_.-".contains(c);
+        if name.is_empty() || !name.chars().all(plain) {
+            return Err(Error::invalid(
+                "env",
+                "The name of a variable may only have letters, digits, \"_\", \".\" and \"-\".",
+            ));
+        }
+        if value.expose().len() > LONGEST_VALUE || value.expose().contains('\0') {
+            return Err(Error::invalid(
+                "env",
+                format!(
+                    "The value of {name} cannot be used in a build. It may have up to 100 KB of text."
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Changes when any value changes, and does not give the values away.
+fn fingerprint(env: &BTreeMap<String, Secret>) -> String {
+    // New for each start, so that nobody can find a short value by trying them all.
+    static SALT: OnceLock<String> = OnceLock::new();
+    let salt = SALT.get_or_init(|| podnest_core::new_id("salt"));
+    let mut hash = Sha256::new();
+    hash.update(salt);
+    for (name, value) in env {
+        for part in [name.as_str(), value.expose()] {
+            hash.update(part.len().to_le_bytes());
+            hash.update(part);
+        }
+    }
+    hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// An error that the person who started the build should read.
+fn failed(message: impl Into<String>) -> Error {
+    Error::invalid("build", message)
+}
