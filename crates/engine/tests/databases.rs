@@ -75,6 +75,39 @@ const CLICKHOUSE: Sample = Sample {
     read: r#"wget -qO- --post-data "SELECT v FROM t" "${1%/*}/?database=${1##*/}""#,
 };
 
+/// The client takes no address, so this takes it apart.
+macro_rules! mysql {
+    ($client:literal, $sql:literal) => {
+        concat!(
+            r#"exec bash -c "$(cat <<'END'
+rest=${1#mysql://}; name=${rest%%:*}; rest=${rest#*:}
+password=${rest%@*}; rest=${rest##*@}
+export MYSQL_PWD="$(printf %b "${password//%/\\x}")"
+exec "#,
+            $client,
+            r#" -N -u "$name" -h "${rest%%:*}" "${rest##*/}" -e ""#,
+            $sql,
+            "\"\nEND\n)\" client \"$1\""
+        )
+    };
+}
+
+const MYSQL: Sample = Sample {
+    engine: "mysql",
+    version: "8.4",
+    image: "mysql:8.4",
+    write: mysql!("mysql", "CREATE TABLE t (v text); INSERT INTO t VALUES ('kept')"),
+    read: mysql!("mysql", "SELECT v FROM t"),
+};
+
+const MARIADB: Sample = Sample {
+    engine: "mariadb",
+    version: "11.8",
+    image: "mariadb:11.8",
+    write: mysql!("mariadb", "CREATE TABLE t (v text); INSERT INTO t VALUES ('kept')"),
+    read: mysql!("mariadb", "SELECT v FROM t"),
+};
+
 /// PostgreSQL that asks for its password everywhere, as other databases do.
 const STRICT: Sample = Sample { engine: "strict", ..POSTGRES };
 
@@ -611,6 +644,8 @@ whole_lives! {
     keydb: Sample { engine: "keydb", version: "latest", image: "eqalpha/keydb:latest", ..REDIS },
     dragonfly: Sample { engine: "dragonfly", version: "v2.2.1", ..REDIS },
     clickhouse: CLICKHOUSE,
+    mysql: MYSQL,
+    mariadb: MARIADB,
 }
 
 async fn a_tunnel_reaches(sample: &'static Sample) {
