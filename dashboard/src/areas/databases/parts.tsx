@@ -44,7 +44,7 @@ export function Values({
         .filter(([, value]) => value !== null && value !== undefined && value !== '')
         .map(([name, value]) => (
           <div key={name} className="flex flex-wrap items-center gap-x-4 gap-y-1">
-            <dt className="w-32 shrink-0 text-muted">{name}</dt>
+            <dt className="w-full shrink-0 text-muted md:w-32">{name}</dt>
             <dd className="flex min-w-0 flex-1 items-center justify-between gap-3">
               <span className="font-mono break-all select-all">{value}</span>
               <Copy name={name} value={String(value)} />
