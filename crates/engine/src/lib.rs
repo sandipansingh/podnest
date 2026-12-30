@@ -4,6 +4,7 @@ pub mod build;
 pub mod deploy;
 mod engine;
 pub mod host;
+pub mod monitoring;
 pub mod network;
 pub mod repair;
 pub mod routes;
