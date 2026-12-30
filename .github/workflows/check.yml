@@ -52,4 +52,6 @@ jobs:
       - run: npm --prefix dashboard ci
         if: hashFiles('dashboard/package-lock.json') != ''
       - run: make check
+      # Needs ghcr.io, which the threads' own machines cannot reach, so it is left out of make check.
+      - run: scripts/test.sh -p podnest-engine --test build -- --ignored builds_node
       - run: make e2e
