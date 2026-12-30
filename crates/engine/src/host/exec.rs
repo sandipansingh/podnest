@@ -35,6 +35,18 @@ struct Reading {
 }
 
 impl Running {
+    /// The next part of the output. A connection that breaks off is an error, because the command
+    /// may still end well after that.
+    pub async fn next(&mut self) -> Result<Option<LogOutput>, DockerError> {
+        match self.output.try_next().await? {
+            // Without a terminal, only half a part at the end of the output arrives as this.
+            Some(LogOutput::Console { .. }) => {
+                Err(io::Error::other("the connection to Docker broke off").into())
+            }
+            part => Ok(part),
+        }
+    }
+
     /// Only after the output has ended.
     pub async fn exit_code(&mut self) -> Result<i64> {
         let ended = self.docker.inspect_exec(&self.id).await.map_err(container_error)?;
@@ -58,7 +70,7 @@ impl Running {
 
 impl Reading {
     async fn next(&mut self) -> io::Result<Option<Bytes>> {
-        while let Some(part) = self.running.output.try_next().await.map_err(io::Error::other)? {
+        while let Some(part) = self.running.next().await.map_err(io::Error::other)? {
             match part {
                 LogOutput::StdErr { message } => {
                     self.errors.extend(message);

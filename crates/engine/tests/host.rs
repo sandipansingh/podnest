@@ -732,6 +732,47 @@ async fn an_image_can_be_loaded_started_and_removed() {
     host.load_image(broken).await.unwrap_err();
 }
 
+/// Docker behind a connection that breaks off after `limit` bytes of an answer.
+fn breaking_docker(folder: &Path, limit: u64) -> LocalHost {
+    let socket = folder.join("docker.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut client, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut docker = UnixStream::connect(DOCKER).await.unwrap();
+                let (from_client, mut to_client) = client.split();
+                let (from_docker, mut to_docker) = docker.split();
+                let (mut asked, mut answer) = (from_client, from_docker.take(limit));
+                tokio::select! {
+                    _ = tokio::io::copy(&mut asked, &mut to_docker) => {}
+                    _ = tokio::io::copy(&mut answer, &mut to_client) => {}
+                }
+            });
+        }
+    });
+    LocalHost::new(socket, &config(Path::new("/srv/podnest-test")))
+}
+
+#[tokio::test]
+async fn output_whose_connection_broke_cannot_look_complete() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let id = host.start(&env.spec("db", "sleep 300")).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let breaking = breaking_docker(folder.path(), 300_000);
+    let command = "head -c 1000000 /dev/zero";
+    let mut dump = pipe(&breaking, &id, command, None).await;
+    // The command itself ends well meanwhile, because Docker goes on reading its output.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mut out = Vec::new();
+    let error = dump.read_to_end(&mut out).await.unwrap_err().to_string();
+    assert!(out.len() < 1_000_000 && error.contains("broke off"), "{error}");
+
+    let command = ["sh", "-c", command].map(str::to_owned);
+    let error = format!("{:?}", breaking.exec(&id, &command).await.unwrap_err());
+    assert!(error.contains("broke off"), "{error}");
+}
+
 #[tokio::test]
 async fn an_image_is_downloaded_once() {
     let host = local();

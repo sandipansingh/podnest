@@ -345,7 +345,7 @@ impl Host for LocalHost {
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
         let mut running = self.run_command(id, command, false).await?;
         let mut result = ExecOutput::default();
-        while let Some(part) = running.output.try_next().await.map_err(container_error)? {
+        while let Some(part) = running.next().await.map_err(container_error)? {
             match part {
                 LogOutput::StdErr { message } => result.err.extend_from_slice(&message),
                 part => result.out.extend_from_slice(&part.into_bytes()),
