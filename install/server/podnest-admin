@@ -348,7 +348,7 @@ status() {
 }
 
 uninstall() {
-  local apps=0 app_data=0 own_data=0 image caddy postgres
+  local apps=0 app_data=0 own_data=0 image images caddy postgres
   while [ $# -gt 0 ]; do
     case $1 in
       --remove-apps) apps=1 ;;
@@ -369,12 +369,17 @@ uninstall() {
   image=$(setting PODNEST_IMAGE) caddy=$(setting PODNEST_CADDY_IMAGE) postgres=$(setting PODNEST_POSTGRES_IMAGE)
   trap '' HUP INT TERM
   managed() { docker "$1" ls -q --filter label=dev.podnest.managed; }
+  # Helpers such as BuildKit, and their volumes. Those hold only caches, never data of apps.
   docker ps -aq --filter label=dev.podnest.part | xargs -r docker rm -f >/dev/null
+  docker volume ls -q --filter label=dev.podnest.part | xargs -r docker volume rm >/dev/null
   compose --progress quiet --profile postgres down --remove-orphans -t 30
   if [ $apps = 1 ]; then
+    # Images that were built here have no label, so ask the containers which ones they use.
+    images=$(docker ps -aq --filter label=dev.podnest.managed | xargs -r docker inspect -f '{{.Config.Image}}' | sort -u)
     docker ps -aq --filter label=dev.podnest.managed | xargs -r docker rm -f >/dev/null
     managed network | xargs -r docker network rm >/dev/null
-    managed image | sort -u | xargs -r docker rmi -f >/dev/null 2>&1 || true
+    # Without force, Docker keeps an image that something else still uses.
+    { echo "$images"; managed image; } | sort -u | xargs -r -n 1 docker rmi >/dev/null 2>&1 || true
   fi
   if [ $app_data = 1 ]; then managed volume | xargs -r docker volume rm >/dev/null; fi
   docker images -q "$image" | sort -u | xargs -r docker rmi -f >/dev/null 2>&1 || true
@@ -398,7 +403,8 @@ uninstall() {
   else
     install -m 600 "$app/.env" "$data/settings.env" # so that installing again finds everything
   fi
-  rm -rf "$app" "$data/run" /usr/local/bin/podnest-admin
+  # Written out, so that no empty variable can ever turn this into another folder.
+  rm -rf /opt/podnest /var/lib/podnest/run /usr/local/bin/podnest-admin
 
   say "Podnest is removed. Docker stays, because other programs may use it."
   [ $apps = 1 ] || say "Hosted apps still run. List them with: docker ps --filter label=dev.podnest.managed"

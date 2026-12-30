@@ -62,8 +62,12 @@ install_podnest() {
 hosted_app() { # what engine will do: an app on a network of its own, and a route to it
   docker network create --label dev.podnest.managed=true podnest-test-env >/dev/null
   docker volume create --label dev.podnest.managed=true podnest-test-files >/dev/null
+  # Railpack cannot put a label on the image of an app, so this one has none.
+  printf 'FROM caddy:2.11.9-alpine\nRUN touch /built\n' | docker build -q -t podnest-test-app:1 - >/dev/null
+  docker volume create --label dev.podnest.part=buildkit podnest-test-cache >/dev/null
+  docker run -d --name podnest-test-buildkit --label dev.podnest.part=buildkit -v podnest-test-cache:/cache caddy:2.11.9-alpine sleep 9999 >/dev/null
   docker run -d --name podnest-test-app --label dev.podnest.managed=true --restart unless-stopped --network podnest-test-env \
-    -v podnest-test-files:/files caddy:2.11.9-alpine caddy respond --listen :8080 "hello from the app" >/dev/null
+    -v podnest-test-files:/files podnest-test-app:1 caddy respond --listen :8080 "hello from the app" >/dev/null
   docker network connect podnest-test-env podnest-caddy
   curl -fsS --unix-socket /var/lib/podnest/run/caddy/admin.sock -X POST -H 'Content-Type: application/json' http://localhost/config/apps/http/servers/podnest/routes \
     -d '{"match":[{"host":["app.apps.podnest.test"]}],"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"podnest-test-app:8080"}]}]}'
@@ -172,18 +176,22 @@ scenario() {
   check "uninstalls" admin uninstall --yes
   check "Podnest is gone" is "$(docker ps -aq --filter name=^podnest-web$ --filter name=^podnest-engine$ --filter name=^podnest-caddy$ --filter name=^podnest-postgres$)$(ls -d /opt/podnest /usr/local/bin/podnest-admin 2>/dev/null)$(docker images -q $image)" ""
   check "the hosted app still runs" is "$(docker inspect -f '{{.State.Running}}' podnest-test-app)" true
+  check "BuildKit and its cache are gone" is "$(docker ps -aq --filter label=dev.podnest.part)$(docker volume ls -q --filter label=dev.podnest.part)" ""
   check "it says that data was kept, and where" said "/var/lib/podnest"
   check "installs again on the kept data" install_podnest
   check "with everything still there" is "$(version) $(notes)" '0.5.0 ["first", "second"]'
   check "and no new setup link" no said "setup\?token"
   check "removes everything when told to" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
+  check "the images of apps are gone" is "$(docker images -q podnest-test-app)" ""
   check "nothing is left" is "$(docker ps -aq --filter label=dev.podnest.managed)$(docker volume ls -q --filter name=podnest)$(docker network ls -q --filter name=podnest)$(ls -d /opt/podnest /var/lib/podnest /swapfile.podnest /etc/systemd/system/podnest-recover.service 2>/dev/null)" ""
 }
 
 cleanup() {
   rm -f "$work/visiting"
-  docker rm -f podnest-test-registry podnest-test-app >/dev/null 2>&1
+  docker rm -f podnest-test-registry podnest-test-app podnest-test-buildkit >/dev/null 2>&1
   docker images --format '{{.Repository}}:{{.Tag}}' | grep "^$registry/" | xargs -r docker rmi -f >/dev/null 2>&1
+  docker volume rm podnest-test-cache >/dev/null 2>&1
+  docker rmi podnest-test-app:1 >/dev/null 2>&1
   rm -rf "$work"
 }
 trap cleanup EXIT

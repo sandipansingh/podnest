@@ -49,7 +49,9 @@ The scripts depend on this. Change both sides together.
   is as powerful as root. It has no other rights: work that needs root on the server runs in a container.
 - `web` also has a read-only disk, except its data dir and `/tmp`.
 - `engine` puts the label `dev.podnest.managed` on every container, network, volume and image of hosted
-  apps, and `dev.podnest.part` on helpers of its own, such as BuildKit. Uninstall finds them that way.
+  apps, and `dev.podnest.part` on helpers of its own, such as BuildKit, and their volumes. Uninstall finds
+  them that way. It also removes the image each app container uses. **Not solved yet:** images of older
+  deploys whose container is gone and that have no label stay behind, until Task 12 decides their names.
 - Do not change the networks in `compose.yml` between versions: Docker would have to recreate them.
 
 ## Tests
