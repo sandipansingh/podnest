@@ -526,7 +526,9 @@ async fn review_the_settings_of_the_install_cannot_reach_it() {
         web.call(&owner, "PATCH /settings", json!({ "values": { "name": "Ours" } })).await.is(200);
         for value in [Value::Null, json!(false), json!(true)] {
             let values = json!({ key.clone(): value });
-            web.call(&owner, "PATCH /settings", json!({ "values": values })).await.fails(400, "invalid");
+            web.call(&owner, "PATCH /settings", json!({ "values": values }))
+                .await
+                .fails(400, "invalid");
             let action = podnest_actions::areas::settings::ChangeSettings {
                 values: serde_json::from_value(values).unwrap(),
             };
