@@ -13,6 +13,7 @@
 //!
 //! `tests/providers.rs` checks the rest.
 
+mod aws;
 pub mod backup_stores;
 pub mod clouds;
 pub mod databases;
