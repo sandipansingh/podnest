@@ -1,7 +1,7 @@
-use podnest_core::{Error, Result};
+use podnest_core::{Error, Result, new_id};
 use podnest_db::{
-    Db,
-    entities::{api_keys, members, roles, servers, teams, users},
+    Db, WriteTx,
+    entities::{api_keys, members, roles, servers, settings, teams, users},
     kinds::ServerKind,
     sea_orm::{
         ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
@@ -9,7 +9,7 @@ use podnest_db::{
     },
     values::Json,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{Actor, ActorKind, Target};
 
@@ -46,15 +46,34 @@ pub const BUILT_IN_ROLES: [(&str, &str, &[&str]); 3] = [
 /// The server that Podnest runs on.
 pub const LOCAL_SERVER: &str = "srv_local";
 
-/// The team that things for the whole install belong to, such as the settings: the first one.
-/// Its Owner is the owner of the install.
+const INSTANCE_TEAM: &str = "install.team_id";
+
+/// The team that things for the whole install belong to, such as the settings: the one that was
+/// made during setup. Its Owner is the owner of the install, so it must never be deleted.
 pub async fn instance_team(db: &impl ConnectionTrait) -> Result<String> {
-    let first = teams::Entity::find().order_by_asc(teams::Column::Id).one(db).await?;
-    first.map(|team| team.id).ok_or_else(|| Error::conflict("Podnest is not set up yet."))
+    let saved =
+        settings::Entity::find().filter(settings::Column::Key.eq(INSTANCE_TEAM)).one(db).await?;
+    if let Some(Json(Value::String(team_id))) = saved.and_then(|row| row.value) {
+        return Ok(team_id);
+    }
+    Err(Error::conflict("Podnest is not set up yet."))
 }
 
-/// Writes the built-in roles and the local server. `web` and `engine` call this on start, so an
-/// update can change the roles.
+/// Only for setup. It fails the second time.
+pub async fn set_instance_team(tx: &WriteTx, team_id: &str) -> Result<()> {
+    settings::Entity::insert(settings::ActiveModel {
+        id: Set(new_id("set")),
+        key: Set(INSTANCE_TEAM.to_owned()),
+        value: Set(Some(Json(json!(team_id)))),
+        ..Default::default()
+    })
+    .exec_without_returning(&**tx)
+    .await?;
+    Ok(())
+}
+
+/// Writes the built-in roles, the local server and, once, the team of the install. `web` and
+/// `engine` call this on start, so an update can change the roles.
 pub async fn seed(db: &Db) -> Result<()> {
     let tx = db.begin_write().await?;
     let rows = BUILT_IN_ROLES.map(|(id, name, permissions)| roles::ActiveModel {
@@ -72,6 +91,13 @@ pub async fn seed(db: &Db) -> Result<()> {
         )
         .exec_without_returning(&*tx)
         .await?;
+    // An install that was set up before the team was saved. Only the first team existed then.
+    if matches!(instance_team(&*tx).await, Err(Error::Conflict { .. })) {
+        let first = teams::Entity::find().order_by_asc(teams::Column::Id).one(&*tx).await?;
+        if let Some(first) = first {
+            set_instance_team(&tx, &first.id).await?;
+        }
+    }
     if servers::Entity::find_by_id(LOCAL_SERVER).one(&*tx).await?.is_none() {
         servers::Entity::insert(servers::ActiveModel {
             id: Set(LOCAL_SERVER.to_owned()),

@@ -1,0 +1,403 @@
+//! Starting and stopping deploys, and going back. The work itself is done by jobs in `engine`.
+//!
+//! A job's payload is `{ "handler": "deploy" | "switch" | "rollback", "deploy_id": … }`.
+
+use std::collections::BTreeMap;
+
+use async_trait::async_trait;
+use podnest_core::{Error, OrInternal, Result, Secret, new_id, secret::for_sealing};
+use podnest_db::{
+    WriteTx,
+    entities::{deploys, env_vars, jobs},
+    kinds::{DeployState, DeployTrigger, JobState, ScopeType, ServiceKind},
+    queue::{self, JobKind, NewJob},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, IntoActiveModel,
+        QueryFilter, QueryOrder, sea_query::Expr,
+    },
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::{
+    Action, Change, Cx, Ref, Risk, Target, Undo,
+    areas::{
+        env_vars::open,
+        services::{Found, SourceSpec},
+    },
+    register_action,
+};
+
+/// Not over yet.
+pub const RUNNING: [DeployState; 4] =
+    [DeployState::Queued, DeployState::Building, DeployState::Starting, DeployState::Checking];
+
+/// The env vars of one deploy, by name.
+pub type DeployEnv = BTreeMap<String, EnvValue>;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EnvValue {
+    #[serde(with = "for_sealing")]
+    pub value: Secret,
+    pub build_time: bool,
+}
+
+/// The env vars that a deploy was made with. Only for `engine`.
+pub fn open_env(cx: &Cx, deploy: &deploys::Model) -> Result<DeployEnv> {
+    let Some(sealed) = &deploy.env_sealed else { return Ok(DeployEnv::new()) };
+    let bytes = cx.secrets.open(sealed.as_str(), &env_place(&deploy.id))?;
+    serde_json::from_slice(&bytes).internal()
+}
+
+fn env_place(deploy_id: &str) -> String {
+    format!("deploys:{deploy_id}")
+}
+
+/// Deploys the newest commit of a service's branch, or a chosen one.
+#[derive(Serialize, Deserialize)]
+pub struct CreateDeploy {
+    id: String,
+    url_id: String,
+    service_id: String,
+    commit_sha: Option<String>,
+    pub commit_message: Option<String>,
+    pub trigger: DeployTrigger,
+    /// The person or key that asked for it.
+    pub actor_id: Option<String>,
+}
+
+impl CreateDeploy {
+    pub fn new(service_id: impl Into<String>, commit_sha: Option<String>) -> Self {
+        Self {
+            id: new_id("dep"),
+            url_id: new_url_id(),
+            service_id: service_id.into(),
+            commit_sha,
+            commit_message: None,
+            trigger: DeployTrigger::Manual,
+            actor_id: None,
+        }
+    }
+}
+
+register_action!(CreateDeploy);
+
+#[async_trait]
+impl Action for CreateDeploy {
+    const NAME: &'static str = "deploys.create";
+    const PERMISSION: &'static str = "deploys.create";
+    const RISK: Risk = Risk::Safe;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        let found = Found::find_active(&**tx, &self.service_id).await?;
+        Ok(found.place.target("deploy", &self.id))
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let service = Found::find_active(&**tx, &self.service_id).await?.service;
+        if service.kind != ServiceKind::App {
+            return Err(Error::NotBuiltYet);
+        }
+        let hex = |sha: &String| {
+            (7..=64).contains(&sha.len()) && sha.chars().all(|c| c.is_ascii_hexdigit())
+        };
+        if !self.commit_sha.as_ref().is_none_or(hex) {
+            return Err(Error::invalid("commit_sha", "This is not the ID of a commit."));
+        }
+        let source = SourceSpec::find(&**tx, &self.service_id).await?.ok_or_else(|| {
+            Error::conflict("Choose first where the code of this service comes from.")
+        })?;
+        let after = json!({
+            "service": service.name,
+            "repo": source.repo,
+            "branch": source.branch,
+            "commit_sha": self.commit_sha,
+        });
+        Ok(Change { after, ..Default::default() })
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        let found = Found::find_active(&**tx, &self.service_id).await?;
+        let source = SourceSpec::find(&**tx, &self.service_id).await?;
+        let last = deploys::Entity::find()
+            .filter(deploys::Column::ServiceId.eq(&*self.service_id))
+            .order_by_desc(deploys::Column::Number)
+            .one(&**tx)
+            .await?;
+        // Only the newest one counts, so the older ones that have not started are skipped.
+        let group = deploy_group(&self.service_id);
+        queue::cancel_waiting(tx, &group).await?;
+        deploys::Entity::update_many()
+            .col_expr(deploys::Column::State, Expr::value(DeployState::Canceled))
+            .col_expr(deploys::Column::Reason, Expr::value("A newer deploy was started."))
+            .filter(deploys::Column::ServiceId.eq(&*self.service_id))
+            .filter(deploys::Column::State.eq(DeployState::Queued))
+            .exec(&**tx)
+            .await?;
+
+        let env = serde_json::to_vec(&current_env(cx, tx, &found).await?).internal()?;
+        deploys::Entity::insert(deploys::ActiveModel {
+            id: Set(self.id.clone()),
+            service_id: Set(self.service_id.clone()),
+            number: Set(last.map_or(0, |last| last.number) + 1),
+            state: Set(DeployState::Queued),
+            commit_sha: Set(self.commit_sha.clone()),
+            commit_message: Set(self.commit_message.clone()),
+            branch: Set(source.and_then(|source| source.branch)),
+            url_id: Set(self.url_id.clone()),
+            env_sealed: Set(Some(cx.secrets.seal(&env, &env_place(&self.id))?.into())),
+            trigger: Set(self.trigger),
+            actor_id: Set(self.actor_id.clone()),
+            ..Default::default()
+        })
+        .exec_without_returning(&**tx)
+        .await?;
+        enqueue(cx, tx, &found, JobKind::Deploy, "deploy", &self.id).await?;
+        let reason = "A deploy cannot be taken back. Go back to an earlier one instead.".to_owned();
+        Ok((Ref { id: self.id.clone() }, Undo::Impossible { reason }))
+    }
+}
+
+/// Stops a deploy that is not over. The live version stays as it is.
+#[derive(Serialize, Deserialize)]
+pub struct CancelDeploy {
+    pub id: String,
+}
+
+register_action!(CancelDeploy);
+
+#[async_trait]
+impl Action for CancelDeploy {
+    const NAME: &'static str = "deploys.cancel";
+    // Whoever may start one may stop one.
+    const PERMISSION: &'static str = "deploys.create";
+    const RISK: Risk = Risk::Safe;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        let (deploy, found) = find(tx, &self.id).await?;
+        Ok(found.place.target("deploy", deploy.id))
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let (deploy, _) = find(tx, &self.id).await?;
+        if !RUNNING.contains(&deploy.state) {
+            return Err(Error::conflict("This deploy is already over."));
+        }
+        Ok(Change {
+            before: json!({ "state": deploy.state }),
+            after: json!({ "state": DeployState::Canceled }),
+            warnings: Vec::new(),
+        })
+    }
+
+    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        let (deploy, _) = find(tx, &self.id).await?;
+        let open = Condition::any()
+            .add(jobs::Column::State.eq(JobState::Waiting))
+            .add(jobs::Column::State.eq(JobState::Running));
+        let open = jobs::Entity::find()
+            .filter(jobs::Column::GroupKey.eq(deploy_group(&deploy.service_id)))
+            .filter(open)
+            .all(&**tx)
+            .await?;
+        for job in open.into_iter().filter(|job| job.payload.0["deploy_id"] == *self.id) {
+            // A worker learns it with its next heartbeat, and stops.
+            let mut job = job.into_active_model();
+            job.state = Set(JobState::Canceled);
+            job.update(&**tx).await?;
+        }
+        let mut deploy = deploy.into_active_model();
+        deploy.state = Set(DeployState::Canceled);
+        deploy.reason = Set(Some("It was stopped by a person.".to_owned()));
+        deploy.update(&**tx).await?;
+        let reason = "A stopped deploy cannot go on. Start a new one.".to_owned();
+        Ok((Ref { id: self.id.clone() }, Undo::Impossible { reason }))
+    }
+}
+
+/// Makes an earlier deploy live again. New ones are still built, but wait until someone resumes.
+#[derive(Serialize, Deserialize)]
+pub struct Rollback {
+    pub deploy_id: String,
+}
+
+register_action!(Rollback);
+
+#[async_trait]
+impl Action for Rollback {
+    const NAME: &'static str = "deploys.rollback";
+    const PERMISSION: &'static str = "deploys.rollback";
+    const RISK: Risk = Risk::Risky;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        let (deploy, found) = find(tx, &self.deploy_id).await?;
+        Ok(found.place.target("deploy", deploy.id))
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let (deploy, found) = find(tx, &self.deploy_id).await?;
+        if deploy.state != DeployState::Ready {
+            return Err(Error::conflict("Only a deploy that was ready can go live again."));
+        }
+        if found.service.live_deploy_id.as_deref() == Some(&*deploy.id) {
+            return Err(Error::conflict("This deploy is already live."));
+        }
+        Ok(Change {
+            before: json!({ "live_deploy_id": found.service.live_deploy_id }),
+            after: json!({ "live_deploy_id": deploy.id, "number": deploy.number }),
+            warnings: vec!["New deploys wait until you resume automatic deploys.".to_owned()],
+        })
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        let (deploy, found) = find(tx, &self.deploy_id).await?;
+        queue::cancel_waiting(tx, &switch_group(&deploy.service_id)).await?;
+        enqueue(cx, tx, &found, JobKind::Switch, "rollback", &deploy.id).await?;
+        let mut service = found.service.into_active_model();
+        service.auto_deploy_paused_at = Set(Some(cx.clock.now_ms()));
+        service.update(&**tx).await?;
+        let reason = "Go to the other deploy, or resume automatic deploys.".to_owned();
+        Ok((Ref { id: deploy.id }, Undo::Impossible { reason }))
+    }
+}
+
+/// Lets new deploys go live by themselves again, after going back.
+#[derive(Serialize, Deserialize)]
+pub struct ResumeDeploys {
+    pub service_id: String,
+    /// Makes the newest ready deploy live now, instead of waiting for the next push.
+    pub publish_newest: bool,
+}
+
+register_action!(ResumeDeploys);
+
+#[async_trait]
+impl Action for ResumeDeploys {
+    const NAME: &'static str = "deploys.resume";
+    const PERMISSION: &'static str = "deploys.rollback";
+    const RISK: Risk = Risk::Safe;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        Ok(Found::find_active(&**tx, &self.service_id).await?.target())
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let service = Found::find_active(&**tx, &self.service_id).await?.service;
+        if service.auto_deploy_paused_at.is_none() {
+            return Err(Error::conflict("Automatic deploys are not paused."));
+        }
+        let newest = if self.publish_newest { self.newest(tx).await? } else { None };
+        Ok(Change {
+            before: json!({ "paused": true, "live_deploy_id": service.live_deploy_id }),
+            after: json!({
+                "paused": false,
+                "live_deploy_id": newest.map(|deploy| deploy.id).or(service.live_deploy_id),
+            }),
+            warnings: Vec::new(),
+        })
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        let found = Found::find_active(&**tx, &self.service_id).await?;
+        if self.publish_newest
+            && let Some(newest) = self.newest(tx).await?
+        {
+            queue::cancel_waiting(tx, &switch_group(&self.service_id)).await?;
+            enqueue(cx, tx, &found, JobKind::Switch, "switch", &newest.id).await?;
+        }
+        let mut service = found.service.into_active_model();
+        service.auto_deploy_paused_at = Set(None);
+        service.update(&**tx).await?;
+        let reason = "Go back to an earlier deploy to pause automatic deploys.".to_owned();
+        Ok((Ref { id: self.service_id.clone() }, Undo::Impossible { reason }))
+    }
+}
+
+impl ResumeDeploys {
+    async fn newest(&self, tx: &WriteTx) -> Result<Option<deploys::Model>> {
+        let ready = deploys::Entity::find()
+            .filter(deploys::Column::ServiceId.eq(&*self.service_id))
+            .filter(deploys::Column::State.eq(DeployState::Ready))
+            .order_by_desc(deploys::Column::Number);
+        Ok(ready.one(&**tx).await?)
+    }
+}
+
+async fn find(tx: &WriteTx, id: &str) -> Result<(deploys::Model, Found)> {
+    let missing = || Error::not_found("deploy");
+    let deploy = deploys::Entity::find_by_id(id).one(&**tx).await?.ok_or_else(missing)?;
+    let found = Found::find_active(&**tx, &deploy.service_id).await.map_err(|_| missing())?;
+    Ok((deploy, found))
+}
+
+/// Deploys of one service are built one after the other.
+fn deploy_group(service_id: &str) -> String {
+    format!("deploy:{service_id}")
+}
+
+/// Apart from the builds, so that going back never waits for one.
+fn switch_group(service_id: &str) -> String {
+    format!("switch:{service_id}")
+}
+
+async fn enqueue(
+    cx: &Cx,
+    tx: &WriteTx,
+    found: &Found,
+    kind: JobKind,
+    handler: &str,
+    deploy_id: &str,
+) -> Result<()> {
+    let service_id = &found.service.id;
+    let deploy = kind == JobKind::Deploy;
+    let group = if deploy { deploy_group(service_id) } else { switch_group(service_id) };
+    let job = NewJob {
+        kind,
+        payload: json!({ "handler": handler, "deploy_id": deploy_id }),
+        server_id: found.service.server_id.clone(),
+        group_key: Some(group),
+        run_at_ms: cx.clock.now_ms(),
+    };
+    queue::enqueue(tx, job).await?;
+    Ok(())
+}
+
+/// What a deploy made now would get. The nearest one wins: service, environment, project, team.
+async fn current_env(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<DeployEnv> {
+    let mut env = DeployEnv::new();
+    for (scope_type, scope_id) in scopes(found) {
+        let vars = env_vars::Entity::find()
+            .filter(env_vars::Column::ScopeType.eq(scope_type))
+            .filter(env_vars::Column::ScopeId.eq(scope_id))
+            .all(&**tx)
+            .await?;
+        for var in vars {
+            let value = EnvValue { value: open(cx, &var)?, build_time: var.build_time };
+            env.insert(var.name, value);
+        }
+    }
+    Ok(env)
+}
+
+/// Everything a service gets env vars from. Later ones win.
+pub fn scopes(found: &Found) -> [(ScopeType, &str); 4] {
+    [
+        (ScopeType::Team, &found.place.project.team_id),
+        (ScopeType::Project, &found.place.project.id),
+        (ScopeType::Environment, &found.place.environment.id),
+        (ScopeType::Service, &found.service.id),
+    ]
+}
+
+/// 10 random characters for the address of one deploy. Whoever has the address can open it, so it
+/// must not be possible to guess.
+fn new_url_id() -> String {
+    const LETTERS: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
+    let mut bytes = [0u8; 10];
+    getrandom::fill(&mut bytes).expect("the system gives random numbers");
+    bytes.iter().map(|byte| char::from(LETTERS[usize::from(byte % 32)])).collect()
+}
