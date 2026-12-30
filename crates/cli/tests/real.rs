@@ -86,3 +86,39 @@ async fn doctor_sees_that_engine_is_off() {
     })
     .await;
 }
+
+#[ignore = "waits for the routes of services in PR 58, and passes with them"]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_is_made_and_gets_its_settings() {
+    both(|db| async move {
+        let real = Real::start(db).await;
+        real.run(&["login", &real.url], &real.key).await.ok();
+        let body = json!({ "team_id": real.team_id, "name": "Shop" }).to_string();
+        real.run(&["api", "POST", "/projects", &body], "").await.ok();
+
+        std::fs::write(real.folder.path().join("index.html"), "hello").unwrap();
+        // The upload is planned. Everything before it is real.
+        let args = ["up", "--project", "shop", "--name", "Front page", "--yes"];
+        let err = real.run(&args, "").await.fails(1);
+        assert!(err.contains("not built yet"), "{err}");
+        assert!(real.run(&["list"], "").await.ok().contains("front-page"));
+
+        real.run(&["env", "set", "GREETING=hello", "--plain"], "").await.ok();
+        real.run(&["env", "set", "GREETING=hello you", "--plain"], "").await.ok();
+        real.run(&["env", "set", "TOKEN"], "s3cret").await.ok();
+        let env = real.run(&["env"], "").await.ok();
+        assert!(env.contains("hello you") && env.contains("(secret)"), "{env}");
+        assert!(!env.contains("s3cret"), "{env}");
+
+        #[cfg(unix)]
+        {
+            let ran = real.run(&["dev", "--", "sh", "-c", "echo $GREETING"], "").await;
+            assert!(ran.err.contains("TOKEN"), "{}", ran.err);
+            assert!(ran.ok().contains("hello you"));
+        }
+        real.run(&["env", "unset", "GREETING"], "").await.ok();
+        assert!(!real.run(&["env"], "").await.ok().contains("GREETING"));
+        assert!(real.run(&["deploys"], "").await.ok().contains("NUMBER"));
+    })
+    .await;
+}
