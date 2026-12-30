@@ -12,7 +12,7 @@ use axum::{
 };
 use common::Web;
 use http_body_util::BodyExt;
-use podnest_actions::{Actor, ROLE_ADMIN, ROLE_MEMBER, areas::sso, testing::Team};
+use podnest_actions::{Actor, ROLE_ADMIN, ROLE_MEMBER, testing::Team};
 use podnest_api::guard;
 use podnest_core::new_id;
 use podnest_db::{
@@ -454,7 +454,6 @@ async fn a_team_with_forced_company_login_keeps_its_last_one() {
     both(|db| async move {
         let (web, team, _, id) = with_oidc(db.clone()).await;
         let owner = web.session(&team.owner).await;
-        assert!(!sso::is_required(db.read(), &team.member.id).await.unwrap());
         let tx = db.begin_write().await.unwrap();
         let row = teams::Entity::find_by_id(&team.id).one(&*tx).await.unwrap().unwrap();
         let mut row = row.into_active_model();
@@ -469,11 +468,6 @@ async fn a_team_with_forced_company_login_keeps_its_last_one() {
         create(&web, &team, new_oidc(&team, "https://login.acme.com")).await;
         web.call(&owner, &change, off).await.is(200);
         web.call(&owner, &delete, Value::Null).await.is(200);
-
-        // Its Owner can still get in when the provider is down.
-        for (who, required) in [(&team.member, true), (&team.admin, true), (&team.owner, false)] {
-            assert_eq!(sso::is_required(db.read(), &who.id).await.unwrap(), required);
-        }
     })
     .await;
 }
@@ -906,6 +900,33 @@ async fn a_new_certificate_does_not_open_other_teams() {
         web.call(&owner, &undo, Value::Null).await.is(200);
         let (me, page) = sign_in().await;
         assert_eq!((me, &*page.problem()), (None, "other_teams"));
+    })
+    .await;
+}
+
+/// Whoever can invite sees the link, so they can make an account with somebody else's email and a
+/// password of their own. Company login must not bring that account into the team.
+#[tokio::test]
+async fn an_account_in_no_team_does_not_join_by_its_email() {
+    both(|db| async move {
+        let (web, team, oidc, id) = with_oidc(db.clone()).await;
+        let tx = db.begin_write().await.unwrap();
+        users::Entity::insert(users::ActiveModel {
+            id: Set("usr_early".to_owned()),
+            email: Set("boss@team.example".to_owned()),
+            name: Set("Boss".to_owned()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        invite(&web, &team, "boss@team.example", "token").await;
+        let boss = person("u1", "boss@team.example");
+        let page = Browser::default().sign_in(&web, &oidc, &id, boss).await;
+        assert_eq!(page.problem(), "has_account");
+        let joined = members::Entity::find().filter(members::Column::UserId.eq("usr_early"));
+        assert_eq!(joined.count(db.read()).await.unwrap(), 0);
     })
     .await;
 }

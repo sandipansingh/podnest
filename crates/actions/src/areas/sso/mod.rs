@@ -8,18 +8,18 @@ use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, Secret, SecretBox, clean_name, secret::for_sealing};
 use podnest_db::{
     WriteTx,
-    entities::{linked_accounts, members, sso_connections, teams},
+    entities::{linked_accounts, sso_connections, teams},
     kinds::SsoKind,
     sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
-        IntoActiveModel, PaginatorTrait, QueryFilter, sea_query::Expr,
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
+        PaginatorTrait, QueryFilter, sea_query::Expr,
     },
     values::{Json, Sealed},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Action, Change, Cx, ROLE_OWNER, Ref, Risk, Target, Undo, mark, register_action};
+use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, mark, register_action};
 
 /// What the provider and Podnest know about each other, by name.
 pub type Settings = BTreeMap<String, Secret>;
@@ -317,31 +317,6 @@ async fn without(tx: &WriteTx, row: &sso_connections::Model) -> Result<Vec<Strin
         ));
     }
     Ok(vec!["Nobody can sign in with it any more.".to_owned()])
-}
-
-/// Whether this person has to use a company login, because one of their teams allows nothing else.
-/// Every other way to sign in must ask this.
-///
-/// Owners of such a team are let in, so that a provider that is down cannot lock everybody out.
-pub async fn is_required(db: &impl ConnectionTrait, user_id: &str) -> Result<bool> {
-    let joined = members::Entity::find()
-        .filter(members::Column::UserId.eq(user_id))
-        .filter(members::Column::RoleId.ne(ROLE_OWNER))
-        .all(db)
-        .await?;
-    let owned = members::Entity::find()
-        .filter(members::Column::UserId.eq(user_id))
-        .filter(members::Column::RoleId.eq(ROLE_OWNER))
-        .all(db)
-        .await?;
-    let ids = joined.iter().map(|member| &member.team_id);
-    let ids = ids.filter(|id| !owned.iter().any(|member| member.team_id == **id));
-    let strict = teams::Entity::find()
-        .filter(teams::Column::Id.is_in(ids))
-        .filter(teams::Column::RequireSso.eq(true))
-        .count(db)
-        .await?;
-    Ok(strict > 0)
 }
 
 /// In small letters, without an `@` in front, and each one once.

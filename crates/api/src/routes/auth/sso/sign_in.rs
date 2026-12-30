@@ -538,6 +538,7 @@ async fn recognize(
             if user.disabled_at.is_some() {
                 return Err(Problem::Unknown);
             }
+            let connected = known.is_some();
             if known.is_some_and(|known| known.user_id != user.id) {
                 return Err(Problem::Taken);
             }
@@ -545,6 +546,11 @@ async fn recognize(
             if !is_member(tx, row, &user.id).await? {
                 let invite = invite.ok_or(Problem::Unknown)?;
                 is_not_switched_off(tx, row, &user.id).await?;
+                // Its email does not prove whose account it is. Somebody else could have made it,
+                // with a password of their own.
+                if !connected {
+                    return Err(Problem::HasAccount);
+                }
                 join(tx, &invite, &user.id, ip, now).await?;
             } else if has_link(tx, row, &user.id).await? {
                 return Err(Problem::Changed);
