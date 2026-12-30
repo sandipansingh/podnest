@@ -1,0 +1,65 @@
+# Installer
+
+| File | What it is |
+|---|---|
+| `install.sh` | What people run: `curl -fsSL https://podnest.dev/install.sh \| sudo bash`. Checks the server, installs Docker, asks for the two domains, starts Podnest |
+| `server/` | The files of one version. They travel inside the Podnest image, so scripts and program always fit together |
+| `server/podnest-admin` | `status`, `update`, `back`, `recover`, `uninstall` |
+| `tests/` | See below |
+
+## On the server
+
+| Path | Holds |
+|---|---|
+| `/opt/podnest` | Scripts, Compose file, and the settings in `.env` |
+| `/var/lib/podnest/data` | Database, `secret.key`, `setup-token` |
+| `/var/lib/podnest/caddy`, `/postgres` | Certificates and routes, PostgreSQL's files |
+| `/var/lib/podnest/updates` | A copy from before each of the last three updates |
+| `/var/lib/podnest/run` | The sockets of `engine` and of Caddy's admin |
+
+## How an update stays safe
+
+1. Download the new version. Nothing has stopped yet.
+2. Stop `web` and `engine`. Hosted sites and Caddy keep running.
+3. Copy the database and the scripts, then start the new version.
+4. If it does not answer, put the copy back and start the old version.
+
+A note in `updates/in-progress` says how far it got. If the server loses power, the service
+`podnest-recover` reads the note after the restart and goes back.
+
+`back` also returns Podnest's database, so deploys and settings made since the update are undone. It
+saves today's state first and prints the command that brings it back.
+
+A new Caddy version is only installed with `update --with-caddy`, because it pauses sites for a moment.
+
+## What the image must do
+
+The scripts depend on this. Change both sides together.
+
+- The start program takes `web` or `engine`.
+- The label `org.opencontainers.image.version` holds the version, such as `0.1.0`. The newest release is
+  also tagged `latest`.
+- `/usr/share/podnest` holds everything in `install/server`.
+- `web` answers 200 on `GET /api/v1/system/health`, and `engine` on `GET /health` on its socket, once they
+  can work. An update that does not reach this in 3 minutes is undone.
+- `web` accepts `/setup?token=…` when it matches `<data dir>/setup-token`, and deletes that file afterwards.
+- The key is `<data dir>/secret.key`. Database files in the data dir have `.db` in their name.
+- `web`, `engine` and Caddy run as one ordinary user, 10001, whatever the image says. The key and the
+  sockets are open to that user only, so they need the same one. Only `engine` is in Docker's group, which
+  is as powerful as root. It has no other rights: work that needs root on the server runs in a container.
+- `web` also has a read-only disk, except its data dir and `/tmp`.
+- `engine` puts the label `dev.podnest.managed` on every container, network, volume and image of hosted
+  apps, and `dev.podnest.part` on helpers of its own, such as BuildKit, and their volumes. Uninstall finds
+  them that way. It also removes the image each app container uses. **Not solved yet:** images of older
+  deploys whose container is gone and that have no label stay behind, until Task 12 decides their names.
+- Do not change the networks in `compose.yml` between versions: Docker would have to recreate them.
+
+## Tests
+
+```
+install/tests/clean-system.sh                           # three systems side by side, in containers
+PODNEST_THROWAWAY=yes install/tests/on-server.sh        # the whole life of an install, on this machine
+```
+
+`on-server.sh` uses a stand-in for the Podnest image (`tests/stand-in`), and refuses to run where Podnest is
+installed.
