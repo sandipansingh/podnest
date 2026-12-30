@@ -1,0 +1,111 @@
+{
+  "slug": "zitadel",
+  "name": "Zitadel",
+  "description": "Open-source identity and access management platform with multi-tenancy, OpenID Connect, SAML, and OAuth 2.0 support.",
+  "category": "identity",
+  "tags": [
+    "identity",
+    "authentication",
+    "authorization",
+    "iam",
+    "security",
+    "oauth",
+    "openid-connect",
+    "saml",
+    "multi-tenant"
+  ],
+  "docs": "https://zitadel.com/docs/",
+  "version": "4.16.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/zitadel",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "zitadel_masterkey",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "admin_username",
+      "make": "username"
+    },
+    {
+      "name": "admin_email",
+      "make": "email"
+    },
+    {
+      "name": "admin_password",
+      "value": "AdminPassword123!"
+    },
+    {
+      "name": "tls_mode",
+      "value": "disabled"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "ZITADEL_MASTERKEY",
+      "value": "${zitadel_masterkey}"
+    },
+    {
+      "name": "ZITADEL_EXTERNALDOMAIN",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "ZITADEL_EXTERNALPORT",
+      "value": "80"
+    },
+    {
+      "name": "ZITADEL_EXTERNALSECURE",
+      "value": "false"
+    },
+    {
+      "name": "ZITADEL_TLSMODE",
+      "value": "${tls_mode}"
+    },
+    {
+      "name": "ZITADEL_FIRSTINSTANCE_ORG_HUMAN_USERNAME",
+      "value": "${admin_username}"
+    },
+    {
+      "name": "ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORD",
+      "value": "${admin_password}"
+    },
+    {
+      "name": "ZITADEL_FIRSTINSTANCE_ORG_HUMAN_EMAIL_ADDRESS",
+      "value": "${admin_email}"
+    },
+    {
+      "name": "ZITADEL_FIRSTINSTANCE_ORG_HUMAN_FIRSTNAME",
+      "value": "Admin"
+    },
+    {
+      "name": "ZITADEL_FIRSTINSTANCE_ORG_HUMAN_LASTNAME",
+      "value": "User"
+    }
+  ],
+  "web": [
+    {
+      "service": "zitadel",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

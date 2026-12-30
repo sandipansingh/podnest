@@ -1,0 +1,43 @@
+{
+  "slug": "calibre",
+  "name": "Calibre",
+  "description": "Calibre is a comprehensive e-book management tool designed to organize, convert, and read your e-book collection. It supports most of the major e-book formats and is compatible with various e-book reader devices.",
+  "category": "documents",
+  "tags": [
+    "documents",
+    "e-commerce"
+  ],
+  "docs": "https://manual.calibre-ebook.com/",
+  "version": "7.26.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/calibre",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "PASSWORD",
+      "value": "${password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "calibre",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

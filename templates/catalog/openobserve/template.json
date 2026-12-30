@@ -1,0 +1,70 @@
+{
+  "slug": "openobserve",
+  "name": "Openobserve",
+  "description": "Cloud-native observability platform for logs, metrics, traces, RUM, errors and session replays — a 140x cheaper alternative to Elasticsearch, Splunk and Datadog.",
+  "category": "monitoring",
+  "tags": [
+    "logs",
+    "metrics",
+    "traces",
+    "observability",
+    "monitoring",
+    "opentelemetry",
+    "otel",
+    "elasticsearch",
+    "splunk",
+    "datadog"
+  ],
+  "docs": "https://openobserve.ai/docs/",
+  "version": "v1.1.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/openobserve.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_OPENOBSERVE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_OPENOBSERVE_5080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_OPENOBSERVE}"
+    },
+    {
+      "name": "ZO_ROOT_USER_EMAIL",
+      "make": "input",
+      "value": "root@example.com"
+    },
+    {
+      "name": "SERVICE_PASSWORDWITHSYMBOLS_OPENOBSERVE",
+      "make": "symbols",
+      "length": 32
+    },
+    {
+      "name": "ZO_TELEMETRY",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "ZO_COOKIE_SECURE_ONLY",
+      "make": "input",
+      "value": "true"
+    }
+  ],
+  "web": [
+    {
+      "service": "openobserve",
+      "port": 5080,
+      "domain": "SERVICE_FQDN_OPENOBSERVE",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/openobserve"
+  }
+}

@@ -1,0 +1,101 @@
+{
+  "slug": "bdr",
+  "name": "BDR Self-Hosted",
+  "description": "BDR Self-Hosted is an open source backup and disaster recovery platform: a single control plane with a web panel, agents for Linux, Windows and macOS, and client-side encrypted backups powered by Kopia — files, Proxmox VMs, VMware ESXi/vCenter, SQL Server and PostgreSQL. It ships an OpenAPI 3.1 API with its bdrctl CLI and verifies that restore points are recoverable.",
+  "category": "backup",
+  "tags": [
+    "backup",
+    "self-hosted",
+    "storage"
+  ],
+  "docs": "https://juansoler.github.io/bdr/docs/",
+  "version": "v0.33.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/bdr",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "public_host",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "BDR_ADMIN_TOKEN",
+      "value": "${PODNEST_1}"
+    },
+    {
+      "name": "PODNEST_2",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "BDR_SECRET_KEY",
+      "value": "${PODNEST_2}"
+    },
+    {
+      "name": "PODNEST_3",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "BDR_KOPIA_PASSWORD",
+      "value": "${PODNEST_3}"
+    },
+    {
+      "name": "PODNEST_4",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "BDR_KOPIA_CONTROL_PASSWORD",
+      "value": "${PODNEST_4}"
+    },
+    {
+      "name": "BDR_PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "BDR_PUBLIC_HOST",
+      "value": "${public_host}"
+    },
+    {
+      "name": "BDR_AGENT_PORT",
+      "value": "8443"
+    },
+    {
+      "name": "BDR_KOPIA_PORT",
+      "value": "51515"
+    },
+    {
+      "name": "BDR_ADMIN_EMAIL",
+      "make": "input"
+    },
+    {
+      "name": "BDR_ADMIN_PASSWORD",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "bdr",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

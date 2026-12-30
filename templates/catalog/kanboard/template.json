@@ -1,0 +1,35 @@
+{
+  "slug": "kanboard",
+  "name": "Kanboard",
+  "description": "Kanboard is a free and open-source Kanban project management software — visual boards, swimlanes, task automation and no bloat, focused on simplicity and minimalism.",
+  "category": "productivity",
+  "tags": [
+    "productivity",
+    "kanban",
+    "projects"
+  ],
+  "docs": "https://docs.kanboard.org",
+  "version": "v1.2.58",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/kanboard",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "kanboard",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

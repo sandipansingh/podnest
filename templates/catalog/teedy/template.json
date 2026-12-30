@@ -1,0 +1,40 @@
+{
+  "slug": "teedy",
+  "name": "Teedy",
+  "description": "Lightweight document management system for scanning, organizing and searching files with OCR and a web UI.",
+  "category": "documents",
+  "tags": [
+    "documents",
+    "dms",
+    "ocr"
+  ],
+  "docs": "https://github.com/sismics/docs#readme",
+  "version": "1.12",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/teedy",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 24
+    }
+  ],
+  "web": [
+    {
+      "service": "teedy",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

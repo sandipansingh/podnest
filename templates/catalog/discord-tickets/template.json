@@ -1,0 +1,94 @@
+{
+  "slug": "discord-tickets",
+  "name": "Discord Tickets",
+  "description": "An open-source Discord bot for creating and managing support ticket channels.",
+  "category": "discord",
+  "tags": [
+    "discord",
+    "tickets",
+    "support"
+  ],
+  "docs": "https://discordtickets.app/self-hosting/installation/docker/",
+  "version": "4.0.21",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/discord-tickets",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "mysql_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "mysql_root_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "mysql_user",
+      "value": "tickets"
+    },
+    {
+      "name": "mysql_database",
+      "value": "tickets"
+    },
+    {
+      "name": "encryption_key",
+      "make": "password",
+      "length": 48
+    },
+    {
+      "name": "TICKETS_HOST",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "value": "${mysql_database}"
+    },
+    {
+      "name": "MYSQL_PASSWORD",
+      "value": "${mysql_password}"
+    },
+    {
+      "name": "MYSQL_ROOT_PASSWORD",
+      "value": "${mysql_root_password}"
+    },
+    {
+      "name": "MYSQL_USER",
+      "value": "${mysql_user}"
+    },
+    {
+      "name": "ENCRYPTION_KEY",
+      "value": "${encryption_key}"
+    },
+    {
+      "name": "DISCORD_SECRET",
+      "value": ""
+    },
+    {
+      "name": "DISCORD_TOKEN",
+      "value": ""
+    },
+    {
+      "name": "SUPER_USERS",
+      "value": "YOUR_DISCORD_USER_ID"
+    }
+  ],
+  "web": [
+    {
+      "service": "tickets-app",
+      "port": 8169,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,45 @@
+{
+  "slug": "livebook",
+  "name": "Livebook",
+  "description": "Interactive Elixir notebooks for code and data workflows, with collaboration and scheduled execution.",
+  "category": "notebooks",
+  "tags": [
+    "notebooks",
+    "elixir",
+    "data"
+  ],
+  "docs": "https://livebook.dev/#install",
+  "version": "0.19.10",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/livebook",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "secret_key_base",
+      "make": "base64",
+      "length": 48
+    }
+  ],
+  "web": [
+    {
+      "service": "livebook",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

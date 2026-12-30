@@ -1,0 +1,281 @@
+{
+  "slug": "getoutline",
+  "name": "Getoutline",
+  "description": "Your team’s knowledge base",
+  "category": "productivity",
+  "tags": [
+    "knowledge base",
+    "documentation"
+  ],
+  "docs": "https://docs.getoutline.com/s/hosting/doc/hosting-outline-nipGaCRBDu",
+  "version": "1.13.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/getoutline.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_OUTLINE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_OUTLINE_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_OUTLINE}"
+    },
+    {
+      "name": "SERVICE_HEX_64_OUTLINE",
+      "make": "hex",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_OUTLINE",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_POSTGRES",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "POSTGRES_DATABASE",
+      "make": "input",
+      "value": "outline"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_REDIS",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_URL_OUTLINE",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_OUTLINE}"
+    },
+    {
+      "name": "OUTLINE_PORT",
+      "make": "input",
+      "value": "3000"
+    },
+    {
+      "name": "FILE_STORAGE",
+      "make": "input",
+      "value": "local"
+    },
+    {
+      "name": "FILE_STORAGE_LOCAL_ROOT_DIR",
+      "make": "input",
+      "value": "/var/lib/outline/data"
+    },
+    {
+      "name": "FILE_STORAGE_UPLOAD_MAX_SIZE",
+      "make": "input",
+      "value": "2000"
+    },
+    {
+      "name": "FILE_STORAGE_IMPORT_MAX_SIZE",
+      "make": "input",
+      "value": "100"
+    },
+    {
+      "name": "FILE_STORAGE_WORKSPACE_IMPORT_MAX_SIZE",
+      "make": "input"
+    },
+    {
+      "name": "AWS_ACCESS_KEY_ID",
+      "make": "input"
+    },
+    {
+      "name": "AWS_SECRET_ACCESS_KEY",
+      "make": "input"
+    },
+    {
+      "name": "AWS_REGION",
+      "make": "input"
+    },
+    {
+      "name": "AWS_S3_ACCELERATE_URL",
+      "make": "input"
+    },
+    {
+      "name": "AWS_S3_UPLOAD_BUCKET_URL",
+      "make": "input"
+    },
+    {
+      "name": "AWS_S3_UPLOAD_BUCKET_NAME",
+      "make": "input"
+    },
+    {
+      "name": "AWS_S3_FORCE_PATH_STYLE",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "AWS_S3_ACL",
+      "make": "input",
+      "value": "private"
+    },
+    {
+      "name": "SLACK_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "SLACK_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "GOOGLE_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "GOOGLE_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "AZURE_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "AZURE_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "AZURE_RESOURCE_APP_ID",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_AUTH_URI",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_TOKEN_URI",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_USERINFO_URI",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_LOGOUT_URI",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_USERNAME_CLAIM",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_DISPLAY_NAME",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_SCOPES",
+      "make": "input"
+    },
+    {
+      "name": "GITHUB_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "GITHUB_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "GITHUB_APP_NAME",
+      "make": "input"
+    },
+    {
+      "name": "GITHUB_APP_ID",
+      "make": "input"
+    },
+    {
+      "name": "GITHUB_APP_PRIVATE_KEY",
+      "make": "input"
+    },
+    {
+      "name": "DISCORD_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "DISCORD_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "DISCORD_SERVER_ID",
+      "make": "input"
+    },
+    {
+      "name": "DISCORD_SERVER_ROLES",
+      "make": "input"
+    },
+    {
+      "name": "PGSSLMODE",
+      "make": "input",
+      "value": "disable"
+    },
+    {
+      "name": "FORCE_HTTPS",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "SMTP_HOST",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_PORT",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_FROM_EMAIL",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_REPLY_EMAIL",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_TLS_CIPHERS",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_SECURE",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_NAME",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "outline",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_OUTLINE",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

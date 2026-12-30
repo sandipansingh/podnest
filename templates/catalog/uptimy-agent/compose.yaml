@@ -1,0 +1,14 @@
+# Changed by Podnest's converter from dokploy blueprints/uptimy-agent (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  uptimy-agent:
+    image: ghcr.io/uptimy/agent:0.3.2
+    restart: unless-stopped
+    expose:
+      - 8080
+    environment:
+      - ADMIN_USERNAME=${ADMIN_USERNAME}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD}
+    volumes:
+      - uptimy-agent-data:/data
+volumes:
+  uptimy-agent-data: {}

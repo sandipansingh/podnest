@@ -1,0 +1,814 @@
+{
+  "slug": "calcom",
+  "name": "Calcom",
+  "description": "Cal.com is a scheduling and booking tool and an alternative to Calendly. Self-host it on your own server with Dokploy, which deploys Cal.com as a Docker Compose service in a few clicks.",
+  "category": "scheduling",
+  "tags": [
+    "scheduling",
+    "booking"
+  ],
+  "docs": "https://cal.com/docs",
+  "version": "v6.2.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/calcom",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "database_url",
+      "value": "postgresql://calcom:${postgres_password}@postgres:5432/calendso"
+    },
+    {
+      "name": "nextauth_secret",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "calendso_encryption_key",
+      "make": "base64",
+      "length": 24
+    },
+    {
+      "name": "calcom_credential_sync_secret",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "calcom_app_credential_encryption_key",
+      "make": "base64",
+      "length": 24
+    },
+    {
+      "name": "calcom_service_account_encryption_key",
+      "make": "base64",
+      "length": 24
+    },
+    {
+      "name": "cal_video_recording_token_secret",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "cron_api_key",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "calcom"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "calendso"
+    },
+    {
+      "name": "DATABASE_URL",
+      "value": "${database_url}"
+    },
+    {
+      "name": "DATABASE_DIRECT_URL",
+      "value": "${database_url}"
+    },
+    {
+      "name": "INSIGHTS_DATABASE_URL",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_WEBAPP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "NEXT_PUBLIC_WEBSITE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "NEXT_PUBLIC_EMBED_LIB_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}/embed/embed.js"
+    },
+    {
+      "name": "ALLOWED_HOSTNAMES",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "SAML_DATABASE_URL",
+      "value": ""
+    },
+    {
+      "name": "SAML_ADMINS",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_HOSTED_CAL_FEATURES",
+      "value": ""
+    },
+    {
+      "name": "PGSSLMODE",
+      "value": ""
+    },
+    {
+      "name": "NEXTAUTH_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "NEXTAUTH_SECRET",
+      "value": "${nextauth_secret}"
+    },
+    {
+      "name": "NEXTAUTH_COOKIE_DOMAIN",
+      "value": ""
+    },
+    {
+      "name": "CALCOM_TELEMETRY_DISABLED",
+      "value": "1"
+    },
+    {
+      "name": "CRON_API_KEY",
+      "value": "${cron_api_key}"
+    },
+    {
+      "name": "CRON_ENABLE_APP_SYNC",
+      "value": "false"
+    },
+    {
+      "name": "CALENDSO_ENCRYPTION_KEY",
+      "value": "${calendso_encryption_key}"
+    },
+    {
+      "name": "NEXT_PUBLIC_INTERCOM_APP_ID",
+      "value": ""
+    },
+    {
+      "name": "INTERCOM_SECRET",
+      "value": ""
+    },
+    {
+      "name": "INTERCOM_API_TOKEN",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_POSTHOG_KEY",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_POSTHOG_HOST",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_ZENDESK_KEY",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_HELPSCOUT_KEY",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_FRESHCHAT_TOKEN",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_FRESHCHAT_HOST",
+      "value": ""
+    },
+    {
+      "name": "DUB_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_DUB_PROGRAM_ID",
+      "value": ""
+    },
+    {
+      "name": "DUB_SMS_DOMAIN",
+      "value": ""
+    },
+    {
+      "name": "DUB_SMS_FOLDER_ID",
+      "value": ""
+    },
+    {
+      "name": "SINK_API_URL",
+      "value": ""
+    },
+    {
+      "name": "SINK_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "OUTLOOK_LOGIN_ENABLED",
+      "value": "false"
+    },
+    {
+      "name": "GOOGLE_CALENDAR_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "GOOGLE_LOGIN_ENABLED",
+      "value": "false"
+    },
+    {
+      "name": "GOOGLE_API_CREDENTIALS",
+      "value": ""
+    },
+    {
+      "name": "GOOGLE_WEBHOOK_TOKEN",
+      "value": ""
+    },
+    {
+      "name": "GOOGLE_WEBHOOK_URL",
+      "value": ""
+    },
+    {
+      "name": "MICROSOFT_WEBHOOK_TOKEN",
+      "value": ""
+    },
+    {
+      "name": "MICROSOFT_WEBHOOK_URL",
+      "value": ""
+    },
+    {
+      "name": "SEND_FEEDBACK_EMAIL",
+      "value": ""
+    },
+    {
+      "name": "SENDGRID_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "SENDGRID_EMAIL",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_SENDGRID_SENDER_NAME",
+      "value": ""
+    },
+    {
+      "name": "SENDGRID_SYNC_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "RESEND_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "SENTRY_ORG",
+      "value": ""
+    },
+    {
+      "name": "SENTRY_PROJECT",
+      "value": ""
+    },
+    {
+      "name": "SENTRY_AUTH_TOKEN",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_SENTRY_DSN",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_SENTRY_DSN_CLIENT",
+      "value": ""
+    },
+    {
+      "name": "SENTRY_DEBUG",
+      "value": ""
+    },
+    {
+      "name": "SENTRY_MAX_SPANS",
+      "value": ""
+    },
+    {
+      "name": "SENTRY_SAMPLE_RATE",
+      "value": ""
+    },
+    {
+      "name": "SENTRY_TRACES_SAMPLE_RATE",
+      "value": ""
+    },
+    {
+      "name": "SENTRY_REPLAYS_SESSION_SAMPLE_RATE",
+      "value": ""
+    },
+    {
+      "name": "SENTRY_REPLAYS_ON_ERROR_SAMPLE_RATE",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_FORMBRICKS_HOST_URL",
+      "value": "https://app.formbricks.com"
+    },
+    {
+      "name": "NEXT_PUBLIC_FORMBRICKS_ENVIRONMENT_ID",
+      "value": ""
+    },
+    {
+      "name": "FORMBRICKS_FEEDBACK_SURVEY_ID",
+      "value": ""
+    },
+    {
+      "name": "AVATARAPI_USERNAME",
+      "value": ""
+    },
+    {
+      "name": "AVATARAPI_PASSWORD",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_SENDER_ID",
+      "value": ""
+    },
+    {
+      "name": "TWILIO_VERIFY_SID",
+      "value": ""
+    },
+    {
+      "name": "TWILIO_OPT_OUT_ENABLED",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_STRIPE_PRO_PLAN_PRICE",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_STRIPE_PREMIUM_PLAN_PRICE",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_IS_PREMIUM_NEW_PLAN",
+      "value": "0"
+    },
+    {
+      "name": "NEXT_PUBLIC_STRIPE_PREMIUM_NEW_PLAN_PRICE",
+      "value": ""
+    },
+    {
+      "name": "STRIPE_TEAM_MONTHLY_PRICE_ID",
+      "value": ""
+    },
+    {
+      "name": "STRIPE_TEAM_ANNUAL_PRICE_ID",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_STRIPE_CREDITS_PRICE_ID",
+      "value": ""
+    },
+    {
+      "name": "ORG_MONTHLY_CREDITS",
+      "value": ""
+    },
+    {
+      "name": "STRIPE_TEAM_PRODUCT_ID",
+      "value": ""
+    },
+    {
+      "name": "STRIPE_ORG_MONTHLY_PRICE_ID",
+      "value": ""
+    },
+    {
+      "name": "STRIPE_ORG_ANNUAL_PRICE_ID",
+      "value": ""
+    },
+    {
+      "name": "STRIPE_ORG_PRODUCT_ID",
+      "value": ""
+    },
+    {
+      "name": "STRIPE_ORG_TRIAL_DAYS",
+      "value": ""
+    },
+    {
+      "name": "STRIPE_WEBHOOK_SECRET",
+      "value": ""
+    },
+    {
+      "name": "STRIPE_WEBHOOK_SECRET_APPS",
+      "value": ""
+    },
+    {
+      "name": "STRIPE_WEBHOOK_SECRET_BILLING",
+      "value": ""
+    },
+    {
+      "name": "STRIPE_PRIVATE_KEY",
+      "value": ""
+    },
+    {
+      "name": "STRIPE_CLIENT_ID",
+      "value": ""
+    },
+    {
+      "name": "API_KEY_PREFIX",
+      "value": "cal_"
+    },
+    {
+      "name": "EMAIL_FROM",
+      "value": "notifications@${main_domain}"
+    },
+    {
+      "name": "EMAIL_FROM_NAME",
+      "value": "Cal.com"
+    },
+    {
+      "name": "EMAIL_SERVER_HOST",
+      "value": ""
+    },
+    {
+      "name": "EMAIL_SERVER_PORT",
+      "value": "587"
+    },
+    {
+      "name": "EMAIL_SERVER_USER",
+      "value": ""
+    },
+    {
+      "name": "EMAIL_SERVER_PASSWORD",
+      "value": ""
+    },
+    {
+      "name": "AWAITING_PAYMENT_EMAIL_DELAY_MINUTES",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_CLOUDFLARE_SITEKEY",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_CLOUDFLARE_USE_TURNSTILE_IN_BOOKER",
+      "value": ""
+    },
+    {
+      "name": "CLOUDFLARE_TURNSTILE_SECRET",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_VERCEL_USE_BOTID_IN_BOOKER",
+      "value": "0"
+    },
+    {
+      "name": "CLOSECOM_CLIENT_ID",
+      "value": ""
+    },
+    {
+      "name": "CLOSECOM_CLIENT_SECRET",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_APP_NAME",
+      "value": "Cal.com"
+    },
+    {
+      "name": "NEXT_PUBLIC_SUPPORT_MAIL_ADDRESS",
+      "value": "help@cal.com"
+    },
+    {
+      "name": "NEXT_PUBLIC_COMPANY_NAME",
+      "value": "Cal.com, Inc."
+    },
+    {
+      "name": "NEXT_PUBLIC_DISABLE_SIGNUP",
+      "value": "false"
+    },
+    {
+      "name": "NEXT_PUBLIC_WEBSITE_PRIVACY_POLICY_URL",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_WEBSITE_TERMS_URL",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_HEAD_SCRIPTS",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_BODY_SCRIPTS",
+      "value": ""
+    },
+    {
+      "name": "CSP_POLICY",
+      "value": ""
+    },
+    {
+      "name": "EDGE_CONFIG",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_MINUTES_TO_BOOK",
+      "value": "5"
+    },
+    {
+      "name": "NEXT_PUBLIC_BOOKER_NUMBER_OF_DAYS_TO_LOAD",
+      "value": "0"
+    },
+    {
+      "name": "NEXT_PUBLIC_AVAILABILITY_SCHEDULE_INTERVAL",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_QUERY_RESERVATION_INTERVAL_SECONDS",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_QUERY_RESERVATION_STALE_TIME_SECONDS",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_QUERY_AVAILABLE_SLOTS_INTERVAL_SECONDS",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_INVALIDATE_AVAILABLE_SLOTS_ON_BOOKING_FORM",
+      "value": "0"
+    },
+    {
+      "name": "NEXT_PUBLIC_QUICK_AVAILABILITY_ROLLOUT",
+      "value": "10"
+    },
+    {
+      "name": "BLACKLISTED_GUEST_EMAILS",
+      "value": ""
+    },
+    {
+      "name": "ORGANIZATIONS_ENABLED",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_ORGANIZATIONS_MIN_SELF_SERVE_SEATS",
+      "value": "30"
+    },
+    {
+      "name": "NEXT_PUBLIC_ORGANIZATIONS_SELF_SERVE_PRICE_NEW",
+      "value": "37"
+    },
+    {
+      "name": "ORGANIZATIONS_AUTOLINK",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_SINGLE_ORG_SLUG",
+      "value": ""
+    },
+    {
+      "name": "PROJECT_ID_VERCEL",
+      "value": ""
+    },
+    {
+      "name": "TEAM_ID_VERCEL",
+      "value": ""
+    },
+    {
+      "name": "AUTH_BEARER_TOKEN_VERCEL",
+      "value": ""
+    },
+    {
+      "name": "LOCAL_TESTING_DOMAIN_VERCEL",
+      "value": ""
+    },
+    {
+      "name": "CLOUDFLARE_DNS",
+      "value": ""
+    },
+    {
+      "name": "AUTH_BEARER_TOKEN_CLOUDFLARE",
+      "value": ""
+    },
+    {
+      "name": "CLOUDFLARE_ZONE_ID",
+      "value": ""
+    },
+    {
+      "name": "CLOUDFLARE_VERCEL_CNAME",
+      "value": ""
+    },
+    {
+      "name": "CALCOM_CREDENTIAL_SYNC_SECRET",
+      "value": "${calcom_credential_sync_secret}"
+    },
+    {
+      "name": "CALCOM_CREDENTIAL_SYNC_HEADER_NAME",
+      "value": "calcom-credential-sync-secret"
+    },
+    {
+      "name": "CALCOM_CREDENTIAL_SYNC_ENDPOINT",
+      "value": ""
+    },
+    {
+      "name": "CALCOM_APP_CREDENTIAL_ENCRYPTION_KEY",
+      "value": "${calcom_app_credential_encryption_key}"
+    },
+    {
+      "name": "CALCOM_SERVICE_ACCOUNT_ENCRYPTION_KEY",
+      "value": "${calcom_service_account_encryption_key}"
+    },
+    {
+      "name": "NEXT_PUBLIC_API_V2_URL",
+      "value": ""
+    },
+    {
+      "name": "TASKER_ENABLE_WEBHOOKS",
+      "value": "0"
+    },
+    {
+      "name": "TASKER_ENABLE_EMAILS",
+      "value": "0"
+    },
+    {
+      "name": "ENABLE_ASYNC_TASKER",
+      "value": "false"
+    },
+    {
+      "name": "TRIGGER_SECRET_KEY",
+      "value": ""
+    },
+    {
+      "name": "TRIGGER_API_URL",
+      "value": "https://api.trigger.dev"
+    },
+    {
+      "name": "TRIGGER_DEV_PROJECT_REF",
+      "value": ""
+    },
+    {
+      "name": "UNKEY_ROOT_KEY",
+      "value": ""
+    },
+    {
+      "name": "RETELL_AI_KEY",
+      "value": ""
+    },
+    {
+      "name": "RETELL_AI_TEST_MODE",
+      "value": "false"
+    },
+    {
+      "name": "RETELL_AI_TEST_EVENT_TYPE_MAP",
+      "value": ""
+    },
+    {
+      "name": "RETELL_AI_TEST_CAL_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "STRIPE_PHONE_NUMBER_MONTHLY_PRICE_ID",
+      "value": ""
+    },
+    {
+      "name": "CAL_AI_CALL_RATE_PER_MINUTE",
+      "value": "0.29"
+    },
+    {
+      "name": "NEXT_PUBLIC_CAL_AI_PHONE_NUMBER_MONTHLY_PRICE",
+      "value": ""
+    },
+    {
+      "name": "HUDDLE01_API_TOKEN",
+      "value": ""
+    },
+    {
+      "name": "CAL_VIDEO_BUCKET_NAME",
+      "value": ""
+    },
+    {
+      "name": "CAL_VIDEO_BUCKET_REGION",
+      "value": ""
+    },
+    {
+      "name": "CAL_VIDEO_ASSUME_ROLE_ARN",
+      "value": ""
+    },
+    {
+      "name": "CAL_VIDEO_MEETING_LINK_FOR_TESTING",
+      "value": ""
+    },
+    {
+      "name": "CAL_VIDEO_RECORDING_TOKEN_SECRET",
+      "value": "${cal_video_recording_token_secret}"
+    },
+    {
+      "name": "NEXT_PUBLIC_VAPID_PUBLIC_KEY",
+      "value": ""
+    },
+    {
+      "name": "VAPID_PRIVATE_KEY",
+      "value": ""
+    },
+    {
+      "name": "LINGO_DOT_DEV_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "IFFY_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "DIRECTORY_IDS_TO_LOG",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_LOGGER_LEVEL",
+      "value": ""
+    },
+    {
+      "name": "DATABASE_CHUNK_SIZE",
+      "value": ""
+    },
+    {
+      "name": "SALESFORCE_GRAPHQL_DELAY_MS",
+      "value": "500"
+    },
+    {
+      "name": "SALESFORCE_GRAPHQL_MAX_DELAY_MS",
+      "value": "2000"
+    },
+    {
+      "name": "SALESFORCE_GRAPHQL_MAX_RETRIES",
+      "value": "3"
+    },
+    {
+      "name": "TZ",
+      "value": "UTC"
+    },
+    {
+      "name": "GOOGLE_ADS_ENABLED",
+      "value": "0"
+    },
+    {
+      "name": "LINKEDIN_ADS_ENABLED",
+      "value": "0"
+    },
+    {
+      "name": "NEXT_PUBLIC_IS_E2E",
+      "value": ""
+    },
+    {
+      "name": "E2E_TEST_MAILHOG_ENABLED",
+      "value": ""
+    },
+    {
+      "name": "E2E_TEST_APPLE_CALENDAR_EMAIL",
+      "value": ""
+    },
+    {
+      "name": "E2E_TEST_APPLE_CALENDAR_PASSWORD",
+      "value": ""
+    },
+    {
+      "name": "E2E_TEST_CALCOM_QA_EMAIL",
+      "value": ""
+    },
+    {
+      "name": "E2E_TEST_CALCOM_QA_PASSWORD",
+      "value": ""
+    },
+    {
+      "name": "E2E_TEST_CALCOM_QA_GCAL_CREDENTIALS",
+      "value": ""
+    },
+    {
+      "name": "E2E_TEST_CALCOM_GCAL_KEYS",
+      "value": ""
+    },
+    {
+      "name": "SEED_PLATFORM_OAUTH_CLIENT_ID",
+      "value": ""
+    },
+    {
+      "name": "SEED_PLATFORM_OAUTH_CLIENT_SECRET",
+      "value": ""
+    },
+    {
+      "name": "SEED_OAUTH2_CLIENT_ID",
+      "value": ""
+    },
+    {
+      "name": "SEED_OAUTH2_CLIENT_SECRET_HASHED",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "calcom",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

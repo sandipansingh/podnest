@@ -1,0 +1,74 @@
+{
+  "slug": "windshift",
+  "name": "Windshift",
+  "description": "Self-hosted work management platform with projects, tasks, sprints, and team collaboration.",
+  "category": "project-management",
+  "tags": [
+    "project-management",
+    "collaboration",
+    "productivity",
+    "self-hosted"
+  ],
+  "docs": "https://windshift.sh/docs",
+  "version": "v1.0.0-rc3",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/windshift",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "sso_secret",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "DOMAIN",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "PROXY_TRUST_MODE",
+      "value": "legacy"
+    },
+    {
+      "name": "ADDITIONAL_PROXIES",
+      "value": ""
+    },
+    {
+      "name": "SSO_SECRET",
+      "value": "${sso_secret}"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "windshift"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "windshift"
+    }
+  ],
+  "web": [
+    {
+      "service": "windshift",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

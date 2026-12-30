@@ -1,0 +1,48 @@
+{
+  "slug": "martin",
+  "name": "Martin",
+  "description": "Martin is a fast, lightweight tile server from the MapLibre project that generates and serves vector tiles (MVT) from PostGIS databases in real time, with a built-in web UI and catalog of tile sources, styles, fonts and sprites.",
+  "category": "maps",
+  "tags": [
+    "maps",
+    "gis",
+    "tileserver"
+  ],
+  "docs": "https://maplibre.org/martin/",
+  "version": "1.16.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/martin",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "pg_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "PG_PASSWORD",
+      "value": "${pg_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "martin",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/martin.yaml"
+  }
+}

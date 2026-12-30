@@ -1,0 +1,14 @@
+# Changed by Podnest's converter from dokploy blueprints/agent-zero (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  agent-zero:
+    image: agent0ai/agent-zero:v1.9
+    restart: unless-stopped
+    expose:
+      - "80"
+    environment:
+      - AUTH_LOGIN=${AUTH_LOGIN}
+      - AUTH_PASSWORD=${AUTH_PASSWORD}
+    volumes:
+      - agent-zero-data:/a0/usr
+volumes:
+  agent-zero-data: null

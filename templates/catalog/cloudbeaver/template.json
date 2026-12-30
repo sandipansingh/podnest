@@ -1,0 +1,49 @@
+{
+  "slug": "cloudbeaver",
+  "name": "Cloudbeaver",
+  "description": "CloudBeaver is a lightweight web application designed for comprehensive data management.",
+  "category": "devtools",
+  "tags": [
+    "dbeaver",
+    "data management",
+    "data",
+    "database",
+    "mysql",
+    "postgres",
+    "sqlite",
+    "sql",
+    "mongodb"
+  ],
+  "docs": "https://dbeaver.com/docs/cloudbeaver/",
+  "version": "26",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/cloudbeaver.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_CLOUDBEAVER",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_CLOUDBEAVER_8978",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_CLOUDBEAVER}"
+    }
+  ],
+  "web": [
+    {
+      "service": "cloudbeaver",
+      "port": 8978,
+      "domain": "SERVICE_FQDN_CLOUDBEAVER",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/cloudbeaver"
+  }
+}

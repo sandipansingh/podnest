@@ -1,0 +1,47 @@
+{
+  "slug": "velix-api",
+  "name": "Velix API",
+  "description": "Self-hosted WhatsApp API with multi-instance support, webhooks, n8n node, and Chatwoot integration.",
+  "category": "whatsapp",
+  "tags": [
+    "whatsapp",
+    "api",
+    "messaging",
+    "chatbot",
+    "automation"
+  ],
+  "docs": "https://github.com/paulolinder/velix-api#readme",
+  "version": "1.1.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/velix-api",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "JWT_SECRET",
+      "make": "password",
+      "length": 64
+    }
+  ],
+  "web": [
+    {
+      "service": "velix-api",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,13 @@
+# Changed by Podnest's converter from dokploy blueprints/lfsx (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  lfsx:
+    image: ghcr.io/ferrlabs/lfsx:1.14.1
+    restart: unless-stopped
+    environment:
+      - LFSX_AUTH=github
+    volumes:
+      - lfsx-data:/var/lib/lfsx
+    expose:
+      - "8080"
+volumes:
+  lfsx-data: {}

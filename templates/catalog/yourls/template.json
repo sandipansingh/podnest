@@ -1,0 +1,69 @@
+{
+  "slug": "yourls",
+  "name": "YOURLS",
+  "description": "YOURLS (Your Own URL Shortener) is a set of PHP scripts that will allow you to run your own URL shortening service (a la TinyURL or Bitly).",
+  "category": "url-shortener",
+  "tags": [
+    "url-shortener",
+    "php"
+  ],
+  "docs": "https://yourls.org/#documentation",
+  "version": "1.9.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/yourls",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "mysql_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "mysql_root_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "YOURLS_HOST",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "YOURLS_ADMIN_USER",
+      "value": "admin"
+    },
+    {
+      "name": "YOURLS_ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    },
+    {
+      "name": "MYSQL_PASSWORD",
+      "value": "${mysql_password}"
+    },
+    {
+      "name": "MYSQL_ROOT_PASSWORD",
+      "value": "${mysql_root_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "yourls-app",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

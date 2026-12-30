@@ -1,0 +1,43 @@
+{
+  "slug": "roundcube",
+  "name": "Roundcube",
+  "description": "Free and open source webmail software for the masses, written in PHP.",
+  "category": "self-hosted",
+  "tags": [
+    "self-hosted",
+    "email",
+    "webmail"
+  ],
+  "docs": "https://roundcube.net/about/",
+  "version": "1.6.9",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/roundcube",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "DEFAULT_HOST",
+      "value": "tls://mail.example.com"
+    },
+    {
+      "name": "SMTP_SERVER",
+      "value": "tls://mail.example.com"
+    }
+  ],
+  "web": [
+    {
+      "service": "roundcubemail",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

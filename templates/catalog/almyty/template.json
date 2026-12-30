@@ -1,0 +1,67 @@
+{
+  "slug": "almyty",
+  "name": "almyty",
+  "description": "Open platform for building, deploying, and running AI agents. Build your team's AI assistant with the models and tools you choose, then use it in Slack, web chat or your application.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "agents",
+    "self-hosted",
+    "open-source"
+  ],
+  "docs": "https://docs.almyty.com/self-hosting",
+  "version": "0.2.59",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/almyty",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "jwt_secret",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "encryption_key",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "JWT_SECRET",
+      "value": "${jwt_secret}"
+    },
+    {
+      "name": "ENCRYPTION_KEY",
+      "value": "${encryption_key}"
+    },
+    {
+      "name": "ALLOW_INSECURE_HTTP",
+      "value": "true"
+    }
+  ],
+  "web": [
+    {
+      "service": "almyty",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

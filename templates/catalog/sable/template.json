@@ -1,0 +1,50 @@
+{
+  "slug": "sable",
+  "name": "Sable",
+  "description": "Sable is a modern, high-performance DNS platform with recursive and authoritative DNS, blocking, DNSSEC, observability, clustering, and a polished web console.",
+  "category": "dns",
+  "tags": [
+    "dns",
+    "security",
+    "privacy",
+    "ad-blocking"
+  ],
+  "docs": "https://www.sabledns.io/docs",
+  "version": "1.6.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/sable",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "TZ",
+      "value": "UTC"
+    },
+    {
+      "name": "SABLE_WEB_UPDATES",
+      "value": "true"
+    },
+    {
+      "name": "SABLE_DNS_PORT",
+      "value": "1053"
+    }
+  ],
+  "web": [
+    {
+      "service": "sable",
+      "port": 5380,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

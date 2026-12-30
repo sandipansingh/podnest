@@ -1,0 +1,69 @@
+{
+  "slug": "terraria-server",
+  "name": "Terraria Server",
+  "description": "Docker multi-arch Image for Terraria Server.",
+  "category": "games",
+  "tags": [
+    "terraria"
+  ],
+  "docs": "https://github.com/hexlo/terraria-server-docker",
+  "version": "1.4.5.8",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/terraria-server.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "WORLDPATH",
+      "make": "input",
+      "value": "/root/.local/share/Terraria/Worlds"
+    },
+    {
+      "name": "AUTOCREATE",
+      "make": "input",
+      "value": "2"
+    },
+    {
+      "name": "WORLD",
+      "make": "input",
+      "value": "world1.wld"
+    },
+    {
+      "name": "DIFFICULTY",
+      "make": "input",
+      "value": "1"
+    },
+    {
+      "name": "MAXPLAYERS",
+      "make": "input",
+      "value": "8"
+    },
+    {
+      "name": "SERVICE_PASSWORD_TERRARIA",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MOTD",
+      "make": "input",
+      "value": "Welcome to the server!"
+    },
+    {
+      "name": "LANGUAGE",
+      "make": "input",
+      "value": "en/US"
+    },
+    {
+      "name": "SECURE",
+      "make": "input",
+      "value": "1"
+    }
+  ],
+  "web": [],
+  "files": []
+}

@@ -1,0 +1,49 @@
+# Changed by Podnest's converter from coolify templates/compose/tolgee.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  tolgee:
+    image: tolgee/tolgee:v3.243.1
+    environment:
+      SERVICE_URL_TOLGEE_8080: ${SERVICE_URL_TOLGEE_8080}
+      TOLGEE_AUTHENTICATION_ENABLED: "true"
+      TOLGEE_AUTHENTICATION_INITIAL_PASSWORD: $SERVICE_PASSWORD_TOLGEE
+      TOLGEE_AUTHENTICATION_INITIAL_USERNAME: admin
+      TOLGEE_AUTHENTICATION_JWT_SECRET: $SERVICE_PASSWORD_JWT
+      TOLGEE_POSTGRES_AUTOSTART_ENABLED: "false"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgresql:5432/${POSTGRES_DB:-tolgee}
+      SPRING_DATASOURCE_USERNAME: ${SERVICE_USER_POSTGRESQL}
+      SPRING_DATASOURCE_PASSWORD: ${SERVICE_PASSWORD_POSTGRESQL}
+    volumes:
+      - tolgee-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - --spider
+        - http://127.0.0.1:8080
+      interval: 5s
+      timeout: 20s
+      retries: 10
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    restart: unless-stopped
+  postgresql:
+    image: postgres:16-alpine
+    volumes:
+      - tolgee-postgresql-data:/var/lib/postgresql/data
+    environment:
+      POSTGRES_USER: ${SERVICE_USER_POSTGRESQL}
+      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_POSTGRESQL}
+      POSTGRES_DB: ${POSTGRESQL_DATABASE:-tolgee}
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}
+      interval: 5s
+      timeout: 20s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  tolgee-data: null
+  tolgee-postgresql-data: null

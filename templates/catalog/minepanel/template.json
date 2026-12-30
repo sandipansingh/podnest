@@ -1,0 +1,94 @@
+{
+  "slug": "minepanel",
+  "name": "Minepanel",
+  "description": "Web panel for managing Minecraft servers with Docker. Create, configure, start/stop, and monitor multiple instances from a modern UI.",
+  "category": "gaming",
+  "tags": [
+    "gaming",
+    "minecraft",
+    "server-management",
+    "docker"
+  ],
+  "docs": "https://minepanel.ketbome.lat",
+  "version": "1.7.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/minepanel",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "docker_socket"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "jwt_secret",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "client_username",
+      "value": "admin"
+    },
+    {
+      "name": "client_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "default_language",
+      "value": "en"
+    },
+    {
+      "name": "JWT_SECRET",
+      "value": "${jwt_secret}"
+    },
+    {
+      "name": "CLIENT_USERNAME",
+      "value": "${client_username}"
+    },
+    {
+      "name": "CLIENT_PASSWORD",
+      "value": "${client_password}"
+    },
+    {
+      "name": "FRONTEND_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "NEXT_PUBLIC_BACKEND_URL",
+      "value": "http://api-${main_domain}"
+    },
+    {
+      "name": "NEXT_PUBLIC_DEFAULT_LANGUAGE",
+      "value": "${default_language}"
+    },
+    {
+      "name": "BASE_DIR",
+      "value": "/app"
+    },
+    {
+      "name": "PODNEST_1",
+      "value": "api-${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "frontend",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    },
+    {
+      "service": "backend",
+      "port": 8091,
+      "domain": "PODNEST_1",
+      "path": "/"
+    }
+  ],
+  "files": []
+}
