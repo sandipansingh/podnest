@@ -9,3 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+async-trait = "0.1"
+futures-util = "0.3"
+podnest-core = { path = "../core" }
+tokio = { version = "1", features = ["io-util"] }

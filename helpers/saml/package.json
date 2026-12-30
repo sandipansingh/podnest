@@ -1,0 +1,27 @@
+{
+  "name": "podnest-saml",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "dependencies": {
+    "@node-saml/node-saml": "5.3.0",
+    "@xmldom/xmldom": "0.8.15"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "7.1.2",
+    "xml-crypto": "6.4.0"
+  },
+  "description": "Podnest SAML sign-in helper",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "check": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "test:provider": "node --test test/provider/*.test.ts",
+    "start": "node dist/main.js"
+  }
+}
