@@ -236,9 +236,16 @@ async fn sign_in(
         .await?;
     let hash = user.as_ref().and_then(|user| user.password_hash.as_ref());
     let right = check_password(given.password, hash.map(|hash| hash.as_str().to_owned())).await?;
-    let user = user.filter(|user| right && user.disabled_at.is_none());
 
     let tx = state.cx.db.begin_write().await?;
+    // Read again, because the password may have been changed during the slow check.
+    let user = match user.filter(|_| right) {
+        Some(checked) => users::Entity::find_by_id(&checked.id)
+            .one(&*tx)
+            .await?
+            .filter(|now| now.password_hash == checked.password_hash && now.disabled_at.is_none()),
+        None => None,
+    };
     let Some(user) = user else {
         // Says the same, and does the same work, whether or not the account exists.
         record_failed(&tx, &visitor, "sign_in.failed", None).await?;

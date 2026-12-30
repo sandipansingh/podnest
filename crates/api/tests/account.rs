@@ -11,7 +11,7 @@ use podnest_core::{Clock, SystemClock, TestClock};
 use podnest_db::{
     Db,
     entities::{audit_events, undo_steps, users},
-    sea_orm::EntityTrait,
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
     testing::both,
 };
 use serde_json::{Value, json};
@@ -399,6 +399,41 @@ async fn the_owner_of_a_team_with_only_company_login_still_gets_in() {
         let ada = Ada::new(db.clone()).await;
         ada.web.join_strict_team(&ada_id(&db).await, ROLE_OWNER).await;
         ada.sign_in().await;
+    })
+    .await;
+}
+
+/// Checking a password takes a moment. Whatever changes in that moment counts.
+#[tokio::test]
+async fn what_changes_while_the_password_is_checked_counts() {
+    both(|db| async move {
+        let ada = Ada::new(db.clone()).await;
+        let id = ada_id(&db).await;
+        let changes: [fn(&mut users::ActiveModel); 2] = [
+            |user| user.password_hash = Set(Some("a new one".to_owned().into())),
+            |user| user.disabled_at = Set(Some(1)),
+        ];
+        for change in changes {
+            // The sign-in reads the old state, and then has to wait for this change.
+            let tx = db.begin_write().await.unwrap();
+            let user = users::Entity::find_by_id(&id).one(&*tx).await.unwrap().unwrap();
+            let old = user.clone().into_active_model().reset_all();
+            let mut user = user.into_active_model();
+            change(&mut user);
+            user.update(&*tx).await.unwrap();
+            let commit = async {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                tx.commit().await.unwrap();
+            };
+            let (tried, ()) = tokio::join!(ada.try_password(PASSWORD), commit);
+            assert!(tried.cookie.is_none());
+            tried.fails(401, "signed_out");
+
+            let tx = db.begin_write().await.unwrap();
+            old.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            ada.sign_in().await;
+        }
     })
     .await;
 }

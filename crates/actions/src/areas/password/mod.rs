@@ -39,9 +39,14 @@ pub async fn find_user(tx: &WriteTx, user_id: &str) -> Result<users::Model> {
 
 /// Whether one of the person's teams allows only company login. Then no password, code or passkey
 /// lets them in.
-///
-/// An Owner of that team is let in, or nobody could repair a company login that is broken.
 pub async fn needs_company_login(db: &impl ConnectionTrait, user_id: &str) -> Result<bool> {
+    Ok(!strict_teams(db, user_id).await?.is_empty())
+}
+
+/// The IDs of the teams that let this person in only with their company login.
+///
+/// An Owner of such a team is let in anyway, or nobody could repair a company login that is broken.
+pub async fn strict_teams(db: &impl ConnectionTrait, user_id: &str) -> Result<Vec<String>> {
     let joined =
         members::Entity::find().filter(members::Column::UserId.eq(user_id)).all(db).await?;
     let strict = teams::Entity::find()
@@ -49,9 +54,11 @@ pub async fn needs_company_login(db: &impl ConnectionTrait, user_id: &str) -> Re
         .filter(teams::Column::RequireSso.eq(true))
         .all(db)
         .await?;
-    let owns =
-        |member: &members::Model| member.role_id == ROLE_OWNER && member.project_id.is_none();
-    Ok(strict.iter().any(|team| !joined.iter().any(|one| one.team_id == team.id && owns(one))))
+    let owns = |team: &teams::Model| {
+        let mut own = joined.iter().filter(|member| member.team_id == team.id);
+        own.any(|member| member.role_id == ROLE_OWNER && member.project_id.is_none())
+    };
+    Ok(strict.into_iter().filter(|team| !owns(team)).map(|team| team.id).collect())
 }
 
 #[derive(Debug, Serialize)]
