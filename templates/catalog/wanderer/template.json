@@ -1,0 +1,95 @@
+{
+  "slug": "wanderer",
+  "name": "Wanderer",
+  "description": "Wanderer is a self-hosted mapping and geolocation platform powered by Meilisearch, PocketBase, and a web frontend.",
+  "category": "mapping",
+  "tags": [
+    "mapping",
+    "geolocation",
+    "search",
+    "self-hosted"
+  ],
+  "docs": "https://github.com/flomp/wanderer#readme",
+  "version": "1.0.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/wanderer",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "meili_master_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "pocketbase_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "upload_user",
+      "make": "username"
+    },
+    {
+      "name": "upload_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "MEILI_MASTER_KEY",
+      "value": "${meili_master_key}"
+    },
+    {
+      "name": "POCKETBASE_ENCRYPTION_KEY",
+      "value": "${pocketbase_key}"
+    },
+    {
+      "name": "UPLOAD_USER",
+      "value": "${upload_user}"
+    },
+    {
+      "name": "UPLOAD_PASSWORD",
+      "value": "${upload_password}"
+    },
+    {
+      "name": "ORIGIN",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "PODNEST_1",
+      "value": "db.${main_domain}"
+    },
+    {
+      "name": "PODNEST_2",
+      "value": "search.${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "web",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    },
+    {
+      "service": "db",
+      "port": 8090,
+      "domain": "PODNEST_1",
+      "path": "/"
+    },
+    {
+      "service": "search",
+      "port": 7700,
+      "domain": "PODNEST_2",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

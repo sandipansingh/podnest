@@ -1,0 +1,17 @@
+# Changed by Podnest's converter from coolify templates/compose/newt-pangolin.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  newt:
+    image: fosrl/newt:1.20.0
+    environment:
+      PANGOLIN_ENDPOINT: ${PANGOLIN_ENDPOINT:-https://pangolin.domain.tld}
+      NEWT_ID: ${NEWT_ID:?}
+      NEWT_SECRET: ${NEWT_SECRET:?}
+    healthcheck:
+      test:
+        - CMD
+        - newt
+        - --version
+      interval: 5s
+      timeout: 20s
+      retries: 10
+    restart: unless-stopped

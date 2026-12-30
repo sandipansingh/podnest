@@ -1,0 +1,84 @@
+{
+  "slug": "openwa",
+  "name": "Openwa",
+  "description": "Free, open source, self-hosted WhatsApp API gateway with bundled dashboard.",
+  "category": "messaging",
+  "tags": [
+    "whatsapp",
+    "api",
+    "gateway",
+    "messaging",
+    "automation",
+    "webhooks",
+    "open",
+    "source"
+  ],
+  "docs": "https://github.com/rmyndharis/OpenWA",
+  "version": "0.30.3",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/openwa.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "cap_add"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_OPENWA",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_OPENWA_2785",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_OPENWA}"
+    },
+    {
+      "name": "OPENWA_PIDS_LIMIT",
+      "make": "input",
+      "value": "2048"
+    },
+    {
+      "name": "OPENWA_MEM_LIMIT",
+      "make": "input",
+      "value": "2g"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "make": "input",
+      "value": "info"
+    },
+    {
+      "name": "SERVICE_URL_OPENWA",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_OPENWA}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_OPENWA",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "ENGINE_TYPE",
+      "make": "input",
+      "value": "whatsapp-web.js"
+    },
+    {
+      "name": "AUTO_START_SESSIONS",
+      "make": "input",
+      "value": "false"
+    }
+  ],
+  "web": [
+    {
+      "service": "openwa",
+      "port": 2785,
+      "domain": "SERVICE_FQDN_OPENWA",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/openwa"
+  }
+}

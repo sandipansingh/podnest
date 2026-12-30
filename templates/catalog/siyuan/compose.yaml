@@ -1,0 +1,26 @@
+# Changed by Podnest's converter from coolify templates/compose/siyuan.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  siyuan:
+    image: b3log/siyuan:v3.8.10
+    volumes:
+      - siyuan_workspace:/siyuan/workspace
+    environment:
+      SERVICE_URL_SIYUAN_6806: ${SERVICE_URL_SIYUAN_6806}
+      TZ: ${TZ:-UTC}
+      PUID: "1000"
+      PGID: "1000"
+      SIYUAN_ACCESS_AUTH_CODE: ${SERVICE_PASSWORD_SIYUAN}
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - --spider
+        - --quiet
+        - http://127.0.0.1:6806/api/system/version
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+volumes:
+  siyuan_workspace: null

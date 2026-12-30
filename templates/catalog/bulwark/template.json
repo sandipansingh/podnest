@@ -1,0 +1,51 @@
+{
+  "slug": "bulwark",
+  "name": "Bulwark",
+  "description": "Modern webmail platform",
+  "category": "Mail",
+  "tags": [
+    "mail",
+    "webmail",
+    "jmap",
+    "email",
+    "messaging"
+  ],
+  "docs": "https://bulwarkmail.org/docs",
+  "version": "v1.21.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/bulwark.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_BULWARK",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_BULWARK_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_BULWARK}"
+    },
+    {
+      "name": "JMAP_SERVER_URL",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "SERVICE_HEX_64_BULWARK",
+      "make": "hex",
+      "length": 64
+    }
+  ],
+  "web": [
+    {
+      "service": "bulwark",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_BULWARK",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

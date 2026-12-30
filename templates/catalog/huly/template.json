@@ -1,0 +1,85 @@
+{
+  "slug": "huly",
+  "name": "Huly",
+  "description": "Huly is an all-in-one project management platform and an alternative to Linear and Jira. Self-host it on your own server with Dokploy, which deploys Huly as a Docker Compose service in a few clicks.",
+  "category": "project-management",
+  "tags": [
+    "project-management",
+    "community",
+    "discussion"
+  ],
+  "docs": "https://docs.huly.io/",
+  "version": "0.6.377",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/huly",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "huly_secret",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "HULY_VERSION",
+      "value": "v0.6.468"
+    },
+    {
+      "name": "DOCKER_NAME",
+      "value": "huly"
+    },
+    {
+      "name": "HOST_ADDRESS",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "SECURE",
+      "value": ""
+    },
+    {
+      "name": "HTTP_PORT",
+      "value": "80"
+    },
+    {
+      "name": "HTTP_BIND",
+      "value": ""
+    },
+    {
+      "name": "TITLE",
+      "value": "Huly"
+    },
+    {
+      "name": "DEFAULT_LANGUAGE",
+      "value": "en"
+    },
+    {
+      "name": "LAST_NAME_FIRST",
+      "value": "true"
+    },
+    {
+      "name": "SECRET",
+      "value": "${huly_secret}"
+    }
+  ],
+  "web": [
+    {
+      "service": "nginx",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "volumes/nginx/.huly.nginx",
+      "content": "server {\n    listen 80;\n    server_name _;\n    location / {\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        proxy_set_header X-Forwarded-Proto $scheme;\n        proxy_pass http://front:8080;\n    }\n\n    location /_accounts {\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        proxy_set_header X-Forwarded-Proto $scheme;\n\n        rewrite ^/_accounts(/.*)$ $1 break;\n        proxy_pass http://account:3000/;\n    }\n\n    location /_collaborator {\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        proxy_set_header X-Forwarded-Proto $scheme;\n\n        proxy_http_version 1.1;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection \"upgrade\";\n        rewrite ^/_collaborator(/.*)$ $1 break;\n        proxy_pass http://collaborator:3078/;\n    }\n\n    location /_transactor {\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        proxy_set_header X-Forwarded-Proto $scheme;\n        \n        proxy_http_version 1.1;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection \"upgrade\";\n        rewrite ^/_transactor(/.*)$ $1 break;\n        proxy_pass http://transactor:3333/;\n    }\n\n    location ~ ^/eyJ {\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        proxy_set_header X-Forwarded-Proto $scheme;\n        \n        proxy_http_version 1.1;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection \"upgrade\";\n        proxy_pass http://transactor:3333;\n    }\n\n    location /_rekoni {\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        proxy_set_header X-Forwarded-Proto $scheme;\n\n        rewrite ^/_rekoni(/.*)$ $1 break;\n        proxy_pass http://rekoni:4004/;\n    }\n\n    location /_stats {\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        proxy_set_header X-Forwarded-Proto $scheme;\n\n        rewrite ^/_stats(/.*)$ $1 break;\n        proxy_pass http://stats:4900/;\n    }\n} \n"
+    }
+  ]
+}

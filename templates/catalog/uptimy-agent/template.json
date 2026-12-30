@@ -1,0 +1,49 @@
+{
+  "slug": "uptimy-agent",
+  "name": "Uptimy Agent",
+  "description": "Uptimy Agent is a lightweight, open-source uptime monitor with a status page: HTTP, TCP, ping, DNS, TLS and database checks, heartbeats for cron jobs, and alerts to Slack, Discord, Telegram, email and more. A single Go binary that idles at a few MiB of memory.",
+  "category": "monitoring",
+  "tags": [
+    "monitoring",
+    "uptime",
+    "status-page",
+    "alerts"
+  ],
+  "docs": "https://www.upti.my/docs/agent",
+  "version": "0.3.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/uptimy-agent",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "ADMIN_USERNAME",
+      "value": "admin"
+    },
+    {
+      "name": "ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "uptimy-agent",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

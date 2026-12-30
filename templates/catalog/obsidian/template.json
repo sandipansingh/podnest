@@ -1,0 +1,71 @@
+{
+  "slug": "obsidian",
+  "name": "Obsidian",
+  "description": "Note-taking app with linking, organizing, and hundreds of plugins - runs in your browser via remote desktop",
+  "category": "productivity",
+  "tags": [
+    "notes",
+    "obsidian",
+    "markdown",
+    "desktop",
+    "gui",
+    "productivity"
+  ],
+  "docs": "https://docs.linuxserver.io/images/docker-obsidian",
+  "version": "1.15.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/obsidian.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_OBSIDIAN",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_OBSIDIAN_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_OBSIDIAN}"
+    },
+    {
+      "name": "PUID",
+      "make": "input",
+      "value": "1000"
+    },
+    {
+      "name": "PGID",
+      "make": "input",
+      "value": "1000"
+    },
+    {
+      "name": "TZ",
+      "make": "input",
+      "value": "Etc/UTC"
+    },
+    {
+      "name": "SERVICE_USER_OBSIDIAN",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_OBSIDIAN",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "obsidian",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_OBSIDIAN",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/obsidian"
+  }
+}

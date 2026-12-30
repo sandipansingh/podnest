@@ -1,0 +1,48 @@
+{
+  "slug": "enterplace",
+  "name": "Enterplace",
+  "description": "Enterplace is your organization's AI gateway: an OpenAI and Anthropic compatible endpoint with a name on every call, budgets, guardrails, an MCP gateway and an admin console at /console.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "gateway",
+    "llm",
+    "mcp"
+  ],
+  "docs": "https://docs.enterplace.dev",
+  "version": "0.2.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/enterplace",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "OPENAI_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "ANTHROPIC_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "GEMINI_API_KEY",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "enterplace",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

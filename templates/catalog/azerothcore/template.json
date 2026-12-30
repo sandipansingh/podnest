@@ -1,0 +1,43 @@
+{
+  "slug": "azerothcore",
+  "name": "AzerothCore",
+  "description": "A modular open source World of Warcraft: Wrath of the Lich King 3.3.5a game server emulator.",
+  "category": "gaming",
+  "tags": [
+    "gaming",
+    "mmorpg",
+    "server"
+  ],
+  "docs": "https://www.azerothcore.org/wiki/install-with-docker",
+  "version": "17.0.0-dev",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/azerothcore",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "mysql_root_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "realm_address",
+      "make": "domain"
+    },
+    {
+      "name": "MYSQL_ROOT_PASSWORD",
+      "value": "${mysql_root_password}"
+    },
+    {
+      "name": "REALM_ADDRESS",
+      "value": "${realm_address}"
+    }
+  ],
+  "web": [],
+  "files": []
+}

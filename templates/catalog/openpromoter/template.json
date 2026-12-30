@@ -1,0 +1,71 @@
+{
+  "slug": "openpromoter",
+  "name": "OpenPromoter",
+  "description": "OpenPromoter is open-source affiliate and referral program software for SaaS. It tracks referrals from Stripe, Paddle and Lemon Squeezy, checks for fraud and prepares partner payouts with 0% payout fees.",
+  "category": "business",
+  "tags": [
+    "business",
+    "finance",
+    "open-source",
+    "self-hosted"
+  ],
+  "docs": "https://openpromoter.com/docs/self-hosting/",
+  "version": "0.1.3",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/openpromoter",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "auth_secret",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "encryption_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "APP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "BETTER_AUTH_SECRET",
+      "value": "${auth_secret}"
+    },
+    {
+      "name": "ENCRYPTION_KEY",
+      "value": "${encryption_key}"
+    },
+    {
+      "name": "EMAIL_FROM",
+      "value": "OpenPromoter <hello@${main_domain}>"
+    }
+  ],
+  "web": [
+    {
+      "service": "openpromoter",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

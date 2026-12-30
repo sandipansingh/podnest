@@ -1,0 +1,21 @@
+# Changed by Podnest's converter from coolify templates/compose/glance.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  glance:
+    image: glanceapp/glance:v0.8.8
+    environment:
+      SERVICE_URL_GLANCE_8080: ${SERVICE_URL_GLANCE_8080}
+    volumes:
+      - ./files/config:/app/config
+      - ./files/config/glance.yml:/app/config/glance.yml
+      - glance-assets:/user/assets
+    healthcheck:
+      test:
+        - CMD
+        - echo
+        - "[+] Should be working fine."
+      interval: 5s
+      timeout: 20s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  glance-assets: null

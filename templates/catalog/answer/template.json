@@ -1,0 +1,47 @@
+{
+  "slug": "answer",
+  "name": "Answer",
+  "description": "Answer is an open-source Q&A platform for building a self-hosted question-and-answer service.",
+  "category": "q-and-a",
+  "tags": [
+    "q-and-a",
+    "self-hosted"
+  ],
+  "docs": "https://answer.apache.org/docs",
+  "version": "v1.4.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/answer",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "service_hash",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "ANSWER_HOST",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "SERVICE_HASH",
+      "value": "${service_hash}"
+    }
+  ],
+  "web": [
+    {
+      "service": "answer",
+      "port": 9080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

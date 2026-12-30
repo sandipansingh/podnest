@@ -1,0 +1,52 @@
+{
+  "slug": "qdrant",
+  "name": "Qdrant",
+  "description": "Qdrant is a vector similarity search engine that provides a production-ready service with a convenient API to store, search, and manage points (i.e. vectors) with an additional payload.",
+  "category": "database",
+  "tags": [
+    "ai",
+    "vector-database",
+    "semantic-search",
+    "machine-learning",
+    "bm25",
+    "embeddings",
+    "llm"
+  ],
+  "docs": "https://qdrant.tech/documentation/",
+  "version": "v1.20.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/qdrant.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_QDRANT",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_QDRANT_6333",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_QDRANT}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_QDRANTAPIKEY",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "qdrant",
+      "port": 6333,
+      "domain": "SERVICE_FQDN_QDRANT",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/qdrant"
+  }
+}

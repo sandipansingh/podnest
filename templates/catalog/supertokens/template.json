@@ -1,0 +1,43 @@
+{
+  "slug": "supertokens",
+  "name": "SuperTokens",
+  "description": "SuperTokens is an open-source authentication core — sign-up, sign-in, sessions, password reset and MFA — that your own backend talks to over HTTP, with ready-made recipes and SDKs.",
+  "category": "auth",
+  "tags": [
+    "auth",
+    "security"
+  ],
+  "docs": "https://supertokens.com/docs",
+  "version": "12.5.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/supertokens",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "supertokens",
+      "port": 3567,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

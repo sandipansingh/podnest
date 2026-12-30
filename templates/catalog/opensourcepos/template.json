@@ -1,0 +1,92 @@
+{
+  "slug": "opensourcepos",
+  "name": "OpenSourcePOS",
+  "description": "OpenSourcePOS is a web-based point of sale system for managing sales, inventory, customers, and reports.",
+  "category": "pos",
+  "tags": [
+    "pos",
+    "retail",
+    "inventory",
+    "sales",
+    "business"
+  ],
+  "docs": "https://github.com/opensourcepos/opensourcepos/blob/master/README.md",
+  "version": "master",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/opensourcepos",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "mysql_root_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "mysql_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "php_timezone",
+      "value": "UTC"
+    },
+    {
+      "name": "force_https",
+      "value": "false"
+    },
+    {
+      "name": "allowed_hostnames",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "MYSQL_ROOT_PASSWORD",
+      "value": "${mysql_root_password}"
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "value": "ospos"
+    },
+    {
+      "name": "MYSQL_USER",
+      "value": "admin"
+    },
+    {
+      "name": "MYSQL_PASSWORD",
+      "value": "${mysql_password}"
+    },
+    {
+      "name": "PHP_TIMEZONE",
+      "value": "${php_timezone}"
+    },
+    {
+      "name": "FORCE_HTTPS",
+      "value": "${force_https}"
+    },
+    {
+      "name": "ALLOWED_HOSTNAMES",
+      "value": "${allowed_hostnames}"
+    }
+  ],
+  "web": [
+    {
+      "service": "opensourcepos",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "README.md",
+      "content": "# OpenSourcePOS\n\nThis template deploys Open Source Point of Sale with MariaDB using the upstream Docker image and persistent storage for uploads, logs, and database data.\n\n## Access\n\n- URL: `http://${main_domain}`\n- Default application user: `admin`\n- Default application password: `pointofsale`\n\nChange the default application password immediately after the first login.\n\n## Hostnames and HTTPS\n\nOpenSourcePOS validates incoming host headers in production. The `allowed_hostnames` variable defaults to `${main_domain}` and can be set to a comma-separated list such as `pos.example.com,www.pos.example.com`.\n\nThe template defaults `force_https` to `false` because Dokploy terminates TLS outside the container. Set it to `true` only when your deployment always reaches OpenSourcePOS through HTTPS and the reverse proxy sends the expected headers.\n\n## Storage\n\nThe template creates persistent volumes for:\n\n- MariaDB data\n- uploaded files\n- application logs\n"
+    }
+  ]
+}

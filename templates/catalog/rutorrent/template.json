@@ -1,0 +1,70 @@
+{
+  "slug": "rutorrent",
+  "name": "ruTorrent",
+  "description": "ruTorrent + rTorrent BitTorrent client (crazy-max image). Web UI on 8080, XMLRPC on 8000, with P2P ports exposed for seeding.",
+  "category": "torrent",
+  "tags": [
+    "torrent",
+    "rtorrent",
+    "webui",
+    "downloader"
+  ],
+  "docs": "https://github.com/crazy-max/docker-rtorrent-rutorrent",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/rutorrent",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "puid",
+      "value": "1000"
+    },
+    {
+      "name": "pgid",
+      "value": "1000"
+    },
+    {
+      "name": "incoming_port",
+      "value": "50000"
+    },
+    {
+      "name": "dht_port",
+      "value": "6881"
+    },
+    {
+      "name": "PUID",
+      "value": "${puid}"
+    },
+    {
+      "name": "PGID",
+      "value": "${pgid}"
+    },
+    {
+      "name": "INCOMING_PORT",
+      "value": "${incoming_port}"
+    },
+    {
+      "name": "DHT_PORT",
+      "value": "${dht_port}"
+    }
+  ],
+  "web": [
+    {
+      "service": "rutorrent",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,95 @@
+{
+  "slug": "colanode",
+  "name": "Colanode Server",
+  "description": "Open-source and local-first Slack and Notion alternative that puts you in control of your data",
+  "category": "documentation",
+  "tags": [
+    "documentation",
+    "knowledge-base",
+    "collaboration"
+  ],
+  "docs": "https://colanode.com/docs/",
+  "version": "v0.1.6",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/colanode",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "SERVER_NAME",
+      "value": "My Colanode"
+    },
+    {
+      "name": "SERVER_AVATAR",
+      "value": "https://colanode.com/assets/logo-black.png"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "colanode_user"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "your_postgres_password"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "colanode_db"
+    },
+    {
+      "name": "VALKEY_PASSWORD",
+      "value": "your_valkey_password"
+    },
+    {
+      "name": "MINIO_ROOT_USER",
+      "value": "admin"
+    },
+    {
+      "name": "MINIO_ROOT_PASSWORD",
+      "value": "your_minio_password"
+    },
+    {
+      "name": "SMTP_ENABLED",
+      "value": "false"
+    },
+    {
+      "name": "SMTP_HOST",
+      "value": "smtp.gmail.com"
+    },
+    {
+      "name": "SMTP_PORT",
+      "value": "587"
+    },
+    {
+      "name": "SMTP_USER",
+      "value": "your_smtp_username"
+    },
+    {
+      "name": "SMTP_PASSWORD",
+      "value": "your_smtp_password"
+    },
+    {
+      "name": "SMTP_EMAIL_FROM",
+      "value": "your_email@example.com"
+    },
+    {
+      "name": "SMTP_EMAIL_FROM_NAME",
+      "value": "Colanode"
+    }
+  ],
+  "web": [
+    {
+      "service": "server",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

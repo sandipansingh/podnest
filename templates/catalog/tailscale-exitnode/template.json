@@ -1,0 +1,30 @@
+{
+  "slug": "tailscale-exitnode",
+  "name": "Tailscale Exit nodes",
+  "description": "Tailscale ExitNode is a feature that lets you route your internet traffic through a specific device in your Tailscale network.",
+  "category": "network",
+  "tags": [
+    "network"
+  ],
+  "docs": "https://tailscale.com/kb/1408/quick-guide-exit-nodes",
+  "version": "1.0.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/tailscale-exitnode",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "TAILSCALE_HOSTNAME",
+      "value": ""
+    },
+    {
+      "name": "TAILSCALE_AUTHKEY",
+      "value": ""
+    }
+  ],
+  "web": [],
+  "files": []
+}

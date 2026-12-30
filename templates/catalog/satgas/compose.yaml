@@ -1,0 +1,15 @@
+# Changed by Podnest's converter from dokploy blueprints/satgas (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  satgas:
+    image: ghcr.io/zeative/satgas:0.1.13
+    restart: unless-stopped
+    environment:
+      SATGAS_PUBLIC_URL: ${SATGAS_PUBLIC_URL}
+      SATGAS_TOKEN: ${SATGAS_TOKEN}
+    volumes:
+      - satgas-data:/data
+      - satgas-home:/home/node
+    stop_grace_period: 15s
+volumes:
+  satgas-data: {}
+  satgas-home: {}

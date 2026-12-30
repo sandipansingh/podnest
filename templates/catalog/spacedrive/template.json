@@ -1,0 +1,50 @@
+{
+  "slug": "spacedrive",
+  "name": "Spacedrive",
+  "description": "Spacedrive is a cross-platform file manager. It connects your devices together to help you organize files from anywhere. powered by a virtual distributed filesystem (VDFS) written in Rust. Organize files across many devices in one place.",
+  "category": "file-manager",
+  "tags": [
+    "file-manager",
+    "vdfs",
+    "storage"
+  ],
+  "docs": "https://www.spacedrive.com/docs/product/getting-started/introduction",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/spacedrive",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "host_path"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "secret_key",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "SD_USERNAME",
+      "value": "admin"
+    },
+    {
+      "name": "SD_PASSWORD",
+      "value": "${secret_key}"
+    }
+  ],
+  "web": [
+    {
+      "service": "server",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

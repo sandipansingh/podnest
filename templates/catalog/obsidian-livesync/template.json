@@ -1,0 +1,70 @@
+{
+  "slug": "obsidian-livesync",
+  "name": "Obsidian Livesync",
+  "description": "Self-hosted sync backend for Obsidian LiveSync plugin using CouchDB",
+  "category": "storage",
+  "tags": [
+    "obsidian",
+    "couchdb",
+    "sync",
+    "notes",
+    "markdown"
+  ],
+  "docs": "https://github.com/vrtmrz/obsidian-livesync/blob/main/docs/setup_own_server.md",
+  "version": "3.5.3",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/obsidian-livesync.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_COUCHDB",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_FQDN_COUCHDB_5984",
+      "value": "${SERVICE_FQDN_COUCHDB}"
+    },
+    {
+      "name": "SERVICE_USER_COUCHDB",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_COUCHDB",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "MAX_DOCUMENT_SIZE",
+      "make": "input",
+      "value": "52428800"
+    },
+    {
+      "name": "MAX_HTTP_REQUEST_SIZE",
+      "make": "input",
+      "value": "67108864"
+    }
+  ],
+  "web": [
+    {
+      "service": "couchdb",
+      "port": 5984,
+      "domain": "SERVICE_FQDN_COUCHDB",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "local.ini",
+      "content": "[couchdb]\nsingle_node=true\nmax_document_size = ${MAX_DOCUMENT_SIZE}\n\n[chttpd]\nrequire_valid_user = true\nmax_http_request_size = ${MAX_HTTP_REQUEST_SIZE}\n\n[chttpd_auth]\nrequire_valid_user = true\nauthentication_redirect = /_utils/session.html\n\n[httpd]\nWWW-Authenticate = Basic realm=\"couchdb\"\nenable_cors = true\n\n[cors]\norigins = app://obsidian.md,capacitor://localhost,http://localhost\ncredentials = true\nheaders = accept, authorization, content-type, origin, referer\nmethods = GET, PUT, POST, HEAD, DELETE\nmax_age = 3600\n"
+    }
+  ],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/obsidian-livesync"
+  }
+}

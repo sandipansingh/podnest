@@ -1,0 +1,139 @@
+{
+  "slug": "activepieces",
+  "name": "Activepieces",
+  "description": "Open source no-code business automation.",
+  "category": "automation",
+  "tags": [
+    "workflow",
+    "automation",
+    "no code",
+    "open source"
+  ],
+  "docs": "https://www.activepieces.com/docs/getting-started/introduction",
+  "version": "0.93.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/activepieces.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_ACTIVEPIECES",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_ACTIVEPIECES",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ACTIVEPIECES}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_APIKEY",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_PASSWORD_ENCRYPTIONKEY",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "AP_ENGINE_EXECUTABLE_PATH",
+      "make": "input",
+      "value": "dist/packages/engine/main.js"
+    },
+    {
+      "name": "AP_ENVIRONMENT",
+      "make": "input",
+      "value": "prod"
+    },
+    {
+      "name": "AP_EXECUTION_MODE",
+      "make": "input",
+      "value": "UNSANDBOXED"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_JWT",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input",
+      "value": "activepieces"
+    },
+    {
+      "name": "POSTGRES_HOST",
+      "make": "input",
+      "value": "postgres"
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_PORT",
+      "make": "input",
+      "value": "5432"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "REDIS_HOST",
+      "make": "input",
+      "value": "redis"
+    },
+    {
+      "name": "REDIS_PORT",
+      "make": "input",
+      "value": "6379"
+    },
+    {
+      "name": "AP_FLOW_TIMEOUT_SECONDS",
+      "make": "input",
+      "value": "600"
+    },
+    {
+      "name": "AP_TELEMETRY_ENABLED",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "AP_TEMPLATES_SOURCE_URL",
+      "make": "input",
+      "value": "https://cloud.activepieces.com/api/v1/flow-templates"
+    },
+    {
+      "name": "AP_TRIGGER_DEFAULT_POLL_INTERVAL",
+      "make": "input",
+      "value": "5"
+    },
+    {
+      "name": "AP_SIGN_UP_ENABLED",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "AP_WEBHOOK_TIMEOUT_SECONDS",
+      "make": "input",
+      "value": "30"
+    }
+  ],
+  "web": [
+    {
+      "service": "activepieces",
+      "port": 80,
+      "domain": "SERVICE_FQDN_ACTIVEPIECES",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/activepieces"
+  }
+}

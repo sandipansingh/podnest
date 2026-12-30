@@ -1,0 +1,57 @@
+{
+  "slug": "ai-relay",
+  "name": "AI Relay",
+  "description": "Lightweight personal multi-relay AI API gateway uniting OpenAI (/v1, /v1/responses), Claude (/v1/messages), and Gemini Native (/v1beta) for Claude Code, Codex, and Antigravity with Tier failover, 429 cooldown, and balance probing.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "proxy",
+    "developer-tools"
+  ],
+  "docs": "https://github.com/MoyuFamily/ai-relay/blob/main/docs/AGENT-OPS.md",
+  "version": "3.3.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/ai-relay",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "relay_api_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "relay_admin_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "RELAY_HOST",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "RELAY_API_KEY",
+      "value": "${relay_api_key}"
+    },
+    {
+      "name": "RELAY_ADMIN_KEY",
+      "value": "${relay_admin_key}"
+    }
+  ],
+  "web": [
+    {
+      "service": "ai-relay",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,70 @@
+{
+  "slug": "anse",
+  "name": "Anse",
+  "description": "Anse is an open-source alternative to ChatGPT web UI, supporting OpenAI-compatible APIs.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "chatbot",
+    "openai",
+    "ui"
+  ],
+  "docs": "https://github.com/ddiu8081/anse#readme",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/anse",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "secret_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "site_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "OPENAI_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "OPENAI_API_BASE_URL",
+      "value": "https://api.openai.com"
+    },
+    {
+      "name": "HEAD_SCRIPTS",
+      "value": ""
+    },
+    {
+      "name": "SECRET_KEY",
+      "value": "${secret_key}"
+    },
+    {
+      "name": "SITE_PASSWORD",
+      "value": "${site_password}"
+    },
+    {
+      "name": "OPENAI_API_MODEL",
+      "value": "gpt-4o-mini"
+    }
+  ],
+  "web": [
+    {
+      "service": "anse-demo",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,39 @@
+{
+  "slug": "quireink",
+  "name": "Quire Ink",
+  "description": "A self-hosted blog in one container: a real editor over Markdown with tables, footnotes and mathematics, scheduled publishing, newsletters over your own SMTP, comments with a built-in spam gate, cookie-free analytics, full-text search and a book reading mode. Importers bring a WordPress, Ghost, Substack or Medium blog across with its redirects and images. There is no database service to run and nothing is fetched from a third party: two SQLite files and an uploads folder are the whole of it. After the first start, open the container logs for the one-time link that claims the blog and creates your account.",
+  "category": "cms",
+  "tags": [
+    "cms",
+    "self-hosted",
+    "blog"
+  ],
+  "docs": "https://github.com/joiha-steven/quireink/blob/main/docs/self-host-docker.md",
+  "version": "2.2.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/quireink",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "QUIREINK_HOST",
+      "value": "${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "quireink",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

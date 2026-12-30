@@ -1,0 +1,56 @@
+{
+  "slug": "my-links",
+  "name": "MyLinks",
+  "description": "Self-hostable bookmark manager to organize, search and share your favorite links.",
+  "category": "bookmarks",
+  "tags": [
+    "bookmarks",
+    "link-sharing"
+  ],
+  "docs": "https://docs.mylinks.app",
+  "version": "5.3.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/my-links",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "app_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "APP_KEY",
+      "value": "${app_key}"
+    },
+    {
+      "name": "APP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "my-links",
+      "port": 3333,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}
