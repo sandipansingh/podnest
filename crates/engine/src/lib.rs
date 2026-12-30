@@ -3,6 +3,7 @@
 pub mod build;
 pub mod databases;
 pub mod host;
+pub mod monitoring;
 pub mod network;
 pub mod routes;
 pub mod saml;

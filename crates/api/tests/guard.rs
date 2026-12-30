@@ -313,3 +313,66 @@ async fn settings_that_were_saved_as_json_come_back() {
     })
     .await;
 }
+
+/// The approval depends on the key, not on what the program that uses it says about itself.
+#[tokio::test]
+async fn a_key_made_for_an_ai_cannot_skip_the_approval() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let owner = web.session(&team.owner).await;
+        let id = web.new_project(&owner, &team, "Shop").await;
+
+        let tx = db.begin_write().await.unwrap();
+        let key = api_keys::Entity::find_by_id(&team.key.id).one(&*tx).await.unwrap().unwrap();
+        for token in ["pod_ai", "pod_other_ai"] {
+            let mut key = key.clone().into_active_model();
+            key.id = Set(token.to_owned());
+            key.token_hash = Set(guard::hash_token(token));
+            key.for_ai = Set(true);
+            api_keys::Entity::insert(key).exec_without_returning(&*tx).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        // Straight to the API, without the header that Podnest's own MCP server sends.
+        let with = |token: &str, line: &str, body: Value| {
+            let mut request = request("", line, body);
+            let value = format!("Bearer {token}").parse().unwrap();
+            request.headers_mut().insert("authorization", value);
+            web.send(request)
+        };
+        let ai = |line: &str, body: Value| with("pod_ai", line, body);
+
+        let one = format!("/projects/{id}");
+        let waiting = ai(&format!("DELETE {one}"), Value::Null).await.is(202);
+        let own = waiting["plan_id"].as_str().unwrap().to_owned();
+
+        // It cannot decide about a plan, its own or another key's.
+        let waiting = with("pod_other_ai", &format!("DELETE {one}"), Value::Null).await.is(202);
+        let others = waiting["plan_id"].as_str().unwrap().to_owned();
+        for plan in [own, others] {
+            for verb in ["approve", "reject"] {
+                let line = format!("POST /plans/{plan}/{verb}");
+                ai(&line, Value::Null).await.fails(403, "forbidden");
+            }
+        }
+        web.call(&owner, &format!("GET {one}"), Value::Null).await.is(200);
+
+        // Nor change what it may do without asking.
+        let edit = json!({ "values": { "mcp.allowed_actions": ["projects.delete"] } });
+        ai("PATCH /settings", edit).await.is(202);
+        ai(&format!("DELETE {one}"), Value::Null).await.is(202);
+
+        // Taking back a harmless change can be a risky one.
+        let new = json!({ "team_id": team.id, "name": "Blog" });
+        let made = web.call(&owner, "POST /projects", new).await.is(200);
+        let undo = format!("POST /audit-events/{}/undo", made["audit_event_id"].as_str().unwrap());
+        ai(&undo, Value::Null).await.is(202);
+        let blog = format!("GET /projects/{}", made["id"].as_str().unwrap());
+        web.call(&owner, &blog, Value::Null).await.is(200);
+
+        // Harmless changes still work, and the record says that an AI made them.
+        ai(&format!("PATCH {one}"), json!({ "name": "Store" })).await.is(200);
+        let list = web.call(&owner, "GET /audit-events?limit=1", Value::Null).await.is(200);
+        assert_eq!(list["items"][0]["actor_type"], "mcp");
+    })
+    .await;
+}

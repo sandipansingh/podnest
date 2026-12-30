@@ -51,10 +51,13 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 | `teams` | name, slug (unique), require_sso, logo, colors |
 | `roles` | team_id (empty for built-in), name, permissions (JSON list), built_in |
 | `members` | team_id, user_id, role_id, project_id (empty means the whole team), environment_id (empty means all) |
-| `invites` | team_id, email, role_id, token_hash, expires_at, used_at |
+| `invites` | team_id, email, role_id, project_id (empty means the whole team), environment_id (empty means all), token_hash, expires_at, used_at |
 | `sso_connections` | team_id, kind (`oidc`, `saml`), name, settings_sealed, domains, enabled |
 | `scim_tokens` | team_id, token_hash, last_used_at |
-| `api_keys` | team_id, user_id, name, token_hash, permissions, project_id, expires_at, last_used_at |
+| `scim_users` | team_id, user_id (unique per team), user_name (unique per team, always in lower case), email, external_id, display_name, given_name, family_name, created_account. A person that a company sends by SCIM. They are active while they are in the team |
+| `scim_groups` | team_id, name (unique per team), external_id, role_id (the role its people get, empty until an Owner picks one) |
+| `scim_group_members` | group_id, scim_user_id. Unique per pair |
+| `api_keys` | team_id, user_id, name, token_hash, permissions, project_id, expires_at, last_used_at, for_ai (its risky changes wait for a person) |
 | `limits` | scope_type, scope_id, cpu_milli, memory_mb, disk_mb, services_max |
 
 ## Projects and services

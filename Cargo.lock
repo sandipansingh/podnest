@@ -2263,6 +2263,7 @@ dependencies = [
  "sha2 0.11.3",
  "tempfile",
  "tokio",
+ "utoipa",
 ]
 
 [[package]]
@@ -2359,6 +2360,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "url",
+ "wiremock",
 ]
 
 [[package]]
