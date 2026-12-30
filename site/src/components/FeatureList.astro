@@ -1,0 +1,21 @@
+---
+import { Badge } from '@astrojs/starlight/components';
+import stages from '../data/features.json';
+
+const { stage } = Astro.props;
+const { features } = stages.find((s) => s.stage === stage)!;
+const labels = {
+  planned: { text: 'Planned', variant: 'note' },
+  experimental: { text: 'Experimental', variant: 'caution' },
+  stable: { text: 'Stable', variant: 'success' },
+} as const;
+---
+
+<table class="feature-list">
+  <thead><tr><th>Feature</th><th>Status</th></tr></thead>
+  <tbody>
+    {features.map((f) => (
+      <tr data-status={f.status}><td>{f.name}</td><td><Badge {...labels[f.status as keyof typeof labels]} /></td></tr>
+    ))}
+  </tbody>
+</table>
