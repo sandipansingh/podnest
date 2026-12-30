@@ -37,7 +37,6 @@ type environment struct {
 	ProjectID string `json:"project_id"`
 	Name      string `json:"name"`
 	Kind      string `json:"kind"`
-	Locked    bool   `json:"locked"`
 }
 
 type source struct {
@@ -61,7 +60,6 @@ type service struct {
 	URL           *string         `json:"url"`
 	Settings      json.RawMessage `json:"settings"`
 	Source        *source         `json:"source"`
-	DeletedAt     *int64          `json:"deleted_at"`
 }
 
 type newService struct {
