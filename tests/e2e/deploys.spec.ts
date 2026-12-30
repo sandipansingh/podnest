@@ -70,7 +70,10 @@ async function standIn(page: Page, deploys: Deploy[], log: object[] = []) {
   await page.route(/\/api\/v1\/deploys\/[^/]+\/logs$/, (route) =>
     route.fulfill({
       contentType: 'text/event-stream',
-      body: log.map((line) => `data: ${JSON.stringify(line)}\n\n`).join(''),
+      body: [
+        ...log.map((line, at) => `id: ${at}\ndata: ${JSON.stringify(line)}\n\n`),
+        'event: end\ndata: {}\n\n',
+      ].join(''),
     }),
   )
 }
@@ -91,6 +94,8 @@ const deploy = (service_id: string, number: number, change: Partial<Deploy> = {}
   ...change,
 })
 
+const state = (page: Page) => page.getByRole('status', { name: 'State of the deploy' })
+
 const line = (text: string, stream = 'out') => ({
   at_ms: Date.now(),
   source: 'build',
@@ -104,10 +109,10 @@ test('a waiting deploy can be opened and stopped', async ({ page, podnest }) => 
   await page.goto(`${podnest.url}/deploys`)
   await page.getByRole('link', { name: /my-shop/ }).click()
   await expect(page.getByRole('heading', { name: 'my-shop, deploy 1' })).toBeVisible()
-  await expect(page.getByRole('status')).toHaveText('Waiting')
+  await expect(state(page)).toHaveText('Waiting')
 
   await page.getByRole('button', { name: 'Stop' }).click()
-  await expect(page.getByRole('status')).toHaveText('Stopped')
+  await expect(state(page)).toHaveText('Stopped')
   await expect(page.getByText('It was stopped by a person.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0)
 
@@ -135,12 +140,12 @@ test('a person sees why a deploy failed, and what visitors see now', async ({ pa
     [line('npm run build'), line('<b>boom</b>', 'err')],
   )
   await page.goto(`${podnest.url}/deploys/dep_3`)
-  await expect(page.getByRole('status')).toHaveText('Failed')
+  await expect(state(page)).toHaveText('Failed')
   await expect(page.getByText('exit code 1')).toBeVisible()
   await expect(page.getByRole('region', { name: 'Build log' })).toContainText('<b>boom</b>')
   await expect(page.getByRole('button', { name: 'Go back to this deploy' })).toHaveCount(0)
   await page.getByRole('link', { name: 'deploy 2' }).click()
-  await expect(page.getByRole('status')).toHaveText('Live')
+  await expect(state(page)).toHaveText('Live')
 })
 
 test('a person goes back to an earlier deploy', async ({ page, podnest }) => {
@@ -162,7 +167,7 @@ test('a person goes back to an earlier deploy', async ({ page, podnest }) => {
   expect(asked).toEqual({})
   deploys[0]!.live = false
   deploys[1]!.live = true
-  await expect(page.getByRole('status')).toHaveText('Live')
+  await expect(state(page)).toHaveText('Live')
   await expect(page.getByText('Going back to this deploy')).toHaveCount(0)
 })
 
@@ -171,13 +176,13 @@ test('the page follows a deploy until it is live', async ({ page, podnest }) => 
   const running = deploy(app, 1, { state: 'building', ready_at: null })
   await standIn(page, [running], [line('step 1')])
   await page.goto(`${podnest.url}/deploys/dep_1`)
-  await expect(page.getByRole('status')).toHaveText('Building')
+  await expect(state(page)).toHaveText('Building')
   await expect(page.getByRole('listitem').filter({ hasText: 'Build' })).toHaveAttribute(
     'aria-current',
     'step',
   )
   Object.assign(running, { state: 'ready', live: true, ready_at: Date.now() })
-  await expect(page.getByRole('status')).toHaveText('Live')
+  await expect(state(page)).toHaveText('Live')
   // Read again from its start, without showing a line twice.
   await expect(page.getByText('step 1')).toHaveCount(1)
 })
@@ -197,6 +202,30 @@ test('long texts do not make the page wider than the screen', async ({ page, pod
       expect(tooWide, `${path} at ${width}`).toBe(false)
     }
   }
+})
+
+test('the tab of an app offers to resume after going back', async ({ page, podnest }) => {
+  const app = await addApp(page, podnest)
+  await standIn(page, [deploy(app, 2), deploy(app, 1, { live: true })])
+  let paused: number | null = Date.now()
+  await page.route(/\/api\/v1\/services\/[^/]+$/, async (route) => {
+    const response = await route.fetch()
+    const json = { ...(await response.json()), auto_deploy_paused_at: paused }
+    return route.fulfill({ response, json })
+  })
+  let asked: unknown
+  await page.route('**/api/v1/services/*/resume', (route) => {
+    asked = route.request().postDataJSON()
+    paused = null
+    return route.fulfill({ json: { id: app, audit_event_id: 'evt_1' } })
+  })
+  await page.goto(`${podnest.url}/deploys/dep_2`)
+  const trail = page.getByRole('navigation', { name: 'Breadcrumb' })
+  await trail.getByRole('link', { name: 'my-shop' }).click()
+  await expect(page.getByRole('link', { name: /Change 1/ })).toContainText('Live')
+  await page.getByRole('button', { name: 'Resume and publish the newest' }).click()
+  await expect(page.getByText('Automatic deploys are paused')).toHaveCount(0)
+  expect(asked).toEqual({ publish_newest: true })
 })
 
 test('an app without deploys says so', async ({ page, podnest }) => {

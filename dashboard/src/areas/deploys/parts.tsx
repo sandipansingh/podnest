@@ -1,10 +1,10 @@
-import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import type { Deploy } from '../../api/schema'
 import { Button, Empty, Load } from '../../ui'
-import { refresh, useDeploys, useService } from './data'
+import { useRefresh } from '../projects/data'
+import { useDeploys, useService } from './data'
 import { ago, isRunning, lasted, type Look, statusOf, summaryOf } from './words'
 
 const LOOKS: Record<Look, string> = {
@@ -19,6 +19,7 @@ export function Status({ deploy, announce }: { deploy: Deploy; announce?: boolea
   return (
     <span
       role={announce ? 'status' : undefined}
+      aria-label={announce ? 'State of the deploy' : undefined}
       className={`shrink-0 rounded-sm px-2 py-0.5 ${LOOKS[look]}`}
     >
       {word}
@@ -112,11 +113,11 @@ function AppName({ id }: { id: string }) {
 
 /** Starts a deploy, and then opens its page. */
 export function useStartDeploy() {
-  const queries = useQueryClient()
+  const refresh = useRefresh()
   const navigate = useNavigate()
   return api.useMutation('post', '/services/{id}/deploys', {
     onSuccess: async (answer) => {
-      void refresh(queries)
+      void refresh()
       // Without an ID it was only planned, and nothing started.
       if (!('id' in answer)) return
       await navigate({ to: '/deploys/$deployId', params: { deployId: answer.id } })

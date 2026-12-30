@@ -1,12 +1,14 @@
-import { useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useCan } from '../../api/access'
 import { api } from '../../api/client'
-import type { Deploy, Service } from '../../api/schema'
+import type { Deploy, Project, Service } from '../../api/schema'
 import { Button, Load, Panel, Problem, Screen } from '../../ui'
 import { Confirm } from '../../ui/changes'
-import { BuildLog } from './BuildLog'
-import { refresh, useCanOn, useDeploy, useService } from './data'
+import { LiveLog } from '../logs/LiveLog'
+import { useRefresh } from '../projects/data'
+import { Trail } from '../projects/tabs'
+import { useDeploy, useService } from './data'
 import { Facts, Status, useStartDeploy } from './parts'
 import { isRunning, stepsOf, summaryOf } from './words'
 
@@ -17,100 +19,120 @@ export default function OneDeploy() {
 }
 
 function Page({ id }: { id: string }) {
-  const [askedBack, setAskedBack] = useState(false)
-  const query = useDeploy(id, askedBack)
-  const goingBack = askedBack && query.data?.live === false
+  const [askedBack, setAskedBack] = useState<number>()
+  const query = useDeploy(id, askedBack !== undefined)
+  const goingBack = askedBack !== undefined && query.data?.live === false
   const service = useService(query.data?.service_id, goingBack)
-  const name = service.data?.name
+  const app = service.data
+  const project = api.useQuery(
+    'get',
+    '/projects/{id}',
+    { params: { path: { id: app?.project_id ?? '' } } },
+    { enabled: Boolean(app) },
+  )
+  const inside = project.data
+  const up = app && `/projects/${app.project_id}`
   return (
-    <Screen title={query.data && name ? `${name}, deploy ${query.data.number}` : 'Deploy'}>
-      <Load query={query}>
-        {(deploy) => (
-          <>
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="flex min-w-0 flex-col gap-1">
-                <div className="flex items-start gap-3">
-                  <Status deploy={deploy} announce />
-                  <p className="font-medium wrap-anywhere">{summaryOf(deploy)}</p>
+    <div>
+      {app && inside && (
+        <Trail
+          steps={[
+            { to: '/projects', title: 'Projects' },
+            { to: `${up}`, title: inside.name },
+            { to: `${up}/apps/${app.id}/deploys`, title: app.name },
+          ]}
+        />
+      )}
+      <Screen title={query.data && app ? `${app.name}, deploy ${query.data.number}` : 'Deploy'}>
+        <Load query={query}>
+          {(deploy) => (
+            <>
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="flex min-w-0 flex-col gap-1">
+                  <div className="flex items-start gap-3">
+                    <Status deploy={deploy} announce />
+                    <p className="font-medium wrap-anywhere">{summaryOf(deploy)}</p>
+                  </div>
+                  <Facts deploy={deploy} />
                 </div>
-                <Facts deploy={deploy} />
+                {app && inside && (
+                  <Actions
+                    deploy={deploy}
+                    service={app}
+                    project={inside}
+                    goingBack={goingBack}
+                    onBack={() => setAskedBack(Date.now())}
+                  />
+                )}
               </div>
-              {service.data && (
-                <Actions
-                  deploy={deploy}
-                  service={service.data}
-                  goingBack={goingBack}
-                  onBack={() => setAskedBack(true)}
-                />
-              )}
-            </div>
-            {deploy.reason && (
-              <p
-                className={`rounded-sm px-3 py-2 wrap-anywhere whitespace-pre-wrap ${
-                  deploy.state === 'failed'
-                    ? 'bg-failed-bg text-failed'
-                    : 'bg-asleep-bg text-asleep'
-                }`}
-              >
-                {deploy.reason}
-              </p>
-            )}
-            {goingBack && (
-              <Panel>
-                <p className="font-medium">Going back to this deploy</p>
-                <p className="text-muted">
-                  It starts and must answer first. Until then, visitors see what they saw before. If
-                  it cannot start, the reason is at the end of the log below.
+              {deploy.reason && (
+                <p
+                  className={`rounded-sm px-3 py-2 wrap-anywhere whitespace-pre-wrap ${
+                    deploy.state === 'failed'
+                      ? 'bg-failed-bg text-failed'
+                      : 'bg-asleep-bg text-asleep'
+                  }`}
+                >
+                  {deploy.reason}
                 </p>
-              </Panel>
-            )}
-            <Steps deploy={deploy} />
-            {!deploy.live && !goingBack && <LiveNow id={service.data?.live_deploy_id} />}
-            <BuildLog id={deploy.id} follow={isRunning(deploy) || goingBack} />
-          </>
-        )}
-      </Load>
-    </Screen>
+              )}
+              {goingBack && <GoingBack key={askedBack} />}
+              <Steps deploy={deploy} />
+              {!deploy.live && !goingBack && <LiveNow id={app?.live_deploy_id} />}
+              <section
+                aria-labelledby="build-log"
+                className="contain-inline-size flex flex-col gap-3"
+              >
+                <h2 id="build-log" className="font-medium">
+                  Build log
+                </h2>
+                <Log deploy={deploy} name={app?.slug ?? 'deploy'} goingBack={goingBack} />
+              </section>
+            </>
+          )}
+        </Load>
+      </Screen>
+    </div>
   )
 }
 
 function Actions(props: {
   deploy: Deploy
   service: Service
+  project: Project
   goingBack: boolean
   onBack: () => void
 }) {
-  const { deploy, service } = props
-  const queries = useQueryClient()
-  const can = useCanOn(service)
+  const { deploy, service, project } = props
+  const refresh = useRefresh()
+  const can = useCan()
+  const place = { ...service, team_id: project.team_id }
   const [asking, setAsking] = useState(false)
   const path = { params: { path: { id: deploy.id } } }
   const again = useStartDeploy()
   const stop = api.useMutation('post', '/deploys/{id}/cancel', {
     // Also if it was refused, because then the deploy is already over.
-    onSettled: () => refresh(queries),
+    onSettled: refresh,
   })
   const back = api.useMutation('post', '/deploys/{id}/rollback', {
     onSuccess: async () => {
       setAsking(false)
       props.onBack()
-      await refresh(queries)
+      await refresh()
     },
   })
   return (
     <div className="flex flex-col items-end gap-2">
       <div className="flex flex-wrap gap-2">
-        {deploy.state === 'ready' && !deploy.live && can('deploys.rollback') && (
-          <Button disabled={props.goingBack} onClick={() => setAsking(true)}>
-            Go back to this deploy
-          </Button>
+        {deploy.state === 'ready' && !deploy.live && can('deploys.rollback', place) && (
+          <Button onClick={() => setAsking(true)}>Go back to this deploy</Button>
         )}
-        {isRunning(deploy) && can('deploys.create') && (
+        {isRunning(deploy) && can('deploys.create', place) && (
           <Button look="plain" disabled={stop.isPending} onClick={() => stop.mutate(path)}>
             Stop
           </Button>
         )}
-        {!isRunning(deploy) && can('deploys.create') && (
+        {!isRunning(deploy) && can('deploys.create', place) && (
           <Button
             look="plain"
             disabled={again.isPending}
@@ -146,6 +168,45 @@ function Actions(props: {
       )}
     </div>
   )
+}
+
+/** A bit longer than an app gets to answer. */
+const LATE_MS = 90_000
+
+/** The API does not tell whether going back failed, so after a while it says where to look. */
+function GoingBack() {
+  const [late, setLate] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), LATE_MS)
+    return () => clearTimeout(timer)
+  }, [])
+  return (
+    <Panel>
+      <p className="font-medium">
+        {late ? 'This deploy is still not live' : 'Going back to this deploy'}
+      </p>
+      <p className="text-muted">
+        {late
+          ? 'It probably could not start. The reason is then at the end of the log below.'
+          : 'It starts and must answer first. If it cannot, the reason is at the end of the log below.'}{' '}
+        Until it is live, visitors see what they saw before.
+      </p>
+    </Panel>
+  )
+}
+
+const READ_AGAIN_MS = 10_000
+
+function Log(props: { deploy: Deploy; name: string; goingBack: boolean }) {
+  const { deploy, name, goingBack } = props
+  const [round, setRound] = useState(0)
+  // The log of a finished build is complete, but why going back failed is added to it.
+  useEffect(() => {
+    if (!goingBack) return undefined
+    const timer = setInterval(() => setRound((now) => now + 1), READ_AGAIN_MS)
+    return () => clearInterval(timer)
+  }, [goingBack])
+  return <LiveLog key={round} of={{ deploy: deploy.id }} name={`${name}-deploy-${deploy.number}`} />
 }
 
 function Steps({ deploy }: { deploy: Deploy }) {
