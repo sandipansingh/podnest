@@ -1,14 +1,32 @@
 //! Deploys, their logs, and going back to an earlier one.
 
-use axum::http::Method;
-use podnest_core::LogLine;
-use podnest_db::kinds::{DeployState, DeployTrigger};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::Method,
+};
+use podnest_actions::{
+    ActorKind, Ref,
+    areas::{
+        deploys::{CancelDeploy, CreateDeploy, ResumeDeploys, Rollback},
+        services::Found,
+    },
+};
+use podnest_core::{Error, LogLine, created_at_ms};
+use podnest_db::{
+    entities::{deploys, services},
+    kinds::{DeployState, DeployTrigger},
+    sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect},
+};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
+use utoipa_axum::routes;
 
 use crate::{
+    Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, Places, PlanOnly, Query,
     Routes,
     later::{self, Id},
+    list::{Order, PageQuery},
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -19,16 +37,14 @@ pub struct Deploy {
     pub state: DeployState,
     /// Whether visitors see this one
     pub live: bool,
-    /// Whether its container runs
-    pub awake: bool,
     /// Why it failed
     pub reason: Option<String>,
     pub commit_sha: Option<String>,
     pub commit_message: Option<String>,
     pub branch: Option<String>,
     pub trigger: DeployTrigger,
-    pub url: Option<String>,
     pub actor_id: Option<String>,
+    pub created_at: i64,
     pub started_at: Option<i64>,
     pub ready_at: Option<i64>,
     pub live_at: Option<i64>,
@@ -47,27 +63,168 @@ pub struct Resume {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct Rollback {
+pub struct GoBack {
+    /// Not built yet
     pub with_database: Option<bool>,
 }
 
 pub fn routes() -> Routes {
-    Routes::new().planned([
-        later::list::<Deploy>("/deploys", "Deploys, newest first"),
-        later::read::<Deploy>("/deploys/{id}", "One deploy"),
-        later::live::<LogLine>("/deploys/{id}/logs", "The build log as it is written"),
-        later::change::<NewDeploy, Id>(Method::POST, "/services/{id}/deploys", "Deploy"),
-        later::act::<Id>(Method::POST, "/deploys/{id}/cancel", "Stop a deploy"),
-        later::change::<Rollback, Id>(
-            Method::POST,
-            "/deploys/{id}/rollback",
-            "Go back to this deploy",
-        ),
-        later::change::<Resume, Id>(
-            Method::POST,
-            "/services/{id}/resume",
-            "Let new pushes go live again after a rollback",
-        ),
-        later::act::<Id>(Method::POST, "/services/{id}/upload", "Deploy files from a computer"),
-    ])
+    Routes::new()
+        .read(routes!(list))
+        .read(routes!(read))
+        .change::<CreateDeploy>(routes!(create))
+        .change::<CancelDeploy>(routes!(cancel))
+        .change::<Rollback>(routes!(go_back))
+        .change::<ResumeDeploys>(routes!(resume))
+        .planned([
+            later::live::<LogLine>("/deploys/{id}/logs", "The build log as it is written"),
+            later::act::<Id>(Method::POST, "/services/{id}/upload", "Deploy files from a computer"),
+        ])
+}
+
+impl Deploy {
+    fn new(row: deploys::Model, live: bool) -> Self {
+        Self {
+            created_at: created_at_ms(&row.id).unwrap_or_default(),
+            id: row.id,
+            service_id: row.service_id,
+            number: row.number,
+            state: row.state,
+            live,
+            reason: row.reason,
+            commit_sha: row.commit_sha,
+            commit_message: row.commit_message,
+            branch: row.branch,
+            trigger: row.trigger,
+            actor_id: row.actor_id,
+            started_at: row.started_at,
+            ready_at: row.ready_at,
+            live_at: row.live_at,
+        }
+    }
+}
+
+/// Which of these deploys are live.
+async fn live_ones(
+    db: &impl ConnectionTrait,
+    ids: impl IntoIterator<Item = &str>,
+) -> podnest_core::Result<Vec<String>> {
+    let live = services::Entity::find()
+        .select_only()
+        .column(services::Column::LiveDeployId)
+        .filter(services::Column::LiveDeployId.is_in(ids));
+    Ok(live.into_tuple().all(db).await?)
+}
+
+/// Only the deploys of one service.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct OfService {
+    service_id: Option<String>,
+}
+
+/// Deploys, newest first
+#[utoipa::path(get, path = "/deploys", operation_id = "list_deploys",
+    params(PageQuery, OfService), responses((status = 200, body = Page<Deploy>)))]
+async fn list(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(page): Query<PageQuery>,
+    Query(of): Query<OfService>,
+) -> Answer<Page<Deploy>> {
+    let db = state.cx.db.read();
+    let places = Places::load(db, &caller.access).await?;
+    let seen = Places::services(places.with(&caller.access, "deploys.read", "deploy"));
+    let mut rows = deploys::Entity::find().filter(deploys::Column::ServiceId.in_subquery(seen));
+    if let Some(service_id) = of.service_id {
+        rows = rows.filter(deploys::Column::ServiceId.eq(service_id));
+    }
+    let id_of = |row: &deploys::Model| row.id.clone();
+    let page = page.read(db, rows, deploys::Column::Id, Order::NewestFirst, id_of, Some).await?;
+    let live = live_ones(db, page.items.iter().map(|row| &*row.id)).await?;
+    let items = page.items.into_iter().map(|row| {
+        let live = live.contains(&row.id);
+        Deploy::new(row, live)
+    });
+    Ok(Json(Page { items: items.collect(), next: page.next }))
+}
+
+/// One deploy
+#[utoipa::path(get, path = "/deploys/{id}", operation_id = "read_deploy",
+    params(("id" = String, Path)), responses((status = 200, body = Deploy)))]
+async fn read(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Answer<Deploy> {
+    let db = state.cx.db.read();
+    let missing = || Error::not_found("deploy");
+    let deploy = deploys::Entity::find_by_id(&id).one(db).await?.ok_or_else(missing)?;
+    let found = Found::find_active(db, &deploy.service_id).await.map_err(|_| missing())?;
+    caller.require("deploys.read", &found.place.target("deploy", &id))?;
+    let live = found.service.live_deploy_id == Some(id);
+    Ok(Json(Deploy::new(deploy, live)))
+}
+
+/// Deploy a service
+#[utoipa::path(post, path = "/services/{id}/deploys", operation_id = "create_deploy",
+    params(("id" = String, Path)), request_body = NewDeploy,
+    responses((status = 200, body = Changed<Id>)))]
+async fn create(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<NewDeploy>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let mut action = CreateDeploy::new(id, new.commit_sha);
+    action.actor_id = Some(caller.actor.id.clone());
+    if caller.actor.kind != ActorKind::Person {
+        action.trigger = DeployTrigger::Api;
+    }
+    caller.change(&state, plan, action).await
+}
+
+/// Stop a deploy
+#[utoipa::path(post, path = "/deploys/{id}/cancel", operation_id = "cancel_deploy",
+    params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
+async fn cancel(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, CancelDeploy { id }).await
+}
+
+/// Go back to this deploy
+#[utoipa::path(post, path = "/deploys/{id}/rollback", operation_id = "rollback",
+    params(("id" = String, Path)), request_body = GoBack,
+    responses((status = 200, body = Changed<Id>)))]
+async fn go_back(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(how): Body<GoBack>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    if how.with_database == Some(true) {
+        return Err(Error::NotBuiltYet.into());
+    }
+    caller.change(&state, plan, Rollback { deploy_id: id }).await
+}
+
+/// Let new deploys go live by themselves again after going back
+#[utoipa::path(post, path = "/services/{id}/resume", operation_id = "resume_deploys",
+    params(("id" = String, Path)), request_body = Resume,
+    responses((status = 200, body = Changed<Id>)))]
+async fn resume(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(how): Body<Resume>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let action = ResumeDeploys { service_id: id, publish_newest: how.publish_newest };
+    caller.change(&state, plan, action).await
 }

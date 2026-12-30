@@ -1,0 +1,386 @@
+//! Services. Apps can be made here. Databases, Compose stacks and one-click services have more to
+//! prepare, so their areas have actions of their own.
+
+mod settings;
+mod source;
+
+use std::collections::BTreeMap;
+
+use async_trait::async_trait;
+use podnest_core::{Error, Result, clean_name, new_id, slug};
+use podnest_db::{
+    WriteTx,
+    entities::{deploys, servers, services},
+    kinds::ServiceKind,
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
+        IntoActiveModel, QueryFilter, QuerySelect, QueryTrait,
+    },
+    values::Json,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{
+    Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
+    areas::{environments::Place, projects::move_services},
+    register_action,
+};
+
+pub use settings::{AppSettings, BuildMethod};
+pub use source::SourceSpec;
+
+/// A service with everything around it.
+#[derive(Clone, Debug)]
+pub struct Found {
+    pub service: services::Model,
+    pub place: Place,
+}
+
+impl Found {
+    /// Also finds what is in the bin.
+    pub async fn find(db: &impl ConnectionTrait, id: &str) -> Result<Self> {
+        let service = services::Entity::find_by_id(id).one(db).await?;
+        let service = service.ok_or_else(|| Error::not_found("service"))?;
+        let place = Place::find(db, &service.environment_id).await?;
+        Ok(Self { service, place })
+    }
+
+    pub async fn find_active(db: &impl ConnectionTrait, id: &str) -> Result<Self> {
+        let found = Self::find(db, id).await?;
+        let active = found.service.deleted_at.is_none() && found.place.is_active();
+        if active { Ok(found) } else { Err(Error::not_found("service")) }
+    }
+
+    /// The actions here are only for apps. Other kinds have actions of their own.
+    fn app(self) -> Result<Self> {
+        if self.service.kind == ServiceKind::App { Ok(self) } else { Err(Error::NotBuiltYet) }
+    }
+
+    pub fn target(&self) -> Target {
+        self.place.target("service", &self.service.id)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct CreateService {
+    id: String,
+    source_id: String,
+    pub environment_id: String,
+    pub server_id: String,
+    pub kind: ServiceKind,
+    pub name: String,
+    pub source: Option<SourceSpec>,
+    pub settings: BTreeMap<String, Value>,
+}
+
+impl CreateService {
+    pub fn new(
+        environment_id: impl Into<String>,
+        kind: ServiceKind,
+        name: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: new_id("svc"),
+            source_id: new_id("src"),
+            environment_id: environment_id.into(),
+            server_id: LOCAL_SERVER.to_owned(),
+            kind,
+            name: name.into(),
+            source: None,
+            settings: BTreeMap::new(),
+        }
+    }
+}
+
+register_action!(CreateService);
+
+#[async_trait]
+impl Action for CreateService {
+    const NAME: &'static str = "services.create";
+    const PERMISSION: &'static str = "services.create";
+    const RISK: Risk = Risk::Safe;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        let place = Place::find_active(&**tx, &self.environment_id).await?;
+        Ok(place.target("service", &self.id))
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        if self.kind != ServiceKind::App {
+            return Err(Error::NotBuiltYet);
+        }
+        let team_id = Place::find(&**tx, &self.environment_id).await?.project.team_id;
+        let server = servers::Entity::find_by_id(&self.server_id).one(&**tx).await?;
+        server
+            .filter(|server| server.team_id.as_ref().is_none_or(|team| *team == team_id))
+            .ok_or_else(|| Error::not_found("server"))?;
+        if let Some(source) = &self.source {
+            source.check(tx, &team_id).await?;
+        }
+        let name = clean_name(&self.name)?;
+        let settings = merge(&json!({}), &self.settings);
+        AppSettings::read(&settings)?;
+        let after = json!({
+            "name": name,
+            "slug": free_slug(tx, &name).await?,
+            "source": self.source,
+            "settings": settings,
+        });
+        Ok(Change { after, ..Default::default() })
+    }
+
+    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        let name = clean_name(&self.name)?;
+        services::Entity::insert(services::ActiveModel {
+            id: Set(self.id.clone()),
+            environment_id: Set(self.environment_id.clone()),
+            server_id: Set(self.server_id.clone()),
+            kind: Set(self.kind),
+            slug: Set(free_slug(tx, &name).await?),
+            name: Set(name),
+            settings: Set(Json(merge(&json!({}), &self.settings))),
+            ..Default::default()
+        })
+        .exec_without_returning(&**tx)
+        .await?;
+        if let Some(source) = &self.source {
+            source.save(tx, &self.source_id, &self.id).await?;
+        }
+        let undo = Undo::Run {
+            action: DeleteService::NAME,
+            args: json!({ "id": self.id }),
+            expects: describe(&Found::find(&**tx, &self.id).await?),
+        };
+        Ok((Ref { id: self.id.clone() }, undo))
+    }
+}
+
+/// Changes a service. The new values are used by the next deploy.
+#[derive(Serialize, Deserialize)]
+pub struct ChangeService {
+    id: String,
+    source_id: String,
+    pub name: Option<String>,
+    /// Replaces the whole source.
+    pub source: Option<SourceSpec>,
+    /// Only used by undo, for a service that had no source before.
+    no_source: bool,
+    /// Only the ones to change. `null` puts one back to its default.
+    pub settings: BTreeMap<String, Value>,
+}
+
+impl ChangeService {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            source_id: new_id("src"),
+            name: None,
+            source: None,
+            no_source: false,
+            settings: BTreeMap::new(),
+        }
+    }
+}
+
+register_action!(ChangeService);
+
+#[async_trait]
+impl Action for ChangeService {
+    const NAME: &'static str = "services.change";
+    const PERMISSION: &'static str = "services.update";
+    const RISK: Risk = Risk::Safe;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        Ok(Found::find_active(&**tx, &self.id).await?.app()?.target())
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let found = Found::find_active(&**tx, &self.id).await?;
+        if let Some(source) = &self.source {
+            source.check(tx, &found.place.project.team_id).await?;
+        }
+        let mut after = json!({});
+        if let Some(name) = &self.name {
+            after["name"] = json!(clean_name(name)?);
+        }
+        if self.source.is_some() || self.no_source {
+            after["source"] = json!(self.source);
+        }
+        if !self.settings.is_empty() {
+            let merged = merge(&found.service.settings.0, &self.settings);
+            AppSettings::read(&merged)?;
+            after["settings"] = json!(self.settings);
+        }
+        let before = self.current(tx, &found).await?;
+        Ok(Change { before, after, warnings: Vec::new() })
+    }
+
+    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        let found = Found::find_active(&**tx, &self.id).await?;
+        let before = self.current(tx, &found).await?;
+        let args = json!({
+            "id": self.id,
+            "source_id": new_id("src"),
+            "name": before["name"],
+            "source": before["source"],
+            "no_source": before.get("source").is_some_and(Value::is_null),
+            "settings": before.get("settings").unwrap_or(&json!({})),
+        });
+        let mut row = found.service.clone().into_active_model();
+        if let Some(name) = &self.name {
+            row.name = Set(clean_name(name)?);
+        }
+        row.settings = Set(Json(merge(&found.service.settings.0, &self.settings)));
+        row.update(&**tx).await?;
+        if let Some(source) = &self.source {
+            source.save(tx, &self.source_id, &self.id).await?;
+        } else if self.no_source {
+            SourceSpec::remove(tx, &self.id).await?;
+        }
+        let expects = self.current(tx, &Found::find(&**tx, &self.id).await?).await?;
+        Ok((Ref { id: self.id.clone() }, Undo::Run { action: Self::NAME, args, expects }))
+    }
+}
+
+impl ChangeService {
+    /// What the service has now, only for the parts that this changes.
+    async fn current(&self, tx: &WriteTx, found: &Found) -> Result<Value> {
+        let mut now = json!({});
+        if self.name.is_some() {
+            now["name"] = json!(found.service.name);
+        }
+        if self.source.is_some() || self.no_source {
+            now["source"] = json!(SourceSpec::find(&**tx, &self.id).await?);
+        }
+        if !self.settings.is_empty() {
+            let of = |name: &String| (name.clone(), found.service.settings.0[name].clone());
+            now["settings"] = self.settings.keys().map(of).collect();
+        }
+        Ok(now)
+    }
+}
+
+/// Moves a service with its volumes to the bin. Its containers stop and its data stays.
+#[derive(Serialize, Deserialize)]
+pub struct DeleteService {
+    pub id: String,
+}
+
+register_action!(DeleteService);
+
+#[async_trait]
+impl Action for DeleteService {
+    const NAME: &'static str = "services.delete";
+    const PERMISSION: &'static str = "services.delete";
+    const RISK: Risk = Risk::Risky;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        Ok(Found::find_active(&**tx, &self.id).await?.app()?.target())
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let before = describe(&Found::find_active(&**tx, &self.id).await?);
+        let mut after = before.clone();
+        after["in_bin"] = json!(true);
+        let warnings = vec!["It stops, and its address no longer answers.".to_owned()];
+        Ok(Change { before, after, warnings })
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        move_to(tx, &self.id, Some(cx.clock.now_ms()), RestoreService::NAME).await
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct RestoreService {
+    pub id: String,
+}
+
+register_action!(RestoreService);
+
+#[async_trait]
+impl Action for RestoreService {
+    const NAME: &'static str = "services.restore";
+    const PERMISSION: &'static str = "services.delete";
+    const RISK: Risk = Risk::Safe;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        Ok(Found::find(&**tx, &self.id).await?.app()?.target())
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let found = Found::find(&**tx, &self.id).await?;
+        if found.service.deleted_at.is_none() {
+            return Err(Error::conflict("This service is not in the bin."));
+        }
+        if !found.place.is_active() {
+            let message = "Its environment or project is in the bin. Restore that first.";
+            return Err(Error::conflict(message));
+        }
+        let before = describe(&found);
+        let mut after = before.clone();
+        after["in_bin"] = json!(false);
+        Ok(Change { before, after, warnings: Vec::new() })
+    }
+
+    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        move_to(tx, &self.id, None, DeleteService::NAME).await
+    }
+}
+
+async fn move_to(
+    tx: &WriteTx,
+    id: &str,
+    to: Option<i64>,
+    back: &'static str,
+) -> Result<(Ref, Undo)> {
+    let from = Found::find(&**tx, id).await?.service.deleted_at;
+    let itself = services::Entity::find()
+        .select_only()
+        .column(services::Column::Id)
+        .filter(services::Column::Id.eq(id))
+        .into_query();
+    move_services(tx, itself, from, to).await?;
+    let expects = describe(&Found::find(&**tx, id).await?);
+    let undo = Undo::Run { action: back, args: json!({ "id": id }), expects };
+    Ok((Ref { id: id.to_owned() }, undo))
+}
+
+fn describe(found: &Found) -> Value {
+    json!({ "name": found.service.name, "in_bin": found.service.deleted_at.is_some() })
+}
+
+/// The saved settings with some of them changed. `null` removes one, so its default counts again.
+fn merge(saved: &Value, change: &BTreeMap<String, Value>) -> Value {
+    let mut all = saved.as_object().cloned().unwrap_or_default();
+    for (name, value) in change {
+        if value.is_null() {
+            all.remove(name);
+        } else {
+            all.insert(name.clone(), value.clone());
+        }
+    }
+    Value::Object(all)
+}
+
+/// The slug becomes the web address, so it is used once on the whole install, also in the bin.
+/// Every area that makes services uses this.
+pub async fn free_slug(tx: &WriteTx, name: &str) -> Result<String> {
+    let taken: Vec<String> = services::Entity::find()
+        .select_only()
+        .column(services::Column::Slug)
+        .into_tuple()
+        .all(&**tx)
+        .await?;
+    // `<app>-<url_id>` is the address of one deploy.
+    let wanted = slug(name, |_| false);
+    let end = wanted.rsplit('-').next().unwrap_or_default();
+    let deploy = deploys::Entity::find().filter(deploys::Column::UrlId.eq(end)).one(&**tx).await?;
+    let is_deploy = deploy.is_some();
+    Ok(slug(name, |slug| taken.iter().any(|taken| taken == slug) || (is_deploy && slug == wanted)))
+}
