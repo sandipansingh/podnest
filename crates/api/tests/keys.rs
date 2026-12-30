@@ -504,3 +504,30 @@ async fn a_request_does_not_wait_until_its_use_is_saved() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_key_for_an_ai_says_so_and_stays_one() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let owner = web.session(&team.owner).await;
+        let project = web.new_project(&owner, &team, "Shop").await;
+        let new = json!({ "team_id": team.id, "name": "AI", "permissions": ["*"], "for_ai": true });
+        let (id, key) = web.new_key_with(&owner, new).await;
+        let events = audit_events::Entity::find().all(db.read()).await.unwrap();
+        assert_eq!(events.last().unwrap().after.as_ref().unwrap().0["for_ai"], true);
+
+        let edit = json!({ "name": "Mine", "for_ai": false });
+        web.call(&owner, &format!("PATCH /api-keys/{id}"), edit).await.fails(400, "invalid");
+        let current = web.with_key(&key, "GET /api-keys/current", Value::Null).await.is(200);
+        assert_eq!(current["for_ai"], true);
+        // It asks first, without saying that it is an AI. Also before it deletes a key.
+        let (ordinary, _) = web.new_key(&owner, &team, json!(["*"])).await;
+        for line in [format!("DELETE /projects/{project}"), format!("DELETE /api-keys/{ordinary}")]
+        {
+            web.with_key(&key, &line, Value::Null).await.is(202);
+        }
+        let line = format!("GET /api-keys/{ordinary}");
+        assert_eq!(web.call(&owner, &line, Value::Null).await.is(200)["for_ai"], false);
+    })
+    .await;
+}

@@ -39,6 +39,8 @@ pub struct CreateApiKey {
     /// Empty means the whole team.
     pub project_id: Option<String>,
     pub expires_at: Option<i64>,
+    /// Risky changes with this key wait for a person. It can never be changed.
+    pub for_ai: bool,
 }
 
 impl CreateApiKey {
@@ -59,6 +61,7 @@ impl CreateApiKey {
             permissions,
             project_id: None,
             expires_at: None,
+            for_ai: false,
         }
     }
 }
@@ -86,6 +89,7 @@ impl Action for CreateApiKey {
             &json!(permissions),
             project,
             self.expires_at,
+            self.for_ai,
         );
         Ok(Change { after, ..Default::default() })
     }
@@ -105,6 +109,7 @@ impl Action for CreateApiKey {
                 &permissions,
                 self.project_id.as_deref(),
                 self.expires_at,
+                self.for_ai,
             ),
         };
         api_keys::Entity::insert(api_keys::ActiveModel {
@@ -116,6 +121,7 @@ impl Action for CreateApiKey {
             permissions: Set(Json(permissions)),
             project_id: Set(self.project_id.clone()),
             expires_at: Set(self.expires_at),
+            for_ai: Set(self.for_ai),
             ..Default::default()
         })
         .exec_without_returning(&**tx)
@@ -192,7 +198,14 @@ impl EditApiKey {
     fn after(&self, key: &api_keys::Model) -> Result<Value> {
         let name = self.name.as_deref().map_or_else(|| Ok(key.name.clone()), clean_name)?;
         let permissions = json!(self.permissions_after(key)?);
-        Ok(describe(&key.id, &name, &permissions, key.project_id.as_deref(), key.expires_at))
+        Ok(describe(
+            &key.id,
+            &name,
+            &permissions,
+            key.project_id.as_deref(),
+            key.expires_at,
+            key.for_ai,
+        ))
     }
 }
 
@@ -297,7 +310,14 @@ async fn find(tx: &WriteTx, id: &str) -> Result<api_keys::Model> {
 }
 
 fn describe_row(key: &api_keys::Model) -> Value {
-    describe(&key.id, &key.name, &key.permissions.0, key.project_id.as_deref(), key.expires_at)
+    describe(
+        &key.id,
+        &key.name,
+        &key.permissions.0,
+        key.project_id.as_deref(),
+        key.expires_at,
+        key.for_ai,
+    )
 }
 
 fn describe(
@@ -306,6 +326,7 @@ fn describe(
     permissions: &Value,
     project_id: Option<&str>,
     expires_at: Option<i64>,
+    for_ai: bool,
 ) -> Value {
     json!({
         "id": id,
@@ -313,6 +334,7 @@ fn describe(
         "permissions": permissions,
         "project_id": project_id,
         "expires_at": expires_at,
+        "for_ai": for_ai,
     })
 }
 

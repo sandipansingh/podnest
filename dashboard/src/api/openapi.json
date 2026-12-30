@@ -83,6 +83,10 @@
               "null"
             ]
           },
+          "for_ai": {
+            "description": "Risky changes with this key wait until a person approves them.",
+            "type": "boolean"
+          },
           "id": {
             "type": "string"
           },
@@ -122,7 +126,8 @@
           "team_id",
           "user_id",
           "name",
-          "permissions"
+          "permissions",
+          "for_ai"
         ],
         "type": "object"
       },
@@ -1986,6 +1991,10 @@
               "null"
             ]
           },
+          "for_ai": {
+            "description": "For an AI: its risky changes wait until a person approves them. It cannot be changed later.",
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           },
@@ -2702,6 +2711,10 @@
                     "null"
                   ]
                 },
+                "for_ai": {
+                  "description": "Risky changes with this key wait until a person approves them.",
+                  "type": "boolean"
+                },
                 "id": {
                   "type": "string"
                 },
@@ -2741,7 +2754,8 @@
                 "team_id",
                 "user_id",
                 "name",
-                "permissions"
+                "permissions",
+                "for_ai"
               ],
               "type": "object"
             },

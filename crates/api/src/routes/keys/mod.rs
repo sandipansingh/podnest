@@ -53,6 +53,8 @@ pub struct ApiKey {
     pub project_id: Option<String>,
     pub expires_at: Option<i64>,
     pub last_used_at: Option<i64>,
+    /// Risky changes with this key wait until a person approves them.
+    pub for_ai: bool,
 }
 
 impl From<api_keys::Model> for ApiKey {
@@ -66,6 +68,7 @@ impl From<api_keys::Model> for ApiKey {
             project_id: row.project_id,
             expires_at: row.expires_at,
             last_used_at: row.last_used_at,
+            for_ai: row.for_ai,
         }
     }
 }
@@ -133,6 +136,9 @@ pub struct NewApiKey {
     pub project_id: Option<String>,
     /// Leave it out for a key that does not expire.
     pub expires_at: Option<i64>,
+    /// For an AI: its risky changes wait until a person approves them. It cannot be changed later.
+    #[serde(default)]
+    pub for_ai: bool,
 }
 
 // Without `Debug`, so that the token cannot end up in a log.
@@ -160,6 +166,7 @@ async fn create(
         CreateApiKey::new(new.team_id, caller.person()?, new.name, new.permissions, hash);
     action.project_id = new.project_id;
     action.expires_at = new.expires_at;
+    action.for_ai = new.for_ai;
     Ok(match caller.change(&state, plan, action).await? {
         ChangeAnswer::Done(Changed { value, audit_event_id }) => {
             let value = MadeApiKey { id: value.id, token };
