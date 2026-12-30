@@ -157,3 +157,8 @@ test("marks an empty value as required when compose insists on it", () => {
   const t = small('[config.env]\nTOKEN=""', "services:\n  a:\n    image: x:1\n    environment: ['T=${TOKEN:?Set a token}']\n");
   assert.deepEqual(t.variables, [{ name: "TOKEN", make: "input", required: true }]);
 });
+
+test("does not count the clock or the random source as access to the server's files", () => {
+  const t = small("", "services:\n  a:\n    image: x:1\n    volumes: ['/dev/urandom:/dev/random:ro', '/etc/localtime:/etc/localtime:ro']\n");
+  assert.deepEqual(t.needs, []);
+});
