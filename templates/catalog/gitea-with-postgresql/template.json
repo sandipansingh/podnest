@@ -33,7 +33,8 @@
     },
     {
       "name": "POSTGRESQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "gitea"
     },
     {
       "name": "SERVICE_USER_POSTGRESQL",

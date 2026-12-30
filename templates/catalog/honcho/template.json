@@ -43,7 +43,8 @@
     },
     {
       "name": "LOG_LEVEL",
-      "make": "input"
+      "make": "input",
+      "value": "INFO"
     },
     {
       "name": "LLM_OPENAI_API_KEY",

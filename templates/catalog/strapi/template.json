@@ -29,7 +29,8 @@
     },
     {
       "name": "POSTGRESQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "strapi"
     },
     {
       "name": "SERVICE_USER_POSTGRESQL",
@@ -53,7 +54,8 @@
     },
     {
       "name": "STRAPI_TELEMETRY_DISABLED",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "STRAPI_LICENSE",
@@ -61,23 +63,28 @@
     },
     {
       "name": "NODE_ENV",
-      "make": "input"
+      "make": "input",
+      "value": "development"
     },
     {
       "name": "BROWSER",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "STRAPI_PLUGIN_I18N_INIT_LOCALE_CODE",
-      "make": "input"
+      "make": "input",
+      "value": "en"
     },
     {
       "name": "STRAPI_ENFORCE_SOURCEMAPS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "FAST_REFRESH",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     }
   ],
   "web": [

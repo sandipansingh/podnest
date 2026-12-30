@@ -36,7 +36,8 @@
     },
     {
       "name": "NODE_ENV",
-      "make": "input"
+      "make": "input",
+      "value": "production"
     },
     {
       "name": "SERVICE_PASSWORD_ENCRYPTIONKEY",
@@ -104,11 +105,13 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "infisical"
     },
     {
       "name": "ALLOW_EMPTY_PASSWORD",
-      "make": "input"
+      "make": "input",
+      "value": "yes"
     }
   ],
   "web": [

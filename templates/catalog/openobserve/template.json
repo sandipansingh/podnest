@@ -35,7 +35,8 @@
     },
     {
       "name": "ZO_ROOT_USER_EMAIL",
-      "make": "input"
+      "make": "input",
+      "value": "root@example.com"
     },
     {
       "name": "SERVICE_PASSWORDWITHSYMBOLS_OPENOBSERVE",
@@ -44,11 +45,13 @@
     },
     {
       "name": "ZO_TELEMETRY",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "ZO_COOKIE_SECURE_ONLY",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     }
   ],
   "web": [

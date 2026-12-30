@@ -33,19 +33,23 @@
     },
     {
       "name": "ND_SCANSCHEDULE",
-      "make": "input"
+      "make": "input",
+      "value": "1h"
     },
     {
       "name": "ND_LOGLEVEL",
-      "make": "input"
+      "make": "input",
+      "value": "info"
     },
     {
       "name": "ND_SESSIONTIMEOUT",
-      "make": "input"
+      "make": "input",
+      "value": "24h"
     },
     {
       "name": "ND_ENABLEINSIGHTSCOLLECTOR",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     }
   ],
   "web": [

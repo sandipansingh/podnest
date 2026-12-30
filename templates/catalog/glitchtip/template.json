@@ -38,7 +38,8 @@
     },
     {
       "name": "POSTGRESQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "glitchtip"
     },
     {
       "name": "SERVICE_BASE64_64_ENCRYPTION",
@@ -47,7 +48,8 @@
     },
     {
       "name": "EMAIL_URL",
-      "make": "input"
+      "make": "input",
+      "value": "consolemail://"
     },
     {
       "name": "SERVICE_URL_GLITCHTIP",
@@ -55,7 +57,8 @@
     },
     {
       "name": "DEFAULT_FROM_EMAIL",
-      "make": "input"
+      "make": "input",
+      "value": "test@example.com"
     }
   ],
   "web": [

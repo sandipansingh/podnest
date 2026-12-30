@@ -36,7 +36,8 @@
     },
     {
       "name": "APP_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "Shoutrrr"
     },
     {
       "name": "SERVICE_URL_SHOUTRRR",
@@ -49,19 +50,23 @@
     },
     {
       "name": "TRUSTED_PROXIES",
-      "make": "input"
+      "make": "input",
+      "value": "127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
     },
     {
       "name": "OCTANE_HTTPS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SESSION_SECURE_COOKIE",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "MAIL_MAILER",
-      "make": "input"
+      "make": "input",
+      "value": "log"
     },
     {
       "name": "MAIL_HOST",
@@ -69,7 +74,8 @@
     },
     {
       "name": "MAIL_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "587"
     },
     {
       "name": "MAIL_USERNAME",
@@ -81,15 +87,18 @@
     },
     {
       "name": "MAIL_FROM_ADDRESS",
-      "make": "input"
+      "make": "input",
+      "value": "hello@example.com"
     },
     {
       "name": "MAIL_FROM_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "Shoutrrr"
     },
     {
       "name": "SOCIALITE_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "X_CLIENT_ID",

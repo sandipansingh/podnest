@@ -27,7 +27,8 @@
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "Europe/London"
     },
     {
       "name": "SERVICE_PASSWORD_ENCRYPT",

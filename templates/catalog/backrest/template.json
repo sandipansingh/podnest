@@ -30,7 +30,8 @@
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "UTC"
     }
   ],
   "web": [

@@ -30,6 +30,9 @@ npm run check -- n8n ghost
 npm run check -- --letters a-c --prune-images
 ```
 
+A test machine without IPv6 fails apps that listen on `::`. Give such a template the setting that
+makes it listen on `0.0.0.0` in its fix.
+
 `check` starts the template, asks each web port for a page, looks again 15 seconds later, and then
 removes the containers and their data. It does not run a template that asks for power over the
 server (see `needs`). `--timeout` changes the 300 seconds it waits. `--prune-images` deletes unused
@@ -87,7 +90,7 @@ A variable has a `make` or a `value`:
 | `uuid`, `username`, `email`, `port` | What the name says |
 | `timestamp` | Now, or `at`, in `unit` `s` or `ms` |
 | `jwt` | A token signed with the variable named in `secret`, with `role` or the JSON in `payload` |
-| `input` | The person fills it in. `required` marks what cannot be empty; `value` is a suggestion. Leave it out of the env file when empty, so that the default in compose applies |
+| `input` | The person fills it in. `required` marks what cannot be empty; `value` is the default. Leave it out of the env file when empty, so that the default in compose applies |
 
 A `value` may point at other variables, and at `${PODNEST_SCHEME}` (`https`).
 `converter/src/render.ts` is the reference for filling them in.

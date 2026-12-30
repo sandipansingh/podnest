@@ -45,7 +45,8 @@
     },
     {
       "name": "PORT",
-      "make": "input"
+      "make": "input",
+      "value": "5672"
     }
   ],
   "web": [

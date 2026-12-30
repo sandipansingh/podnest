@@ -27,11 +27,13 @@
     },
     {
       "name": "VAULTWARDEN_DB_URL",
-      "make": "input"
+      "make": "input",
+      "value": "sqlite:///data/db.sqlite3"
     },
     {
       "name": "SIGNUP_ALLOWED",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "SERVICE_PASSWORD_64_ADMIN",
@@ -40,7 +42,8 @@
     },
     {
       "name": "PUSH_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "PUSH_SERVICE_ID",

@@ -30,15 +30,18 @@
     },
     {
       "name": "PORT",
-      "make": "input"
+      "make": "input",
+      "value": "8080"
     },
     {
       "name": "RUN_MIGRATIONS",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "CREATE_ADMIN",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "SERVICE_USER_ADMIN",
@@ -62,7 +65,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "miniflux-db"
     }
   ],
   "web": [

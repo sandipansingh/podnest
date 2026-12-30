@@ -28,19 +28,23 @@
     },
     {
       "name": "GRIMMORY_USER_ID",
-      "make": "input"
+      "make": "input",
+      "value": "0"
     },
     {
       "name": "GRIMMORY_GROUP_ID",
-      "make": "input"
+      "make": "input",
+      "value": "0"
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "UTC"
     },
     {
       "name": "MARIADB_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "grimmory-db"
     },
     {
       "name": "SERVICE_USER_MARIADB",

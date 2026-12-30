@@ -47,7 +47,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "prefect"
     },
     {
       "name": "SERVICE_PASSWORD_APIKEY",
@@ -56,27 +57,33 @@
     },
     {
       "name": "PREFECT_EXPERIMENTAL_WARN",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "PREFECT_EXPERIMENTAL_ENABLE_SCHEDULE_CONCURRENCY",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "PREFECT_RUNNER_SERVER_ENABLE",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "DEFAULT_POOL_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "default"
     },
     {
       "name": "DEFAULT_WORKER_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "worker1"
     },
     {
       "name": "DEFAULT_POOL_LIMIT",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     }
   ],
   "web": [

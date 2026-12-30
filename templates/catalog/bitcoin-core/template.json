@@ -21,7 +21,8 @@
   "variables": [
     {
       "name": "BITCOIN_RPCUSER",
-      "make": "input"
+      "make": "input",
+      "value": "bitcoinuser"
     },
     {
       "name": "SERVICE_PASSWORD_PASSWORD64",
@@ -30,15 +31,18 @@
     },
     {
       "name": "BITCOIN_PRINTTOCONSOLE",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "BITCOIN_TXINDEX",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "BITCOIN_SERVER",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     }
   ],
   "web": [],

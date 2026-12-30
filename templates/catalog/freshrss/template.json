@@ -27,7 +27,8 @@
     },
     {
       "name": "CRON_MIN",
-      "make": "input"
+      "make": "input",
+      "value": "1,31"
     }
   ],
   "web": [

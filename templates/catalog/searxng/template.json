@@ -35,11 +35,13 @@
     },
     {
       "name": "INSTANCE_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "coolify"
     },
     {
       "name": "SEARXNG_BIND_ADDRESS",
-      "make": "input"
+      "make": "input",
+      "value": "0.0.0.0"
     },
     {
       "name": "SERVICE_PASSWORD_SEARXNGSECRET",

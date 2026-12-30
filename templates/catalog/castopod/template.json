@@ -43,7 +43,8 @@
     },
     {
       "name": "CP_DISABLE_HTTPS",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "SERVICE_URL_CASTOPOD",

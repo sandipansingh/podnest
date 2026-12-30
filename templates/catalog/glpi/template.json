@@ -29,7 +29,8 @@
     },
     {
       "name": "MYSQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "glpi-db"
     },
     {
       "name": "SERVICE_USER_MYSQL",

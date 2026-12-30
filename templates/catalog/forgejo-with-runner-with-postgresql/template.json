@@ -46,15 +46,18 @@
     },
     {
       "name": "FORGEJO__migrations__ALLOW_LOCALNETWORKS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "FORGEJO_SSH_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "22222"
     },
     {
       "name": "POSTGRESQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "forgejo"
     },
     {
       "name": "SERVICE_USER_POSTGRESQL",
@@ -83,7 +86,8 @@
     },
     {
       "name": "FORGEJO_ADMIN_EMAIL",
-      "make": "input"
+      "make": "input",
+      "value": "admin@example.com"
     }
   ],
   "web": [

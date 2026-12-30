@@ -47,7 +47,8 @@
     },
     {
       "name": "POSTGRES_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "outline"
     },
     {
       "name": "SERVICE_PASSWORD_64_REDIS",
@@ -60,23 +61,28 @@
     },
     {
       "name": "OUTLINE_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "3000"
     },
     {
       "name": "FILE_STORAGE",
-      "make": "input"
+      "make": "input",
+      "value": "local"
     },
     {
       "name": "FILE_STORAGE_LOCAL_ROOT_DIR",
-      "make": "input"
+      "make": "input",
+      "value": "/var/lib/outline/data"
     },
     {
       "name": "FILE_STORAGE_UPLOAD_MAX_SIZE",
-      "make": "input"
+      "make": "input",
+      "value": "2000"
     },
     {
       "name": "FILE_STORAGE_IMPORT_MAX_SIZE",
-      "make": "input"
+      "make": "input",
+      "value": "100"
     },
     {
       "name": "FILE_STORAGE_WORKSPACE_IMPORT_MAX_SIZE",
@@ -108,11 +114,13 @@
     },
     {
       "name": "AWS_S3_FORCE_PATH_STYLE",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "AWS_S3_ACL",
-      "make": "input"
+      "make": "input",
+      "value": "private"
     },
     {
       "name": "SLACK_CLIENT_ID",
@@ -216,11 +224,13 @@
     },
     {
       "name": "PGSSLMODE",
-      "make": "input"
+      "make": "input",
+      "value": "disable"
     },
     {
       "name": "FORCE_HTTPS",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "SMTP_HOST",

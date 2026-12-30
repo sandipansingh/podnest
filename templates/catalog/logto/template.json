@@ -32,7 +32,8 @@
     },
     {
       "name": "TAG",
-      "make": "input"
+      "make": "input",
+      "value": "1.46.0"
     },
     {
       "name": "SERVICE_USER_POSTGRES",
@@ -46,7 +47,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "logto"
     },
     {
       "name": "LOGTO_ENDPOINT",

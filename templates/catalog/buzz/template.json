@@ -33,7 +33,8 @@
     },
     {
       "name": "BUZZ_TAG",
-      "make": "input"
+      "make": "input",
+      "value": "0.3.0"
     },
     {
       "name": "SERVICE_URL_BUZZ",
@@ -51,7 +52,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "buzz"
     },
     {
       "name": "SERVICE_PASSWORD_REDIS",
@@ -70,7 +72,8 @@
     },
     {
       "name": "BUZZ_S3_BUCKET",
-      "make": "input"
+      "make": "input",
+      "value": "buzz-media"
     },
     {
       "name": "SERVICE_HEX_64_RELAYKEY",
@@ -84,23 +87,28 @@
     },
     {
       "name": "BUZZ_AUTO_MIGRATE",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "BUZZ_GIT_CONFORMANCE_PROBE",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "BUZZ_REQUIRE_AUTH_TOKEN",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "BUZZ_REQUIRE_RELAY_MEMBERSHIP",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "BUZZ_ALLOW_NIP_OA_AUTH",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "RELAY_OWNER_PUBKEY",
@@ -108,7 +116,8 @@
     },
     {
       "name": "RUST_LOG",
-      "make": "input"
+      "make": "input",
+      "value": "buzz_relay=info,buzz_db=info,buzz_auth=info,buzz_pubsub=info,tower_http=info"
     }
   ],
   "web": [

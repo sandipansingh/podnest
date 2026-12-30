@@ -135,7 +135,8 @@
     },
     {
       "name": "AWS_REGION",
-      "make": "input"
+      "make": "input",
+      "value": "us-east-1"
     },
     {
       "name": "AWS_SESSION_TOKEN",
@@ -143,7 +144,8 @@
     },
     {
       "name": "BEDROCK_PROVIDER_FILTER",
-      "make": "input"
+      "make": "input",
+      "value": "anthropic"
     },
     {
       "name": "OLLAMA_BASE_URL",
@@ -151,43 +153,53 @@
     },
     {
       "name": "OPENCLAW_GATEWAY_BIND",
-      "make": "input"
+      "make": "input",
+      "value": "loopback"
     },
     {
       "name": "BROWSER_DEFAULT_PROFILE",
-      "make": "input"
+      "make": "input",
+      "value": "openclaw"
     },
     {
       "name": "BROWSER_EVALUATE_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "BROWSER_SNAPSHOT_MODE",
-      "make": "input"
+      "make": "input",
+      "value": "efficient"
     },
     {
       "name": "BROWSER_REMOTE_TIMEOUT_MS",
-      "make": "input"
+      "make": "input",
+      "value": "1500"
     },
     {
       "name": "BROWSER_REMOTE_HANDSHAKE_TIMEOUT_MS",
-      "make": "input"
+      "make": "input",
+      "value": "3000"
     },
     {
       "name": "HOOKS_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "HOOKS_PATH",
-      "make": "input"
+      "make": "input",
+      "value": "/hooks"
     },
     {
       "name": "MOONSHOT_BASE_URL",
-      "make": "input"
+      "make": "input",
+      "value": "https://api.moonshot.ai/v1"
     },
     {
       "name": "KIMI_BASE_URL",
-      "make": "input"
+      "make": "input",
+      "value": "https://api.moonshot.ai/anthropic"
     },
     {
       "name": "TELEGRAM_BOT_TOKEN",

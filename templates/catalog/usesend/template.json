@@ -41,7 +41,8 @@
     },
     {
       "name": "SERVICE_DB_POSTGRES",
-      "make": "input"
+      "make": "input",
+      "value": "usesend"
     },
     {
       "name": "SERVICE_URL_USESEND",
@@ -79,11 +80,13 @@
     },
     {
       "name": "NEXT_PUBLIC_IS_CLOUD",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "API_RATE_LIMIT",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     }
   ],
   "web": [

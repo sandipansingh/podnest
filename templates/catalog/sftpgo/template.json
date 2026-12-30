@@ -42,15 +42,18 @@
     },
     {
       "name": "POSTGRES_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "sftpgo-db"
     },
     {
       "name": "PORT_SFTPGO",
-      "make": "input"
+      "make": "input",
+      "value": "2222"
     },
     {
       "name": "LOG_LEVEL",
-      "make": "input"
+      "make": "input",
+      "value": "info"
     }
   ],
   "web": [

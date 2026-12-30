@@ -40,11 +40,13 @@
     },
     {
       "name": "MAX_DOCUMENT_SIZE",
-      "make": "input"
+      "make": "input",
+      "value": "52428800"
     },
     {
       "name": "MAX_HTTP_REQUEST_SIZE",
-      "make": "input"
+      "make": "input",
+      "value": "67108864"
     }
   ],
   "web": [

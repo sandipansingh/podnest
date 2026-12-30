@@ -32,23 +32,28 @@
     },
     {
       "name": "SIZE_LIMIT",
-      "make": "input"
+      "make": "input",
+      "value": "4 MiB"
     },
     {
       "name": "MAX_VIEWS",
-      "make": "input"
+      "make": "input",
+      "value": "100"
     },
     {
       "name": "MAX_EXPIRATION",
-      "make": "input"
+      "make": "input",
+      "value": "360"
     },
     {
       "name": "ALLOW_ADVANCED",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "ALLOW_FILES",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     }
   ],
   "web": [

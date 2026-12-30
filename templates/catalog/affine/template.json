@@ -39,7 +39,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "affine"
     },
     {
       "name": "SERVICE_URL_AFFINE",
@@ -79,7 +80,8 @@
     },
     {
       "name": "AFFINE_REVISION",
-      "make": "input"
+      "make": "input",
+      "value": "0.27.4"
     }
   ],
   "web": [

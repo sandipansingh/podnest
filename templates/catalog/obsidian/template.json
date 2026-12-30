@@ -31,15 +31,18 @@
     },
     {
       "name": "PUID",
-      "make": "input"
+      "make": "input",
+      "value": "1000"
     },
     {
       "name": "PGID",
-      "make": "input"
+      "make": "input",
+      "value": "1000"
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "Etc/UTC"
     },
     {
       "name": "SERVICE_USER_OBSIDIAN",

@@ -38,7 +38,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "umami"
     },
     {
       "name": "SERVICE_PASSWORD_64_UMAMI",

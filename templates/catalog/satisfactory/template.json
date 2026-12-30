@@ -25,27 +25,33 @@
   "variables": [
     {
       "name": "SERVER_GAME_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "7777"
     },
     {
       "name": "SERVER_MESSAGING_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "8888"
     },
     {
       "name": "AUTOSAVE_NUM",
-      "make": "input"
+      "make": "input",
+      "value": "5"
     },
     {
       "name": "DEBUG",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "DISABLE_SEASONAL_EVENTS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "LOG",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "MAX_OBJECTS",
@@ -61,11 +67,13 @@
     },
     {
       "name": "MAX_TICK_RATE",
-      "make": "input"
+      "make": "input",
+      "value": "30"
     },
     {
       "name": "MULTI_HOME",
-      "make": "input"
+      "make": "input",
+      "value": "::"
     },
     {
       "name": "PGID",
@@ -81,19 +89,23 @@
     },
     {
       "name": "SERVER_STREAMING",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "SKIP_UPDATE",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "STEAM_BETA",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "TIMEOUT",
-      "make": "input"
+      "make": "input",
+      "value": "30"
     }
   ],
   "web": [],

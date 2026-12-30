@@ -41,19 +41,23 @@
     },
     {
       "name": "ZOO_ALLOW_ANONYMOUS_LOGIN",
-      "make": "input"
+      "make": "input",
+      "value": "yes"
     },
     {
       "name": "ZOO_AUTOPURGE_INTERVAL",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "ZOO_ENABLE_PROMETHEUS_METRICS",
-      "make": "input"
+      "make": "input",
+      "value": "yes"
     },
     {
       "name": "ZOO_PROMETHEUS_METRICS_PORT_NUMBER",
-      "make": "input"
+      "make": "input",
+      "value": "9141"
     },
     {
       "name": "SERVICE_REALBASE64_JWTSECRET",
@@ -62,11 +66,13 @@
     },
     {
       "name": "SIGNOZ_STATSREPORTER_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "SIGNOZ_EMAILING_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SIGNOZ_EMAILING_SMTP_ADDRESS",

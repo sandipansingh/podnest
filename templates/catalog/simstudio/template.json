@@ -40,7 +40,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "simstudio"
     },
     {
       "name": "SERVICE_URL_SIMSTUDIO",
@@ -76,7 +77,8 @@
     },
     {
       "name": "REDIS_URL",
-      "make": "input"
+      "make": "input",
+      "value": "redis://redis:6379"
     },
     {
       "name": "COPILOT_API_KEY",
@@ -88,11 +90,13 @@
     },
     {
       "name": "OLLAMA_URL",
-      "make": "input"
+      "make": "input",
+      "value": "http://localhost:11434"
     },
     {
       "name": "SOCKET_SERVER_URL",
-      "make": "input"
+      "make": "input",
+      "value": "http://realtime:3002"
     },
     {
       "name": "NEXT_PUBLIC_SOCKET_URL",
@@ -100,11 +104,13 @@
     },
     {
       "name": "ADMISSION_GATE_MAX_INFLIGHT",
-      "make": "input"
+      "make": "input",
+      "value": "500"
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "UTC"
     }
   ],
   "web": [

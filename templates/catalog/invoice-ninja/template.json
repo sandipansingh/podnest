@@ -30,11 +30,13 @@
     },
     {
       "name": "APP_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "\"Invoice Ninja\""
     },
     {
       "name": "APP_ENV",
-      "make": "input"
+      "make": "input",
+      "value": "production"
     },
     {
       "name": "SERVICE_REALBASE64_INVOICENINJA",
@@ -43,31 +45,38 @@
     },
     {
       "name": "APP_DEBUG",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "REQUIRE_HTTPS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "PHANTOMJS_PDF_GENERATION",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "PDF_GENERATOR",
-      "make": "input"
+      "make": "input",
+      "value": "hosted_ninja"
     },
     {
       "name": "TRUSTED_PROXIES",
-      "make": "input"
+      "make": "input",
+      "value": "*"
     },
     {
       "name": "QUEUE_CONNECTION",
-      "make": "input"
+      "make": "input",
+      "value": "redis"
     },
     {
       "name": "REDIS_HOST",
-      "make": "input"
+      "make": "input",
+      "value": "redis"
     },
     {
       "name": "SERVICE_PASSWORD_REDIS",
@@ -76,19 +85,23 @@
     },
     {
       "name": "REDIS_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "6379"
     },
     {
       "name": "DB_HOST",
-      "make": "input"
+      "make": "input",
+      "value": "mariadb"
     },
     {
       "name": "DB_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "3306"
     },
     {
       "name": "DB_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "invoiceninja"
     },
     {
       "name": "SERVICE_USER_MARIADB",
@@ -102,7 +115,8 @@
     },
     {
       "name": "IN_USER_EMAIL",
-      "make": "input"
+      "make": "input",
+      "value": "admin@example.com"
     },
     {
       "name": "SERVICE_PASSWORD_INVOICENINJAUSER",
@@ -111,7 +125,8 @@
     },
     {
       "name": "MAIL_MAILER",
-      "make": "input"
+      "make": "input",
+      "value": "log"
     },
     {
       "name": "MAIL_HOST",

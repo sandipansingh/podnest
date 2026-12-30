@@ -86,35 +86,43 @@
     },
     {
       "name": "POSTGRES_HOST",
-      "make": "input"
+      "make": "input",
+      "value": "supabase-db"
     },
     {
       "name": "POSTGRES_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "5432"
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "postgres"
     },
     {
       "name": "PGRST_DB_SCHEMAS",
-      "make": "input"
+      "make": "input",
+      "value": "public,graphql_public"
     },
     {
       "name": "PGRST_DB_MAX_ROWS",
-      "make": "input"
+      "make": "input",
+      "value": "1000"
     },
     {
       "name": "PGRST_DB_EXTRA_SEARCH_PATH",
-      "make": "input"
+      "make": "input",
+      "value": "public"
     },
     {
       "name": "STUDIO_DEFAULT_ORGANIZATION",
-      "make": "input"
+      "make": "input",
+      "value": "Default Organization"
     },
     {
       "name": "STUDIO_DEFAULT_PROJECT",
-      "make": "input"
+      "make": "input",
+      "value": "Default Project"
     },
     {
       "name": "SERVICE_PASSWORD_PGMETACRYPTO",
@@ -132,11 +140,13 @@
     },
     {
       "name": "JWT_EXPIRY",
-      "make": "input"
+      "make": "input",
+      "value": "3600"
     },
     {
       "name": "POSTGRES_HOSTNAME",
-      "make": "input"
+      "make": "input",
+      "value": "supabase-db"
     },
     {
       "name": "SERVICE_PASSWORD_LOGFLARE",
@@ -161,23 +171,28 @@
     },
     {
       "name": "DISABLE_SIGNUP",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "JWT_KEYS",
-      "make": "input"
+      "make": "input",
+      "value": "[]"
     },
     {
       "name": "ENABLE_EMAIL_SIGNUP",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "ENABLE_ANONYMOUS_USERS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "ENABLE_EMAIL_AUTOCONFIRM",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SMTP_ADMIN_EMAIL",
@@ -189,7 +204,8 @@
     },
     {
       "name": "SMTP_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "587"
     },
     {
       "name": "SMTP_USER",
@@ -205,19 +221,23 @@
     },
     {
       "name": "MAILER_URLPATHS_INVITE",
-      "make": "input"
+      "make": "input",
+      "value": "/auth/v1/verify"
     },
     {
       "name": "MAILER_URLPATHS_CONFIRMATION",
-      "make": "input"
+      "make": "input",
+      "value": "/auth/v1/verify"
     },
     {
       "name": "MAILER_URLPATHS_RECOVERY",
-      "make": "input"
+      "make": "input",
+      "value": "/auth/v1/verify"
     },
     {
       "name": "MAILER_URLPATHS_EMAIL_CHANGE",
-      "make": "input"
+      "make": "input",
+      "value": "/auth/v1/verify"
     },
     {
       "name": "MAILER_TEMPLATES_INVITE",
@@ -261,15 +281,18 @@
     },
     {
       "name": "ENABLE_PHONE_SIGNUP",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "ENABLE_PHONE_AUTOCONFIRM",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "REALTIME_DB_ENC_KEY",
-      "make": "input"
+      "make": "input",
+      "value": "supabaserealtime"
     },
     {
       "name": "JWT_JWKS",
@@ -292,7 +315,8 @@
     },
     {
       "name": "STORAGE_TENANT_ID",
-      "make": "input"
+      "make": "input",
+      "value": "storage-single-tenant"
     },
     {
       "name": "SERVICE_HEX_32_S3PROTOCOLID",
@@ -306,27 +330,33 @@
     },
     {
       "name": "IMGPROXY_AUTO_WEBP",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "FUNCTIONS_MEMORY_LIMIT",
-      "make": "input"
+      "make": "input",
+      "value": "2g"
     },
     {
       "name": "FUNCTIONS_VERIFY_JWT",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "POOLER_TENANT_ID",
-      "make": "input"
+      "make": "input",
+      "value": "dev_tenant"
     },
     {
       "name": "POOLER_DEFAULT_POOL_SIZE",
-      "make": "input"
+      "make": "input",
+      "value": "20"
     },
     {
       "name": "POOLER_MAX_CLIENT_CONN",
-      "make": "input"
+      "make": "input",
+      "value": "100"
     },
     {
       "name": "SERVICE_PASSWORD_SUPAVISORSECRET",
@@ -340,7 +370,8 @@
     },
     {
       "name": "POOLER_DB_POOL_SIZE",
-      "make": "input"
+      "make": "input",
+      "value": "5"
     }
   ],
   "web": [

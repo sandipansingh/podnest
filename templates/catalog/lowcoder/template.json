@@ -34,7 +34,8 @@
     },
     {
       "name": "LOWCODER_EMAIL_SIGNUP_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "SERVICE_PASSWORD_ENCRYPTION",

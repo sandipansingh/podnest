@@ -43,11 +43,13 @@
     },
     {
       "name": "INSECURE",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "DISABLE_IPV6",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     }
   ],
   "web": [

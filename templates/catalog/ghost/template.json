@@ -44,7 +44,8 @@
     },
     {
       "name": "MYSQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "ghost"
     },
     {
       "name": "MAIL_OPTIONS_AUTH_PASS",
@@ -56,15 +57,18 @@
     },
     {
       "name": "MAIL_OPTIONS_SECURE",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "MAIL_OPTIONS_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "465"
     },
     {
       "name": "MAIL_OPTIONS_SERVICE",
-      "make": "input"
+      "make": "input",
+      "value": "Mailgun"
     },
     {
       "name": "MAIL_OPTIONS_HOST",

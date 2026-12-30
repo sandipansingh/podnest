@@ -32,11 +32,13 @@
     },
     {
       "name": "GRAMPSWEB_TREE",
-      "make": "input"
+      "make": "input",
+      "value": "Gramps Web"
     },
     {
       "name": "GUNICORN_NUM_WORKERS",
-      "make": "input"
+      "make": "input",
+      "value": "2"
     }
   ],
   "web": [

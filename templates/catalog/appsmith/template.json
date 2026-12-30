@@ -30,15 +30,18 @@
     },
     {
       "name": "APPSMITH_MAIL_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "APPSMITH_DISABLE_TELEMETRY",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "APPSMITH_DISABLE_INTERCOM",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "APPSMITH_SENTRY_DSN",

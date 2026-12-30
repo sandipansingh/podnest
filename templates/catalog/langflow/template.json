@@ -34,7 +34,8 @@
     },
     {
       "name": "LANGFLOW_AUTO_LOGIN",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SERVICE_USER_LANGFLOW",
@@ -58,7 +59,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "langflow-db"
     }
   ],
   "web": [

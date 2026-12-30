@@ -26,7 +26,7 @@ export function convertCoolify({ slug, text, commit }: { slug: string; text: str
   const add = (variable: Variable) => {
     const old = variables.get(variable.name);
     if (!old) variables.set(variable.name, variable);
-    else if (variable.required) variables.set(variable.name, { ...old, ...variable });
+    else if (variable.required || (variable.value && !old.value)) variables.set(variable.name, { ...old, ...variable });
   };
 
   const want = (name: string, operator = "", fallback = "") => {
@@ -59,7 +59,7 @@ export function convertCoolify({ slug, text, commit }: { slug: string; text: str
       add({ name, ...made[kind] });
     } else if (operator.endsWith("?")) {
       add({ name, make: "input", required: true, ...(fallback && !/\s/.test(fallback) ? { value: fallback } : {}) });
-    } else add({ name, make: "input" });
+    } else add({ name, make: "input", ...(operator.endsWith("-") && fallback && !fallback.includes("$") ? { value: fallback } : {}) });
   };
 
   for (const [name, service] of Object.entries<any>(compose.services)) {

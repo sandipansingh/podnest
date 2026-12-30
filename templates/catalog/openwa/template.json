@@ -35,15 +35,18 @@
     },
     {
       "name": "OPENWA_PIDS_LIMIT",
-      "make": "input"
+      "make": "input",
+      "value": "2048"
     },
     {
       "name": "OPENWA_MEM_LIMIT",
-      "make": "input"
+      "make": "input",
+      "value": "2g"
     },
     {
       "name": "LOG_LEVEL",
-      "make": "input"
+      "make": "input",
+      "value": "info"
     },
     {
       "name": "SERVICE_URL_OPENWA",
@@ -56,11 +59,13 @@
     },
     {
       "name": "ENGINE_TYPE",
-      "make": "input"
+      "make": "input",
+      "value": "whatsapp-web.js"
     },
     {
       "name": "AUTO_START_SESSIONS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     }
   ],
   "web": [

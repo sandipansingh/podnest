@@ -45,7 +45,8 @@
     },
     {
       "name": "DB_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "leantime-db"
     },
     {
       "name": "SERVICE_PASSWORD_64_SALT",
@@ -54,19 +55,23 @@
     },
     {
       "name": "SESSION_EXPIRATION",
-      "make": "input"
+      "make": "input",
+      "value": "28800"
     },
     {
       "name": "USE_REDIS",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "REDIS_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "6379"
     },
     {
       "name": "REDIS_SCHEME",
-      "make": "input"
+      "make": "input",
+      "value": "tcp"
     },
     {
       "name": "SERVICE_PASSWORD_MYSQLROOT",

@@ -46,15 +46,18 @@
     },
     {
       "name": "REDIS_HOST",
-      "make": "input"
+      "make": "input",
+      "value": "plane-redis"
     },
     {
       "name": "REDIS_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "6379"
     },
     {
       "name": "REDIS_URL",
-      "make": "input"
+      "make": "input",
+      "value": "redis://plane-redis:6379/"
     },
     {
       "name": "SERVICE_USER_MINIO",
@@ -72,23 +75,28 @@
     },
     {
       "name": "AWS_S3_ENDPOINT_URL",
-      "make": "input"
+      "make": "input",
+      "value": "http://plane-minio:9000"
     },
     {
       "name": "AWS_S3_BUCKET_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "uploads"
     },
     {
       "name": "FILE_SIZE_LIMIT",
-      "make": "input"
+      "make": "input",
+      "value": "5242880"
     },
     {
       "name": "SITE_ADDRESS",
-      "make": "input"
+      "make": "input",
+      "value": ":80"
     },
     {
       "name": "RABBITMQ_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "5672"
     },
     {
       "name": "SERVICE_USER_RABBITMQ",
@@ -102,11 +110,13 @@
     },
     {
       "name": "RABBITMQ_VHOST",
-      "make": "input"
+      "make": "input",
+      "value": "plane"
     },
     {
       "name": "API_BASE_URL",
-      "make": "input"
+      "make": "input",
+      "value": "http://api:8000"
     },
     {
       "name": "SERVICE_PASSWORD_64_LIVESECRET",
@@ -115,23 +125,28 @@
     },
     {
       "name": "APP_RELEASE",
-      "make": "input"
+      "make": "input",
+      "value": "v1.3.0"
     },
     {
       "name": "DEBUG",
-      "make": "input"
+      "make": "input",
+      "value": "0"
     },
     {
       "name": "CORS_ALLOWED_ORIGINS",
-      "make": "input"
+      "make": "input",
+      "value": "http://localhost"
     },
     {
       "name": "GUNICORN_WORKERS",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "USE_MINIO",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "SERVICE_PASSWORD_64_SECRETKEY",
@@ -140,11 +155,13 @@
     },
     {
       "name": "API_KEY_RATE_LIMIT",
-      "make": "input"
+      "make": "input",
+      "value": "60/minute"
     },
     {
       "name": "MINIO_ENDPOINT_SSL",
-      "make": "input"
+      "make": "input",
+      "value": "0"
     }
   ],
   "web": [

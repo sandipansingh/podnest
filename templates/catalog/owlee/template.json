@@ -41,7 +41,8 @@
     },
     {
       "name": "OWLEE_PROXY_HOPS",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "OWLEE_SMTP_HOST",
@@ -49,7 +50,8 @@
     },
     {
       "name": "OWLEE_SMTP_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "587"
     },
     {
       "name": "OWLEE_SMTP_USERNAME",

@@ -34,7 +34,8 @@
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "America/Toronto"
     },
     {
       "name": "PLEX_CLAIM",

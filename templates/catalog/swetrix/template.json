@@ -42,7 +42,8 @@
     },
     {
       "name": "DISABLE_REGISTRATION",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "IP_GEOLOCATION_DB_PATH",
@@ -50,11 +51,13 @@
     },
     {
       "name": "DEBUG_MODE",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "CLIENT_IP_HEADER",
-      "make": "input"
+      "make": "input",
+      "value": "x-forwarded-for"
     },
     {
       "name": "SMTP_HOST",
@@ -78,15 +81,18 @@
     },
     {
       "name": "SMTP_MOCK",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "OIDC_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "OIDC_ONLY_AUTH",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "OIDC_DISCOVERY_URL",
@@ -102,11 +108,13 @@
     },
     {
       "name": "CLICKHOUSE_USER",
-      "make": "input"
+      "make": "input",
+      "value": "default"
     },
     {
       "name": "CLICKHOUSE_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "analytics"
     },
     {
       "name": "SERVICE_PASSWORD_CLICKHOUSE",
@@ -120,11 +128,13 @@
     },
     {
       "name": "REDIS_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "6379"
     },
     {
       "name": "REDIS_USER",
-      "make": "input"
+      "make": "input",
+      "value": "default"
     }
   ],
   "web": [

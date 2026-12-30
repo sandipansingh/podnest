@@ -32,7 +32,8 @@
     },
     {
       "name": "NEXUS_SECURITY_RANDOMPASSWORD",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     }
   ],
   "web": [

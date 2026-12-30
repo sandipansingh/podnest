@@ -32,19 +32,23 @@
     },
     {
       "name": "MONGODB_ADVERTISED_HOSTNAME",
-      "make": "input"
+      "make": "input",
+      "value": "mongodb"
     },
     {
       "name": "MONGODB_INITIAL_PRIMARY_PORT_NUMBER",
-      "make": "input"
+      "make": "input",
+      "value": "27017"
     },
     {
       "name": "MONGODB_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "rocketchat"
     },
     {
       "name": "MONGODB_REPLICA_SET_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "rs0"
     },
     {
       "name": "SERVICE_URL_ROCKETCHAT",
@@ -56,7 +60,8 @@
     },
     {
       "name": "MAIL_URL",
-      "make": "input"
+      "make": "input",
+      "value": "test@example.com"
     }
   ],
   "web": [

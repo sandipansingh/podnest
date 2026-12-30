@@ -31,7 +31,8 @@
     },
     {
       "name": "POSTGRESQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "metabase"
     },
     {
       "name": "SERVICE_USER_POSTGRESQL",

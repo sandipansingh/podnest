@@ -65,31 +65,38 @@
     },
     {
       "name": "APP_TITLE",
-      "make": "input"
+      "make": "input",
+      "value": "LibreChat"
     },
     {
       "name": "ALLOW_EMAIL_LOGIN",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "ALLOW_REGISTRATION",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "ALLOW_SOCIAL_LOGIN",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "ALLOW_SOCIAL_REGISTRATION",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "ALLOW_PASSWORD_RESET",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "ALLOW_UNVERIFIED_EMAIL_LOGIN",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "SERVICE_PASSWORD_64_CREDS",
@@ -103,35 +110,43 @@
     },
     {
       "name": "SERVICE_ANTHROPIC_API_KEY",
-      "make": "input"
+      "make": "input",
+      "value": "user_provided"
     },
     {
       "name": "SERVICE_GOOGLE_API_KEY",
-      "make": "input"
+      "make": "input",
+      "value": "user_provided"
     },
     {
       "name": "SERVICE_OPENAI_API_KEY",
-      "make": "input"
+      "make": "input",
+      "value": "user_provided"
     },
     {
       "name": "SERVICE_ASSISTANTS_API_KEY",
-      "make": "input"
+      "make": "input",
+      "value": "user_provided"
     },
     {
       "name": "DEBUG_LOGGING",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "DEBUG_OPENAI",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "NO_INDEX",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "MEILI_NO_ANALYTICS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SERVICE_USER_POSTGRES",

@@ -39,7 +39,8 @@
     },
     {
       "name": "PENPOT_BACKEND_FLAGS",
-      "make": "input"
+      "make": "input",
+      "value": "enable-login-with-password"
     },
     {
       "name": "SERVICE_REALBASE64_64_PENPOT",
@@ -48,7 +49,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "penpot"
     },
     {
       "name": "SERVICE_USER_POSTGRES",
@@ -62,7 +64,8 @@
     },
     {
       "name": "PENPOT_TELEMETRY_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SERVICE_USER_MINIO",
@@ -76,35 +79,43 @@
     },
     {
       "name": "PENPOT_SMTP_DEFAULT_FROM",
-      "make": "input"
+      "make": "input",
+      "value": "no-reply@example.com"
     },
     {
       "name": "PENPOT_SMTP_DEFAULT_REPLY_TO",
-      "make": "input"
+      "make": "input",
+      "value": "no-reply@example.com"
     },
     {
       "name": "PENPOT_SMTP_HOST",
-      "make": "input"
+      "make": "input",
+      "value": "mailpit"
     },
     {
       "name": "PENPOT_SMTP_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "1025"
     },
     {
       "name": "PENPOT_SMTP_USERNAME",
-      "make": "input"
+      "make": "input",
+      "value": "penpot"
     },
     {
       "name": "PENPOT_SMTP_PASSWORD",
-      "make": "input"
+      "make": "input",
+      "value": "penpot"
     },
     {
       "name": "PENPOT_SMTP_TLS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "PENPOT_SMTP_SSL",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SERVICE_USER_MAILPIT",

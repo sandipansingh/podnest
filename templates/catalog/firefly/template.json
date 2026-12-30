@@ -34,7 +34,8 @@
     },
     {
       "name": "MYSQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "firefly"
     },
     {
       "name": "SERVICE_USER_MYSQL",

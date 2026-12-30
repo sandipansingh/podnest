@@ -32,7 +32,8 @@
     },
     {
       "name": "CMD_PROTOCOL_USESSL",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "SERVICE_PASSWORD_SESSIONSECRET",
@@ -41,7 +42,8 @@
     },
     {
       "name": "CMD_USECDN",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SERVICE_USER_POSTGRES",
@@ -55,15 +57,18 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "codimd-db"
     },
     {
       "name": "CMD_EMAIL",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "CMD_ALLOW_EMAIL_REGISTER",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     }
   ],
   "web": [

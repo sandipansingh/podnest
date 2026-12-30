@@ -34,47 +34,58 @@
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "UTC"
     },
     {
       "name": "SUPPORT_ANON",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "FORCE_LOGIN",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "COOKIE_MAX_AGE",
-      "make": "input"
+      "make": "input",
+      "value": "86400000"
     },
     {
       "name": "PAGE_TITLE_SUFFIX",
-      "make": "input"
+      "make": "input",
+      "value": " - Suffix"
     },
     {
       "name": "HIDE_UI_ELEMENTS",
-      "make": "input"
+      "make": "input",
+      "value": "billing,sendToDrive,supportGrist,multiAccounts,tutorials"
     },
     {
       "name": "UI_FEATURES",
-      "make": "input"
+      "make": "input",
+      "value": "helpCenter,billing,templates,createSite,multiSite,sendToDrive,tutorials,supportGrist"
     },
     {
       "name": "DEFAULT_EMAIL",
-      "make": "input"
+      "make": "input",
+      "value": "?"
     },
     {
       "name": "ORG_IN_PATH",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "OIDC_IDP_SCOPES",
-      "make": "input"
+      "make": "input",
+      "value": "openid profile email"
     },
     {
       "name": "OIDC_IDP_SKIP_END_SESSION_ENDPOINT",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "OIDC_IDP_ISSUER",
@@ -98,11 +109,13 @@
     },
     {
       "name": "HOME_INCLUDE_STATIC",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "SANDBOX_FLAVOR",
-      "make": "input"
+      "make": "input",
+      "value": "gvisor"
     },
     {
       "name": "ALLOWED_WEBHOOK_DOMAINS",
@@ -110,15 +123,18 @@
     },
     {
       "name": "COMMENTS",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "TYPEORM_TYPE",
-      "make": "input"
+      "make": "input",
+      "value": "postgres"
     },
     {
       "name": "POSTGRES_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "grist-db"
     },
     {
       "name": "SERVICE_USER_POSTGRES",
@@ -132,19 +148,23 @@
     },
     {
       "name": "TYPEORM_HOST",
-      "make": "input"
+      "make": "input",
+      "value": "postgres"
     },
     {
       "name": "TYPEORM_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "5432"
     },
     {
       "name": "TYPEORM_LOGGING",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "REDIS_URL",
-      "make": "input"
+      "make": "input",
+      "value": "redis://redis:6379"
     },
     {
       "name": "FREE_COACHING_CALL_URL",

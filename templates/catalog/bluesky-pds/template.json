@@ -47,15 +47,18 @@
     },
     {
       "name": "PDS_DATA_DIRECTORY",
-      "make": "input"
+      "make": "input",
+      "value": "/pds"
     },
     {
       "name": "PDS_BLOB_UPLOAD_LIMIT",
-      "make": "input"
+      "make": "input",
+      "value": "104857600"
     },
     {
       "name": "PDS_DID_PLC_URL",
-      "make": "input"
+      "make": "input",
+      "value": "https://plc.directory"
     },
     {
       "name": "PDS_EMAIL_FROM_ADDRESS",
@@ -67,27 +70,33 @@
     },
     {
       "name": "PDS_BSKY_APP_VIEW_URL",
-      "make": "input"
+      "make": "input",
+      "value": "https://api.bsky.app"
     },
     {
       "name": "PDS_BSKY_APP_VIEW_DID",
-      "make": "input"
+      "make": "input",
+      "value": "did:web:api.bsky.app"
     },
     {
       "name": "PDS_REPORT_SERVICE_URL",
-      "make": "input"
+      "make": "input",
+      "value": "https://mod.bsky.app/xrpc/com.atproto.moderation.createReport"
     },
     {
       "name": "PDS_REPORT_SERVICE_DID",
-      "make": "input"
+      "make": "input",
+      "value": "did:plc:ar7c4by46qjdydhdevvrndac"
     },
     {
       "name": "PDS_CRAWLERS",
-      "make": "input"
+      "make": "input",
+      "value": "https://bsky.network"
     },
     {
       "name": "LOG_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     }
   ],
   "web": [

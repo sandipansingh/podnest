@@ -38,7 +38,8 @@
     },
     {
       "name": "CONFIG_USE_ENVIRONMENT_VARIABLES",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "SERVICE_USER_POSTGRES",
@@ -52,7 +53,8 @@
     },
     {
       "name": "POSTGRESQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "traccar"
     }
   ],
   "web": [

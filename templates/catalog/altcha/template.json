@@ -30,7 +30,8 @@
     },
     {
       "name": "ALTCHA_VERSION",
-      "make": "input"
+      "make": "input",
+      "value": "1.43.0"
     },
     {
       "name": "SERVICE_PASSWORD_ALTCHA",

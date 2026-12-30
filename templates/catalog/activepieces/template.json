@@ -39,15 +39,18 @@
     },
     {
       "name": "AP_ENGINE_EXECUTABLE_PATH",
-      "make": "input"
+      "make": "input",
+      "value": "dist/packages/engine/main.js"
     },
     {
       "name": "AP_ENVIRONMENT",
-      "make": "input"
+      "make": "input",
+      "value": "prod"
     },
     {
       "name": "AP_EXECUTION_MODE",
-      "make": "input"
+      "make": "input",
+      "value": "UNSANDBOXED"
     },
     {
       "name": "SERVICE_PASSWORD_64_JWT",
@@ -56,11 +59,13 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "activepieces"
     },
     {
       "name": "POSTGRES_HOST",
-      "make": "input"
+      "make": "input",
+      "value": "postgres"
     },
     {
       "name": "SERVICE_PASSWORD_POSTGRES",
@@ -69,7 +74,8 @@
     },
     {
       "name": "POSTGRES_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "5432"
     },
     {
       "name": "SERVICE_USER_POSTGRES",
@@ -78,35 +84,43 @@
     },
     {
       "name": "REDIS_HOST",
-      "make": "input"
+      "make": "input",
+      "value": "redis"
     },
     {
       "name": "REDIS_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "6379"
     },
     {
       "name": "AP_FLOW_TIMEOUT_SECONDS",
-      "make": "input"
+      "make": "input",
+      "value": "600"
     },
     {
       "name": "AP_TELEMETRY_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "AP_TEMPLATES_SOURCE_URL",
-      "make": "input"
+      "make": "input",
+      "value": "https://cloud.activepieces.com/api/v1/flow-templates"
     },
     {
       "name": "AP_TRIGGER_DEFAULT_POLL_INTERVAL",
-      "make": "input"
+      "make": "input",
+      "value": "5"
     },
     {
       "name": "AP_SIGN_UP_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "AP_WEBHOOK_TIMEOUT_SECONDS",
-      "make": "input"
+      "make": "input",
+      "value": "30"
     }
   ],
   "web": [

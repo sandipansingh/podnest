@@ -45,11 +45,13 @@
     },
     {
       "name": "FORGEJO__migrations__ALLOW_LOCALNETWORKS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "FORGEJO_SSH_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "22222"
     },
     {
       "name": "SERVICE_HEX_64_RUNNER",
@@ -68,7 +70,8 @@
     },
     {
       "name": "FORGEJO_ADMIN_EMAIL",
-      "make": "input"
+      "make": "input",
+      "value": "admin@example.com"
     }
   ],
   "web": [

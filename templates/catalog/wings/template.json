@@ -34,7 +34,8 @@
     },
     {
       "name": "TIMEZONE",
-      "make": "input"
+      "make": "input",
+      "value": "UTC"
     },
     {
       "name": "SERVICE_USER_WINGS",

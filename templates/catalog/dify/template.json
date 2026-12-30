@@ -37,15 +37,18 @@
     },
     {
       "name": "LOG_LEVEL",
-      "make": "input"
+      "make": "input",
+      "value": "INFO"
     },
     {
       "name": "DEBUG",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "FLASK_DEBUG",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SERVICE_PASSWORD_64_SECRETKEY",
@@ -79,35 +82,43 @@
     },
     {
       "name": "INTERNAL_FILES_URL",
-      "make": "input"
+      "make": "input",
+      "value": "http://api:5001"
     },
     {
       "name": "MIGRATION_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "CONSOLE_CORS_ALLOW_ORIGINS",
-      "make": "input"
+      "make": "input",
+      "value": "*"
     },
     {
       "name": "WEB_API_CORS_ALLOW_ORIGINS",
-      "make": "input"
+      "make": "input",
+      "value": "*"
     },
     {
       "name": "SERVER_WORKER_CLASS",
-      "make": "input"
+      "make": "input",
+      "value": "gevent"
     },
     {
       "name": "GUNICORN_TIMEOUT",
-      "make": "input"
+      "make": "input",
+      "value": "360"
     },
     {
       "name": "CELERY_WORKER_AMOUNT",
-      "make": "input"
+      "make": "input",
+      "value": "4"
     },
     {
       "name": "RESPECT_XFORWARD_HEADERS_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "SERVICE_USER_POSTGRES",
@@ -126,19 +137,23 @@
     },
     {
       "name": "REDIS_KEEPALIVE",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "STORAGE_TYPE",
-      "make": "input"
+      "make": "input",
+      "value": "opendal"
     },
     {
       "name": "OPENDAL_SCHEME",
-      "make": "input"
+      "make": "input",
+      "value": "fs"
     },
     {
       "name": "OPENDAL_FS_ROOT",
-      "make": "input"
+      "make": "input",
+      "value": "storage"
     },
     {
       "name": "SERVICE_PASSWORD_WEAVIATE",
@@ -157,7 +172,8 @@
     },
     {
       "name": "PLUGIN_DAEMON_TIMEOUT",
-      "make": "input"
+      "make": "input",
+      "value": "600.0"
     },
     {
       "name": "SERVICE_PASSWORD_64_PLUGININNER",
@@ -166,15 +182,18 @@
     },
     {
       "name": "PLUGIN_MAX_PACKAGE_SIZE",
-      "make": "input"
+      "make": "input",
+      "value": "52428800"
     },
     {
       "name": "MARKETPLACE_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "MARKETPLACE_API_URL",
-      "make": "input"
+      "make": "input",
+      "value": "https://marketplace.dify.ai"
     },
     {
       "name": "SERVICE_PASSWORD_64_AGENTAPI",
@@ -183,7 +202,8 @@
     },
     {
       "name": "NEXT_PUBLIC_ENABLE_AGENT_V2",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "MAIL_TYPE",
@@ -199,7 +219,8 @@
     },
     {
       "name": "SMTP_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "465"
     },
     {
       "name": "SMTP_USERNAME",
@@ -211,11 +232,13 @@
     },
     {
       "name": "SMTP_USE_TLS",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "SMTP_OPPORTUNISTIC_TLS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "API_SENTRY_DSN",
@@ -227,15 +250,18 @@
     },
     {
       "name": "MARKETPLACE_URL",
-      "make": "input"
+      "make": "input",
+      "value": "https://marketplace.dify.ai"
     },
     {
       "name": "TEXT_GENERATION_TIMEOUT_MS",
-      "make": "input"
+      "make": "input",
+      "value": "60000"
     },
     {
       "name": "ALLOW_EMBED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "CSP_WHITELIST",
@@ -247,39 +273,48 @@
     },
     {
       "name": "NEXT_TELEMETRY_DISABLED",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "POSTGRES_MAX_CONNECTIONS",
-      "make": "input"
+      "make": "input",
+      "value": "200"
     },
     {
       "name": "POSTGRES_SHARED_BUFFERS",
-      "make": "input"
+      "make": "input",
+      "value": "128MB"
     },
     {
       "name": "POSTGRES_WORK_MEM",
-      "make": "input"
+      "make": "input",
+      "value": "4MB"
     },
     {
       "name": "POSTGRES_MAINTENANCE_WORK_MEM",
-      "make": "input"
+      "make": "input",
+      "value": "64MB"
     },
     {
       "name": "POSTGRES_EFFECTIVE_CACHE_SIZE",
-      "make": "input"
+      "make": "input",
+      "value": "4096MB"
     },
     {
       "name": "SANDBOX_GIN_MODE",
-      "make": "input"
+      "make": "input",
+      "value": "release"
     },
     {
       "name": "SANDBOX_WORKER_TIMEOUT",
-      "make": "input"
+      "make": "input",
+      "value": "15"
     },
     {
       "name": "SANDBOX_ENABLE_NETWORK",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "PIP_MIRROR_URL",
@@ -287,19 +322,23 @@
     },
     {
       "name": "FORCE_VERIFYING_SIGNATURE",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "PLUGIN_PYTHON_ENV_INIT_TIMEOUT",
-      "make": "input"
+      "make": "input",
+      "value": "120"
     },
     {
       "name": "PLUGIN_MAX_EXECUTION_TIMEOUT",
-      "make": "input"
+      "make": "input",
+      "value": "600"
     },
     {
       "name": "DIFY_AGENT_RUNTIME_BACKEND",
-      "make": "input"
+      "make": "input",
+      "value": "local"
     },
     {
       "name": "SERVICE_PASSWORD_64_AGENTSANDBOX",
@@ -317,11 +356,13 @@
     },
     {
       "name": "SHELLCTL_ENABLE_PATH_ISOLATION",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "WEAVIATE_QUERY_DEFAULTS_LIMIT",
-      "make": "input"
+      "make": "input",
+      "value": "25"
     },
     {
       "name": "SERVICE_USER_WEAVIATE",
@@ -330,7 +371,8 @@
     },
     {
       "name": "WEAVIATE_DISABLE_TELEMETRY",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     }
   ],
   "web": [

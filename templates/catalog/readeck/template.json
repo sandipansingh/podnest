@@ -29,7 +29,8 @@
     },
     {
       "name": "READECK_USE_X_FORWARDED",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     }
   ],
   "web": [

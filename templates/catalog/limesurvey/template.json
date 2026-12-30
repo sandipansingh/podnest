@@ -39,11 +39,13 @@
     },
     {
       "name": "MYSQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "limesurvey-db"
     },
     {
       "name": "LIMESURVEY_ADMIN_USER",
-      "make": "input"
+      "make": "input",
+      "value": "admin"
     },
     {
       "name": "SERVICE_PASSWORD_ADMIN",
@@ -52,11 +54,13 @@
     },
     {
       "name": "LIMESURVEY_ADMIN_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "Admin"
     },
     {
       "name": "LIMESURVEY_ADMIN_EMAIL",
-      "make": "input"
+      "make": "input",
+      "value": "admin@example.com"
     },
     {
       "name": "LIMESURVEY_FROM_EMAIL",
@@ -80,7 +84,8 @@
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "America/Jamaica"
     },
     {
       "name": "SERVICE_PASSWORD_MYSQLROOT",

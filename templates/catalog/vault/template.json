@@ -30,7 +30,8 @@
     },
     {
       "name": "VAULT_VERSION",
-      "make": "input"
+      "make": "input",
+      "value": "2.2.2"
     }
   ],
   "web": [

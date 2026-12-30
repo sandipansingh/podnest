@@ -59,7 +59,8 @@
     },
     {
       "name": "TRIGGER_WORKER_TOKEN",
-      "make": "input"
+      "make": "input",
+      "value": "file:///home/node/shared/worker_token"
     },
     {
       "name": "SERVICE_USER_POSTGRES",
@@ -73,7 +74,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "trigger-db"
     },
     {
       "name": "DEV_OTEL_EXPORTER_OTLP_ENDPOINT",
@@ -81,15 +83,18 @@
     },
     {
       "name": "DEPLOY_REGISTRY_HOST",
-      "make": "input"
+      "make": "input",
+      "value": "ghcr.io"
     },
     {
       "name": "DEPLOY_REGISTRY_PROTOCOL",
-      "make": "input"
+      "make": "input",
+      "value": "https"
     },
     {
       "name": "DEPLOY_REGISTRY_NAMESPACE",
-      "make": "input"
+      "make": "input",
+      "value": "trigger"
     },
     {
       "name": "OBJECT_STORE_BASE_URL",
@@ -115,11 +120,13 @@
     },
     {
       "name": "DEFAULT_ORG_EXECUTION_CONCURRENCY_LIMIT",
-      "make": "input"
+      "make": "input",
+      "value": "300"
     },
     {
       "name": "DEFAULT_ENV_EXECUTION_CONCURRENCY_LIMIT",
-      "make": "input"
+      "make": "input",
+      "value": "100"
     },
     {
       "name": "AUTH_GITHUB_CLIENT_ID",
@@ -131,7 +138,8 @@
     },
     {
       "name": "EMAIL_TRANSPORT",
-      "make": "input"
+      "make": "input",
+      "value": "smtp"
     },
     {
       "name": "RESEND_API_KEY",
@@ -175,11 +183,13 @@
     },
     {
       "name": "INTERNAL_OTEL_TRACE_LOGGING_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "0"
     },
     {
       "name": "TRIGGER_TELEMETRY_DISABLED",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "TRIGGER_WORKLOAD_API_DOMAIN",
@@ -191,7 +201,8 @@
     },
     {
       "name": "DOCKER_AUTOREMOVE_EXITED_CONTAINERS",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "DEPLOY_REGISTRY_USERNAME",
@@ -203,35 +214,43 @@
     },
     {
       "name": "SUPERVISOR_DEBUG",
-      "make": "input"
+      "make": "input",
+      "value": "0"
     },
     {
       "name": "POST",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "CONTAINERS",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "IMAGES",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "INFO",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "NETWORKS",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "AUTH",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "DISTRIBUTION",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     }
   ],
   "web": [

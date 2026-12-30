@@ -28,19 +28,23 @@
     },
     {
       "name": "HBOX_OPTIONS_ALLOW_REGISTRATION",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "HBOX_LOG_LEVEL",
-      "make": "input"
+      "make": "input",
+      "value": "info"
     },
     {
       "name": "HBOX_LOG_FORMAT",
-      "make": "input"
+      "make": "input",
+      "value": "text"
     },
     {
       "name": "HBOX_WEB_MAX_UPLOAD_SIZE",
-      "make": "input"
+      "make": "input",
+      "value": "10"
     },
     {
       "name": "HBOX_MAILER_HOST",
@@ -48,7 +52,8 @@
     },
     {
       "name": "HBOX_MAILER_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "587"
     },
     {
       "name": "HBOX_MAILER_USERNAME",

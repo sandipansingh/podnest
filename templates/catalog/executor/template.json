@@ -31,31 +31,38 @@
     },
     {
       "name": "EXECUTOR_VERSION",
-      "make": "input"
+      "make": "input",
+      "value": "1.6.10"
     },
     {
       "name": "EXECUTOR_HOST",
-      "make": "input"
+      "make": "input",
+      "value": "0.0.0.0"
     },
     {
       "name": "PORT",
-      "make": "input"
+      "make": "input",
+      "value": "4788"
     },
     {
       "name": "EXECUTOR_DB_PATH",
-      "make": "input"
+      "make": "input",
+      "value": "/data/data.db"
     },
     {
       "name": "EXECUTOR_ORG_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "Default"
     },
     {
       "name": "EXECUTOR_ORG_SLUG",
-      "make": "input"
+      "make": "input",
+      "value": "default"
     },
     {
       "name": "EXECUTOR_ALLOW_LOCAL_NETWORK",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     }
   ],
   "web": [

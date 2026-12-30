@@ -69,7 +69,8 @@
     },
     {
       "name": "TELEMETRY_OPTIN",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     }
   ],
   "web": [

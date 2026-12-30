@@ -32,7 +32,8 @@
     },
     {
       "name": "CELLD_VERSION",
-      "make": "input"
+      "make": "input",
+      "value": "v0.6.3"
     },
     {
       "name": "CELLD_BUCKET",
@@ -45,7 +46,8 @@
     },
     {
       "name": "AWS_REGION",
-      "make": "input"
+      "make": "input",
+      "value": "us-east-1"
     },
     {
       "name": "AWS_ACCESS_KEY_ID",
@@ -63,7 +65,8 @@
     },
     {
       "name": "RUST_LOG",
-      "make": "input"
+      "make": "input",
+      "value": "info"
     }
   ],
   "web": [

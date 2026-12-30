@@ -39,11 +39,13 @@
     },
     {
       "name": "SYNAPSE_REPORT_STATS",
-      "make": "input"
+      "make": "input",
+      "value": "no"
     },
     {
       "name": "ENABLE_REGISTRATION",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SERVICE_USER_ADMIN",

@@ -31,7 +31,8 @@
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "Europe/Berlin"
     }
   ],
   "web": [

@@ -55,11 +55,13 @@
     },
     {
       "name": "POSTGRES_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "5432"
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "teable"
     },
     {
       "name": "SERVICE_PASSWORD_REDIS",

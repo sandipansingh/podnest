@@ -48,7 +48,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "langfuse-db"
     },
     {
       "name": "SERVICE_PASSWORD_SALT",
@@ -62,11 +63,13 @@
     },
     {
       "name": "TELEMETRY_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SERVICE_USER_CLICKHOUSE",
@@ -80,15 +83,18 @@
     },
     {
       "name": "LANGFUSE_USE_AZURE_BLOB",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "LANGFUSE_S3_EVENT_UPLOAD_BUCKET",
-      "make": "input"
+      "make": "input",
+      "value": "langfuse"
     },
     {
       "name": "LANGFUSE_S3_EVENT_UPLOAD_REGION",
-      "make": "input"
+      "make": "input",
+      "value": "auto"
     },
     {
       "name": "LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID",
@@ -104,19 +110,23 @@
     },
     {
       "name": "LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "LANGFUSE_S3_EVENT_UPLOAD_PREFIX",
-      "make": "input"
+      "make": "input",
+      "value": "events/"
     },
     {
       "name": "LANGFUSE_S3_MEDIA_UPLOAD_BUCKET",
-      "make": "input"
+      "make": "input",
+      "value": "langfuse"
     },
     {
       "name": "LANGFUSE_S3_MEDIA_UPLOAD_REGION",
-      "make": "input"
+      "make": "input",
+      "value": "auto"
     },
     {
       "name": "LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID",
@@ -132,27 +142,33 @@
     },
     {
       "name": "LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "LANGFUSE_S3_MEDIA_UPLOAD_PREFIX",
-      "make": "input"
+      "make": "input",
+      "value": "media/"
     },
     {
       "name": "LANGFUSE_S3_BATCH_EXPORT_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "LANGFUSE_S3_BATCH_EXPORT_BUCKET",
-      "make": "input"
+      "make": "input",
+      "value": "langfuse"
     },
     {
       "name": "LANGFUSE_S3_BATCH_EXPORT_PREFIX",
-      "make": "input"
+      "make": "input",
+      "value": "exports/"
     },
     {
       "name": "LANGFUSE_S3_BATCH_EXPORT_REGION",
-      "make": "input"
+      "make": "input",
+      "value": "auto"
     },
     {
       "name": "LANGFUSE_S3_BATCH_EXPORT_ENDPOINT",
@@ -172,15 +188,18 @@
     },
     {
       "name": "LANGFUSE_S3_BATCH_EXPORT_FORCE_PATH_STYLE",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "LANGFUSE_INGESTION_QUEUE_DELAY_MS",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "LANGFUSE_INGESTION_CLICKHOUSE_WRITE_INTERVAL_MS",
-      "make": "input"
+      "make": "input",
+      "value": "1000"
     },
     {
       "name": "SERVICE_PASSWORD_REDIS",
@@ -189,7 +208,8 @@
     },
     {
       "name": "EMAIL_FROM_ADDRESS",
-      "make": "input"
+      "make": "input",
+      "value": "admin@example.com"
     },
     {
       "name": "SMTP_CONNECTION_URL",
@@ -202,31 +222,38 @@
     },
     {
       "name": "AUTH_DISABLE_SIGNUP",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "HOSTNAME",
-      "make": "input"
+      "make": "input",
+      "value": "0.0.0.0"
     },
     {
       "name": "LANGFUSE_INIT_ORG_ID",
-      "make": "input"
+      "make": "input",
+      "value": "my-org"
     },
     {
       "name": "LANGFUSE_INIT_ORG_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "My Org"
     },
     {
       "name": "LANGFUSE_INIT_PROJECT_ID",
-      "make": "input"
+      "make": "input",
+      "value": "my-project"
     },
     {
       "name": "LANGFUSE_INIT_PROJECT_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "My Project"
     },
     {
       "name": "LANGFUSE_INIT_USER_EMAIL",
-      "make": "input"
+      "make": "input",
+      "value": "admin@example.com"
     },
     {
       "name": "SERVICE_USER_LANGFUSE",
@@ -244,7 +271,8 @@
     },
     {
       "name": "CLICKHOUSE_DB",
-      "make": "input"
+      "make": "input",
+      "value": "default"
     }
   ],
   "web": [

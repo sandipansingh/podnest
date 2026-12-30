@@ -47,11 +47,13 @@
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "UTC"
     },
     {
       "name": "LOG_LEVEL",
-      "make": "input"
+      "make": "input",
+      "value": "info"
     },
     {
       "name": "JVB_ADVERTISE_IPS",
@@ -59,7 +61,8 @@
     },
     {
       "name": "JVB_STUN_SERVERS",
-      "make": "input"
+      "make": "input",
+      "value": "stun.l.google.com:19302"
     }
   ],
   "web": [

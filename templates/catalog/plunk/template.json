@@ -48,7 +48,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "plunk"
     },
     {
       "name": "SERVICE_PASSWORD_64_JWTSECRET",
@@ -80,15 +81,18 @@
     },
     {
       "name": "SES_CONFIGURATION_SET",
-      "make": "input"
+      "make": "input",
+      "value": "plunk-configuration-set"
     },
     {
       "name": "DISABLE_SIGNUPS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "AUTO_PROJECT_DISABLE",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "S3_ENDPOINT",
@@ -104,7 +108,8 @@
     },
     {
       "name": "S3_BUCKET",
-      "make": "input"
+      "make": "input",
+      "value": "uploads"
     },
     {
       "name": "S3_PUBLIC_URL",

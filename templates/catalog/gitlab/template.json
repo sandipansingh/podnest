@@ -48,11 +48,13 @@
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "UTC"
     },
     {
       "name": "GITLAB_TIMEZONE",
-      "make": "input"
+      "make": "input",
+      "value": "UTC"
     },
     {
       "name": "SERVICE_PASSWORD_GITLAB",
@@ -65,7 +67,8 @@
     },
     {
       "name": "GITLAB_SMTP_ENABLE",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "GITLAB_SMTP_ADDRESS",
@@ -73,7 +76,8 @@
     },
     {
       "name": "GITLAB_SMTP_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "587"
     },
     {
       "name": "GITLAB_SMTP_USER_NAME",
@@ -89,11 +93,13 @@
     },
     {
       "name": "GITLAB_STARTTLS_AUTO",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "GITLAB_SMTP_TLS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "GITLAB_EMAIL_FROM",

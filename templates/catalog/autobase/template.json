@@ -48,11 +48,13 @@
     },
     {
       "name": "PG_CONSOLE_LOGGER_LEVEL",
-      "make": "input"
+      "make": "input",
+      "value": "info"
     },
     {
       "name": "CORS_ORIGIN",
-      "make": "input"
+      "make": "input",
+      "value": "*"
     }
   ],
   "web": [

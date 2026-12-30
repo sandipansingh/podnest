@@ -40,11 +40,13 @@
     },
     {
       "name": "POSTGRES_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "newapi"
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "Asia/Shanghai"
     },
     {
       "name": "SERVICE_BASE64_64_SESSIONSECRET",
@@ -53,7 +55,8 @@
     },
     {
       "name": "ERROR_LOG_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     }
   ],
   "web": [

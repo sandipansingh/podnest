@@ -31,27 +31,33 @@
     },
     {
       "name": "NB_MANAGEMENT_URL",
-      "make": "input"
+      "make": "input",
+      "value": "https://api.netbird.io:443"
     },
     {
       "name": "NB_ENABLE_ROSENPASS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "NB_LAZY_CONN",
-      "make": "input"
+      "make": "input",
+      "value": "off"
     },
     {
       "name": "NB_LOG_LEVEL",
-      "make": "input"
+      "make": "input",
+      "value": "info"
     },
     {
       "name": "NB_DISABLE_DNS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "NB_ALLOW_SERVER_SSH",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     }
   ],
   "web": [],

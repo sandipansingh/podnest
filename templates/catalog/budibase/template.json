@@ -61,7 +61,8 @@
     },
     {
       "name": "BUDIBASE_ENVIRONMENT",
-      "make": "input"
+      "make": "input",
+      "value": "PRODUCTION"
     },
     {
       "name": "SERVICE_BASE64_64_BUDIBASEAPI",
@@ -80,7 +81,8 @@
     },
     {
       "name": "ENABLE_ANALYTICS",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "SERVICE_PASSWORD_REDIS",

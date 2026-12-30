@@ -95,7 +95,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "documenso-db"
     },
     {
       "name": "SERVICE_PASSWORD_DOCUMENSO",
@@ -104,35 +105,43 @@
     },
     {
       "name": "CERT_VALID_DAYS",
-      "make": "input"
+      "make": "input",
+      "value": "365"
     },
     {
       "name": "CERT_INFO_COUNTRY_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "DO"
     },
     {
       "name": "CERT_INFO_STATE_OR_PROVIDENCE",
-      "make": "input"
+      "make": "input",
+      "value": "Santiago"
     },
     {
       "name": "CERT_INFO_LOCALITY_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "Santiago"
     },
     {
       "name": "CERT_INFO_ORGANIZATION_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "Example INC"
     },
     {
       "name": "CERT_INFO_ORGANIZATIONAL_UNIT",
-      "make": "input"
+      "make": "input",
+      "value": "IT Department"
     },
     {
       "name": "CERT_INFO_EMAIL",
-      "make": "input"
+      "make": "input",
+      "value": "example@gmail.com"
     },
     {
       "name": "DISABLE_LOGIN",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     }
   ],
   "web": [

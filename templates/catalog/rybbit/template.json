@@ -54,19 +54,23 @@
     },
     {
       "name": "DISABLE_SIGNUP",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "DISABLE_TELEMETRY",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "CLICKHOUSE_USER",
-      "make": "input"
+      "make": "input",
+      "value": "default"
     },
     {
       "name": "CLICKHOUSE_DB",
-      "make": "input"
+      "make": "input",
+      "value": "analytics"
     },
     {
       "name": "SERVICE_PASSWORD_REDIS",
@@ -75,11 +79,13 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "analytics"
     },
     {
       "name": "POSTGRES_USER",
-      "make": "input"
+      "make": "input",
+      "value": "frog"
     }
   ],
   "web": [

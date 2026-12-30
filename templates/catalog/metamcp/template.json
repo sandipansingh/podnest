@@ -31,11 +31,13 @@
     },
     {
       "name": "POSTGRES_HOST",
-      "make": "input"
+      "make": "input",
+      "value": "postgres"
     },
     {
       "name": "POSTGRES_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "5432"
     },
     {
       "name": "SERVICE_USER_POSTGRES",
@@ -49,7 +51,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "metamcp_db"
     },
     {
       "name": "SERVICE_URL_METAMCP",
@@ -62,7 +65,8 @@
     },
     {
       "name": "TRANSFORM_LOCALHOST_TO_DOCKER_INTERNAL",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     }
   ],
   "web": [

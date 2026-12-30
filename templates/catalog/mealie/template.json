@@ -29,27 +29,33 @@
     },
     {
       "name": "ALLOW_SIGNUP",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "PUID",
-      "make": "input"
+      "make": "input",
+      "value": "1000"
     },
     {
       "name": "PGID",
-      "make": "input"
+      "make": "input",
+      "value": "1000"
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "Europe/Berlin"
     },
     {
       "name": "MAX_WORKERS",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "WEB_CONCURRENCY",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     }
   ],
   "web": [

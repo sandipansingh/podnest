@@ -39,7 +39,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "tolgee"
     },
     {
       "name": "SERVICE_USER_POSTGRESQL",
@@ -53,7 +54,8 @@
     },
     {
       "name": "POSTGRESQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "tolgee"
     }
   ],
   "web": [

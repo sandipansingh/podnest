@@ -30,7 +30,8 @@
     },
     {
       "name": "MYSQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "cells"
     },
     {
       "name": "SERVICE_USER_MYSQL",

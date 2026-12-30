@@ -39,7 +39,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "cloudreve-db"
     },
     {
       "name": "SERVICE_PASSWORD_REDIS",

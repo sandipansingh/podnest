@@ -64,7 +64,7 @@ test("turns magic variables into generated values", () => {
 
 test("lists what a person may or must fill in", () => {
   assert.deepEqual(variable("MAIL_HOST"), { name: "MAIL_HOST", make: "input" });
-  assert.deepEqual(variable("TZ"), { name: "TZ", make: "input" });
+  assert.deepEqual(variable("TZ"), { name: "TZ", make: "input", value: "UTC" });
   assert.deepEqual(variable("NEEDED"), { name: "NEEDED", make: "input", required: true });
   assert.deepEqual(variable("PREFILLED"), { name: "PREFILLED", make: "input", required: true, value: "3000" });
   assert.deepEqual(variable("OPTIONAL"), { name: "OPTIONAL", make: "input" });
@@ -110,4 +110,9 @@ test("reads a declaration written with an empty value", () => {
   const t = convertCoolify({ slug: "p", commit: "c", text: "services:\n  a:\n    image: x\n    environment:\n      SERVICE_URL_A_7880: ''\n" });
   assert.equal(t.compose.services.a.environment.SERVICE_URL_A_7880, "${SERVICE_URL_A_7880}");
   assert.ok(t.variables.some((v) => v.name === "SERVICE_FQDN_A" && v.make === "domain"));
+});
+
+test("gives a default written in one place to every place, as Coolify does", () => {
+  const t = convertCoolify({ slug: "p", commit: "c", text: "services:\n  a:\n    image: x\n    environment: ['D=${DB}']\n  b:\n    image: y\n    environment: ['D=${DB-ghost}', 'E=${DB:-other}']\n" });
+  assert.deepEqual(t.variables.find((v) => v.name === "DB"), { name: "DB", make: "input", value: "ghost" });
 });

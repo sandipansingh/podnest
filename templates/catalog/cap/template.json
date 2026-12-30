@@ -41,7 +41,8 @@
     },
     {
       "name": "MYSQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "planetscale"
     },
     {
       "name": "SERVICE_URL_CAP",
@@ -89,7 +90,8 @@
     },
     {
       "name": "S3_PATH_STYLE",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "CAP_AWS_ENDPOINT",
@@ -103,7 +105,8 @@
     },
     {
       "name": "MYSQL_ALLOW_EMPTY_PASSWORD",
-      "make": "input"
+      "make": "input",
+      "value": "yes"
     }
   ],
   "web": [

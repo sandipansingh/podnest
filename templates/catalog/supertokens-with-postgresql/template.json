@@ -50,7 +50,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "supertokens"
     }
   ],
   "web": [

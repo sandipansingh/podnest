@@ -49,7 +49,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "ente_db"
     },
     {
       "name": "SERVICE_USER_POSTGRES",
@@ -63,7 +64,8 @@
     },
     {
       "name": "ENTE_HTTP_USE_TLS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SERVICE_URL_ALBUMS",
@@ -100,11 +102,13 @@
     },
     {
       "name": "ENTE_INTERNAL_ADMIN",
-      "make": "input"
+      "make": "input",
+      "value": "1580559962386438"
     },
     {
       "name": "ENTE_INTERNAL_DISABLE_REGISTRATION",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "ENTE_SMTP_HOST",

@@ -34,15 +34,18 @@
     },
     {
       "name": "DOCLING_SERVE_ENABLE_UI",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "DOCLING_SERVE_LOG_LEVEL",
-      "make": "input"
+      "make": "input",
+      "value": "WARNING"
     },
     {
       "name": "DOCLING_NUM_THREADS",
-      "make": "input"
+      "make": "input",
+      "value": "4"
     }
   ],
   "web": [

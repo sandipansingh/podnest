@@ -51,7 +51,8 @@
     },
     {
       "name": "LIVEKIT_USE_EXTERNAL_IP",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     }
   ],
   "web": [

@@ -28,7 +28,8 @@
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "UTC"
     },
     {
       "name": "SERVICE_PASSWORD_SIYUAN",

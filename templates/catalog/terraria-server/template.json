@@ -20,23 +20,28 @@
   "variables": [
     {
       "name": "WORLDPATH",
-      "make": "input"
+      "make": "input",
+      "value": "/root/.local/share/Terraria/Worlds"
     },
     {
       "name": "AUTOCREATE",
-      "make": "input"
+      "make": "input",
+      "value": "2"
     },
     {
       "name": "WORLD",
-      "make": "input"
+      "make": "input",
+      "value": "world1.wld"
     },
     {
       "name": "DIFFICULTY",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "MAXPLAYERS",
-      "make": "input"
+      "make": "input",
+      "value": "8"
     },
     {
       "name": "SERVICE_PASSWORD_TERRARIA",
@@ -45,15 +50,18 @@
     },
     {
       "name": "MOTD",
-      "make": "input"
+      "make": "input",
+      "value": "Welcome to the server!"
     },
     {
       "name": "LANGUAGE",
-      "make": "input"
+      "make": "input",
+      "value": "en/US"
     },
     {
       "name": "SECURE",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     }
   ],
   "web": [],

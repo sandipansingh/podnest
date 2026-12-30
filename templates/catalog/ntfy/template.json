@@ -34,71 +34,88 @@
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "UTC"
     },
     {
       "name": "NTFY_BEHIND_PROXY",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "UPSTREAM_BASE_URL",
-      "make": "input"
+      "make": "input",
+      "value": "https://ntfy.sh"
     },
     {
       "name": "NTFY_ENABLE_SIGNUP",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "NTFY_ENABLE_LOGIN",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "NTFY_CACHE_DURATION",
-      "make": "input"
+      "make": "input",
+      "value": "24h"
     },
     {
       "name": "NTFY_ATTACHMENT_TOTAL_SIZE_LIMIT",
-      "make": "input"
+      "make": "input",
+      "value": "1G"
     },
     {
       "name": "NTFY_ATTACHMENT_FILE_SIZE_LIMIT",
-      "make": "input"
+      "make": "input",
+      "value": "10M"
     },
     {
       "name": "NTFY_ATTACHMENT_EXPIRY_DURATION",
-      "make": "input"
+      "make": "input",
+      "value": "24h"
     },
     {
       "name": "NTFY_SMTP_SENDER_ADDR",
-      "make": "input"
+      "make": "input",
+      "value": "smtp.your-domain.de"
     },
     {
       "name": "NTFY_SMTP_SENDER_USER",
-      "make": "input"
+      "make": "input",
+      "value": "no-reply@de"
     },
     {
       "name": "NTFY_SMTP_SENDER_PASS",
-      "make": "input"
+      "make": "input",
+      "value": "password"
     },
     {
       "name": "NTFY_SMTP_SENDER_FROM",
-      "make": "input"
+      "make": "input",
+      "value": "no-reply@de"
     },
     {
       "name": "NTFY_KEEPALIVE_INTERVAL",
-      "make": "input"
+      "make": "input",
+      "value": "5m"
     },
     {
       "name": "NTFY_MANAGER_INTERVAL",
-      "make": "input"
+      "make": "input",
+      "value": "5m"
     },
     {
       "name": "NTFY_VISITOR_MESSAGE_DAILY_LIMIT",
-      "make": "input"
+      "make": "input",
+      "value": "100"
     },
     {
       "name": "NTFY_VISITOR_ATTACHMENT_DAILY_BANDWIDTH_LIMIT",
-      "make": "input"
+      "make": "input",
+      "value": "1G"
     },
     {
       "name": "UPSTREAM_ACCESS_TOKEN",
@@ -106,7 +123,8 @@
     },
     {
       "name": "NTFY_AUTH_DEFAULT_ACCESS",
-      "make": "input"
+      "make": "input",
+      "value": "read-write"
     },
     {
       "name": "NTFY_WEB_PUSH_PUBLIC_KEY",

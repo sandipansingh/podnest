@@ -33,11 +33,13 @@
     },
     {
       "name": "PIHOLE_DNS_BIND_ADDRESS",
-      "make": "input"
+      "make": "input",
+      "value": "127.0.0.1"
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "Europe/London"
     },
     {
       "name": "SERVICE_PASSWORD_PIHOLE",
@@ -46,7 +48,8 @@
     },
     {
       "name": "FTLCONF_dns_listeningMode",
-      "make": "input"
+      "make": "input",
+      "value": "all"
     }
   ],
   "web": [

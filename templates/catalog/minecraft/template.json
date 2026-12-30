@@ -20,119 +20,148 @@
   "variables": [
     {
       "name": "PORT",
-      "make": "input"
+      "make": "input",
+      "value": "25565"
     },
     {
       "name": "MINECRAFT_VERSION",
-      "make": "input"
+      "make": "input",
+      "value": "latest"
     },
     {
       "name": "MINECRAFT_TYPE",
-      "make": "input"
+      "make": "input",
+      "value": "VANILLA"
     },
     {
       "name": "MINECRAFT_SERVER_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "Minecraft Server"
     },
     {
       "name": "MINECRAFT_MOTD",
-      "make": "input"
+      "make": "input",
+      "value": "Minecraft Server powered by §aCoolify§r"
     },
     {
       "name": "MINECRAFT_DIFFICULTY",
-      "make": "input"
+      "make": "input",
+      "value": "normal"
     },
     {
       "name": "MINECRAFT_MAX_PLAYERS",
-      "make": "input"
+      "make": "input",
+      "value": "10"
     },
     {
       "name": "MINECRAFT_MAX_WORLD_SIZE",
-      "make": "input"
+      "make": "input",
+      "value": "10000"
     },
     {
       "name": "MINECRAFT_VIEW_DISTANCE",
-      "make": "input"
+      "make": "input",
+      "value": "10"
     },
     {
       "name": "MINECRAFT_MAX_BUILD_HEIGHT",
-      "make": "input"
+      "make": "input",
+      "value": "256"
     },
     {
       "name": "MINECRAFT_MAX_TICK_TIME",
-      "make": "input"
+      "make": "input",
+      "value": "60000"
     },
     {
       "name": "MINECRAFT_ALLOW_NETHER",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "MINECRAFT_ANNOUNCE_PLAYER_ACHIEVEMENTS",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "MINECRAFT_GENERATE_STRUCTURES",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "MINECRAFT_PVP",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "MINECRAFT_GAME_MODE",
-      "make": "input"
+      "make": "input",
+      "value": "survival"
     },
     {
       "name": "MINECRAFT_FORCE_GAMEMODE",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "MINECRAFT_HARDCORE",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "MINECRAFT_ENABLE_COMMAND_BLOCK",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "MINECRAFT_SPAWN_ANIMALS",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "MINECRAFT_SPAWN_MONSTERS",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "MINECRAFT_SPAWN_NPCS",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "MINECRAFT_SNOOPER_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "MINECRAFT_ONLINE_MODE",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "MINECRAFT_PLAYER_IDLE_TIMEOUT",
-      "make": "input"
+      "make": "input",
+      "value": "0"
     },
     {
       "name": "MINECRAFT_INIT_MEMORY",
-      "make": "input"
+      "make": "input",
+      "value": "256M"
     },
     {
       "name": "MINECRAFT_MAX_MEMORY",
-      "make": "input"
+      "make": "input",
+      "value": "1G"
     },
     {
       "name": "MINECRAFT_GUI",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "MINECRAFT_ENABLE_AUTOPAUSE",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SERVICE_PASSWORD_RCON",

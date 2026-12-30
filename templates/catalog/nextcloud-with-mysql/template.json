@@ -30,11 +30,13 @@
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "Europe/Paris"
     },
     {
       "name": "MYSQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "nextcloud"
     },
     {
       "name": "SERVICE_USER_MYSQL",

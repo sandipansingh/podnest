@@ -38,7 +38,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "faraday"
     }
   ],
   "web": [

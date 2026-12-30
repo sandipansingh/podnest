@@ -36,7 +36,8 @@
     },
     {
       "name": "MYSQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "mixpost_db"
     },
     {
       "name": "SERVICE_USER_MYSQL",
@@ -50,7 +51,8 @@
     },
     {
       "name": "SSL_EMAIL",
-      "make": "input"
+      "make": "input",
+      "value": "user@example.com"
     },
     {
       "name": "SERVICE_PASSWORD_ADMIN",

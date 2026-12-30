@@ -33,11 +33,13 @@
     },
     {
       "name": "LOG_LEVEL",
-      "make": "input"
+      "make": "input",
+      "value": "info"
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "America/Toronto"
     }
   ],
   "web": [

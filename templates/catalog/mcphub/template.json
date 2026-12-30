@@ -46,7 +46,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "mcphub"
     },
     {
       "name": "SERVICE_PASSWORD_ADMIN",
@@ -65,11 +66,13 @@
     },
     {
       "name": "SMART_ROUTING_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "OPENAI_API_BASE_URL",
-      "make": "input"
+      "make": "input",
+      "value": "https://api.openai.com/v1"
     },
     {
       "name": "OPENAI_API_KEY",
@@ -77,7 +80,8 @@
     },
     {
       "name": "EMBEDDING_MODEL",
-      "make": "input"
+      "make": "input",
+      "value": "text-embedding-3-small"
     }
   ],
   "web": [

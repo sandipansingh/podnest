@@ -32,7 +32,8 @@
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "Etc/UTC"
     },
     {
       "name": "SERVICE_USER_MARIADB",
@@ -51,7 +52,8 @@
     },
     {
       "name": "MYSQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "uptime-kuma-db"
     }
   ],
   "web": [

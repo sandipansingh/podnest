@@ -29,19 +29,23 @@
     },
     {
       "name": "AUTH_AUTOVERIFY",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "AUTH_SIGNUP",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "COLONEL",
-      "make": "input"
+      "make": "input",
+      "value": "admin@example.com"
     },
     {
       "name": "HOST",
-      "make": "input"
+      "make": "input",
+      "value": "localhost"
     },
     {
       "name": "SERVICE_PASSWORD_REDIS",
@@ -55,7 +59,8 @@
     },
     {
       "name": "SSL",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     }
   ],
   "web": [

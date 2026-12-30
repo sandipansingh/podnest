@@ -47,51 +47,63 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "portabase"
     },
     {
       "name": "PROJECT_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "Portabase"
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "Europe/Paris"
     },
     {
       "name": "LOG_LEVEL",
-      "make": "input"
+      "make": "input",
+      "value": "info"
     },
     {
       "name": "RETENTION_CRON",
-      "make": "input"
+      "make": "input",
+      "value": "0 7 * * *"
     },
     {
       "name": "STALE_BACKUP_THRESHOLD_HOURS",
-      "make": "input"
+      "make": "input",
+      "value": "6"
     },
     {
       "name": "BACKUP_FOLDER_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "backups"
     },
     {
       "name": "TELEMETRY",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "SKIP_ONBOARDING",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "API_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "OPENAPI_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "MCP_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SMTP_HOST",
@@ -115,7 +127,8 @@
     },
     {
       "name": "SMTP_SECURE",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "POSTGRES_USER",

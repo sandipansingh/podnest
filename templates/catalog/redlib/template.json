@@ -27,87 +27,108 @@
     },
     {
       "name": "REDLIB_SFW_ONLY",
-      "make": "input"
+      "make": "input",
+      "value": "off"
     },
     {
       "name": "REDLIB_BANNER",
-      "make": "input"
+      "make": "input",
+      "value": "\"\""
     },
     {
       "name": "REDLIB_ROBOTS_DISABLE_INDEXING",
-      "make": "input"
+      "make": "input",
+      "value": "off"
     },
     {
       "name": "REDLIB_DEFAULT_FRONT_PAGE",
-      "make": "input"
+      "make": "input",
+      "value": "worldnews"
     },
     {
       "name": "REDLIB_PUSHSHIFT_FRONTEND",
-      "make": "input"
+      "make": "input",
+      "value": "undelete.pullpush.io"
     },
     {
       "name": "REDLIB_DEFAULT_LAYOUT",
-      "make": "input"
+      "make": "input",
+      "value": "card"
     },
     {
       "name": "REDLIB_DEFAULT_WIDE",
-      "make": "input"
+      "make": "input",
+      "value": "off"
     },
     {
       "name": "REDLIB_DEFAULT_POST_SORT",
-      "make": "input"
+      "make": "input",
+      "value": "hot"
     },
     {
       "name": "REDLIB_DEFAULT_COMMENT_SORT",
-      "make": "input"
+      "make": "input",
+      "value": "confidence"
     },
     {
       "name": "REDLIB_DEFAULT_BLUR_SPOILER",
-      "make": "input"
+      "make": "input",
+      "value": "off"
     },
     {
       "name": "REDLIB_DEFAULT_SHOW_NSFW",
-      "make": "input"
+      "make": "input",
+      "value": "off"
     },
     {
       "name": "REDLIB_DEFAULT_BLUR_NSFW",
-      "make": "input"
+      "make": "input",
+      "value": "off"
     },
     {
       "name": "REDLIB_DEFAULT_USE_HLS",
-      "make": "input"
+      "make": "input",
+      "value": "off"
     },
     {
       "name": "REDLIB_DEFAULT_HIDE_HLS_NOTIFICATION",
-      "make": "input"
+      "make": "input",
+      "value": "off"
     },
     {
       "name": "REDLIB_DEFAULT_AUTOPLAY_VIDEOS",
-      "make": "input"
+      "make": "input",
+      "value": "off"
     },
     {
       "name": "REDLIB_DEFAULT_SUBSCRIPTIONS",
-      "make": "input"
+      "make": "input",
+      "value": "\"\""
     },
     {
       "name": "REDLIB_DEFAULT_HIDE_AWARDS",
-      "make": "input"
+      "make": "input",
+      "value": "off"
     },
     {
       "name": "REDLIB_DEFAULT_HIDE_SIDEBAR_AND_SUMMARY",
-      "make": "input"
+      "make": "input",
+      "value": "off"
     },
     {
       "name": "REDLIB_DEFAULT_DISABLE_VISIT_REDDIT_CONFIRMATION",
-      "make": "input"
+      "make": "input",
+      "value": "off"
     },
     {
       "name": "REDLIB_DEFAULT_HIDE_SCORE",
-      "make": "input"
+      "make": "input",
+      "value": "off"
     },
     {
       "name": "REDLIB_DEFAULT_FIXED_NAVBAR",
-      "make": "input"
+      "make": "input",
+      "value": "on"
     }
   ],
   "web": [

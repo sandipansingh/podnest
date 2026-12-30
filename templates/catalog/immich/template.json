@@ -35,7 +35,8 @@
     },
     {
       "name": "IMMICH_VERSION",
-      "make": "input"
+      "make": "input",
+      "value": "v3.4.1"
     },
     {
       "name": "SERVICE_PASSWORD_POSTGRES",
@@ -49,15 +50,18 @@
     },
     {
       "name": "DB_DATABASE_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "immich"
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "Etc/UTC"
     },
     {
       "name": "DB_STORAGE_TYPE",
-      "make": "input"
+      "make": "input",
+      "value": "SSD"
     }
   ],
   "web": [

@@ -42,11 +42,13 @@
     },
     {
       "name": "API_RATE_LIMITING_TTL",
-      "make": "input"
+      "make": "input",
+      "value": "100"
     },
     {
       "name": "API_RATE_LIMITING_LIMIT",
-      "make": "input"
+      "make": "input",
+      "value": "100"
     },
     {
       "name": "SERVICE_PASSWORD_POSTGRES",
@@ -60,27 +62,33 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "twenty-db"
     },
     {
       "name": "IS_SIGN_UP_DISABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "PASSWORD_RESET_TOKEN_EXPIRES_IN",
-      "make": "input"
+      "make": "input",
+      "value": "5m"
     },
     {
       "name": "WORKSPACE_INACTIVE_DAYS_BEFORE_NOTIFICATION",
-      "make": "input"
+      "make": "input",
+      "value": "7"
     },
     {
       "name": "WORKSPACE_INACTIVE_DAYS_BEFORE_DELETION",
-      "make": "input"
+      "make": "input",
+      "value": "21"
     },
     {
       "name": "STORAGE_TYPE",
-      "make": "input"
+      "make": "input",
+      "value": "local"
     },
     {
       "name": "STORAGE_S3_REGION",
@@ -116,7 +124,8 @@
     },
     {
       "name": "EMAIL_DRIVER",
-      "make": "input"
+      "make": "input",
+      "value": "logger"
     },
     {
       "name": "EMAIL_SMTP_HOST",
@@ -136,11 +145,13 @@
     },
     {
       "name": "DEBUG_MODE",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "TELEMETRY_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     }
   ],
   "web": [

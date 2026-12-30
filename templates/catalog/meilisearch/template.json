@@ -31,11 +31,13 @@
     },
     {
       "name": "MEILI_NO_ANALYTICS",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "MEILI_ENV",
-      "make": "input"
+      "make": "input",
+      "value": "production"
     },
     {
       "name": "SERVICE_PASSWORD_MEILISEARCH",

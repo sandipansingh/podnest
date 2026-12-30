@@ -40,7 +40,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "windmill-db"
     },
     {
       "name": "SERVICE_URL_WINDMILL",

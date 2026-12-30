@@ -41,15 +41,18 @@
     },
     {
       "name": "USE_AUTH0",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "AUTH_SUPPORTED_SCOPES",
-      "make": "input"
+      "make": "input",
+      "value": "openid profile email groups"
     },
     {
       "name": "LETSENCRYPT_DOMAIN",
-      "make": "input"
+      "make": "input",
+      "value": "none"
     },
     {
       "name": "SERVICE_REALBASE64_32_NBAUTH",
@@ -68,7 +71,8 @@
     },
     {
       "name": "NETBIRD_LOG_LEVEL",
-      "make": "input"
+      "make": "input",
+      "value": "info"
     }
   ],
   "web": [

@@ -42,7 +42,8 @@
     },
     {
       "name": "POSTGRESQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "postiz-db"
     },
     {
       "name": "SERVICE_PASSWORD_REDIS",
@@ -51,7 +52,8 @@
     },
     {
       "name": "DISABLE_REGISTRATION",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "CLOUDFLARE_ACCOUNT_ID",
@@ -79,15 +81,18 @@
     },
     {
       "name": "STORAGE_PROVIDER",
-      "make": "input"
+      "make": "input",
+      "value": "local"
     },
     {
       "name": "UPLOAD_DIRECTORY",
-      "make": "input"
+      "make": "input",
+      "value": "/uploads"
     },
     {
       "name": "NEXT_PUBLIC_UPLOAD_DIRECTORY",
-      "make": "input"
+      "make": "input",
+      "value": "/uploads"
     },
     {
       "name": "NEXT_PUBLIC_UPLOAD_STATIC_DIRECTORY",
@@ -251,15 +256,18 @@
     },
     {
       "name": "NX_ADD_PLUGINS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "NOT_SECURED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "FEE_AMOUNT",
-      "make": "input"
+      "make": "input",
+      "value": "0.05"
     },
     {
       "name": "STRIPE_PUBLISHABLE_KEY",

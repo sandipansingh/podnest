@@ -21,7 +21,8 @@
   "variables": [
     {
       "name": "PANGOLIN_ENDPOINT",
-      "make": "input"
+      "make": "input",
+      "value": "https://pangolin.domain.tld"
     },
     {
       "name": "NEWT_ID",

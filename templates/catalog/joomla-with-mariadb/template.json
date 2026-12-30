@@ -40,7 +40,8 @@
     },
     {
       "name": "MYSQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "joomla-db"
     },
     {
       "name": "SERVICE_PASSWORD_ROOT",

@@ -21,7 +21,8 @@
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "America/Toronto"
     }
   ],
   "web": [

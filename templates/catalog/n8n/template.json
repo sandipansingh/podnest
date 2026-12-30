@@ -36,27 +36,33 @@
     },
     {
       "name": "N8N_PROTOCOL",
-      "make": "input"
+      "make": "input",
+      "value": "https"
     },
     {
       "name": "GENERIC_TIMEZONE",
-      "make": "input"
+      "make": "input",
+      "value": "UTC"
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "UTC"
     },
     {
       "name": "DB_SQLITE_POOL_SIZE",
-      "make": "input"
+      "make": "input",
+      "value": "2"
     },
     {
       "name": "N8N_RUNNERS_BROKER_LISTEN_ADDRESS",
-      "make": "input"
+      "make": "input",
+      "value": "0.0.0.0"
     },
     {
       "name": "N8N_RUNNERS_BROKER_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "5679"
     },
     {
       "name": "SERVICE_PASSWORD_N8N",
@@ -65,39 +71,48 @@
     },
     {
       "name": "N8N_NATIVE_PYTHON_RUNNER",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "N8N_RUNNERS_MAX_CONCURRENCY",
-      "make": "input"
+      "make": "input",
+      "value": "5"
     },
     {
       "name": "N8N_BLOCK_ENV_ACCESS_IN_NODE",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "N8N_GIT_NODE_DISABLE_BARE_REPOS",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "N8N_PROXY_HOPS",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "N8N_SKIP_AUTH_ON_OAUTH_CALLBACK",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "N8N_RUNNERS_TASK_BROKER_URI",
-      "make": "input"
+      "make": "input",
+      "value": "http://n8n:5679"
     },
     {
       "name": "N8N_RUNNERS_AUTO_SHUTDOWN_TIMEOUT",
-      "make": "input"
+      "make": "input",
+      "value": "15"
     }
   ],
   "web": [
@@ -112,5 +127,6 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/n8n"
-  }
+  },
+  "fixed": true
 }

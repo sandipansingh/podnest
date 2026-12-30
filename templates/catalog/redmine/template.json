@@ -42,7 +42,8 @@
     },
     {
       "name": "POSTGRES_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "redmine-db"
     }
   ],
   "web": [

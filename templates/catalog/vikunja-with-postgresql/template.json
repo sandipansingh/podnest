@@ -42,7 +42,8 @@
     },
     {
       "name": "POSTGRESQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "vikunja"
     }
   ],
   "web": [

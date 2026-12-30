@@ -43,7 +43,8 @@
     },
     {
       "name": "DATABASE_SSL",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SERVICE_PASSWORD_64_UNLEASHFRONTEND",

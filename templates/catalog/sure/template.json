@@ -45,11 +45,13 @@
     },
     {
       "name": "POSTGRESQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "sure"
     },
     {
       "name": "ONBOARDING_STATE",
-      "make": "input"
+      "make": "input",
+      "value": "open"
     }
   ],
   "web": [

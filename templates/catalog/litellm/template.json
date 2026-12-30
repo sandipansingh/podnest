@@ -40,11 +40,13 @@
     },
     {
       "name": "LITELLM_LOG",
-      "make": "input"
+      "make": "input",
+      "value": "ERROR"
     },
     {
       "name": "LITELLM_MODE",
-      "make": "input"
+      "make": "input",
+      "value": "PRODUCTION"
     },
     {
       "name": "SERVICE_PASSWORD_MASTERKEY",
@@ -78,15 +80,18 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "litellm"
     },
     {
       "name": "REDIS_HOST",
-      "make": "input"
+      "make": "input",
+      "value": "redis"
     },
     {
       "name": "REDIS_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "6379"
     },
     {
       "name": "OPENAI_API_KEY",
@@ -114,7 +119,8 @@
     },
     {
       "name": "STORE_MODEL_IN_DB",
-      "make": "input"
+      "make": "input",
+      "value": "True"
     }
   ],
   "web": [

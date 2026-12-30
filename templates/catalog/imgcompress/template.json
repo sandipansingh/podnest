@@ -29,11 +29,13 @@
     },
     {
       "name": "DISABLE_LOGO",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "DISABLE_STORAGE_MANAGEMENT",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     }
   ],
   "web": [

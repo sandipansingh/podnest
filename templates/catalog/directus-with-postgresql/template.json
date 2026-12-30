@@ -39,7 +39,8 @@
     },
     {
       "name": "ADMIN_EMAIL",
-      "make": "input"
+      "make": "input",
+      "value": "admin@example.com"
     },
     {
       "name": "SERVICE_PASSWORD_ADMIN",
@@ -48,7 +49,8 @@
     },
     {
       "name": "POSTGRESQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "directus"
     },
     {
       "name": "SERVICE_USER_POSTGRESQL",
@@ -62,11 +64,13 @@
     },
     {
       "name": "IP_TRUST_PROXY",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "CORS_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "CORS_ORIGIN",
@@ -74,15 +78,18 @@
     },
     {
       "name": "CORS_METHODS",
-      "make": "input"
+      "make": "input",
+      "value": "GET,POST,PATCH,DELETE,OPTIONS"
     },
     {
       "name": "CORS_ALLOWED_HEADERS",
-      "make": "input"
+      "make": "input",
+      "value": "Content-Type,Authorization"
     },
     {
       "name": "CORS_CREDENTIALS",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     }
   ],
   "web": [

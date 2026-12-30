@@ -29,7 +29,8 @@
     },
     {
       "name": "NB_PROXY_MANAGEMENT_ADDRESS",
-      "make": "input"
+      "make": "input",
+      "value": "https://api.netbird.io:443"
     },
     {
       "name": "NB_PROXY_DOMAIN",
@@ -38,19 +39,23 @@
     },
     {
       "name": "NB_PROXY_PRIVATE",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "NB_PROXY_ACME_CERTIFICATES",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "NB_PROXY_ALLOW_INSECURE",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "NB_PROXY_LOG_LEVEL",
-      "make": "input"
+      "make": "input",
+      "value": "info"
     }
   ],
   "web": [],

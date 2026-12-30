@@ -28,7 +28,8 @@
     },
     {
       "name": "GOTIFY_USERNAME",
-      "make": "input"
+      "make": "input",
+      "value": "admin"
     },
     {
       "name": "SERVICE_PASSWORD_GOTIFY",
@@ -37,31 +38,38 @@
     },
     {
       "name": "GOTIFY_DATABASE_DIALECT",
-      "make": "input"
+      "make": "input",
+      "value": "sqlite3"
     },
     {
       "name": "GOTIFY_DATABASE_CONNECTION",
-      "make": "input"
+      "make": "input",
+      "value": "data/gotify.db"
     },
     {
       "name": "GOTIFY_PASSSTRENGTH",
-      "make": "input"
+      "make": "input",
+      "value": "10"
     },
     {
       "name": "GOTIFY_UPLOADEDIMAGESDIR",
-      "make": "input"
+      "make": "input",
+      "value": "data/images"
     },
     {
       "name": "GOTIFY_PLUGINSDIR",
-      "make": "input"
+      "make": "input",
+      "value": "data/plugins"
     },
     {
       "name": "GOTIFY_SERVER_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "80"
     },
     {
       "name": "GOTIFY_REGISTRATION",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     }
   ],
   "web": [

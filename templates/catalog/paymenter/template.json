@@ -28,7 +28,8 @@
     },
     {
       "name": "MYSQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "paymenter-db"
     },
     {
       "name": "SERVICE_PASSWORD_MYSQL",

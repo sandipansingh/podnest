@@ -33,7 +33,8 @@
     },
     {
       "name": "VITE_APP_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "Hi.Events"
     },
     {
       "name": "SERVICE_URL_HIEVENTS",
@@ -55,19 +56,23 @@
     },
     {
       "name": "APP_DISABLE_REGISTRATION",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "APP_SAAS_MODE_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "APP_SAAS_STRIPE_APPLICATION_FEE_PERCENT",
-      "make": "input"
+      "make": "input",
+      "value": "0"
     },
     {
       "name": "APP_SAAS_STRIPE_APPLICATION_FEE_FIXED",
-      "make": "input"
+      "make": "input",
+      "value": "0"
     },
     {
       "name": "APP_EMAIL_LOGO_URL",
@@ -89,7 +94,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "hi-events"
     },
     {
       "name": "SERVICE_PASSWORD_REDIS",
@@ -98,7 +104,8 @@
     },
     {
       "name": "MAIL_MAILER",
-      "make": "input"
+      "make": "input",
+      "value": "log"
     },
     {
       "name": "MAIL_HOST",
@@ -106,7 +113,8 @@
     },
     {
       "name": "MAIL_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "587"
     },
     {
       "name": "MAIL_USERNAME",
@@ -118,15 +126,18 @@
     },
     {
       "name": "MAIL_ENCRYPTION",
-      "make": "input"
+      "make": "input",
+      "value": "tls"
     },
     {
       "name": "MAIL_FROM_ADDRESS",
-      "make": "input"
+      "make": "input",
+      "value": "noreply@example.com"
     },
     {
       "name": "MAIL_FROM_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "Hi.Events"
     },
     {
       "name": "STRIPE_SECRET_KEY",

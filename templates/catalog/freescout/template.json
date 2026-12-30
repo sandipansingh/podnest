@@ -29,7 +29,8 @@
     },
     {
       "name": "MARIADB_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "freescout"
     },
     {
       "name": "SERVICE_USER_MARIADB",
@@ -47,7 +48,8 @@
     },
     {
       "name": "ADMIN_EMAIL",
-      "make": "input"
+      "make": "input",
+      "value": "admin@example.com"
     },
     {
       "name": "SERVICE_PASSWORD_ADMIN",
@@ -56,11 +58,13 @@
     },
     {
       "name": "FREESCOUT_APP_DEBUG",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "TIMEZONE",
-      "make": "input"
+      "make": "input",
+      "value": "UTC"
     },
     {
       "name": "SERVICE_PASSWORD_ROOT",

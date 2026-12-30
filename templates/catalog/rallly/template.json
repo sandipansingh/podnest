@@ -40,7 +40,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "rallly"
     },
     {
       "name": "SERVICE_PASSWORD_64_RALLLY",
@@ -53,7 +54,8 @@
     },
     {
       "name": "REGISTRATION_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "INITIAL_ADMIN_EMAIL",
@@ -79,7 +81,8 @@
     },
     {
       "name": "SMTP_SECURE",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SMTP_USER",
@@ -91,7 +94,8 @@
     },
     {
       "name": "SMTP_TLS_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     }
   ],
   "web": [

@@ -59,11 +59,13 @@
     },
     {
       "name": "FOUNDRY_PROXY_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "80"
     },
     {
       "name": "FOUNDRY_PROXY_SSL",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "FOUNDRY_AWS_CONFIG",
@@ -71,15 +73,18 @@
     },
     {
       "name": "FOUNDRY_LANGUAGE",
-      "make": "input"
+      "make": "input",
+      "value": "en.core"
     },
     {
       "name": "FOUNDRY_CSS_THEME",
-      "make": "input"
+      "make": "input",
+      "value": "foundry"
     },
     {
       "name": "FOUNDRY_MINIFY_STATIC_FILES",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "FOUNDRY_WORLD",
@@ -87,15 +92,18 @@
     },
     {
       "name": "FOUNDRY_TELEMETRY",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "TIMEZONE",
-      "make": "input"
+      "make": "input",
+      "value": "UTC"
     },
     {
       "name": "FOUNDRY_DATA",
-      "make": "input"
+      "make": "input",
+      "value": "/data/foundryvtt"
     }
   ],
   "web": [

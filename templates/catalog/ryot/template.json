@@ -42,7 +42,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "ryot-db"
     },
     {
       "name": "SERVICE_PASSWORD_64_RYOT",
@@ -51,7 +52,8 @@
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "Europe/Amsterdam"
     }
   ],
   "web": [

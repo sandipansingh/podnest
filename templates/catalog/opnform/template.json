@@ -39,19 +39,23 @@
     },
     {
       "name": "APP_DEBUG",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "LOG_LEVEL",
-      "make": "input"
+      "make": "input",
+      "value": "debug"
     },
     {
       "name": "FILESYSTEM_DRIVER",
-      "make": "input"
+      "make": "input",
+      "value": "local"
     },
     {
       "name": "MAIL_MAILER",
-      "make": "input"
+      "make": "input",
+      "value": "log"
     },
     {
       "name": "MAIL_HOST",
@@ -63,7 +67,8 @@
     },
     {
       "name": "MAIL_USERNAME",
-      "make": "input"
+      "make": "input",
+      "value": "your@email.com"
     },
     {
       "name": "MAIL_PASSWORD",
@@ -75,11 +80,13 @@
     },
     {
       "name": "MAIL_FROM_ADDRESS",
-      "make": "input"
+      "make": "input",
+      "value": "your@email.com"
     },
     {
       "name": "MAIL_FROM_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "OpnForm"
     },
     {
       "name": "AWS_ACCESS_KEY_ID",
@@ -91,7 +98,8 @@
     },
     {
       "name": "AWS_DEFAULT_REGION",
-      "make": "input"
+      "make": "input",
+      "value": "us-east-1"
     },
     {
       "name": "AWS_BUCKET",
@@ -116,7 +124,8 @@
     },
     {
       "name": "POSTGRESQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "opnform"
     },
     {
       "name": "SERVICE_USER_POSTGRESQL",
@@ -135,15 +144,18 @@
     },
     {
       "name": "PUBLIC_UPLOADS_RATE_LIMIT_PER_MINUTE",
-      "make": "input"
+      "make": "input",
+      "value": "30"
     },
     {
       "name": "PUBLIC_UPLOADS_RATE_LIMIT_PER_HOUR",
-      "make": "input"
+      "make": "input",
+      "value": "300"
     },
     {
       "name": "JWT_TTL",
-      "make": "input"
+      "make": "input",
+      "value": "1440"
     },
     {
       "name": "SERVICE_PASSWORD_JWTSECRET",
@@ -152,7 +164,8 @@
     },
     {
       "name": "JWT_SKIP_IP_UA_VALIDATION",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "H_CAPTCHA_SITE_KEY",
@@ -172,11 +185,13 @@
     },
     {
       "name": "SHOW_OFFICIAL_TEMPLATES",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "NUXT_PUBLIC_LICENSE_API_ENDPOINT",
-      "make": "input"
+      "make": "input",
+      "value": "https://api.opnform.com"
     }
   ],
   "web": [

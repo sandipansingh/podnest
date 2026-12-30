@@ -23,7 +23,8 @@
   "variables": [
     {
       "name": "TS_HOSTNAME",
-      "make": "input"
+      "make": "input",
+      "value": "coolify-ts"
     },
     {
       "name": "TS_AUTHKEY",
@@ -32,11 +33,13 @@
     },
     {
       "name": "TS_STATE_DIR",
-      "make": "input"
+      "make": "input",
+      "value": "/var/lib/tailscale"
     },
     {
       "name": "TS_USERSPACE",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     }
   ],
   "web": [],

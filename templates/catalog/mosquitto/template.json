@@ -40,11 +40,13 @@
     },
     {
       "name": "REQUIRE_CERTIFICATE",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "ALLOW_ANONYMOUS",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     }
   ],
   "web": [

@@ -39,7 +39,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "bugsink"
     },
     {
       "name": "SERVICE_PASSWORD_64_BUGSINK",
@@ -62,15 +63,18 @@
     },
     {
       "name": "SITE_TITLE",
-      "make": "input"
+      "make": "input",
+      "value": "Bugsink"
     },
     {
       "name": "TIME_ZONE",
-      "make": "input"
+      "make": "input",
+      "value": "UTC"
     },
     {
       "name": "PHONEHOME",
-      "make": "input"
+      "make": "input",
+      "value": "False"
     },
     {
       "name": "EMAIL_HOST",
@@ -78,7 +82,8 @@
     },
     {
       "name": "EMAIL_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "587"
     },
     {
       "name": "EMAIL_HOST_USER",
@@ -90,11 +95,13 @@
     },
     {
       "name": "EMAIL_USE_TLS",
-      "make": "input"
+      "make": "input",
+      "value": "True"
     },
     {
       "name": "EMAIL_USE_SSL",
-      "make": "input"
+      "make": "input",
+      "value": "False"
     },
     {
       "name": "DEFAULT_FROM_EMAIL",

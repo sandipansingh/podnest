@@ -36,15 +36,18 @@
     },
     {
       "name": "APP_TIMEZONE",
-      "make": "input"
+      "make": "input",
+      "value": "UTC"
     },
     {
       "name": "APP_LOCALE",
-      "make": "input"
+      "make": "input",
+      "value": "en-US"
     },
     {
       "name": "MYSQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "snipeit"
     },
     {
       "name": "SERVICE_USER_MARIADB",
@@ -58,31 +61,38 @@
     },
     {
       "name": "MAIL_MAILER",
-      "make": "input"
+      "make": "input",
+      "value": "smtp"
     },
     {
       "name": "MAIL_HOST",
-      "make": "input"
+      "make": "input",
+      "value": "null"
     },
     {
       "name": "MAIL_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "1025"
     },
     {
       "name": "MAIL_USERNAME",
-      "make": "input"
+      "make": "input",
+      "value": "null"
     },
     {
       "name": "MAIL_PASSWORD",
-      "make": "input"
+      "make": "input",
+      "value": "null"
     },
     {
       "name": "MAIL_FROM_ADDR",
-      "make": "input"
+      "make": "input",
+      "value": "you@example.com"
     },
     {
       "name": "MAIL_FROM_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "Snipe-IT"
     },
     {
       "name": "SERVICE_PASSWORD_ROOT",

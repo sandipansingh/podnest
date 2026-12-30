@@ -38,7 +38,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "classroomio"
     },
     {
       "name": "SERVICE_USER_POSTGRES",
@@ -62,7 +63,8 @@
     },
     {
       "name": "CIO_VERSION",
-      "make": "input"
+      "make": "input",
+      "value": "1.0.0"
     },
     {
       "name": "SERVICE_HEX_64_BETTERAUTH",
@@ -76,7 +78,8 @@
     },
     {
       "name": "WEBHOOK_ALLOW_PRIVATE_NETWORKS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SERVICE_URL_DASHBOARD",

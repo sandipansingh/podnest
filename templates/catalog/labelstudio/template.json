@@ -43,15 +43,18 @@
     },
     {
       "name": "EXPERIMENTAL_FEATURES",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "DJANGO_DB",
-      "make": "input"
+      "make": "input",
+      "value": "default"
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "labelstudio"
     },
     {
       "name": "SERVICE_USER_POSTGRES",
@@ -65,19 +68,23 @@
     },
     {
       "name": "SSRF_PROTECTION_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "LABEL_STUDIO_DISABLE_SIGNUP_WITHOUT_LINK",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "DATA_UPLOAD_MAX_NUMBER_FILES",
-      "make": "input"
+      "make": "input",
+      "value": "10000"
     },
     {
       "name": "LABEL_STUDIO_USERNAME",
-      "make": "input"
+      "make": "input",
+      "value": "admin@example.com"
     },
     {
       "name": "SERVICE_PASSWORD_LABELSTUDIO",

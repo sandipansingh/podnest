@@ -40,7 +40,8 @@
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "Europe/Berlin"
     },
     {
       "name": "SERVICE_PASSWORD_SECRET",
@@ -49,11 +50,13 @@
     },
     {
       "name": "REGISTRATION_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "POSTGRESQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "yamtrack-db"
     },
     {
       "name": "SERVICE_USER_POSTGRESQL",

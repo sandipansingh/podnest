@@ -30,7 +30,8 @@
     },
     {
       "name": "DBX_VERSION",
-      "make": "input"
+      "make": "input",
+      "value": "0.6.75"
     },
     {
       "name": "SERVICE_PASSWORD_DBX",

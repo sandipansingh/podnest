@@ -32,39 +32,48 @@
     },
     {
       "name": "DISABLE_TELEMETRY",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "QUERY_DEFAULTS_LIMIT",
-      "make": "input"
+      "make": "input",
+      "value": "1000"
     },
     {
       "name": "LOG_LEVEL",
-      "make": "input"
+      "make": "input",
+      "value": "info"
     },
     {
       "name": "GOMEMLIMIT",
-      "make": "input"
+      "make": "input",
+      "value": "1024MiB"
     },
     {
       "name": "GOMAXPROCS",
-      "make": "input"
+      "make": "input",
+      "value": "2"
     },
     {
       "name": "AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "AUTHORIZATION_ADMINLIST_USERS",
-      "make": "input"
+      "make": "input",
+      "value": "admin@example.com"
     },
     {
       "name": "AUTHENTICATION_APIKEY_USERS",
-      "make": "input"
+      "make": "input",
+      "value": "admin@example.com"
     },
     {
       "name": "AUTHENTICATION_APIKEY_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "SERVICE_PASSWORD_APIKEYS",
@@ -73,11 +82,13 @@
     },
     {
       "name": "ENABLE_MODULES",
-      "make": "input"
+      "make": "input",
+      "value": "text2vec-openai,generative-openai,qna-openai"
     },
     {
       "name": "CLUSTER_HOSTNAME",
-      "make": "input"
+      "make": "input",
+      "value": "node1"
     }
   ],
   "web": [

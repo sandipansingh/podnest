@@ -28,15 +28,18 @@
     },
     {
       "name": "WEBUI_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "8080"
     },
     {
       "name": "RELEASE_TYPE",
-      "make": "input"
+      "make": "input",
+      "value": "stable"
     },
     {
       "name": "UPDATE_VT_CRON",
-      "make": "input"
+      "make": "input",
+      "value": "\"0 * * * *\""
     }
   ],
   "web": [

@@ -98,6 +98,8 @@ export async function check(template: Template, options: { timeoutSeconds?: numb
   };
 
   try {
+    // An earlier run that was interrupted may have left containers and data behind.
+    await compose(["down", "-v", "--remove-orphans"]).catch(() => {});
     try {
       await compose(["pull", "--quiet"], 900_000);
     } catch (error) {

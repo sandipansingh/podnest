@@ -27,15 +27,18 @@
     },
     {
       "name": "WWW_USER_ID",
-      "make": "input"
+      "make": "input",
+      "value": "1000"
     },
     {
       "name": "WWW_GROUP_ID",
-      "make": "input"
+      "make": "input",
+      "value": "1000"
     },
     {
       "name": "MYSQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "dolibarr-db"
     },
     {
       "name": "SERVICE_USER_MYSQL",
@@ -63,15 +66,18 @@
     },
     {
       "name": "DOLI_CRON",
-      "make": "input"
+      "make": "input",
+      "value": "0"
     },
     {
       "name": "DOLI_INIT_DEMO",
-      "make": "input"
+      "make": "input",
+      "value": "0"
     },
     {
       "name": "DOLI_COMPANY_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "MyBigCompany"
     },
     {
       "name": "SERVICE_PASSWORD_ROOT",

@@ -50,7 +50,8 @@
     },
     {
       "name": "ADMIN_EMAIL",
-      "make": "input"
+      "make": "input",
+      "value": "admin@example.com"
     },
     {
       "name": "SERVICE_USER_ADMIN",
@@ -59,11 +60,13 @@
     },
     {
       "name": "ADMIN_FIRSTNAME",
-      "make": "input"
+      "make": "input",
+      "value": "Admin"
     },
     {
       "name": "ADMIN_LASTNAME",
-      "make": "input"
+      "make": "input",
+      "value": "User"
     },
     {
       "name": "SERVICE_PASSWORD_ADMIN",
@@ -72,7 +75,8 @@
     },
     {
       "name": "PTERODACTYL_HTTPS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SERVICE_URL_PTERODACTYL",
@@ -80,15 +84,18 @@
     },
     {
       "name": "TIMEZONE",
-      "make": "input"
+      "make": "input",
+      "value": "UTC"
     },
     {
       "name": "APP_SERVICE_AUTHOR",
-      "make": "input"
+      "make": "input",
+      "value": "author@example.com"
     },
     {
       "name": "LOG_LEVEL",
-      "make": "input"
+      "make": "input",
+      "value": "debug"
     },
     {
       "name": "MAIL_FROM",

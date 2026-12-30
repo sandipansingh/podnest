@@ -34,11 +34,13 @@
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "Etc/UTC"
     },
     {
       "name": "DOCKER_MODS",
-      "make": "input"
+      "make": "input",
+      "value": "linuxserver/mods:universal-calibre"
     }
   ],
   "web": [

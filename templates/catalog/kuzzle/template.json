@@ -37,19 +37,23 @@
     },
     {
       "name": "DEBUG",
-      "make": "input"
+      "make": "input",
+      "value": "kuzzle:cluster:sync"
     },
     {
       "name": "DEBUG_DEPTH",
-      "make": "input"
+      "make": "input",
+      "value": "0"
     },
     {
       "name": "DEBUG_MAX_ARRAY",
-      "make": "input"
+      "make": "input",
+      "value": "100"
     },
     {
       "name": "DEBUG_EXPAND",
-      "make": "input"
+      "make": "input",
+      "value": "off"
     },
     {
       "name": "DEBUG_SHOW_HIDDEN",
@@ -57,7 +61,8 @@
     },
     {
       "name": "DEBUG_COLORS",
-      "make": "input"
+      "make": "input",
+      "value": "on"
     }
   ],
   "web": [

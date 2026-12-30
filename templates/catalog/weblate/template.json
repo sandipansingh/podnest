@@ -32,11 +32,13 @@
     },
     {
       "name": "WEBLATE_ADMIN_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "Admin"
     },
     {
       "name": "WEBLATE_ADMIN_EMAIL",
-      "make": "input"
+      "make": "input",
+      "value": "admin@example.com"
     },
     {
       "name": "SERVICE_PASSWORD_WEBLATE",
@@ -45,19 +47,23 @@
     },
     {
       "name": "WEBLATE_SERVER_EMAIL",
-      "make": "input"
+      "make": "input",
+      "value": "admin@example.com"
     },
     {
       "name": "WEBLATE_DEFAULT_FROM_EMAIL",
-      "make": "input"
+      "make": "input",
+      "value": "admin@example.com"
     },
     {
       "name": "WEBLATE_EMAIL_HOST",
-      "make": "input"
+      "make": "input",
+      "value": "localhost"
     },
     {
       "name": "WEBLATE_EMAIL_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "587"
     },
     {
       "name": "WEBLATE_EMAIL_HOST_USER",
@@ -69,11 +75,13 @@
     },
     {
       "name": "WEBLATE_EMAIL_USE_TLS",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "WEBLATE_EMAIL_USE_SSL",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SERVICE_PASSWORD_POSTGRES",
@@ -87,7 +95,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "weblate"
     },
     {
       "name": "SERVICE_PASSWORD_REDIS",

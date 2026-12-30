@@ -46,7 +46,8 @@
     },
     {
       "name": "EMAIL_NOREPLY",
-      "make": "input"
+      "make": "input",
+      "value": "noreply@example.com"
     },
     {
       "name": "EMAIL_MAILGUN_API",
@@ -62,15 +63,18 @@
     },
     {
       "name": "EMAIL_SMTP_HOST",
-      "make": "input"
+      "make": "input",
+      "value": "smtp.mailgun.com"
     },
     {
       "name": "EMAIL_SMTP_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "587"
     },
     {
       "name": "EMAIL_SMTP_USERNAME",
-      "make": "input"
+      "make": "input",
+      "value": "postmaster@mailgun.com"
     },
     {
       "name": "EMAIL_SMTP_PASSWORD",
@@ -94,7 +98,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "fider"
     }
   ],
   "web": [

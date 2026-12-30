@@ -38,7 +38,8 @@
     },
     {
       "name": "TRUST_PROXY",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "SERVICE_USER_POSTGRESQL",
@@ -52,7 +53,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "pocketid"
     },
     {
       "name": "SERVICE_PASSWORD_64_POCKETID",
@@ -69,7 +71,8 @@
     },
     {
       "name": "SMTP_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "587"
     },
     {
       "name": "SMTP_FROM",
@@ -85,31 +88,38 @@
     },
     {
       "name": "SMTP_TLS",
-      "make": "input"
+      "make": "input",
+      "value": "starttls"
     },
     {
       "name": "SMTP_SKIP_CERT_VERIFY",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "EMAIL_LOGIN_NOTIFICATION_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "EMAIL_ONE_TIME_ACCESS_AS_ADMIN_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "EMAIL_API_KEY_EXPIRATION_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "PUID",
-      "make": "input"
+      "make": "input",
+      "value": "1000"
     },
     {
       "name": "PGID",
-      "make": "input"
+      "make": "input",
+      "value": "1000"
     }
   ],
   "web": [

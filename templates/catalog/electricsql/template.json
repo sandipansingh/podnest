@@ -40,7 +40,8 @@
     },
     {
       "name": "ELECTRIC_USAGE_REPORTING",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     }
   ],
   "web": [

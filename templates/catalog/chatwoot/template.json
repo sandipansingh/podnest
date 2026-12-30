@@ -47,11 +47,13 @@
     },
     {
       "name": "FORCE_SSL",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "ENABLE_ACCOUNT_SIGNUP",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SERVICE_PASSWORD_REDIS",
@@ -60,15 +62,18 @@
     },
     {
       "name": "REDIS_OPENSSL_VERIFY_MODE",
-      "make": "input"
+      "make": "input",
+      "value": "none"
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "chatwoot"
     },
     {
       "name": "POSTGRES_HOST",
-      "make": "input"
+      "make": "input",
+      "value": "postgres"
     },
     {
       "name": "SERVICE_USER_POSTGRES",
@@ -82,19 +87,23 @@
     },
     {
       "name": "RAILS_MAX_THREADS",
-      "make": "input"
+      "make": "input",
+      "value": "5"
     },
     {
       "name": "NODE_ENV",
-      "make": "input"
+      "make": "input",
+      "value": "production"
     },
     {
       "name": "RAILS_ENV",
-      "make": "input"
+      "make": "input",
+      "value": "production"
     },
     {
       "name": "INSTALLATION_ENV",
-      "make": "input"
+      "make": "input",
+      "value": "docker"
     },
     {
       "name": "CHATWOOT_MAILER_SENDER_EMAIL",
@@ -130,11 +139,13 @@
     },
     {
       "name": "ACTIVE_STORAGE_SERVICE",
-      "make": "input"
+      "make": "input",
+      "value": "local"
     },
     {
       "name": "SAFE_FETCH_ALLOW_PRIVATE_NETWORK",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     }
   ],
   "web": [

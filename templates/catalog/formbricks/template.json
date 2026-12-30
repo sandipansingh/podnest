@@ -39,7 +39,8 @@
     },
     {
       "name": "POSTGRESQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "formbricks"
     },
     {
       "name": "SERVICE_BASE64_NEXTAUTH",
@@ -77,51 +78,63 @@
     },
     {
       "name": "MAIL_FROM",
-      "make": "input"
+      "make": "input",
+      "value": "test@example.com"
     },
     {
       "name": "MAIL_FROM_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "Formbricks"
     },
     {
       "name": "SMTP_HOST",
-      "make": "input"
+      "make": "input",
+      "value": "test.example.com"
     },
     {
       "name": "SMTP_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "587"
     },
     {
       "name": "SMTP_USER",
-      "make": "input"
+      "make": "input",
+      "value": "test"
     },
     {
       "name": "SMTP_PASSWORD",
-      "make": "input"
+      "make": "input",
+      "value": "test"
     },
     {
       "name": "SMTP_SECURE_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "0"
     },
     {
       "name": "SMTP_REJECT_UNAUTHORIZED_TLS",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "EMAIL_VERIFICATION_DISABLED",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "PASSWORD_RESET_DISABLED",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "EMAIL_AUTH_DISABLED",
-      "make": "input"
+      "make": "input",
+      "value": "0"
     },
     {
       "name": "INVITE_DISABLED",
-      "make": "input"
+      "make": "input",
+      "value": "0"
     },
     {
       "name": "ASSET_PREFIX_URL",
@@ -225,11 +238,13 @@
     },
     {
       "name": "RATE_LIMITING_DISABLED",
-      "make": "input"
+      "make": "input",
+      "value": "0"
     },
     {
       "name": "TELEMETRY_DISABLED",
-      "make": "input"
+      "make": "input",
+      "value": "0"
     },
     {
       "name": "OTEL_EXPORTER_OTLP_ENDPOINT",
@@ -260,7 +275,8 @@
     },
     {
       "name": "CUBEJS_DB_QUERY_TIMEOUT",
-      "make": "input"
+      "make": "input",
+      "value": "60s"
     },
     {
       "name": "MINIO_BROWSER_REDIRECT_URL",

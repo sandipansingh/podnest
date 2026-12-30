@@ -42,7 +42,8 @@
     },
     {
       "name": "TIMEZONE",
-      "make": "input"
+      "make": "input",
+      "value": "UTC"
     },
     {
       "name": "SERVICE_USER_ADMIN",
@@ -66,7 +67,8 @@
     },
     {
       "name": "POSTGRESQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "keycloak"
     },
     {
       "name": "SERVICE_URL_KEYCLOAK",
@@ -74,15 +76,18 @@
     },
     {
       "name": "KC_HTTP_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "KC_HEALTH_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "KC_PROXY_HEADERS",
-      "make": "input"
+      "make": "input",
+      "value": "xforwarded"
     }
   ],
   "web": [

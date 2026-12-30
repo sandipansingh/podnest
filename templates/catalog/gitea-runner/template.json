@@ -33,11 +33,13 @@
     },
     {
       "name": "GITEA_RUNNER_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "gitea-runner"
     },
     {
       "name": "GITEA_RUNNER_LABELS",
-      "make": "input"
+      "make": "input",
+      "value": "ubuntu-latest:docker://node:22"
     },
     {
       "name": "GITEA_TOKEN",

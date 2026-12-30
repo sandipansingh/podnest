@@ -36,11 +36,13 @@
     },
     {
       "name": "HERMES_ENABLE_PROJECT_PLUGINS",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "HERMES_ALLOW_PRIVATE_URLS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "FIRECRAWL_API_KEY",
@@ -48,7 +50,8 @@
     },
     {
       "name": "FIRECRAWL_API_URL",
-      "make": "input"
+      "make": "input",
+      "value": "https://api.firecrawl.dev"
     },
     {
       "name": "OPENROUTER_API_KEY",

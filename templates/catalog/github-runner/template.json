@@ -27,11 +27,13 @@
     },
     {
       "name": "RUNNER_NAME_PREFIX",
-      "make": "input"
+      "make": "input",
+      "value": "coolify-runner"
     },
     {
       "name": "RUNNER_NAME_SUFFIX",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "ACCESS_TOKEN",
@@ -39,11 +41,13 @@
     },
     {
       "name": "RUNNER_SCOPE",
-      "make": "input"
+      "make": "input",
+      "value": "repo"
     },
     {
       "name": "LABELS",
-      "make": "input"
+      "make": "input",
+      "value": "default"
     },
     {
       "name": "ORG_NAME",

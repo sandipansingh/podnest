@@ -27,15 +27,18 @@
     },
     {
       "name": "LT_SSL",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "LT_UPDATE_MODELS",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "LT_LOAD_ONLY",
-      "make": "input"
+      "make": "input",
+      "value": "en,es,fr,de,ja"
     }
   ],
   "web": [

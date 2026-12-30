@@ -40,11 +40,13 @@
     },
     {
       "name": "APP_DEBUG",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "APP_ACCOUNT_VALIDATION",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "WHATSAPP_WEBHOOK",

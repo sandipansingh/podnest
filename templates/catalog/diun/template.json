@@ -22,35 +22,43 @@
   "variables": [
     {
       "name": "TIME_ZONE",
-      "make": "input"
+      "make": "input",
+      "value": "Europe/Vienna"
     },
     {
       "name": "LOG_LEVEL",
-      "make": "input"
+      "make": "input",
+      "value": "info"
     },
     {
       "name": "LOG_JSON",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "DIUN_WATCH_WORKERS",
-      "make": "input"
+      "make": "input",
+      "value": "20"
     },
     {
       "name": "DIUN_WATCH_SCHEDULE",
-      "make": "input"
+      "make": "input",
+      "value": " * */6 * * *"
     },
     {
       "name": "DIUN_WATCH_JITTER",
-      "make": "input"
+      "make": "input",
+      "value": "30s"
     },
     {
       "name": "DIUN_PROVIDERS_DOCKER",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "DIUN_PROVIDERS_DOCKER_WATCHBYDEFAULT",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "SERVICE_WEBHOOK_URL_SLACK",

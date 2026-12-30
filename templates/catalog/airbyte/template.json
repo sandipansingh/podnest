@@ -31,11 +31,13 @@
     },
     {
       "name": "DATABASE_DB",
-      "make": "input"
+      "make": "input",
+      "value": "db-airbyte"
     },
     {
       "name": "DATABASE_USER",
-      "make": "input"
+      "make": "input",
+      "value": "airbyte"
     },
     {
       "name": "SERVICE_PASSWORD_POSTGRES",
@@ -44,7 +46,8 @@
     },
     {
       "name": "MINIO_ROOT_USER",
-      "make": "input"
+      "make": "input",
+      "value": "minio"
     },
     {
       "name": "SERVICE_PASSWORD_MINIO",
@@ -73,7 +76,8 @@
     },
     {
       "name": "AIRBYTE_ENABLE_UNSAFE_CODE",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     }
   ],
   "web": [

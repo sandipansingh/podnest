@@ -30,11 +30,13 @@
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "Europe/Paris"
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "nextcloud"
     },
     {
       "name": "SERVICE_USER_POSTGRES",

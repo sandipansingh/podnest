@@ -41,7 +41,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "engram-db"
     },
     {
       "name": "SERVICE_BASE64_64_JWTSECRET",
@@ -65,7 +66,8 @@
     },
     {
       "name": "ENGRAM_CLOUD_ALLOWED_PROJECTS",
-      "make": "input"
+      "make": "input",
+      "value": "*"
     }
   ],
   "web": [

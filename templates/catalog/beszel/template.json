@@ -33,11 +33,13 @@
     },
     {
       "name": "CONTAINER_DETAILS",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "SHARE_ALL_SYSTEMS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SERVICE_URL_BESZEL",
@@ -53,15 +55,18 @@
     },
     {
       "name": "DISABLE_SSH",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "LOG_LEVEL",
-      "make": "input"
+      "make": "input",
+      "value": "warn"
     },
     {
       "name": "SKIP_GPU",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SYSTEM_NAME",

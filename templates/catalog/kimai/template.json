@@ -27,7 +27,8 @@
     },
     {
       "name": "MYSQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "kimai"
     },
     {
       "name": "SERVICE_USER_MYSQL",
@@ -51,15 +52,18 @@
     },
     {
       "name": "MAILER_FROM",
-      "make": "input"
+      "make": "input",
+      "value": "kimai@example.com"
     },
     {
       "name": "MAILER_URL",
-      "make": "input"
+      "make": "input",
+      "value": "null://null"
     },
     {
       "name": "ADMINMAIL",
-      "make": "input"
+      "make": "input",
+      "value": "admin@kimai.local"
     },
     {
       "name": "SERVICE_PASSWORD_ADMINPASS",

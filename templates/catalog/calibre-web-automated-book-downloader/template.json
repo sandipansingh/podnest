@@ -44,51 +44,63 @@
     },
     {
       "name": "PUID",
-      "make": "input"
+      "make": "input",
+      "value": "1000"
     },
     {
       "name": "PGID",
-      "make": "input"
+      "make": "input",
+      "value": "1000"
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "UTC"
     },
     {
       "name": "NETWORK_SHARE_MODE",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "FLASK_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "8084"
     },
     {
       "name": "LOG_LEVEL",
-      "make": "input"
+      "make": "input",
+      "value": "info"
     },
     {
       "name": "BOOK_LANGUAGE",
-      "make": "input"
+      "make": "input",
+      "value": "en"
     },
     {
       "name": "USE_BOOK_TITLE",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "APP_ENV",
-      "make": "input"
+      "make": "input",
+      "value": "prod"
     },
     {
       "name": "UID",
-      "make": "input"
+      "make": "input",
+      "value": "1000"
     },
     {
       "name": "GID",
-      "make": "input"
+      "make": "input",
+      "value": "100"
     },
     {
       "name": "CWA_DB_PATH",
-      "make": "input"
+      "make": "input",
+      "value": "/cwa-config/app.db"
     }
   ],
   "web": [

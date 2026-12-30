@@ -40,7 +40,8 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "zero-db"
     },
     {
       "name": "SERVICE_PASSWORD_64_ADMIN",
@@ -59,27 +60,33 @@
     },
     {
       "name": "ZERO_ENABLE_CRUD_MUTATIONS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "ZERO_NUM_SYNC_WORKERS",
-      "make": "input"
+      "make": "input",
+      "value": "1"
     },
     {
       "name": "ZERO_APP_ID",
-      "make": "input"
+      "make": "input",
+      "value": "zero"
     },
     {
       "name": "ZERO_LOG_LEVEL",
-      "make": "input"
+      "make": "input",
+      "value": "info"
     },
     {
       "name": "ZERO_ENABLE_TELEMETRY",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "ZERO_LAZY_STARTUP",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "ZERO_QUERY_API_KEY",

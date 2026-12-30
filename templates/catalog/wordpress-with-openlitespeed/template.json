@@ -32,11 +32,13 @@
     },
     {
       "name": "TZ",
-      "make": "input"
+      "make": "input",
+      "value": "UTC"
     },
     {
       "name": "WORDPRESS_DB_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "wordpress"
     },
     {
       "name": "SERVICE_USER_WORDPRESS",

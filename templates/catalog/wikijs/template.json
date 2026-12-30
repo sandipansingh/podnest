@@ -28,7 +28,8 @@
     },
     {
       "name": "ADMIN_EMAIL",
-      "make": "input"
+      "make": "input",
+      "value": "admin@example.com"
     },
     {
       "name": "SERVICE_PASSWORD_ADMIN",
@@ -47,7 +48,8 @@
     },
     {
       "name": "POSTGRESQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "wiki-db"
     }
   ],
   "web": [

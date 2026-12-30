@@ -51,7 +51,8 @@
     },
     {
       "name": "INSTANCE_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "self-hosted-convex"
     },
     {
       "name": "SERVICE_HEX_64_SECRET",
@@ -106,7 +107,8 @@
     },
     {
       "name": "RUST_LOG",
-      "make": "input"
+      "make": "input",
+      "value": "info"
     },
     {
       "name": "RUST_BACKTRACE",

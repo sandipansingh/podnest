@@ -27,11 +27,13 @@
     },
     {
       "name": "CRON_MIN",
-      "make": "input"
+      "make": "input",
+      "value": "1,31"
     },
     {
       "name": "MYSQL_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "freshrss"
     },
     {
       "name": "SERVICE_USER_MYSQL",

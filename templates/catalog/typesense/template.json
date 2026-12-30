@@ -29,7 +29,8 @@
     },
     {
       "name": "TYPESENSE_ENABLE_CORS",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "TYPESENSE_API_KEY",

@@ -28,7 +28,8 @@
     },
     {
       "name": "TIMEZONE",
-      "make": "input"
+      "make": "input",
+      "value": "UTC"
     }
   ],
   "web": [

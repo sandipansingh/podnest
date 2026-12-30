@@ -45,7 +45,8 @@
     },
     {
       "name": "MARIADB_DATABASE",
-      "make": "input"
+      "make": "input",
+      "value": "monica"
     },
     {
       "name": "SERVICE_USER_MARIADB",

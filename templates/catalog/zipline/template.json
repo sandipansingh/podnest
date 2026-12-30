@@ -29,7 +29,8 @@
     },
     {
       "name": "CORE_RETURN_HTTPS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "SERVICE_PASSWORD_64_ZIPLINE",
@@ -48,11 +49,13 @@
     },
     {
       "name": "POSTGRES_DB",
-      "make": "input"
+      "make": "input",
+      "value": "zipline-db"
     },
     {
       "name": "CORE_LOGGER",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     }
   ],
   "web": [

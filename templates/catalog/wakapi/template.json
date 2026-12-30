@@ -35,11 +35,13 @@
     },
     {
       "name": "TIMEZONE",
-      "make": "input"
+      "make": "input",
+      "value": "Europe/Berlin"
     },
     {
       "name": "WAKAPI_ENVIRONMENT",
-      "make": "input"
+      "make": "input",
+      "value": "production"
     },
     {
       "name": "SERVICE_BASE64_64_PASSWORDSALT",
@@ -48,11 +50,13 @@
     },
     {
       "name": "WAKAPI_SECURITY_EXPOSE_METRICS",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "WAKAPI_DB_NAME",
-      "make": "input"
+      "make": "input",
+      "value": "wakapi"
     },
     {
       "name": "SERVICE_USER_DATABASE",
@@ -66,15 +70,18 @@
     },
     {
       "name": "WAKAPI_DB_HOST",
-      "make": "input"
+      "make": "input",
+      "value": "postgres"
     },
     {
       "name": "WAKAPI_DB_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "5432"
     },
     {
       "name": "WAKAPI_MAIL_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "false"
     },
     {
       "name": "WAKAPI_MAIL_SENDER",
@@ -86,7 +93,8 @@
     },
     {
       "name": "WAKAPI_MAIL_SMTP_PORT",
-      "make": "input"
+      "make": "input",
+      "value": "587"
     },
     {
       "name": "WAKAPI_MAIL_SMTP_USERNAME",
@@ -98,19 +106,23 @@
     },
     {
       "name": "WAKAPI_MAIL_SMTP_TLS",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "WAKAPI_ALLOW_SIGNUP",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "WAKAPI_LEADERBOARD_ENABLED",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "WAKAPI_DISABLE_FRONTPAGE",
-      "make": "input"
+      "make": "input",
+      "value": "true"
     },
     {
       "name": "WAKAPI_PUBLIC_URL",

@@ -60,11 +60,13 @@
     },
     {
       "name": "GARAGE_DEFAULT_BUCKET",
-      "make": "input"
+      "make": "input",
+      "value": "default"
     },
     {
       "name": "RUST_LOG",
-      "make": "input"
+      "make": "input",
+      "value": "garage=info"
     }
   ],
   "web": [],
