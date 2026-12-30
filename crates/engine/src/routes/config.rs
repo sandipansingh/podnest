@@ -1,0 +1,230 @@
+//! Turns sites into Caddy's own config, described at <https://caddyserver.com/docs/json/>.
+
+use std::collections::BTreeMap;
+
+use hyper::{
+    StatusCode,
+    header::{HeaderName, HeaderValue},
+};
+use podnest_core::{Error, Result};
+use serde_json::{Value, json};
+
+use super::{Site, SiteTarget, StaticPage, Tls};
+use crate::network::network_name;
+
+/// The dashboard's container in Podnest's own network. The network is named so that no app can
+/// take its place by using the same name in another network.
+const DASHBOARD: &str = "podnest-web.podnest:3000";
+
+pub(super) fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
+    let mut sites: Vec<&Site> = sites.iter().collect();
+    // Caddy takes the first match, so exact names come before names with a star.
+    sites.sort_by_key(|site| site.host.starts_with("*."));
+    let mut routes = sites.into_iter().map(|site| route(site, tls)).collect::<Result<Vec<_>>>()?;
+    routes.push(nothing_here());
+
+    let mut servers = json!({});
+    let mut config = json!({
+        // Without this, Caddy would open its default admin port, which apps could reach.
+        "admin": { "listen": "unix//run/caddy/admin.sock" },
+        "apps": {}
+    });
+    if let Tls::Off = tls {
+        servers["main"] =
+            json!({ "listen": [":80"], "automatic_https": { "disable": true }, "routes": routes });
+    } else {
+        servers["main"] = json!({ "listen": [":443"], "routes": routes });
+        // Caddy adds the way to HTTPS for each site by itself, before this route.
+        servers["plain"] = json!({ "listen": [":80"], "routes": [nothing_here()] });
+    }
+    match tls {
+        Tls::Off | Tls::Public { email: None } => {}
+        Tls::Public { email: Some(email) } => {
+            config["apps"]["tls"] = issuers(json!([
+                { "module": "acme", "email": email },
+                { "module": "acme", "email": email, "ca": "https://acme.zerossl.com/v2/DV90" }
+            ]));
+        }
+        Tls::Internal => {
+            config["apps"]["tls"] = issuers(json!([{ "module": "internal" }]));
+            config["apps"]["pki"] =
+                json!({ "certificate_authorities": { "local": { "install_trust": false } } });
+        }
+    }
+    config["apps"]["http"] = json!({ "grace_period": "30s", "servers": servers });
+    Ok(config)
+}
+
+fn issuers(issuers: Value) -> Value {
+    json!({ "automation": { "policies": [{ "issuers": issuers }] } })
+}
+
+fn nothing_here() -> Value {
+    json!({ "handle": [{
+        "handler": "static_response",
+        "status_code": 404,
+        "headers": { "Content-Type": ["text/plain; charset=utf-8"] },
+        "body": "There is no site here."
+    }]})
+}
+
+fn route(site: &Site, tls: &Tls) -> Result<Value> {
+    check_host(&site.host)?;
+    let mut handle = Vec::new();
+    if !site.headers.is_empty() {
+        handle.push(json!({
+            "handler": "headers",
+            // Deferred, so that it replaces what the app sends.
+            "response": { "deferred": true, "set": headers(&site.headers)? }
+        }));
+    }
+    handle.push(match &site.to {
+        SiteTarget::App { environment_id, container, port } => {
+            check_name(container)?;
+            check_name(environment_id)?;
+            proxy(&format!("{container}.{}:{port}", network_name(environment_id)))
+        }
+        SiteTarget::Dashboard => proxy(DASHBOARD),
+        SiteTarget::Redirect(to) => {
+            check_host(to)?;
+            let scheme = if matches!(tls, Tls::Off) { "http" } else { "https" };
+            json!({
+                "handler": "static_response",
+                "status_code": 308,
+                "headers": { "Location": [format!("{scheme}://{to}{{http.request.uri}}")] }
+            })
+        }
+        SiteTarget::Page(page) => static_page(page)?,
+    });
+    Ok(json!({ "match": [{ "host": [site.host] }], "handle": handle, "terminal": true }))
+}
+
+fn proxy(dial: &str) -> Value {
+    json!({
+        "handler": "reverse_proxy",
+        "upstreams": [{ "dial": dial }],
+        // Every change replaces the whole config. Without this, a change to one site would close
+        // the WebSockets of all sites.
+        "stream_close_delay": "1h"
+    })
+}
+
+fn static_page(page: &StaticPage) -> Result<Value> {
+    StatusCode::from_u16(page.status)
+        .map_err(|_| Error::invalid("status", format!("{} is not a status.", page.status)))?;
+    let refresh = page.refresh_seconds.map_or_else(String::new, |seconds| {
+        format!("<meta http-equiv=\"refresh\" content=\"{seconds}\">")
+    });
+    let (title, message) = (html(&page.title), html(&page.message));
+    let body = format!(
+        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width\">\
+         <meta name=\"color-scheme\" content=\"light dark\">{refresh}<title>{title}</title>\
+         <body style=\"font:16px system-ui;max-width:32rem;margin:20vh auto;padding:0 1rem\">\
+         <h1>{title}</h1><p>{message}</p></body></html>"
+    );
+    Ok(json!({
+        "handler": "static_response",
+        "status_code": page.status,
+        "headers": {
+            "Content-Type": ["text/html; charset=utf-8"],
+            "Cache-Control": ["no-store"]
+        },
+        "body": body
+    }))
+}
+
+/// Safe inside a page. The braces are for Caddy, which fills in `{env.NAME}` and `{file.PATH}`.
+fn html(text: &str) -> String {
+    let mut safe = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' | '<' | '>' | '"' | '\'' | '{' | '}' => safe += &format!("&#{};", c as u32),
+            c => safe.push(c),
+        }
+    }
+    safe
+}
+
+fn headers(headers: &BTreeMap<String, String>) -> Result<Value> {
+    let mut set = json!({});
+    for (name, value) in headers {
+        if HeaderName::from_bytes(name.as_bytes()).is_err() || HeaderValue::from_str(value).is_err()
+        {
+            return Err(Error::invalid("headers", format!("The header \"{name}\" is not valid.")));
+        }
+        // Caddy fills in {…} here too. It only looks at backslashes if there is a brace.
+        let value = if value.contains('{') {
+            value.replace('{', "\\{").replace('}', "\\}")
+        } else {
+            value.clone()
+        };
+        set[name] = json!([value]);
+    }
+    Ok(set)
+}
+
+fn check_host(host: &str) -> Result<()> {
+    let name = host.strip_prefix("*.").unwrap_or(host);
+    let label = |label: &str| {
+        (1..=63).contains(&label.len())
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
+    if name.len() <= 253 && name.split('.').all(label) {
+        return Ok(());
+    }
+    Err(Error::invalid("host", format!("\"{host}\" is not a valid domain name.")))
+}
+
+/// Docker's own rule for names, without the dot that separates a container from its network.
+fn check_name(name: &str) -> Result<()> {
+    if !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b)) {
+        return Ok(());
+    }
+    Err(Error::invalid("container", format!("\"{name}\" is not a valid container name.")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn site(host: &str, to: SiteTarget) -> Site {
+        Site { host: host.into(), to, headers: BTreeMap::new() }
+    }
+
+    #[test]
+    fn the_dashboard_is_only_looked_up_in_podnests_own_network() {
+        let sites = [site("deploy.test", SiteTarget::Dashboard)];
+        let config = config(&sites, &Tls::Public { email: None }).unwrap();
+        let route = &config["apps"]["http"]["servers"]["main"]["routes"][0];
+        assert_eq!(route["handle"][0]["upstreams"][0]["dial"], "podnest-web.podnest:3000");
+    }
+
+    #[test]
+    fn the_admin_api_never_gets_a_port() {
+        for tls in [Tls::Off, Tls::Internal, Tls::Public { email: Some("a@b.test".into()) }] {
+            let config = config(&[], &tls).unwrap();
+            assert_eq!(config["admin"]["listen"], "unix//run/caddy/admin.sock");
+        }
+    }
+
+    #[test]
+    fn names_that_caddy_or_docker_would_read_differently_are_refused() {
+        for host in ["", "a b", "{env.HOME}", "a..b", "-a.test", "a.*.test", "*", "a.test:80"] {
+            assert!(config(&[site(host, SiteTarget::Dashboard)], &Tls::Off).is_err(), "{host}");
+            let to = SiteTarget::Redirect(host.into());
+            assert!(config(&[site("ok.test", to)], &Tls::Off).is_err(), "{host}");
+        }
+        for name in ["", "a.b", "{env.HOME}", "a:1", "unix//run/caddy/admin.sock"] {
+            let app = |environment_id: &str, container: &str| SiteTarget::App {
+                environment_id: environment_id.into(),
+                container: container.into(),
+                port: 80,
+            };
+            assert!(config(&[site("ok.test", app("env", name))], &Tls::Off).is_err(), "{name}");
+            assert!(config(&[site("ok.test", app(name, "app"))], &Tls::Off).is_err(), "{name}");
+        }
+    }
+}
