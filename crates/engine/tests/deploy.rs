@@ -1,0 +1,290 @@
+//! Whole deploys: from a commit in Git to a visitor's answer. They need Docker.
+
+mod world;
+
+use std::time::{Duration, Instant};
+
+use podnest_actions::areas::deploys::{CancelDeploy, ResumeDeploys, Rollback};
+use podnest_db::{
+    entities::deploys,
+    kinds::DeployState,
+    sea_orm::{EntityTrait, PaginatorTrait},
+    testing::both,
+};
+use serde_json::json;
+use tokio::time::sleep;
+use world::{SITE, World, docker, run, runs};
+
+#[test]
+fn a_good_app_goes_live() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("shop").await;
+        let commit = app.push_text("version one");
+        let id = app.queue().await;
+
+        let watch = async {
+            let mut states = vec![];
+            loop {
+                let state = world.deploy(&id).await.state;
+                if states.last() != Some(&state) {
+                    states.push(state);
+                }
+                if state == DeployState::Ready {
+                    return states;
+                }
+                sleep(Duration::from_millis(2)).await;
+            }
+        };
+        let (states, ()) = tokio::join!(watch, world.finish());
+        let all = [
+            DeployState::Queued,
+            DeployState::Building,
+            DeployState::Starting,
+            DeployState::Checking,
+            DeployState::Ready,
+        ];
+        assert_eq!(states, all);
+        assert_eq!(app.live().await.as_deref(), Some(&*id));
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+
+        let deploy = world.deploy(&id).await;
+        assert_eq!(deploy.commit_sha.as_deref(), Some(&*commit));
+        assert_eq!(deploy.commit_message.as_deref(), Some("a change"));
+        assert_eq!(deploy.branch.as_deref(), Some("main"));
+        assert!(deploy.live_at.is_some() && deploy.reason.is_none());
+        let log = world.log(&id).await.join("\n");
+        assert!(log.contains("COPY . /app"), "{log}");
+    }));
+}
+
+#[test]
+fn a_broken_app_never_goes_live() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        let good = app.deploy().await;
+        app.set("health_timeout_seconds", json!(4)).await;
+
+        let command = |command: &str| format!("FROM busybox:1.37\nCMD {command}\n");
+        let answers_500 = "while :; do printf 'HTTP/1.1 500 No\\r\\n\\r\\n' | nc -l -p $PORT; done";
+        let cases = [
+            (command("echo no database; exit 3"), vec!["stopped", "3", "no database"]),
+            (command("sleep 300"), vec!["did not open", "8080"]),
+            (command(answers_500), vec!["500"]),
+            ("FROM busybox:1.37\nRUN exit 7\n".into(), vec!["7"]),
+        ];
+        for (dockerfile, words) in cases {
+            app.push(&[("Dockerfile", &dockerfile)]);
+            let deploy = app.deploy().await;
+            let reason = deploy.reason.unwrap_or_default();
+            assert_eq!(deploy.state, DeployState::Failed, "{dockerfile}: {reason}");
+            for word in words {
+                assert!(reason.contains(word), "{dockerfile}: {reason}");
+            }
+            assert_eq!(runs(&deploy.id), None, "it was left behind");
+            assert_eq!(app.live().await, Some(good.id.clone()));
+            assert_eq!(app.visit("/").await, (200, "version one".into()));
+        }
+    });
+}
+
+#[test]
+fn an_app_on_the_wrong_port_is_explained() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.set("health_timeout_seconds", json!(3)).await;
+        app.push(&[("Dockerfile", "FROM busybox:1.37\nCMD httpd -f -p 9999\n")]);
+        let reason = app.deploy().await.reason.unwrap();
+        assert!(reason.contains("9999") && reason.contains("PORT") && reason.contains("8080"));
+
+        app.push(&[("Dockerfile", "FROM busybox:1.37\nCMD httpd -f -p 127.0.0.1:$PORT\n")]);
+        let reason = app.deploy().await.reason.unwrap();
+        assert!(reason.contains("0.0.0.0") && reason.contains("127.0.0.1"), "{reason}");
+
+        // What the person says counts more than what the image says.
+        app.push(&[("Dockerfile", "FROM busybox:1.37\nEXPOSE 9999\nCMD httpd -f -p 9999\n")]);
+        assert_eq!(app.deploy().await.state, DeployState::Ready);
+        app.set("port", json!(8081)).await;
+        assert!(app.deploy().await.reason.unwrap().contains("8081"));
+    });
+}
+
+#[test]
+fn app_values_arrive_unchanged() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        let values = [("A", "a\nb"), ("B", "it's \"$HOME\""), ("C", "🎉"), ("D", "")];
+        for (name, value) in values {
+            app.env(name, value).await;
+        }
+        let script = "#!/bin/sh\necho; for v in A B C D; do printenv $v | base64 -w0; echo; done\n";
+        let dockerfile = format!("{SITE}RUN chmod +x /app/www/cgi-bin/values\n");
+        app.push(&[("Dockerfile", &dockerfile), ("www/cgi-bin/values", script)]);
+        // The settings can replace the command, and it runs in a shell.
+        app.set("start_command", json!("cd /app && exec httpd -f -p \"$PORT\" -h www")).await;
+        app.set("health_path", json!("/cgi-bin/values?from=podnest&x=$(id)")).await;
+        assert_eq!(app.deploy().await.reason, None);
+        let (_, body) = app.visit("/cgi-bin/values").await;
+        let encode = |text: &str| {
+            use base64::{Engine, prelude::BASE64_STANDARD};
+            BASE64_STANDARD.encode(format!("{text}\n"))
+        };
+        assert_eq!(body.lines().collect::<Vec<_>>(), values.map(|(_, value)| encode(value)));
+    });
+}
+
+#[test]
+fn the_newest_push_wins() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push(&[
+            ("Dockerfile", &SITE.replace("COPY", "RUN sleep 5\nCOPY")),
+            ("www/index.html", "first"),
+        ]);
+        let first = app.queue().await;
+        world.work.look().await.unwrap();
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(world.deploy(&first).await.state, DeployState::Building);
+
+        // The second is skipped, because the third comes before it starts.
+        app.push_text("second");
+        let second = app.queue().await;
+        app.push_text("third");
+        let third = app.queue().await;
+        let watch = async {
+            loop {
+                let live = app.live().await;
+                if live.as_ref() == Some(&third) {
+                    sleep(Duration::from_secs(1)).await;
+                    return;
+                }
+                assert!(live.is_none() || live.as_ref() == Some(&first), "{live:?}");
+                sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::join!(watch, world.finish());
+        assert_eq!(app.live().await, Some(third));
+        assert_eq!(world.deploy(&second).await.state, DeployState::Canceled);
+        assert_eq!(app.visit("/").await.1, "third");
+    });
+}
+
+#[test]
+fn a_stopped_deploy_leaves_nothing_behind() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push(&[("Dockerfile", "FROM busybox:1.37\nCMD sleep 300\n")]);
+        let id = app.queue().await;
+        world.work.look().await.unwrap();
+        while world.deploy(&id).await.state != DeployState::Checking {
+            sleep(Duration::from_millis(50)).await;
+        }
+        world.act(CancelDeploy { id: id.clone() }).await;
+        // The worker hears of it with its next heartbeat.
+        let start = Instant::now();
+        while runs(&id).is_some() {
+            assert!(start.elapsed() < Duration::from_secs(20));
+            sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(world.deploy(&id).await.state, DeployState::Canceled);
+        assert_eq!(app.live().await, None);
+    });
+}
+
+#[test]
+fn going_back_does_not_build_and_new_pushes_wait() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.env("COLOR", "red").await;
+        let page = "FROM busybox:1.37\nENV NAME=one\n\
+                    CMD mkdir /www; echo $NAME $COLOR > /www/index.html; exec httpd -f -p $PORT -h /www\n";
+        app.push(&[("Dockerfile", page)]);
+        let one = app.deploy().await;
+        assert_eq!(app.visit("/").await.1, "one red\n");
+        let lines = world.log(&one.id).await.len();
+
+        app.change_env("COLOR", "blue").await;
+        app.set("port", json!(8099)).await;
+        app.push(&[("Dockerfile", &page.replace("one", "two"))]);
+        let two = app.deploy().await;
+        assert_eq!(app.visit("/").await.1, "two blue\n");
+        // The old version finishes its requests for 30 seconds, then it sleeps.
+        assert_eq!(runs(&one.id), Some(true));
+        world.team.clock.advance(Duration::from_secs(29));
+        world.finish().await;
+        assert_eq!(runs(&one.id), Some(true));
+        world.team.clock.advance(Duration::from_secs(2));
+        world.finish().await;
+        assert_eq!(runs(&one.id), Some(false));
+        docker(&["image", "inspect", one.image.as_ref().unwrap()]);
+
+        let start = Instant::now();
+        world.act(Rollback { deploy_id: one.id.clone() }).await;
+        world.finish().await;
+        assert!(start.elapsed() < Duration::from_secs(15), "{:?}", start.elapsed());
+        assert_eq!(app.live().await.as_ref(), Some(&one.id));
+        assert_eq!(app.visit("/").await.1, "one red\n");
+        assert_eq!(world.log(&one.id).await.len(), lines, "it was built again");
+
+        app.push(&[("Dockerfile", &page.replace("one", "three"))]);
+        let three = app.deploy().await;
+        assert_eq!(three.state, DeployState::Ready);
+        assert_eq!(app.live().await.as_ref(), Some(&one.id));
+        assert_eq!(runs(&three.id), Some(false), "it waits asleep");
+
+        world.act(ResumeDeploys { service_id: app.id.clone(), publish_newest: true }).await;
+        world.finish().await;
+        assert_eq!(app.live().await.as_ref(), Some(&three.id));
+        assert_eq!(app.visit("/").await.1, "three blue\n");
+
+        // A version whose image is gone cannot come back, and the live one stays.
+        docker(&["rm", "-f", &two.id]);
+        docker(&["rmi", "-f", two.image.as_ref().unwrap()]);
+        world.act(Rollback { deploy_id: two.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(app.live().await.as_ref(), Some(&three.id));
+        let log = world.log(&two.id).await.join("\n");
+        assert!(log.contains("deploy it again"), "{log}");
+    });
+}
+
+#[test]
+fn an_interrupted_build_runs_again() {
+    run(async {
+        let mut world = World::new().await;
+        let (id, app_id);
+        {
+            let app = world.app("shop").await;
+            app.push(&[
+                ("Dockerfile", &SITE.replace("COPY", "RUN sleep 4\nCOPY")),
+                ("www/index.html", "one"),
+            ]);
+            id = app.queue().await;
+            app_id = app.id.clone();
+            world.work.look().await.unwrap();
+            while world.deploy(&id).await.state != DeployState::Building {
+                sleep(Duration::from_millis(20)).await;
+            }
+            sleep(Duration::from_secs(1)).await;
+            world.work.kill();
+        }
+        world.restart_engine();
+        world.team.clock.advance(Duration::from_secs(31));
+        let server = podnest_actions::LOCAL_SERVER;
+        let again = podnest_db::queue::recover(&world.cx.db, &*world.cx.clock, server).await;
+        assert_eq!(again.unwrap().again.len(), 1);
+        world.finish().await;
+        let deploy = world.deploy(&id).await;
+        assert_eq!((deploy.state, deploy.tries), (DeployState::Ready, 2), "{:?}", deploy.reason);
+        assert_eq!(world.visit("shop.apps.test", "/").await.unwrap().1, "one");
+        assert!(!app_id.is_empty());
+        assert_eq!(deploys::Entity::find().count(world.cx.db.read()).await.unwrap(), 1);
+    });
+}

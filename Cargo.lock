@@ -2352,6 +2352,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "inventory",
  "podnest-actions",
  "podnest-core",
  "podnest-db",

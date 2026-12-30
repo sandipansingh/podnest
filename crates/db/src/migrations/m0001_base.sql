@@ -388,6 +388,7 @@ CREATE TABLE deploys (
     image TEXT,
     url_id TEXT NOT NULL UNIQUE,
     env_sealed TEXT,
+    settings TEXT NOT NULL DEFAULT '{}',
     trigger TEXT NOT NULL,
     actor_id TEXT,
     tries BIGINT NOT NULL DEFAULT 0,

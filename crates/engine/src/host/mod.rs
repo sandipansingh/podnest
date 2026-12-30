@@ -1,6 +1,7 @@
 //! The one way to a server's Docker. `LocalHost` is the server Podnest runs on. Stage 4 adds
 //! servers reached over SSH.
 
+mod beside;
 mod check;
 mod local;
 mod logs;
@@ -63,6 +64,12 @@ pub trait Host: Send + Sync {
     ) -> Result<BoxStream<'static, Result<LogLine>>>;
     /// Runs a command inside a running container and waits for it.
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput>;
+    /// Runs a command in a small container of its own that shares the network of a running one, and
+    /// waits for it. The command sees the ports of that container and has the programs of busybox.
+    /// It must end by itself. Many images have no shell, so `exec` cannot do this.
+    async fn run_beside(&self, _id: &str, _command: &[String]) -> Result<ExecOutput> {
+        Err(Error::NotBuiltYet)
+    }
     /// Loads one image from the output of `docker save` or BuildKit's `type=docker`, and returns
     /// its ID.
     async fn load_image(&self, tar: BoxRead) -> Result<String>;
@@ -79,6 +86,8 @@ pub struct ContainerState {
     pub id: String,
     pub name: String,
     pub running: bool,
+    /// It crashed, and Docker will start it again soon.
+    pub restarting: bool,
     /// Empty while it runs, and when it never ran.
     pub exit_code: Option<i64>,
     pub restarts: u32,

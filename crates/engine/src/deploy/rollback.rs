@@ -1,0 +1,54 @@
+//! Going back to an earlier deploy. Nothing is built: its image, env vars and settings are still
+//! there.
+
+use podnest_actions::areas::services::Found;
+use podnest_core::{Error, Result};
+use podnest_db::{entities::deploys, kinds::DeployState, queue::JobKind};
+
+use super::{check, deploy_id, find, log, start, switch::switch_to};
+use crate::{Engine, work::Handler};
+
+inventory::submit! {
+    Handler {
+        kind: JobKind::Switch,
+        name: "rollback",
+        run: |engine, job, _| Box::pin(async move {
+            let id = deploy_id(&job)?;
+            let service_id = find(&engine, id).await?.service_id;
+            rollback(&engine, &service_id, id).await
+        }),
+    }
+}
+
+/// Makes an earlier deploy live, once it runs and answers. Otherwise the live one stays.
+pub async fn rollback(engine: &Engine, service_id: &str, deploy_id: &str) -> Result<()> {
+    wake(engine, deploy_id).await?;
+    switch_to(engine, service_id, deploy_id).await
+}
+
+/// Makes sure that a ready deploy runs and answers. Why it does not is added to its log.
+pub(super) async fn wake(engine: &Engine, deploy_id: &str) -> Result<deploys::Model> {
+    let row = find(engine, deploy_id).await?;
+    if row.state != DeployState::Ready {
+        return Err(Error::conflict("Only a deploy that was ready can go live again."));
+    }
+    let found = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
+    let host = engine.host(&found.service.server_id)?;
+    let awake = host.state(&row.id).await?.is_some_and(|state| state.running);
+    let result = async {
+        if !awake {
+            start(engine, &found, &row).await?;
+        }
+        check::check(&*host, &row).await
+    }
+    .await;
+    if let Err(error) = &result {
+        let log = log::Writer::start(engine, deploy_id, &Default::default()).await?;
+        log.say(&format!("It could not go live again: {}", error.public_message())).await;
+        log.finish().await;
+        if !awake {
+            host.remove(&row.id).await.ok();
+        }
+    }
+    result.map(|()| row)
+}

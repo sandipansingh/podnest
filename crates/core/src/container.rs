@@ -10,6 +10,8 @@ pub struct ContainerSpec {
     pub name: String,
     pub image: String,
     pub env: BTreeMap<String, Secret>,
+    /// Empty means the image's own. Give `command` too, because Docker then ignores the image's.
+    pub entrypoint: Option<Vec<String>>,
     /// Empty means the image's own command.
     pub command: Option<Vec<String>>,
     /// Decides the network. Containers of different environments cannot reach each other.

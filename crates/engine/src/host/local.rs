@@ -28,7 +28,7 @@ use tokio::sync::OnceCell;
 use tokio_util::io::ReaderStream;
 
 use super::{
-    BoxRead, ContainerState, DiskSpace, ENVIRONMENT, ExecOutput, Host, MANAGED,
+    BoxRead, ContainerState, DiskSpace, ENVIRONMENT, ExecOutput, Host, MANAGED, beside,
     check::{check, check_labels},
     logs::Lines,
 };
@@ -330,6 +330,11 @@ impl Host for LocalHost {
         Ok(result)
     }
 
+    async fn run_beside(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
+        let (id, name) = self.find_id(id).await?;
+        beside::run(self.docker().await?, &id, &name, command).await
+    }
+
     async fn load_image(&self, tar: BoxRead) -> Result<String> {
         let docker = self.docker().await?;
         let mut answers = Box::pin(docker.clone().with_timeout(LOAD_TIMEOUT).import_image_stream(
@@ -400,6 +405,7 @@ fn body(
     ContainerCreateBody {
         image: Some(spec.image.clone()),
         env: Some(env.collect()),
+        entrypoint: spec.entrypoint.clone(),
         cmd: spec.command.clone(),
         labels: Some(labels),
         host_config: Some(HostConfig {
@@ -455,6 +461,7 @@ fn to_state(found: ContainerInspectResponse) -> ContainerState {
         id: found.id.unwrap_or_default(),
         name: found.name.unwrap_or_default().trim_start_matches('/').to_owned(),
         running,
+        restarting: state.restarting == Some(true),
         exit_code: state.exit_code.filter(|_| started && !running),
         restarts: found.restart_count.unwrap_or_default().try_into().unwrap_or_default(),
         out_of_memory: state.oom_killed == Some(true),

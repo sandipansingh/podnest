@@ -1,0 +1,229 @@
+//! Waits until a new container answers like a website, and explains why if it does not.
+
+use std::time::Duration;
+
+use futures_util::TryStreamExt;
+use podnest_actions::areas::services::AppSettings;
+use podnest_core::{Error, Result};
+use podnest_db::entities::deploys;
+use tokio::time::{Instant, sleep, timeout};
+
+use crate::host::{ContainerState, Host};
+
+const LOOK_EVERY: Duration = Duration::from_millis(250);
+/// Some apps crash until their database is ready.
+const CRASHES_ALLOWED: u32 = 3;
+const LAST_LINES: usize = 10;
+
+/// Asks for a page again and again until the answer is below 500 or the time is over. Prints the
+/// last status, then what the container listens on. The address is not 127.0.0.1, because visitors
+/// do not come from there.
+const SCRIPT: &str = r#"
+port=$1 path=$2 end=$(($(date +%s) + $3)) status=
+ip=$(ip -4 -o addr show eth0 | awk '{ sub("/.*", "", $4); print $4; exit }')
+while :; do
+  answer=$(timeout 10 wget -S -O /dev/null "http://$ip:$port$path" 2>&1 |
+    sed -n 's|^ *HTTP/[0-9.]* \([0-9][0-9]*\).*|\1|p' | head -n 1)
+  [ -z "$answer" ] || status=$answer
+  if [ -n "$answer" ] && [ "$answer" -lt 500 ]; then break; fi
+  [ "$(date +%s)" -lt "$end" ] || break
+  sleep 0.3
+done
+echo "status $status"
+cat /proc/net/tcp /proc/net/tcp6 2>/dev/null
+"#;
+
+/// Fails with the reason a person should read.
+pub async fn check(host: &dyn Host, row: &deploys::Model) -> Result<()> {
+    let settings = AppSettings::read(&row.settings.0)?;
+    let port = super::port(row);
+    let end = Instant::now() + Duration::from_secs(settings.health_timeout_seconds.into());
+    let mut problem = None;
+    loop {
+        let gone = || Error::conflict("The container of the new version is gone.");
+        let state = host.state(&row.id).await?.ok_or_else(gone)?;
+        let over = Instant::now() >= end;
+        if state.out_of_memory || state.restarts >= CRASHES_ALLOWED || (over && crashed(&state)) {
+            return Err(explain_crash(host, &state, settings.memory_mb).await);
+        }
+        if over {
+            return Err(problem.unwrap_or_else(|| Error::conflict("The app did not start in time.")));
+        }
+        if !state.running {
+            sleep(LOOK_EVERY).await;
+            continue;
+        }
+        let left = (end - Instant::now()).as_secs().max(1);
+        let command = ["sh", "-c", SCRIPT, "sh", &port.to_string(), &settings.health_path];
+        let mut command = command.map(str::to_owned).to_vec();
+        command.push(left.to_string());
+        // The app may crash at any time, and then its network is gone.
+        let crashes = async {
+            loop {
+                sleep(LOOK_EVERY).await;
+                match host.state(&row.id).await {
+                    Ok(Some(now)) if now.running && now.restarts == state.restarts => {}
+                    _ => return,
+                }
+            }
+        };
+        let asked = tokio::select! {
+            asked = host.run_beside(&row.id, &command) => asked,
+            () = crashes => continue,
+        };
+        match asked {
+            Ok(output) => {
+                let seen = Seen::read(&String::from_utf8_lossy(&output.out));
+                match seen.problem(port, &settings) {
+                    None => return Ok(()),
+                    Some(found) => problem = Some(Error::conflict(found)),
+                }
+            }
+            Err(error) => {
+                problem = Some(error);
+                sleep(LOOK_EVERY).await;
+            }
+        }
+    }
+}
+
+fn crashed(state: &ContainerState) -> bool {
+    state.restarts > 0 || !state.running
+}
+
+async fn explain_crash(host: &dyn Host, state: &ContainerState, memory_mb: u64) -> Error {
+    if state.out_of_memory {
+        return Error::conflict(format!(
+            "The app used more than its {memory_mb} MB of memory. Raise the limit in its settings."
+        ));
+    }
+    // Docker may have started it again already, and then the code is known at its next end.
+    let mut code = state.exit_code;
+    for _ in 0..20 {
+        if code.is_some() {
+            break;
+        }
+        sleep(LOOK_EVERY / 2).await;
+        code = host.state(&state.id).await.ok().flatten().and_then(|now| now.exit_code);
+    }
+    let code = code.map_or_else(String::new, |code| format!(" with exit code {code}"));
+    let mut reason = format!("The app stopped right after it started{code}.");
+    let lines = async {
+        let lines: Vec<_> = host.logs(&state.id, 0, false).await?.try_collect().await?;
+        Ok::<_, Error>(lines)
+    };
+    let lines = timeout(Duration::from_secs(5), lines).await;
+    let lines = lines.ok().and_then(Result::ok).unwrap_or_default();
+    if !lines.is_empty() {
+        reason.push_str(" Its last lines:");
+        for line in &lines[lines.len().saturating_sub(LAST_LINES)..] {
+            reason.push('\n');
+            reason.extend(line.text.chars().take(500));
+        }
+    }
+    Error::conflict(reason)
+}
+
+/// What the script printed.
+#[derive(Debug, Default, PartialEq)]
+struct Seen {
+    status: Option<u16>,
+    /// Open to visitors.
+    open: Vec<u16>,
+    /// Open only inside the container.
+    inside: Vec<u16>,
+}
+
+impl Seen {
+    fn read(text: &str) -> Self {
+        let mut seen = Self::default();
+        for line in text.lines() {
+            if let Some(status) = line.strip_prefix("status ") {
+                seen.status = status.trim().parse().ok();
+                continue;
+            }
+            // `sl local_address remote_address st …`, where the state 0A means "listens".
+            let mut parts = line.split_whitespace().skip(1);
+            let (Some(local), Some("0A")) = (parts.next(), parts.nth(1)) else { continue };
+            let Some((address, port)) = local.split_once(':') else { continue };
+            let Ok(port) = u16::from_str_radix(port, 16) else { continue };
+            // Numbers are written with the last byte first, so 127.0.0.1 is 0100007F.
+            let own = match address.len() {
+                8 => address.ends_with("7F"),
+                _ => address == "00000000000000000000000001000000",
+            };
+            // Docker's own name server.
+            if address == "0B00007F" {
+                continue;
+            }
+            let list = if own { &mut seen.inside } else { &mut seen.open };
+            if !list.contains(&port) {
+                list.push(port);
+            }
+        }
+        seen
+    }
+
+    /// `None` means that the app works.
+    fn problem(&self, port: u16, settings: &AppSettings) -> Option<String> {
+        let path = &settings.health_path;
+        let seconds = settings.health_timeout_seconds;
+        if let Some(status) = self.status {
+            return (status >= 500).then(|| {
+                format!("The app answered {path} with the error {status} for {seconds} seconds.")
+            });
+        }
+        let set = format!("PORT was {port}");
+        Some(if self.open.contains(&port) {
+            format!("The app opened port {port}, but did not answer {path} in {seconds} seconds.")
+        } else if self.inside.contains(&port) {
+            format!(
+                "The app listens only on 127.0.0.1, where visitors cannot reach it. Make it listen \
+                 on 0.0.0.0, port {port}."
+            )
+        } else if let Some(other) = self.open.first().or(self.inside.first()) {
+            format!(
+                "The app listens on port {other}, but {set}. Make it use PORT, or change the port \
+                 in its settings to {other}."
+            )
+        } else {
+            format!(
+                "The app did not open a port in {seconds} seconds. It must listen on the port in \
+                 PORT. {set}."
+            )
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TABLE: &str = "status \n  sl  local_address rem_address   st tx_queue\n   \
+        0: 0100007F:1F90 00000000:0000 0A 00000000:00000000\n   \
+        1: 0B00007F:9C4D 00000000:0000 0A 00000000:00000000\n   \
+        2: 050011AC:C350 0A0011AC:1538 01 00000000:00000000\n   \
+        0: 00000000000000000000000000000000:270F 00000000000000000000000000000000:0000 0A 0\n   \
+        1: 00000000000000000000000001000000:0050 00000000000000000000000000000000:0000 0A 0\n";
+
+    #[test]
+    fn finds_what_an_app_listens_on() {
+        let seen = Seen { status: None, open: vec![9999], inside: vec![8080, 80] };
+        assert_eq!(Seen::read(TABLE), seen);
+        assert_eq!(Seen::read("status 404\n").status, Some(404));
+    }
+
+    #[test]
+    fn explains_what_is_wrong() {
+        let settings = AppSettings::default();
+        let problem = |seen: Seen| seen.problem(8080, &settings);
+        let with = |status| Seen { status: Some(status), ..Default::default() };
+        assert_eq!(problem(with(404)), None);
+        assert!(problem(with(503)).unwrap().contains("503"));
+        assert!(problem(Seen::read(TABLE)).unwrap().contains("0.0.0.0"));
+        let open = |port| Seen { open: vec![port], ..Default::default() };
+        assert!(problem(open(8080)).unwrap().contains("did not answer"));
+        assert!(problem(open(9999)).unwrap().contains("9999, but PORT was 8080"));
+        assert!(problem(Seen::default()).unwrap().contains("did not open"));
+    }
+}

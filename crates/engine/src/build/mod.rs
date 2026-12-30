@@ -20,12 +20,12 @@ use output::BuildLog;
 
 mod buildkit;
 mod dockerfile;
-mod output;
+pub(crate) mod output;
 mod railpack;
 mod source;
 mod static_site;
 
-pub use source::fetch;
+pub use source::{Commit, fetch, newest};
 
 /// How long BuildKit stays awake after the last build.
 pub const IDLE: Duration = Duration::from_secs(60);
