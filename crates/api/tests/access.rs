@@ -71,6 +71,13 @@ struct Route {
     body: Value,
 }
 
+impl Route {
+    /// Everyone may change their own account, and no role gives more than that.
+    fn is_own_account(&self) -> bool {
+        self.path.starts_with("/me/")
+    }
+}
+
 struct Routes {
     all: Vec<Route>,
     api: Value,
@@ -251,7 +258,7 @@ async fn no_role_can_do_more_than_it_may_on_any_route() {
         let mut refused = 0;
         for (role, person) in [(ROLE_MEMBER, &team.member), (ROLE_ADMIN, &team.admin)] {
             let cookie = web.session(person).await;
-            for route in &routes.all {
+            for route in routes.all.iter().filter(|route| !route.is_own_account()) {
                 let Some(permission) = &route.permission else { continue };
                 let (line, body) = (routes.line(route), routes.body(route));
                 if may(role, permission) {
@@ -303,7 +310,12 @@ async fn another_team_and_a_stranger_reach_nothing_on_any_route() {
                 wrong.push(format!("signed out: {line}: {}", answer.status));
             }
             let answer = web.call(&stranger, &line, body.clone()).await;
-            if route.permission.is_some() || route.path.contains('{') {
+            if route.is_own_account() {
+                // Changing one of the Owner's things, such as a session, would name its ID.
+                if route.path.contains('{') && answer.status < 400 {
+                    wrong.push(format!("other person: {line}: {}", answer.status));
+                }
+            } else if route.permission.is_some() || route.path.contains('{') {
                 // "Not found", so that nobody learns what exists in another team.
                 let fine = answer.status == 404
                     || answer.status >= 400 && stops_everyone(&web, &owner, &line, body).await;
