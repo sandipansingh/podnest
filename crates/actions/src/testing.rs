@@ -40,6 +40,9 @@ impl Team {
             registry: Arc::new(Registry::collect()),
         };
         let team = Self::add_with_clock(&cx, "team", clock).await;
+        let tx = cx.db.begin_write().await.expect("write");
+        crate::set_instance_team(&tx, &team.id).await.expect("setting");
+        tx.commit().await.expect("commit");
         (cx, team)
     }
 
