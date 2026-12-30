@@ -119,6 +119,43 @@ const MONGODB: Sample = Sample {
     read: r#"mongosh --quiet "$1" --eval 'print(db.t.findOne().v)'"#,
 };
 
+/// Its image has no client, but it has Perl.
+macro_rules! libsql {
+    ($sql:literal, $wanted:literal) => {
+        concat!(
+            r#"rest=${1#http://}; exec perl -MIO::Socket::INET -e '
+my ($to, $token, $sql, $wanted) = @ARGV;
+my $body = "{\"requests\":[{\"type\":\"execute\",\"stmt\":{\"sql\":\"$sql\"}},{\"type\":\"close\"}]}";
+my $server = IO::Socket::INET->new(PeerAddr => $to) or die "no answer";
+print $server "POST /v2/pipeline HTTP/1.0\r\nHost: db\r\nAuthorization: Bearer $token\r\n",
+    "Content-Type: application/json\r\nContent-Length: ", length($body), "\r\n\r\n", $body;
+my $answer = join "", <$server>;
+die $answer if $answer !~ m{^HTTP/\S+ 200 } || $answer =~ /"type":"error"/;
+die $answer if index($answer, $wanted) < 0;
+print $wanted;
+' "${rest%%/*}" "${1#*authToken=}" ""#,
+            $sql,
+            "\" \"",
+            $wanted,
+            "\""
+        )
+    };
+}
+
+const LIBSQL: Sample = Sample {
+    engine: "libsql",
+    version: "v0.24.33",
+    image: "ghcr.io/tursodatabase/libsql-server:v0.24.33",
+    write: concat!(
+        "set -e\n(",
+        libsql!("CREATE TABLE t (v text)", ""),
+        ")\n(",
+        libsql!("INSERT INTO t SELECT 1 + 1 || char(107,101,112,116)", ""),
+        ")"
+    ),
+    read: libsql!("SELECT substr(v, 2) FROM t", "kept"),
+};
+
 /// PostgreSQL that asks for its password everywhere, as other databases do.
 const STRICT: Sample = Sample { engine: "strict", ..POSTGRES };
 
@@ -751,6 +788,7 @@ whole_lives! {
     mysql: MYSQL,
     mariadb: MARIADB,
     mongodb: MONGODB,
+    libsql: LIBSQL,
 }
 
 async fn a_tunnel_reaches(sample: &'static Sample) {
