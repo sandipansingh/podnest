@@ -135,7 +135,7 @@ fn next(server_id: &str, kind: JobKind, now: i64) -> Select<jobs::Entity> {
 }
 
 /// Says that the job is still being worked on. If this returns `false`, the job was canceled or
-/// given to another worker: stop right away, change nothing, and do not call `finish`.
+/// given to another worker: stop right away and change nothing.
 pub async fn heartbeat(db: &Db, clock: &dyn Clock, job_id: &str, worker: &str) -> Result<bool> {
     let tx = db.begin_write().await?;
     let result = jobs::Entity::update_many()
@@ -150,16 +150,25 @@ pub async fn heartbeat(db: &Db, clock: &dyn Clock, job_id: &str, worker: &str) -
 }
 
 /// Ends a running job. `error` is the reason if it failed. It is not run again.
-pub async fn finish(db: &Db, clock: &dyn Clock, job_id: &str, error: Option<String>) -> Result<()> {
+///
+/// Returns `false` and changes nothing if the job was canceled or given to another worker.
+pub async fn finish(
+    db: &Db,
+    clock: &dyn Clock,
+    job_id: &str,
+    worker: &str,
+    error: Option<String>,
+) -> Result<bool> {
     let tx = db.begin_write().await?;
     let running = jobs::Entity::find_by_id(job_id)
+        .filter(jobs::Column::Worker.eq(worker))
         .filter(jobs::Column::State.eq(JobState::Running))
         .one(&*tx)
         .await?;
-    if let Some(job) = running {
-        end(&tx, clock, job, error).await?;
-    }
-    tx.commit().await
+    let Some(job) = running else { return Ok(false) };
+    end(&tx, clock, job, error).await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 async fn end(
