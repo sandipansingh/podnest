@@ -7,5 +7,31 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+# Finds the folders in src/routes.
+build = "../actions/build.rs"
 
 [dependencies]
+anyhow = "1"
+argon2 = "0.6"
+axum = "0.8"
+base64 = "0.23"
+futures-util = "0.3"
+getrandom = "0.4"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+podnest-actions = { path = "../actions" }
+podnest-core = { path = "../core" }
+podnest-db = { path = "../db" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1", features = ["fs", "net", "rt", "sync", "time"] }
+tracing = "0.1"
+utoipa = "6"
+utoipa-axum = "0.3"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tower = { version = "0.5", features = ["util"] }
