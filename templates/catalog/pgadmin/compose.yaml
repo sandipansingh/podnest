@@ -6,6 +6,7 @@ services:
       SERVICE_URL_PGADMIN: ${SERVICE_URL_PGADMIN}
       PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:?}
       PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:?}
+      PGADMIN_LISTEN_ADDRESS: 0.0.0.0
     volumes:
       - pgadmin-data:/var/lib/pgadmin
     healthcheck:
