@@ -488,3 +488,54 @@ async fn the_other_settings_of_the_service_have_nothing_to_do_with_it() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn review_the_bin_keeps_the_gate_on() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let service = new_service(&web, &team, true).await;
+        let owner = web.session(&team.owner).await;
+        let one = format!("GET /services/{service}");
+        let project = {
+            let environment = web.call(&owner, &one, Value::Null).await.is(200);
+            let id = environment["environment_id"].as_str().unwrap().to_owned();
+            let row = environments::Entity::find_by_id(id).one(web.cx.db.read()).await;
+            row.unwrap().unwrap().project_id
+        };
+        for path in [format!("/services/{service}"), format!("/projects/{project}")] {
+            let done = web.call(&owner, &format!("DELETE {path}"), Value::Null).await.is(200);
+            assert_eq!(check(&web, &service, "", &[]).await.status, 404, "in the bin: {path}");
+            let undo = format!("/audit-events/{}/undo", done["audit_event_id"].as_str().unwrap());
+            web.call(&owner, &format!("POST {undo}"), Value::Null).await.is(200);
+            web.call(&owner, &one, Value::Null).await.is(200);
+            assert_eq!(check(&web, &service, "", &[]).await.status, 302, "it opened: {path}");
+            assert!(gate::all_on(web.cx.db.read()).await.unwrap().contains(&service));
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn review_the_settings_of_the_install_cannot_reach_it() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let service = new_service(&web, &team, true).await;
+        let owner = web.session(&team.owner).await;
+        let key = format!("login_gate:{service}");
+        // The first team's Owner may change settings, so a refusal is about this name.
+        web.call(&owner, "PATCH /settings", json!({ "values": { "name": "Ours" } })).await.is(200);
+        for value in [Value::Null, json!(false), json!(true)] {
+            let values = json!({ key.clone(): value });
+            web.call(&owner, "PATCH /settings", json!({ "values": values })).await.fails(400, "invalid");
+            let action = podnest_actions::areas::settings::ChangeSettings {
+                values: serde_json::from_value(values).unwrap(),
+            };
+            let refused = podnest_actions::run(&web.cx, &team.owner, action).await;
+            assert_eq!(refused.err().unwrap().code(), "invalid");
+            assert_eq!(check(&web, &service, "", &[]).await.status, 302, "it opened");
+        }
+        let shown = web.call(&owner, "GET /settings", Value::Null).await.is(200);
+        assert!(!shown.to_string().contains("login_gate"), "{shown}");
+    })
+    .await;
+}
