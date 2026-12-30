@@ -50,6 +50,7 @@ Planned between 27 and 31 December 2026.
 | 24 | What is it called? | **Podnest** | Short and easy to say. `podnest.dev` looked free, and no software with that exact name was found. `.com` is owned by someone else and for sale. GitHub names and trademarks were not checked |
 | 25 | No limit on threads, finish as fast as possible | Every job starts when the part it needs is merged. About 100 threads in all, merged in three lanes | What makes a job wait is missing code, not a number. The owner has enough usage |
 | 26 | How do we test that many pull requests? | A quick check on each, all tests on each batch | GitHub's free plan includes about 2,000 test minutes a month for private repositories |
+| 27 | Which logo and colors? | The **Dock** logo in black and white, dark theme only. Files are in `dashboard/design` | Picked by the owner on 31 December, after turning down a first round. Color is left for status only |
 
 ## Still open
 
@@ -57,7 +58,6 @@ Planned between 27 and 31 December 2026.
 |---|---|---|
 | Buy `podnest.dev` | Owner | Before launch |
 | A Linux server (4 GB is best) and a domain on Cloudflare DNS | Owner | 2 January |
-| Logo and colors | Owner picks, from thread E's proposals | 1 January |
 | Make the repo public | Owner | 4 January |
 
 ## Numbers we measured
