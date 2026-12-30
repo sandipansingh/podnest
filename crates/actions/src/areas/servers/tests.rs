@@ -1,7 +1,7 @@
 //! Adding, changing and removing servers.
 
-use podnest_actions::{
-    Actor, Cx, LOCAL_SERVER, Outcome,
+use crate::{
+    Actor, ActorKind, Cx, LOCAL_SERVER, Outcome,
     areas::servers::{
         AddServer, CheckServer, Credentials, DeleteServer, OFFLINE, ONLINE, SaveHostKey, ServerRef,
         TrustNewKey, UpdateServer, WAITING, fingerprint,
@@ -288,6 +288,25 @@ async fn a_check_is_one_job_even_when_asked_twice() {
             .filter(jobs::Column::Kind.eq(JobKind::Check))
             .filter(jobs::Column::State.eq(JobState::Waiting));
         assert_eq!(waiting.count(cx.db.read()).await.unwrap(), 1);
+    })
+    .await;
+}
+
+/// An AI that was tricked must not bring a stranger's machine in.
+#[tokio::test]
+async fn an_ai_needs_a_persons_yes_for_every_change() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let id = add(&cx, &team.owner, None, "a.com").await;
+        let ai = Actor { kind: ActorKind::Mcp, ..team.key.clone() };
+        let waits = |outcome: Outcome<ServerRef>| {
+            assert!(matches!(outcome, Outcome::Waiting { .. }), "it was done without a person");
+        };
+        waits(run(&cx, &ai, new(Some(&team.id), "b.com")).await.unwrap());
+        waits(run(&cx, &ai, UpdateServer { name: Some("x".into()), ..edit(&id) }).await.unwrap());
+        waits(run(&cx, &ai, trust(&id, OTHER_KEY)).await.unwrap());
+        waits(run(&cx, &ai, CheckServer { id: id.clone() }).await.unwrap());
+        waits(run(&cx, &ai, DeleteServer { id }).await.unwrap());
     })
     .await;
 }

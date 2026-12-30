@@ -9,14 +9,14 @@ use podnest_actions::{
     Target,
     areas::servers::{
         AddServer, CheckServer, Credentials, DeleteServer, ServerRef, TrustNewKey, UpdateServer,
-        fingerprint,
+        check_group, fingerprint,
     },
     instance_team,
 };
 use podnest_core::{Error, Result, Secret};
 use podnest_db::{
     entities::{jobs, servers},
-    kinds::{JobKind, JobState, ServerKind},
+    kinds::{JobState, ServerKind},
     sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder},
 };
 use serde::{Deserialize, Serialize};
@@ -187,8 +187,7 @@ async fn read(
         }
     };
     let last = jobs::Entity::find()
-        .filter(jobs::Column::ServerId.eq(&row.id))
-        .filter(jobs::Column::Kind.eq(JobKind::Check))
+        .filter(jobs::Column::GroupKey.eq(check_group(&row.id)))
         .order_by_desc(jobs::Column::Id)
         .one(db)
         .await?;

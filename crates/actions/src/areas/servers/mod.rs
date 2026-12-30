@@ -3,6 +3,8 @@
 //! A server without a team is for the whole install, so only the first team manages it.
 
 mod credentials;
+#[cfg(test)]
+mod tests;
 
 use std::net::IpAddr;
 
@@ -97,7 +99,8 @@ register_action!(AddServer);
 impl Action for AddServer {
     const NAME: &'static str = "servers.create";
     const PERMISSION: &'static str = "servers.create";
-    const RISK: Risk = Risk::Safe;
+    /// From then on Podnest sends apps and their secrets there.
+    const RISK: Risk = Risk::Risky;
     type Output = ServerRef;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -329,6 +332,11 @@ impl Action for DeleteServer {
     }
 }
 
+/// The `group_key` of the jobs that check a server.
+pub fn check_group(server_id: &str) -> String {
+    format!("check:{server_id}")
+}
+
 /// Connects to a server and makes it ready: installs Docker if it is missing, and starts the part
 /// that receives its visitors. Doing it again is fine.
 #[derive(Serialize, Deserialize)]
@@ -356,11 +364,11 @@ impl Action for CheckServer {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(ServerRef, Undo)> {
-        let group = format!("check:{}", self.id);
+        let group = check_group(&self.id);
         queue::cancel_waiting(tx, &group).await?;
         let job = NewJob {
             kind: JobKind::Check,
-            payload: json!({ "server_id": self.id }),
+            payload: json!({ "handler": Self::NAME, "server_id": self.id }),
             server_id: self.id.clone(),
             group_key: Some(group),
             run_at_ms: cx.clock.now_ms(),
