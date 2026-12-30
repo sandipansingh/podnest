@@ -5,7 +5,9 @@ use std::{
     process::{Command, Stdio},
 };
 
-use podnest_actions::{Cx, first_broken_record, testing::Team};
+use podnest_actions::{
+    Actor, Cx, areas::system::ChangeEmail, first_broken_record, run, testing::Team, undo,
+};
 use podnest_api::routes::auth::password::check_password;
 use podnest_core::new_id;
 use podnest_db::{
@@ -206,6 +208,22 @@ async fn an_email_is_changed() {
         assert!(done.ok && done.text.contains("ada@example.com"), "{}", done.text);
         assert_eq!(install.user(&install.team.owner.id).await.email, "ada@example.com");
         assert_eq!(install.last_record().await.action, "system.change_email");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_owner_cannot_undo_what_the_terminal_changed() {
+    both_urls(async |url| {
+        let install = Install::new(url).await;
+        let (cx, member) = (&install.cx, &install.team.member.id);
+        // Not through the program, because that has a key of its own here.
+        let action = ChangeEmail { user_id: member.clone(), email: "new@example.com".to_owned() };
+        run(cx, &Actor::system("terminal"), action).await.unwrap();
+        let record = install.last_record().await;
+        let error = undo(cx, &install.team.owner, &record.id).await.unwrap_err();
+        assert!(error.public_message().contains("podnest-admin change-email"), "{error}");
+        assert_eq!(install.user(member).await.email, "new@example.com");
     })
     .await;
 }

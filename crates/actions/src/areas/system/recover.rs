@@ -140,16 +140,12 @@ impl Action for ChangeEmail {
     }
 
     async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<((), Undo)> {
-        let user = find(tx, &self.user_id).await?;
-        let undo = Undo::Run {
-            action: Self::NAME,
-            args: json!({ "user_id": self.user_id, "email": user.email }),
-            expects: json!({ "email": self.email }),
-        };
-        let mut user = user.into_active_model();
+        let mut user = find(tx, &self.user_id).await?.into_active_model();
         user.email = Set(self.email.clone());
         user.update(&**tx).await?;
-        Ok(((), undo))
+        // Undo is open to Owners in the dashboard, but only the terminal may hand over an account.
+        let reason = "Change it again on the server, with \"podnest-admin change-email\".";
+        Ok(((), Undo::Impossible { reason: reason.to_owned() }))
     }
 }
 
