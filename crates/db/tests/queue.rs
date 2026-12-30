@@ -105,7 +105,7 @@ async fn only_so_many_run_at_once() {
         add(&db, job(0)).await;
         let first = claim(&db, &clock, "a", 1).await.unwrap();
         assert!(claim(&db, &clock, "a", 1).await.is_none());
-        queue::finish(&db, &clock, &first.id, None).await.unwrap();
+        queue::finish(&db, &clock, &first.id, "a", None).await.unwrap();
         assert!(claim(&db, &clock, "a", 1).await.is_some());
     })
     .await;
@@ -139,7 +139,7 @@ async fn one_group_runs_one_job_at_a_time() {
         // The busy group does not hold up the others.
         assert_eq!(claim(&db, &clock, "a", 5).await.unwrap().id, other);
         assert!(claim(&db, &clock, "a", 5).await.is_none());
-        queue::finish(&db, &clock, &first, None).await.unwrap();
+        queue::finish(&db, &clock, &first, "a", None).await.unwrap();
         assert_eq!(claim(&db, &clock, "a", 5).await.unwrap().id, second);
     })
     .await;
@@ -214,6 +214,11 @@ async fn a_slow_worker_learns_it_lost_the_job() {
         claim(&db, &clock, "b", 1).await.unwrap();
         assert!(!queue::heartbeat(&db, &clock, &id, "a").await.unwrap());
         assert!(queue::heartbeat(&db, &clock, &id, "b").await.unwrap());
+        // Nor can it end the job that another worker is doing.
+        assert!(!queue::finish(&db, &clock, &id, "a", None).await.unwrap());
+        assert_eq!(saved(&db, &id).await.state, JobState::Running);
+        assert!(queue::finish(&db, &clock, &id, "b", None).await.unwrap());
+        assert_eq!(saved(&db, &id).await.state, JobState::Done);
     })
     .await;
 }
@@ -248,7 +253,7 @@ async fn a_failed_job_keeps_its_reason_and_is_not_run_again() {
         let clock = TestClock::new(1_000);
         let id = add(&db, job(0)).await;
         claim(&db, &clock, "a", 1).await.unwrap();
-        queue::finish(&db, &clock, &id, Some("the disk is full".into())).await.unwrap();
+        queue::finish(&db, &clock, &id, "a", Some("the disk is full".into())).await.unwrap();
         let saved = saved(&db, &id).await;
         assert_eq!((saved.state, saved.finished_at), (JobState::Failed, Some(1_000)));
         assert_eq!(saved.error.as_deref(), Some("the disk is full"));
