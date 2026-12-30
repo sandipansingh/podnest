@@ -1,0 +1,19 @@
+# Changed by Podnest's converter from coolify templates/compose/organizr.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  organizr:
+    image: organizr/organizr:latest
+    environment:
+      SERVICE_URL_ORGANIZR_80: ${SERVICE_URL_ORGANIZR_80}
+      branch: ${branch:-v2-master}
+    volumes:
+      - organizr-data:/config
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - curl -sf http://localhost:80 || exit 1
+      interval: 10s
+      timeout: 1s
+      retries: 3
+    restart: unless-stopped
+volumes:
+  organizr-data: null

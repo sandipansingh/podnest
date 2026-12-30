@@ -1,0 +1,21 @@
+# Changed by Podnest's converter from coolify templates/compose/flipt.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  flipt:
+    image: docker.flipt.io/flipt/flipt:v1.62.0
+    volumes:
+      - flipt-data:/var/opt/flipt
+    environment:
+      SERVICE_URL_FLIPT_8080: ${SERVICE_URL_FLIPT_8080}
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - --spider
+        - --quiet
+        - http://127.0.0.1:8080
+      interval: 2s
+      timeout: 10s
+      retries: 15
+    restart: unless-stopped
+volumes:
+  flipt-data: null

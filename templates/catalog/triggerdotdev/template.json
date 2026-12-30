@@ -1,0 +1,194 @@
+{
+  "slug": "triggerdotdev",
+  "name": "Trigger.dev",
+  "description": "Trigger is a platform for building event-driven applications.",
+  "category": "event-driven",
+  "tags": [
+    "event-driven",
+    "applications"
+  ],
+  "docs": "https://trigger.dev/docs",
+  "version": "v3",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/triggerdotdev",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "docker_socket"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "magic_link_secret",
+      "make": "base64",
+      "length": 16
+    },
+    {
+      "name": "session_secret",
+      "make": "base64",
+      "length": 16
+    },
+    {
+      "name": "encryption_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "provider_secret",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "coordinator_secret",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "db_password",
+      "make": "base64",
+      "length": 24
+    },
+    {
+      "name": "db_user",
+      "value": "triggeruser"
+    },
+    {
+      "name": "db_name",
+      "value": "triggerdb"
+    },
+    {
+      "name": "NODE_ENV",
+      "value": "production"
+    },
+    {
+      "name": "RUNTIME_PLATFORM",
+      "value": "docker-compose"
+    },
+    {
+      "name": "V3_ENABLED",
+      "value": "true"
+    },
+    {
+      "name": "TRIGGER_DOMAIN",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "TRIGGER_PROTOCOL",
+      "value": "http"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "${db_user}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "${db_name}"
+    },
+    {
+      "name": "DATABASE_URL",
+      "value": "postgresql://${db_user}:${db_password}@postgres:5432/${db_name}"
+    },
+    {
+      "name": "MAGIC_LINK_SECRET",
+      "value": "${magic_link_secret}"
+    },
+    {
+      "name": "SESSION_SECRET",
+      "value": "${session_secret}"
+    },
+    {
+      "name": "ENCRYPTION_KEY",
+      "value": "${encryption_key}"
+    },
+    {
+      "name": "PROVIDER_SECRET",
+      "value": "${provider_secret}"
+    },
+    {
+      "name": "COORDINATOR_SECRET",
+      "value": "${coordinator_secret}"
+    },
+    {
+      "name": "INTERNAL_OTEL_TRACE_DISABLED",
+      "value": "1"
+    },
+    {
+      "name": "INTERNAL_OTEL_TRACE_LOGGING_ENABLED",
+      "value": "0"
+    },
+    {
+      "name": "DEFAULT_ORG_EXECUTION_CONCURRENCY_LIMIT",
+      "value": "300"
+    },
+    {
+      "name": "DEFAULT_ENV_EXECUTION_CONCURRENCY_LIMIT",
+      "value": "100"
+    },
+    {
+      "name": "DIRECT_URL",
+      "value": "${DATABASE_URL}"
+    },
+    {
+      "name": "REDIS_HOST",
+      "value": "redis"
+    },
+    {
+      "name": "REDIS_PORT",
+      "value": "6379"
+    },
+    {
+      "name": "REDIS_TLS_DISABLED",
+      "value": "true"
+    },
+    {
+      "name": "HTTP_SERVER_PORT",
+      "value": "9020"
+    },
+    {
+      "name": "COORDINATOR_HOST",
+      "value": "127.0.0.1"
+    },
+    {
+      "name": "COORDINATOR_PORT",
+      "value": "${HTTP_SERVER_PORT}"
+    },
+    {
+      "name": "TRIGGER_IMAGE_TAG",
+      "make": "input"
+    },
+    {
+      "name": "RESTART_POLICY",
+      "make": "input"
+    },
+    {
+      "name": "POSTGRES_IMAGE_TAG",
+      "make": "input"
+    },
+    {
+      "name": "REDIS_IMAGE_TAG",
+      "make": "input"
+    },
+    {
+      "name": "ELECTRIC_IMAGE_TAG",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "webapp",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

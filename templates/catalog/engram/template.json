@@ -1,0 +1,86 @@
+{
+  "slug": "engram",
+  "name": "Engram",
+  "description": "Persistent memory sync server for AI coding agents (MCP).",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "memory",
+    "mcp",
+    "agents",
+    "self-hosted",
+    "postgres"
+  ],
+  "docs": "https://github.com/Gentleman-Programming/engram",
+  "version": "3.7.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/engram.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_ENGRAM",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_FQDN_ENGRAM_8080",
+      "value": "${SERVICE_FQDN_ENGRAM}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input",
+      "value": "engram-db"
+    },
+    {
+      "name": "SERVICE_BASE64_64_JWTSECRET",
+      "make": "string",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_CLOUDTOKEN",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_ADMIN",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_TOKENPEPPER",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "ENGRAM_CLOUD_ALLOWED_PROJECTS",
+      "make": "input",
+      "value": "*"
+    }
+  ],
+  "web": [
+    {
+      "service": "engram",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_ENGRAM",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/engram"
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "slug": "prozesswerk",
+  "name": "Prozesswerk",
+  "description": "Describe business processes in plain language and get editable BPMN 2.0 diagrams. Self-hosted and model-agnostic — works with any OpenAI-compatible LLM.",
+  "category": "bpmn",
+  "tags": [
+    "bpmn",
+    "ai",
+    "automation",
+    "self-hosted"
+  ],
+  "docs": "https://github.com/guidoesser/prozesswerk#readme",
+  "version": "1.0.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/prozesswerk",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "llm_api_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "LLM_API_KEY",
+      "value": "${llm_api_key}"
+    },
+    {
+      "name": "LLM_BASE_URL",
+      "value": "https://api.openai.com/v1"
+    },
+    {
+      "name": "LLM_MODEL",
+      "value": "gpt-4o"
+    }
+  ],
+  "web": [
+    {
+      "service": "prozesswerk",
+      "port": 8000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

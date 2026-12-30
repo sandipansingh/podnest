@@ -1,0 +1,177 @@
+{
+  "slug": "quant-ux",
+  "name": "Quant-UX",
+  "description": "Quant-UX is an open-source UX design and prototyping tool that allows you to create interactive prototypes, conduct user research, and analyze user behavior.",
+  "category": "design",
+  "tags": [
+    "design",
+    "ux",
+    "prototyping",
+    "user-research",
+    "analytics"
+  ],
+  "docs": "https://www.quant-ux.com/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/quant-ux",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "ws_domain",
+      "make": "domain"
+    },
+    {
+      "name": "qux_auth",
+      "value": "qux"
+    },
+    {
+      "name": "qux_jwt_password",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "qux_mongo_db_name",
+      "value": "quantux"
+    },
+    {
+      "name": "qux_mongo_table_prefix",
+      "value": "quantux"
+    },
+    {
+      "name": "qux_mail_user",
+      "make": "email"
+    },
+    {
+      "name": "qux_mail_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "qux_mail_host",
+      "value": "mail.example.com"
+    },
+    {
+      "name": "qux_timezone",
+      "value": "America/Chicago"
+    },
+    {
+      "name": "qux_auth_service",
+      "value": "qux"
+    },
+    {
+      "name": "qux_user_allow_signup",
+      "value": "true"
+    },
+    {
+      "name": "qux_user_allowed_domains",
+      "value": "*"
+    },
+    {
+      "name": "qux_keycloak_realm",
+      "value": ""
+    },
+    {
+      "name": "qux_keycloak_client",
+      "value": ""
+    },
+    {
+      "name": "qux_keycloak_url",
+      "value": ""
+    },
+    {
+      "name": "qux_keycloak_server",
+      "value": ""
+    },
+    {
+      "name": "QUX_HTTP_HOST",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "QUX_AUTH",
+      "value": "${qux_auth}"
+    },
+    {
+      "name": "QUX_JWT_PASSWORD",
+      "value": "${qux_jwt_password}"
+    },
+    {
+      "name": "QUX_MONGO_DB_NAME",
+      "value": "${qux_mongo_db_name}"
+    },
+    {
+      "name": "QUX_MONGO_TABLE_PREFIX",
+      "value": "${qux_mongo_table_prefix}"
+    },
+    {
+      "name": "QUX_MAIL_USER",
+      "value": "${qux_mail_user}"
+    },
+    {
+      "name": "QUX_MAIL_PASSWORD",
+      "value": "${qux_mail_password}"
+    },
+    {
+      "name": "QUX_MAIL_HOST",
+      "value": "${qux_mail_host}"
+    },
+    {
+      "name": "TZ",
+      "value": "${qux_timezone}"
+    },
+    {
+      "name": "QUX_AUTH_SERVICE",
+      "value": "${qux_auth_service}"
+    },
+    {
+      "name": "QUX_KEYCLOAK_SERVER",
+      "value": "${qux_keycloak_server}"
+    },
+    {
+      "name": "QUX_KEYCLOAK_REALM",
+      "value": "${qux_keycloak_realm}"
+    },
+    {
+      "name": "QUX_KEYCLOAK_CLIENT",
+      "value": "${qux_keycloak_client}"
+    },
+    {
+      "name": "QUX_KEYCLOAK_URL",
+      "value": "${qux_keycloak_url}"
+    },
+    {
+      "name": "QUX_USER_ALLOW_SIGNUP",
+      "value": "${qux_user_allow_signup}"
+    },
+    {
+      "name": "QUX_USER_ALLOWED_DOMAINS",
+      "value": "${qux_user_allowed_domains}"
+    },
+    {
+      "name": "QUX_WS_URL",
+      "value": "wss://${ws_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "qux-fe",
+      "port": 8082,
+      "domain": "main_domain",
+      "path": "/"
+    },
+    {
+      "service": "qux-ws",
+      "port": 8086,
+      "domain": "ws_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

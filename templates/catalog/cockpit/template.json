@@ -1,0 +1,45 @@
+{
+  "slug": "cockpit",
+  "name": "Cockpit",
+  "description": "Cockpit is a headless content platform that is lightweight, fast and ready for takeoff.",
+  "category": "cms",
+  "tags": [
+    "cockpit",
+    "headless",
+    "cms",
+    "database",
+    "nosql"
+  ],
+  "docs": "https://getcockpit.com/documentation/",
+  "version": "core-2.14.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/cockpit.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_COCKPIT",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_COCKPIT_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_COCKPIT}"
+    }
+  ],
+  "web": [
+    {
+      "service": "cockpit",
+      "port": 80,
+      "domain": "SERVICE_FQDN_COCKPIT",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/cockpit"
+  }
+}

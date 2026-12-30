@@ -1,0 +1,35 @@
+{
+  "slug": "shaarli",
+  "name": "Shaarli",
+  "description": "Shaarli is a minimalist, database-free bookmarking service and link sharing application - save, organize and share your bookmarks with tags, notes, an RSS feed and a picture wall.",
+  "category": "bookmarks",
+  "tags": [
+    "bookmarks",
+    "links",
+    "notes"
+  ],
+  "docs": "https://shaarli.readthedocs.io/en/master/",
+  "version": "0.16.11",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/shaarli",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "shaarli",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

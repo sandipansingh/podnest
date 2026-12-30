@@ -1,0 +1,119 @@
+{
+  "slug": "changedetection",
+  "name": "Changedetection",
+  "description": "Website change detection monitor and notifications.",
+  "category": "monitoring",
+  "tags": [
+    "web",
+    "alert",
+    "monitor"
+  ],
+  "docs": "https://github.com/dgtlmoon/changedetection.io/",
+  "version": "0.70.3",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/changedetection.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "cap_add"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_CHANGEDETECTION",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_CHANGEDETECTION_5000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_CHANGEDETECTION}"
+    },
+    {
+      "name": "SERVICE_URL_CHANGEDETECTION",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_CHANGEDETECTION}"
+    },
+    {
+      "name": "PUID",
+      "make": "input",
+      "value": "1000"
+    },
+    {
+      "name": "PGID",
+      "make": "input",
+      "value": "1000"
+    },
+    {
+      "name": "PLAYWRIGHT_DRIVER_URL",
+      "make": "input",
+      "value": "ws://browser-sockpuppet-chrome:3000"
+    },
+    {
+      "name": "HIDE_REFERER",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "FETCH_WORKERS",
+      "make": "input",
+      "value": "10"
+    },
+    {
+      "name": "MINIMUM_SECONDS_RECHECK_TIME",
+      "make": "input",
+      "value": "3"
+    },
+    {
+      "name": "DISABLE_VERSION_CHECK",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "SCREENSHOT_MAX_HEIGHT",
+      "make": "input",
+      "value": "16000"
+    },
+    {
+      "name": "TZ",
+      "make": "input",
+      "value": "UTC"
+    },
+    {
+      "name": "LOGGER_LEVEL",
+      "make": "input",
+      "value": "DEBUG"
+    },
+    {
+      "name": "SCREEN_WIDTH",
+      "make": "input",
+      "value": "1920"
+    },
+    {
+      "name": "SCREEN_HEIGHT",
+      "make": "input",
+      "value": "1024"
+    },
+    {
+      "name": "SCREEN_DEPTH",
+      "make": "input",
+      "value": "16"
+    },
+    {
+      "name": "MAX_CONCURRENT_CHROME_PROCESSES",
+      "make": "input",
+      "value": "10"
+    }
+  ],
+  "web": [
+    {
+      "service": "changedetection",
+      "port": 5000,
+      "domain": "SERVICE_FQDN_CHANGEDETECTION",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/changedetection"
+  }
+}

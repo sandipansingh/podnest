@@ -1,0 +1,23 @@
+# Changed by Podnest's converter from dokploy blueprints/wealthfolio (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  wealthfolio:
+    image: wealthfolio/wealthfolio:3.13.1
+    restart: unless-stopped
+    expose:
+      - "8088"
+    environment:
+      WF_LISTEN_ADDR: 0.0.0.0:8088
+      WF_DB_PATH: /data/wealthfolio.db
+      WF_SECRET_KEY: ${WF_SECRET_KEY}
+      WF_AUTH_PASSWORD_HASH: ${WF_AUTH_PASSWORD_HASH}
+      WF_AUTH_REQUIRED: ${WF_AUTH_REQUIRED:-true}
+      WF_CORS_ALLOW_ORIGINS: ${WF_CORS_ALLOW_ORIGINS}
+    volumes:
+      - wealthfolio-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  wealthfolio-data: null

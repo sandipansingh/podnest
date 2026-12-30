@@ -1,0 +1,63 @@
+{
+  "slug": "freshrss-with-mysql",
+  "name": "Freshrss With Mysql",
+  "description": "A free, self-hostable feed aggregator.",
+  "category": "RSS",
+  "tags": [
+    "rss",
+    "feed"
+  ],
+  "docs": "https://freshrss.org/index.html",
+  "version": "1.30.4",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/freshrss-with-mysql.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_FRESHRSS",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_FRESHRSS_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_FRESHRSS}"
+    },
+    {
+      "name": "CRON_MIN",
+      "make": "input",
+      "value": "1,31"
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "make": "input",
+      "value": "freshrss"
+    },
+    {
+      "name": "SERVICE_USER_MYSQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_ROOT",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "freshrss",
+      "port": 80,
+      "domain": "SERVICE_FQDN_FRESHRSS",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

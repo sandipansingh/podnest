@@ -1,0 +1,232 @@
+{
+  "slug": "firecrawl",
+  "name": "Firecrawl",
+  "description": "Production-ready, authenticated Firecrawl with persistent queues, browser rendering, a generated API key, and interactive OpenAPI documentation.",
+  "category": "api",
+  "tags": [
+    "api",
+    "crawler",
+    "scraping",
+    "data-extraction",
+    "llm",
+    "automation",
+    "self-hosted"
+  ],
+  "docs": "https://docs.firecrawl.dev/contributing/self-host",
+  "version": "2.11.230",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/firecrawl",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "app_postgres_password",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "nuq_postgres_password",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "redis_password",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "rabbitmq_password",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "bull_auth_key",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "firecrawl_org_id",
+      "make": "uuid"
+    },
+    {
+      "name": "firecrawl_team_id",
+      "make": "uuid"
+    },
+    {
+      "name": "firecrawl_api_key_a",
+      "make": "lowercase",
+      "length": 12
+    },
+    {
+      "name": "firecrawl_api_key_b",
+      "make": "lowercase",
+      "length": 3
+    },
+    {
+      "name": "firecrawl_api_key_c",
+      "make": "lowercase",
+      "length": 15
+    },
+    {
+      "name": "firecrawl_api_key",
+      "value": "fc-${firecrawl_api_key_a}4${firecrawl_api_key_b}8${firecrawl_api_key_c}"
+    },
+    {
+      "name": "self_hosted_webhook_hmac_secret",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "APP_POSTGRES_PASSWORD",
+      "value": "${app_postgres_password}"
+    },
+    {
+      "name": "NUQ_POSTGRES_PASSWORD",
+      "value": "${nuq_postgres_password}"
+    },
+    {
+      "name": "REDIS_PASSWORD",
+      "value": "${redis_password}"
+    },
+    {
+      "name": "RABBITMQ_USER",
+      "value": "firecrawl"
+    },
+    {
+      "name": "RABBITMQ_PASSWORD",
+      "value": "${rabbitmq_password}"
+    },
+    {
+      "name": "BULL_AUTH_KEY",
+      "value": "${bull_auth_key}"
+    },
+    {
+      "name": "FIRECRAWL_ORG_ID",
+      "value": "${firecrawl_org_id}"
+    },
+    {
+      "name": "FIRECRAWL_TEAM_ID",
+      "value": "${firecrawl_team_id}"
+    },
+    {
+      "name": "FIRECRAWL_API_KEY",
+      "value": "${firecrawl_api_key}"
+    },
+    {
+      "name": "NUM_WORKERS_PER_QUEUE",
+      "value": "8"
+    },
+    {
+      "name": "CRAWL_CONCURRENT_REQUESTS",
+      "value": "10"
+    },
+    {
+      "name": "MAX_CONCURRENT_JOBS",
+      "value": "5"
+    },
+    {
+      "name": "BROWSER_POOL_SIZE",
+      "value": "5"
+    },
+    {
+      "name": "LOGGING_LEVEL",
+      "value": "INFO"
+    },
+    {
+      "name": "DISABLE_ENGPICKER",
+      "value": "true"
+    },
+    {
+      "name": "ALLOW_LOCAL_WEBHOOKS",
+      "value": "false"
+    },
+    {
+      "name": "BLOCK_MEDIA",
+      "value": "true"
+    },
+    {
+      "name": "OPENAI_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "OPENAI_BASE_URL",
+      "value": ""
+    },
+    {
+      "name": "OPENROUTER_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "OLLAMA_BASE_URL",
+      "value": ""
+    },
+    {
+      "name": "MODEL_NAME",
+      "value": ""
+    },
+    {
+      "name": "MODEL_EMBEDDING_NAME",
+      "value": ""
+    },
+    {
+      "name": "SEARCHAPI_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "SEARXNG_ENDPOINT",
+      "value": ""
+    },
+    {
+      "name": "SEARXNG_ENGINES",
+      "value": ""
+    },
+    {
+      "name": "SEARXNG_CATEGORIES",
+      "value": ""
+    },
+    {
+      "name": "LLAMAPARSE_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "SLACK_WEBHOOK_URL",
+      "value": ""
+    },
+    {
+      "name": "PROXY_SERVER",
+      "value": ""
+    },
+    {
+      "name": "PROXY_USERNAME",
+      "value": ""
+    },
+    {
+      "name": "PROXY_PASSWORD",
+      "value": ""
+    },
+    {
+      "name": "SELF_HOSTED_WEBHOOK_URL",
+      "value": ""
+    },
+    {
+      "name": "SELF_HOSTED_WEBHOOK_HMAC_SECRET",
+      "value": "${self_hosted_webhook_hmac_secret}"
+    }
+  ],
+  "web": [
+    {
+      "service": "gateway",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

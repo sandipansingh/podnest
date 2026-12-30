@@ -1,0 +1,30 @@
+# Changed by Podnest's converter from coolify templates/compose/transmission.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  transmission:
+    image: lscr.io/linuxserver/transmission:4.1.4
+    environment:
+      SERVICE_URL_TRANSMISSION_9091: ${SERVICE_URL_TRANSMISSION_9091}
+      PUID: "1000"
+      PGID: "1000"
+      USER: ${SERVICE_USER_ADMIN}
+      PASS: ${SERVICE_PASSWORD_ADMIN}
+    volumes:
+      - transmission-config:/config
+      - transmission-downloads:/downloads
+      - transmission-watch:/watch
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -sSfL
+        - -u
+        - ${SERVICE_USER_ADMIN}:${SERVICE_PASSWORD_ADMIN}
+        - http://localhost:9091/
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+volumes:
+  transmission-config: null
+  transmission-downloads: null
+  transmission-watch: null

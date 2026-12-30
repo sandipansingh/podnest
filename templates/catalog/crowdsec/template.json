@@ -1,0 +1,37 @@
+{
+  "slug": "crowdsec",
+  "name": "Crowdsec",
+  "description": "CrowdSec provides open source solution for detecting and blocking malicious IPs, safeguarding both infrastructure and application security.",
+  "category": "security",
+  "tags": [
+    "security",
+    "firewall"
+  ],
+  "docs": "https://docs.crowdsec.net",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/crowdsec",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "host_path"
+  ],
+  "variables": [
+    {
+      "name": "auth_log_path",
+      "value": "/var/log/auth.log"
+    },
+    {
+      "name": "AUTH_LOG_PATH",
+      "value": "${auth_log_path}"
+    },
+    {
+      "name": "GID",
+      "make": "input"
+    }
+  ],
+  "web": [],
+  "files": []
+}

@@ -1,0 +1,48 @@
+{
+  "slug": "docktail",
+  "name": "DockTail",
+  "description": "DockTail exposes Docker containers as native Tailscale Services using labels, with no published ports and no per-container Tailscale devices.",
+  "category": "networking",
+  "tags": [
+    "networking",
+    "tailscale",
+    "vpn",
+    "docker"
+  ],
+  "docs": "https://docktail.org/docs/",
+  "version": "1.6.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/docktail",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "docker_socket",
+    "host_network"
+  ],
+  "variables": [
+    {
+      "name": "TAILSCALE_AUTH_KEY",
+      "value": ""
+    },
+    {
+      "name": "TAILSCALE_HOSTNAME",
+      "value": "docktail"
+    },
+    {
+      "name": "TAILSCALE_TAGS",
+      "value": "tag:server"
+    },
+    {
+      "name": "TAILSCALE_OAUTH_CLIENT_ID",
+      "value": ""
+    },
+    {
+      "name": "TAILSCALE_OAUTH_CLIENT_SECRET",
+      "value": ""
+    }
+  ],
+  "web": [],
+  "files": []
+}

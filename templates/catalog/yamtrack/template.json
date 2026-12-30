@@ -1,0 +1,54 @@
+{
+  "slug": "yamtrack",
+  "name": "Yamtrack",
+  "description": "Yamtrack is a self-hosted anime and manga tracker with Redis backend support.",
+  "category": "media",
+  "tags": [
+    "media",
+    "anime",
+    "manga",
+    "tracker",
+    "redis"
+  ],
+  "docs": "https://github.com/fuzzygrim/yamtrack",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/yamtrack",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "SECRET",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "TZ",
+      "value": "Europe/Berlin"
+    },
+    {
+      "name": "REDIS_URL",
+      "value": "redis://redis:6379"
+    }
+  ],
+  "web": [
+    {
+      "service": "yamtrack",
+      "port": 8000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/yamtrack.yaml"
+  }
+}

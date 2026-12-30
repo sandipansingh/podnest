@@ -1,0 +1,101 @@
+{
+  "slug": "dolibarr",
+  "name": "Dolibarr",
+  "description": "Dolibarr is a modern software package to manage your organization's activity (contacts, quotes, invoices, orders, stocks, agenda, hr, expense reports, accountancy, ecm, manufacturing, ...).",
+  "category": "productivity",
+  "tags": [
+    "crm",
+    "ERP"
+  ],
+  "docs": "https://www.dolibarr.org/documentation-home.php",
+  "version": "24.0.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/dolibarr.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_DOLIBARR",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_DOLIBARR_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_DOLIBARR}"
+    },
+    {
+      "name": "WWW_USER_ID",
+      "make": "input",
+      "value": "1000"
+    },
+    {
+      "name": "WWW_GROUP_ID",
+      "make": "input",
+      "value": "1000"
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "make": "input",
+      "value": "dolibarr-db"
+    },
+    {
+      "name": "SERVICE_USER_MYSQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_URL_DOLIBARR",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_DOLIBARR}"
+    },
+    {
+      "name": "SERVICE_USER_DOLIBARR",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_DOLIBARR",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "DOLI_CRON",
+      "make": "input",
+      "value": "0"
+    },
+    {
+      "name": "DOLI_INIT_DEMO",
+      "make": "input",
+      "value": "0"
+    },
+    {
+      "name": "DOLI_COMPANY_NAME",
+      "make": "input",
+      "value": "MyBigCompany"
+    },
+    {
+      "name": "SERVICE_PASSWORD_ROOT",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "dolibarr",
+      "port": 80,
+      "domain": "SERVICE_FQDN_DOLIBARR",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/dolibarr"
+  }
+}

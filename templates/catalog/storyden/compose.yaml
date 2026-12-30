@@ -1,0 +1,14 @@
+# Changed by Podnest's converter from dokploy blueprints/storyden (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+volumes:
+  storyden_data: null
+services:
+  storyden:
+    image: ghcr.io/southclaws/storyden:latest
+    expose:
+      - 8000
+    volumes:
+      - storyden_data:/storyden/data
+    environment:
+      PUBLIC_WEB_ADDRESS: ${STORYDEN_FQDN}
+      PUBLIC_API_ADDRESS: ${STORYDEN_FQDN}
+    restart: unless-stopped

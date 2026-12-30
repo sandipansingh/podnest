@@ -1,0 +1,130 @@
+{
+  "slug": "infisical",
+  "name": "Infisical",
+  "description": "Infisical is the open source secret management platform that developers use to centralize their application configuration and secrets like API keys and database credentials.",
+  "category": "security",
+  "tags": [
+    "security",
+    "environment",
+    "secrets",
+    "infisical",
+    "database",
+    "configuration",
+    "secret",
+    "api",
+    "keys",
+    "auth",
+    "encryption"
+  ],
+  "docs": "https://infisical.com/docs/documentation/getting-started/introduction",
+  "version": "v0.167.10",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/infisical.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_BACKEND",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_BACKEND_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_BACKEND}"
+    },
+    {
+      "name": "NODE_ENV",
+      "make": "input",
+      "value": "production"
+    },
+    {
+      "name": "SERVICE_PASSWORD_ENCRYPTIONKEY",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_REALBASE64_64_AUTHSECRET",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "SMTP_HOST",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_PORT",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_FROM_ADDRESS",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_FROM_NAME",
+      "make": "input"
+    },
+    {
+      "name": "INF_APP_CONNECTION_GITHUB_APP_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "INF_APP_CONNECTION_GITHUB_APP_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "INF_APP_CONNECTION_GITHUB_APP_SLUG",
+      "make": "input"
+    },
+    {
+      "name": "INF_APP_CONNECTION_GITHUB_APP_ID",
+      "make": "input"
+    },
+    {
+      "name": "INF_APP_CONNECTION_GITHUB_APP_PRIVATE_KEY",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input",
+      "value": "infisical"
+    },
+    {
+      "name": "ALLOW_EMPTY_PASSWORD",
+      "make": "input",
+      "value": "yes"
+    }
+  ],
+  "web": [
+    {
+      "service": "backend",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_BACKEND",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/infisical"
+  }
+}

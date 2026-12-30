@@ -1,0 +1,49 @@
+{
+  "slug": "esphome",
+  "name": "ESPHome",
+  "description": "ESPHome is an open-source system to control ESP8266/ESP32 microcontrollers through simple yet powerful YAML configuration files and manage them remotely through home automation systems. Its web dashboard, the ESPHome Device Builder, lets you create, edit, validate and compile custom firmware and install it wirelessly (OTA) from the browser.",
+  "category": "iot",
+  "tags": [
+    "iot",
+    "smart-home",
+    "esp32",
+    "firmware"
+  ],
+  "docs": "https://esphome.io/",
+  "version": "2026.11.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/esphome",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "esphome_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "ESPHOME_PASSWORD",
+      "value": "${esphome_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "esphome",
+      "port": 6052,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/esphome.yaml"
+  }
+}

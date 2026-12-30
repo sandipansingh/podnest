@@ -1,0 +1,48 @@
+{
+  "slug": "networking-toolbox",
+  "name": "Networking Toolbox",
+  "description": "A collection of handy networking utilities by Lissy93, packaged as a self-hostable web app.",
+  "category": "networking",
+  "tags": [
+    "networking",
+    "tools",
+    "utilities",
+    "web"
+  ],
+  "docs": "https://github.com/lissy93/networking-toolbox#readme",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/networking-toolbox",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "NODE_ENV",
+      "value": "production"
+    },
+    {
+      "name": "PORT",
+      "value": "3000"
+    },
+    {
+      "name": "HOST",
+      "value": "0.0.0.0"
+    }
+  ],
+  "web": [
+    {
+      "service": "app",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

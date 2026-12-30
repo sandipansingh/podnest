@@ -1,0 +1,47 @@
+{
+  "slug": "drizzle-gateway",
+  "name": "drizzle gateway",
+  "description": "Drizzle Gateway is a self-hosted database gateway that allows you to connect to your databases from anywhere.",
+  "category": "database",
+  "tags": [
+    "database",
+    "gateway"
+  ],
+  "docs": "https://gateway.drizzle.team/docs/railway",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/drizzle-gateway",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "masterpass",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "MASTERPASS",
+      "value": "${masterpass}"
+    }
+  ],
+  "web": [
+    {
+      "service": "drizzle-gateway",
+      "port": 4983,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/drizzle-gateway.yaml"
+  }
+}

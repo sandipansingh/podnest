@@ -1,0 +1,112 @@
+{
+  "slug": "cybedefend",
+  "name": "CybeDefend",
+  "description": "Open source application security platform: SAST, SCA, secrets, IaC and CI findings in one dashboard, with an MCP server for coding agents. A self-hosted Snyk alternative.",
+  "category": "security",
+  "tags": [
+    "security",
+    "devops",
+    "developer-tools"
+  ],
+  "docs": "https://github.com/CybeDefend/cybedefend/blob/main/deploy/community/README.md",
+  "version": "1.0.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/cybedefend",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "cap_add"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "storage_domain",
+      "make": "domain"
+    },
+    {
+      "name": "mcp_domain",
+      "make": "domain"
+    },
+    {
+      "name": "setup_token",
+      "make": "password",
+      "length": 48
+    },
+    {
+      "name": "master_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "CYBEDEFEND_PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "CYBEDEFEND_STORAGE_PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${storage_domain}"
+    },
+    {
+      "name": "CYBEDEFEND_MCP_PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${mcp_domain}"
+    },
+    {
+      "name": "CYBEDEFEND_SETUP_TOKEN",
+      "value": "${setup_token}"
+    },
+    {
+      "name": "AUTH_SIGNUP_MODE",
+      "value": "invite_only"
+    },
+    {
+      "name": "CYBEDEFEND_PRIVATE_NETWORKS",
+      "value": "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+    },
+    {
+      "name": "GITLAB_API_URL",
+      "make": "input"
+    },
+    {
+      "name": "GITHUB_APP_URL",
+      "make": "input"
+    },
+    {
+      "name": "SLACK_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "JIRA_CLIENT_ID",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "cybedefend",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    },
+    {
+      "service": "storage",
+      "port": 9000,
+      "domain": "storage_domain",
+      "path": "/"
+    },
+    {
+      "service": "mcp",
+      "port": 3010,
+      "domain": "mcp_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "secret-key",
+      "content": "${master_key}"
+    }
+  ]
+}

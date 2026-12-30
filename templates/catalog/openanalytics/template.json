@@ -1,0 +1,195 @@
+{
+  "slug": "openanalytics",
+  "name": "Open Analytics",
+  "description": "Open Analytics is an open-source, AI-native web analytics platform: realtime dashboards, funnels, visitor journeys, custom events, revenue analytics, and an MCP server for AI agents. Deploys the complete official self-hosted stack.",
+  "category": "analytics",
+  "tags": [
+    "analytics"
+  ],
+  "docs": "https://github.com/OpenLabs-so/openanalytics/blob/main/infra/selfhost/DOKPLOY.md",
+  "version": "v0.5.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/openanalytics",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "app_domain",
+      "make": "domain"
+    },
+    {
+      "name": "api_domain",
+      "make": "domain"
+    },
+    {
+      "name": "collector_domain",
+      "make": "domain"
+    },
+    {
+      "name": "realtime_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "clickhouse_ingest_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "clickhouse_read_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "clickhouse_maintenance_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "clickhouse_migration_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "valkey_queue_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "valkey_realtime_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "auth_secret",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "trial_identity_secret",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "credential_source_secret",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "anonymous_identity_secret",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "APP_DOMAIN",
+      "value": "${app_domain}"
+    },
+    {
+      "name": "API_DOMAIN",
+      "value": "${api_domain}"
+    },
+    {
+      "name": "COLLECTOR_DOMAIN",
+      "value": "${collector_domain}"
+    },
+    {
+      "name": "REALTIME_DOMAIN",
+      "value": "${realtime_domain}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "CLICKHOUSE_INGEST_PASSWORD",
+      "value": "${clickhouse_ingest_password}"
+    },
+    {
+      "name": "CLICKHOUSE_READ_PASSWORD",
+      "value": "${clickhouse_read_password}"
+    },
+    {
+      "name": "CLICKHOUSE_MAINTENANCE_PASSWORD",
+      "value": "${clickhouse_maintenance_password}"
+    },
+    {
+      "name": "CLICKHOUSE_MIGRATION_PASSWORD",
+      "value": "${clickhouse_migration_password}"
+    },
+    {
+      "name": "VALKEY_QUEUE_PASSWORD",
+      "value": "${valkey_queue_password}"
+    },
+    {
+      "name": "VALKEY_REALTIME_PASSWORD",
+      "value": "${valkey_realtime_password}"
+    },
+    {
+      "name": "AUTH_SECRET",
+      "value": "${auth_secret}"
+    },
+    {
+      "name": "TRIAL_IDENTITY_SECRET",
+      "value": "${trial_identity_secret}"
+    },
+    {
+      "name": "CREDENTIAL_SOURCE_SECRET",
+      "value": "${credential_source_secret}"
+    },
+    {
+      "name": "ANONYMOUS_IDENTITY_SECRET",
+      "value": "${anonymous_identity_secret}"
+    },
+    {
+      "name": "OA_EMAIL_FROM",
+      "value": "Open Analytics <analytics@analytics.example>"
+    },
+    {
+      "name": "OA_IMAGE_REPO",
+      "make": "input"
+    },
+    {
+      "name": "OA_IMAGE_TAG",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "edge",
+      "port": 80,
+      "domain": "app_domain",
+      "path": "/"
+    },
+    {
+      "service": "edge",
+      "port": 80,
+      "domain": "api_domain",
+      "path": "/"
+    },
+    {
+      "service": "edge",
+      "port": 80,
+      "domain": "collector_domain",
+      "path": "/"
+    },
+    {
+      "service": "edge",
+      "port": 80,
+      "domain": "realtime_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "Caddyfile",
+      "content": "{\n\tauto_https off\n}\n\n(client_identity_hygiene) {\n\theader_up -Fly-Client-IP\n\theader_up -CF-Connecting-IP\n\theader_up -True-Client-IP\n\theader_up -X-Vercel-IP-Country\n\theader_up -X-Vercel-IP-City\n\theader_up -Fly-Client-Country\n\theader_up -CF-IPCountry\n\theader_up -CF-IPCity\n}\n\n:80 {\n\t@web host {$OA_APP_HOST}\n\thandle @web {\n\t\treverse_proxy web:3000\n\t}\n\n\t@api host {$OA_API_HOST}\n\thandle @api {\n\t\treverse_proxy api:8082 {\n\t\t\timport client_identity_hygiene\n\t\t}\n\t}\n\n\t@collector host {$OA_COLLECTOR_HOST}\n\thandle @collector {\n\t\treverse_proxy collector:8083 {\n\t\t\timport client_identity_hygiene\n\t\t}\n\t}\n\n\t@realtime host {$OA_REALTIME_HOST}\n\thandle @realtime {\n\t\treverse_proxy realtime:8084 {\n\t\t\timport client_identity_hygiene\n\t\t}\n\t}\n\n\trespond 404\n}\n"
+    }
+  ]
+}

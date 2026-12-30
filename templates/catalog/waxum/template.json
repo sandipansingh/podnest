@@ -1,0 +1,45 @@
+{
+  "slug": "waxum",
+  "name": "Waxum",
+  "description": "Waxum is a WhatsApp REST API gateway written in Rust, shipped as a single native binary. Multi-session, multi-database (SQLite/Postgres/MySQL), 130+ REST endpoints: text/image/video/audio/document/sticker/location/contact/poll messages, reactions, scheduled and bulk (blast) sending, voice/video calls, HMAC-signed webhooks, JWT/Bearer auth, full-text message search, Swagger docs, and Prometheus metrics.",
+  "category": "api",
+  "tags": [
+    "api",
+    "whatsapp",
+    "messaging",
+    "automation"
+  ],
+  "docs": "https://waxum.imtaqin.id",
+  "version": "0.13.5",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/waxum",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "superadmin_token",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SUPERADMIN_TOKEN",
+      "value": "${superadmin_token}"
+    }
+  ],
+  "web": [
+    {
+      "service": "waxum",
+      "port": 3451,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,108 @@
+{
+  "slug": "habitica",
+  "name": "Habitica",
+  "description": "Habitica is a habit and productivity tracker that works like a role-playing game. Self-host it on your own server with Dokploy, which deploys Habitica as a Docker Compose service in a few clicks.",
+  "category": "productivity",
+  "tags": [
+    "productivity",
+    "gamification",
+    "habits",
+    "self-hosted"
+  ],
+  "docs": "https://habitica.fandom.com/wiki/Setting_up_Habitica_Locally",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/habitica",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "mail_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "mongo_key",
+      "make": "base64",
+      "length": 756
+    },
+    {
+      "name": "mongo_admin_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "mongo_habitica_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "BASE_URL",
+      "value": "https://habitica.${main_domain}"
+    },
+    {
+      "name": "INVITE_ONLY",
+      "value": "false"
+    },
+    {
+      "name": "EMAIL_SERVER_URL",
+      "value": "mail.example.com"
+    },
+    {
+      "name": "EMAIL_SERVER_PORT",
+      "value": "587"
+    },
+    {
+      "name": "EMAIL_SERVER_AUTH_USER",
+      "value": "mail_user"
+    },
+    {
+      "name": "EMAIL_SERVER_AUTH_PASSWORD",
+      "value": "${mail_password}"
+    },
+    {
+      "name": "MONGO_KEYFILE_CONTENT",
+      "value": "${mongo_key}"
+    },
+    {
+      "name": "MONGO_ADMIN_USER",
+      "value": "admin"
+    },
+    {
+      "name": "MONGO_ADMIN_PASSWORD",
+      "value": "${mongo_admin_password}"
+    },
+    {
+      "name": "MONGO_HABITICA_USER",
+      "value": "habitica"
+    },
+    {
+      "name": "MONGO_HABITICA_PASSWORD",
+      "value": "${mongo_habitica_password}"
+    },
+    {
+      "name": "ADMIN_EMAIL",
+      "value": "no-reply@${main_domain}"
+    },
+    {
+      "name": "PODNEST_1",
+      "value": "habitica.${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "client",
+      "port": 80,
+      "domain": "PODNEST_1",
+      "path": "/"
+    }
+  ],
+  "files": []
+}
