@@ -6,10 +6,16 @@ use podnest_actions::areas::services::SourceSpec;
 use podnest_core::{Error, Result, Secret};
 use podnest_db::kinds::SourceKind;
 
-use crate::build::{Commit, fetch, newest};
+use crate::build::{Commit, fetch, is_on, newest};
 
-/// Puts the files of a commit, or of the newest one, into an empty folder.
-pub async fn get(source: &SourceSpec, commit: Option<&str>, into: &Path) -> Result<Commit> {
+/// Puts the files of a commit, or of the newest one, into an empty folder. A commit that is not
+/// `trusted` must be on the service's branch.
+pub async fn get(
+    source: &SourceSpec,
+    commit: Option<&str>,
+    trusted: bool,
+    into: &Path,
+) -> Result<Commit> {
     let url = address(source)?;
     let mut wanted = Commit::default();
     match commit {
@@ -17,7 +23,17 @@ pub async fn get(source: &SourceSpec, commit: Option<&str>, into: &Path) -> Resu
         Some(commit) if !matches!(commit.len(), 40 | 64) => {
             return Err(Error::invalid("commit_sha", "Please give the full ID of the commit."));
         }
-        Some(commit) => wanted.id = commit.to_owned(),
+        Some(commit) => {
+            // It would run with the app's secrets.
+            if !trusted && !is_on(&url, source.branch.as_deref(), commit).await? {
+                let branch = source.branch.as_deref().unwrap_or("main");
+                return Err(Error::invalid(
+                    "commit_sha",
+                    format!("The commit {} is not on the branch \"{branch}\".", &commit[..7]),
+                ));
+            }
+            wanted.id = commit.to_owned();
+        }
         None => wanted = newest(&url, source.branch.as_deref()).await?,
     }
     let got = fetch(&url, &wanted.id, into).await?;

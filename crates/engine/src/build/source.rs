@@ -70,6 +70,34 @@ pub async fn newest(url: &Secret, branch: Option<&str>) -> Result<Commit> {
     ))
 }
 
+/// Whether a branch, or the repository's main branch, holds a commit.
+///
+/// Git servers such as GitHub also give out the commits of forks under the address of the original
+/// repository, so a commit that can be fetched may come from a stranger.
+pub async fn is_on(url: &Secret, branch: Option<&str>, commit: &str) -> Result<bool> {
+    let newest = newest(url, branch).await?;
+    if newest.id == commit {
+        return Ok(true);
+    }
+    let remote = Remote::parse(url)?;
+    let mut config = tempfile::NamedTempFile::new()?;
+    config.write_all(remote.config.expose().as_bytes())?;
+    let folder = tempfile::tempdir()?;
+    let git = Git { config: config.path(), folder: folder.path(), remote: &remote };
+    let steps = async {
+        git.run(&["init", "-q", "--bare"]).await?;
+        git.run(&["remote", "add", "origin", &remote.address]).await?;
+        // Only the commits and no files, where the Git server can do that.
+        let args = ["fetch", "-q", "--no-tags", "--filter=tree:0", "origin", &newest.id];
+        git.run(&args).await.map_err(|failure| failure.explain(None))?;
+        let all = git.run(&["rev-list", "FETCH_HEAD"]).await?;
+        Ok::<_, Error>(all.lines().any(|line| line == commit))
+    };
+    tokio::time::timeout(LONGEST_FETCH, steps).await.map_err(|_| {
+        Error::invalid("source", "Reading the history of the branch took over 15 minutes.")
+    })?
+}
+
 /// Gets the files of one commit, without its history. `into` is an empty folder.
 ///
 /// `url` is `https://`, `http://`, `git://`, `ssh://` or `user@host:path`, and may hold a token.

@@ -21,7 +21,9 @@ use podnest_db::{
     entities::deploys,
     kinds::DeployState,
     queue::{Job, JobKind},
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    },
     values::Json,
 };
 use serde_json::json;
@@ -111,7 +113,9 @@ async fn steps(
     let source = SourceSpec::find(engine.cx.db.read(), &found.service.id).await?;
     let source = source.ok_or_else(|| Error::conflict("The service has no source any more."))?;
     log.say("Getting the source code").await;
-    let commit = until(stop, source::get(&source, row.commit_sha.as_deref(), code.path())).await?;
+    let known = ran_before(engine, &row).await?;
+    let get = source::get(&source, row.commit_sha.as_deref(), known, code.path());
+    let commit = until(stop, get).await?;
     let mut change = row.clone().into_active_model();
     if row.commit_message.is_none() {
         change.commit_message = Set(Some(commit.message));
@@ -159,6 +163,18 @@ async fn steps(
         log.say("This version is ready, but not live: automatic deploys are paused, or a newer version is live").await;
     }
     Ok(())
+}
+
+/// Whether the service had a ready deploy of the same commit.
+async fn ran_before(engine: &Engine, row: &deploys::Model) -> Result<bool> {
+    let Some(commit) = &row.commit_sha else { return Ok(false) };
+    let found = deploys::Entity::find()
+        .filter(deploys::Column::ServiceId.eq(&row.service_id))
+        .filter(deploys::Column::CommitSha.eq(commit))
+        .filter(deploys::Column::State.eq(DeployState::Ready))
+        .one(engine.cx.db.read())
+        .await?;
+    Ok(found.is_some())
 }
 
 /// The container of a deploy, made from its own image, env vars and settings.

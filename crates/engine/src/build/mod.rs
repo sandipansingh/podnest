@@ -25,7 +25,7 @@ mod railpack;
 mod source;
 mod static_site;
 
-pub use source::{Commit, fetch, newest};
+pub use source::{Commit, fetch, is_on, newest};
 
 /// How long BuildKit stays awake after the last build.
 pub const IDLE: Duration = Duration::from_secs(60);

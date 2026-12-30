@@ -256,7 +256,7 @@ pub struct App<'a> {
     world: &'a World,
     pub id: String,
     name: String,
-    folder: PathBuf,
+    pub folder: PathBuf,
 }
 
 impl App<'_> {
@@ -286,9 +286,19 @@ impl App<'_> {
 
     /// Asks for a deploy of the newest commit. It runs with the next `finish`.
     pub async fn queue(&self) -> String {
+        self.queue_commit(None).await
+    }
+
+    async fn queue_commit(&self, commit: Option<String>) -> String {
         // The images are removed with the world.
         fs::create_dir_all(self.world.dir.path().join("images").join(&self.id)).unwrap();
-        self.world.act(CreateDeploy::new(&self.id, None)).await.id
+        self.world.act(CreateDeploy::new(&self.id, commit)).await.id
+    }
+
+    pub async fn deploy_commit(&self, commit: &str) -> deploys::Model {
+        let id = self.queue_commit(Some(commit.into())).await;
+        self.world.finish().await;
+        self.world.deploy(&id).await
     }
 
     pub async fn deploy(&self) -> deploys::Model {
@@ -389,7 +399,7 @@ fn start_caddy(id: &str, dir: &Path) {
     panic!("Caddy did not start");
 }
 
-fn git(folder: &Path, args: &[&str]) -> String {
+pub fn git(folder: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
         .args(args)

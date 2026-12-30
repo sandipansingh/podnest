@@ -13,7 +13,7 @@ use podnest_db::{
 };
 use serde_json::json;
 use tokio::time::sleep;
-use world::{SITE, World, docker, run, runs};
+use world::{SITE, World, docker, git, run, runs};
 
 #[test]
 fn a_good_app_goes_live() {
@@ -286,5 +286,34 @@ fn an_interrupted_build_runs_again() {
         assert_eq!(world.visit("shop.apps.test", "/").await.unwrap().1, "one");
         assert!(!app_id.is_empty());
         assert_eq!(deploys::Entity::find().count(world.cx.db.read()).await.unwrap(), 1);
+    });
+}
+
+/// GitHub gives out the commits of forks under the address of the original repository.
+#[test]
+fn a_commit_from_elsewhere_is_refused() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        let old = app.push_text("one");
+        app.push_text("two");
+        git(&app.folder, &["checkout", "-q", "-b", "stranger"]);
+        let strange = app.push_text("bad");
+        git(&app.folder, &["checkout", "-q", "main"]);
+
+        let deploy = app.deploy_commit(&strange).await;
+        assert_eq!(deploy.state, DeployState::Failed);
+        let reason = deploy.reason.unwrap();
+        assert!(reason.contains("main"), "{reason}");
+        assert_eq!(app.live().await, None);
+
+        // An older one is fine, and stays so when the branch no longer has it.
+        assert_eq!(app.deploy_commit(&old).await.state, DeployState::Ready);
+        git(&app.folder, &["checkout", "-q", "--orphan", "new"]);
+        app.push_text("three");
+        git(&app.folder, &["branch", "-q", "-M", "main"]);
+        git(&app.folder, &["tag", "kept", &old]);
+        assert_eq!(app.deploy_commit(&old).await.state, DeployState::Ready);
+        assert_eq!(app.visit("/").await.1, "one");
     });
 }
