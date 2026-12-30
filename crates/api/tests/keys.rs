@@ -8,9 +8,10 @@ use podnest_api::guard;
 use podnest_core::new_id;
 use podnest_db::{
     Db,
-    entities::{api_keys, audit_events, environments, members, undo_steps, users},
+    entities::{api_keys, audit_events, environments, members, roles, undo_steps, users},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
     testing::both,
+    values::Json,
 };
 use serde_json::{Value, json};
 
@@ -265,6 +266,53 @@ async fn only_the_owner_of_the_team_deletes_other_peoples_keys() {
         let line = format!("DELETE /api-keys/{owners}");
         web.call(&member, &line, Value::Null).await.fails(403, "forbidden");
         web.call(&owner, &format!("DELETE /api-keys/{members}"), Value::Null).await.is(200);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn everyone_finds_their_own_keys() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let (owner, member) = (web.session(&team.owner).await, web.session(&team.member).await);
+        let (id, _) = web.new_key(&member, &team, json!(["deploys.create"])).await;
+        let (owners, _) = web.new_key(&owner, &team, json!(["*"])).await;
+        // A role that may not read keys.
+        let tx = db.begin_write().await.unwrap();
+        roles::Entity::insert(roles::ActiveModel {
+            id: Set("role_deployer".into()),
+            team_id: Set(Some(team.id.clone())),
+            name: Set("Deployer".into()),
+            permissions: Set(Json(json!(["deploys.create"]))),
+            built_in: Set(false),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        change_member(&db, &team.member, members::Column::RoleId, "role_deployer").await;
+
+        let list = web.call(&member, "GET /api-keys", Value::Null).await.is(200);
+        assert_eq!(list["items"].as_array().unwrap().len(), 1);
+        assert_eq!(list["items"][0]["id"], id);
+        web.call(&member, &format!("GET /api-keys/{id}"), Value::Null).await.is(200);
+        let other = web.call(&member, &format!("GET /api-keys/{owners}"), Value::Null).await;
+        other.fails(403, "forbidden");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_field_that_does_not_exist_is_refused() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        // Otherwise a mistyped limit would give a key without one.
+        let new = json!({ "team_id": team.id, "name": "CI", "permissions": ["*"], "expires": 1 });
+        web.call(&owner, "POST /api-keys", new).await.fails(400, "invalid");
+        let (id, _) = web.new_key(&owner, &team, json!(["*"])).await;
+        let edit = json!({ "name": "CI", "expires_at": 1 });
+        web.call(&owner, &format!("PATCH /api-keys/{id}"), edit).await.fails(400, "invalid");
     })
     .await;
 }
