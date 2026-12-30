@@ -394,7 +394,7 @@ pub fn all() -> Vec<ProviderInfo>;                         // what GET /provider
 #[async_trait]
 pub trait Host: Send + Sync {
     async fn ensure_network(&self, environment_id: &str, subnet: &str) -> Result<()>;
-    async fn start(&self, spec: &ContainerSpec) -> Result<String>;
+    async fn start(&self, spec: &ContainerSpec) -> Result<String>;             // refuses names and aliases with a dot
     async fn stop(&self, id: &str, grace: Duration) -> Result<()>;
     async fn remove(&self, id: &str) -> Result<()>;
     async fn state(&self, id: &str) -> Result<Option<ContainerState>>;
@@ -433,7 +433,7 @@ async fn engine_survives_a_full_disk()            // DiskSpace below 2 GB: build
 ### Task 10: Routing with Caddy
 
 **Files:**
-- Create: `crates/engine/src/routes/{mod,caddy}.rs`, `install/caddy.json` (the starting config)
+- Create: `crates/engine/src/routes/{mod,caddy}.rs`, `crates/engine/src/routes/config.rs`. The starting config is `install/server/caddy.json`, from the installer thread
 - Test: `crates/engine/tests/routes.rs` (needs Docker)
 
 **Interfaces:**
@@ -441,7 +441,7 @@ async fn engine_survives_a_full_disk()            // DiskSpace below 2 GB: build
 
 ```rust
 pub struct Site { pub host: String, pub to: SiteTarget, pub headers: BTreeMap<String, String> }
-pub enum SiteTarget { App { container: String, port: u16 }, Dashboard, Redirect(String), Page(StaticPage) }
+pub enum SiteTarget { App { environment_id: String, container: String, port: u16 }, Dashboard, Redirect(String), Page(StaticPage) }
 pub enum Tls { Public { email: Option<String> }, Internal, Off }
 impl Caddy {
     pub fn new(socket: PathBuf) -> Self;
