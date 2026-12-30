@@ -349,12 +349,42 @@ async fn people_who_were_already_there_are_connected_and_the_last_owner_stays() 
         join(&db, &team, &second, ROLE_OWNER).await;
         provider.set_active(id, false).await.is(200);
         assert!(roles(&db, &team, &owner.id).await.is_empty());
-        // The account itself was there before, so it stays, and can be connected again.
+        // The account itself was there before, so it stays. It is in no team now, so nothing shows
+        // that it is still the same person, and only an invite brings it back.
         provider.call(&format!("DELETE /Users/{id}"), Value::Null).await.is(204);
         assert_eq!(users::Entity::find_by_id(&owner.id).count(db.read()).await.unwrap(), 1);
         let again = json!({ "userName": "role_owner@team.example" });
+        provider.call("POST /Users", again.clone()).await.is(409);
+        assert!(roles(&db, &team, &owner.id).await.is_empty());
+        join(&db, &team, &owner.id, ROLE_MEMBER).await;
         provider.call("POST /Users", again).await.is(201);
         assert_eq!(roles(&db, &team, &owner.id).await, [ROLE_MEMBER]);
+    })
+    .await;
+}
+
+/// Anyone who may invite can open the link themselves, and so have an account with someone else's
+/// email and a password that they know. SCIM must not let that account into a team.
+#[tokio::test]
+async fn an_account_that_is_in_no_team_is_not_connected_by_its_email() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let provider = Provider::new(&web, &team).await;
+        let tx = db.begin_write().await.unwrap();
+        users::Entity::insert(users::ActiveModel {
+            id: Set("usr_waiting".to_owned()),
+            email: Set("ann@corp.example".to_owned()),
+            name: Set("Ann".to_owned()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        provider.call("POST /Users", person("ann")).await.is(409);
+        assert!(roles(&db, &team, "usr_waiting").await.is_empty());
+        assert_eq!(scim_users::Entity::find().count(db.read()).await.unwrap(), 0);
     })
     .await;
 }

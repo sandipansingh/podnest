@@ -147,11 +147,9 @@ impl CreateScimUser {
             if sent.is_some() {
                 return Err(Error::conflict("Someone with this email is already here."));
             }
-            // Without this, a company could claim anyone on this install by their email, and then
-            // sign in as them with its own login provider.
-            if memberships(tx, &self.team_id, &account.id).await?.is_empty()
-                && known_elsewhere(tx, &self.team_id, &account.id).await?
-            {
+            // An email does not prove whose account it is. Whoever can invite could have made one
+            // with this email and a password of their own, so only the team's own people count.
+            if memberships(tx, &self.team_id, &account.id).await?.is_empty() {
                 return Err(Error::conflict(
                     "This person already has an account here. Invite them to the team first.",
                 ));
