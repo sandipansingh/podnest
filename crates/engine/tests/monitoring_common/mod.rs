@@ -1,0 +1,313 @@
+//! A small install with one site, whose address and webhook are stand-ins.
+
+// Each test program uses only a part of it.
+#![allow(dead_code)]
+
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+use async_trait::async_trait;
+use futures_util::stream::BoxStream;
+use podnest_core::{ContainerSpec, LogLine, Result, SecretBox, SystemClock, TestClock, new_id};
+use podnest_db::{
+    Db,
+    entities::{
+        domains, environments, notification_targets, projects, servers, services, settings, teams,
+    },
+    kinds::{EnvironmentKind, ServerKind, ServiceKind},
+    queue::{self, JobKind},
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
+    values::Json,
+};
+use podnest_engine::{
+    host::{BoxRead, ContainerState, DiskSpace, ExecOutput, Host},
+    monitoring::{self, Hosts, Watch},
+    routes::Tls,
+};
+use serde_json::{Value, json};
+use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+
+pub const GB: u64 = 1024 * 1024 * 1024;
+
+/// Docker with nothing but a disk.
+pub struct FakeHost {
+    pub free_bytes: Mutex<u64>,
+    pub asked: AtomicUsize,
+}
+
+#[async_trait]
+impl Host for FakeHost {
+    async fn ensure_network(&self, _: &str, _: &str) -> Result<()> {
+        unimplemented!()
+    }
+    async fn start(&self, _: &ContainerSpec) -> Result<String> {
+        unimplemented!()
+    }
+    async fn stop(&self, _: &str, _: Duration) -> Result<()> {
+        unimplemented!()
+    }
+    async fn remove(&self, _: &str) -> Result<()> {
+        unimplemented!()
+    }
+    async fn state(&self, _: &str) -> Result<Option<ContainerState>> {
+        unimplemented!()
+    }
+    async fn list(&self) -> Result<Vec<ContainerState>> {
+        unimplemented!()
+    }
+    async fn logs(&self, _: &str, _: i64, _: bool) -> Result<BoxStream<'static, Result<LogLine>>> {
+        unimplemented!()
+    }
+    async fn exec(&self, _: &str, _: &[String]) -> Result<ExecOutput> {
+        unimplemented!()
+    }
+    async fn load_image(&self, _: BoxRead) -> Result<String> {
+        unimplemented!()
+    }
+    async fn remove_image(&self, _: &str) -> Result<()> {
+        unimplemented!()
+    }
+    async fn disk(&self) -> Result<DiskSpace> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        Ok(DiskSpace { total_bytes: 100 * GB, free_bytes: *self.free_bytes.lock().unwrap() })
+    }
+}
+
+pub struct Install {
+    pub db: Db,
+    pub secrets: SecretBox,
+    pub clock: TestClock,
+    pub host: Arc<FakeHost>,
+    pub site: MockServer,
+    pub webhook: MockServer,
+    pub team_id: String,
+    pub server_id: String,
+    pub service_id: String,
+}
+
+#[async_trait]
+impl Hosts for Install {
+    async fn host(&self, server_id: &str) -> Result<Arc<dyn Host>> {
+        assert_eq!(server_id, self.server_id);
+        Ok(self.host.clone())
+    }
+}
+
+impl Install {
+    /// Monitoring is switched on, the site answers and the disk has room.
+    pub async fn new(db: Db) -> Self {
+        use podnest_core::Clock;
+
+        let folder = tempfile::tempdir().unwrap();
+        let install = Self {
+            db,
+            secrets: SecretBox::load_or_create(&folder.path().join("key")).unwrap(),
+            clock: TestClock::new(SystemClock.now_ms()),
+            host: Arc::new(FakeHost { free_bytes: Mutex::new(60 * GB), asked: 0.into() }),
+            site: MockServer::start().await,
+            webhook: MockServer::start().await,
+            team_id: new_id("team"),
+            server_id: new_id("srv"),
+            service_id: new_id("svc"),
+        };
+        answer(&install.site, 200).await;
+        answer(&install.webhook, 204).await;
+        let tx = install.db.begin_write().await.unwrap();
+        teams::ActiveModel {
+            id: Set(install.team_id.clone()),
+            name: Set("Team".into()),
+            slug: Set("team".into()),
+            ..Default::default()
+        }
+        .insert(&*tx)
+        .await
+        .unwrap();
+        servers::ActiveModel {
+            id: Set(install.server_id.clone()),
+            name: Set("main".into()),
+            kind: Set(ServerKind::Local),
+            status: Set("online".into()),
+            ..Default::default()
+        }
+        .insert(&*tx)
+        .await
+        .unwrap();
+        let (project, environment) = (new_id("prj"), new_id("env"));
+        projects::ActiveModel {
+            id: Set(project.clone()),
+            team_id: Set(install.team_id.clone()),
+            name: Set("Shop".into()),
+            slug: Set("shop".into()),
+            ..Default::default()
+        }
+        .insert(&*tx)
+        .await
+        .unwrap();
+        environments::ActiveModel {
+            id: Set(environment.clone()),
+            project_id: Set(project),
+            name: Set("production".into()),
+            kind: Set(EnvironmentKind::Production),
+            ..Default::default()
+        }
+        .insert(&*tx)
+        .await
+        .unwrap();
+        services::ActiveModel {
+            id: Set(install.service_id.clone()),
+            environment_id: Set(environment),
+            server_id: Set(install.server_id.clone()),
+            kind: Set(ServiceKind::App),
+            name: Set("my-shop".into()),
+            slug: Set("my-shop".into()),
+            ..Default::default()
+        }
+        .insert(&*tx)
+        .await
+        .unwrap();
+        let deploy = new_id("dpl");
+        podnest_db::entities::deploys::ActiveModel {
+            id: Set(deploy.clone()),
+            service_id: Set(install.service_id.clone()),
+            number: Set(1),
+            state: Set(podnest_db::kinds::DeployState::Ready),
+            url_id: Set("k3x9q2mf7a".into()),
+            trigger: Set(podnest_db::kinds::DeployTrigger::Manual),
+            ..Default::default()
+        }
+        .insert(&*tx)
+        .await
+        .unwrap();
+        services::ActiveModel {
+            id: Set(install.service_id.clone()),
+            live_deploy_id: Set(Some(deploy)),
+            ..Default::default()
+        }
+        .update(&*tx)
+        .await
+        .unwrap();
+        domains::ActiveModel {
+            id: Set(new_id("dom")),
+            service_id: Set(install.service_id.clone()),
+            host: Set(install.site.address().to_string()),
+            status: Set("active".into()),
+            ..Default::default()
+        }
+        .insert(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        install.switch(true).await;
+        install.add_target(&install.webhook.uri(), json!(["*"])).await;
+        install
+    }
+
+    pub async fn switch(&self, enabled: bool) {
+        let tx = self.db.begin_write().await.unwrap();
+        settings::Entity::delete_many()
+            .filter(settings::Column::Key.eq("monitoring.enabled"))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        settings::ActiveModel {
+            id: Set(new_id("set")),
+            key: Set("monitoring.enabled".into()),
+            value: Set(Some(Json(json!(enabled)))),
+            ..Default::default()
+        }
+        .insert(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    pub async fn add_target(&self, url: &str, events: Value) -> String {
+        let id = new_id("ntt");
+        let place = format!("notification_targets:{id}");
+        let sealed = self.secrets.seal(json!({ "url": url }).to_string().as_bytes(), &place);
+        let tx = self.db.begin_write().await.unwrap();
+        notification_targets::ActiveModel {
+            id: Set(id.clone()),
+            team_id: Set(self.team_id.clone()),
+            provider: Set("webhook".into()),
+            name: Set("Hook".into()),
+            settings_sealed: Set(sealed.unwrap().into()),
+            events: Set(Json(events)),
+        }
+        .insert(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        id
+    }
+
+    pub async fn set_server(&self, status: &str) {
+        let tx = self.db.begin_write().await.unwrap();
+        servers::ActiveModel {
+            id: Set(self.server_id.clone()),
+            status: Set(status.into()),
+            ..Default::default()
+        }
+        .update(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// What engine does every minute.
+    pub async fn minute(&self) {
+        self.clock.advance(Duration::from_secs(60));
+        let watch = Watch {
+            db: &self.db,
+            clock: &self.clock,
+            hosts: self,
+            tls: Tls::Off,
+            apps_domain: None,
+        };
+        monitoring::check(&watch).await.unwrap();
+    }
+
+    /// Runs the waiting jobs that are due, and returns how many there were.
+    pub async fn work(&self) -> usize {
+        let mut count = 0;
+        while let Some(job) =
+            queue::claim(&self.db, &self.clock, "test", &self.server_id, JobKind::Check, 9)
+                .await
+                .unwrap()
+        {
+            assert_eq!(job.payload["handler"], monitoring::notify::HANDLER);
+            let result =
+                monitoring::notify::deliver(&self.db, &self.secrets, &self.clock, &job).await;
+            let error = result.err().map(|error| error.to_string());
+            queue::finish(&self.db, &self.clock, &job.id, "test", error).await.unwrap();
+            count += 1;
+        }
+        count
+    }
+
+    /// The events that reached the webhook, with their titles.
+    pub async fn sent(&self) -> Vec<(String, String)> {
+        let requests = self.webhook.received_requests().await.unwrap();
+        let text = |value: &Value| value.as_str().unwrap().to_owned();
+        let read = |request: &wiremock::Request| {
+            let body: Value = request.body_json().unwrap();
+            (text(&body["event"]), text(&body["title"]))
+        };
+        requests.iter().map(read).collect()
+    }
+
+    pub async fn events(&self) -> Vec<String> {
+        self.sent().await.into_iter().map(|(event, _)| event).collect()
+    }
+}
+
+/// From now on, a stand-in answers everything with this status.
+pub async fn answer(server: &MockServer, status: u16) {
+    server.reset().await;
+    Mock::given(any()).respond_with(ResponseTemplate::new(status)).mount(server).await;
+}
