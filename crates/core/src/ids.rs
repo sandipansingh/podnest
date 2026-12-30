@@ -1,6 +1,6 @@
 use std::{sync::Mutex, time::SystemTime};
 
-use ulid::Generator;
+use ulid::{Generator, Ulid};
 
 static LAST: Mutex<Generator> = Mutex::new(Generator::new());
 
@@ -15,11 +15,18 @@ pub fn new_id(prefix: &str) -> String {
     format!("{prefix}_{}", ulid.to_string().to_lowercase())
 }
 
+/// When an ID was made, in milliseconds. Tables have no column for it, because the ID knows.
+pub fn created_at_ms(id: &str) -> Option<i64> {
+    let (_, ulid) = id.rsplit_once('_')?;
+    Some(Ulid::from_string(ulid).ok()?.timestamp_ms() as i64)
+}
+
 #[cfg(test)]
 mod tests {
     use std::{collections::HashSet, thread::sleep, time::Duration};
 
     use super::*;
+    use crate::{Clock, SystemClock};
 
     #[test]
     fn ids_sort_by_time() {
@@ -35,5 +42,13 @@ mod tests {
         let ids: Vec<String> = (0..10_000).map(|_| new_id("job")).collect();
         assert!(ids.is_sorted());
         assert_eq!(ids.iter().collect::<HashSet<_>>().len(), ids.len());
+    }
+
+    #[test]
+    fn an_id_knows_when_it_was_made() {
+        let before = SystemClock.now_ms();
+        let made = created_at_ms(&new_id("prj")).unwrap();
+        assert!((before..=SystemClock.now_ms()).contains(&made));
+        assert_eq!(created_at_ms("prj_hello"), None);
     }
 }
