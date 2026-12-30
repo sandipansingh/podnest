@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use podnest_actions::{Cx, LOCAL_SERVER};
+use podnest_actions::{Cx, LOCAL_SERVER, areas::tunnel};
 use podnest_core::{Config, Error, Result, new_id};
 use tokio::sync::Mutex;
 
@@ -9,6 +9,7 @@ use crate::{
     host::Host,
     routes::{Caddy, Tls},
     sites,
+    tunnel::{Follower, Tunnel},
 };
 
 /// Everything the work of `engine` needs.
@@ -20,6 +21,7 @@ pub struct Engine {
     pub worker: String,
     host: Arc<dyn Host>,
     caddy: Caddy,
+    pub(crate) tunnel: Follower,
     /// Held while the routes are read and sent, so that an older list never replaces a newer one.
     routing: Mutex<()>,
 }
@@ -33,7 +35,14 @@ impl Engine {
         builder: Arc<Builder>,
     ) -> Self {
         let worker = new_id("engine");
-        Self { cx, config, builder, worker, host, caddy, routing: Mutex::default() }
+        let tunnel = Follower::new(Tunnel::new(host.clone(), caddy.clone()), &config);
+        Self { cx, config, builder, worker, host, caddy, tunnel, routing: Mutex::default() }
+    }
+
+    /// Uses a stand-in for Cloudflare. Only for tests.
+    #[doc(hidden)]
+    pub fn with_tunnel(self, tunnel: Follower) -> Self {
+        Self { tunnel, ..self }
     }
 
     /// The Docker of a server. Everything asks here, so that more servers need no other change.
@@ -49,10 +58,15 @@ impl Engine {
     pub async fn apply_routes(&self, server_id: &str) -> Result<()> {
         let _routing = self.routing.lock().await;
         let sites = sites::of(self, server_id).await?;
-        self.caddy(server_id)?.apply(&sites, &self.tls()).await
+        let tls = self.tls(server_id).await?;
+        self.caddy(server_id)?.apply(&sites, &tls).await
     }
 
-    fn tls(&self) -> Tls {
-        if self.config.tls_internal { Tls::Internal } else { Tls::Public { email: None } }
+    async fn tls(&self, server_id: &str) -> Result<Tls> {
+        // Only this server can have a tunnel.
+        if server_id == LOCAL_SERVER && tunnel::status(self.cx.db.read()).await?.is_used {
+            return Ok(self.tunnel.tls());
+        }
+        Ok(if self.config.tls_internal { Tls::Internal } else { Tls::Public { email: None } })
     }
 }

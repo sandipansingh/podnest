@@ -11,6 +11,7 @@ pub mod routes;
 pub mod saml;
 pub mod sites;
 pub mod start;
+pub mod tunnel;
 pub mod work;
 
 pub use engine::Engine;
