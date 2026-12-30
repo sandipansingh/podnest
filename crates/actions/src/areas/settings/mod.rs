@@ -1,9 +1,11 @@
 //! Settings of the whole install.
 
+mod logo;
+
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
-use podnest_core::{Error, Result, new_id};
+use podnest_core::{Error, Result, clean_name, new_id};
 use podnest_db::{
     WriteTx,
     entities::settings,
@@ -18,23 +20,76 @@ use serde_json::{Value, json};
 
 use crate::{Action, Change, Cx, Risk, Target, Undo, instance_team, register_action};
 
+pub use logo::Logo;
+
 /// The settings that can be changed, with what each one must be.
 const KNOWN: &[(&str, Kind)] = &[
+    // Own colors in the dashboard, such as `{ "button": "#ff5500" }`.
+    ("colors", Kind::Colors),
+    // Own logo in the dashboard and on the sign-in page.
+    ("logo", Kind::Logo),
     // The risky actions an AI may do without approval.
     ("mcp.allowed_actions", Kind::Texts),
     // Whether the /metrics page for Prometheus answers. Off when missing.
     ("metrics.enabled", Kind::Switch),
     // Whether usage of servers and services is measured. Off when missing.
     ("monitoring.enabled", Kind::Switch),
-    // Shown at the top of the dashboard.
-    ("name", Kind::Text),
+    // Shown instead of "Podnest" in the dashboard and on the sign-in page.
+    ("name", Kind::Name),
 ];
+
+/// The names from `dashboard/design/tokens.css` that can have an own color. The background and the
+/// status colors stay as they are, so that every status can still be read.
+const COLORS: &[&str] = &["button", "button_text", "focus"];
 
 #[derive(Clone, Copy)]
 enum Kind {
+    Colors,
+    Logo,
+    Name,
     Switch,
-    Text,
     Texts,
+}
+
+impl Kind {
+    /// The value as it is saved.
+    fn check(self, name: &str, value: &Value) -> Result<Value> {
+        let wrong = |message: String| Err(Error::invalid(name, message));
+        let fits = match self {
+            Self::Colors => {
+                let Some(colors) = value.as_object() else {
+                    return wrong(format!("The setting {name} must hold names and colors."));
+                };
+                for (color, value) in colors {
+                    if !COLORS.contains(&color.as_str()) {
+                        return wrong(format!("There is no color {color} to change."));
+                    }
+                    // Nothing else may get into the page's styles.
+                    if !value.as_str().is_some_and(is_hex_color) {
+                        return wrong(format!("The color {color} must look like #1f2937."));
+                    }
+                }
+                true
+            }
+            Self::Logo => value.as_str().map(Logo::parse).transpose()?.is_some(),
+            Self::Name => match value.as_str() {
+                Some(text) => return Ok(clean_name(text)?.into()),
+                None => false,
+            },
+            Self::Switch => value.is_boolean(),
+            Self::Texts => value.as_array().is_some_and(|items| items.iter().all(Value::is_string)),
+        };
+        if fits {
+            Ok(value.clone())
+        } else {
+            wrong(format!("The setting {name} has a wrong value."))
+        }
+    }
+}
+
+fn is_hex_color(text: &str) -> bool {
+    text.strip_prefix('#')
+        .is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 /// All settings that were changed at least once.
@@ -72,37 +127,22 @@ impl Action for ChangeSettings {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        for (name, value) in &self.values {
-            let kind = KNOWN.iter().find(|(known, _)| known == name).map(|(_, kind)| kind);
-            let texts = |value: &Value| {
-                value.as_array().is_some_and(|items| items.iter().all(Value::is_string))
-            };
-            let fits = match kind {
-                None => return Err(Error::invalid(name, format!("There is no setting {name}."))),
-                Some(_) if value.is_null() => true,
-                Some(Kind::Switch) => value.is_boolean(),
-                Some(Kind::Text) => value.is_string(),
-                Some(Kind::Texts) => texts(value),
-            };
-            if !fits {
-                return Err(Error::invalid(name, format!("The setting {name} has a wrong value.")));
-            }
-        }
-        let before = self.before(tx).await?;
-        Ok(Change { before, after: json!(self.values), warnings: Vec::new() })
+        let after = describe(&self.checked()?);
+        Ok(Change { before: describe(&self.before(tx).await?), after, warnings: Vec::new() })
     }
 
     async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<((), Undo)> {
+        let values = self.checked()?;
         let undo = Undo::Run {
             action: Self::NAME,
             args: json!({ "values": self.before(tx).await? }),
-            expects: json!(self.values),
+            expects: describe(&values),
         };
-        for (name, value) in &self.values {
+        for (name, value) in values {
             settings::Entity::insert(settings::ActiveModel {
                 id: Set(new_id("set")),
-                key: Set(name.clone()),
-                value: Set((!value.is_null()).then(|| Json(value.clone()))),
+                key: Set(name),
+                value: Set((!value.is_null()).then_some(Json(value))),
                 ..Default::default()
             })
             .on_conflict(
@@ -118,9 +158,32 @@ impl Action for ChangeSettings {
 }
 
 impl ChangeSettings {
-    async fn before(&self, tx: &WriteTx) -> Result<Value> {
+    /// The new values as they are saved. `null` stays `null`.
+    fn checked(&self) -> Result<BTreeMap<String, Value>> {
+        let check = |(name, value): (&String, &Value)| {
+            let known = KNOWN.iter().find(|(known, _)| known == name);
+            let Some((_, kind)) = known else {
+                return Err(Error::invalid(name, format!("There is no setting {name}.")));
+            };
+            let value = if value.is_null() { Value::Null } else { kind.check(name, value)? };
+            Ok((name.clone(), value))
+        };
+        self.values.iter().map(check).collect()
+    }
+
+    async fn before(&self, tx: &WriteTx) -> Result<BTreeMap<String, Value>> {
         let current = read(&**tx).await?;
         let of = |name: &String| (name.clone(), current.get(name).cloned().unwrap_or_default());
         Ok(self.values.keys().map(of).collect())
     }
+}
+
+/// The values as people see them before and after a change.
+fn describe(values: &BTreeMap<String, Value>) -> Value {
+    let describe = |(name, value): (&String, &Value)| {
+        let logo =
+            value.as_str().filter(|_| name == "logo").and_then(|text| Logo::parse(text).ok());
+        (name.clone(), logo.map_or_else(|| value.clone(), |logo| logo.describe()))
+    };
+    values.iter().map(describe).collect()
 }

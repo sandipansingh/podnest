@@ -385,6 +385,38 @@
         ],
         "type": "object"
       },
+      "Branding": {
+        "description": "The own name, logo and colors. Whatever is missing is Podnest's own.",
+        "properties": {
+          "colors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Names from the dashboard's design, such as `button`, with colors such as `#ff5500`.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "logo": {
+            "description": "The address of the picture. It changes with the picture.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "colors"
+        ],
+        "type": "object"
+      },
       "Challenge": {
         "properties": {
           "id": {
@@ -5613,6 +5645,47 @@
         },
         "summary": "Take something out of the bin",
         "x-podnest-planned": true
+      }
+    },
+    "/branding": {
+      "get": {
+        "description": "The sign-in page shows them, so this needs no session. It must never show another setting.",
+        "operationId": "read_branding",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Branding"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The name, logo and colors, for everyone"
+      }
+    },
+    "/branding/logo": {
+      "get": {
+        "operationId": "read_logo",
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "A PNG, JPEG or WebP picture"
+          }
+        },
+        "summary": "The own logo, for everyone"
       }
     },
     "/connections": {
