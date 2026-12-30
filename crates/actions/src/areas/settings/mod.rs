@@ -36,6 +36,8 @@ const KNOWN: &[(&str, Kind)] = &[
     ("monitoring.enabled", Kind::Switch),
     // Shown instead of "Podnest" in the dashboard and on the sign-in page.
     ("name", Kind::Name),
+    // Whether Podnest updates itself once a day. Off when missing.
+    ("updates.automatic", Kind::Switch),
 ];
 
 /// The names from `dashboard/design/tokens.css` that can have an own color. The background and the
