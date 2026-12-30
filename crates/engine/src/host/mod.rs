@@ -1,12 +1,18 @@
 //! The one way to a server's Docker. `LocalHost` is the server Podnest runs on. Stage 4 adds
 //! servers reached over SSH.
 
+mod check;
+mod local;
+mod logs;
+
 use std::{collections::BTreeMap, pin::Pin, time::Duration};
 
 use async_trait::async_trait;
 use futures_util::stream::BoxStream;
 use podnest_core::{ContainerSpec, Error, LogLine, Result};
 use tokio::io::AsyncRead;
+
+pub use local::LocalHost;
 
 /// On every container, network and volume Podnest makes, with the value `true`. The uninstaller
 /// finds them by it.
@@ -20,13 +26,21 @@ pub const RESERVED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Docker on one server.
 ///
 /// `id` is a container's ID or its name. A container or image that does not exist is
-/// `Error::NotFound`, except where a method says otherwise.
+/// `Error::NotFound`, except where a method says otherwise. Containers that Podnest did not make
+/// are treated as if they did not exist.
 #[async_trait]
 pub trait Host: Send + Sync {
     /// Makes the network of an environment if it is missing. `subnet` comes from `next_subnet`.
     async fn ensure_network(&self, environment_id: &str, subnet: &str) -> Result<()>;
     /// Creates and starts a container and returns its ID. The image must already be on the server,
-    /// and the environment's network must exist.
+    /// and the environment's network must exist. Named volumes are made if they are missing. After
+    /// a failure, no container is left behind.
+    ///
+    /// `Error::Invalid` for a specification that would endanger others. Most of all, a name or an
+    /// alias must not hold a dot or start with `podnest-`: Caddy finds an app as
+    /// `<container>.<network>`, and Docker would prefer an alias with exactly that text, so an app
+    /// could receive the visitors of another one or of the dashboard. Folders that lead to control
+    /// of the server cannot be mounted.
     async fn start(&self, spec: &ContainerSpec) -> Result<String>;
     /// Asks a container to stop, and kills it after `grace`. Stopping a stopped one is fine.
     async fn stop(&self, id: &str, grace: Duration) -> Result<()>;
@@ -50,7 +64,7 @@ pub trait Host: Send + Sync {
     async fn load_image(&self, tar: BoxRead) -> Result<String>;
     /// Removing a missing image is fine.
     async fn remove_image(&self, image: &str) -> Result<()>;
-    /// The disk that holds Docker's images and volumes.
+    /// The disk that holds Docker's images and volumes. Fails when Docker does not answer.
     async fn disk(&self) -> Result<DiskSpace>;
 }
 
