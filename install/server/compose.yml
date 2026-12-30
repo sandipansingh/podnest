@@ -1,0 +1,105 @@
+# Podnest's own parts. Written by the installer and replaced by every update: do not edit it.
+# Your settings are in /opt/podnest/.env.
+#
+# web, engine and Caddy run as one ordinary user, 10001, so they can share files and sockets. Only
+# engine is also in Docker's group. The data dir has the same path here and inside the containers.
+name: podnest
+
+x-logs: &logs
+  driver: json-file
+  options: { max-size: 10m, max-file: "3" }
+
+x-settings: &settings
+  PODNEST_DATA_DIR: /var/lib/podnest/data
+  PODNEST_DATABASE_URL: ${PODNEST_DATABASE_URL:?}
+  PODNEST_ENGINE_SOCKET: /run/podnest/engine.sock
+  PODNEST_CADDY_SOCKET: /run/caddy/admin.sock
+  PODNEST_DASHBOARD_DOMAIN: ${PODNEST_DASHBOARD_DOMAIN:?}
+  PODNEST_APPS_DOMAIN: ${PODNEST_APPS_DOMAIN:?}
+  PODNEST_TLS: ${PODNEST_TLS:-public}
+
+services:
+  # Faces the internet, so it gets no Docker socket, no certificates and no extra rights.
+  web:
+    image: ${PODNEST_IMAGE:?}:${PODNEST_VERSION:?}
+    container_name: podnest-web
+    command: [web]
+    user: "10001:10001"
+    restart: unless-stopped
+    environment:
+      <<: *settings
+      PODNEST_WEB_ADDR: 0.0.0.0:3000
+    volumes:
+      - /var/lib/podnest/data:/var/lib/podnest/data
+      - /var/lib/podnest/run/engine:/run/podnest:ro
+    networks: [podnest, database]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logs
+
+  # Controls Docker, so nothing can reach it over a network.
+  engine:
+    image: ${PODNEST_IMAGE:?}:${PODNEST_VERSION:?}
+    container_name: podnest-engine
+    command: [engine]
+    user: "10001:10001"
+    group_add: ["${PODNEST_DOCKER_GROUP:?}"]
+    cap_drop: [ALL]
+    restart: unless-stopped
+    environment: *settings
+    volumes:
+      - /var/lib/podnest/data:/var/lib/podnest/data
+      - /var/lib/podnest/run/engine:/run/podnest
+      - /var/lib/podnest/run/caddy:/run/caddy
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks: [engine, database]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logs
+
+  # An update of Podnest leaves this container alone, so hosted sites notice nothing.
+  caddy:
+    image: ${PODNEST_CADDY_IMAGE:?}
+    container_name: podnest-caddy
+    user: "10001:10001"
+    command: [caddy, run, --config, /etc/caddy/caddy.json, --resume]
+    restart: unless-stopped
+    stop_grace_period: 35s # longer than the 30 seconds Caddy gives open requests
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - /opt/podnest/caddy.json:/etc/caddy/caddy.json:ro
+      - /var/lib/podnest/caddy/data:/data
+      - /var/lib/podnest/caddy/config:/config
+      - /var/lib/podnest/run/caddy:/run/caddy
+    networks:
+      podnest: { gw_priority: 100 } # stays the way out when engine joins it to the apps' networks
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    logging: *logs
+
+  # Only when PostgreSQL was chosen at install.
+  postgres:
+    image: ${PODNEST_POSTGRES_IMAGE:?}
+    container_name: podnest-postgres
+    profiles: [postgres]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: podnest
+      POSTGRES_DB: podnest
+      POSTGRES_PASSWORD: ${PODNEST_POSTGRES_PASSWORD:-}
+    volumes:
+      - /var/lib/podnest/postgres:/var/lib/postgresql/data
+    networks: [database]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, podnest]
+      interval: 2s
+      retries: 30
+    logging: *logs
+
+networks:
+  podnest: { name: podnest }
+  engine:
+  database:
+    internal: true
