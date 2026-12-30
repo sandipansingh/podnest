@@ -1,0 +1,39 @@
+---
+title: Podnest
+description: A free, open source, self-hosted deployment platform. In development, with nothing to install yet.
+template: splash
+hero:
+  tagline: A free, open source platform for deploying apps to your own server. It is being built now.
+  actions:
+    - text: What is planned
+      link: /features/
+      icon: right-arrow
+    - text: Current status
+      link: /status/
+      variant: minimal
+---
+
+import { Aside, Card, CardGrid } from '@astrojs/starlight/components';
+
+<Aside type="caution" title="Nothing to install yet">
+  Podnest is in development. A public beta is planned for 4 January 2027. Everything described on
+  this site is a plan until it is marked otherwise.
+</Aside>
+
+## What we are building
+
+<CardGrid>
+  <Card title="Push to deploy" icon="rocket">
+    You will push to Git, and Podnest will build the app, give it HTTPS and switch to the new
+    version without dropping a request.
+  </Card>
+  <Card title="Every feature free" icon="open-book">
+    No paid features, no license key and no telemetry. The code is licensed under Apache 2.0.
+  </Card>
+  <Card title="Made for small servers" icon="laptop">
+    The target is under 150 MB of memory for Podnest's always-on parts, not counting Docker.
+  </Card>
+  <Card title="Undo" icon="random">
+    Settings changes, deleted projects and bad deploys are meant to be reversible.
+  </Card>
+</CardGrid>
