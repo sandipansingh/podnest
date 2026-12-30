@@ -55,6 +55,26 @@ const POSTGRES: Sample = Sample {
     read: r#"psql -XqAt "$1" -c "SELECT v FROM t""#,
 };
 
+/// Redis and its relatives.
+const REDIS: Sample = Sample {
+    engine: "redis",
+    version: "8",
+    image: "redis:8",
+    write: r#"[ "$(redis-cli --no-auth-warning -u "$1" set k kept)" = OK ]"#,
+    read: r#"v=$(redis-cli --no-auth-warning -u "$1" get k); [ "$v" = kept ] && echo "$v""#,
+};
+
+const CLICKHOUSE: Sample = Sample {
+    engine: "clickhouse",
+    version: "26.8",
+    image: "clickhouse:26.8",
+    write: r#"
+        ask() { wget -qO- --post-data "$2" "${1%/*}/?database=${1##*/}"; }
+        ask "$1" "CREATE TABLE t (v String) ENGINE = MergeTree ORDER BY v"
+        ask "$1" "INSERT INTO t VALUES ('kept')""#,
+    read: r#"wget -qO- --post-data "SELECT v FROM t" "${1%/*}/?database=${1##*/}""#,
+};
+
 /// PostgreSQL that asks for its password everywhere, as other databases do.
 const STRICT: Sample = Sample { engine: "strict", ..POSTGRES };
 
@@ -521,6 +541,76 @@ async fn tunnel(socket: &Path, path: &str) -> Result<UnixStream, String> {
     let count = stream.read(&mut body).await.unwrap();
     head.push_str(&String::from_utf8_lossy(&body[..count]));
     Err(head)
+}
+
+/// What every engine must do, together with Podnest's part: start, answer, keep its data, change
+/// its password, and take a tunnel.
+async fn whole_life(sample: &'static Sample) {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("podnest.db");
+    let db = Db::connect(&format!("sqlite://{}", file.display())).await.unwrap();
+    let shop = Shop::new(db, sample).await;
+    shop.apply().await.unwrap();
+    shop.write(FIRST).await;
+    let first = shop.container().await.unwrap();
+
+    docker(&["restart", &shop.name]).unwrap();
+    shop.apply().await.unwrap();
+    assert_eq!(shop.container().await.unwrap(), first);
+    assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+
+    shop.settings(json!({ "memory_mb": 600 })).await;
+    shop.apply().await.unwrap();
+    assert_ne!(shop.container().await.unwrap(), first);
+    assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+
+    shop.ask_for_password(SECOND).await;
+    shop.apply().await.unwrap();
+    assert_eq!(shop.read(SECOND).await.unwrap(), "kept");
+    shop.read(FIRST).await.unwrap_err();
+    assert_eq!(shop.row().await.next_password_sealed, None);
+
+    // The password was changed, but engine was killed before it saved that.
+    shop.ask_for_password(FIRST).await;
+    let open = shop.databases.open(&shop.service).await.unwrap();
+    let command = open.engine.set_password(&open.spec, &Secret::from(FIRST));
+    assert_eq!(shop.host.exec(&shop.name, &command).await.unwrap().exit_code, 0);
+    let repaired = shop.databases.repair(&shop.server).await.unwrap();
+    assert!(repaired.failed.is_empty(), "{repaired:?}");
+    assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+    shop.read(SECOND).await.unwrap_err();
+
+    docker(&["rm", "-f", &shop.name]).unwrap();
+    shop.databases.repair(&shop.server).await.unwrap();
+    assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+
+    let socket = folder.path().join("engine.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let routes = podnest_engine::databases::tunnel::routes(shop.host.clone(), Default::default());
+    tokio::spawn(axum::serve(listener, routes).into_future());
+    let Shop { service, name, environment, .. } = &shop;
+    let port = open.engine.port();
+    let path =
+        format!("/databases/{service}/tunnel?name={name}&environment_id={environment}&port={port}");
+    tunnel(&socket, &path).await.unwrap();
+}
+
+macro_rules! whole_lives {
+    ($($name:ident: $sample:expr),* $(,)?) => {$(
+        #[tokio::test]
+        async fn $name() {
+            whole_life(&$sample).await;
+        }
+    )*};
+}
+
+whole_lives! {
+    postgres_18: Sample { version: "18", image: "postgres:18", ..POSTGRES },
+    redis: REDIS,
+    valkey: Sample { engine: "valkey", version: "8.1", image: "valkey/valkey:8.1", ..REDIS },
+    keydb: Sample { engine: "keydb", version: "latest", image: "eqalpha/keydb:latest", ..REDIS },
+    dragonfly: Sample { engine: "dragonfly", version: "v2.2.1", ..REDIS },
+    clickhouse: CLICKHOUSE,
 }
 
 async fn a_tunnel_reaches(sample: &'static Sample) {

@@ -43,9 +43,10 @@ exec bash -c '
   wait -n
   kill $(jobs -p) 2>/dev/null
   exit 0' /dev/tcp "$1" "$2""#;
+/// Not every nc knows -z, so here bash goes first.
 const TRY: &str = r#"
-command -v nc >/dev/null 2>&1 && exec nc -z "$1" "$2"
-exec bash -c ': <>"/dev/tcp/$1/$2"' /dev/tcp "$1" "$2""#;
+command -v bash >/dev/null 2>&1 && exec bash -c ': <>"/dev/tcp/$1/$2"' /dev/tcp "$1" "$2"
+exec nc -z "$1" "$2""#;
 
 #[derive(Clone)]
 struct Tunnels {

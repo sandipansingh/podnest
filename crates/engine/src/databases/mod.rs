@@ -316,6 +316,8 @@ impl Databases {
     /// already know only that one, and some databases need a password to say that they are ready.
     async fn wait(&self, open: &OpenDatabase, next: Option<&DbSpec>) -> Result<()> {
         let start = Instant::now();
+        // It also counts restarts that were wanted, such as those after a restored backup.
+        let mut before = None;
         let ready: Vec<_> = [Some(&open.spec), next]
             .into_iter()
             .flatten()
@@ -324,6 +326,7 @@ impl Databases {
         loop {
             let state = self.host.state(&open.spec.name).await?;
             let state = state.ok_or_else(|| Error::conflict("The database was removed."))?;
+            let before = *before.get_or_insert(state.restarts);
             // It may stop between the two questions, so an error here only means "not yet".
             for ready in ready.iter().filter(|_| state.running) {
                 if self.host.exec(&state.id, ready).await.is_ok_and(|out| out.exit_code == 0) {
@@ -332,7 +335,7 @@ impl Databases {
             }
             let why = if state.out_of_memory {
                 "It ran out of memory. Give it a higher memory limit."
-            } else if state.restarts >= MOST_CRASHES {
+            } else if state.restarts.saturating_sub(before) >= MOST_CRASHES {
                 "It keeps stopping by itself."
             } else if start.elapsed() >= self.patience {
                 "It takes too long to answer."

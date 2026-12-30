@@ -190,6 +190,8 @@ impl CreateDatabase {
             cpu_milli: self.limits.cpu_milli,
             tls: None,
         };
+        // Some kinds need more memory than others.
+        engine.container(&spec)?;
         Ok((engine, spec))
     }
 }
@@ -321,8 +323,12 @@ impl Action for ChangeDatabase {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let service = find_active(&**tx, &self.id).await?.service;
+        let Found { service, database, .. } = find_active(&**tx, &self.id).await?;
         input::limits(&self.limits)?;
+        let now = spec(&service, &database, "", Secret::default())?;
+        // Some kinds need more memory than others.
+        let Limits { memory_mb, cpu_milli, .. } = self.limits;
+        input::engine(&database.engine)?.container(&DbSpec { memory_mb, cpu_milli, ..now })?;
         let settings = Settings::read(&service)?;
         let restarts = !settings.stopped && settings.limits != self.limits;
         Ok(Change {

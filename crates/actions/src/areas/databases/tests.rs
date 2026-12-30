@@ -323,3 +323,29 @@ async fn no_password_is_in_a_record() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn too_little_memory_for_this_kind_is_refused_at_once() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let new = |memory_mb| {
+            CreateDatabase::new(NewDatabase {
+                environment_id: shop.environment.clone(),
+                server_id: "srv_1".into(),
+                name: "Cache".into(),
+                engine: "dragonfly".into(),
+                limits: Limits { memory_mb, ..Default::default() },
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        let plan = crate::preview(&shop.cx, &shop.team.admin, new(300)).await;
+        assert_eq!(field(plan), "memory_mb");
+        let id = shop.run(new(320)).await.0.id;
+        let limits = Limits { memory_mb: 300, ..Default::default() };
+        let change = ChangeDatabase { id, name: "Cache".into(), limits };
+        let plan = crate::preview(&shop.cx, &shop.team.admin, change).await;
+        assert_eq!(field(plan), "memory_mb");
+    })
+    .await;
+}
