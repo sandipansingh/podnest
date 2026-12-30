@@ -25,7 +25,7 @@ macro_rules! switch {
             const NAME: &'static str = $name;
             const PERMISSION: &'static str = "databases.update";
             const RISK: Risk = $risk;
-            type Output = DatabaseRef;
+            type Output = Ref;
 
             async fn target(&self, tx: &WriteTx) -> Result<Target> {
                 Ok(find_active(&**tx, &self.id).await?.target())
@@ -43,7 +43,7 @@ macro_rules! switch {
                 })
             }
 
-            async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(DatabaseRef, Undo)> {
+            async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
                 let service = find_active(&**tx, &self.id).await?.service;
                 let settings = Settings { stopped: $stopped, ..Settings::read(&service)? };
                 let service = settings.save(tx, service).await?;
@@ -53,7 +53,7 @@ macro_rules! switch {
                     args: json!({ "id": self.id }),
                     expects: json!({ "stopped": $stopped }),
                 };
-                Ok((DatabaseRef { id: self.id.clone() }, undo))
+                Ok((Ref { id: self.id.clone() }, undo))
             }
         }
     };
@@ -91,7 +91,7 @@ impl Action for RestartDatabase {
     // The same as for every other service.
     const PERMISSION: &'static str = "services.restart";
     const RISK: Risk = Risk::Risky;
-    type Output = DatabaseRef;
+    type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         Ok(find_active(&**tx, &self.id).await?.target())
@@ -105,14 +105,14 @@ impl Action for RestartDatabase {
         Ok(Change { warnings, ..Default::default() })
     }
 
-    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(DatabaseRef, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let service = find_active(&**tx, &self.id).await?.service;
         let restarted_at = Some(cx.clock.now_ms());
         let settings = Settings { restarted_at, ..Settings::read(&service)? };
         let service = settings.save(tx, service).await?;
         apply_later(cx, tx, &service).await?;
         let reason = "A restart cannot be undone.".to_owned();
-        Ok((DatabaseRef { id: self.id.clone() }, Undo::Impossible { reason }))
+        Ok((Ref { id: self.id.clone() }, Undo::Impossible { reason }))
     }
 }
 
@@ -129,7 +129,7 @@ impl Action for DeleteDatabase {
     const NAME: &'static str = "databases.delete";
     const PERMISSION: &'static str = "databases.delete";
     const RISK: Risk = Risk::Risky;
-    type Output = DatabaseRef;
+    type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         Ok(find_active(&**tx, &self.id).await?.target())
@@ -142,12 +142,12 @@ impl Action for DeleteDatabase {
         Ok(Change { before, after, warnings: vec![LOST.to_owned()] })
     }
 
-    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(DatabaseRef, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let service = find_active(&**tx, &self.id).await?.service;
         let expects = move_to(cx, tx, service, Some(cx.clock.now_ms())).await?;
         let args = json!({ "id": self.id });
         let undo = Undo::Run { action: RestoreDatabase::NAME, args, expects };
-        Ok((DatabaseRef { id: self.id.clone() }, undo))
+        Ok((Ref { id: self.id.clone() }, undo))
     }
 }
 
@@ -164,7 +164,7 @@ impl Action for RestoreDatabase {
     const NAME: &'static str = "databases.restore";
     const PERMISSION: &'static str = "databases.delete";
     const RISK: Risk = Risk::Safe;
-    type Output = DatabaseRef;
+    type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         Ok(find(&**tx, &self.id).await?.target())
@@ -184,12 +184,12 @@ impl Action for RestoreDatabase {
         Ok(Change { before, after, warnings: Vec::new() })
     }
 
-    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(DatabaseRef, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let service = find(&**tx, &self.id).await?.service;
         let expects = move_to(cx, tx, service, None).await?;
         let args = json!({ "id": self.id });
         let undo = Undo::Run { action: DeleteDatabase::NAME, args, expects };
-        Ok((DatabaseRef { id: self.id.clone() }, undo))
+        Ok((Ref { id: self.id.clone() }, undo))
     }
 }
 

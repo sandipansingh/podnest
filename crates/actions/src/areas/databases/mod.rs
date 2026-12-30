@@ -9,8 +9,10 @@ mod state;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
-use podnest_core::{Error, OrInternal, Result, Secret, clean_name, new_id, slug};
+use podnest_core::{Error, OrInternal, Result, Secret, clean_name, new_id};
 use podnest_db::{
     WriteTx,
     entities::{databases, environments, projects, servers, services, volumes},
@@ -18,7 +20,7 @@ use podnest_db::{
     queue::{self, JobKind, NewJob},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
-        IntoActiveModel, QueryFilter, QuerySelect,
+        IntoActiveModel, QueryFilter,
     },
     values::Json,
 };
@@ -26,7 +28,9 @@ use podnest_integrations::databases::{DatabaseEngine, DbSpec};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Action, Change, Cx, Risk, Target, Undo, register_action};
+use crate::{
+    Action, Change, Cx, Ref, Risk, Target, Undo, areas::services as services_area, register_action,
+};
 
 pub use password::SetPassword;
 pub use state::{DeleteDatabase, RestartDatabase, RestoreDatabase, StartDatabase, StopDatabase};
@@ -54,6 +58,23 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self { image: None, memory_mb: 1024, cpu_milli: None }
+    }
+}
+
+impl Limits {
+    /// The same with some of them changed. `null` puts one back to its default.
+    pub fn with(&self, change: &BTreeMap<String, Value>) -> Result<Self> {
+        let (mut all, defaults) = (json!(self), json!(Self::default()));
+        for (name, value) in change {
+            let wrong = || {
+                let message = "It does not exist or has the wrong kind of value.";
+                Error::invalid(name, format!("The setting {name} cannot be used. {message}"))
+            };
+            let default = defaults.get(name).ok_or_else(wrong)?;
+            all[name] = if value.is_null() { default.clone() } else { value.clone() };
+            serde_json::from_value::<Self>(all.clone()).map_err(|_| wrong())?;
+        }
+        serde_json::from_value(all).internal()
     }
 }
 
@@ -88,12 +109,6 @@ impl Settings {
     }
 }
 
-#[derive(Debug, Serialize)]
-pub struct DatabaseRef {
-    /// The ID of the service.
-    pub id: String,
-}
-
 /// What a person fills in. An empty field gets a default.
 #[derive(Clone, Debug, Default)]
 pub struct NewDatabase {
@@ -126,6 +141,11 @@ pub struct CreateDatabase {
 }
 
 impl CreateDatabase {
+    /// For showing a random one once.
+    pub fn password(&self) -> &Secret {
+        &self.password
+    }
+
     /// Fails only if the server has no random numbers.
     pub fn new(new: NewDatabase) -> Result<Self> {
         Ok(Self {
@@ -179,7 +199,7 @@ impl Action for CreateDatabase {
     const NAME: &'static str = "databases.create";
     const PERMISSION: &'static str = "databases.create";
     const RISK: Risk = Risk::Safe;
-    type Output = DatabaseRef;
+    type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         let mut target = environment_target(tx, &self.environment_id).await?;
@@ -208,7 +228,7 @@ impl Action for CreateDatabase {
         Ok(Change { after, ..Default::default() })
     }
 
-    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(DatabaseRef, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let (engine, spec) = self.check(tx).await?;
         let mounts = engine.container(&spec)?.mounts;
         let folder = mounts.into_iter().find(|mount| mount.source == spec.volume);
@@ -257,7 +277,7 @@ impl Action for CreateDatabase {
             args: json!({ "id": self.id }),
             expects: found.describe(),
         };
-        Ok((DatabaseRef { id: self.id.clone() }, undo))
+        Ok((Ref { id: self.id.clone() }, undo))
     }
 }
 
@@ -270,6 +290,21 @@ pub struct ChangeDatabase {
     pub limits: Limits,
 }
 
+impl ChangeDatabase {
+    /// Keeps the name and the limits that are not given.
+    pub fn new(
+        service: &services::Model,
+        name: Option<String>,
+        limits: &BTreeMap<String, Value>,
+    ) -> Result<Self> {
+        Ok(Self {
+            id: service.id.clone(),
+            name: name.unwrap_or_else(|| service.name.clone()),
+            limits: Settings::read(service)?.limits.with(limits)?,
+        })
+    }
+}
+
 register_action!(ChangeDatabase);
 
 #[async_trait]
@@ -277,7 +312,7 @@ impl Action for ChangeDatabase {
     const NAME: &'static str = "databases.change";
     const PERMISSION: &'static str = "databases.update";
     const RISK: Risk = Risk::Risky;
-    type Output = DatabaseRef;
+    type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         Ok(find_active(&**tx, &self.id).await?.target())
@@ -298,7 +333,7 @@ impl Action for ChangeDatabase {
         })
     }
 
-    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(DatabaseRef, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let service = find_active(&**tx, &self.id).await?.service;
         let mut settings = Settings::read(&service)?;
         let name = clean_name(&self.name)?;
@@ -312,7 +347,7 @@ impl Action for ChangeDatabase {
         row.name = Set(name);
         let service = row.update(&**tx).await?;
         apply_later(cx, tx, &service).await?;
-        Ok((DatabaseRef { id: self.id.clone() }, undo))
+        Ok((Ref { id: self.id.clone() }, undo))
     }
 }
 
@@ -438,18 +473,13 @@ pub fn spec(
     })
 }
 
-/// The address of a service is unique on the whole install. The start `podnest-` is kept for
-/// Podnest's own containers, so such names get something in front.
+/// The start `podnest-` is kept for Podnest's own containers, so such names get something in front.
 async fn free_slug(tx: &WriteTx, name: &str) -> Result<String> {
-    let taken: Vec<String> = services::Entity::find()
-        .select_only()
-        .column(services::Column::Slug)
-        .into_tuple()
-        .all(&**tx)
-        .await?;
-    let taken = |slug: &str| taken.iter().any(|taken| taken == slug);
-    let first = slug(name, taken);
-    Ok(if first.starts_with("podnest-") { slug(&format!("db {name}"), taken) } else { first })
+    let slug = services_area::free_slug(tx, name).await?;
+    if !slug.starts_with("podnest-") {
+        return Ok(slug);
+    }
+    services_area::free_slug(tx, &format!("db {name}")).await
 }
 
 /// Saves a job for `engine`. Jobs of one database run one after the other.

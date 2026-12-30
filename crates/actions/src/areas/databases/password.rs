@@ -55,7 +55,7 @@ impl Action for SetPassword {
     const NAME: &'static str = "databases.set_password";
     const PERMISSION: &'static str = "databases.update";
     const RISK: Risk = Risk::Risky;
-    type Output = DatabaseRef;
+    type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         Ok(find_active(&**tx, &self.id).await?.target())
@@ -73,7 +73,7 @@ impl Action for SetPassword {
         })
     }
 
-    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(DatabaseRef, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let Found { service, database, .. } = find_active(&**tx, &self.id).await?;
         let place = password_place(&database.id);
         let old = cx.secrets.open(newest(&database)?.as_str(), &place)?;
@@ -88,6 +88,6 @@ impl Action for SetPassword {
         row.next_password_sealed = Set(Some(sealed));
         row.update(&**tx).await?;
         apply_later(cx, tx, &service).await?;
-        Ok((DatabaseRef { id: self.id.clone() }, undo))
+        Ok((Ref { id: self.id.clone() }, undo))
     }
 }
