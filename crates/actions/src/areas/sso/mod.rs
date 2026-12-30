@@ -8,11 +8,11 @@ use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, Secret, SecretBox, clean_name, secret::for_sealing};
 use podnest_db::{
     WriteTx,
-    entities::{members, sso_connections, teams},
+    entities::{linked_accounts, members, sso_connections, teams},
     kinds::SsoKind,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
-        IntoActiveModel, PaginatorTrait, QueryFilter,
+        IntoActiveModel, PaginatorTrait, QueryFilter, sea_query::Expr,
     },
     values::{Json, Sealed},
 };
@@ -26,6 +26,15 @@ pub type Settings = BTreeMap<String, Secret>;
 
 /// Never shown again after they were saved.
 const HIDDEN: [&str; 2] = ["client_secret", "private_key"];
+
+/// Who the provider is. Whoever can change these decides whose answers count.
+const PROVIDER: [&str; 3] = ["issuer", "idp_issuer", "idp_certificates"];
+
+/// How `linked_accounts` names the accounts of a connection. The second name is for those that the
+/// person connected while signed in. Only they open teams besides the connection's own.
+pub fn account_names(id: &str) -> [String; 2] {
+    [format!("sso:{id}"), format!("sso:{id}:confirmed")]
+}
 
 /// The settings that people may see.
 pub fn shown(settings: &Settings) -> BTreeMap<String, String> {
@@ -193,7 +202,11 @@ impl Action for ChangeConnection {
             "settings": pack(&open(&cx.secrets, &row)?).expose(),
             "made_from": null,
         });
-        let same = open(&cx.secrets, &row)? == unpack(&self.settings)?;
+        let (old, new) = (open(&cx.secrets, &row)?, unpack(&self.settings)?);
+        let same = old == new;
+        if PROVIDER.iter().any(|name| old.get(*name) != new.get(*name)) {
+            forget_trust(tx, &row.id).await?;
+        }
         let mut row = row.into_active_model();
         row.name = Set(clean_name(&self.name)?);
         row.domains = Set(Json(json!(clean_domains(&self.domains)?)));
@@ -256,6 +269,19 @@ impl Action for DeleteConnection {
 /// everything that an Owner may do, and a role with only `sso.*` cannot make itself one.
 fn everything(target: Target) -> Result<Vec<(String, Target)>> {
     Ok(vec![("*".to_owned(), target)])
+}
+
+/// People who let this provider open all their teams decided that about the old one. Without this,
+/// the Owner of one team could put their own key in its place and get into the others. Undo comes
+/// through here too, so it never brings the trust back.
+async fn forget_trust(tx: &WriteTx, id: &str) -> Result<()> {
+    let [name, confirmed] = account_names(id);
+    linked_accounts::Entity::update_many()
+        .col_expr(linked_accounts::Column::Provider, Expr::value(name))
+        .filter(linked_accounts::Column::Provider.eq(confirmed))
+        .exec(&**tx)
+        .await?;
+    Ok(())
 }
 
 async fn find(tx: &WriteTx, id: &str) -> Result<sso_connections::Model> {

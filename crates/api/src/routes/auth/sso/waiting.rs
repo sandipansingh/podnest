@@ -12,7 +12,7 @@ use std::{
 use podnest_core::Result;
 use podnest_integrations::sign_in::Kept;
 
-use crate::guard::{hash_token, new_token};
+use crate::guard::{counted_address, hash_token, new_token};
 
 /// How long a person may take at the provider.
 pub const MINUTES: i64 = 10;
@@ -59,9 +59,10 @@ fn is_over(waiting: &Waiting, now_ms: i64) -> bool {
 pub fn is_full_for(ip: IpAddr, now_ms: i64) -> bool {
     let mut all = all();
     all.retain(|_, waiting| !is_over(waiting, now_ms));
+    let address = counted_address(ip);
+    let same = all.values().filter(|waiting| counted_address(waiting.ip) == address);
     // The address is not known in tests.
-    !ip.is_unspecified()
-        && all.values().filter(|waiting| waiting.ip == ip).count() >= MOST_FOR_ONE_ADDRESS
+    !ip.is_unspecified() && same.count() >= MOST_FOR_ONE_ADDRESS
 }
 
 /// Returns the token for the browser. Only its hash stays here.
@@ -102,6 +103,12 @@ mod tests {
         }
         assert!(is_full_for(ip, 1000));
         assert!(!is_full_for(IpAddr::from([203, 0, 113, 10]), 1000));
+        // A visitor with IPv6 has a whole /64 of addresses.
+        let ip6 = |last| IpAddr::from([0x2001, 0xdb8, 1, 2, 0, 0, 0, last]);
+        for number in 0..MOST_FOR_ONE_ADDRESS as u16 {
+            add(Waiting { ip: ip6(number), ..waiting(1000) }).unwrap();
+        }
+        assert!(is_full_for(ip6(9999), 1000));
         assert!(!is_full_for(ip, 1000 + MINUTES * 60 * 1000), "they are over by then");
         let token = add(waiting(1000)).unwrap();
         assert!(take(&token, 1000).is_some());

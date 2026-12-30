@@ -17,7 +17,9 @@ use podnest_api::guard;
 use podnest_core::new_id;
 use podnest_db::{
     Db,
-    entities::{audit_events, invites, linked_accounts, members, roles, sessions, teams, users},
+    entities::{
+        audit_events, invites, linked_accounts, members, roles, scim_users, sessions, teams, users,
+    },
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
         PaginatorTrait, QueryFilter,
@@ -852,6 +854,96 @@ async fn a_provider_that_refuses_or_is_away_is_explained() {
         assert_eq!(page.problem(), "unavailable");
         assert_eq!(browser.get(&web, "/sso/nothing/start").await.problem(), "off");
         assert_eq!(browser.get(&web, "/sso/nothing/callback").await.problem(), "expired");
+    })
+    .await;
+}
+
+/// The person trusted the company's provider with all their teams. Whoever owns the connected team
+/// must not be able to put their own key in its place and sign in as that person.
+#[tokio::test]
+async fn a_new_certificate_does_not_open_other_teams() {
+    both(|db| async move {
+        let (web, first) = Web::with_team(db.clone()).await;
+        let team = Team::add(&web.cx, "second").await;
+        join(&db, &team.id, &first.owner).await;
+        saml_helper(web.folder.path());
+        let mut new = new_saml(&team);
+        new["settings"] = json!({ "metadata": "<good/>" });
+        let id = create(&web, &team, new).await;
+        let answer = json!({ "name_id": "n1", "email": null, "name": null });
+        let connect = async || {
+            let session = web.session(&first.owner).await;
+            let browser = Browser::default();
+            let (name, value) = session.split_once('=').unwrap();
+            browser.cookies.borrow_mut().insert(name.to_owned(), value.to_owned());
+            browser.send(&web, &format!("POST /sso/{id}/link"), Some(HERE), None).await;
+            browser.post_answer(&web, &id, &answer).await.signed_in();
+        };
+        let sign_in = async || {
+            let browser = Browser::default();
+            browser.get(&web, &format!("/sso/{id}/start")).await;
+            let page = browser.post_answer(&web, &id, &answer).await;
+            (browser.me(&web).await, page)
+        };
+        connect().await;
+
+        let owner = web.session(&team.owner).await;
+        let change = format!("PATCH /sso-connections/{id}");
+        web.call(&owner, &change, json!({ "name": "New name" })).await.is(200);
+        sign_in().await.1.signed_in();
+
+        // The Owner of the second team now trusts another key, under the same issuer.
+        let edit = json!({ "settings": { "idp_certificates": "MAE=" } });
+        let done = web.call(&owner, &change, edit).await.is(200);
+        let (me, page) = sign_in().await;
+        assert_eq!((me, &*page.problem()), (None, "other_teams"));
+
+        // The person trusts the new key too. Undo brings the old one back, which they have to
+        // decide about again.
+        connect().await;
+        sign_in().await.1.signed_in();
+        let undo = format!("POST /audit-events/{}/undo", done["audit_event_id"].as_str().unwrap());
+        web.call(&owner, &undo, Value::Null).await.is(200);
+        let (me, page) = sign_in().await;
+        assert_eq!((me, &*page.problem()), (None, "other_teams"));
+    })
+    .await;
+}
+
+/// SCIM keeps a row for people whom the company switched off, without a place in the team.
+#[tokio::test]
+async fn whom_the_company_switched_off_stays_out() {
+    both(|db| async move {
+        let (web, team, oidc, id) = with_oidc(db.clone()).await;
+        let tx = db.begin_write().await.unwrap();
+        scim_users::Entity::insert(scim_users::ActiveModel {
+            id: Set(new_id("scu")),
+            team_id: Set(team.id.clone()),
+            user_id: Set(team.member.id.clone()),
+            user_name: Set(MEMBER.to_owned()),
+            email: Set(MEMBER.to_owned()),
+            created_account: Set(true),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        // Still in the team, so SCIM has not switched them off.
+        Browser::default().sign_in(&web, &oidc, &id, person("u1", MEMBER)).await.signed_in();
+
+        let tx = db.begin_write().await.unwrap();
+        let gone = members::Entity::delete_many();
+        gone.filter(members::Column::UserId.eq(&team.member.id)).exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        invite(&web, &team, MEMBER, "token").await;
+        for start in [format!("/sso/{id}/start"), format!("/sso/{id}/start?invite=token")] {
+            let browser = Browser::default();
+            let page = browser.sign_in_from(&web, &oidc, &id, &start, person("u1", MEMBER)).await;
+            assert_eq!(page.problem(), "unknown");
+        }
+        let left = members::Entity::find().filter(members::Column::UserId.eq(&team.member.id));
+        assert_eq!(left.count(db.read()).await.unwrap(), 0);
     })
     .await;
 }

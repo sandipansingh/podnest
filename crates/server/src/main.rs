@@ -4,7 +4,7 @@ use std::{io::IsTerminal, process::ExitCode, sync::Arc};
 
 use clap::{Parser, Subcommand};
 use podnest_core::{Config, Result};
-use podnest_engine::{host::LocalHost, start};
+use podnest_engine::{host::LocalHost, saml, start};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio_util::sync::CancellationToken;
 
@@ -66,7 +66,11 @@ async fn engine() -> Result<()> {
     let config = Config::from_env()?;
     let host = Arc::new(LocalHost::from_env(&config)?);
     // Task 12 of the foundation plan starts the jobs here. Until then they wait in the database.
-    let look: start::Look = Arc::new(|_| Box::pin(async { Ok(()) }));
+    let saml = saml::Helper::new(saml::NAME, &saml::image(), &config);
+    let look: start::Look = Arc::new(move |db| {
+        saml.look(&db);
+        Box::pin(async { Ok(()) })
+    });
     start::run(&config, host, look, stop_signal()?).await
 }
 

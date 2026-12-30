@@ -17,13 +17,13 @@ use axum::{
 };
 use podnest_actions::{
     Actor, ActorKind, Change, Target,
-    areas::sso::{Settings, open, target},
+    areas::sso::{Settings, account_names, open, target},
     instance_team, record,
 };
 use podnest_core::{Error, Result, Secret, clean_name, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{invites, linked_accounts, members, sessions, sso_connections, users},
+    entities::{invites, linked_accounts, members, scim_users, sessions, sso_connections, users},
     kinds::SsoKind,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
@@ -460,12 +460,6 @@ fn about(row: &sso_connections::Model, user_id: &str) -> Target {
     Target { kind: "user", id: Some(user_id.to_owned()), ..target(row) }
 }
 
-/// How `linked_accounts` names a connection. The second name is for accounts that the person
-/// connected while signed in. Only those open teams besides the connection's own.
-fn names(row: &sso_connections::Model) -> [String; 2] {
-    [format!("sso:{}", row.id), format!("sso:{}:confirmed", row.id)]
-}
-
 /// A signed-in person connects this company account. It takes the place of an older one.
 async fn connect(
     tx: &WriteTx,
@@ -481,7 +475,7 @@ async fn connect(
     if known.is_some_and(|known| known.user_id != user_id) {
         return Err(Problem::Taken);
     }
-    let [_, confirmed] = names(row);
+    let [_, confirmed] = account_names(&row.id);
     save_link(tx, row, user_id, confirmed, who).await
 }
 
@@ -508,7 +502,7 @@ async fn recognize(
     {
         let user = users::Entity::find_by_id(&known.user_id).one(&**tx).await?;
         let user = user.filter(|user| user.disabled_at.is_none()).ok_or(Problem::Unknown)?;
-        let [_, confirmed] = names(row);
+        let [_, confirmed] = account_names(&row.id);
         if known.provider != confirmed {
             has_no_other_team(tx, row, &user.id).await?;
         }
@@ -550,6 +544,7 @@ async fn recognize(
             has_no_other_team(tx, row, &user.id).await?;
             if !is_member(tx, row, &user.id).await? {
                 let invite = invite.ok_or(Problem::Unknown)?;
+                is_not_switched_off(tx, row, &user.id).await?;
                 join(tx, &invite, &user.id, ip, now).await?;
             } else if has_link(tx, row, &user.id).await? {
                 return Err(Problem::Changed);
@@ -575,7 +570,7 @@ async fn recognize(
             user_id
         }
     };
-    let [name, _] = names(row);
+    let [name, _] = account_names(&row.id);
     save_link(tx, row, &user_id, name, who).await?;
     Ok(user_id)
 }
@@ -629,14 +624,14 @@ async fn linked(
     who: &Who,
 ) -> Result<Option<linked_accounts::Model>> {
     let found = linked_accounts::Entity::find()
-        .filter(linked_accounts::Column::Provider.is_in(names(row)))
+        .filter(linked_accounts::Column::Provider.is_in(account_names(&row.id)))
         .filter(linked_accounts::Column::Subject.eq(&who.subject));
     Ok(found.one(&**tx).await?)
 }
 
 async fn has_link(tx: &WriteTx, row: &sso_connections::Model, user_id: &str) -> Result<bool> {
     let found = linked_accounts::Entity::find()
-        .filter(linked_accounts::Column::Provider.is_in(names(row)))
+        .filter(linked_accounts::Column::Provider.is_in(account_names(&row.id)))
         .filter(linked_accounts::Column::UserId.eq(user_id));
     Ok(found.count(&**tx).await? > 0)
 }
@@ -649,7 +644,7 @@ async fn save_link(
     who: &Who,
 ) -> Result<(), Problem> {
     linked_accounts::Entity::delete_many()
-        .filter(linked_accounts::Column::Provider.is_in(names(row)))
+        .filter(linked_accounts::Column::Provider.is_in(account_names(&row.id)))
         .filter(linked_accounts::Column::UserId.eq(user_id))
         .exec(&**tx)
         .await?;
@@ -669,6 +664,19 @@ async fn is_member(tx: &WriteTx, row: &sso_connections::Model, user_id: &str) ->
         .filter(members::Column::TeamId.eq(&row.team_id))
         .filter(members::Column::UserId.eq(user_id));
     Ok(found.count(&**tx).await? > 0)
+}
+
+/// SCIM keeps a row for everyone the company sent. Without a place in the team, the company has
+/// switched that person off, and only the company can bring them back.
+async fn is_not_switched_off(
+    tx: &WriteTx,
+    row: &sso_connections::Model,
+    user_id: &str,
+) -> Result<(), Problem> {
+    let sent = scim_users::Entity::find()
+        .filter(scim_users::Column::TeamId.eq(&row.team_id))
+        .filter(scim_users::Column::UserId.eq(user_id));
+    if sent.count(&**tx).await? > 0 { Err(Problem::Unknown) } else { Ok(()) }
 }
 
 /// Whoever owns a team chooses its provider, and could sign in as anyone in it. A session opens all
