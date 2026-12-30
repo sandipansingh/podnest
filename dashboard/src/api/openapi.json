@@ -9800,6 +9800,24 @@
         "x-podnest-planned": true
       }
     },
+    "/metrics": {
+      "get": {
+        "description": "Use an API key with the permission `usage.read` as the bearer token. It has to be switched on\nfirst, with the setting `metrics.enabled`.",
+        "operationId": "read_metrics",
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Numbers for Prometheus"
+      }
+    },
     "/notification-targets": {
       "get": {
         "operationId": "list_notification_targets",
