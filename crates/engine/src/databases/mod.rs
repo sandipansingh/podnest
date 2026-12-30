@@ -260,6 +260,7 @@ impl Databases {
             volume: volume.id.clone(),
             memory_mb: settings.limits.memory_mb,
             cpu_milli: settings.limits.cpu_milli,
+            tls: None,
         };
         Ok(OpenDatabase { engine, spec })
     }
@@ -270,8 +271,8 @@ impl Databases {
         Ok(Secret::from(String::from_utf8(plain).internal()?))
     }
 
-    fn container(rows: &Rows, open: &OpenDatabase) -> ContainerSpec {
-        let mut spec = open.engine.container(&open.spec);
+    fn container(rows: &Rows, open: &OpenDatabase) -> Result<ContainerSpec> {
+        let mut spec = open.engine.container(&open.spec)?;
         if let Some(image) = &rows.settings.limits.image {
             spec.image.clone_from(image);
         }
@@ -279,13 +280,13 @@ impl Databases {
             (SERVICE.to_owned(), rows.service.id.clone()),
             (MADE_FROM.to_owned(), rows.made_from()),
         ]));
-        spec
+        Ok(spec)
     }
 
     /// Makes sure that the right container runs, and waits until the database answers.
     async fn run(&self, rows: &mut Rows, state: Option<ContainerState>) -> Result<()> {
         let open = self.open_rows(rows)?;
-        let spec = Self::container(rows, &open);
+        let spec = Self::container(rows, &open)?;
         let current = state.as_ref().is_some_and(|state| rows.is_current(state));
         if !current {
             // Two containers must never use the same data, so the old one goes first. Everything
@@ -299,7 +300,14 @@ impl Databases {
             }
             self.host.start(&spec).await?;
         }
-        self.wait(&open).await?;
+        let next = match &rows.database.next_password_sealed {
+            Some(next) => {
+                let password = self.unseal(Some(next), &password_place(&rows.database.id))?;
+                Some(DbSpec { password, ..open.spec.clone() })
+            }
+            None => None,
+        };
+        self.wait(&open, next.as_ref()).await?;
         if rows.volume.marker_id.is_none() {
             rows.volume = volume::mark(&self.db, &*self.host, &spec, &rows.volume).await?;
         }
@@ -313,17 +321,23 @@ impl Databases {
         self.host.remove(&state.id).await
     }
 
-    async fn wait(&self, open: &OpenDatabase) -> Result<()> {
+    /// `next` has the next password, if there is one. After an interrupted change, the database may
+    /// already know only that one, and some databases need a password to say that they are ready.
+    async fn wait(&self, open: &OpenDatabase, next: Option<&DbSpec>) -> Result<()> {
         let start = Instant::now();
-        let ready = open.engine.ready(&open.spec);
+        let ready: Vec<_> = [Some(&open.spec), next]
+            .into_iter()
+            .flatten()
+            .map(|db| open.engine.ready(db))
+            .collect();
         loop {
             let state = self.host.state(&open.spec.name).await?;
             let state = state.ok_or_else(|| Error::conflict("The database was removed."))?;
             // It may stop between the two questions, so an error here only means "not yet".
-            if state.running
-                && self.host.exec(&state.id, &ready).await.is_ok_and(|out| out.exit_code == 0)
-            {
-                return Ok(());
+            for ready in ready.iter().filter(|_| state.running) {
+                if self.host.exec(&state.id, ready).await.is_ok_and(|out| out.exit_code == 0) {
+                    return Ok(());
+                }
             }
             let why = if state.out_of_memory {
                 "It ran out of memory. Give it a higher memory limit."
@@ -335,13 +349,13 @@ impl Databases {
                 sleep(ASK_EVERY).await;
                 continue;
             };
-            let lines = self.last_lines(open).await;
+            let lines = self.last_lines(open, next).await;
             return Err(Error::conflict(format!("The database does not start. {why}{lines}")));
         }
     }
 
     /// The end of the database's log, without its password.
-    async fn last_lines(&self, open: &OpenDatabase) -> String {
+    async fn last_lines(&self, open: &OpenDatabase, next: Option<&DbSpec>) -> String {
         let lines = async {
             let lines = self.host.logs(&open.spec.name, 0, false).await?;
             lines.map_ok(|line| line.text).try_collect::<Vec<_>>().await
@@ -351,7 +365,9 @@ impl Databases {
         if last.is_empty() {
             return String::new();
         }
-        let text = without(&last.join("\n"), &[&open.spec.password]);
+        let secrets: Vec<_> =
+            [Some(&open.spec), next].into_iter().flatten().map(|db| &db.password).collect();
+        let text = without(&last.join("\n"), &secrets);
         format!(" Its last log lines:\n{text}")
     }
 

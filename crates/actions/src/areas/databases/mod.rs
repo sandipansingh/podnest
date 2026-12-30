@@ -166,6 +166,7 @@ impl CreateDatabase {
             volume: self.volume_id.clone(),
             memory_mb: self.limits.memory_mb,
             cpu_milli: self.limits.cpu_milli,
+            tls: None,
         };
         Ok((engine, spec))
     }
@@ -209,7 +210,7 @@ impl Action for CreateDatabase {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(DatabaseRef, Undo)> {
         let (engine, spec) = self.check(tx).await?;
-        let mounts = engine.container(&spec).mounts;
+        let mounts = engine.container(&spec)?.mounts;
         let folder = mounts.into_iter().find(|mount| mount.source == spec.volume);
         let settings = Settings { limits: self.limits.clone(), ..Default::default() };
         services::Entity::insert(services::ActiveModel {

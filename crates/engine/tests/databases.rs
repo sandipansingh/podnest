@@ -16,6 +16,10 @@ use podnest_engine::{
     databases::Databases,
     host::{ENVIRONMENT, Host, LocalHost},
 };
+use podnest_integrations::{
+    Label, Provider,
+    databases::{DatabaseEngine, DbSpec},
+};
 use serde_json::{Value, json};
 
 const FIRST: &str = "p%41s's\"$w/@:#?";
@@ -44,6 +48,63 @@ const POSTGRES: Sample = Sample {
     write: r#"psql -XqAt "$1" -c "CREATE TABLE t (v text); INSERT INTO t VALUES ('kept')""#,
     read: r#"psql -XqAt "$1" -c "SELECT v FROM t""#,
 };
+
+/// PostgreSQL that asks for its password everywhere, as other databases do.
+const STRICT: Sample = Sample { engine: "strict", ..POSTGRES };
+
+inventory::submit! {
+    Provider::<dyn DatabaseEngine> {
+        id: "strict",
+        name: "Strict",
+        label: Label::Experimental,
+        fields: &[],
+        open: |_| Ok(Box::new(Strict(podnest_integrations::open("postgres", Default::default())?))),
+    }
+}
+
+struct Strict(Box<dyn DatabaseEngine>);
+
+impl Strict {
+    fn query(db: &DbSpec, sql: &str) -> Vec<String> {
+        let script = r#"PGPASSWORD="$1" exec psql -Xq -h "$(hostname -i)" -U "$2" -d "$3" -c "$4""#;
+        ["sh", "-c", script, "query", db.password.expose(), &db.username, &db.database, sql]
+            .map(String::from)
+            .into()
+    }
+}
+
+impl DatabaseEngine for Strict {
+    fn versions(&self) -> &'static [&'static str] {
+        self.0.versions()
+    }
+    fn port(&self) -> u16 {
+        self.0.port()
+    }
+    fn supports_tls(&self) -> bool {
+        self.0.supports_tls()
+    }
+    fn container(&self, db: &DbSpec) -> podnest_core::Result<ContainerSpec> {
+        self.0.container(db)
+    }
+    fn ready(&self, db: &DbSpec) -> Vec<String> {
+        Self::query(db, "SELECT 1")
+    }
+    fn dump(&self, db: &DbSpec) -> Vec<String> {
+        self.0.dump(db)
+    }
+    fn restore(&self, db: &DbSpec) -> Vec<String> {
+        self.0.restore(db)
+    }
+    fn check(&self, db: &DbSpec) -> Vec<String> {
+        self.0.check(db)
+    }
+    fn set_password(&self, db: &DbSpec, new: &Secret) -> Vec<String> {
+        Self::query(db, self.0.set_password(db, new).last().unwrap())
+    }
+    fn url(&self, db: &DbSpec) -> Secret {
+        self.0.url(db)
+    }
+}
 
 /// One database of a team, as the actions save it. Dropping it removes everything from Docker.
 struct Shop {
@@ -75,6 +136,9 @@ impl Shop {
             web_addr: "127.0.0.1:0".parse().unwrap(),
             engine_socket: "/srv/podnest-test/engine.sock".into(),
             caddy_socket: "/srv/podnest-test/caddy.sock".into(),
+            dashboard_domain: None,
+            apps_domain: None,
+            tls_internal: false,
         };
         let host = Arc::new(LocalHost::new(Path::new("/var/run/docker.sock").into(), &config));
         let [team, server, project, environment, service, database, volume] =
@@ -142,7 +206,11 @@ impl Shop {
             kind: VolumeKind::Volume,
         });
         tx.commit().await.unwrap();
-        let databases = Databases::new(db.clone(), secrets.clone(), host.clone());
+        let databases = {
+            let mut databases = Databases::new(db.clone(), secrets.clone(), host.clone());
+            databases.patience = Duration::from_secs(40);
+            databases
+        };
         Self {
             db,
             secrets,
@@ -300,21 +368,38 @@ async fn a_password_changes() {
 
 #[tokio::test]
 async fn an_interrupted_password_change_is_finished() {
-    both(|db| async move {
-        let shop = Shop::new(db, &POSTGRES).await;
-        shop.apply().await.unwrap();
-        shop.write(FIRST).await;
-        shop.ask_for_password(SECOND).await;
-        // engine was killed after the database had changed it and before that was saved.
-        let open = shop.databases.open(&shop.service).await.unwrap();
-        let command = open.engine.set_password(&open.spec, &Secret::from(SECOND));
-        assert_eq!(shop.host.exec(&shop.name, &command).await.unwrap().exit_code, 0);
-
-        assert!(shop.databases.repair(&shop.server).await.unwrap().failed.is_empty());
-        assert_eq!(shop.read(SECOND).await.unwrap(), "kept");
-        assert_eq!(shop.row().await.next_password_sealed, None);
+    both(async |db| {
+        interrupt_password_change(db, false).await;
     })
     .await;
+}
+
+#[tokio::test]
+async fn it_is_finished_even_if_the_container_is_gone_too() {
+    both(async |db| {
+        interrupt_password_change(db, true).await;
+    })
+    .await;
+}
+
+async fn interrupt_password_change(db: Db, remove: bool) {
+    let shop = Shop::new(db, &STRICT).await;
+    shop.apply().await.unwrap();
+    shop.write(FIRST).await;
+    shop.ask_for_password(SECOND).await;
+    // engine was killed after the database had changed it and before that was saved.
+    let open = shop.databases.open(&shop.service).await.unwrap();
+    let command = open.engine.set_password(&open.spec, &Secret::from(SECOND));
+    assert_eq!(shop.host.exec(&shop.name, &command).await.unwrap().exit_code, 0);
+    shop.read(FIRST).await.unwrap_err();
+    if remove {
+        docker(&["rm", "-f", &shop.name]).unwrap();
+    }
+
+    let repaired = shop.databases.repair(&shop.server).await.unwrap();
+    assert!(repaired.failed.is_empty(), "{repaired:?}");
+    assert_eq!(shop.read(SECOND).await.unwrap(), "kept");
+    assert_eq!(shop.row().await.next_password_sealed, None);
 }
 
 #[tokio::test]
