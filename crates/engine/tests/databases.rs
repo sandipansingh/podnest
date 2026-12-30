@@ -1,0 +1,404 @@
+//! Databases with a real Docker. Everything a test makes is removed when it ends.
+
+use std::{path::Path, process::Command, sync::Arc, time::Duration};
+
+use podnest_core::{Config, ContainerSpec, Secret, SecretBox, new_id};
+use podnest_db::{
+    Db,
+    entities::{databases, environments, projects, servers, services, teams, volumes},
+    kinds::{EnvironmentKind, ServerKind, ServiceKind, VolumeKind},
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+    testing::both,
+    values::Json,
+};
+use podnest_engine::{
+    databases::{Databases, next_password_place, password_place},
+    host::{ENVIRONMENT, Host, LocalHost},
+};
+use serde_json::{Value, json};
+
+const FIRST: &str = "p%41s's\"$w/@:#?";
+const SECOND: &str = "n'e\"w\\ $1";
+
+fn docker(args: &[&str]) -> Result<String, String> {
+    let out = Command::new("docker").args(args).output().expect("the docker command");
+    let text = |bytes| String::from_utf8_lossy(bytes).trim().to_owned();
+    if out.status.success() { Ok(text(&out.stdout)) } else { Err(text(&out.stderr)) }
+}
+
+/// What a test writes, and what must still be there later. `$1` is the address apps get.
+struct Sample {
+    engine: &'static str,
+    version: &'static str,
+    /// Has the engine's own client.
+    image: &'static str,
+    write: &'static str,
+    read: &'static str,
+}
+
+const POSTGRES: Sample = Sample {
+    engine: "postgres",
+    version: "17-alpine",
+    image: "postgres:17-alpine",
+    write: r#"psql -XqAt "$1" -c "CREATE TABLE t (v text); INSERT INTO t VALUES ('kept')""#,
+    read: r#"psql -XqAt "$1" -c "SELECT v FROM t""#,
+};
+
+/// One database of a team, as the actions save it. Dropping it removes everything from Docker.
+struct Shop {
+    db: Db,
+    secrets: Arc<SecretBox>,
+    host: Arc<LocalHost>,
+    databases: Databases,
+    environment: String,
+    server: String,
+    service: String,
+    database: String,
+    volume: String,
+    name: String,
+    sample: &'static Sample,
+}
+
+impl Shop {
+    async fn new(db: Db, sample: &'static Sample) -> Self {
+        for image in [sample.image, "busybox:1.37"] {
+            if docker(&["image", "inspect", image]).is_err() {
+                docker(&["pull", "-q", image]).unwrap();
+            }
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let secrets = Arc::new(SecretBox::load_or_create(&folder.path().join("key")).unwrap());
+        let config = Config {
+            data_dir: "/srv/podnest-test/data".into(),
+            database_url: String::new(),
+            web_addr: "127.0.0.1:0".parse().unwrap(),
+            engine_socket: "/srv/podnest-test/engine.sock".into(),
+            caddy_socket: "/srv/podnest-test/caddy.sock".into(),
+        };
+        let host = Arc::new(LocalHost::new(Path::new("/var/run/docker.sock").into(), &config));
+        let [team, server, project, environment, service, database, volume] =
+            ["team", "srv", "prj", "env", "svc", "db", "vol"].map(new_id);
+        let name = format!("shop-{}", &service[service.len() - 10..]);
+        let tx = db.begin_write().await.unwrap();
+        macro_rules! insert {
+            ($table:ident { $($field:ident: $value:expr),* $(,)? }) => {
+                $table::Entity::insert($table::ActiveModel {
+                    $($field: Set($value),)*
+                    ..Default::default()
+                })
+                .exec_without_returning(&*tx)
+                .await
+                .unwrap()
+            };
+        }
+        insert!(teams { id: team.clone(), name: "Team".into(), slug: "team".into() });
+        insert!(servers {
+            id: server.clone(),
+            name: "This server".into(),
+            kind: ServerKind::Local,
+            roles: Json(json!(["run"])),
+            builds_at_once: 1,
+            status: "ok".into(),
+        });
+        insert!(projects {
+            id: project.clone(),
+            team_id: team,
+            name: "Shop".into(),
+            slug: "shop".into(),
+        });
+        insert!(environments {
+            id: environment.clone(),
+            project_id: project,
+            name: "production".into(),
+            kind: EnvironmentKind::Production,
+            locked: false,
+        });
+        insert!(services {
+            id: service.clone(),
+            environment_id: environment.clone(),
+            server_id: server.clone(),
+            kind: ServiceKind::Database,
+            name: "Shop DB".into(),
+            slug: name.clone(),
+            settings: Json(json!({ "memory_mb": 512 })),
+        });
+        let sealed = secrets.seal(FIRST.as_bytes(), &password_place(&database)).unwrap();
+        insert!(databases {
+            id: database.clone(),
+            service_id: service.clone(),
+            engine: sample.engine.into(),
+            version: sample.version.into(),
+            username: Some("shop".into()),
+            password_sealed: Some(sealed.into()),
+            database_name: Some("shop".into()),
+            tls: false,
+        });
+        insert!(volumes {
+            id: volume.clone(),
+            service_id: service.clone(),
+            name: "data".into(),
+            mount_path: String::new(),
+            kind: VolumeKind::Volume,
+        });
+        tx.commit().await.unwrap();
+        let databases = Databases::new(db.clone(), secrets.clone(), host.clone());
+        Self {
+            db,
+            secrets,
+            host,
+            databases,
+            environment,
+            server,
+            service,
+            database,
+            volume,
+            name,
+            sample,
+        }
+    }
+
+    async fn apply(&self) -> podnest_core::Result<()> {
+        self.databases.apply(&self.service).await
+    }
+
+    async fn row(&self) -> databases::Model {
+        databases::Entity::find_by_id(&self.database).one(self.db.read()).await.unwrap().unwrap()
+    }
+
+    async fn change_service(&self, change: impl FnOnce(&mut services::ActiveModel)) {
+        let tx = self.db.begin_write().await.unwrap();
+        let row = services::Entity::find_by_id(&self.service).one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        change(&mut row);
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn settings(&self, settings: Value) {
+        self.change_service(|row| row.settings = Set(Json(settings))).await;
+    }
+
+    async fn ask_for_password(&self, password: &str) {
+        let place = next_password_place(&self.database);
+        let sealed = self.secrets.seal(password.as_bytes(), &place).unwrap();
+        let tx = self.db.begin_write().await.unwrap();
+        let mut row = self.row().await.into_active_model();
+        row.next_password_sealed = Set(Some(sealed.into()));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Runs a script in a neighbour of the database, as an app would, with a password.
+    async fn client(&self, script: &str, password: &str) -> Result<String, String> {
+        let name = format!("client-{}", self.name);
+        if self.host.state(&name).await.unwrap().is_none() {
+            let spec = ContainerSpec {
+                name: name.clone(),
+                image: self.sample.image.into(),
+                command: Some(["sleep", "600"].map(String::from).into()),
+                environment_id: self.environment.clone(),
+                memory_mb: 256,
+                ..Default::default()
+            };
+            self.host.start(&spec).await.unwrap();
+        }
+        let mut open = self.databases.open(&self.service).await.unwrap();
+        open.spec.password = Secret::from(password);
+        let url = open.engine.url(&open.spec);
+        let command = ["sh", "-c", script, "client", url.expose()].map(String::from);
+        let out = self.host.exec(&name, &command).await.unwrap();
+        let text = |bytes| String::from_utf8_lossy(bytes).trim().to_owned();
+        if out.exit_code == 0 { Ok(text(&out.out)) } else { Err(text(&out.err)) }
+    }
+
+    async fn write(&self, password: &str) {
+        self.client(self.sample.write, password).await.unwrap();
+    }
+
+    async fn read(&self, password: &str) -> Result<String, String> {
+        self.client(self.sample.read, password).await
+    }
+
+    async fn container(&self) -> Option<String> {
+        self.host.state(&self.name).await.unwrap().filter(|state| state.running).map(|s| s.id)
+    }
+}
+
+impl Drop for Shop {
+    fn drop(&mut self) {
+        let label = format!("label={ENVIRONMENT}={}", self.environment);
+        for (list, remove) in [
+            (vec!["ps", "-aq"], vec!["rm", "-fv"]),
+            (vec!["volume", "ls", "-q"], vec!["volume", "rm"]),
+            (vec!["network", "ls", "-q"], vec!["network", "rm"]),
+        ] {
+            let list = [list, vec!["--filter", &label]].concat();
+            for id in docker(&list).unwrap_or_default().lines() {
+                docker(&[remove.clone(), vec![id]].concat()).ok();
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_database_keeps_its_data() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.apply().await.unwrap();
+        shop.write(FIRST).await;
+        let first = shop.container().await.unwrap();
+
+        // Nothing to do, so nothing is interrupted.
+        shop.apply().await.unwrap();
+        assert_eq!(shop.container().await.unwrap(), first);
+
+        docker(&["restart", &shop.name]).unwrap();
+        shop.apply().await.unwrap();
+        assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+
+        // New limits need a new container.
+        shop.settings(json!({ "memory_mb": 300 })).await;
+        shop.apply().await.unwrap();
+        assert_ne!(shop.container().await.unwrap(), first);
+        let memory = docker(&["inspect", "-f", "{{.HostConfig.Memory}}", &shop.name]).unwrap();
+        assert_eq!(memory, (300 * 1024 * 1024).to_string());
+        assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_password_changes() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.apply().await.unwrap();
+        shop.write(FIRST).await;
+
+        shop.ask_for_password(SECOND).await;
+        shop.apply().await.unwrap();
+        assert_eq!(shop.read(SECOND).await.unwrap(), "kept");
+        shop.read(FIRST).await.unwrap_err();
+        assert_eq!(shop.row().await.next_password_sealed, None);
+        assert_eq!(
+            shop.databases.open(&shop.service).await.unwrap().spec.password.expose(),
+            SECOND
+        );
+        // Otherwise a restart would bring the old one back in some databases.
+        let env = docker(&["inspect", "-f", "{{json .Config.Env}}", &shop.name]).unwrap();
+        assert!(!env.contains("p%41s"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_interrupted_password_change_is_finished() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.apply().await.unwrap();
+        shop.write(FIRST).await;
+        shop.ask_for_password(SECOND).await;
+        // engine was killed after the database had changed it and before that was saved.
+        let open = shop.databases.open(&shop.service).await.unwrap();
+        let command = open.engine.set_password(&open.spec, &Secret::from(SECOND));
+        assert_eq!(shop.host.exec(&shop.name, &command).await.unwrap().exit_code, 0);
+
+        assert!(shop.databases.repair(&shop.server).await.unwrap().failed.is_empty());
+        assert_eq!(shop.read(SECOND).await.unwrap(), "kept");
+        assert_eq!(shop.row().await.next_password_sealed, None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_database_never_starts_on_an_empty_volume() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.apply().await.unwrap();
+        docker(&["rm", "-f", &shop.name]).unwrap();
+        docker(&["volume", "rm", &shop.volume]).unwrap();
+
+        // Also not at the second try, when Docker has made an empty one.
+        for _ in 0..2 {
+            let error = shop.apply().await.unwrap_err();
+            assert_eq!(error.code(), "conflict");
+            assert!(error.public_message().contains("data"), "{error}");
+            assert_eq!(shop.container().await, None);
+        }
+        let left = docker(&["ps", "-aq", "--filter", &format!("volume={}", shop.volume)]).unwrap();
+        assert_eq!(left, "");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_database_stops_and_leaves() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.apply().await.unwrap();
+        shop.write(FIRST).await;
+
+        shop.settings(json!({ "memory_mb": 512, "stopped": true })).await;
+        shop.apply().await.unwrap();
+        assert_eq!(shop.container().await, None);
+        shop.databases.repair(&shop.server).await.unwrap();
+        assert_eq!(shop.container().await, None);
+
+        // In the bin it uses nothing, but its data stays.
+        shop.settings(json!({ "memory_mb": 512 })).await;
+        shop.apply().await.unwrap();
+        shop.change_service(|row| row.deleted_at = Set(Some(1))).await;
+        shop.databases.repair(&shop.server).await.unwrap();
+        assert_eq!(shop.host.state(&shop.name).await.unwrap(), None);
+
+        shop.change_service(|row| row.deleted_at = Set(None)).await;
+        shop.databases.repair(&shop.server).await.unwrap();
+        assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_missing_database_comes_back() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.apply().await.unwrap();
+        shop.write(FIRST).await;
+        let first = shop.container().await.unwrap();
+        assert!(shop.databases.repair(&shop.server).await.unwrap().repaired.is_empty());
+        assert_eq!(shop.container().await.unwrap(), first);
+
+        docker(&["rm", "-f", &shop.name]).unwrap();
+        let repaired = shop.databases.repair(&shop.server).await.unwrap().repaired;
+        assert_eq!(repaired, [shop.service.as_str()]);
+        assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_database_that_does_not_start_says_why() {
+    both(|db| async move {
+        let mut shop = Shop::new(db, &POSTGRES).await;
+        shop.databases.patience = Duration::from_secs(20);
+        // The image is there, but the program in it refuses to run without a password.
+        let sealed = shop.secrets.seal(b"", &password_place(&shop.database)).unwrap();
+        let tx = shop.db.begin_write().await.unwrap();
+        let mut row = shop.row().await.into_active_model();
+        row.password_sealed = Set(Some(sealed.into()));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let message = shop.apply().await.unwrap_err().public_message();
+        assert!(message.contains("superuser password is not specified"), "{message}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_unknown_service_is_not_found() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        assert_eq!(shop.databases.apply("svc_missing").await.unwrap_err().code(), "not_found");
+    })
+    .await;
+}
