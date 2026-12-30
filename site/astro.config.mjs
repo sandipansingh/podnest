@@ -6,7 +6,22 @@ export default defineConfig({
     starlight({
       title: 'Podnest',
       description: 'A free, open source, self-hosted deployment platform. In development.',
-      customCss: ['./src/styles/theme.css'],
+      logo: { src: '../dashboard/design/logo/logo-white.svg', replacesTitle: true },
+      favicon: '/favicon.svg',
+      head: [{ tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/app-icon-180.png' } }],
+      components: {
+        ThemeProvider: './src/components/ThemeProvider.astro',
+        ThemeSelect: './src/components/ThemeSelect.astro',
+      },
+      customCss: [
+        '@fontsource-variable/inter-tight',
+        '@fontsource-variable/jetbrains-mono',
+        './src/styles/theme.css',
+      ],
+      expressiveCode: {
+        themes: ['github-dark'],
+        styleOverrides: { codeBackground: 'var(--panel)', borderColor: 'var(--line)' },
+      },
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/sandipansingh/podnest' }],
       sidebar: [
         { label: 'Start', items: ['status', 'features', 'requirements'] },
