@@ -12,6 +12,8 @@ pub struct Model {
     pub version: String,
     pub username: Option<String>,
     pub password_sealed: Option<Sealed>,
+    /// Set while a password change runs, so that engine can finish it after a restart.
+    pub next_password_sealed: Option<Sealed>,
     pub database_name: Option<String>,
     pub public_port: Option<i64>,
     pub tls: bool,
