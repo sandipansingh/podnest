@@ -429,6 +429,35 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_LoginGate": {
+        "allOf": [
+          {
+            "properties": {
+              "on": {
+                "description": "Only signed-in people who may see the service can open it.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "on"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_Value": {
         "allOf": [
           {},
@@ -1615,6 +1644,18 @@
           "source",
           "stream",
           "text"
+        ],
+        "type": "object"
+      },
+      "LoginGate": {
+        "properties": {
+          "on": {
+            "description": "Only signed-in people who may see the service can open it.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
         ],
         "type": "object"
       },
@@ -7076,6 +7117,68 @@
         },
         "summary": "Change: environments",
         "x-podnest-planned": true
+      }
+    },
+    "/gate/check": {
+      "get": {
+        "operationId": "check_gate",
+        "responses": {
+          "204": {
+            "description": "Yes"
+          },
+          "302": {
+            "description": "Sign in first"
+          },
+          "401": {
+            "description": "Sign in first"
+          },
+          "403": {
+            "description": "No"
+          }
+        },
+        "summary": "Whether a visitor may open an app. Caddy asks this before every request"
+      }
+    },
+    "/gate/enter": {
+      "get": {
+        "operationId": "enter_gate",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "On to the page the visitor wanted"
+          }
+        },
+        "summary": "Get the pass for an app. Caddy sends `/.podnest/gate` of every gated app here"
+      }
+    },
+    "/gate/start": {
+      "get": {
+        "operationId": "start_gate",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "ticket",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "On to the app, or to the sign-in page"
+          }
+        },
+        "summary": "Go back to an app after signing in"
       }
     },
     "/hooks/build/{deploy}": {
@@ -15480,6 +15583,123 @@
         },
         "summary": "Upload a file",
         "x-podnest-planned": true
+      }
+    },
+    "/services/{id}/login-gate": {
+      "get": {
+        "operationId": "read_login_gate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginGate"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether visitors of a service have to sign in"
+      },
+      "put": {
+        "operationId": "change_login_gate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginGate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_LoginGate"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Make visitors of a service sign in, or stop it",
+        "x-podnest-action": "gate.set",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/logs": {
