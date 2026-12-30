@@ -213,6 +213,10 @@ impl DatabaseEngine for ClickHouse {
         8123
     }
 
+    fn tls_port(&self) -> u16 {
+        8443
+    }
+
     fn supports_tls(&self) -> bool {
         true
     }

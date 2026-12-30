@@ -219,6 +219,10 @@ impl DatabaseEngine for Flavor {
         PORT
     }
 
+    fn tls_port(&self) -> u16 {
+        TLS_PORT
+    }
+
     fn supports_tls(&self) -> bool {
         true
     }
