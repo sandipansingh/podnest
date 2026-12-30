@@ -9,6 +9,7 @@ pub mod engine_client;
 pub mod guard;
 pub mod later;
 pub mod list;
+pub mod places;
 /// The routes of every area.
 pub mod routes {
     include!(concat!(env!("OUT_DIR"), "/areas.rs"));
@@ -25,6 +26,7 @@ pub use answer::{Answer, ApiError, Body, ChangeAnswer, Changed, Query};
 pub use engine_client::EngineClient;
 pub use guard::{Caller, PlanOnly};
 pub use list::Page;
+pub use places::Places;
 pub use state::AppState;
 
 /// Where the API starts. The API description leaves it out and names it as the server instead.

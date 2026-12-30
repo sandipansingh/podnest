@@ -2376,6 +2376,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.23.1",
+ "getrandom 0.4.4",
  "inventory",
  "podnest-core",
  "podnest-db",
@@ -2384,6 +2385,7 @@ dependencies = [
  "sha2 0.11.3",
  "tempfile",
  "tokio",
+ "utoipa",
 ]
 
 [[package]]
