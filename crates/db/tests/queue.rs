@@ -229,7 +229,10 @@ async fn canceling_drops_only_what_is_still_waiting() {
         let other = add(&db, in_group("svc_2")).await;
 
         let tx = db.begin_write().await.unwrap();
-        assert_eq!(queue::cancel_waiting(&tx, "svc_1").await.unwrap(), [waiting.clone()]);
+        assert_eq!(
+            queue::cancel_waiting(&tx, "svc_1").await.unwrap(),
+            std::slice::from_ref(&waiting)
+        );
         tx.commit().await.unwrap();
         assert_eq!(saved(&db, &waiting).await.state, JobState::Canceled);
         assert_eq!(saved(&db, &running).await.state, JobState::Running);
