@@ -96,6 +96,32 @@ impl Action for CreateNotificationTarget {
     }
 }
 
+/// Brings a deleted target back as it was. It has a name of its own, so that the bin finds it.
+#[derive(Serialize, Deserialize)]
+pub struct RestoreNotificationTarget(CreateNotificationTarget);
+
+register_action!(RestoreNotificationTarget);
+
+#[async_trait]
+impl Action for RestoreNotificationTarget {
+    const NAME: &'static str = "notifications.restore";
+    const PERMISSION: &'static str = "notifications.delete";
+    const RISK: Risk = Risk::Risky;
+    type Output = TargetRef;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        self.0.target(tx).await
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        self.0.preview(tx).await
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(TargetRef, Undo)> {
+        self.0.apply(cx, tx).await
+    }
+}
+
 /// Changes a target. What is empty stays as it is.
 #[derive(Serialize, Deserialize)]
 pub struct ChangeNotificationTarget {
@@ -227,8 +253,8 @@ impl Action for DeleteNotificationTarget {
         };
         row.delete(&**tx).await?;
         let undo = Undo::Run {
-            action: CreateNotificationTarget::NAME,
-            args: serde_json::to_value(again).internal()?,
+            action: RestoreNotificationTarget::NAME,
+            args: serde_json::to_value(RestoreNotificationTarget(again)).internal()?,
             expects: Value::Null,
         };
         Ok((TargetRef { id: self.id.clone() }, undo))

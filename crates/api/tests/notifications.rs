@@ -68,6 +68,8 @@ async fn a_target_is_made_changed_deleted_and_brought_back() {
         let undo = format!("POST /audit-events/{}/undo", gone["audit_event_id"].as_str().unwrap());
         web.call(&owner, &undo, Value::Null).await.is(200);
         assert_eq!(settings(&web, &one).await, json!({ "url": URL, "signing_secret": "s3cret" }));
+        let events = web.call(&owner, "GET /audit-events", Value::Null).await.text;
+        assert!(events.contains("notifications.restore"), "the bin looks for this name");
         let list = web.call(&owner, "GET /notification-targets", Value::Null).await.is(200);
         assert_eq!(list["items"].as_array().unwrap().len(), 1);
     })
