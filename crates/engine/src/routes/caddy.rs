@@ -1,4 +1,4 @@
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{Context, anyhow};
 use bollard::{
@@ -10,9 +10,13 @@ use hyper::{Request, StatusCode, body::Bytes, client::conn::http1};
 use hyper_util::rt::TokioIo;
 use podnest_core::{Error, OrInternal, Result};
 use serde_json::Value;
-use tokio::{net::UnixStream, time::timeout};
+use tokio::{net::UnixStream, sync::Mutex, time::timeout};
 
-use super::{Site, Tls, config::config};
+use super::{
+    Site, Tls,
+    config::{self, config},
+    targets,
+};
 use crate::network::network_name;
 
 /// Talks to Caddy's admin API, which only listens on a Unix socket.
@@ -20,11 +24,13 @@ use crate::network::network_name;
 pub struct Caddy {
     socket: PathBuf,
     container: String,
+    /// Held while the sites change, so that two changes at once do not mix.
+    changing: Arc<Mutex<()>>,
 }
 
 impl Caddy {
     pub fn new(socket: PathBuf) -> Self {
-        Self { socket, container: "podnest-caddy".into() }
+        Self { socket, container: "podnest-caddy".into(), changing: Arc::default() }
     }
 
     /// For a Caddy whose container has another name.
@@ -33,11 +39,22 @@ impl Caddy {
     }
 
     /// Makes these the only sites. If it fails, the sites from before stay as they were.
+    ///
+    /// Sending a site to another container touches no connection. Any other change, such as a new
+    /// site or header, replaces Caddy's config, which can drop an HTTP/1.1 request that arrives in
+    /// the same millisecond.
     pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
-        self.load(&config(sites, tls)?).await
+        let (config, targets) = (config(sites, tls)?, config::targets(sites));
+        let docker = Docker::connect_with_local_defaults().internal()?;
+        let _changing = self.changing.lock().await;
+        // The new config needs its files. The ones in use change last, when nothing can fail.
+        targets::add(&docker, &self.container, &targets).await?;
+        self.load(&config).await?;
+        targets::replace(&docker, &self.container, &targets).await
     }
 
-    /// Replaces Caddy's whole config. Use `apply`; this is public for its tests.
+    /// Replaces Caddy's whole config, unless it is the same. Use `apply`; this is public for its
+    /// tests.
     #[doc(hidden)]
     pub async fn load(&self, config: &Value) -> Result<()> {
         let sent = timeout(Duration::from_secs(60), self.post_load(config.to_string())).await;
