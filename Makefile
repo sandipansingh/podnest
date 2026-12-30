@@ -1,7 +1,9 @@
 # What each command does is listed in CLAUDE.md.
-.PHONY: setup dev check quick test e2e api dashboard-check dashboard-format site-check
+.PHONY: setup dev check quick format test e2e api dashboard-check dashboard-format site-check
 
 HAS_DASHBOARD := $(wildcard dashboard/package.json)
+# `cargo fmt` misses the areas' files, because the compiler finds them by itself.
+RUST_FILES := git ls-files -co --exclude-standard '*.rs'
 HAS_SITE := $(wildcard site/package.json)
 
 setup:
@@ -25,10 +27,16 @@ check: quick
 
 # Nothing here compiles. BASE and PR_TITLE are set for pull requests by .github/workflows/check.yml.
 quick: dashboard-format
-	cargo fmt --all --check
+	$(RUST_FILES) | xargs rustfmt --edition 2024 --check
 	scripts/check-shared.test.sh
 ifdef BASE
 	git diff --name-only "$(BASE)...HEAD" | scripts/check-shared.sh "$$PR_TITLE"
+endif
+
+format:
+	$(RUST_FILES) | xargs rustfmt --edition 2024
+ifneq ($(HAS_DASHBOARD),)
+	npm --prefix dashboard run format
 endif
 
 test:

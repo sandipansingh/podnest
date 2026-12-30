@@ -23,7 +23,8 @@ They win over your own assumptions. [docs/data-model.md](docs/data-model.md) and
 | `make dev` | Runs `web`, `engine`, Caddy and the dashboard on this machine |
 | `make check` | Format, lint and all tests on SQLite and PostgreSQL. Run it before every pull request |
 | `make quick` | Only format and shared-folder checks, in seconds |
-| `make test` | Only the tests |
+| `make format` | Formats all code. `cargo fmt` misses the areas' files |
+| `make test` | Only the tests. For one part: `scripts/test.sh -p podnest-db` |
 | `make e2e` | Tests of the whole system, with real Docker and a real browser |
 | `make api` | Writes the API description the dashboard uses |
 
