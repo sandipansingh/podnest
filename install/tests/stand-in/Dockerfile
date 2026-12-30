@@ -12,5 +12,7 @@ ARG SCHEMA=1
 ARG BREAK=
 ENV VERSION=$VERSION SCHEMA=$SCHEMA BREAK=$BREAK PYTHONUNBUFFERED=1
 LABEL org.opencontainers.image.version=$VERSION
+# The scripts must not depend on the user that the image names.
+USER nobody
 STOPSIGNAL SIGKILL
 ENTRYPOINT ["python", "/server.py"]

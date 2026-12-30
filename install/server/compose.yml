@@ -23,6 +23,7 @@ services:
     image: ${PODNEST_IMAGE:?}:${PODNEST_VERSION:?}
     container_name: podnest-web
     command: [web]
+    user: "0:0" # the same for both: engine's socket and the key file are open to their owner only
     restart: unless-stopped
     environment:
       <<: *settings
@@ -42,6 +43,7 @@ services:
     image: ${PODNEST_IMAGE:?}:${PODNEST_VERSION:?}
     container_name: podnest-engine
     command: [engine]
+    user: "0:0" # the same for both: engine's socket and the key file are open to their owner only
     restart: unless-stopped
     environment: *settings
     volumes:

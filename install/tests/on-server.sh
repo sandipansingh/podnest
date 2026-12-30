@@ -101,6 +101,9 @@ scenario() {
   site $domain "/test/add?note=first" >/dev/null
   hosted_app
   check "a hosted app answers" app_answers
+  before=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' podnest-web)
+  check "web publishes no port on the server" is "$(docker inspect -f '{{json .HostConfig.PortBindings}}' podnest-web)" "{}"
+  check "a hosted app cannot open web's port" no docker exec podnest-test-app sh -c "for ip in $before 172.17.0.1; do wget -qO- -T 2 http://\$ip:3000/api/v1/system/health && exit 0; done; exit 1"
 
   echo "== $db: update"
   newest 0.2.0; before=$(id_of podnest-caddy)

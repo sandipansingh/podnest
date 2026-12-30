@@ -44,6 +44,7 @@ The scripts depend on this. Change both sides together.
   can work. An update that does not reach this in 3 minutes is undone.
 - `web` accepts `/setup?token=…` when it matches `<data dir>/setup-token`, and deletes that file afterwards.
 - The key is `<data dir>/secret.key`. Database files in the data dir have `.db` in their name.
+- `web` and `engine` run as the same user (root), whatever the image says, because they share a socket and the key.
 - `web` runs with a read-only disk, except its data dir and `/tmp`, and without extra rights.
 - `engine` puts the label `dev.podnest.managed` on every container, network, volume and image of hosted
   apps, and `dev.podnest.part` on helpers of its own, such as BuildKit. Uninstall finds them that way.

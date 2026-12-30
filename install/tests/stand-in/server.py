@@ -115,6 +115,8 @@ if mode == "web":
 elif mode == "engine":
     if os.path.exists(SOCKET):
         os.remove(SOCKET)
-    UnixServer(SOCKET, Engine).serve_forever()
+    server = UnixServer(SOCKET, Engine)
+    os.chmod(SOCKET, 0o660)  # as the real engine does
+    server.serve_forever()
 else:
     sys.exit("unknown mode " + mode)
