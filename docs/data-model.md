@@ -1,7 +1,7 @@
 # Data model
 
 Every table for stages 1 to 5, so all areas can start on the same base. The Foundation thread
-creates them all in its first migration. After that, only the Integrator changes the structure.
+creates them all in its first migration. After that, only an Integrator changes the structure.
 
 ## Rules for every table
 

@@ -1,24 +1,45 @@
 # Project kit
 
-Text to paste into the Claude Code project that builds Podnest. This file is for the build only:
+Everything to paste into the Claude Code project that builds Podnest. This file is for the build only:
 remove it before the repository goes public.
 
-## Before you start
+## Set it up
 
-1. In Claude Code, open **Projects** and choose **New project**. Name it Podnest.
-2. Add the repository `sandipansingh/podnest`. If it is not in the list, allow the Claude GitHub App to use it first.
-3. Leave the **Project coordinator** switch on.
-4. Paste part 1 into the project's instructions.
-5. Send part 2 as the first message.
+**1. Create the project.** Open [claude.ai/code/projects/browse](https://claude.ai/code/projects/browse)
+and choose **New project**. Fill in:
+
+| Field | Put this |
+|---|---|
+| Name | `Podnest` |
+| What do you want to work on? | The goal below |
+| Context | Click **+** and add the repository `sandipansingh/podnest` |
+| Project coordinator | Leave it on |
+
+```text
+Ship the Podnest public beta on 4 January 2027: a free, open source, self-hosted deployment platform with every Dokploy and Coolify feature.
+```
+
+If the repository is not in the list, install the [Claude GitHub App](https://github.com/apps/claude)
+on it, then choose **Check again**.
+
+**2. Paste the instructions before you send any message.** Click the gear, then **General > Project
+instructions**, and paste part 1. Threads that already run do not get later changes.
+
+**3. Check two settings on the same page.**
+
+- **Threads:** the strongest model. The coordinator picks a smaller one for small jobs.
+- **Continue threads automatically when usage limits reset:** on.
+
+The cloud environment can stay on Default. Its network is open, and Rust, Docker and Node are there.
+
+**4. Send part 2.** The coordinator starts everything else by itself.
 
 ## 1. Project instructions
-
-Paste into **Project settings > General > Project instructions**.
 
 ```text
 We are building Podnest, an open source, self-hosted deployment platform in the class of Dokploy, Coolify and Vercel. Every feature is free. Repository: sandipansingh/podnest.
 
-Read first: CLAUDE.md (rules and commands), docs/areas.md (who owns which folder), docs/design.md (how it works), docs/roadmap.md (scope and dates). They win over your own assumptions. If two disagree, tell the coordinator.
+Read first: CLAUDE.md (rules and commands), docs/areas.md (every job, what it waits for, and who owns which folder), docs/design.md (how it works), docs/roadmap.md (scope and dates). They win over your own assumptions. If two disagree, tell the coordinator.
 
 DEADLINE: public beta on 4 January 2027; 5 January is spare. Feature stop on the evening of 3 January. The beta includes all of stages 1 to 5. A feature that does not pass its own test by then is switched off and listed as planned; never fake one. Scope is locked: put new ideas in docs/later.md and carry on.
 
@@ -30,84 +51,63 @@ HARD RULES
 - Database code must work on SQLite and PostgreSQL. No Redis: hot data stays in memory, jobs in the database, load balancing in Caddy.
 - Every change goes through the shared permission and audit function. Never log secrets.
 
-HOW THREADS WORK
-- Work only in the folders your area owns. If you need a change elsewhere, ask the coordinator; do not make it yourself.
-- Database structure, the API description, and permission and audit code are shared. Only the Integrator threads change them, on the coordinator's request.
+FOR THE COORDINATOR
+- There is NO LIMIT on the number of threads. Never hold a job back because many are running.
+- Start every job in docs/areas.md the moment the part it waits for is merged, without asking the owner. After every merge, read "What starts when" again and start what is now free.
+- Give each thread its name, its folders, what it waits for, and "finished when" from docs/areas.md. Two threads never own the same file.
+- If an area has more separate folders than threads, split it further.
+- Close a thread when its work is merged. Use a fresh thread for new work.
+- Use the strongest model for the foundation, engine, sign-in, access, backups and Integrators. Use a smaller, faster model for single providers, templates, sample apps and docs.
+- If the owner says usage is low, pause stage 5 first, then stage 4, and keep the foundation, engine and Integrators running.
+
+FOR EVERY THREAD
+- Work only in the folders you were given. If you need a change elsewhere, ask the coordinator; do not make it yourself.
+- The shared parts listed in docs/areas.md are changed only by Integrators, on the coordinator's request. Never create a new list that every area must edit.
 - Branch from main. Commit and push work in progress often, because unpushed work can be lost.
-- Open small pull requests, at least one a day. Title format: "[area] what changed".
-- Write the test first. Before you say something is done, run "make check" and paste the summary lines.
+- Open small pull requests, several a day. Title format: "[area] what changed". You do not need to ask before opening one.
+- Write the test first. Before you say something is done, run "make check" on your own machine and paste the summary lines.
 - If something fails or was not tested, say so plainly. Never fake a result or hide a failing test.
 - If you are missing access, a secret or a decision, say exactly what in your first line, then continue with other work in your area.
+- If something you wait for is not merged yet, build against its interface in docs/plans/foundation.md and test with a stand-in.
 
 MERGING
-- Integrator threads merge into main in batches: put several finished pull requests together, run the full tests once, and merge if they pass. If a batch fails, split it to find the cause. Only one batch at a time. If main breaks, fixing it comes before everything else.
+- Only Integrators merge into main, except the Foundation thread for Tasks 1 to 3. Follow "Merging" in docs/areas.md: three lanes, one batch at a time in each.
 - Sign-in, roles, secrets and anything touching Docker need a review by a thread that did not write them, before merging.
+- If finished pull requests wait longer than an hour, the coordinator adds an Integrator to that lane.
+- If main breaks, only the fix is merged until it passes again. Other threads keep working on their branches.
 - Never force-push main or delete someone else's branch.
 
 NEEDS THE OWNER'S GO-AHEAD
 - Spending money, making the repository public, publishing a release, changing DNS, or deleting data on a real server.
 
 TALKING TO THE OWNER
-- Plain, short English. Say what works now, what is blocked, and what you need. Ask one question at a time.
+- Plain, short English. Post only when something big is finished or you are blocked, plus one short summary each evening: what works, what is late, what you need. Ask one question at a time.
 ```
 
-## 2. First message: 31 December
+## 2. First message
 
 ```text
-Start these five threads now. Folders and "finished when" are in docs/areas.md.
+Start now. There is no limit on threads, and you do not need my go-ahead to start any job in docs/areas.md.
 
-A. "Foundation": follow docs/plans/foundation.md task by task. Merge Tasks 1 to 3 first, within the first hours. Merge your own work into main today, because no Integrator exists yet. It is finished when Task 13 passes.
-B. "Sample apps": small Next.js, Vite, Node, Python, Go, PHP and Dockerfile apps in samples/, used by every later test.
-C. "Templates": agree the template format with Foundation, then write a converter for Dokploy's templates repo (MIT) and Coolify's templates (Apache 2.0) into templates/, with credit in THIRD_PARTY.md. Write an automatic check that starts each template and confirms it answers. List only those that pass. Most used first.
-D. "Docs site": public docs and landing page in site/. Describe only what works; mark the rest as planned.
-E. "Look": logo, colors, and one clickable mockup of the project page. Show me before going further.
+1. Start the seven threads under "Start now" in docs/areas.md, A to G, all at once.
+2. A, Foundation, is the most important: everything waits for it. It merges Tasks 1 to 3 within the first hours, then you start its four helper threads and the three Integrators.
+3. From then on, after every merge, start everything that "What starts when" allows, all at once.
+4. If the project started any other thread by itself, close it unless it fits a job in docs/areas.md.
 
-B to E must not touch the server or dashboard code. Tell me when Foundation is merged, and give me docs/handover.md in short: what the areas would still have to guess.
+Tell me when Task 3 is merged, when the first app deploys, and when you need something from me. "Look" shows me logos, colors and one clickable project page before going further.
 ```
 
-## 3. Second message: once Foundation is merged
+## 3. Only if usage gets low
+
+Look at **Settings > Usage** in Claude every evening. The weekly limit resets on Sunday 3 January at
+2:30 PM. If more than 70% is used before 2 January, send this:
 
 ```text
-Foundation is merged. Start these 14 threads now without asking me to confirm. Folders and "finished when" are in docs/areas.md. Each owns only its folders.
-
-1. Engine: build, run, check, switch, rollback, sleep, and every case in the design's "Restarts, crashes and power cuts" table, each with its own test
-2. Installer: install, update, go back a version, uninstall, disk protection
-3. Dashboard A: projects, deploys, logs, domains, project map. Show me the first working screen before styling the rest.
-4. Dashboard B: teams, databases, backups, servers, settings
-5. Login: sign-in, passkeys, SSO, SCIM, login gate
-6. Access: roles, audit log, limits, branding, API keys
-7. Databases, volumes and file storage
-8. Backups, automatic restore checks, and rollback that includes the database
-9. Compose, environments, Dokploy import, then Coolify import
-10. Git sources, GitHub builds and previews
-11. Servers: SSH, several servers, creating cloud servers, Cloudflare Tunnel, monitoring
-12. CLI and MCP: every item in the "Must have at launch" table for both. They use the public API only.
-13. Services: continue from "Templates", then safe updates (back up, update, check, go back if broken), and export to plain Docker Compose
-14. Integrator: merges in batches, runs the full tests, and makes changes to the shared parts when you ask
-
-The roadmap's "Must have at launch" table comes before anything in stage 5.
-
-Everything in stages 1 to 5 is meant for the beta. Order inside each area: stage 1 items first, then 2, 3, 4, 5.
-Reuse these threads for follow-up work in the same area.
-Post to me only when something is finished or blocked, plus one short summary each evening: what works, what is late, what you need from me.
+Usage is getting low. Pause the small jobs for stage 5, then stage 4. Keep Foundation, Engine, Login, Access, Databases, Backups and the Integrators running. Start the paused jobs again after the reset on Sunday 3 January at 2:30 PM.
 ```
 
-## 4. Third message: scale up to 30
-
-Send this as soon as the 14 threads have merged work and main is passing its tests.
+## 4. Sunday 3 January, evening
 
 ```text
-Start a second Integrator, then scale up to 30 threads for the small separate jobs in stage 5 and the long lists in stages 2 to 4: each database type, notification app, DNS provider, secret store, log destination, sign-in provider, Git host and cloud server provider, plus the SDK, Terraform and more templates.
-
-One thread takes one small group and touches only its own files. Close each thread when its work is merged, then start the next job from the list.
-
-Every integration needs an automatic test against a stand-in, and is labelled "experimental" until it has been tried with a real account.
-
-Start no new threads while more than 10 pull requests are waiting to merge or main is broken. If main stays broken for over an hour, pause everything except the Integrators and the thread that broke it.
-```
-
-## 5. Fourth message: Sunday 3 January, evening
-
-```text
-Feature stop. Switch off everything that does not pass its own test and list it as planned. Then run the full test list from docs/design.md on my server, run a security check of sign-in, roles, secrets and everything that touches Docker, fix what they find, and prepare the release for 4 January. Before the repository goes public, remove docs/project-kit.md and any note about my plan or usage from the docs. Ask me before making anything public.
+Feature stop. Start no new features. Switch off everything that does not pass its own test and list it as planned. Then run the full test list from docs/design.md on my server, run a security check of sign-in, roles, secrets and everything that touches Docker, fix what they find, and prepare the release for 4 January. Before the repository goes public, remove docs/project-kit.md and any note about my plan or usage from the docs and the diagrams. Ask me before making anything public.
 ```

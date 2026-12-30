@@ -22,6 +22,7 @@ not exist.
 | `make setup` | Installs what the other commands need |
 | `make dev` | Runs `web`, `engine`, Caddy and the dashboard on this machine |
 | `make check` | Format, lint and all tests on SQLite and PostgreSQL. Run it before every pull request |
+| `make quick` | Only format and shared-folder checks, in seconds |
 | `make test` | Only the tests |
 | `make e2e` | Tests of the whole system, with real Docker and a real browser |
 | `make api` | Writes the API description the dashboard uses |
@@ -31,7 +32,8 @@ Tests need Docker. If it is not running on your machine, start `dockerd` in the 
 ## Rules
 
 - **Your folders only.** Ask the coordinator for changes elsewhere. The shared parts are listed in
-  `docs/areas.md`, and only the Integrator changes them.
+  `docs/areas.md`, and only an Integrator changes them. Never create a new list that every area must
+  edit.
 - **`web` never gets Docker.** It faces the internet.
 - **Every change goes through `podnest_actions::run`.** It checks the permission, writes the audit
   record and saves how to undo it. A test fails if a route skips it.
@@ -48,7 +50,7 @@ Tests need Docker. If it is not running on your machine, start `dockerd` in the 
 ## Working
 
 - Write the test first. Look up a library's current docs before using it.
-- Small pull requests, at least one a day, titled `[area] what changed`.
+- Small pull requests, several a day, titled `[area] what changed`.
 - Commit and push often. Unpushed work can be lost.
 - Never force-push `main`, and never delete someone else's branch.
 - Before saying something is done, run `make check` and paste its summary lines. If something fails

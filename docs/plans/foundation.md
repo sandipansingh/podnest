@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** One app goes from a Git repository to a running container behind Caddy, with a rollback, on a base that 14 threads can build on without touching each other's files.
+**Goal:** One app goes from a Git repository to a running container behind Caddy, with a rollback, on a base that a hundred threads can build on without touching each other's files.
 
 **Architecture:** One Rust program, `podnest-server`, runs as `web` (HTTP, no Docker) and `engine` (Docker, no network port). They share a database that also holds the job queue. Every change passes through one function that checks the permission, makes the change, writes the audit record and saves how to undo it.
 
@@ -32,7 +32,9 @@ Things the spec implies that people will hit first. Each has a test in the task 
 
 ## Order
 
-Merge Tasks 1 to 3 first. Then 4 to 6 follow each other, 7 and 9 to 11 need only Tasks 1 to 3 and can run side by side, 8 needs 6, and 12 and 13 come last. Commit and push after every task.
+Merge Tasks 1 to 3 first, as fast as possible: many threads wait for them. Then hand Tasks 7, 9, 10 and 11 to one thread each, because they need only Tasks 1 to 3. The main thread continues with 4, 5, 6 and 8, one after the other. The thread for Task 9 merges the `Host` interface first, because Task 11 uses it. Tasks 12 and 13 come last.
+
+Get every task merged the moment it passes, and tell the coordinator its number. Each one lets other threads start: see "What starts when" in [areas.md](../areas.md). After a task is merged, do not change its interfaces without telling the coordinator.
 
 ---
 
@@ -59,8 +61,8 @@ fn prints_its_version() {
 
 - [ ] **Step 2:** Run `cargo test -p podnest-server`. Expected: FAIL.
 - [ ] **Step 3:** Create the workspace. `podnest-server` takes the subcommands `web`, `engine` and `admin` with clap; each prints "not built yet" and exits with 1.
-- [ ] **Step 4:** Write the `Makefile`. `make check` runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `make test`, and the dashboard's type check and lint. `make test` starts one `postgres:17-alpine` container for the run and removes it afterwards.
-- [ ] **Step 5:** `check.yml` runs `make check` and `make e2e` on every pull request and on `main`.
+- [ ] **Step 4:** Write the `Makefile`. `make check` runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `make test`, and the dashboard's type check and lint. `make quick` runs only the parts that need no compiling: `cargo fmt --check`, the dashboard's format check, and a check that a pull request does not touch the shared parts listed in `areas.md` unless its title starts with `[shared]`. `make test` starts one `postgres:17-alpine` container for the run and removes it afterwards.
+- [ ] **Step 5:** `check.yml` runs `make quick` on every pull request, and `make check` and `make e2e` on branches named `batch/*`. A newer push cancels the older run of the same branch. Cache Cargo and npm downloads. Test minutes are limited while the repository is private.
 - [ ] **Step 6:** Run `make check`. Expected: exit code 0.
 - [ ] **Step 7:** Commit: `add workspace, commands and checks`.
 
@@ -202,7 +204,7 @@ async fn a_job_for_later_waits()                       // run_at in 60 s: None n
 ### Task 5: One path for every change
 
 **Files:**
-- Create: `crates/actions/src/{lib,actor,permission,registry,run,plan,undo,audit}.rs`, `crates/actions/src/projects.rs` (create, rename, delete, restore)
+- Create: `crates/actions/src/{lib,actor,permission,registry,run,plan,undo,audit}.rs`, `crates/actions/src/areas/projects/mod.rs` (create, rename, delete, restore)
 - Test: `crates/actions/tests/run.rs`
 
 **Interfaces:**
@@ -236,7 +238,8 @@ pub async fn approve(cx: &Cx, actor: &Actor, plan_id: &str) -> Result<Outcome<Va
 pub async fn undo(cx: &Cx, actor: &Actor, audit_event_id: &str) -> Result<Outcome<Value>>;
 pub async fn record(tx: &WriteTx, actor: &Actor, event: &str, target: &Target, change: &Change) -> Result<String>;  // for sign-in and hooks
 pub async fn first_broken_record(db: &Db) -> Result<Option<i64>>;
-impl Registry { pub fn add<A: Action>(&mut self); pub fn names(&self) -> Vec<&'static str>; }
+impl Registry { pub fn collect() -> Self; pub fn names(&self) -> Vec<&'static str>; }  // finds every action by itself
+macro_rules! register_action { /* register_action!(RenameProject); next to the action */ }
 ```
 
 - [ ] **Step 1: Write the failing tests** (each in `both`, using the project actions)
@@ -254,14 +257,16 @@ async fn approving_needs_the_permission_too()           // Member approves that 
 async fn a_plan_expires_after_a_day()                   // advance 24 h, approve: Err(Conflict)
 async fn preview_writes_nothing()                       // all table counts equal before and after
 async fn a_changed_record_is_noticed()                  // drop the trigger, edit row 2: first_broken_record == Some(2)
+#[test] fn actions_are_found_by_themselves()            // names() has the project actions, no name appears twice
 ```
 
 - [ ] **Step 2:** Run `make test`. Expected: FAIL.
 - [ ] **Step 3:** Implement `run` as one write transaction: `target`, permission, `preview`, approval check, `apply`, `record`, `undo_steps`, commit. A refusal is recorded in its own transaction. `Mcp` with `Risky` saves a plan and returns `Waiting`, unless the setting `mcp.allowed_actions` lists the action.
 - [ ] **Step 4:** `fingerprint` is SHA-256 of the previous fingerprint and the record's fields as JSON with sorted keys. On PostgreSQL, take a transaction-level advisory lock before reading the previous one, so two writers cannot use the same one.
 - [ ] **Step 5:** `undo` runs the saved action by name through the registry. It first compares the item's current state with `expects`, and refuses if they differ.
-- [ ] **Step 6:** Run `make test`. Expected: PASS.
-- [ ] **Step 7:** Commit: `add the shared action function`.
+- [ ] **Step 6:** Collect the folders in `src/areas/` with `automod` and register actions with `inventory`, so an area adds its own files and changes no shared one.
+- [ ] **Step 7:** Run `make test`. Expected: PASS.
+- [ ] **Step 8:** Commit: `add the shared action function`.
 
 ### Task 6: HTTP API for all stages, and first sign-in
 
@@ -502,7 +507,7 @@ async fn a_missing_commit_says_so()               // Err names the commit, not t
 ### Task 12: Deploy, switch, roll back, repair
 
 **Files:**
-- Create: `crates/engine/src/deploy/{mod,check,switch,rollback,sleep}.rs`, `crates/engine/src/repair.rs`, `crates/actions/src/{services,env_vars,deploys}.rs`
+- Create: `crates/engine/src/deploy/{mod,check,switch,rollback,sleep}.rs`, `crates/engine/src/repair.rs`, `crates/engine/src/work.rs`, `crates/actions/src/areas/{services,env_vars,deploys}/mod.rs`
 - Test: `crates/engine/tests/{deploy,repair}.rs` (needs Docker)
 
 **Interfaces:**
@@ -515,6 +520,9 @@ pub async fn deploy(engine: &Engine, deploy_id: &str, stop: CancellationToken) -
 pub async fn switch_to(engine: &Engine, service_id: &str, deploy_id: &str) -> Result<()>;   // saves live_deploy_id, then changes routes
 pub async fn rollback(engine: &Engine, service_id: &str, deploy_id: &str) -> Result<()>;
 pub async fn repair(engine: &Engine) -> Result<RepairReport>;                               // on start and every 60 s; the database is right
+// work.rs: who handles which job. Registered with inventory next to the handler, so no shared list exists.
+pub struct Handler { pub kind: JobKind, pub name: &'static str, pub run: fn(Arc<Engine>, Job, CancellationToken) -> BoxFuture<'static, Result<()>> }
+pub struct Every { pub name: &'static str, pub seconds: u64, pub run: fn(Arc<Engine>) -> BoxFuture<'static, Result<()>> }   // repeated small checks
 ```
 
 - [ ] **Step 1: Write the failing tests**
@@ -533,6 +541,7 @@ async fn an_interrupted_build_runs_again()            // kill engine while build
 async fn an_interrupted_switch_is_finished()          // stop between saving and routing; repair: visitors get what the database says
 async fn a_deleted_container_comes_back()             // remove the live container by hand; repair: site answers
 async fn old_versions_sleep()                         // 30 s after a switch, the old container is stopped and its image kept
+#[test] fn each_job_has_one_handler()                 // no two handlers share kind and name; a job picks its handler by payload["handler"]
 ```
 
 - [ ] **Step 2:** Run `cargo test -p podnest-engine`. Expected: FAIL.

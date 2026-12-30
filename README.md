@@ -6,6 +6,8 @@ switches to the new version without dropping a request.
 **Status: planning is done, building starts on 31 December 2026.** There is nothing to install yet.
 A public beta is planned for 4 January 2027.
 
+![How the parts of Podnest fit together](docs/diagrams/1-the-parts.jpg)
+
 ## What will make it different
 
 - **Everything is free.** Company login (SAML), SCIM, custom roles and the full audit log included.

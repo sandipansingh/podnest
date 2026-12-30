@@ -28,8 +28,8 @@ planned for 4 January and 5 January is spare. The weekly usage limit resets on *
 
 | Dates | Work | Threads |
 |---|---|---|
-| 31 Dec | Foundation: repo, data structure, shared rules, test setup, and one app deploying end to end. Beside it, work that does not need the base: templates, sample apps, docs site, logo | 1 for the base, 4 beside it |
-| 1 – 3 Jan | Stages 1 to 5, split by area. Core areas first, then the small integrations at once | 14, then up to 30 |
+| 31 Dec | Foundation: repo, data structure, shared rules, test setup, and one app deploying end to end. Beside it, everything that does not need the base, and each further job as soon as its part of the base is merged | No limit |
+| 1 – 3 Jan | Stages 1 to 5, split by area and into small jobs, all at once | No limit |
 | 3 Jan, evening | Feature stop. Whatever does not pass its own test is switched off | Coordinator and owner |
 | 4 Jan | Full test on the owner's server, security check, fixes, demo, then launch | 4 to 6 |
 | 5 Jan | Spare time for launch bugs | As needed |
@@ -57,20 +57,20 @@ feature stop.
 ## How the work is split
 
 The work runs in a Claude Code project. The project conversation is the coordinator, and each
-engineer is a thread with its own machine and its own branch. One thread builds the foundation, then
-14 threads take one area each, then up to 30 do the small separate jobs. Who owns which folder, and
-when each area counts as finished, is in [areas.md](areas.md).
+engineer is a thread with its own machine and its own branch. The owner set no limit on threads: a job
+starts as soon as the part it needs is merged. Every job, what it waits for, who owns which folder, and
+when it counts as finished is in [areas.md](areas.md).
 
-Merging, not usage, is the limit. So small pull requests are merged in batches: test several
-together, and split the batch only if it fails. A second integrator joins when the threads go
-past 14.
+Merging is what limits the speed. So small pull requests are merged in batches: test several
+together, and split the batch only if it fails. Three lanes do this side by side, and a lane that falls
+behind gets another Integrator.
 
 The coordinator hands out work and tracks it. It sees what threads report, not every step, so
-the merging and testing is done by the Integrator thread.
+the merging and testing is done by the Integrator threads.
 
-1. **Foundation first.** None of the 14 areas starts until one app deploys end to end.
+1. **Foundation first.** A job starts only when the part it needs is merged and tested.
 2. **Own folders only.** A thread that needs a change elsewhere asks the coordinator.
-3. **Shared parts change only through the Integrator:** data structure, API description,
+3. **Shared parts change only through an Integrator:** data structure, API description,
    permission and audit code.
 4. **Small merges, at least daily.** A branch merges only when its tests pass.
 5. **Security-sensitive code gets a second reader** who did not write it: sign-in, roles,
@@ -249,10 +249,15 @@ Vercel.
 ## What could stop this
 
 - **Usage limits.** The owner reports plenty left, with a reset on 3 January. The build
-  environment cannot see the numbers.
+  environment cannot see the numbers. With no limit on threads, the weekly allowance can run out
+  before the reset, and then everything stops until then. So the most important work starts first,
+  and the owner looks at the numbers every evening.
 - **Real accounts.** Integrations can be tested against stand-ins, but some only prove
   themselves with a real account. Untested ones are labelled "experimental".
-- **Merging.** Many threads produce work faster than it can be combined and tested. If the queue
-  grows past ten pull requests, no new threads start until it shrinks.
+- **Merging.** Many threads produce work faster than it can be combined and tested. If finished
+  pull requests wait longer than an hour, another Integrator joins.
+- **Building on a moving base.** Jobs start before the whole foundation is done, so a change to a
+  merged interface costs many threads time. Those interfaces are written down in the foundation plan,
+  and changing one needs the coordinator.
 - **After 5 January** the owner continues without Claude, so later work depends on the owner
   and contributors. This is why order matters more than the total.

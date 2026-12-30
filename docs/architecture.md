@@ -5,6 +5,8 @@ wins. The reasons behind each choice are in [decisions.md](decisions.md).
 
 ## The parts
 
+![How the parts of Podnest fit together](diagrams/1-the-parts.jpg)
+
 Orange is the only part that controls Docker. Green keeps running when Podnest is stopped.
 
 ```mermaid
@@ -41,6 +43,8 @@ flowchart LR
 gets Docker, so a break-in there does not hand over the server.
 
 ## A push goes live
+
+![What happens when you push code](diagrams/2-a-deploy.jpg)
 
 ```mermaid
 sequenceDiagram
@@ -86,6 +90,8 @@ that was interrupted twice becomes `failed` and says why.
 
 ## Rollback
 
+![How rollback works](diagrams/3-rollback.jpg)
+
 ```mermaid
 flowchart TD
     R["You press Roll back"] --> Q{"Did the database<br/>change since then?"}
@@ -114,6 +120,8 @@ flowchart LR
 
 ## How work is organised
 
+![Teams, projects and environments](diagrams/5-how-work-is-organised.jpg)
+
 ```mermaid
 flowchart TD
     T["Team<br/>people, roles, audit log"] --> P["Project"]
@@ -132,21 +140,23 @@ Each environment has its own network, so environments and projects cannot reach 
 
 ## Build schedule
 
+![Six days to the public beta](diagrams/4-build-schedule.png)
+
 ```mermaid
 gantt
     dateFormat YYYY-MM-DD HH:mm
     axisFormat %a %d %b
     section Base
-    Foundation, 1 thread            :crit, 2026-12-31 00:00, 24h
-    Samples, templates, docs, look  :2026-12-31 00:00, 24h
+    Foundation, 1 thread then 5     :crit, 2026-12-31 00:00, 24h
+    6 side jobs, no shared code     :2026-12-31 00:00, 24h
     section Features
-    14 threads, one for each area   :2027-01-01 00:00, 68h
-    Up to 30 threads for add-ons    :2027-01-02 12:00, 32h
+    14 areas, about 45 threads      :2026-12-31 12:00, 80h
+    Small jobs, about 50 threads    :2026-12-31 12:00, 80h
     Feature stop                    :milestone, 2027-01-03 20:00, 0h
     section Launch
     Test on the server, fix, launch :crit, 2027-01-04 00:00, 24h
     Spare time                      :2027-01-05 00:00, 24h
 ```
 
-The start of the add-on threads is an estimate. They begin when main passes its tests with the first
-14 threads merged.
+There is no limit on threads. The two feature bars have no fixed start: each thread begins when the
+part it needs is merged. The list is in [areas.md](areas.md).

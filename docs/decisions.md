@@ -45,9 +45,11 @@ Planned between 27 and 31 December 2026.
 |---|---|---|---|
 | 20 | Copy nothing from Dokploy or Coolify | **Replaced by 21** | |
 | 21 | The owner lifted that rule | Reuse with credit, where the license allows. Never open Dokploy's `/proprietary` folders | Coolify is Apache 2.0. Dokploy is Apache 2.0 outside those folders. Using them in production needs a paid agreement |
-| 22 | Why only 6 threads and not 30? | 1 + 4 on the first day, then 14, then up to 30 | Threads need a shared base first. After that, merging is the limit |
+| 22 | Why only 6 threads and not 30? | **Replaced by 25** | |
 | 23 | When is it due? | Public beta on 4 January, 5 January is spare. Features stop on Sunday evening, 3 January | The owner's Claude plan runs to 5 January |
 | 24 | What is it called? | **Podnest** | Short and easy to say. `podnest.dev` looked free, and no software with that exact name was found. `.com` is owned by someone else and for sale. GitHub names and trademarks were not checked |
+| 25 | No limit on threads, finish as fast as possible | Every job starts when the part it needs is merged. About 100 threads in all, merged in three lanes | What makes a job wait is missing code, not a number. The owner has enough usage |
+| 26 | How do we test that many pull requests? | A quick check on each, all tests on each batch | GitHub's free plan includes about 2,000 test minutes a month for private repositories |
 
 ## Still open
 
