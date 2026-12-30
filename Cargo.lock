@@ -2729,6 +2729,8 @@ dependencies = [
  "async-trait",
  "automod",
  "base64 0.23.1",
+ "bytes",
+ "chrono",
  "futures-util",
  "hex",
  "hmac",
