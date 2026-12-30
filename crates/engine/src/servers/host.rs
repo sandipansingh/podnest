@@ -1,0 +1,179 @@
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
+use anyhow::{Context, anyhow};
+use async_trait::async_trait;
+use futures_util::stream::BoxStream;
+use podnest_core::{Config, ContainerSpec, Error, LogLine, Result};
+
+use super::{
+    door::Door,
+    link::{Link, Login},
+    set_up::{Places, set_up},
+};
+use crate::{
+    host::{BoxRead, ContainerState, DiskSpace, ExecOutput, Host, LocalHost},
+    routes::Caddy,
+};
+
+const DOCKER: &str = "/var/run/docker.sock";
+const TIMEOUT: Duration = Duration::from_secs(60);
+/// The folder may be hidden from us, and then the main disk is the best guess.
+const DISK: &str = "dir=$(docker info -f '{{.DockerRootDir}}') && [ -n \"$dir\" ] || exit 1
+[ -d \"$dir\" ] || dir=/
+df -Pk \"$dir\"";
+
+/// Docker on another server. It is the same code as for this one, led through SSH.
+pub struct SshHost {
+    link: Arc<Link>,
+    /// For short questions, all on one connection.
+    calls: LocalHost,
+    /// For what takes long or sends a lot. Each gets its own connection.
+    streams: LocalHost,
+    caddy: Caddy,
+    places: Places,
+    _doors: [Door; 3],
+}
+
+impl SshHost {
+    /// Does not connect yet, so it works while the server is away. Needs a running Tokio.
+    pub fn new(login: Login, config: &Config) -> Result<Self> {
+        Self::with_places(login, config, Places::default())
+    }
+
+    #[doc(hidden)]
+    pub fn with_places(login: Login, config: &Config, places: Places) -> Result<Self> {
+        let link = Arc::new(Link::new(login)?);
+        let (calls, streams) =
+            (Door::new(link.clone(), DOCKER, false)?, Door::new(link.clone(), DOCKER, true)?);
+        let routes = Door::new(link.clone(), &places.caddy_socket(), false)?;
+        // Whoever writes in the home of this user can sign in as them, so no app may use it.
+        // `LocalHost` keeps apps out of `data_dir`, and SshHost needs it for nothing else.
+        let home = PathBuf::from("/home").join(&link.login().user);
+        let config = Config { data_dir: home, ..config.clone() };
+        let host = |door: &Door| LocalHost::new(door.path().clone(), &config);
+        Ok(Self {
+            calls: host(&calls),
+            streams: host(&streams),
+            caddy: Caddy::new(routes.path().clone())
+                .with_container(&places.caddy)
+                .with_docker(calls.path().clone()),
+            link,
+            places,
+            _doors: [calls, streams, routes],
+        })
+    }
+
+    pub fn login(&self) -> &Login {
+        self.link.login()
+    }
+
+    /// The Caddy that receives the visitors of this server.
+    pub fn caddy(&self) -> Caddy {
+        self.caddy.clone()
+    }
+
+    /// Installs Docker if it is missing, and starts Caddy. The error is for the person who added
+    /// the server.
+    pub async fn set_up(&self) -> Result<()> {
+        set_up(&self.link, &self.places).await
+    }
+
+    /// First makes sure that the server answers, because that error explains more.
+    async fn there<T>(&self, work: impl Future<Output = Result<T>>) -> Result<T> {
+        self.link.reach().await?;
+        work.await.map_err(|error| match error {
+            Error::Internal(cause) => {
+                Error::Internal(cause.context(format!("server {}", self.link.login().host)))
+            }
+            error => error,
+        })
+    }
+}
+
+#[async_trait]
+impl Host for SshHost {
+    async fn ensure_network(&self, environment_id: &str, subnet: &str) -> Result<()> {
+        self.there(self.calls.ensure_network(environment_id, subnet)).await
+    }
+
+    async fn start(&self, spec: &ContainerSpec) -> Result<String> {
+        self.there(self.calls.start(spec)).await
+    }
+
+    async fn stop(&self, id: &str, grace: Duration) -> Result<()> {
+        self.there(self.calls.stop(id, grace)).await
+    }
+
+    async fn remove(&self, id: &str) -> Result<()> {
+        self.there(self.calls.remove(id)).await
+    }
+
+    async fn state(&self, id: &str) -> Result<Option<ContainerState>> {
+        self.there(self.calls.state(id)).await
+    }
+
+    async fn list(&self) -> Result<Vec<ContainerState>> {
+        self.there(self.calls.list()).await
+    }
+
+    async fn logs(
+        &self,
+        id: &str,
+        since_ms: i64,
+        follow: bool,
+    ) -> Result<BoxStream<'static, Result<LogLine>>> {
+        self.there(self.streams.logs(id, since_ms, follow)).await
+    }
+
+    async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
+        self.there(self.streams.exec(id, command)).await
+    }
+
+    async fn load_image(&self, tar: BoxRead) -> Result<String> {
+        self.there(self.streams.load_image(tar)).await
+    }
+
+    async fn remove_image(&self, image: &str) -> Result<()> {
+        self.there(self.calls.remove_image(image)).await
+    }
+
+    async fn disk(&self) -> Result<DiskSpace> {
+        let output = self.link.run(DISK, b"", TIMEOUT).await?;
+        if output.exit_code != 0 {
+            let reason = String::from_utf8_lossy(&output.err).trim().to_owned();
+            return Err(
+                anyhow!("Docker on {} does not answer: {reason}", self.link.login().host).into()
+            );
+        }
+        Ok(read_df(&String::from_utf8_lossy(&output.out)).context("df gave no answer")?)
+    }
+}
+
+/// Reads the last line of `df -Pk`: name, blocks, used, free, percent, folder. Only the numbers
+/// before the percent sign are sure to have no spaces.
+fn read_df(output: &str) -> Option<DiskSpace> {
+    let words: Vec<&str> = output.lines().last()?.split_whitespace().collect();
+    let percent = words.iter().position(|word| {
+        word.strip_suffix('%').is_some_and(|number| number.parse::<u8>().is_ok())
+    })?;
+    let bytes =
+        |back: usize| Some(words.get(percent.checked_sub(back)?)?.parse::<u64>().ok()? * 1024);
+    Some(DiskSpace { total_bytes: bytes(3)?, free_bytes: bytes(1)? })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_free_space_is_read_from_df() {
+        let read = |line: &str| {
+            read_df(&format!("Filesystem 1024-blocks Used Available Capacity Mounted on\n{line}\n"))
+        };
+        let expected = Some(DiskSpace { total_bytes: 1000 * 1024, free_bytes: 300 * 1024 });
+        assert_eq!(read("/dev/sda1 1000 600 300 67% /"), expected);
+        assert_eq!(read("//nas/my disk 1000 600 300 67% /mnt/my disk"), expected);
+        assert_eq!(read("overlay - - - - /"), None);
+        assert_eq!(read_df(""), None);
+    }
+}
