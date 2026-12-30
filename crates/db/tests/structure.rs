@@ -314,3 +314,19 @@ async fn add_project(
     .await
     .map(|_| ())
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_sqlite_file_can_be_opened_by_many_at_once() {
+    // Switching a new file to WAL is where they meet, so this needs many new files.
+    for round in 0..40 {
+        let folder = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}/podnest.db", folder.path().display());
+        let starts = (0..8).map(|_| {
+            let url = url.clone();
+            tokio::spawn(async move { Db::connect(&url).await.map(|_| ()) })
+        });
+        for start in starts.collect::<Vec<_>>() {
+            start.await.unwrap().unwrap_or_else(|error| panic!("round {round}: {error}"));
+        }
+    }
+}

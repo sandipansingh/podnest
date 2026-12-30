@@ -4,6 +4,7 @@
 //! visitors come in through it. It runs only while the tunnel is switched on, in a network it
 //! shares with nobody but Caddy. Caddy needs `Tunnel::tls` for its sites then.
 
+mod cloudflare;
 mod token;
 
 use std::{collections::HashMap, net::Ipv4Addr, sync::Arc, time::Duration};
@@ -23,6 +24,8 @@ use bollard::{
 };
 use futures_util::TryStreamExt;
 use podnest_core::{Error, OrInternal, Result, Secret};
+
+pub use cloudflare::{Cloudflare, NewTunnel, Pointed};
 
 use crate::{
     host::{Host, MANAGED},
