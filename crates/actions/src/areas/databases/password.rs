@@ -30,6 +30,11 @@ pub struct SetPassword {
 }
 
 impl SetPassword {
+    /// The password this gives, for showing a random one once.
+    pub fn password(&self) -> &Secret {
+        &self.password
+    }
+
     /// Makes a random one if none is given.
     pub fn new(id: impl Into<String>, password: Option<Secret>) -> Result<Self> {
         let password = password.map_or_else(random, Ok)?;
@@ -53,11 +58,11 @@ impl Action for SetPassword {
     type Output = DatabaseRef;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
-        Ok(find_active(tx, &self.id).await?.target())
+        Ok(find_active(&**tx, &self.id).await?.target())
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let found = find_active(tx, &self.id).await?;
+        let found = find_active(&**tx, &self.id).await?;
         check(&self.password)?;
         Ok(Change {
             before: json!({ "password": mark(newest(&found.database)?) }),
@@ -69,7 +74,7 @@ impl Action for SetPassword {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(DatabaseRef, Undo)> {
-        let Found { service, database, .. } = find_active(tx, &self.id).await?;
+        let Found { service, database, .. } = find_active(&**tx, &self.id).await?;
         let place = password_place(&database.id);
         let old = cx.secrets.open(newest(&database)?.as_str(), &place)?;
         let sealed = cx.secrets.seal(self.password.expose().as_bytes(), &place)?.into();

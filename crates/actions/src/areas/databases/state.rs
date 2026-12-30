@@ -28,11 +28,11 @@ macro_rules! switch {
             type Output = DatabaseRef;
 
             async fn target(&self, tx: &WriteTx) -> Result<Target> {
-                Ok(find_active(tx, &self.id).await?.target())
+                Ok(find_active(&**tx, &self.id).await?.target())
             }
 
             async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-                let service = find_active(tx, &self.id).await?.service;
+                let service = find_active(&**tx, &self.id).await?.service;
                 if Settings::read(&service)?.stopped == $stopped {
                     return Err(Error::conflict($already));
                 }
@@ -44,7 +44,7 @@ macro_rules! switch {
             }
 
             async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(DatabaseRef, Undo)> {
-                let service = find_active(tx, &self.id).await?.service;
+                let service = find_active(&**tx, &self.id).await?.service;
                 let settings = Settings { stopped: $stopped, ..Settings::read(&service)? };
                 let service = settings.save(tx, service).await?;
                 apply_later(cx, tx, &service).await?;
@@ -94,11 +94,11 @@ impl Action for RestartDatabase {
     type Output = DatabaseRef;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
-        Ok(find_active(tx, &self.id).await?.target())
+        Ok(find_active(&**tx, &self.id).await?.target())
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        if Settings::read(&find_active(tx, &self.id).await?.service)?.stopped {
+        if Settings::read(&find_active(&**tx, &self.id).await?.service)?.stopped {
             return Err(Error::conflict("This database is stopped. Start it instead."));
         }
         let warnings = vec!["Apps lose the database for a moment.".to_owned()];
@@ -106,7 +106,7 @@ impl Action for RestartDatabase {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(DatabaseRef, Undo)> {
-        let service = find_active(tx, &self.id).await?.service;
+        let service = find_active(&**tx, &self.id).await?.service;
         let restarted_at = Some(cx.clock.now_ms());
         let settings = Settings { restarted_at, ..Settings::read(&service)? };
         let service = settings.save(tx, service).await?;
@@ -132,18 +132,18 @@ impl Action for DeleteDatabase {
     type Output = DatabaseRef;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
-        Ok(find_active(tx, &self.id).await?.target())
+        Ok(find_active(&**tx, &self.id).await?.target())
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let before = find_active(tx, &self.id).await?.describe();
+        let before = find_active(&**tx, &self.id).await?.describe();
         let mut after = before.clone();
         after["in_bin"] = json!(true);
         Ok(Change { before, after, warnings: vec![LOST.to_owned()] })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(DatabaseRef, Undo)> {
-        let service = find_active(tx, &self.id).await?.service;
+        let service = find_active(&**tx, &self.id).await?.service;
         let expects = move_to(cx, tx, service, Some(cx.clock.now_ms())).await?;
         let args = json!({ "id": self.id });
         let undo = Undo::Run { action: RestoreDatabase::NAME, args, expects };
@@ -167,11 +167,11 @@ impl Action for RestoreDatabase {
     type Output = DatabaseRef;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
-        Ok(find(tx, &self.id).await?.target())
+        Ok(find(&**tx, &self.id).await?.target())
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let found = find(tx, &self.id).await?;
+        let found = find(&**tx, &self.id).await?;
         if found.service.deleted_at.is_none() {
             return Err(Error::conflict("This database is not in the bin."));
         }
@@ -185,7 +185,7 @@ impl Action for RestoreDatabase {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(DatabaseRef, Undo)> {
-        let service = find(tx, &self.id).await?.service;
+        let service = find(&**tx, &self.id).await?.service;
         let expects = move_to(cx, tx, service, None).await?;
         let args = json!({ "id": self.id });
         let undo = Undo::Run { action: DeleteDatabase::NAME, args, expects };
@@ -213,5 +213,5 @@ async fn move_to(
     row.deleted_at = Set(to);
     let service = row.update(&**tx).await?;
     apply_later(cx, tx, &service).await?;
-    Ok(find(tx, &service.id).await?.describe())
+    Ok(find(&**tx, &service.id).await?.describe())
 }

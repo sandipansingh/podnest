@@ -429,6 +429,41 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_MadePassword": {
+        "allOf": [
+          {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "password": {
+                "description": "The random password, shown only this once. Empty if you chose it yourself",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_Value": {
         "allOf": [
           {},
@@ -1663,6 +1698,24 @@
         "required": [
           "id",
           "url"
+        ],
+        "type": "object"
+      },
+      "MadePassword": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "password": {
+            "description": "The random password, shown only this once. Empty if you chose it yourself",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id"
         ],
         "type": "object"
       },
@@ -6133,7 +6186,7 @@
     },
     "/databases/{id}/connection": {
       "get": {
-        "operationId": "get_databases_id_connection",
+        "operationId": "read_connection",
         "parameters": [
           {
             "in": "path",
@@ -6152,17 +6205,15 @@
                   "$ref": "#/components/schemas/Connection"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "How to connect",
-        "x-podnest-planned": true
+        "summary": "How to connect"
       }
     },
     "/databases/{id}/password": {
       "post": {
-        "operationId": "post_databases_id_password",
+        "operationId": "set_database_password",
         "parameters": [
           {
             "in": "path",
@@ -6197,26 +6248,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_MadePassword"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -6264,7 +6299,8 @@
           }
         },
         "summary": "Change the password",
-        "x-podnest-planned": true
+        "x-podnest-action": "databases.set_password",
+        "x-podnest-permission": "databases.update"
       }
     },
     "/databases/{id}/public-access": {

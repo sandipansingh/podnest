@@ -17,8 +17,8 @@ use podnest_db::{
     kinds::{ServiceKind, VolumeKind},
     queue::{self, JobKind, NewJob},
     sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
-        QuerySelect,
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
+        IntoActiveModel, QueryFilter, QuerySelect,
     },
     values::Json,
 };
@@ -250,7 +250,7 @@ impl Action for CreateDatabase {
         })
         .exec_without_returning(&**tx)
         .await?;
-        let found = find(tx, &self.id).await?;
+        let found = find(&**tx, &self.id).await?;
         apply_later(cx, tx, &found.service).await?;
         let undo = Undo::Run {
             action: DeleteDatabase::NAME,
@@ -280,11 +280,11 @@ impl Action for ChangeDatabase {
     type Output = DatabaseRef;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
-        Ok(find_active(tx, &self.id).await?.target())
+        Ok(find_active(&**tx, &self.id).await?.target())
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let service = find_active(tx, &self.id).await?.service;
+        let service = find_active(&**tx, &self.id).await?.service;
         input::limits(&self.limits)?;
         let settings = Settings::read(&service)?;
         let restarts = !settings.stopped && settings.limits != self.limits;
@@ -299,7 +299,7 @@ impl Action for ChangeDatabase {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(DatabaseRef, Undo)> {
-        let service = find_active(tx, &self.id).await?.service;
+        let service = find_active(&**tx, &self.id).await?.service;
         let mut settings = Settings::read(&service)?;
         let name = clean_name(&self.name)?;
         let undo = Undo::Run {
@@ -345,23 +345,23 @@ impl Found {
     }
 }
 
-async fn find(tx: &WriteTx, id: &str) -> Result<Found> {
+async fn find(db: &impl ConnectionTrait, id: &str) -> Result<Found> {
     let missing = || Error::not_found("database");
-    let service = services::Entity::find_by_id(id).one(&**tx).await?.ok_or_else(missing)?;
+    let service = services::Entity::find_by_id(id).one(db).await?.ok_or_else(missing)?;
     let database = databases::Entity::find()
         .filter(databases::Column::ServiceId.eq(id))
-        .one(&**tx)
+        .one(db)
         .await?
         .ok_or_else(missing)?;
-    let environment = environments::Entity::find_by_id(&service.environment_id).one(&**tx).await?;
+    let environment = environments::Entity::find_by_id(&service.environment_id).one(db).await?;
     let environment = environment.ok_or_else(missing)?;
-    let project = projects::Entity::find_by_id(&environment.project_id).one(&**tx).await?;
+    let project = projects::Entity::find_by_id(&environment.project_id).one(db).await?;
     Ok(Found { service, database, environment, project: project.ok_or_else(missing)? })
 }
 
 /// Like `find`, but not in the bin.
-async fn find_active(tx: &WriteTx, id: &str) -> Result<Found> {
-    let found = find(tx, id).await?;
+async fn find_active(db: &impl ConnectionTrait, id: &str) -> Result<Found> {
+    let found = find(db, id).await?;
     if found.service.deleted_at.is_some() { Err(Error::not_found("database")) } else { Ok(found) }
 }
 
@@ -380,6 +380,61 @@ async fn environment_target(tx: &WriteTx, id: &str) -> Result<Target> {
         environment_id: Some(environment.id),
         kind: "database",
         id: None,
+    })
+}
+
+/// How apps in the same environment reach a database.
+#[derive(Clone, Debug)]
+pub struct Connection {
+    pub engine: String,
+    pub version: String,
+    pub username: Option<String>,
+    pub database_name: Option<String>,
+    pub host: String,
+    pub port: u16,
+    pub public_port: Option<i64>,
+    /// With the word `PASSWORD` where the password belongs.
+    pub url_without_password: String,
+}
+
+/// Where the database belongs, to check who may see it, and how to reach it. Not for one in the
+/// bin.
+pub async fn connection(db: &impl ConnectionTrait, id: &str) -> Result<(Target, Connection)> {
+    let found = find_active(db, id).await?;
+    let engine = input::engine(&found.database.engine)?;
+    let spec = spec(&found.service, &found.database, "", Secret::from("PASSWORD"))?;
+    let connection = Connection {
+        url_without_password: engine.url(&spec).expose().to_owned(),
+        port: engine.port(),
+        host: spec.name,
+        engine: found.database.engine.clone(),
+        version: spec.version,
+        username: found.database.username.clone(),
+        database_name: found.database.database_name.clone(),
+        public_port: found.database.public_port,
+    };
+    Ok((found.target(), connection))
+}
+
+/// What the engines need to know about a saved database.
+pub fn spec(
+    service: &services::Model,
+    database: &databases::Model,
+    volume_id: &str,
+    password: Secret,
+) -> Result<DbSpec> {
+    let limits = Settings::read(service)?.limits;
+    Ok(DbSpec {
+        name: service.slug.clone(),
+        environment_id: service.environment_id.clone(),
+        version: database.version.clone(),
+        username: database.username.clone().unwrap_or_default(),
+        password,
+        database: database.database_name.clone().unwrap_or_default(),
+        volume: volume_id.to_owned(),
+        memory_mb: limits.memory_mb,
+        cpu_milli: limits.cpu_milli,
+        tls: None,
     })
 }
 
