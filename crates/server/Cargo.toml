@@ -10,3 +10,12 @@ publish.workspace = true
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
+podnest-core = { path = "../core" }
+podnest-engine = { path = "../engine" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+tokio-util = "0.7"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+
+[dev-dependencies]
+tempfile = "3"
