@@ -1,10 +1,11 @@
 # What each command does is listed in CLAUDE.md.
-.PHONY: setup dev check quick format test e2e api dashboard-check dashboard-format site-check
+.PHONY: setup dev check quick format test e2e api dashboard-check dashboard-format site-check saml-install saml-check
 
 HAS_DASHBOARD := $(wildcard dashboard/package.json)
 # `cargo fmt` misses the areas' files, because the compiler finds them by itself.
 RUST_FILES := git ls-files -co --exclude-standard '*.rs'
 HAS_SITE := $(wildcard site/package.json)
+HAS_SAML := $(wildcard helpers/saml/package.json)
 
 setup:
 	rustup show active-toolchain || rustup toolchain install
@@ -15,6 +16,7 @@ endif
 ifneq ($(HAS_SITE),)
 	npm --prefix site ci
 endif
+	$(MAKE) saml-install
 
 dev api:
 	@echo "make $@: not built yet, see docs/plans/foundation.md" >&2; exit 1
@@ -24,6 +26,7 @@ check: quick
 	$(MAKE) test
 	$(MAKE) dashboard-check
 	$(MAKE) site-check
+	$(MAKE) saml-check
 
 # Nothing here compiles. BASE and PR_TITLE are set for pull requests by .github/workflows/check.yml.
 quick: dashboard-format
@@ -42,8 +45,11 @@ endif
 test:
 	scripts/test.sh
 
-e2e:
+e2e: saml-install
 	@echo "e2e: there are no tests of the whole system yet"
+ifneq ($(HAS_SAML),)
+	npm --prefix helpers/saml run test:provider
+endif
 
 dashboard-format:
 ifneq ($(HAS_DASHBOARD),)
@@ -62,4 +68,15 @@ endif
 site-check:
 ifneq ($(HAS_SITE),)
 	cd site && npm ci && npm run check
+endif
+
+saml-install:
+ifneq ($(HAS_SAML),)
+	npm --prefix helpers/saml ci --ignore-scripts
+endif
+
+saml-check: saml-install
+ifneq ($(HAS_SAML),)
+	npm --prefix helpers/saml run check
+	npm --prefix helpers/saml test
 endif
