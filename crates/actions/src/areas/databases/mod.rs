@@ -1,0 +1,411 @@
+//! Creating, changing, stopping and deleting databases for apps.
+//!
+//! Every action only saves what should be, together with a job. `engine` then makes the real
+//! database match, in `podnest_engine::databases`.
+
+mod input;
+mod password;
+mod state;
+#[cfg(test)]
+mod tests;
+
+use async_trait::async_trait;
+use podnest_core::{Error, OrInternal, Result, Secret, clean_name, new_id, slug};
+use podnest_db::{
+    WriteTx,
+    entities::{databases, environments, projects, servers, services, volumes},
+    kinds::{ServiceKind, VolumeKind},
+    queue::{self, JobKind, NewJob},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        QuerySelect,
+    },
+    values::Json,
+};
+use podnest_integrations::databases::{DatabaseEngine, DbSpec};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{Action, Change, Cx, Risk, Target, Undo, register_action};
+
+pub use password::SetPassword;
+pub use state::{DeleteDatabase, RestartDatabase, RestoreDatabase, StartDatabase, StopDatabase};
+
+/// The name of the job's handler in `engine`. The job's payload also holds the `service_id`.
+pub const APPLY: &str = "databases.apply";
+
+/// What the passwords of a database are sealed for, the current and the next one. It is the same
+/// for both, so that `engine` can move the next one over as it is.
+pub fn password_place(database_id: &str) -> String {
+    format!("databases.password:{database_id}")
+}
+
+/// What a person can change about a running database.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Limits {
+    /// Instead of the engine's own image.
+    pub image: Option<String>,
+    pub memory_mb: u64,
+    /// Thousandths of a CPU core. Empty means no limit.
+    pub cpu_milli: Option<u64>,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self { image: None, memory_mb: 1024, cpu_milli: None }
+    }
+}
+
+/// What `services.settings` holds for a database.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    #[serde(flatten)]
+    pub limits: Limits,
+    pub stopped: bool,
+    /// Changes with every restart a person asks for.
+    pub restarted_at: Option<i64>,
+}
+
+impl Settings {
+    pub fn read(service: &services::Model) -> Result<Self> {
+        match &service.settings.0 {
+            Value::Null => Ok(Self::default()),
+            settings => serde_json::from_value(settings.clone()).internal(),
+        }
+    }
+
+    /// Saves them, and keeps what other parts of Podnest have in there.
+    async fn save(&self, tx: &WriteTx, service: services::Model) -> Result<services::Model> {
+        let mut all = service.settings.0.as_object().cloned().unwrap_or_default();
+        if let Value::Object(own) = serde_json::to_value(self).internal()? {
+            all.extend(own);
+        }
+        let mut row = service.into_active_model();
+        row.settings = Set(Json(Value::Object(all)));
+        Ok(row.update(&**tx).await?)
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct DatabaseRef {
+    /// The ID of the service.
+    pub id: String,
+}
+
+/// What a person fills in. An empty field gets a default.
+#[derive(Clone, Debug, Default)]
+pub struct NewDatabase {
+    pub environment_id: String,
+    pub server_id: String,
+    pub name: String,
+    pub engine: String,
+    pub version: Option<String>,
+    pub username: Option<String>,
+    pub database_name: Option<String>,
+    pub password: Option<Secret>,
+    pub limits: Limits,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct CreateDatabase {
+    id: String,
+    database_id: String,
+    volume_id: String,
+    environment_id: String,
+    server_id: String,
+    name: String,
+    engine: String,
+    version: Option<String>,
+    username: Option<String>,
+    database_name: Option<String>,
+    #[serde(with = "podnest_core::secret::for_sealing")]
+    password: Secret,
+    limits: Limits,
+}
+
+impl CreateDatabase {
+    /// Fails only if the server has no random numbers.
+    pub fn new(new: NewDatabase) -> Result<Self> {
+        Ok(Self {
+            id: new_id("svc"),
+            database_id: new_id("db"),
+            volume_id: new_id("vol"),
+            environment_id: new.environment_id,
+            server_id: new.server_id,
+            name: new.name,
+            engine: new.engine,
+            version: new.version,
+            username: new.username,
+            database_name: new.database_name,
+            password: match new.password {
+                Some(password) => password,
+                None => password::random()?,
+            },
+            limits: new.limits,
+        })
+    }
+
+    /// Checks everything a person filled in. The name becomes the database's address.
+    async fn check(&self, tx: &WriteTx) -> Result<(Box<dyn DatabaseEngine>, DbSpec)> {
+        let engine = input::engine(&self.engine)?;
+        let version = match &self.version {
+            Some(version) => input::version(version)?,
+            None => engine.versions().first().copied().unwrap_or("latest").to_owned(),
+        };
+        password::check(&self.password)?;
+        input::limits(&self.limits)?;
+        let spec = DbSpec {
+            name: free_slug(tx, &clean_name(&self.name)?).await?,
+            environment_id: self.environment_id.clone(),
+            version,
+            username: input::login("username", self.username.as_deref())?,
+            password: self.password.clone(),
+            database: input::login("database_name", self.database_name.as_deref())?,
+            volume: self.volume_id.clone(),
+            memory_mb: self.limits.memory_mb,
+            cpu_milli: self.limits.cpu_milli,
+            tls: None,
+        };
+        Ok((engine, spec))
+    }
+}
+
+register_action!(CreateDatabase);
+
+#[async_trait]
+impl Action for CreateDatabase {
+    const NAME: &'static str = "databases.create";
+    const PERMISSION: &'static str = "databases.create";
+    const RISK: Risk = Risk::Safe;
+    type Output = DatabaseRef;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        let mut target = environment_target(tx, &self.environment_id).await?;
+        target.id = Some(self.id.clone());
+        Ok(target)
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let team_id = self.target(tx).await?.team_id;
+        let server = servers::Entity::find_by_id(&self.server_id).one(&**tx).await?;
+        if server.is_none_or(|server| server.team_id.is_some_and(|team| team != team_id)) {
+            return Err(Error::invalid("server_id", "This server was not found."));
+        }
+        let (_, spec) = self.check(tx).await?;
+        let after = json!({
+            "name": clean_name(&self.name)?,
+            "address": spec.name,
+            "engine": self.engine,
+            "version": spec.version,
+            "username": spec.username,
+            "database_name": spec.database,
+            "image": self.limits.image,
+            "memory_mb": self.limits.memory_mb,
+            "cpu_milli": self.limits.cpu_milli,
+        });
+        Ok(Change { after, ..Default::default() })
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(DatabaseRef, Undo)> {
+        let (engine, spec) = self.check(tx).await?;
+        let mounts = engine.container(&spec)?.mounts;
+        let folder = mounts.into_iter().find(|mount| mount.source == spec.volume);
+        let settings = Settings { limits: self.limits.clone(), ..Default::default() };
+        services::Entity::insert(services::ActiveModel {
+            id: Set(self.id.clone()),
+            environment_id: Set(self.environment_id.clone()),
+            server_id: Set(self.server_id.clone()),
+            kind: Set(ServiceKind::Database),
+            name: Set(clean_name(&self.name)?),
+            slug: Set(spec.name),
+            settings: Set(Json(serde_json::to_value(settings).internal()?)),
+            ..Default::default()
+        })
+        .exec_without_returning(&**tx)
+        .await?;
+        let place = password_place(&self.database_id);
+        let sealed = cx.secrets.seal(self.password.expose().as_bytes(), &place)?;
+        databases::Entity::insert(databases::ActiveModel {
+            id: Set(self.database_id.clone()),
+            service_id: Set(self.id.clone()),
+            engine: Set(self.engine.clone()),
+            version: Set(spec.version),
+            username: Set(Some(spec.username)),
+            password_sealed: Set(Some(sealed.into())),
+            database_name: Set(Some(spec.database)),
+            tls: Set(false),
+            ..Default::default()
+        })
+        .exec_without_returning(&**tx)
+        .await?;
+        volumes::Entity::insert(volumes::ActiveModel {
+            id: Set(self.volume_id.clone()),
+            service_id: Set(self.id.clone()),
+            name: Set("data".to_owned()),
+            mount_path: Set(folder.map(|mount| mount.target).unwrap_or_default()),
+            kind: Set(VolumeKind::Volume),
+            ..Default::default()
+        })
+        .exec_without_returning(&**tx)
+        .await?;
+        let found = find(tx, &self.id).await?;
+        apply_later(cx, tx, &found.service).await?;
+        let undo = Undo::Run {
+            action: DeleteDatabase::NAME,
+            args: json!({ "id": self.id }),
+            expects: found.describe(),
+        };
+        Ok((DatabaseRef { id: self.id.clone() }, undo))
+    }
+}
+
+/// Its name and its limits. Its address stays the same, because apps use it. The database
+/// restarts if a limit or the image changes.
+#[derive(Serialize, Deserialize)]
+pub struct ChangeDatabase {
+    pub id: String,
+    pub name: String,
+    pub limits: Limits,
+}
+
+register_action!(ChangeDatabase);
+
+#[async_trait]
+impl Action for ChangeDatabase {
+    const NAME: &'static str = "databases.change";
+    const PERMISSION: &'static str = "databases.update";
+    const RISK: Risk = Risk::Risky;
+    type Output = DatabaseRef;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        Ok(find_active(tx, &self.id).await?.target())
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let service = find_active(tx, &self.id).await?.service;
+        input::limits(&self.limits)?;
+        let settings = Settings::read(&service)?;
+        let restarts = !settings.stopped && settings.limits != self.limits;
+        Ok(Change {
+            before: json!({ "name": service.name, "limits": settings.limits }),
+            after: json!({ "name": clean_name(&self.name)?, "limits": self.limits }),
+            warnings: restarts
+                .then(|| "The database restarts, so apps lose it for a moment.".to_owned())
+                .into_iter()
+                .collect(),
+        })
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(DatabaseRef, Undo)> {
+        let service = find_active(tx, &self.id).await?.service;
+        let mut settings = Settings::read(&service)?;
+        let name = clean_name(&self.name)?;
+        let undo = Undo::Run {
+            action: Self::NAME,
+            args: json!({ "id": self.id, "name": service.name, "limits": settings.limits }),
+            expects: json!({ "name": name, "limits": self.limits }),
+        };
+        settings.limits = self.limits.clone();
+        let mut row = settings.save(tx, service).await?.into_active_model();
+        row.name = Set(name);
+        let service = row.update(&**tx).await?;
+        apply_later(cx, tx, &service).await?;
+        Ok((DatabaseRef { id: self.id.clone() }, undo))
+    }
+}
+
+/// A database with where it belongs.
+struct Found {
+    service: services::Model,
+    database: databases::Model,
+    environment: environments::Model,
+    project: projects::Model,
+}
+
+impl Found {
+    fn target(&self) -> Target {
+        Target {
+            team_id: self.project.team_id.clone(),
+            project_id: Some(self.project.id.clone()),
+            environment_id: Some(self.environment.id.clone()),
+            kind: "database",
+            id: Some(self.service.id.clone()),
+        }
+    }
+
+    /// What a person should know before it is deleted or restored.
+    fn describe(&self) -> Value {
+        json!({
+            "name": self.service.name,
+            "engine": self.database.engine,
+            "in_bin": self.service.deleted_at.is_some(),
+        })
+    }
+}
+
+async fn find(tx: &WriteTx, id: &str) -> Result<Found> {
+    let missing = || Error::not_found("database");
+    let service = services::Entity::find_by_id(id).one(&**tx).await?.ok_or_else(missing)?;
+    let database = databases::Entity::find()
+        .filter(databases::Column::ServiceId.eq(id))
+        .one(&**tx)
+        .await?
+        .ok_or_else(missing)?;
+    let environment = environments::Entity::find_by_id(&service.environment_id).one(&**tx).await?;
+    let environment = environment.ok_or_else(missing)?;
+    let project = projects::Entity::find_by_id(&environment.project_id).one(&**tx).await?;
+    Ok(Found { service, database, environment, project: project.ok_or_else(missing)? })
+}
+
+/// Like `find`, but not in the bin.
+async fn find_active(tx: &WriteTx, id: &str) -> Result<Found> {
+    let found = find(tx, id).await?;
+    if found.service.deleted_at.is_some() { Err(Error::not_found("database")) } else { Ok(found) }
+}
+
+async fn environment_target(tx: &WriteTx, id: &str) -> Result<Target> {
+    let missing = || Error::not_found("environment");
+    let environment = environments::Entity::find_by_id(id)
+        .filter(environments::Column::DeletedAt.is_null())
+        .one(&**tx)
+        .await?
+        .ok_or_else(missing)?;
+    let project = projects::Entity::find_by_id(&environment.project_id).one(&**tx).await?;
+    let project = project.filter(|project| project.deleted_at.is_none()).ok_or_else(missing)?;
+    Ok(Target {
+        team_id: project.team_id,
+        project_id: Some(project.id),
+        environment_id: Some(environment.id),
+        kind: "database",
+        id: None,
+    })
+}
+
+/// The address of a service is unique on the whole install. The start `podnest-` is kept for
+/// Podnest's own containers, so such names get something in front.
+async fn free_slug(tx: &WriteTx, name: &str) -> Result<String> {
+    let taken: Vec<String> = services::Entity::find()
+        .select_only()
+        .column(services::Column::Slug)
+        .into_tuple()
+        .all(&**tx)
+        .await?;
+    let taken = |slug: &str| taken.iter().any(|taken| taken == slug);
+    let first = slug(name, taken);
+    Ok(if first.starts_with("podnest-") { slug(&format!("db {name}"), taken) } else { first })
+}
+
+/// Saves a job for `engine`. Jobs of one database run one after the other.
+async fn apply_later(cx: &Cx, tx: &WriteTx, service: &services::Model) -> Result<()> {
+    let job = NewJob {
+        kind: JobKind::Update,
+        payload: json!({ "handler": APPLY, "service_id": service.id }),
+        server_id: service.server_id.clone(),
+        group_key: Some(service.id.clone()),
+        run_at_ms: cx.clock.now_ms(),
+    };
+    queue::enqueue(tx, job).await?;
+    Ok(())
+}
