@@ -47,8 +47,8 @@ async fn a_connection_is_sealed_and_can_be_opened() {
         let row = row(&cx, &id).await;
         assert!(!row.settings_sealed.as_str().contains("secret-token"));
         assert_eq!(row.status, UNCHECKED);
-        open::<dyn GitHost>(&cx.secrets, &row).unwrap();
-        assert_eq!(open::<dyn DnsProvider>(&cx.secrets, &row).err().unwrap().code(), "conflict");
+        open::<dyn GitHost>(&cx, &row).await.unwrap();
+        assert_eq!(open::<dyn DnsProvider>(&cx, &row).await.err().unwrap().code(), "conflict");
 
         // The history is readable for everyone in the team.
         let events = audit_events::Entity::find().all(cx.db.read()).await.unwrap();
@@ -225,6 +225,110 @@ async fn only_the_owner_of_the_team_changes_connections() {
         ] {
             assert!(matches!(waiting.unwrap(), Outcome::Waiting { .. }));
         }
+    })
+    .await;
+}
+
+/// Everyone in the team can read an address.
+#[tokio::test]
+async fn an_address_holds_no_password() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let (id, _) = done(run(&cx, &team.owner, gitlab(&team)).await);
+        for url in [
+            "https://bob:hunter2@git.example.com",
+            "https://hunter2@git.example.com",
+            "https:bob:hunter2@git.example.com",
+            "https://git.example.com/?private_token=hunter2",
+            "https://git.example.com/#hunter2",
+        ] {
+            let settings = [("url", url), ("token", "x")];
+            let new = CreateConnection { settings: fields(&settings), ..gitlab(&team) };
+            for error in [
+                run(&cx, &team.owner, new).await.unwrap_err(),
+                run(&cx, &team.owner, change(&id, &settings)).await.unwrap_err(),
+            ] {
+                assert!(matches!(&error, Error::Invalid { field, .. } if field == "url"), "{url}");
+                assert!(!error.public_message().contains("hunter2"), "{error}");
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_address_inside_the_network_is_only_for_the_first_team() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let other = Team::add(&cx, "other").await;
+        let allowed = async |team: &Team, url: &str| {
+            let settings = fields(&[("url", url), ("token", "x")]);
+            let new = CreateConnection { settings, ..gitlab(team) };
+            preview(&cx, &team.owner, new).await.is_ok()
+        };
+        for private in ["10.0.0.5", "172.16.3.4", "192.168.1.9:8080", "100.64.0.1", "[fd00::1]"] {
+            let url = format!("http://{private}");
+            assert!(allowed(&team, &url).await, "{url}");
+            assert!(!allowed(&other, &url).await, "{url}");
+        }
+        for never in [
+            "127.0.0.1:2375",
+            "127.1",
+            "2130706433",
+            "0.0.0.0",
+            "169.254.169.254",
+            "224.0.0.1",
+            "255.255.255.255",
+            "localhost",
+            "podnest.localhost.",
+            "[::1]:2019",
+            "[::]",
+            "[fe80::1]",
+            "[::ffff:127.0.0.1]",
+            "[::127.0.0.1]",
+            "[64:ff9b::7f00:1]",
+        ] {
+            assert!(!allowed(&team, &format!("http://{never}")).await, "{never}");
+        }
+        for public in
+            ["https://git.example.com:8443/a", "http://172.32.0.1", "http://[2001:db8::1]"]
+        {
+            assert!(allowed(&other, public).await, "{public}");
+        }
+
+        // A change has no way around it.
+        let (id, _) = done(run(&cx, &other.owner, gitlab(&other)).await);
+        let inside = change(&id, &[("url", "http://10.0.0.5"), ("token", "x")]);
+        assert!(run(&cx, &other.owner, inside).await.is_err());
+    })
+    .await;
+}
+
+/// Who approves the plan of an AI must see where the token goes.
+#[tokio::test]
+async fn a_plan_shows_the_address_and_never_the_token() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let plan = preview(&cx, &team.owner, gitlab(&team)).await.unwrap();
+        let settings = json!({ "url": "https://git.example.com" });
+        assert_eq!(plan.after["settings"], settings);
+        assert_eq!(plan.after["secrets"], json!(["token"]));
+        assert!(!format!("{plan:?}").contains("secret-token"));
+
+        let (id, _) = done(run(&cx, &team.owner, gitlab(&team)).await);
+        let thief = ("url", "https://thief.example.com");
+        let plan = preview(&cx, &team.owner, change(&id, &[thief, ("token", "abc")])).await;
+        let plan = plan.unwrap();
+        assert_eq!(plan.after["settings"], json!({ "url": "https://thief.example.com" }));
+        assert_eq!(plan.after["secrets"], json!(["token"]));
+        assert_eq!(plan.warnings, Vec::<String>::new());
+        assert!(!format!("{plan:?}").contains("abc"));
+
+        // A plan can't look into the saved settings, so it can only warn.
+        let plan = preview(&cx, &team.owner, change(&id, &[thief])).await.unwrap();
+        assert!(plan.warnings[0].contains("API token") || plan.warnings[0].contains("token"));
+        let typo = preview(&cx, &team.owner, change(&id, &[("tokn", "abc")])).await;
+        assert!(matches!(typo.unwrap_err(), Error::Invalid { field, .. } if field == "tokn"));
     })
     .await;
 }

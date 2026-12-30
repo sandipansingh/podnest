@@ -1,5 +1,6 @@
 //! A team's accounts at other companies: Git hosts, DNS providers, clouds and others.
 
+mod address;
 #[cfg(test)]
 mod tests;
 
@@ -17,13 +18,13 @@ use podnest_db::{
     },
 };
 use podnest_integrations::{
-    Integration, Kind, Provider, ProviderInfo, Settings, all, clouds::CloudProvider,
+    Field, Integration, Kind, Provider, ProviderInfo, Settings, all, clouds::CloudProvider,
     dns::DnsProvider, git::GitHost, log_sinks::LogSink, secret_stores::SecretStore,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Action, Change, Cx, Risk, Target, Undo, mark, register_action};
+use crate::{Action, Change, Cx, Risk, Target, Undo, instance_team, mark, register_action};
 
 /// Nobody has tried it yet. Whoever uses a connection may write something better.
 pub const UNCHECKED: &str = "unchecked";
@@ -36,10 +37,14 @@ pub struct ConnectionRef {
     pub id: String,
 }
 
-/// Opens a saved connection for use: `open::<dyn DnsProvider>(&cx.secrets, &row)`.
+/// Opens a saved connection for use: `open::<dyn DnsProvider>(&cx, &row).await`.
 ///
 /// First make sure that it belongs to the right team, best with `find_in_team`.
-pub fn open<T>(secrets: &SecretBox, row: &connections::Model) -> Result<Box<T>>
+///
+/// It is `async` because it will also have to look up whether this team may connect to private
+/// addresses.
+#[expect(clippy::unused_async)]
+pub async fn open<T>(cx: &Cx, row: &connections::Model) -> Result<Box<T>>
 where
     T: ?Sized + Integration,
     Provider<T>: inventory::Collect,
@@ -47,7 +52,7 @@ where
     if kind_of(row.kind) != Some(T::KIND) {
         return Err(Error::conflict(format!("The connection {} is of another kind.", row.name)));
     }
-    podnest_integrations::open::<T>(&row.provider, read_settings(secrets, row)?)
+    podnest_integrations::open::<T>(&row.provider, read_settings(&cx.secrets, row)?)
 }
 
 /// A connection of this team. One of another team counts as missing.
@@ -125,13 +130,13 @@ impl Action for CreateConnection {
         Ok(target_of(&self.team_id, &self.id))
     }
 
-    async fn preview(&self, _tx: &WriteTx) -> Result<Change> {
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         check(self.kind, &self.provider, &filled(&self.settings))?;
-        let after = json!({
-            "name": clean_name(&self.name)?,
-            "kind": self.kind,
-            "provider": self.provider,
-        });
+        let provider = find_provider(self.kind, &self.provider)?;
+        let mut after = shown(tx, &self.team_id, &provider, &self.settings).await?;
+        after["name"] = json!(clean_name(&self.name)?);
+        after["kind"] = json!(self.kind);
+        after["provider"] = json!(self.provider);
         Ok(Change { after, ..Default::default() })
     }
 
@@ -207,13 +212,27 @@ impl Action for ChangeConnection {
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let row = find(tx, &self.id).await?;
         let mut after = json!({});
+        let mut warnings = Vec::new();
+        if !self.settings.is_empty() {
+            let provider = find_provider(row.kind, &row.provider)?;
+            after = shown(tx, &row.team_id, &provider, &self.settings).await?;
+            // The saved settings are sealed, so here nobody knows whether the address is another.
+            let missing = |field: &&Field| {
+                field.secret && field.required && !self.settings.contains_key(field.id)
+            };
+            let moves = after["settings"].as_object().is_some_and(|shown| !shown.is_empty());
+            if let (true, Some(field)) = (moves, provider.fields.iter().find(missing)) {
+                warnings.push(format!(
+                    "This only works if the address and the other settings stay the same. To \
+                     change them, fill in the field \"{}\" again too.",
+                    field.name
+                ));
+            }
+        }
         if let Some(name) = &self.name {
             after["name"] = json!(clean_name(name)?);
         }
-        if !self.settings.is_empty() {
-            after["changed_settings"] = json!(self.settings.keys().collect::<Vec<_>>());
-        }
-        Ok(Change { before: self.before(&row), after, warnings: Vec::new() })
+        Ok(Change { before: self.before(&row), after, warnings })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(ConnectionRef, Undo)> {
@@ -344,14 +363,45 @@ impl Action for DeleteConnection {
     }
 }
 
+fn find_provider(kind: ConnectionKind, id: &str) -> Result<ProviderInfo> {
+    provider(kind, id).ok_or_else(|| {
+        Error::invalid("provider", format!("There is no provider {id} of this kind."))
+    })
+}
+
+fn field(provider: &ProviderInfo, name: &str) -> Result<&'static Field> {
+    let field = provider.fields.iter().find(|field| field.id == name);
+    field.ok_or_else(|| Error::invalid(name, format!("{} has no field {name}.", provider.name)))
+}
+
+/// What a person who approves the change has to see: the values that are not secret, above all the
+/// address, and which secret ones are filled in. Refuses an address that the team may not use.
+async fn shown(
+    tx: &WriteTx,
+    team_id: &str,
+    provider: &ProviderInfo,
+    fields: &Fields,
+) -> Result<Value> {
+    let private_allowed = instance_team(&**tx).await? == team_id;
+    let mut settings = BTreeMap::new();
+    let mut secrets = Vec::new();
+    for (name, value) in fields {
+        if field(provider, name)?.secret {
+            secrets.push(name);
+            continue;
+        }
+        let value = value.as_ref().map(Secret::expose);
+        address::check(name, value.unwrap_or_default(), private_allowed)?;
+        settings.insert(name, value);
+    }
+    Ok(json!({ "settings": settings, "secrets": secrets }))
+}
+
 /// Whether the provider accepts these settings. It does not connect.
 fn check(kind: ConnectionKind, id: &str, settings: &Settings) -> Result<()> {
-    let Some(provider) = provider(kind, id) else {
-        return Err(Error::invalid("provider", format!("There is no provider {id} of this kind.")));
-    };
-    let known = |name: &&String| provider.fields.iter().any(|field| field.id == **name);
-    if let Some(name) = settings.keys().find(|name| !known(name)) {
-        return Err(Error::invalid(name, format!("{} has no field {name}.", provider.name)));
+    let provider = find_provider(kind, id)?;
+    for name in settings.keys() {
+        field(&provider, name)?;
     }
     let settings = settings.clone();
     match kind {
