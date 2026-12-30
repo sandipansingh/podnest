@@ -85,8 +85,18 @@ impl Web {
         (web, "right-token")
     }
 
-    /// Signs this person in without a password and returns the cookie.
+    /// Signs this person in without a password and returns the cookie. The session is an old one
+    /// that ends in a minute.
     pub async fn session(&self, person: &Actor) -> String {
+        self.session_for(person, 60_000).await
+    }
+
+    /// One that has just begun, which changes to a person's own sign-in need.
+    pub async fn fresh_session(&self, person: &Actor) -> String {
+        self.session_for(person, 30 * 24 * 60 * 60 * 1000).await
+    }
+
+    async fn session_for(&self, person: &Actor, lasts_ms: i64) -> String {
         let token = guard::new_token("").unwrap();
         let tx = self.cx.db.begin_write().await.unwrap();
         sessions::Entity::insert(sessions::ActiveModel {
@@ -94,7 +104,7 @@ impl Web {
             user_id: Set(person.id.clone()),
             token_hash: Set(guard::hash_token(&token)),
             last_seen_at: Set(self.cx.clock.now_ms()),
-            expires_at: Set(self.cx.clock.now_ms() + 60_000),
+            expires_at: Set(self.cx.clock.now_ms() + lasts_ms),
             ..Default::default()
         })
         .exec_without_returning(&*tx)

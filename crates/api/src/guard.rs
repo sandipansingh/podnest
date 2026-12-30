@@ -35,6 +35,8 @@ pub const EXEMPT: &[(&str, &str)] = &[
     ("/setup", "nobody has an account yet"),
     ("/sign-in", "the person is not known yet"),
     ("/sign-in/", "the steps of a sign-in with a passkey or a second factor"),
+    ("/me/two-factor", "only makes up a new secret and saves nothing"),
+    ("/me/passkeys/start", "only makes up a question for the browser and saves nothing"),
     ("/sign-out", "ends only the caller's own session"),
     ("/hooks/", "from outside, checked by its own signature or token"),
     ("/audit-events/{id}/undo", "runs an action through podnest_actions::undo"),

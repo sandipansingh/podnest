@@ -1,0 +1,183 @@
+//! Passkeys, with a passkey made in software instead of a phone or a security key.
+
+mod common;
+
+use common::{Reply, Web};
+use podnest_db::{
+    entities::{passkeys, users},
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+    testing::both,
+};
+use serde_json::{Value, json};
+use webauthn_authenticator_rs::{WebauthnAuthenticator, softpasskey::SoftPasskey};
+use webauthn_rs::prelude::Url;
+
+const HOME: &str = "https://deploy.example.com";
+
+/// A phone with passkeys. It remembers whose each one is, as real ones do.
+struct Phone {
+    keys: SoftPasskey,
+    user_handle: Value,
+    id: Value,
+}
+
+impl Phone {
+    fn new() -> Self {
+        Self { keys: SoftPasskey::new(true), user_handle: Value::Null, id: Value::Null }
+    }
+
+    fn make(&mut self, site: &str, options: &Value) -> Value {
+        let asked = serde_json::from_value(options.clone()).unwrap();
+        let made = self.keys.do_registration(Url::parse(site).unwrap(), asked).unwrap();
+        self.user_handle = options["publicKey"]["user"]["id"].clone();
+        let made = serde_json::to_value(made).unwrap();
+        self.id = made["id"].clone();
+        made
+    }
+
+    fn answer(&mut self, site: &str, options: &Value) -> Value {
+        let mut options = options.clone();
+        // This phone in software has to be told which key to use.
+        options["publicKey"]["allowCredentials"] = json!([{ "type": "public-key", "id": self.id }]);
+        let asked = serde_json::from_value(options).unwrap();
+        let answer = self.keys.do_authentication(Url::parse(site).unwrap(), asked).unwrap();
+        let mut answer = serde_json::to_value(answer).unwrap();
+        answer["response"]["userHandle"] = self.user_handle.clone();
+        answer
+    }
+}
+
+async fn add(web: &Web, cookie: &str, phone: &mut Phone, name: &str) -> Reply {
+    let start = web.call(cookie, "POST /me/passkeys/start", Value::Null).await.is(200);
+    let credential = phone.make(HOME, &start["options"]);
+    let body = json!({ "challenge_id": start["id"], "name": name, "credential": credential });
+    web.call(cookie, "POST /me/passkeys", body).await
+}
+
+async fn answer(web: &Web, phone: &mut Phone, site: &str) -> Value {
+    let start = web.call("", "POST /sign-in/passkey/start", Value::Null).await.is(200);
+    json!({ "challenge_id": start["id"], "credential": phone.answer(site, &start["options"]) })
+}
+
+#[tokio::test]
+async fn a_passkey_signs_its_person_in() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let cookie = web.fresh_session(&team.member).await;
+        let mut phone = Phone::new();
+        let start = web.call(&cookie, "POST /me/passkeys/start", Value::Null).await.is(200);
+        let wanted = &start["options"]["publicKey"]["authenticatorSelection"];
+        // Without these, a security key would not know whose passkey it is.
+        assert_eq!(wanted["residentKey"], "required");
+        assert_eq!(wanted["requireResidentKey"], true);
+        assert_eq!(wanted["userVerification"], "required");
+        let done = add(&web, &cookie, &mut phone, "My phone").await.is(200);
+
+        let list = web.call(&cookie, "GET /me/passkeys", Value::Null).await.is(200);
+        assert_eq!(list["items"][0]["id"], done["id"]);
+        assert_eq!(list["items"][0]["name"], "My phone");
+        assert_eq!(list["items"][0]["last_used_at"], Value::Null);
+
+        let body = answer(&web, &mut phone, HOME).await;
+        let done = web.call("", "POST /sign-in/passkey", body).await;
+        let here = done.cookie.clone().unwrap().split(';').next().unwrap().to_owned();
+        assert_eq!(done.is(200)["user_id"], team.member.id);
+        web.call(&here, "GET /me", Value::Null).await.is(200);
+        let row = passkeys::Entity::find().one(db.read()).await.unwrap().unwrap();
+        assert!(row.last_used_at.is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_answer_works_once() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let cookie = web.fresh_session(&team.owner).await;
+        let mut phone = Phone::new();
+        add(&web, &cookie, &mut phone, "Phone").await.is(200);
+        let body = answer(&web, &mut phone, HOME).await;
+        web.call("", "POST /sign-in/passkey", body.clone()).await.is(200);
+        web.call("", "POST /sign-in/passkey", body).await.fails(401, "signed_out");
+
+        let late = answer(&web, &mut phone, HOME).await;
+        team.clock.advance(std::time::Duration::from_secs(5 * 60));
+        web.call("", "POST /sign-in/passkey", late).await.fails(401, "signed_out");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn wrong_answers_are_refused() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let owner = web.fresh_session(&team.owner).await;
+        let member = web.fresh_session(&team.member).await;
+        let (mut phone, mut other) = (Phone::new(), Phone::new());
+        add(&web, &owner, &mut phone, "Phone").await.is(200);
+        add(&web, &member, &mut other, "Other").await.is(200);
+        let refused = async |body: Value| {
+            web.call("", "POST /sign-in/passkey", body).await.fails(401, "signed_out");
+        };
+        // An app on a domain below ours asked for it.
+        refused(answer(&web, &mut phone, "https://evil.deploy.example.com").await).await;
+        // It says that it is somebody else's.
+        let mut stolen = answer(&web, &mut other, HOME).await;
+        stolen["credential"]["response"]["userHandle"] = phone.user_handle.clone();
+        refused(stolen).await;
+        // The challenge of adding a passkey is not one for signing in.
+        let start = web.call(&owner, "POST /me/passkeys/start", Value::Null).await.is(200);
+        let mut mixed = answer(&web, &mut phone, HOME).await;
+        mixed["challenge_id"] = start["id"].clone();
+        refused(mixed).await;
+        refused(json!({ "challenge_id": "x", "credential": {} })).await;
+
+        let user = users::Entity::find_by_id(&team.owner.id).one(db.read()).await.unwrap();
+        let mut user = user.unwrap().into_active_model();
+        user.disabled_at = Set(Some(1));
+        let tx = db.begin_write().await.unwrap();
+        user.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        refused(answer(&web, &mut phone, HOME).await).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_passkey_is_added_only_by_who_asked_for_it() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.fresh_session(&team.owner).await;
+        let member = web.fresh_session(&team.member).await;
+        let start = web.call(&owner, "POST /me/passkeys/start", Value::Null).await.is(200);
+        let credential = Phone::new().make(HOME, &start["options"]);
+        let body = json!({ "challenge_id": start["id"], "name": "x", "credential": credential });
+        web.call(&member, "POST /me/passkeys", body.clone()).await.fails(400, "invalid");
+        web.call(&owner, "POST /me/passkeys", body.clone()).await.is(200);
+        web.call(&owner, "POST /me/passkeys", body).await.fails(409, "conflict");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_passkey_can_be_removed_but_not_the_last_way_in() {
+    both(|db| async move {
+        // The people of a test team have no password.
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.fresh_session(&team.owner).await;
+        let member = web.fresh_session(&team.member).await;
+        let (mut first, mut second) = (Phone::new(), Phone::new());
+        let id = |done: Value| done["id"].as_str().unwrap().to_owned();
+        let first_id = id(add(&web, &owner, &mut first, "First").await.is(200));
+        let remove = format!("DELETE /me/passkeys/{first_id}");
+        web.call(&owner, &remove, Value::Null).await.fails(409, "conflict");
+        add(&web, &owner, &mut second, "Second").await.is(200);
+        web.call(&member, &remove, Value::Null).await.fails(404, "not_found");
+        web.call(&owner, &remove, Value::Null).await.is(200);
+        let body = answer(&web, &mut first, HOME).await;
+        web.call("", "POST /sign-in/passkey", body).await.fails(401, "signed_out");
+        let body = answer(&web, &mut second, HOME).await;
+        web.call("", "POST /sign-in/passkey", body).await.is(200);
+    })
+    .await;
+}

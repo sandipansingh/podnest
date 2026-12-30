@@ -1,0 +1,345 @@
+//! Your own account: password, sessions and two-factor codes.
+
+mod common;
+
+use std::{sync::Arc, time::Duration};
+
+use common::{Reply, Web};
+use podnest_api::guard;
+use podnest_core::{Clock, SystemClock, TestClock};
+use podnest_db::{
+    Db,
+    entities::{audit_events, undo_steps, users},
+    sea_orm::EntityTrait,
+    testing::both,
+};
+use serde_json::{Value, json};
+
+const EMAIL: &str = "ada@example.com";
+const PASSWORD: &str = "correct horse battery";
+const MINUTE: Duration = Duration::from_secs(60);
+
+struct Ada {
+    web: Web,
+    clock: Arc<TestClock>,
+}
+
+fn kept(reply: &Reply) -> String {
+    reply.cookie.as_ref().expect("a cookie").split(';').next().unwrap().to_owned()
+}
+
+fn code(secret: &str, now_ms: i64) -> String {
+    let secret = totp_rs::Secret::try_from_base32(secret).unwrap();
+    let totp = totp_rs::Builder::new().with_secret(secret).build_noncompliant();
+    totp.generate(now_ms as u64 / 1000).to_string()
+}
+
+impl Ada {
+    /// An install with one account and a clock that only moves when told to.
+    async fn new(db: Db) -> Self {
+        let (web, token) = Web::fresh(db).await;
+        let new = json!({ "token": token, "email": EMAIL, "name": "Ada", "password": PASSWORD });
+        web.call("", "POST /setup", new).await.is(201);
+        let clock = Arc::new(TestClock::new(SystemClock.now_ms()));
+        let mut cx = web.cx.clone();
+        cx.clock = clock.clone();
+        Self { web: Web::new(&cx), clock }
+    }
+
+    async fn post(&self, cookie: &str, path: &str, body: Value) -> Reply {
+        self.web.call(cookie, &format!("POST {path}"), body).await
+    }
+
+    async fn try_password(&self, password: &str) -> Reply {
+        self.post("", "/sign-in", json!({ "email": EMAIL, "password": password })).await
+    }
+
+    async fn sign_in(&self) -> String {
+        let done = self.try_password(PASSWORD).await;
+        assert_eq!(done.status, 200, "{}", done.text);
+        kept(&done)
+    }
+
+    fn code(&self, secret: &str) -> String {
+        code(secret, self.clock.now_ms())
+    }
+
+    /// Switches two-factor codes on. Returns the secret and the recovery codes.
+    async fn two_factor(&self, cookie: &str) -> (String, Vec<String>) {
+        let new = self.post(cookie, "/me/two-factor", Value::Null).await.is(200);
+        let secret = new["secret"].as_str().unwrap().to_owned();
+        let confirm = json!({ "id": new["id"], "code": self.code(&secret) });
+        let done = self.post(cookie, "/me/two-factor/confirm", confirm).await.is(200);
+        let codes = serde_json::from_value(done["recovery_codes"].clone()).unwrap();
+        self.clock.advance(MINUTE); // The next code is a new one.
+        (secret, codes)
+    }
+
+    /// The first step of signing in, when a code is needed after it.
+    async fn ticket(&self) -> Value {
+        let first = self.try_password(PASSWORD).await;
+        assert!(first.cookie.is_none());
+        first.is(202)["ticket"].clone()
+    }
+
+    async fn try_code(&self, code: &str) -> Reply {
+        let ticket = self.ticket().await;
+        self.post("", "/sign-in/two-factor", json!({ "ticket": ticket, "code": code })).await
+    }
+}
+
+#[tokio::test]
+async fn changing_the_password_ends_the_other_sessions() {
+    both(|db| async move {
+        let ada = Ada::new(db.clone()).await;
+        let (here, elsewhere) = (ada.sign_in().await, ada.sign_in().await);
+        let change = |current: &str, new: &str| json!({ "current": current, "new": new });
+
+        let wrong = change("not it at all", "a new long password");
+        let wrong = ada.post(&here, "/me/password", wrong).await.is(400);
+        assert_eq!(wrong["error"]["field"], "current");
+        let short = ada.post(&here, "/me/password", change(PASSWORD, "short")).await.is(400);
+        assert_eq!(short["error"]["field"], "new");
+
+        let new = change(PASSWORD, "a new long password");
+        let plan = ada.post(&here, "/me/password?plan=true", new.clone()).await.is(200);
+        assert_eq!(plan["change"]["warnings"], json!(["You are signed out everywhere else."]));
+        ada.try_password(PASSWORD).await.is(200);
+        let done = ada.post(&here, "/me/password", new).await.is(200);
+
+        ada.web.call(&here, "GET /me", Value::Null).await.is(200);
+        ada.web.call(&elsewhere, "GET /me", Value::Null).await.fails(401, "signed_out");
+        ada.try_password(PASSWORD).await.fails(401, "signed_out");
+        ada.try_password("a new long password").await.is(200);
+
+        let undo = format!("/audit-events/{}/undo", done["audit_event_id"].as_str().unwrap());
+        ada.post(&here, &undo, Value::Null).await.fails(409, "conflict");
+        let events = audit_events::Entity::find().all(db.read()).await.unwrap();
+        let steps = undo_steps::Entity::find().all(db.read()).await.unwrap();
+        let text = format!("{events:?}{steps:?}");
+        assert!(events.iter().any(|event| event.action == "me.change_password"));
+        assert!(!text.contains("a new long password") && !text.contains("$argon2"), "{text}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_current_password_cannot_be_guessed_from_an_open_session() {
+    both(|db| async move {
+        let ada = Ada::new(db).await;
+        let here = ada.sign_in().await;
+        let guess = |current: &str| json!({ "current": current, "new": "a new long password" });
+        for _ in 0..10 {
+            ada.post(&here, "/me/password", guess("wrong")).await.fails(400, "invalid");
+        }
+        ada.post(&here, "/me/password", guess(PASSWORD)).await.fails(429, "too_many");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn sessions_are_listed_and_ended() {
+    both(|db| async move {
+        let ada = Ada::new(db).await;
+        let (here, elsewhere) = (ada.sign_in().await, ada.sign_in().await);
+        ada.clock.advance(10 * MINUTE);
+        ada.web.call(&here, "GET /me", Value::Null).await.is(200);
+        let list = ada.web.call(&here, "GET /me/sessions", Value::Null).await.is(200);
+        let items = list["items"].as_array().unwrap();
+        // The first one is from the setup.
+        assert_eq!(items.len(), 3);
+        let current: Vec<_> = items.iter().filter(|item| item["current"] == true).collect();
+        assert_eq!(current.len(), 1);
+        assert_eq!(current[0]["last_seen_at"], ada.clock.now_ms());
+
+        for item in items.iter().filter(|item| item["current"] == false) {
+            let line = format!("DELETE /me/sessions/{}", item["id"].as_str().unwrap());
+            ada.web.call(&here, &line, Value::Null).await.is(200);
+        }
+        ada.web.call(&elsewhere, "GET /me", Value::Null).await.fails(401, "signed_out");
+        ada.web.call(&here, "GET /me", Value::Null).await.is(200);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn nobody_ends_the_session_of_someone_else() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let member = web.session(&team.member).await;
+        let list = web.call(&member, "GET /me/sessions", Value::Null).await.is(200);
+        assert_eq!(list["items"].as_array().unwrap().len(), 1);
+        let line = format!("DELETE /me/sessions/{}", list["items"][0]["id"].as_str().unwrap());
+        web.call(&owner, &line, Value::Null).await.fails(404, "not_found");
+        web.call(&member, "GET /me", Value::Null).await.is(200);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn signing_in_again_replaces_the_session_of_this_browser() {
+    both(|db| async move {
+        let ada = Ada::new(db).await;
+        let old = ada.sign_in().await;
+        let body = json!({ "email": EMAIL, "password": PASSWORD });
+        let new = kept(&ada.post(&old, "/sign-in", body).await);
+        ada.web.call(&old, "GET /me", Value::Null).await.fails(401, "signed_out");
+        ada.web.call(&new, "GET /me", Value::Null).await.is(200);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn two_factor_codes_are_asked_for_after_the_password() {
+    both(|db| async move {
+        let ada = Ada::new(db.clone()).await;
+        let here = ada.sign_in().await;
+        let new = ada.post(&here, "/me/two-factor", Value::Null).await.is(200);
+        let secret = new["secret"].as_str().unwrap();
+        let url = new["url"].as_str().unwrap();
+        assert!(url.starts_with("otpauth://totp/Podnest") && url.contains(secret), "{url}");
+        // Nothing is asked for until a first code was right.
+        ada.sign_in().await;
+        let wrong = json!({ "id": new["id"], "code": "000000" });
+        ada.post(&here, "/me/two-factor/confirm", wrong).await.fails(400, "invalid");
+        let right = json!({ "id": new["id"], "code": ada.code(secret) });
+        let done = ada.post(&here, "/me/two-factor/confirm", right.clone()).await.is(200);
+        assert_eq!(done["recovery_codes"].as_array().unwrap().len(), 10);
+        ada.post(&here, "/me/two-factor/confirm", right).await.fails(409, "conflict");
+        ada.post(&here, "/me/two-factor", Value::Null).await.fails(409, "conflict");
+        assert_eq!(ada.web.call(&here, "GET /me", Value::Null).await.is(200)["two_factor"], true);
+
+        // The code that switched it on is used up, and so is every other one after its sign-in.
+        ada.try_code(&ada.code(secret)).await.fails(401, "signed_out");
+        ada.clock.advance(MINUTE);
+        let done = ada.try_code(&ada.code(secret)).await;
+        let there = kept(&done);
+        done.is(200);
+        ada.web.call(&there, "GET /me", Value::Null).await.is(200);
+        ada.try_code(&ada.code(secret)).await.fails(401, "signed_out");
+        ada.try_password("wrong").await.fails(401, "signed_out");
+
+        let user = users::Entity::find().one(db.read()).await.unwrap().unwrap();
+        assert!(!user.totp_sealed.unwrap().as_str().contains(secret));
+        let events = audit_events::Entity::find().all(db.read()).await.unwrap();
+        let steps = undo_steps::Entity::find().all(db.read()).await.unwrap();
+        assert!(events.iter().any(|event| event.action == "sign_in.wrong_code"));
+        assert!(!format!("{events:?}{steps:?}").contains(secret));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn two_sign_ins_at_once_cannot_share_a_code() {
+    both(|db| async move {
+        let ada = Ada::new(db).await;
+        let here = ada.sign_in().await;
+        let (secret, _) = ada.two_factor(&here).await;
+        let code = ada.code(&secret);
+        let (a, b) = tokio::join!(ada.try_code(&code), ada.try_code(&code));
+        let mut answers = [a.status, b.status];
+        answers.sort();
+        assert_eq!(answers, [200, 401]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_recovery_code_works_once() {
+    both(|db| async move {
+        let ada = Ada::new(db.clone()).await;
+        let here = ada.sign_in().await;
+        let (_, codes) = ada.two_factor(&here).await;
+        // As people type it.
+        let typed = codes[3].to_uppercase().replace('-', " ");
+        ada.try_code(&typed).await.is(200);
+        ada.try_code(&codes[3]).await.fails(401, "signed_out");
+        ada.try_code(&codes[4]).await.is(200);
+
+        let new = ada.post(&here, "/me/two-factor/recovery-codes", Value::Null).await.is(200);
+        ada.try_code(&codes[5]).await.fails(401, "signed_out");
+        ada.try_code(new["recovery_codes"][0].as_str().unwrap()).await.is(200);
+        let events = audit_events::Entity::find().all(db.read()).await.unwrap();
+        assert!(!format!("{events:?}").contains(&codes[5]));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn wrong_codes_are_limited_also_with_new_tickets() {
+    both(|db| async move {
+        let ada = Ada::new(db).await;
+        let here = ada.sign_in().await;
+        let (secret, _) = ada.two_factor(&here).await;
+        for _ in 0..10 {
+            ada.try_code("12345").await.fails(401, "signed_out");
+        }
+        ada.try_code(&ada.code(&secret)).await.fails(429, "too_many");
+        ada.clock.advance(16 * MINUTE);
+        ada.try_code(&ada.code(&secret)).await.is(200);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_ticket_ends_after_five_minutes_and_with_the_password() {
+    both(|db| async move {
+        let ada = Ada::new(db).await;
+        let here = ada.sign_in().await;
+        let (secret, _) = ada.two_factor(&here).await;
+        let send = async |ticket: Value| {
+            let body = json!({ "ticket": ticket, "code": ada.code(&secret) });
+            ada.post("", "/sign-in/two-factor", body).await
+        };
+        send(json!("v1:made-up")).await.fails(401, "signed_out");
+        let ticket = ada.ticket().await;
+        ada.clock.advance(5 * MINUTE);
+        send(ticket).await.fails(401, "signed_out");
+
+        let ticket = ada.ticket().await;
+        let new = json!({ "current": PASSWORD, "new": "a new long password" });
+        ada.post(&here, "/me/password", new).await.is(200);
+        send(ticket).await.fails(401, "signed_out");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn changing_how_you_sign_in_needs_a_fresh_sign_in() {
+    both(|db| async move {
+        let ada = Ada::new(db).await;
+        let here = ada.sign_in().await;
+        ada.two_factor(&here).await;
+        ada.clock.advance(10 * MINUTE);
+        for line in [
+            "DELETE /me/two-factor",
+            "POST /me/two-factor",
+            "POST /me/two-factor/recovery-codes",
+            "POST /me/passkeys/start",
+        ] {
+            ada.web.call(&here, line, Value::Null).await.fails(403, "sign_in_again");
+        }
+        ada.web.call("", "DELETE /me/two-factor", Value::Null).await.fails(401, "signed_out");
+        ada.web.call(&here, "GET /me", Value::Null).await.is(200);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn two_factor_codes_can_be_switched_off() {
+    both(|db| async move {
+        let ada = Ada::new(db).await;
+        let here = ada.sign_in().await;
+        ada.two_factor(&here).await;
+        ada.web.call(&here, "DELETE /me/two-factor", Value::Null).await.is(200);
+        ada.sign_in().await;
+        ada.web.call(&here, "DELETE /me/two-factor", Value::Null).await.fails(409, "conflict");
+    })
+    .await;
+}
+
+#[test]
+fn the_cookie_is_only_for_this_address() {
+    assert!(guard::SESSION_COOKIE.starts_with("__Host-"));
+}
