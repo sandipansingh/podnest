@@ -104,7 +104,7 @@ register_action!(CreateEnvVar);
 impl Action for CreateEnvVar {
     const NAME: &'static str = "env_vars.create";
     const PERMISSION: &'static str = "env_vars.create";
-    const RISK: Risk = Risk::Safe;
+    const RISK: Risk = Risk::Risky;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -176,7 +176,7 @@ register_action!(ChangeEnvVar);
 impl Action for ChangeEnvVar {
     const NAME: &'static str = "env_vars.change";
     const PERMISSION: &'static str = "env_vars.update";
-    const RISK: Risk = Risk::Safe;
+    const RISK: Risk = Risk::Risky;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {

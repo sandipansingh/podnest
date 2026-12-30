@@ -196,7 +196,7 @@ register_action!(RestoreProject);
 impl Action for RestoreProject {
     const NAME: &'static str = "projects.restore";
     const PERMISSION: &'static str = "projects.delete";
-    const RISK: Risk = Risk::Safe;
+    const RISK: Risk = Risk::Risky;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
