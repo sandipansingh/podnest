@@ -22,12 +22,17 @@ use crate::{Action, Change, Cx, Risk, Target, Undo, instance_team, register_acti
 const KNOWN: &[(&str, Kind)] = &[
     // The risky actions an AI may do without approval.
     ("mcp.allowed_actions", Kind::Texts),
+    // Whether the /metrics page for Prometheus answers. Off when missing.
+    ("metrics.enabled", Kind::Switch),
+    // Whether usage of servers and services is measured. Off when missing.
+    ("monitoring.enabled", Kind::Switch),
     // Shown at the top of the dashboard.
     ("name", Kind::Text),
 ];
 
 #[derive(Clone, Copy)]
 enum Kind {
+    Switch,
     Text,
     Texts,
 }
@@ -75,6 +80,7 @@ impl Action for ChangeSettings {
             let fits = match kind {
                 None => return Err(Error::invalid(name, format!("There is no setting {name}."))),
                 Some(_) if value.is_null() => true,
+                Some(Kind::Switch) => value.is_boolean(),
                 Some(Kind::Text) => value.is_string(),
                 Some(Kind::Texts) => texts(value),
             };
