@@ -5,13 +5,13 @@ mod monitoring_common;
 use std::{sync::atomic::Ordering, time::Duration};
 
 use monitoring_common::{GB, Install, answer};
+use podnest_actions::areas::notifications;
 use podnest_db::{
-    entities::{alerts, domains, services, uptime_checks},
+    entities::{alerts, domains, jobs, services, uptime_checks},
     kinds::AlertState,
     sea_orm::{EntityTrait, PaginatorTrait, sea_query::Expr},
     testing::both,
 };
-use podnest_engine::monitoring::notify;
 use podnest_integrations::notifications::{Fact, Level, Notice};
 use serde_json::json;
 
@@ -251,7 +251,7 @@ async fn any_area_can_send_a_message_and_it_arrives_unchanged() {
     both(async |db| {
         let install = Install::new(db).await;
         let tx = install.db.begin_write().await.unwrap();
-        notify::send(&tx, &install.clock, &install.team_id, &notice()).await.unwrap();
+        notifications::send(&tx, &install.clock, &install.team_id, &notice()).await.unwrap();
         tx.commit().await.unwrap();
         assert_eq!(install.work().await, 1);
         let request = &install.webhook.received_requests().await.unwrap()[0];
@@ -271,7 +271,7 @@ async fn a_target_only_gets_the_events_it_asked_for() {
         }
         install.add_target(&url, json!(["deploy.failed", "deploy.*"])).await;
         let tx = install.db.begin_write().await.unwrap();
-        notify::send(&tx, &install.clock, &install.team_id, &notice()).await.unwrap();
+        notifications::send(&tx, &install.clock, &install.team_id, &notice()).await.unwrap();
         tx.commit().await.unwrap();
         // The first target gets everything.
         assert_eq!(install.work().await, 3);
@@ -285,7 +285,7 @@ async fn a_message_that_does_not_arrive_is_tried_again() {
         let install = Install::new(db).await;
         answer(&install.webhook, 503).await;
         let tx = install.db.begin_write().await.unwrap();
-        notify::send(&tx, &install.clock, &install.team_id, &notice()).await.unwrap();
+        notifications::send(&tx, &install.clock, &install.team_id, &notice()).await.unwrap();
         tx.commit().await.unwrap();
         assert_eq!(install.work().await, 1);
         assert_eq!(install.work().await, 0, "not right away");
@@ -297,7 +297,7 @@ async fn a_message_that_does_not_arrive_is_tried_again() {
         // It does not go on for ever.
         answer(&install.webhook, 503).await;
         let tx = install.db.begin_write().await.unwrap();
-        notify::send(&tx, &install.clock, &install.team_id, &notice()).await.unwrap();
+        notifications::send(&tx, &install.clock, &install.team_id, &notice()).await.unwrap();
         tx.commit().await.unwrap();
         let mut tries = 0;
         for _ in 0..10 {
@@ -305,6 +305,31 @@ async fn a_message_that_does_not_arrive_is_tried_again() {
             install.clock.advance(Duration::from_secs(60 * 60));
         }
         assert_eq!(tries, 4);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_test_message_is_sent_once_and_the_reason_can_be_shown() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        answer(&install.webhook, 503).await;
+        let target_id = install.add_target(&install.webhook.uri(), json!([])).await;
+        let payload = notifications::Payload {
+            handler: notifications::HANDLER.into(),
+            target_id,
+            failed_tries: 0,
+            once: true,
+            notice: serde_json::to_value(notice()).unwrap(),
+        };
+        let tx = install.db.begin_write().await.unwrap();
+        let id = notifications::enqueue(&tx, payload, 0).await.unwrap();
+        tx.commit().await.unwrap();
+        install.work().await;
+        install.clock.advance(Duration::from_secs(60 * 60));
+        assert_eq!(install.work().await, 0);
+        let job = jobs::Entity::find_by_id(id).one(install.db.read()).await.unwrap().unwrap();
+        assert_eq!(job.error.unwrap(), "Webhook answered with the error 503.");
     })
     .await;
 }
