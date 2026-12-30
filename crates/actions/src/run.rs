@@ -106,7 +106,7 @@ pub(crate) enum Stop {
     /// The permission is missing. This is recorded.
     Refused {
         event: String,
-        target: Target,
+        target: Box<Target>,
         error: Error,
     },
     /// A plan that can no longer be carried out.
