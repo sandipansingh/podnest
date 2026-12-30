@@ -1,0 +1,194 @@
+//! What a container may not ask for, checked before Docker sees it.
+
+use std::path::{Component, Path, PathBuf};
+
+use podnest_core::{ContainerSpec, Error, Result};
+
+/// Docker refuses less than this.
+const LEAST_MEMORY_MB: u64 = 6;
+
+/// Folders of the server that lead to control of it, or to the data of other apps.
+const PRIVATE: &[&str] = &[
+    "/bin",
+    "/boot",
+    "/dev",
+    "/etc",
+    "/lib",
+    "/lib64",
+    "/opt/podnest",
+    "/proc",
+    "/root",
+    "/run",
+    "/sbin",
+    "/sys",
+    "/usr",
+    "/var/lib/containerd",
+    "/var/lib/docker",
+    "/var/lib/podnest",
+    "/var/spool/cron",
+];
+
+/// Harmless files inside them that many ready-made services ask for.
+const ALLOWED: &[&str] = &["/etc/localtime", "/etc/timezone"];
+
+/// `private` adds the folders of this install to the built-in ones.
+pub fn check(spec: &ContainerSpec, private: &[PathBuf]) -> Result<()> {
+    check_name("name", &spec.name)?;
+    for alias in &spec.aliases {
+        check_name("aliases", alias)?;
+    }
+    if spec.memory_mb < LEAST_MEMORY_MB {
+        return Err(Error::invalid("memory_mb", "An app needs a memory limit of at least 6 MB."));
+    }
+    for (name, value) in &spec.env {
+        // Checked here because Docker's own message about these repeats the value.
+        if name.is_empty() || name.contains(['=', '\0']) || value.expose().contains('\0') {
+            return Err(Error::invalid(
+                "env",
+                format!(
+                    "The variable \"{}\" has a name or value no app can receive.",
+                    name.escape_debug()
+                ),
+            ));
+        }
+    }
+    for mount in &spec.mounts {
+        if mount.source.starts_with('/') {
+            check_folder(&mount.source, private)?;
+        } else {
+            check_volume(&mount.source)?;
+        }
+    }
+    Ok(())
+}
+
+fn is_plain(name: &str, also: &[char]) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || also.contains(&c))
+}
+
+fn check_name(field: &str, name: &str) -> Result<()> {
+    if !is_plain(name, &['-', '_']) {
+        return Err(Error::invalid(
+            field,
+            format!("\"{name}\" cannot be a container's name. Use letters, digits, - and _."),
+        ));
+    }
+    // Docker compares names without looking at capitals.
+    if name.to_ascii_lowercase().starts_with("podnest-") {
+        return Err(Error::invalid(
+            field,
+            format!("\"{name}\" cannot be used, because podnest- is kept for Podnest's own parts."),
+        ));
+    }
+    Ok(())
+}
+
+fn check_volume(name: &str) -> Result<()> {
+    if is_plain(name, &['-', '_', '.']) {
+        return Ok(());
+    }
+    Err(Error::invalid(
+        "mounts",
+        format!("\"{name}\" is neither a volume's name nor a folder that starts with /."),
+    ))
+}
+
+fn check_folder(source: &str, private: &[PathBuf]) -> Result<()> {
+    let refuse = || {
+        Err(Error::invalid(
+            "mounts",
+            format!("An app cannot use the server's folder {source}, because it is private."),
+        ))
+    };
+    let Some(folder) = plain_path(source) else { return refuse() };
+    if ALLOWED.iter().any(|allowed| folder == Path::new(allowed)) {
+        return Ok(());
+    }
+    let private = PRIVATE.iter().map(PathBuf::from).chain(private.iter().cloned());
+    for private in private.filter_map(|path| plain_path(path.to_str()?)) {
+        // A folder around a private one shows it too.
+        if folder.starts_with(&private) || private.starts_with(&folder) {
+            return refuse();
+        }
+    }
+    Ok(())
+}
+
+/// The path without `.` and double slashes, or `None` if it goes upwards. The usual links are
+/// followed by hand, because the server's folders cannot be seen from inside engine's container.
+fn plain_path(path: &str) -> Option<PathBuf> {
+    let mut plain = PathBuf::new();
+    for part in Path::new(path).components() {
+        match part {
+            Component::ParentDir => return None,
+            Component::CurDir => {}
+            part => plain.push(part),
+        }
+    }
+    match plain.strip_prefix("/var/run") {
+        Ok(rest) => Some(Path::new("/run").join(rest)),
+        Err(_) => Some(plain),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use podnest_core::Mount;
+
+    use super::*;
+
+    fn mounting(source: &str) -> Result<()> {
+        let mount = Mount { source: source.into(), target: "/x".into(), read_only: true };
+        let spec = ContainerSpec {
+            name: "app".into(),
+            memory_mb: 64,
+            mounts: vec![mount],
+            ..Default::default()
+        };
+        check(&spec, &["/srv/podnest/data".into()])
+    }
+
+    #[test]
+    fn folders_that_control_the_server_cannot_be_mounted() {
+        for source in [
+            "/",
+            "/var",
+            "/var/run/docker.sock",
+            "/run/docker.sock",
+            "//run/./docker.sock",
+            "/srv/x/../../run/docker.sock",
+            "/etc/shadow",
+            "/proc/1/root",
+            "/var/lib/docker/volumes/other/_data",
+            "/srv",
+            "/srv/podnest",
+            "/srv/podnest/data/secret.key",
+        ] {
+            assert_eq!(mounting(source).unwrap_err().code(), "invalid", "{source}");
+        }
+    }
+
+    #[test]
+    fn other_folders_and_volumes_can_be_mounted() {
+        for source in ["/mnt/films", "/srv/podnest-films", "/etc/localtime", "vol_01abc", "my.data"]
+        {
+            mounting(source).unwrap();
+        }
+        for source in ["", "../x", "a/b", "a:b", ".hidden"] {
+            assert_eq!(mounting(source).unwrap_err().code(), "invalid", "{source}");
+        }
+    }
+
+    #[test]
+    fn podnests_own_names_are_kept_for_podnest() {
+        for name in ["podnest-web", "Podnest-Caddy", "a.b", "", "-a", "a b", "é"] {
+            let spec = ContainerSpec { name: name.into(), memory_mb: 64, ..Default::default() };
+            assert_eq!(check(&spec, &[]).unwrap_err().code(), "invalid", "{name}");
+        }
+        for name in ["my-shop", "Web_1", "podnest", "0a"] {
+            let spec = ContainerSpec { name: name.into(), memory_mb: 64, ..Default::default() };
+            check(&spec, &[]).unwrap();
+        }
+    }
+}
