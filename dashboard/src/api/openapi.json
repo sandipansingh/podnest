@@ -3193,6 +3193,18 @@
                     "null"
                   ]
                 },
+                "environment_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "environment_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "expires_at": {
                   "format": "int64",
                   "type": "integer"
@@ -3203,8 +3215,37 @@
                 "preview": {
                   "description": "`before`, `after` and `warnings`."
                 },
+                "project_id": {
+                  "description": "Empty if the change is not about one project.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "project_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "state": {
                   "$ref": "#/components/schemas/PlanState"
+                },
+                "target_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "target_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "target_type": {
+                  "description": "The one item that changes, such as a `project`. Names are those from when the plan was made.",
+                  "type": "string"
                 },
                 "team_id": {
                   "type": "string"
@@ -3213,6 +3254,7 @@
               "required": [
                 "id",
                 "team_id",
+                "target_type",
                 "actor_type",
                 "actor_id",
                 "action",
@@ -3447,6 +3489,18 @@
               "null"
             ]
           },
+          "environment_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "expires_at": {
             "format": "int64",
             "type": "integer"
@@ -3457,8 +3511,37 @@
           "preview": {
             "description": "`before`, `after` and `warnings`."
           },
+          "project_id": {
+            "description": "Empty if the change is not about one project.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "state": {
             "$ref": "#/components/schemas/PlanState"
+          },
+          "target_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_type": {
+            "description": "The one item that changes, such as a `project`. Names are those from when the plan was made.",
+            "type": "string"
           },
           "team_id": {
             "type": "string"
@@ -3467,6 +3550,7 @@
         "required": [
           "id",
           "team_id",
+          "target_type",
           "actor_type",
           "actor_id",
           "action",

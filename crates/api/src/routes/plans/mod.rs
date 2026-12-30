@@ -34,6 +34,15 @@ pub fn routes() -> Routes {
 pub struct Plan {
     pub id: String,
     pub team_id: String,
+    /// Empty if the change is not about one project.
+    pub project_id: Option<String>,
+    pub project_name: Option<String>,
+    pub environment_id: Option<String>,
+    pub environment_name: Option<String>,
+    /// The one item that changes, such as a `project`. Names are those from when the plan was made.
+    pub target_type: String,
+    pub target_id: Option<String>,
+    pub target_name: Option<String>,
     pub actor_type: String,
     pub actor_id: String,
     pub action: String,
@@ -52,6 +61,13 @@ impl Plan {
         Self {
             id: row.id,
             team_id: row.team_id,
+            project_id: row.project_id,
+            project_name: row.project_name,
+            environment_id: row.environment_id,
+            environment_name: row.environment_name,
+            target_type: row.target_type,
+            target_id: row.target_id,
+            target_name: row.target_name,
             actor_type: row.actor_type,
             actor_id: row.actor_id,
             action: row.action,
@@ -68,8 +84,8 @@ impl Plan {
 fn require_read(caller: &Caller, plan: &plans::Model) -> Result<(), Error> {
     let target = Target {
         team_id: plan.team_id.clone(),
-        project_id: None,
-        environment_id: None,
+        project_id: plan.project_id.clone(),
+        environment_id: plan.environment_id.clone(),
         kind: "plan",
         id: Some(plan.id.clone()),
     };

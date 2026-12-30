@@ -531,9 +531,19 @@ CREATE TABLE undo_steps (
 );
 CREATE INDEX undo_steps_undone_by_event_id ON undo_steps (undone_by_event_id);
 
+-- What a plan changes and where that is, as it was when the plan was made. `project_id` and
+-- `environment_id` also say who may see it. None of the IDs is a link, because a plan stays after
+-- its item is gone, and may be about one that does not exist yet.
 CREATE TABLE plans (
     id TEXT NOT NULL PRIMARY KEY,
     team_id TEXT NOT NULL REFERENCES teams (id) ON DELETE CASCADE,
+    project_id TEXT,
+    project_name TEXT,
+    environment_id TEXT,
+    environment_name TEXT,
+    target_type TEXT NOT NULL,
+    target_id TEXT,
+    target_name TEXT,
     actor_type TEXT NOT NULL,
     actor_id TEXT NOT NULL,
     action TEXT NOT NULL,

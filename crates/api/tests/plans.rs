@@ -5,12 +5,12 @@ mod common;
 use std::time::Duration;
 
 use common::{Reply, Web, request};
-use podnest_actions::testing::Team;
+use podnest_actions::{ROLE_ADMIN, testing::Team};
 use podnest_api::guard;
 use podnest_core::new_id;
 use podnest_db::{
-    entities::{api_keys, plans},
-    sea_orm::{ActiveValue::Set, EntityTrait},
+    entities::{api_keys, members, plans},
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
     testing::both,
     values::Json,
 };
@@ -208,7 +208,8 @@ async fn a_plan_is_seen_by_its_team_and_by_the_key_that_made_it() {
         let owner = web.session(&team.owner).await;
         let project = web.new_project(&owner, &team, "Shop").await;
         let ai = new_key(&web, &team, Some(&project)).await;
-        let second = new_key(&web, &team, Some(&project)).await;
+        let blog = web.new_project(&owner, &team, "Blog").await;
+        let second = new_key(&web, &team, Some(&blog)).await;
         let plan = ask(&web, &ai, &format!("DELETE /projects/{project}"), Value::Null).await;
         let line = format!("GET /plans/{plan}");
 
@@ -226,6 +227,87 @@ async fn a_plan_is_seen_by_its_team_and_by_the_key_that_made_it() {
         let list = with_key(&web, &second, true, "GET /plans", Value::Null).await.is(200);
         assert_eq!(ids(&list), Vec::<&str>::new());
         web.call(&owner, "GET /plans/plan_nope", Value::Null).await.fails(404, "not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_role_for_one_project_reaches_only_the_plans_of_that_project() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let owner = web.session(&team.owner).await;
+        let ai = new_key(&web, &team, None).await;
+        let shop = web.new_project(&owner, &team, "Shop").await;
+        let blog = web.new_project(&owner, &team, "Blog").await;
+        let tx = db.begin_write().await.unwrap();
+        members::Entity::update_many()
+            .col_expr(members::Column::RoleId, Expr::value(ROLE_ADMIN))
+            .col_expr(members::Column::ProjectId, Expr::value(shop.clone()))
+            .filter(members::Column::UserId.eq(&team.member.id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let person = web.session(&team.member).await;
+
+        let delete = |project: &str| format!("DELETE /projects/{project}");
+        let first = ask(&web, &ai, &delete(&shop), Value::Null).await;
+        let hidden = ask(&web, &ai, &delete(&blog), Value::Null).await;
+        let whole_team = json!({ "values": { "name": "Our server" } });
+        let settings = ask(&web, &ai, "PATCH /settings", whole_team).await;
+
+        let list = web.call(&person, "GET /plans", Value::Null).await.is(200);
+        assert_eq!(ids(&list), [&first]);
+        assert_eq!(list["items"][0]["project_id"], json!(shop));
+        web.call(&person, &format!("GET /plans/{first}"), Value::Null).await.is(200);
+        for plan in [&hidden, &settings] {
+            let one = format!("GET /plans/{plan}");
+            web.call(&person, &one, Value::Null).await.fails(403, "forbidden");
+            for decision in ["approve", "reject"] {
+                let line = format!("POST /plans/{plan}/{decision}");
+                web.call(&person, &line, Value::Null).await.fails(403, "forbidden");
+            }
+        }
+        web.call(&person, &format!("POST /plans/{first}/reject"), Value::Null).await.is(200);
+        let again = ask(&web, &ai, &delete(&shop), Value::Null).await;
+        web.call(&person, &format!("POST /plans/{again}/approve"), Value::Null).await.is(200);
+
+        let list = web.call(&owner, "GET /plans", Value::Null).await.is(200);
+        assert_eq!(ids(&list), [&again, &settings, &hidden, &first]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_plan_names_the_one_item_it_changes() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let ai = new_key(&web, &team, None).await;
+        web.new_project(&owner, &team, "Shop").await;
+        let second = web.new_project(&owner, &team, "Shop").await;
+        let plan = ask(&web, &ai, &format!("DELETE /projects/{second}"), Value::Null).await;
+        let settings = json!({ "values": { "name": "Our server" } });
+        let settings = ask(&web, &ai, "PATCH /settings", settings).await;
+
+        let shown = web.call(&owner, &format!("GET /plans/{plan}"), Value::Null).await.is(200);
+        assert_eq!(shown["target_type"], "project");
+        assert_eq!(shown["target_id"], json!(second));
+        assert_eq!(shown["target_name"], "Shop");
+        assert_eq!(shown["project_id"], json!(second));
+        assert_eq!(shown["project_name"], "Shop");
+        assert_eq!(shown["environment_id"], Value::Null);
+        // It is about no single item, so a setting called "name" is not taken for one.
+        let shown = web.call(&owner, &format!("GET /plans/{settings}"), Value::Null).await.is(200);
+        assert_eq!(shown["target_type"], "setting");
+        assert_eq!(shown["target_id"], Value::Null);
+        assert_eq!(shown["target_name"], Value::Null);
+
+        // The name stays what it was, also when the project has another one by now.
+        let rename = format!("PATCH /projects/{second}");
+        web.call(&owner, &rename, json!({ "name": "Blog" })).await.is(200);
+        let shown = web.call(&owner, &format!("GET /plans/{plan}"), Value::Null).await.is(200);
+        assert_eq!(shown["target_name"], "Shop");
     })
     .await;
 }

@@ -9,6 +9,15 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: String,
     pub team_id: String,
+    /// Where the change belongs. Empty means the whole team.
+    pub project_id: Option<String>,
+    pub project_name: Option<String>,
+    pub environment_id: Option<String>,
+    pub environment_name: Option<String>,
+    /// Such as `project`. The names are those from when the plan was made.
+    pub target_type: String,
+    pub target_id: Option<String>,
+    pub target_name: Option<String>,
     pub actor_type: String,
     pub actor_id: String,
     pub action: String,

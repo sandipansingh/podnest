@@ -3,9 +3,12 @@ use std::time::Duration;
 use podnest_core::{Error, OrInternal, Result, new_id};
 use podnest_db::{
     WriteTx,
-    entities::plans,
+    entities::{self, plans},
     kinds::PlanState,
-    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
+    sea_orm::{
+        ActiveValue::Set, ColumnTrait, EntityTrait, IdenStatic, Iterable, QueryFilter, QuerySelect,
+        sea_query::Expr,
+    },
     values::Json,
 };
 use serde::{Deserialize, Serialize};
@@ -40,6 +43,11 @@ pub(crate) async fn save<T>(
     change: Change,
 ) -> Result<Outcome<T>> {
     let id = new_id("plan");
+    let mut target_name = name_of(tx, target.id.as_deref()).await?;
+    if target_name.is_none() && target.id.is_some() {
+        // It does not exist yet, so only the change knows its name.
+        target_name = change.after["name"].as_str().map(str::to_owned);
+    }
     let name = action.entry().name;
     let now = cx.clock.now_ms();
     let asked = Asked { args: action.args()?, undo_of: undo_of.map(str::to_owned) };
@@ -47,6 +55,13 @@ pub(crate) async fn save<T>(
     plans::Entity::insert(plans::ActiveModel {
         id: Set(id.clone()),
         team_id: Set(target.team_id.clone()),
+        project_id: Set(target.project_id.clone()),
+        project_name: Set(name_of(tx, target.project_id.as_deref()).await?),
+        environment_id: Set(target.environment_id.clone()),
+        environment_name: Set(name_of(tx, target.environment_id.as_deref()).await?),
+        target_type: Set(target.kind.to_owned()),
+        target_id: Set(target.id.clone()),
+        target_name: Set(target_name),
         actor_type: Set(actor.kind.as_str().to_owned()),
         actor_id: Set(actor.id.clone()),
         action: Set(name.to_owned()),
@@ -60,6 +75,39 @@ pub(crate) async fn save<T>(
     .await?;
     record_at(tx, now, actor, &format!("{name}.waiting"), target, &change).await?;
     Ok(Outcome::Waiting { plan_id: id, change })
+}
+
+/// The name of whatever has this ID. IDs are unique across all tables, so new kinds of items are
+/// found without a list that every area has to keep up.
+async fn name_of(tx: &WriteTx, id: Option<&str>) -> Result<Option<String>> {
+    let Some(id) = id else { return Ok(None) };
+    macro_rules! look {
+        (main: $($table:ident),*) => {
+            $(
+                let column = |name: &str| {
+                    entities::$table::Column::iter().find(|column| column.as_str() == name)
+                };
+                // A domain has its host instead of a name.
+                if let (Some(key), Some(name)) =
+                    (column("id"), column("name").or_else(|| column("host")))
+                {
+                    let row = entities::$table::Entity::find()
+                        .select_only()
+                        .column(name)
+                        .filter(key.eq(id))
+                        .into_tuple::<Option<String>>()
+                        .one(&**tx)
+                        .await?;
+                    if let Some(name) = row {
+                        return Ok(name);
+                    }
+                }
+            )*
+        };
+        (usage: $($table:ident),*) => {};
+    }
+    podnest_db::each_table!(look);
+    Ok(None)
 }
 
 fn place(plan_id: &str) -> String {
@@ -109,7 +157,11 @@ async fn approve_in(
         Err(Stop::Failed(error)) => return Err(outdated(error)),
         Err(stop) => return Err(stop),
     };
-    if serde_json::to_value(&change).internal()? != plan.preview.0 {
+    let same_item = plan.target_type == target.kind
+        && plan.target_id == target.id
+        && plan.project_id == target.project_id
+        && plan.environment_id == target.environment_id;
+    if !same_item || serde_json::to_value(&change).internal()? != plan.preview.0 {
         return Err(outdated(Error::conflict(
             "Something changed since this was planned, so it was not done. Ask for it again.",
         )));
@@ -179,8 +231,8 @@ fn require_person(actor: &Actor, access: &Access, target: &Target) -> Result<(),
 fn plan_target(plan: &plans::Model) -> Target {
     Target {
         team_id: plan.team_id.clone(),
-        project_id: None,
-        environment_id: None,
+        project_id: plan.project_id.clone(),
+        environment_id: plan.environment_id.clone(),
         kind: "plan",
         id: Some(plan.id.clone()),
     }
