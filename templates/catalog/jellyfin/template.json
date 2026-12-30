@@ -1,0 +1,49 @@
+{
+  "slug": "jellyfin",
+  "name": "Jellyfin",
+  "description": "Jellyfin is a media server for hosting and streaming your media collection.",
+  "category": "media",
+  "tags": [
+    "media",
+    "server",
+    "movies",
+    "tv",
+    "music"
+  ],
+  "docs": "https://jellyfin.org",
+  "version": "10.11.8",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/jellyfin.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_JELLYFIN",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_JELLYFIN_8096",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_JELLYFIN}"
+    },
+    {
+      "name": "SERVICE_URL_JELLYFIN",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_JELLYFIN}"
+    }
+  ],
+  "web": [
+    {
+      "service": "jellyfin",
+      "port": 8096,
+      "domain": "SERVICE_FQDN_JELLYFIN",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/jellyfin"
+  }
+}

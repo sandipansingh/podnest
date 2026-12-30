@@ -1,0 +1,15 @@
+# Changed by Podnest's converter from dokploy blueprints/wallos (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  wallos:
+    image: bellamy/wallos:latest
+    expose:
+      - "80"
+    environment:
+      TZ: Europe/Paris
+    volumes:
+      - wallos_db:/var/www/html/db
+      - wallos_logos:/var/www/html/images/uploads/logos
+    restart: unless-stopped
+volumes:
+  wallos_db: null
+  wallos_logos: null

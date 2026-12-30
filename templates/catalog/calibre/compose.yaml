@@ -1,0 +1,18 @@
+# Changed by Podnest's converter from dokploy blueprints/calibre (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  calibre:
+    image: linuxserver/calibre:7.26.0
+    restart: unless-stopped
+    environment:
+      - PASSWORD=${PASSWORD}
+      - TZ=Etc/UTC
+      - PUID=1000
+      - PGID=1000
+    expose:
+      - 8080
+    volumes:
+      - books:/books
+      - data:/config
+volumes:
+  books: null
+  data: null

@@ -1,0 +1,85 @@
+{
+  "slug": "homelable",
+  "name": "Homelable",
+  "description": "Self-hosted homelab infrastructure visualisation, documentation, network scanning and live monitoring.",
+  "category": "homelab",
+  "tags": [
+    "homelab",
+    "network",
+    "monitoring",
+    "documentation",
+    "self-hosted"
+  ],
+  "docs": "https://github.com/Pouzor/homelable/blob/main/INSTALLATION.md",
+  "version": "3.6.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/homelable",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "cap_add"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "secret_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SECRET_KEY",
+      "value": "${secret_key}"
+    },
+    {
+      "name": "SQLITE_PATH",
+      "value": "/app/data/homelab.db"
+    },
+    {
+      "name": "CORS_ORIGINS",
+      "value": "[\"${PODNEST_SCHEME}://${main_domain}\", \"${PODNEST_SCHEME}://${main_domain}\"]"
+    },
+    {
+      "name": "AUTH_MODE",
+      "value": "local"
+    },
+    {
+      "name": "AUTH_USERNAME",
+      "value": "admin"
+    },
+    {
+      "name": "INITIAL_ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    },
+    {
+      "name": "SCANNER_RANGES",
+      "value": "[\"192.168.1.0/24\"]"
+    },
+    {
+      "name": "STATUS_CHECKER_INTERVAL",
+      "value": "60"
+    },
+    {
+      "name": "STATUS_CHECKER_ENABLED",
+      "value": "true"
+    }
+  ],
+  "web": [
+    {
+      "service": "homelable",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

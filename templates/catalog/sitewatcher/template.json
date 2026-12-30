@@ -1,0 +1,47 @@
+{
+  "slug": "sitewatcher",
+  "name": "SiteWatcher",
+  "description": "Website uptime and response-time monitoring with TLS certificate and domain expiry warnings and public status pages.",
+  "category": "monitoring",
+  "tags": [
+    "monitoring",
+    "uptime",
+    "status-page"
+  ],
+  "docs": "https://github.com/NikKurkov/sitewatcher#readme",
+  "version": "0.4.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/sitewatcher",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "SITEWATCHER_WEB_ALLOWED_HOSTS",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "SITEWATCHER_WEB_HTTPS",
+      "value": "1"
+    },
+    {
+      "name": "SITEWATCHER_WEB_TRUST_PROXY",
+      "value": "1"
+    }
+  ],
+  "web": [
+    {
+      "service": "web",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

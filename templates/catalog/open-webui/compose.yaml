@@ -1,0 +1,20 @@
+# Changed by Podnest's converter from coolify templates/compose/open-webui.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:v0.13.3
+    volumes:
+      - open-webui:/app/backend/data
+    environment:
+      SERVICE_URL_OPENWEBUI_8080: ${SERVICE_URL_OPENWEBUI_8080}
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://127.0.0.1:8080
+      interval: 5s
+      timeout: 30s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  open-webui: null

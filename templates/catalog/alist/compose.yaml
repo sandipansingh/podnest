@@ -1,0 +1,13 @@
+# Changed by Podnest's converter from dokploy blueprints/alist (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  alist:
+    image: xhofe/alist:v3.55.0
+    volumes:
+      - alist-data:/opt/alist/data
+    environment:
+      - PUID=0
+      - PGID=0
+      - UMASK=022
+    restart: unless-stopped
+volumes:
+  alist-data: null

@@ -1,0 +1,16 @@
+# Changed by Podnest's converter from dokploy blueprints/dockroute (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  dockroute:
+    image: ghcr.io/dockroute/dockroute:0.2.0
+    restart: unless-stopped
+    environment:
+      - DOCKROUTE_PROVIDER=${DOCKROUTE_PROVIDER}
+      - DOCKROUTE_OWNER_ID=${DOCKROUTE_OWNER_ID}
+      - DOCKROUTE_POLICY=${DOCKROUTE_POLICY}
+      - DOCKROUTE_DEFAULT_TARGET=${DOCKROUTE_DEFAULT_TARGET}
+      - DOCKROUTE_DOMAIN_FILTER=${DOCKROUTE_DOMAIN_FILTER}
+      - CLOUDFLARE_API_TOKEN=${CLOUDFLARE_API_TOKEN}
+      - CLOUDFLARE_ACCOUNT_ID=${CLOUDFLARE_ACCOUNT_ID}
+      - CLOUDFLARE_TUNNEL_ID=${CLOUDFLARE_TUNNEL_ID}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro

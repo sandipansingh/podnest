@@ -1,0 +1,44 @@
+{
+  "slug": "lfsx",
+  "name": "LFSX",
+  "description": "Self-hosted Git LFS server that keeps large binaries off your forge's metered storage.",
+  "category": "git",
+  "tags": [
+    "git",
+    "developer-tools",
+    "storage",
+    "self-hosted"
+  ],
+  "docs": "https://lfsx.dev/docs/quickstart",
+  "version": "1.14.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/lfsx",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "LFSX_PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "LFSX_AUTH",
+      "value": "github"
+    }
+  ],
+  "web": [
+    {
+      "service": "lfsx",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

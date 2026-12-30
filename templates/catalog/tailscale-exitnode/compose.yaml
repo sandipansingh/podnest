@@ -1,0 +1,15 @@
+# Changed by Podnest's converter from dokploy blueprints/tailscale-exitnode (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  tailscale-exitnode:
+    image: tailscale/tailscale:latest
+    hostname: ${TAILSCALE_HOSTNAME}
+    environment:
+      - TS_AUTHKEY=${TAILSCALE_AUTHKEY}
+      - TS_EXTRA_ARGS=--advertise-exit-node
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_USERSPACE=true
+    volumes:
+      - tailscale_exitnode_data:/var/lib/tailscale
+    restart: always
+volumes:
+  tailscale_exitnode_data: null

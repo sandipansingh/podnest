@@ -1,0 +1,19 @@
+# Changed by Podnest's converter from dokploy blueprints/borgitory (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  borgitory:
+    image: mlapaglia/borgitory:latest
+    restart: unless-stopped
+    expose:
+      - 8000
+    cap_add:
+      - SYS_ADMIN
+    devices:
+      - /dev/fuse
+    volumes:
+      - borgitory-data:/app/data
+      - borgitory-sources:/mnt/sources:ro
+      - borgitory-repos:/mnt/repos:ro
+volumes:
+  borgitory-data: {}
+  borgitory-sources: {}
+  borgitory-repos: {}

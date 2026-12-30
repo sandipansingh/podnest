@@ -1,0 +1,11 @@
+# Changed by Podnest's converter from dokploy blueprints/dumbpad (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  dumbpad:
+    image: dumbwareio/dumbpad:latest
+    restart: unless-stopped
+    expose:
+      - 3000
+    volumes:
+      - dumbpad-data:/app/data
+volumes:
+  dumbpad-data: {}

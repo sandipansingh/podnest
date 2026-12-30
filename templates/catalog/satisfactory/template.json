@@ -1,0 +1,113 @@
+{
+  "slug": "satisfactory",
+  "name": "Satisfactory",
+  "description": "Satisfactory Dedicated Server for hosting your own Satisfactory game sessions.",
+  "category": "games",
+  "tags": [
+    "satisfactory",
+    "game-server",
+    "dedicated-server",
+    "steam",
+    "self-hosted",
+    "gaming"
+  ],
+  "docs": "https://github.com/wolveix/satisfactory-server",
+  "version": "v1.9.11",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/satisfactory.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "SERVER_GAME_PORT",
+      "make": "input",
+      "value": "7777"
+    },
+    {
+      "name": "SERVER_MESSAGING_PORT",
+      "make": "input",
+      "value": "8888"
+    },
+    {
+      "name": "AUTOSAVE_NUM",
+      "make": "input",
+      "value": "5"
+    },
+    {
+      "name": "DEBUG",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "DISABLE_SEASONAL_EVENTS",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "LOG",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "MAX_OBJECTS",
+      "make": "input",
+      "required": true,
+      "value": "2162688"
+    },
+    {
+      "name": "MAX_PLAYERS",
+      "make": "input",
+      "required": true,
+      "value": "4"
+    },
+    {
+      "name": "MAX_TICK_RATE",
+      "make": "input",
+      "value": "30"
+    },
+    {
+      "name": "MULTI_HOME",
+      "make": "input",
+      "value": "::"
+    },
+    {
+      "name": "PGID",
+      "make": "input",
+      "required": true,
+      "value": "1000"
+    },
+    {
+      "name": "PUID",
+      "make": "input",
+      "required": true,
+      "value": "1000"
+    },
+    {
+      "name": "SERVER_STREAMING",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "SKIP_UPDATE",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "STEAM_BETA",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "TIMEOUT",
+      "make": "input",
+      "value": "30"
+    }
+  ],
+  "web": [],
+  "files": []
+}

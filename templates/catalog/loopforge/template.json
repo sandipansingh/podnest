@@ -1,0 +1,111 @@
+{
+  "slug": "loopforge",
+  "name": "LoopForge",
+  "description": "Self-hosted workspace where teams ship software with coding agents (Claude Code, Codex, CodeBuddy and more) in Docker sandboxes, with reusable delivery LOOPs and human approval gates.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "agents",
+    "developer-tools",
+    "automation"
+  ],
+  "docs": "https://github.com/Tencent/LoopForge/blob/main/docs/deployment.md",
+  "version": "0.4.3",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/loopforge",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "docker_socket"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "db_root_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "session_secret",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "project_credential_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "bot_credential_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "LOOPFORGE_DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "LOOPFORGE_DB_ROOT_PASSWORD",
+      "value": "${db_root_password}"
+    },
+    {
+      "name": "AGENTFLOW_SESSION_SECRET",
+      "value": "${session_secret}"
+    },
+    {
+      "name": "AGENTFLOW_PROJECT_CREDENTIAL_KEY",
+      "value": "${project_credential_key}"
+    },
+    {
+      "name": "AGENTFLOW_CREDENTIAL_KEYS",
+      "value": "k1:${bot_credential_key}"
+    },
+    {
+      "name": "AGENTFLOW_PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "AGENTFLOW_SECURE_COOKIES",
+      "value": "false"
+    },
+    {
+      "name": "AGENTFLOW_ALLOW_SIGNUP",
+      "value": "true"
+    },
+    {
+      "name": "AGENTFLOW_ASSISTANT_MODEL",
+      "value": ""
+    },
+    {
+      "name": "AGENTFLOW_ASSISTANT_MODELS",
+      "value": ""
+    },
+    {
+      "name": "AGENTFLOW_DOCKER_NETWORK",
+      "make": "input"
+    },
+    {
+      "name": "APP_NAME",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "loopforge",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

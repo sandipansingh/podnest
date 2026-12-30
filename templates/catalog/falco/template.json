@@ -1,0 +1,76 @@
+{
+  "slug": "falco",
+  "name": "Falco",
+  "description": "Monitor Linux host and container activity with Falco's modern eBPF engine. Includes Falcosidekick UI, persistent event storage, and optional Telegram alerts.",
+  "category": "security",
+  "tags": [
+    "security",
+    "monitoring"
+  ],
+  "docs": "https://falco.org/docs/",
+  "version": "0.45.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/falco",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "cap_add",
+    "docker_socket",
+    "host_path"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "ui_password",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "redis_password",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "MONITORED_HOST",
+      "value": "dokploy"
+    },
+    {
+      "name": "TELEGRAM_BOT_TOKEN",
+      "value": ""
+    },
+    {
+      "name": "TELEGRAM_CHAT_ID",
+      "value": ""
+    },
+    {
+      "name": "TELEGRAM_MINIMUM_PRIORITY",
+      "value": "notice"
+    },
+    {
+      "name": "FALCO_UI_USER",
+      "value": "admin"
+    },
+    {
+      "name": "FALCO_UI_PASSWORD",
+      "value": "${ui_password}"
+    },
+    {
+      "name": "FALCO_REDIS_PASSWORD",
+      "value": "${redis_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "falco-ui",
+      "port": 2802,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

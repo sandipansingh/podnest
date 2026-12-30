@@ -1,0 +1,21 @@
+# Changed by Podnest's converter from coolify templates/compose/nocodb.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  nocodb:
+    image: nocodb/nocodb:2026.10.1
+    environment:
+      SERVICE_URL_NOCODB_8080: ${SERVICE_URL_NOCODB_8080}
+    volumes:
+      - nocodb-data:/usr/app/data/
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - --spider
+        - http://127.0.0.1:8080/api/v1/health
+      interval: 5s
+      timeout: 20s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  nocodb-data: null

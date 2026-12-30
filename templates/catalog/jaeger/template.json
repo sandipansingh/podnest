@@ -1,0 +1,34 @@
+{
+  "slug": "jaeger",
+  "name": "Jaeger",
+  "description": "Distributed tracing platform for monitoring and troubleshooting microservices, with a web UI for searching and visualising traces.",
+  "category": "observability",
+  "tags": [
+    "observability",
+    "tracing"
+  ],
+  "docs": "https://www.jaegertracing.io/docs/",
+  "version": "2.23.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/jaeger",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "jaeger",
+      "port": 16686,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,60 @@
+{
+  "slug": "lubelogger",
+  "name": "LubeLogger",
+  "description": "LubeLogger is a self-hosted vehicle maintenance and fuel mileage tracker for managing service records, reminders, fuel logs, and vehicle expenses.",
+  "category": "vehicle",
+  "tags": [
+    "vehicle",
+    "maintenance",
+    "fleet",
+    "self-hosted"
+  ],
+  "docs": "https://docs.lubelogger.com/",
+  "version": "v1.6.5",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/lubelogger",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "lubelogger_locale",
+      "value": "en_US.UTF-8"
+    },
+    {
+      "name": "lubelogger_enable_auth",
+      "value": "false"
+    },
+    {
+      "name": "lubelogger_domain",
+      "value": "https://${main_domain}"
+    },
+    {
+      "name": "LUBELOGGER_LOCALE",
+      "value": "${lubelogger_locale}"
+    },
+    {
+      "name": "LUBELOGGER_ENABLE_AUTH",
+      "value": "${lubelogger_enable_auth}"
+    },
+    {
+      "name": "LUBELOGGER_DOMAIN",
+      "value": "${lubelogger_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "lubelogger",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

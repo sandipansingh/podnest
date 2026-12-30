@@ -1,0 +1,67 @@
+{
+  "slug": "dumbpad",
+  "name": "DumbPad",
+  "description": "DumbPad is a simple, self-hosted notepad service with PIN protection and no database required.",
+  "category": "notepad",
+  "tags": [
+    "notepad",
+    "self-hosted",
+    "simple"
+  ],
+  "docs": "https://github.com/dumbwareio/dumbpad",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/dumbpad",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "NODE_ENV",
+      "value": "production"
+    },
+    {
+      "name": "SITE_TITLE",
+      "value": "DumbPad"
+    },
+    {
+      "name": "BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "DUMBPAD_PIN",
+      "value": ""
+    },
+    {
+      "name": "LOCKOUT_TIME",
+      "value": "15"
+    },
+    {
+      "name": "MAX_ATTEMPTS",
+      "value": "5"
+    },
+    {
+      "name": "COOKIE_MAX_AGE",
+      "value": "24"
+    },
+    {
+      "name": "PAGE_HISTORY_COOKIE_AGE",
+      "value": "365"
+    }
+  ],
+  "web": [
+    {
+      "service": "dumbpad",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

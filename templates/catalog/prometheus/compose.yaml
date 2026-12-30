@@ -1,0 +1,16 @@
+# Changed by Podnest's converter from dokploy blueprints/prometheus (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  prometheus:
+    image: prom/prometheus:latest
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.console.libraries=/usr/share/prometheus/console_libraries
+      - --web.console.templates=/usr/share/prometheus/consoles
+      - --web.enable-lifecycle
+    volumes:
+      - ./files/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus-data:/prometheus
+volumes:
+  prometheus-data: {}

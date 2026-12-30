@@ -1,0 +1,67 @@
+{
+  "slug": "rote",
+  "name": "Rote",
+  "description": "Rote is an open-source multi-platform personal note system featuring an open API, full data ownership, and effortless Docker deployment.",
+  "category": "notes",
+  "tags": [
+    "notes",
+    "productivity",
+    "postgres",
+    "bun"
+  ],
+  "docs": "https://github.com/Rabithua/Rote/tree/main/doc/userguide",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/rote",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "frontend_domain",
+      "make": "domain"
+    },
+    {
+      "name": "backend_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "image_tag",
+      "value": "latest"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "IMAGE_TAG",
+      "value": "${image_tag}"
+    },
+    {
+      "name": "VITE_API_BASE",
+      "value": "${PODNEST_SCHEME}://${backend_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "rote-frontend",
+      "port": 80,
+      "domain": "frontend_domain",
+      "path": "/"
+    },
+    {
+      "service": "rote-backend",
+      "port": 3000,
+      "domain": "backend_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

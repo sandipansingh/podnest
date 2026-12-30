@@ -1,0 +1,37 @@
+{
+  "slug": "excalidraw",
+  "name": "Excalidraw",
+  "description": "Excalidraw is an open-source whiteboard tool for sketching hand-drawn-style diagrams. Self-host it on your own server with Dokploy, which deploys Excalidraw as a Docker Compose service in a few clicks.",
+  "category": "drawing",
+  "tags": [
+    "drawing"
+  ],
+  "docs": "https://docs.excalidraw.com/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/excalidraw",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "excalidraw",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/excalidraw.yaml"
+  }
+}

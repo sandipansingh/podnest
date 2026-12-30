@@ -1,0 +1,91 @@
+{
+  "slug": "n8n-queue",
+  "name": "n8n Queue Mode",
+  "description": "n8n running in queue mode for high-throughput production workloads: the main instance handles the editor and webhooks while a scalable pool of workers executes workflows from a Redis (Bull) queue, backed by PostgreSQL.",
+  "category": "automation",
+  "tags": [
+    "automation",
+    "workflow",
+    "low-code",
+    "queue"
+  ],
+  "docs": "https://docs.n8n.io/hosting/scaling/queue-mode/",
+  "version": "2.30.4",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/n8n-queue",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_user",
+      "make": "username"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "postgres_db",
+      "value": "n8n"
+    },
+    {
+      "name": "redis_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "n8n_encryption_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "N8N_HOST",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "GENERIC_TIMEZONE",
+      "value": "Europe/Berlin"
+    },
+    {
+      "name": "N8N_WORKER_REPLICAS",
+      "value": "2"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "${postgres_user}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "${postgres_db}"
+    },
+    {
+      "name": "REDIS_PASSWORD",
+      "value": "${redis_password}"
+    },
+    {
+      "name": "N8N_ENCRYPTION_KEY",
+      "value": "${n8n_encryption_key}"
+    }
+  ],
+  "web": [
+    {
+      "service": "n8n",
+      "port": 5678,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}
