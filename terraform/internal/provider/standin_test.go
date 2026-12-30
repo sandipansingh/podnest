@@ -45,10 +45,10 @@ func newStandIn(t *testing.T) *standIn {
 			"icon": nil, "created_at": 1,
 		}
 		env := s.id("env")
-		s.rows["environments"][env] = object{"id": env, "project_id": id, "name": "production", "kind": "production", "locked": false}
+		s.rows["environments"][env] = object{"id": env, "project_id": id, "name": "production", "kind": "production"}
 		return object{"id": id}, 200
 	}))
-	mux.HandleFunc("GET /api/v1/environments", s.list("environments", nil))
+	mux.HandleFunc("GET /api/v1/environments", s.list("environments", "project_id"))
 	mux.HandleFunc("GET /api/v1/projects/{id}", s.read("projects"))
 	mux.HandleFunc("PATCH /api/v1/projects/{id}", s.patch("projects", "id"))
 	mux.HandleFunc("DELETE /api/v1/projects/{id}", s.remove("projects", "id"))
@@ -63,8 +63,8 @@ func newStandIn(t *testing.T) *standIn {
 		if server == nil {
 			server = "srv_local"
 		}
-		// Like the real server may: it adds settings of its own.
-		settings := object{"replicas": float64(1)}
+		// Like the real server: it answers with every setting, also the ones left at their default.
+		settings := defaults()
 		if given, ok := body["settings"].(object); ok {
 			for k, v := range given {
 				settings[k] = v
@@ -74,12 +74,31 @@ func newStandIn(t *testing.T) *standIn {
 			"id": id, "environment_id": env["id"], "project_id": env["project_id"], "server_id": server,
 			"kind": body["kind"], "name": body["name"], "slug": strings.ToLower(body["name"].(string)),
 			"url": nil, "settings": settings, "source": body["source"],
-			"live_deploy_id": nil, "auto_deploy_paused_at": nil, "deleted_at": nil,
+			"live_deploy_id": nil, "auto_deploy_paused_at": nil, "created_at": 1,
 		}
 		return object{"id": id}, 200
 	}))
 	mux.HandleFunc("GET /api/v1/services/{id}", s.read("services"))
-	mux.HandleFunc("PATCH /api/v1/services/{id}", s.patch("services", "id"))
+	mux.HandleFunc("PATCH /api/v1/services/{id}", s.change(func(r *http.Request, body object) (object, int) {
+		row, ok := s.rows["services"][r.PathValue("id")]
+		if !ok {
+			return nil, 404
+		}
+		for _, k := range []string{"name", "source"} {
+			if body[k] != nil {
+				row[k] = body[k]
+			}
+		}
+		// Only the settings sent are changed, and null puts one back to its default.
+		changed, _ := body["settings"].(object)
+		for k, v := range changed {
+			if v == nil {
+				v = defaults()[k]
+			}
+			row["settings"].(object)[k] = v
+		}
+		return object{"id": row["id"]}, 200
+	}))
 	mux.HandleFunc("DELETE /api/v1/services/{id}", s.remove("services", "id"))
 	mux.HandleFunc("POST /api/v1/services/{id}/move", s.patch("services", "id"))
 
@@ -145,6 +164,10 @@ func newStandIn(t *testing.T) *standIn {
 	return s
 }
 
+func defaults() object {
+	return object{"port": nil, "memory_mb": float64(512), "health_path": "/"}
+}
+
 func (s *standIn) id(prefix string) string {
 	s.next++
 	return fmt.Sprintf("%s_%04d", prefix, s.next)
@@ -194,11 +217,11 @@ func (s *standIn) read(kind string) http.HandlerFunc {
 }
 
 // list gives two items a page, so that paging is tested.
-func (s *standIn) list(kind string, keep func(object) bool) http.HandlerFunc {
+func (s *standIn) list(kind, filter string) http.HandlerFunc {
 	return s.auth(func(w http.ResponseWriter, r *http.Request) {
 		ids := []string{}
 		for id, row := range s.rows[kind] {
-			if id > r.URL.Query().Get("after") && (keep == nil || keep(row)) {
+			if id > r.URL.Query().Get("after") && (r.URL.Query().Get(filter) == "" || row[filter] == r.URL.Query().Get(filter)) {
 				ids = append(ids, id)
 			}
 		}

@@ -1,14 +1,8 @@
-  # Added under `resources` only when the server has the routes for apps.
+  # Added under `resources` of Pulumi.yaml.
   web:
     type: podnest:App
     properties:
-      environmentId:
-        fn::invoke:
-          function: podnest:getEnvironment
-          arguments:
-            projectId: ${test.id}
-            name: production
-          return: id
+      environmentId: ${test.productionEnvironmentId}
       name: ${name} web
       source:
         kind: image
