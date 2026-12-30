@@ -13,9 +13,11 @@ anyhow = "1"
 async-trait = "0.1"
 automod = "1"
 base64 = "0.23"
+futures-util = "0.3"
 hex = "0.4"
 hmac = "0.13"
 http = "1"
+httpdate = "1"
 inventory = "0.3"
 lettre = { version = "0.11", default-features = false, features = [
     "aws-lc-rs",
@@ -31,12 +33,25 @@ openidconnect = { version = "4", default-features = false }
 percent-encoding = "2"
 podnest-core = { path = "../core" }
 quick-xml = { version = "0.43", features = ["serialize"] }
-reqwest = { version = "0.13", features = ["json", "query"] }
+reqwest = { version = "0.13", features = ["json", "query", "stream"] }
+russh = { version = "0.67", default-features = false, features = [
+    "aws-lc-rs",
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+    "kex-dh",
+    "kex-ecdh",
+    "kex-mlkem",
+    "key-ecdsa",
+    "key-encryption",
+    "key-rsa",
+] }
+russh-sftp = "4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha1 = "0.11"
 sha2 = "0.11"
 tokio = { version = "1", features = ["fs", "io-util", "time"] }
+tokio-util = { version = "0.7", features = ["io"] }
 url = "2"
 
 [dev-dependencies]
