@@ -236,6 +236,7 @@ async fn apps_cannot_reach_podnest() {
     // Asking for them does not help either.
     for source in ["/run/podnest", "/run/podnest/engine.sock", DOCKER, "/srv/podnest-test/data"] {
         let mut spec = env.spec("spy", "sleep 300");
+        spec.server_folders = true;
         spec.mounts = vec![Mount { source: source.into(), target: "/x".into(), read_only: true }];
         assert_eq!(host.start(&spec).await.unwrap_err().code(), "invalid", "{source}");
         assert_eq!(host.state(&spec.name).await.unwrap(), None);
@@ -486,6 +487,77 @@ async fn a_volume_podnest_did_not_make_is_refused() {
     let mut spec = env.spec("app", "sleep 300");
     spec.mounts = vec![Mount { source: volume, target: "/data".into(), read_only: false }];
     assert_eq!(host.start(&spec).await.unwrap_err().code(), "conflict");
+}
+
+#[tokio::test]
+async fn a_volume_of_another_environment_is_refused() {
+    let host = local();
+    let (a, b) = (Env::new(&host).await, Env::new(&host).await);
+    let volume = new_id("vol");
+    let mount = Mount { source: volume, target: "/data".into(), read_only: false };
+    let mut spec = a.spec("db", "sleep 300");
+    spec.mounts = vec![mount.clone()];
+    host.start(&spec).await.unwrap();
+
+    let mut thief = b.spec("app", "sleep 300");
+    thief.mounts = vec![mount];
+    assert_eq!(host.start(&thief).await.unwrap_err().code(), "conflict");
+    assert_eq!(host.state(&thief.name).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_server_folder_needs_the_owners_permission() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("film"), "hello").unwrap();
+    let mut spec = env.spec("app", "sleep 300");
+    let source = folder.path().to_str().unwrap().to_owned();
+    spec.mounts = vec![Mount { source, target: "/data".into(), read_only: true }];
+    let error = host.start(&spec).await.unwrap_err();
+    assert!(matches!(&error, Error::Forbidden { permission } if permission == "servers.mount"));
+
+    spec.server_folders = true;
+    let id = host.start(&spec).await.unwrap();
+    assert_eq!(sh(&host, &id, "cat /data/film").await.out, b"hello");
+}
+
+#[tokio::test]
+async fn an_app_cannot_look_like_a_part_of_podnest() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let is_reserved =
+        |name: &str| name.starts_with("com.docker.") || name.starts_with("dev.podnest.part");
+    let mut spec = env.spec("app", "sleep 300");
+    spec.labels = BTreeMap::from(
+        ["com.docker.compose.project", "dev.podnest.part", "dev.podnest.service", "traefik.enable"]
+            .map(|name| (name.to_owned(), "podnest".to_owned())),
+    );
+    let id = host.start(&spec).await.unwrap();
+    let labels = host.state(&id).await.unwrap().unwrap().labels;
+    assert!(!labels.keys().any(|name| is_reserved(name)), "{labels:?}");
+    assert!(labels.contains_key("dev.podnest.service") && labels.contains_key("traefik.enable"));
+
+    // Docker also copies the labels of the image, which the app's own Dockerfile can set.
+    let image = |label: &str| {
+        let tag = format!("{}:1", new_id("podnest-test"));
+        let made = docker(&["create", IMAGE]);
+        docker(&["commit", "-c", &format!("LABEL {label}=podnest"), &made, &tag]);
+        docker(&["rm", &made]);
+        Foreign(&["rmi", "-f"], tag)
+    };
+    for label in ["com.docker.compose.project", "dev.podnest.service"] {
+        let image = image(label);
+        let spec = ContainerSpec { image: image.1.clone(), ..env.spec("built", "sleep 300") };
+        let id = host.start(&spec).await.unwrap();
+        // The label stays, because Docker cannot leave it out, but it says nothing.
+        assert_eq!(host.state(&id).await.unwrap().unwrap().labels[label], "");
+        host.remove(&id).await.unwrap();
+    }
+    // The uninstaller looks only for the name of this one.
+    let image = image("dev.podnest.part");
+    let spec = ContainerSpec { image: image.1.clone(), ..env.spec("built", "sleep 300") };
+    assert_eq!(host.start(&spec).await.unwrap_err().code(), "invalid");
 }
 
 #[tokio::test]

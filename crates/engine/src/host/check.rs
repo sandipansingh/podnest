@@ -1,6 +1,9 @@
 //! What a container may not ask for, checked before Docker sees it.
 
-use std::path::{Component, Path, PathBuf};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::{Component, Path, PathBuf},
+};
 
 use podnest_core::{ContainerSpec, Error, Result};
 
@@ -28,7 +31,7 @@ const PRIVATE: &[&str] = &[
     "/var/spool/cron",
 ];
 
-/// Harmless files inside them that many ready-made services ask for.
+/// Harmless to read, and many ready-made services ask for them. They need no permission.
 const ALLOWED: &[&str] = &["/etc/localtime", "/etc/timezone"];
 
 /// `private` adds the folders of this install to the built-in ones.
@@ -54,12 +57,47 @@ pub fn check(spec: &ContainerSpec, private: &[PathBuf]) -> Result<()> {
     }
     for mount in &spec.mounts {
         if mount.source.starts_with('/') {
+            if mount.read_only && ALLOWED.contains(&mount.source.as_str()) {
+                continue;
+            }
             check_folder(&mount.source, private)?;
+            // The list of private folders can never be complete: a person's home may hold the keys
+            // to the server. So only the Owner may choose a folder at all.
+            if !spec.server_folders {
+                return Err(Error::Forbidden { permission: "servers.mount".into() });
+            }
         } else {
             check_volume(&mount.source)?;
         }
     }
     Ok(())
+}
+
+/// Marks Podnest's own helpers. The uninstaller removes everything that has it.
+const PART: &str = "dev.podnest.part";
+
+/// The labels a container gets from its specification and its image. Docker Compose and the
+/// uninstaller find Podnest's own parts by their labels, so an app must not look like one.
+pub fn check_labels(
+    asked: &BTreeMap<String, String>,
+    image: &HashMap<String, String>,
+) -> Result<HashMap<String, String>> {
+    if image.keys().any(|name| name.starts_with(PART)) {
+        return Err(Error::invalid(
+            "image",
+            format!("The image has the label {PART}, which is kept for Podnest. Please remove it."),
+        ));
+    }
+    // Docker always copies the image's labels. They can only be emptied, not left out.
+    let emptied = image
+        .keys()
+        .filter(|name| name.starts_with("com.docker.") || name.starts_with("dev.podnest."))
+        .map(|name| (name.clone(), String::new()));
+    let asked = asked
+        .iter()
+        .filter(|(name, _)| !name.starts_with("com.docker.") && !name.starts_with(PART))
+        .map(|(name, value)| (name.clone(), value.clone()));
+    Ok(emptied.chain(asked).collect())
 }
 
 fn is_plain(name: &str, also: &[char]) -> bool {
@@ -102,9 +140,6 @@ fn check_folder(source: &str, private: &[PathBuf]) -> Result<()> {
         ))
     };
     let Some(folder) = plain_path(source) else { return refuse() };
-    if ALLOWED.iter().any(|allowed| folder == Path::new(allowed)) {
-        return Ok(());
-    }
     let private = PRIVATE.iter().map(PathBuf::from).chain(private.iter().cloned());
     for private in private.filter_map(|path| plain_path(path.to_str()?)) {
         // A folder around a private one shows it too.
@@ -139,11 +174,16 @@ mod tests {
     use super::*;
 
     fn mounting(source: &str) -> Result<()> {
-        let mount = Mount { source: source.into(), target: "/x".into(), read_only: true };
+        mounting_as(source, true, true)
+    }
+
+    fn mounting_as(source: &str, server_folders: bool, read_only: bool) -> Result<()> {
+        let mount = Mount { source: source.into(), target: "/x".into(), read_only };
         let spec = ContainerSpec {
             name: "app".into(),
             memory_mb: 64,
             mounts: vec![mount],
+            server_folders,
             ..Default::default()
         };
         check(&spec, &["/srv/podnest/data".into()])
@@ -171,13 +211,23 @@ mod tests {
 
     #[test]
     fn other_folders_and_volumes_can_be_mounted() {
-        for source in ["/mnt/films", "/srv/podnest-films", "/etc/localtime", "vol_01abc", "my.data"]
-        {
+        for source in ["/mnt/films", "/srv/podnest-films", "vol_01abc", "my.data"] {
             mounting(source).unwrap();
         }
         for source in ["", "../x", "a/b", "a:b", ".hidden"] {
             assert_eq!(mounting(source).unwrap_err().code(), "invalid", "{source}");
         }
+    }
+
+    #[test]
+    fn a_folder_needs_permission_and_a_volume_does_not() {
+        for source in ["/mnt/films", "/home/me/.ssh"] {
+            assert_eq!(mounting_as(source, false, true).unwrap_err().code(), "forbidden");
+        }
+        mounting_as("vol_01abc", false, false).unwrap();
+        // Many ready-made services read the server's time zone. Changing it is another matter.
+        mounting_as("/etc/localtime", false, true).unwrap();
+        assert_eq!(mounting_as("/etc/localtime", true, false).unwrap_err().code(), "invalid");
     }
 
     #[test]
