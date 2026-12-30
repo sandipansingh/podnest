@@ -13,7 +13,7 @@ use podnest_actions::{
     Target,
     areas::notifications::{
         ChangeNotificationTarget, CreateNotificationTarget, DeleteNotificationTarget, Fields,
-        TargetRef, TestNotificationTarget, events_of, read_settings, target_of,
+        TargetRef, TestNotificationTarget, events_of, is_secret, read_settings, target_of,
     },
 };
 use podnest_core::{Error, Result, Secret, SecretBox};
@@ -22,7 +22,6 @@ use podnest_db::{
     kinds::{AlertState, JobState},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect, QueryTrait},
 };
-use podnest_integrations::{notifications::Notifier, providers};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
@@ -79,20 +78,15 @@ pub struct NewNotificationTarget {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct EditNotificationTarget {
     pub name: Option<String>,
-    /// Only the fields that change. The others keep their values, and `null` empties one.
+    /// Only the fields that change. The others keep their values, and `null` empties one. If one
+    /// that is not secret changes, such as the address, fill in the secret ones again too.
     pub settings: Option<BTreeMap<String, Value>>,
     pub events: Option<Vec<String>>,
 }
 
 fn show(secrets: &SecretBox, row: notification_targets::Model) -> Result<NotificationTarget> {
-    let provider = providers::<dyn Notifier>().find(|provider| provider.id == row.provider);
-    // A field nobody knows any more may have been a secret.
-    let is_secret = |name: &str| {
-        let field = provider.and_then(|p| p.fields.iter().find(|field| field.id == name));
-        field.is_none_or(|field| field.secret)
-    };
     let settings = read_settings(secrets, &row)?.into_iter().filter_map(|(name, value)| {
-        let (secret, value) = (is_secret(&name), value?);
+        let (secret, value) = (is_secret(&row.provider, &name), value?);
         let value = (!secret).then(|| value.expose().to_owned());
         Some(FilledField { name, secret, value })
     });
@@ -186,7 +180,7 @@ async fn change(
     Body(edit): Body<EditNotificationTarget>,
 ) -> Result<ChangeAnswer<TargetRef>, ApiError> {
     let settings = fields(edit.settings.unwrap_or_default())?;
-    let action = ChangeNotificationTarget { id, name: edit.name, settings, events: edit.events };
+    let action = ChangeNotificationTarget::new(id, edit.name, settings, edit.events);
     caller.change(&state, plan, action).await
 }
 
