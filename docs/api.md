@@ -31,6 +31,7 @@ Errors always have one shape:
 | `invalid` | 400 | A field is missing or wrong. `field` names it |
 | `signed_out` | 401 | No valid session or key |
 | `forbidden` | 403 | The permission is missing. The message names it |
+| `sign_in_again` | 403 | Changing how you sign in needs a sign-in from the last 10 minutes. After it, send the same request again |
 | `not_found` | 404 | It does not exist, or the caller may not know that it does |
 | `conflict` | 409 | Something newer is in the way. The message says what |
 | `too_many` | 429 | Too many tries |
@@ -44,7 +45,7 @@ saved and deleted with `?path=`.
 
 | Area | Routes |
 |---|---|
-| Setup and sign-in | `POST /setup` · `POST /sign-in` · `POST /sign-out` · `GET /me` · `/me/sessions` · `/me/passkeys` · `/me/two-factor` · `/sso/{connection}/start` and `/callback` |
+| Setup and sign-in | `POST /setup` · `POST /sign-in` · `POST /sign-out` · `GET /me` · `POST /me/password` · `/me/sessions` · `/me/passkeys` · `/me/two-factor` · `POST /sign-in/passkey/start` and `/sign-in/passkey` · `POST /sign-in/two-factor` · `/sso/{connection}/start` and `/callback` |
 | Teams | CRUD `/teams` · `/members` · `/invites` · `/roles` · `/sso-connections` · `/scim-tokens` · `/api-keys` · `/limits` · `/scim/v2/*` |
 | Audit and undo | `GET /audit-events` · `GET /audit-events/export` · `GET /audit-events/check` · `POST /audit-events/{id}/undo` · `GET /bin` · `POST /bin/{id}/restore` |
 | Plans | `GET /plans` · `POST /plans/{id}/approve` · `POST /plans/{id}/reject` |
@@ -67,6 +68,17 @@ form by itself. Adding an integration needs no dashboard work.
 
 **From outside, checked by their own signature or token:** `POST /hooks/github`,
 `POST /hooks/git/{connection}`, `POST /hooks/deploy/{token}`, `POST /hooks/build/{deploy}`.
+
+## Signing in
+
+- **Password:** `POST /sign-in` answers 200 with the session cookie. If the person uses two-factor
+  codes, it answers 202 with a `ticket` and no cookie. Send the ticket with a code, or a recovery
+  code, to `POST /sign-in/two-factor` within 5 minutes. Each code works once.
+- **Passkey:** `POST /sign-in/passkey/start` gives a challenge for `navigator.credentials.get`. Send
+  the answer to `POST /sign-in/passkey` within 5 minutes. No two-factor code is asked for, because
+  the device has already checked a finger, a face or a PIN.
+- **Two-factor codes:** `POST /me/two-factor` gives the secret and changes nothing. They are on after
+  `POST /me/two-factor/confirm` with a first code, which also gives 10 recovery codes.
 
 ## Permissions
 

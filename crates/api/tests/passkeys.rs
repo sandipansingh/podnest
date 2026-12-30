@@ -27,7 +27,11 @@ impl Phone {
     }
 
     fn make(&mut self, site: &str, options: &Value) -> Value {
-        let asked = serde_json::from_value(options.clone()).unwrap();
+        // This one always remembers, but refuses to promise it.
+        let mut asked = options.clone();
+        asked["publicKey"]["authenticatorSelection"]["residentKey"] = json!("preferred");
+        asked["publicKey"]["authenticatorSelection"]["requireResidentKey"] = json!(false);
+        let asked = serde_json::from_value(asked).unwrap();
         let made = self.keys.do_registration(Url::parse(site).unwrap(), asked).unwrap();
         self.user_handle = options["publicKey"]["user"]["id"].clone();
         let made = serde_json::to_value(made).unwrap();
