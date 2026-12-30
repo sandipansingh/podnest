@@ -32,8 +32,9 @@ saves today's state first and prints the command that brings it back.
 
 The dashboard can ask for an update too. `engine` writes a version or `latest` to `update-request`, next to
 its socket. systemd notices, and `podnest-admin requested-update` runs the same update as root. It answers in
-`update-status.json` with `state` (`running`, `done` or `failed`), `version`, `message` and `at`. `web` sees
-that folder read-only, so it cannot ask by itself.
+`update-status.json` with `state` (`running`, `done` or `failed`), `version`, `tried`,
+`message` and `at`. `version` is the installed one. `tried` is the one to install, and empty until it is
+known. `web` sees that folder read-only, so it cannot ask by itself.
 
 A new Caddy version is only installed with `update --with-caddy`, because it pauses sites for a moment.
 

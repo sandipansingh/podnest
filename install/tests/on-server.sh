@@ -117,7 +117,8 @@ visit() { # keeps visiting the app until the file "visiting" is gone
 all_visits_good() { rm -f "$work/visiting"; wait "$visitor"; echo "$(wc -l <"$work/visits") visits"; [ "$(wc -l <"$work/visits")" -gt 20 ] && ! grep -vx "hello from the app" "$work/visits"; }
 
 scenario() {
-  local db=$1 before token
+  local db=$1 before token name volumes
+  volumes=$(docker volume ls -q --filter dangling=true | sort)
   echo; echo "== $db: install"
   newest 0.1.0; forget
   check "installs" install_podnest --database "$db" || true
@@ -185,10 +186,13 @@ scenario() {
   check "and says it is done" said '"state":"done","version":"0\.2\.0"'
   check "the request is gone" test ! -e $run_dir/update-request
   ask_for_update 'x"; touch /tmp/podnest-bad; "'
-  check "refuses a request that is not a version" said '"state":"failed".*not a version'
+  check "refuses a request that is not a version" said '"state":"failed","version":"0\.2\.0","tried":"".*not a version'
   check "without running it" test ! -e /tmp/podnest-bad
   ask_for_update 0.3.0
-  check "a failed update says so" said '"state":"failed","version":"0\.2\.0".*update to 0\.3\.0 failed'
+  check "a failed update says so" said '"state":"failed","version":"0\.2\.0","tried":"0\.3\.0".*update to 0\.3\.0 failed'
+  ask_for_update 9.9.9
+  check "a failed download names no version" said '"state":"failed","version":"0\.2\.0","tried":"".*Could not download'
+  check "engine has a parent for lost processes" docker exec podnest-engine sh -c 'grep -aq init /proc/1/cmdline'
   check "passes a command on" is "$(echo hello | podnest-admin reset-password 'a b@example.com' --yes 2>&1)" 'admin ["reset-password", "a b@example.com", "--yes"] stdin: hello'
   docker stop -t 0 podnest-web >/dev/null
   check "also while web is stopped" is "$(podnest-admin change-email a b 2>/dev/null </dev/null | tr -d '\n')" 'admin ["change-email", "a", "b"] stdin: '
@@ -209,7 +213,7 @@ scenario() {
   check "an update cut off half way is noticed" test -s /var/lib/podnest/updates/in-progress
   echo '{"state":"running","version":"0.4.0","message":"","at":1}' >$run_dir/update-status.json
   check "and repaired" admin recover
-  check "the dashboard hears about it" grep '"state":"failed","version":"0.2.0"' $run_dir/update-status.json
+  check "the dashboard hears about it" grep '"state":"failed","version":"0.2.0","tried":"0.4.0"' $run_dir/update-status.json
   check "to the version and data from before" is "$(version) $(notes)" '0.2.0 ["first", "second"]'
   docker stop -t 0 podnest-web podnest-engine >/dev/null; mkdir /var/lib/podnest/updates/half
   echo "copying half" >/var/lib/podnest/updates/in-progress
@@ -231,7 +235,28 @@ scenario() {
   check "a hosted app answers again without engine's help" app_answers
   check "keeps at most three update copies" test "$(ls -d /var/lib/podnest/updates/*_update | wc -l)" -le 3
 
+  echo "== $db: damaged settings"
+  # A docker that cannot remove anything, so this is safe on every server even if the check is broken.
+  mkdir -p "$work/guard"
+  printf '#!/bin/bash\ncase "$*" in *rm*|*down*|*stop*|*kill*|*prune*) echo "$*" >>%q; exit 1 ;; esac\nexec %q "$@"\n' "$work/removals" "$(command -v docker)" >"$work/guard/docker"
+  chmod +x "$work/guard/docker"
+  cp -p /opt/podnest/.env "$work/env"
+  for name in PODNEST_IMAGE PODNEST_VERSION PODNEST_CADDY_IMAGE; do
+    : >"$work/removals"
+    sed -i "/^$name=/d" /opt/podnest/.env
+    check "uninstall stops when $name is missing" no env PATH="$work/guard:$PATH" podnest-admin uninstall --yes --remove-apps
+    env PATH="$work/guard:$PATH" podnest-admin uninstall --yes >"$work/out" 2>&1 </dev/null
+    check "and names it" said "$name"
+    check "and removes nothing" is "$(cat "$work/removals")$(ls /opt/podnest/podnest-admin)" /opt/podnest/podnest-admin
+    cp -p "$work/env" /opt/podnest/.env
+  done
+  sed -i 's/^PODNEST_IMAGE=.*/PODNEST_IMAGE=*/' /opt/podnest/.env
+  check "uninstall stops when PODNEST_IMAGE is a pattern" no env PATH="$work/guard:$PATH" podnest-admin uninstall --yes
+  cp -p "$work/env" /opt/podnest/.env
+
   echo "== $db: uninstall"
+  docker tag $registry/caddy:one podnest-test-other:1
+  docker tag "$image:0.5.0" podnest-test-other:2
   check "asks first, and does nothing without an answer" no admin uninstall
   check "still there" is "$(version)" 0.5.0
   check "uninstalls" admin uninstall --yes
@@ -243,6 +268,9 @@ scenario() {
   check "with everything still there" is "$(version) $(notes)" '0.5.0 ["first", "second"]'
   check "and no new setup link" no said "setup\?token"
   check "removes everything when told to" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
+  check "images of other programs stay" is "$(docker images -q podnest-test-other | wc -l)" 2
+  docker rmi podnest-test-other:1 podnest-test-other:2 >/dev/null
+  check "no unnamed volume is left" is "$(docker volume ls -q --filter dangling=true | sort)" "$volumes"
   check "no image of ours is left" is "$(docker images -q $image-saml)" ""
   check "the images of apps are gone" is "$(docker images -q podnest-test-app)" ""
   check "nothing is left" is "$(docker ps -aq --filter label=dev.podnest.managed)$(docker volume ls -q --filter name=podnest)$(docker network ls -q --filter name=podnest)$(ls -d /opt/podnest /var/lib/podnest /swapfile.podnest /etc/systemd/system/podnest-*.* 2>/dev/null)" ""
@@ -250,7 +278,7 @@ scenario() {
 
 cleanup() {
   rm -f "$work/visiting"
-  docker rm -f podnest-test-registry podnest-test-app podnest-test-buildkit podnest-saml >/dev/null 2>&1
+  docker rm -fv podnest-test-registry podnest-test-app podnest-test-buildkit podnest-saml >/dev/null 2>&1
   docker images --format '{{.Repository}}:{{.Tag}}' | grep "^$registry/" | xargs -r docker rmi -f >/dev/null 2>&1
   docker volume rm podnest-test-cache >/dev/null 2>&1
   docker rmi podnest-test-app:1 >/dev/null 2>&1

@@ -54,6 +54,21 @@ save_setting() {
   mv "$app/.env.new" "$app/.env"
 }
 
+# An empty image name means "every image" to Docker, so never work with damaged settings.
+check_settings() {
+  local name
+  for name in PODNEST_IMAGE PODNEST_VERSION PODNEST_CADDY_IMAGE PODNEST_POSTGRES_IMAGE PODNEST_DASHBOARD_DOMAIN PODNEST_DATABASE; do
+    [[ $(setting $name) =~ ^[A-Za-z0-9][A-Za-z0-9./:@_-]*$ ]] ||
+      fail "$name is missing or wrong in $app/.env. Nothing was changed. Put it back, then run this again."
+  done
+}
+# Removes these images by name and without force. So other names of the same image stay, and so do
+# images that something still uses.
+remove_images() { # image without a version
+  [ -n "$1" ] || fail "No image was named."
+  docker images --format '{{.Repository}}:{{.Tag}}' "$1" | grep -v ':<none>$' | xargs -r -n 1 docker rmi >/dev/null 2>&1 || true
+}
+
 compose() { docker compose --project-directory "$app" -f "$app/compose.yml" "$@"; }
 uses_postgres() { [ "$(setting PODNEST_DATABASE)" = postgres ]; }
 free_kb() { df -Pk "$1" | awk 'NR == 2 { print $4 }'; }
@@ -195,6 +210,7 @@ fetch() { # version, folder. Downloads the image, sets $found to its version, co
   docker pull -q "$image:$from" >/dev/null || fail "Could not download $image:$from. Nothing was changed."
   found=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image:$from")
   [[ $found =~ $version_pattern ]] || fail "The image $image:$from does not say which version it is."
+  echo "$found" >"$app/.found"
   [ "$found" = "$from" ] || docker tag "$image:$from" "$image:$found"
   container=$(docker create "$image:$found")
   rm -rf "$2"
@@ -289,12 +305,13 @@ replace_caddy() { # image, networks to join
   return 1
 }
 
-# Tells the dashboard how an update goes. engine and web read this file.
+# Tells the dashboard how an update goes. engine and web read this file. "version" is the installed
+# one. "tried" is the one to install, and empty while it is not known, such as after a failed download.
 tell() { # state, one sentence
   local text new
   text=$(printf '%s' "$2" | tr -d '\000-\037"\\')
   new=$(mktemp "$data/status.XXXXXX")
-  printf '{"state":"%s","version":"%s","message":"%s","at":%s}\n' "$1" "$(setting PODNEST_VERSION)" "$text" "$(date +%s)" >"$new"
+  printf '{"state":"%s","version":"%s","tried":"%s","message":"%s","at":%s}\n' "$1" "$(setting PODNEST_VERSION)" "$(cat "$app/.found" 2>/dev/null)" "$text" "$(date +%s)" >"$new"
   chown "$user:$user" "$new"
   mv "$new" "$answer"
 }
@@ -304,7 +321,7 @@ requested_update() {
   local version output
   [ -e "$request" ] || return 0
   version=$(head -c 100 "$request" | head -n 1) || version=
-  rm -f "$request"
+  rm -f "$request" "$app/.found"
   if [ "$version" != latest ] && [[ ! $version =~ $version_pattern ]]; then
     tell failed "The update was not started, because the request is not a version."
     return 1
@@ -430,19 +447,22 @@ uninstall() {
   # engine stops first, or it would start its helpers again.
   compose stop -t 30 web engine >/dev/null 2>&1 || true
   # Helpers such as BuildKit, and their volumes. Those hold only caches, never data of apps.
-  docker ps -aq --filter label=dev.podnest.part | xargs -r docker rm -f >/dev/null
+  docker ps -aq --filter label=dev.podnest.part | xargs -r docker rm -fv >/dev/null
   docker volume ls -q --filter label=dev.podnest.part | xargs -r docker volume rm >/dev/null
   compose --progress quiet --profile postgres down --remove-orphans -t 30
   if [ $apps = 1 ]; then
     # Images that were built here have no label, so ask the containers which ones they use.
     images=$(docker ps -aq --filter label=dev.podnest.managed | xargs -r docker inspect -f '{{.Config.Image}}' | sort -u)
+    # Volumes without a name go only together with the apps' data.
+    [ $app_data = 0 ] || docker ps -aq --filter label=dev.podnest.managed | xargs -r docker rm -fv >/dev/null
     docker ps -aq --filter label=dev.podnest.managed | xargs -r docker rm -f >/dev/null
     managed network | xargs -r docker network rm >/dev/null
     # Without force, Docker keeps an image that something else still uses.
     { echo "$images"; managed image; } | sort -u | xargs -r -n 1 docker rmi >/dev/null 2>&1 || true
   fi
   if [ $app_data = 1 ]; then managed volume | xargs -r docker volume rm >/dev/null; fi
-  { docker images -q "$image"; docker images -q "$image-saml"; } | sort -u | xargs -r docker rmi -f >/dev/null 2>&1 || true
+  remove_images "$image"
+  remove_images "$image-saml"
   docker rmi "$caddy" "$postgres" >/dev/null 2>&1 || true # refused if something else uses them
 
   if [ -d /run/systemd/system ]; then
@@ -485,6 +505,7 @@ main() {
   case $command in help | -h | --help) usage; exit 0 ;; esac
   [ "$(id -u)" = 0 ] || fail "Run this as root: sudo podnest-admin $command"
   [ -s "$app/.env" ] || fail "Podnest is not installed here."
+  [ "$command" = status ] || check_settings
   umask 077
   case $command in
     status) status ;;

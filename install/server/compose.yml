@@ -45,6 +45,7 @@ services:
     image: ${PODNEST_IMAGE:?}:${PODNEST_VERSION:?}
     container_name: podnest-engine
     command: [engine]
+    init: true # clears up after git, which leaves processes behind
     user: "10001:10001"
     group_add: ["${PODNEST_DOCKER_GROUP:?}"]
     cap_drop: [ALL]
