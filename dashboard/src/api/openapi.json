@@ -3499,6 +3499,7 @@
             "type": "boolean"
           },
           "port": {
+            "description": "From 1024 to 65535. The one it has, or a free one, by default",
             "format": "int64",
             "type": [
               "integer",
@@ -3506,6 +3507,7 @@
             ]
           },
           "tls": {
+            "description": "On by default, if this kind of database can",
             "type": [
               "boolean",
               "null"
@@ -6788,7 +6790,8 @@
     },
     "/databases/{id}/public-access": {
       "post": {
-        "operationId": "post_databases_id_public_access",
+        "description": "The database restarts.",
+        "operationId": "set_database_public_access",
         "parameters": [
           {
             "in": "path",
@@ -6823,26 +6826,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -6890,7 +6877,8 @@
           }
         },
         "summary": "Open it to the internet, or close it",
-        "x-podnest-planned": true
+        "x-podnest-action": "databases.set_public_access",
+        "x-podnest-permission": "databases.update"
       }
     },
     "/databases/{id}/tunnel": {

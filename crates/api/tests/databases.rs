@@ -68,6 +68,7 @@ async fn the_connection_shows_everything_but_the_password() {
                 "port": 5432,
                 "public_host": null,
                 "public_port": null,
+                "certificate": null,
                 "url_without_password": "postgres://app:PASSWORD@shop-db:5432/app",
             })
         );
@@ -392,6 +393,32 @@ async fn a_tunnel_says_why_it_cannot_connect() {
         assert_eq!(status, 409, "{text}");
         assert!(text.contains("This database is not running."), "{text}");
         assert!(opened(&web).await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_database_is_opened_to_the_internet() {
+    both(|db| async move {
+        let (web, team, id) = with_database(db).await;
+        let owner = web.session(&team.owner).await;
+        let line = format!("POST /databases/{id}/public-access");
+        web.call(&owner, &line, json!({ "enabled": true, "port": 80 })).await.fails(422, "invalid");
+        let answer = web.call(&owner, &line, json!({ "enabled": true, "port": 15432 })).await;
+        assert!(!answer.text.contains("PRIVATE KEY"));
+        answer.is(200);
+        let connection = format!("GET /databases/{id}/connection");
+        let open = web.call(&owner, &connection, Value::Null).await.is(200);
+        assert_eq!(open["public_port"], 15432);
+        let certificate = open["certificate"].as_str().unwrap();
+        assert!(certificate.contains("BEGIN CERTIFICATE") && !certificate.contains("PRIVATE"));
+
+        web.call(&owner, &line, json!({ "enabled": false })).await.is(200);
+        let closed = web.call(&owner, &connection, Value::Null).await.is(200);
+        assert_eq!((&closed["public_port"], &closed["certificate"]), (&Value::Null, &Value::Null));
+
+        let member = web.session(&team.member).await;
+        web.call(&member, &line, json!({ "enabled": true })).await.fails(403, "forbidden");
     })
     .await;
 }

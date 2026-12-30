@@ -6,7 +6,9 @@ use podnest_actions::areas::databases::password_place;
 use podnest_core::{Config, ContainerSpec, Secret, SecretBox, new_id};
 use podnest_db::{
     Db,
-    entities::{databases, environments, projects, servers, services, teams, volumes},
+    entities::{
+        certificates, databases, environments, projects, servers, services, teams, volumes,
+    },
     kinds::{EnvironmentKind, ServerKind, ServiceKind, VolumeKind},
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
     testing::both,
@@ -20,10 +22,11 @@ use podnest_integrations::{
     Label, Provider,
     databases::{DatabaseEngine, DbSpec},
 };
+use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{UnixListener, UnixStream},
+    net::{TcpStream, UnixListener, UnixStream},
     time::Instant,
 };
 use tokio_util::sync::CancellationToken;
@@ -316,6 +319,37 @@ impl Shop {
         tx.commit().await.unwrap();
     }
 
+    /// As the action `databases.set_public_access` saves it. Returns the certificate.
+    async fn open_to_internet(&self, port: u16, tls: bool) -> String {
+        let mut names = CertificateParams::new(vec![self.name.clone()]).unwrap();
+        names.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+        let key = KeyPair::generate().unwrap();
+        let chain = names.self_signed(&key).unwrap().pem();
+        let tx = self.db.begin_write().await.unwrap();
+        let mut row = self.row().await.into_active_model();
+        row.public_port = Set(Some(port.into()));
+        row.tls = Set(tls);
+        row.update(&*tx).await.unwrap();
+        if tls {
+            let id = new_id("crt");
+            let place = format!("certificates.key:{id}");
+            let sealed = self.secrets.seal(key.serialize_pem().as_bytes(), &place).unwrap();
+            certificates::Entity::insert(certificates::ActiveModel {
+                id: Set(id),
+                team_id: Set(teams::Entity::find().one(&*tx).await.unwrap().unwrap().id),
+                name: Set(format!("database:{}", self.service)),
+                chain: Set(chain.clone()),
+                key_sealed: Set(sealed.into()),
+                expires_at: Set(0),
+            })
+            .exec_without_returning(&*tx)
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+        chain
+    }
+
     /// Runs a script in a neighbour of the database, as an app would, with a password.
     async fn client(&self, script: &str, password: &str) -> Result<String, String> {
         let name = format!("client-{}", self.name);
@@ -578,6 +612,54 @@ async fn tunnel(socket: &Path, path: &str) -> Result<UnixStream, String> {
 
 /// What every engine must do, together with Podnest's part: start, answer, keep its data, change
 /// its password, and take a tunnel.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port()
+}
+
+/// Starts TLS with the database and checks its certificate.
+fn greet(sample: &Sample, port: u16, ca: &str) {
+    let address = format!("127.0.0.1:{port}");
+    let mut command = Command::new("openssl");
+    command.args(["s_client", "-connect", &address, "-CAfile", ca, "-verify_return_error"]);
+    match sample.engine {
+        "postgres" => command.args(["-starttls", "postgres"]),
+        "mysql" | "mariadb" => command.args(["-starttls", "mysql"]),
+        _ => &mut command,
+    };
+    let out = command.stdin(std::process::Stdio::null()).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(text.contains("Verify return code: 0 (ok)"), "{text}{error}");
+}
+
+/// A port that is taken must not cost the database its running container.
+#[tokio::test]
+async fn a_taken_port_leaves_the_database_running() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.apply().await.unwrap();
+        shop.write(FIRST).await;
+        let first = shop.container().await.unwrap();
+        let other = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+        let port = other.local_addr().unwrap().port();
+        shop.open_to_internet(port, true).await;
+        let error = shop.apply().await.unwrap_err();
+        assert!(error.public_message().contains(&port.to_string()), "{error}");
+        assert_eq!(shop.container().await.unwrap(), first);
+        assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+
+        drop(other);
+        shop.apply().await.unwrap();
+        // The same port again, which its own old container still has.
+        shop.settings(json!({ "memory_mb": 300 })).await;
+        shop.apply().await.unwrap();
+        assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+        let left = docker(&["ps", "-aq", "--filter", &format!("name=port-{}", shop.name)]);
+        assert_eq!(left.unwrap(), "");
+    })
+    .await;
+}
+
 async fn whole_life(sample: &'static Sample) {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("podnest.db");
@@ -615,6 +697,20 @@ async fn whole_life(sample: &'static Sample) {
 
     docker(&["rm", "-f", &shop.name]).unwrap();
     shop.databases.repair(&shop.server).await.unwrap();
+    assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+
+    // From the internet, with a certificate that the client can check.
+    let port = free_port();
+    let tls = open.engine.supports_tls();
+    let certificate = shop.open_to_internet(port, tls).await;
+    shop.apply().await.unwrap();
+    TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    if tls {
+        let file = folder.path().join("ca.pem");
+        std::fs::write(&file, certificate).unwrap();
+        greet(sample, port, file.to_str().unwrap());
+    }
+    // Apps go on as before.
     assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
 
     let socket = folder.path().join("engine.sock");

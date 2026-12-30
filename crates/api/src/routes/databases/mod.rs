@@ -5,7 +5,7 @@ mod tunnel;
 use axum::{
     Json,
     extract::{Path, State, WebSocketUpgrade, ws::rejection::WebSocketUpgradeRejection},
-    http::{HeaderMap, Method, header},
+    http::{HeaderMap, header},
     response::Response,
 };
 use podnest_actions::{
@@ -13,6 +13,7 @@ use podnest_actions::{
     areas::{
         databases::{
             self, ChangeDatabase, CreateDatabase, Limits, NewDatabase, OpenTunnel, SetPassword,
+            SetPublicAccess,
         },
         services::Found,
     },
@@ -26,7 +27,7 @@ use utoipa_axum::routes;
 use crate::{
     Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, PlanOnly, Query, Routes,
     answer,
-    later::{self, Id},
+    later::Id,
     routes::services::{EditService, NewService},
 };
 
@@ -35,11 +36,7 @@ pub fn routes() -> Routes {
         .read(routes!(connection))
         .read(routes!(open_tunnel))
         .change::<SetPassword>(routes!(set_password))
-        .planned([later::change::<PublicAccess, Id>(
-            Method::POST,
-            "/databases/{id}/public-access",
-            "Open it to the internet, or close it",
-        )])
+        .change::<SetPublicAccess>(routes!(set_public_access))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -54,6 +51,10 @@ pub struct Connection {
     /// Empty while it is closed to the internet
     pub public_host: Option<String>,
     pub public_port: Option<i64>,
+    /// With this file, a program can check that it talks to this database, such as with
+    /// `sslmode=verify-ca` and `sslrootcert` for PostgreSQL. Empty if it is closed, or open without
+    /// TLS
+    pub certificate: Option<String>,
     /// Holds the word PASSWORD in place of the password
     pub url_without_password: String,
 }
@@ -68,7 +69,9 @@ async fn connection(
 ) -> Answer<Connection> {
     let (target, found) = databases::connection(state.cx.db.read(), &id).await?;
     caller.require("databases.read", &target)?;
-    let public_host = found.public_port.and_then(|_| state.config.dashboard_domain.clone());
+    let public_host = found
+        .public_port
+        .and_then(|_| found.server_host.or_else(|| state.config.dashboard_domain.clone()));
     Ok(Json(Connection {
         engine: found.engine,
         version: found.version,
@@ -78,6 +81,7 @@ async fn connection(
         port: found.port.into(),
         public_host,
         public_port: found.public_port,
+        certificate: found.certificate,
         url_without_password: found.url_without_password,
     }))
 }
@@ -147,8 +151,27 @@ async fn set_password(
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct PublicAccess {
     pub enabled: bool,
+    /// From 1024 to 65535. The one it has, or a free one, by default
     pub port: Option<i64>,
+    /// On by default, if this kind of database can
     pub tls: Option<bool>,
+}
+
+/// Open it to the internet, or close it
+///
+/// The database restarts.
+#[utoipa::path(post, path = "/databases/{id}/public-access",
+    operation_id = "set_database_public_access", params(("id" = String, Path)),
+    request_body = PublicAccess, responses((status = 200, body = Changed<Id>)))]
+async fn set_public_access(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<PublicAccess>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let PublicAccess { enabled, port, tls } = new;
+    caller.change(&state, plan, SetPublicAccess { id, enabled, port, tls }).await
 }
 
 /// What to run, for a new service of the kind `database`
