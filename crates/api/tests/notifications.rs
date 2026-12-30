@@ -5,9 +5,11 @@ use podnest_actions::{Registry, Risk, testing::Team};
 use podnest_core::new_id;
 use podnest_db::{
     Db,
-    entities::{alerts, jobs, notification_targets, servers},
-    kinds::{AlertState, JobState},
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
+    entities::{alerts, environments, jobs, members, notification_targets, servers, services},
+    kinds::{AlertState, JobState, ServiceKind},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr,
+    },
     testing::both,
 };
 use serde_json::{Value, json};
@@ -146,11 +148,15 @@ async fn only_owners_change_targets_and_other_teams_do_not_see_them() {
         for person in [&team.admin, &team.member] {
             let cookie = web.session(person).await;
             web.call(&cookie, &format!("GET {one}"), Value::Null).await.is(200);
-            web.call(&cookie, "POST /notification-targets", new(&team)).await.fails(403, "forbidden");
+            web.call(&cookie, "POST /notification-targets", new(&team))
+                .await
+                .fails(403, "forbidden");
             web.call(&cookie, &format!("DELETE {one}"), Value::Null).await.fails(403, "forbidden");
             let edit = json!({ "name": "x" });
             web.call(&cookie, &format!("PATCH {one}"), edit).await.fails(403, "forbidden");
-            web.call(&cookie, &format!("POST {one}/test"), Value::Null).await.fails(403, "forbidden");
+            web.call(&cookie, &format!("POST {one}/test"), Value::Null)
+                .await
+                .fails(403, "forbidden");
         }
         let other = Team::add(&web.cx, "other").await;
         let cookie = web.session(&other.owner).await;
@@ -251,6 +257,74 @@ async fn alerts_are_listed_newest_first_for_the_team() {
         };
         assert_eq!(rules("GET /alerts").await, ["server.lost", "disk.full"]);
         assert_eq!(rules("GET /alerts?state=open&limit=5").await, ["server.lost"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn somebody_in_one_project_sees_only_its_alerts() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let server = servers::Entity::find().one(web.cx.db.read()).await.unwrap().unwrap().id;
+        let mut mine = Vec::new();
+        for name in ["one", "two"] {
+            let project = web.new_project(&owner, &team, name).await;
+            let environment = environments::Entity::find()
+                .filter(environments::Column::ProjectId.eq(&project))
+                .one(web.cx.db.read())
+                .await
+                .unwrap()
+                .unwrap();
+            let tx = web.cx.db.begin_write().await.unwrap();
+            let service = new_id("svc");
+            services::Entity::insert(services::ActiveModel {
+                id: Set(service.clone()),
+                environment_id: Set(environment.id),
+                server_id: Set(server.clone()),
+                kind: Set(ServiceKind::App),
+                name: Set(name.into()),
+                slug: Set(name.into()),
+                ..Default::default()
+            })
+            .exec_without_returning(&*tx)
+            .await
+            .unwrap();
+            for (service_id, server_id) in
+                [(Some(service.clone()), None), (None, Some(server.clone()))]
+            {
+                alerts::Entity::insert(alerts::ActiveModel {
+                    id: Set(new_id("alr")),
+                    team_id: Set(team.id.clone()),
+                    service_id: Set(service_id),
+                    server_id: Set(server_id),
+                    rule: Set("x".into()),
+                    state: Set(AlertState::Open),
+                    opened_at: Set(5),
+                    ..Default::default()
+                })
+                .exec_without_returning(&*tx)
+                .await
+                .unwrap();
+            }
+            tx.commit().await.unwrap();
+            mine.push((project, service));
+        }
+        let tx = web.cx.db.begin_write().await.unwrap();
+        members::Entity::update_many()
+            .col_expr(members::Column::ProjectId, Expr::value(mine[0].0.clone()))
+            .filter(members::Column::UserId.eq(&team.member.id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let member = web.session(&team.member).await;
+        let list = web.call(&member, "GET /alerts", Value::Null).await.is(200);
+        let items = list["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "{list}");
+        assert_eq!(items[0]["service_id"], mine[0].1);
+        let list = web.call(&owner, "GET /alerts", Value::Null).await.is(200);
+        assert_eq!(list["items"].as_array().unwrap().len(), 4);
     })
     .await;
 }
