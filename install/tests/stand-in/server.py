@@ -88,9 +88,18 @@ class Web(BaseHTTPRequestHandler):
         pass
 
 
+def opens(path):
+    try:
+        socket.socket(socket.AF_UNIX).connect(path)
+        return True
+    except OSError as e:
+        print("cannot open", path, e, flush=True)
+        return False
+
+
 class Engine(BaseHTTPRequestHandler):
     def do_GET(self):
-        ok = os.path.exists("/var/run/docker.sock") and os.path.exists(os.environ["PODNEST_CADDY_SOCKET"])
+        ok = opens("/var/run/docker.sock") and opens(os.environ["PODNEST_CADDY_SOCKET"])
         self.send_response(200 if ok else 503)
         self.end_headers()
 

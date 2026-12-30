@@ -15,7 +15,7 @@
 | `/var/lib/podnest/data` | Database, `secret.key`, `setup-token` |
 | `/var/lib/podnest/caddy`, `/postgres` | Certificates and routes, PostgreSQL's files |
 | `/var/lib/podnest/updates` | A copy from before each of the last three updates |
-| `/run/podnest`, `/run/caddy` | The sockets of `engine` and of Caddy's admin |
+| `/var/lib/podnest/run` | The sockets of `engine` and of Caddy's admin |
 
 ## How an update stays safe
 
@@ -44,8 +44,10 @@ The scripts depend on this. Change both sides together.
   can work. An update that does not reach this in 3 minutes is undone.
 - `web` accepts `/setup?token=…` when it matches `<data dir>/setup-token`, and deletes that file afterwards.
 - The key is `<data dir>/secret.key`. Database files in the data dir have `.db` in their name.
-- `web` and `engine` run as the same user (root), whatever the image says, because they share a socket and the key.
-- `web` runs with a read-only disk, except its data dir and `/tmp`, and without extra rights.
+- `web`, `engine` and Caddy run as one ordinary user, 10001, whatever the image says. The key and the
+  sockets are open to that user only, so they need the same one. Only `engine` is in Docker's group, which
+  is as powerful as root. It has no other rights: work that needs root on the server runs in a container.
+- `web` also has a read-only disk, except its data dir and `/tmp`.
 - `engine` puts the label `dev.podnest.managed` on every container, network, volume and image of hosted
   apps, and `dev.podnest.part` on helpers of its own, such as BuildKit. Uninstall finds them that way.
 - Do not change the networks in `compose.yml` between versions: Docker would have to recreate them.

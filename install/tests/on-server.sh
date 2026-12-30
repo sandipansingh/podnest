@@ -65,7 +65,7 @@ hosted_app() { # what engine will do: an app on a network of its own, and a rout
   docker run -d --name podnest-test-app --label dev.podnest.managed=true --restart unless-stopped --network podnest-test-env \
     -v podnest-test-files:/files caddy:2.11.9-alpine caddy respond --listen :8080 "hello from the app" >/dev/null
   docker network connect podnest-test-env podnest-caddy
-  curl -fsS --unix-socket /run/caddy/admin.sock -X POST -H 'Content-Type: application/json' http://localhost/config/apps/http/servers/podnest/routes \
+  curl -fsS --unix-socket /var/lib/podnest/run/caddy/admin.sock -X POST -H 'Content-Type: application/json' http://localhost/config/apps/http/servers/podnest/routes \
     -d '{"match":[{"host":["app.apps.podnest.test"]}],"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"podnest-test-app:8080"}]}]}'
 }
 app_answers() { for _ in $(seq 20); do [ "$(site app.apps.podnest.test / 2>/dev/null)" = "hello from the app" ] && return; sleep 0.5; done; site app.apps.podnest.test /; return 1; }
@@ -89,10 +89,13 @@ scenario() {
   check "web reaches engine over the socket" is "$(site $domain /test/engine)" '"HTTP/1.0 200 OK"'
   check "web has no Docker socket" is "$(docker inspect -f '{{json .Mounts}}' podnest-web | grep -c docker.sock)" 0
   check "web has no extra rights" is "$(docker inspect -f '{{.HostConfig.CapDrop}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.SecurityOpt}}' podnest-web)" "[ALL] true [no-new-privileges:true]"
+  check "no part that is ours runs as root" is "$(for p in web engine caddy; do docker exec podnest-$p id -u; done | sort -u)" 10001
+  check "only engine is in Docker's group" is "$(for p in web caddy engine; do docker exec podnest-$p id -G | tr ' ' '\n' | grep -cx "$(stat -c %g /var/run/docker.sock)"; done | tr -d '\n')" 001
+  check "the key file is private" is "$(stat -c '%a %u' /var/lib/podnest/data/secret.key)" "600 10001"
   check "web cannot see certificates or update copies" no docker exec podnest-web ls /var/lib/podnest/caddy /var/lib/podnest/updates
   check "only Caddy is reachable from outside" is "$(docker ps -q --filter name=^podnest-web$ --filter name=^podnest-engine$ --filter name=^podnest-postgres$ | xargs docker inspect -f '{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}{{.HostPort}}{{end}}{{end}}' | tr -d '\n')" ""
   check "Caddy's admin is not on a port" no docker exec podnest-caddy wget -qO- -T 2 http://127.0.0.1:2019/config/
-  check "settings are private" is "$(mode /opt/podnest/.env) $(mode /var/lib/podnest) $(mode /run/podnest) $(mode /run/caddy)" "600 700 700 700"
+  check "settings are private" is "$(mode /opt/podnest/.env) $(mode /var/lib/podnest) $(mode /var/lib/podnest/run/engine) $(mode /var/lib/podnest/run/caddy)" "600 700 700 700"
   check "the setup link works once" is "$(status $domain "/setup?token=wrong") $(site $domain "/setup?$token") $(status $domain "/setup?$token")" "403 {} 403"
   before=$(id_of podnest-web)
   install_podnest --database "$db"
@@ -174,7 +177,7 @@ scenario() {
   check "with everything still there" is "$(version) $(notes)" '0.5.0 ["first", "second"]'
   check "and no new setup link" no said "setup\?token"
   check "removes everything when told to" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
-  check "nothing is left" is "$(docker ps -aq --filter label=dev.podnest.managed)$(docker volume ls -q --filter name=podnest)$(docker network ls -q --filter name=podnest)$(ls -d /opt/podnest /var/lib/podnest /run/podnest /run/caddy /swapfile.podnest /etc/systemd/system/podnest-recover.service 2>/dev/null)" ""
+  check "nothing is left" is "$(docker ps -aq --filter label=dev.podnest.managed)$(docker volume ls -q --filter name=podnest)$(docker network ls -q --filter name=podnest)$(ls -d /opt/podnest /var/lib/podnest /swapfile.podnest /etc/systemd/system/podnest-recover.service 2>/dev/null)" ""
 }
 
 cleanup() {

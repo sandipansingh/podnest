@@ -9,6 +9,7 @@ copies=$data/updates
 marker=$copies/in-progress # exists only while an update runs. Says what to do if it is cut off
 unit=/etc/systemd/system/podnest-recover.service
 swapfile=/swapfile.podnest
+user=10001 # web, engine and Caddy run as this user, see compose.yml
 
 usage() {
   cat <<'T'
@@ -67,11 +68,17 @@ only_one() { # command. Two updates at once would ruin each other
 start() {
   local issuer='{ "module": "acme" }'
   [ "$(setting PODNEST_TLS)" != internal ] || issuer='{ "module": "internal" }'
-  mkdir -p "$data/data" "$data/caddy/data" "$data/caddy/config" "$copies" /run/podnest /run/caddy
-  chmod 700 "$data" "$data/data" "$copies" /run/podnest /run/caddy
+  mkdir -p "$data/data" "$data/caddy/data" "$data/caddy/config" "$copies" "$data/run/engine" "$data/run/caddy"
+  chmod 700 "$data" "$data/data" "$copies" "$data/run/engine" "$data/run/caddy"
+  # The folder above them is open to root only, so no other user of the server gets in.
+  chown "$user:$user" "$data/data" "$data/run/engine" "$data/run/caddy"
+  find "$data/data" -maxdepth 1 -type f -exec chown "$user:$user" {} +
+  chown -R "$user:$user" "$data/caddy"
+  save_setting PODNEST_DOCKER_GROUP "$(stat -c %g /var/run/docker.sock)"
 
   sed -e "s|@DASHBOARD_DOMAIN@|$(setting PODNEST_DASHBOARD_DOMAIN)|" -e "s|@ISSUERS@|$issuer|" \
     "$app/files/caddy.json" >"$app/caddy.json"
+  chmod 644 "$app/caddy.json"
   ln -sfn "$app/podnest-admin" /usr/local/bin/podnest-admin
   if [ -d /run/systemd/system ]; then
     cp "$app/files/podnest-recover.service" "$unit"
@@ -93,7 +100,7 @@ healthy() {
   for ip in $(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' podnest-web 2>/dev/null); do
     answers --noproxy "$ip" "http://$ip:3000/api/v1/system/health" && ok=0 && break
   done
-  [ $ok = 0 ] && answers --noproxy localhost --unix-socket /run/podnest/engine.sock http://localhost/health
+  [ $ok = 0 ] && answers --noproxy localhost --unix-socket "$data/run/engine/engine.sock" http://localhost/health
 }
 restarts() { docker inspect -f '{{.RestartCount}}' podnest-web podnest-engine 2>/dev/null | awk '{ n += $1 } END { print n + 0 }'; }
 wait_until_healthy() {
@@ -265,7 +272,7 @@ replace_caddy() { # image, networks to join
   compose --progress quiet up -d --no-deps caddy || return 1
   for network in $2; do docker network connect "$network" podnest-caddy 2>/dev/null || true; done
   for _ in $(seq 20); do
-    answers --noproxy localhost --unix-socket /run/caddy/admin.sock http://localhost/config/ && return 0
+    answers --noproxy localhost --unix-socket "$data/run/caddy/admin.sock" http://localhost/config/ && return 0
     sleep 0.5
   done
   return 1
@@ -391,7 +398,7 @@ uninstall() {
   else
     install -m 600 "$app/.env" "$data/settings.env" # so that installing again finds everything
   fi
-  rm -rf "$app" /run/podnest /run/caddy /usr/local/bin/podnest-admin
+  rm -rf "$app" "$data/run" /usr/local/bin/podnest-admin
 
   say "Podnest is removed. Docker stays, because other programs may use it."
   [ $apps = 1 ] || say "Hosted apps still run. List them with: docker ps --filter label=dev.podnest.managed"
