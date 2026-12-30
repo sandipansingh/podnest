@@ -7,6 +7,8 @@ pub mod invites;
 pub mod limits;
 pub mod members;
 pub mod roles;
+#[cfg(test)]
+mod tests;
 
 use async_trait::async_trait;
 use podnest_core::{Error, Result, clean_name, new_id, slug};

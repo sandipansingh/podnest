@@ -1,6 +1,6 @@
 use std::fmt::Debug;
 
-use podnest_actions::{
+use crate::{
     Actor, ActorKind, Cx, Outcome, ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER, Ref,
     areas::{
         projects::{CreateProject, DeleteProject},
