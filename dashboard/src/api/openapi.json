@@ -429,6 +429,39 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_MadeScimToken": {
+        "allOf": [
+          {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "token": {
+                "description": "Shown only this once.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "token"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_Value": {
         "allOf": [
           {},
@@ -1672,7 +1705,7 @@
             "type": "string"
           },
           "token": {
-            "description": "Shown only this once",
+            "description": "Shown only this once.",
             "type": "string"
           }
         },
@@ -2712,6 +2745,98 @@
         ],
         "type": "object"
       },
+      "Page_ScimGroup": {
+        "properties": {
+          "items": {
+            "items": {
+              "description": "A group that the company sent.",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "people": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "role_id": {
+                  "description": "The role that its people get in the team. Empty means that it gives none.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "team_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "team_id",
+                "name",
+                "people"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_ScimToken": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "last_used_at": {
+                  "description": "Not older than five minutes behind.",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "team_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "team_id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Passkey": {
         "properties": {
           "id": {
@@ -3077,12 +3202,61 @@
         },
         "type": "object"
       },
+      "ScimGroup": {
+        "description": "A group that the company sent.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "people": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "role_id": {
+            "description": "The role that its people get in the team. Empty means that it gives none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "team_id",
+          "name",
+          "people"
+        ],
+        "type": "object"
+      },
+      "ScimGroupRole": {
+        "properties": {
+          "role_id": {
+            "description": "Empty means that the group gives no role. It cannot be Owner.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "role_id"
+        ],
+        "type": "object"
+      },
       "ScimToken": {
         "properties": {
           "id": {
             "type": "string"
           },
           "last_used_at": {
+            "description": "Not older than five minutes behind.",
             "format": "int64",
             "type": [
               "integer",
@@ -11256,19 +11430,23 @@
         "x-podnest-planned": true
       }
     },
-    "/scim-tokens": {
+    "/scim-groups": {
       "get": {
-        "operationId": "get_scim_tokens",
+        "operationId": "list_scim_group_roles",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -11282,14 +11460,82 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "$ref": "#/components/schemas/Page_ScimGroup"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Groups that companies sent, with their roles"
+      }
+    },
+    "/scim-groups/{id}": {
+      "patch": {
+        "operationId": "set_scim_group_role",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScimGroupRole"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
                   "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/ScimToken"
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
                       },
-                      "type": "array"
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
                     },
-                    "next": {
+                    "plan_id": {
                       "oneOf": [
                         {
                           "type": "null"
@@ -11301,20 +11547,60 @@
                     }
                   },
                   "required": [
-                    "items"
+                    "change"
                   ],
                   "type": "object"
                 }
               }
             },
-            "description": "OK"
+            "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Tokens for SCIM",
-        "x-podnest-planned": true
+        "summary": "Pick the role that a group gives",
+        "x-podnest-action": "scim.set_group_role",
+        "x-podnest-permission": "sso.update"
+      }
+    },
+    "/scim-tokens": {
+      "get": {
+        "operationId": "list_scim_tokens",
+        "parameters": [
+          {
+            "description": "How many at most, up to 100, which is also the default.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next` of the page before.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ScimToken"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Tokens for SCIM"
       },
       "post": {
-        "operationId": "post_scim_tokens",
+        "operationId": "create_scim_token",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -11341,26 +11627,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/MadeScimToken"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_MadeScimToken"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -11407,13 +11677,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create a token",
-        "x-podnest-planned": true
+        "summary": "Create a token for SCIM",
+        "x-podnest-action": "scim.create_token",
+        "x-podnest-permission": "sso.update"
       }
     },
     "/scim-tokens/{id}": {
       "delete": {
-        "operationId": "delete_scim_tokens_id",
+        "operationId": "delete_scim_token",
         "parameters": [
           {
             "in": "path",
@@ -11438,26 +11709,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -11504,28 +11759,28 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete a token",
-        "x-podnest-planned": true
+        "summary": "Delete a token for SCIM. The people it sent stay",
+        "x-podnest-action": "scim.delete_token",
+        "x-podnest-permission": "sso.update"
       }
     },
     "/scim/v2/Groups": {
       "get": {
-        "operationId": "get_scim_v2_Groups",
+        "description": "Takes `filter`, `startIndex`, `count`, `attributes` and `excludedAttributes`, as RFC 7644 says.",
+        "operationId": "list_scim_groups",
         "responses": {
           "200": {
             "content": {
-              "application/json": {
+              "application/scim+json": {
                 "schema": {}
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "List SCIM Groups",
-        "x-podnest-planned": true
+        "summary": "Groups of the company, sent by SCIM"
       },
       "post": {
-        "operationId": "post_scim_v2_Groups",
+        "operationId": "create_scim_group",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -11539,35 +11794,19 @@
         ],
         "requestBody": {
           "content": {
-            "application/json": {
+            "application/scim+json": {
               "schema": {}
             }
           },
           "required": true
         },
         "responses": {
-          "200": {
+          "201": {
             "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {},
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
-                }
+              "application/scim+json": {
+                "schema": {}
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -11614,13 +11853,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create SCIM Groups",
-        "x-podnest-planned": true
+        "summary": "Add a group by SCIM",
+        "x-podnest-action": "scim.create_group",
+        "x-podnest-permission": "sso.update"
       }
     },
     "/scim/v2/Groups/{id}": {
       "delete": {
-        "operationId": "delete_scim_v2_Groups_id",
+        "operationId": "delete_scim_group",
         "parameters": [
           {
             "in": "path",
@@ -11641,29 +11881,6 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {},
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "OK"
-          },
           "202": {
             "content": {
               "application/json": {
@@ -11707,13 +11924,15 @@
               }
             },
             "description": "Nothing was done yet. A person has to approve it first."
-          }
+          },
+          "204": {}
         },
-        "summary": "Delete SCIM Groups",
-        "x-podnest-planned": true
+        "summary": "Delete a group by SCIM. Its people stay in the team",
+        "x-podnest-action": "scim.delete_group",
+        "x-podnest-permission": "sso.update"
       },
       "get": {
-        "operationId": "get_scim_v2_Groups_id",
+        "operationId": "read_scim_group",
         "parameters": [
           {
             "in": "path",
@@ -11727,18 +11946,16 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
+              "application/scim+json": {
                 "schema": {}
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Read one of the SCIM Groups",
-        "x-podnest-planned": true
+        "summary": "One group, sent by SCIM"
       },
       "patch": {
-        "operationId": "patch_scim_v2_Groups_id",
+        "operationId": "change_scim_group",
         "parameters": [
           {
             "in": "path",
@@ -11760,7 +11977,7 @@
         ],
         "requestBody": {
           "content": {
-            "application/json": {
+            "application/scim+json": {
               "schema": {}
             }
           },
@@ -11769,26 +11986,10 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {},
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
-                }
+              "application/scim+json": {
+                "schema": {}
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -11835,11 +12036,13 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change SCIM Groups",
-        "x-podnest-planned": true
+        "summary": "Change a group by SCIM",
+        "x-podnest-action": "scim.update_group",
+        "x-podnest-permission": "sso.update"
       },
       "put": {
-        "operationId": "put_scim_v2_Groups_id",
+        "description": "What is left out stays as it is. RFC 7644 leaves that choice to the server.",
+        "operationId": "replace_scim_group",
         "parameters": [
           {
             "in": "path",
@@ -11861,7 +12064,7 @@
         ],
         "requestBody": {
           "content": {
-            "application/json": {
+            "application/scim+json": {
               "schema": {}
             }
           },
@@ -11870,26 +12073,10 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {},
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
-                }
+              "application/scim+json": {
+                "schema": {}
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -11936,28 +12123,73 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Replace SCIM Groups",
-        "x-podnest-planned": true
+        "summary": "Replace a group by SCIM",
+        "x-podnest-action": "scim.update_group",
+        "x-podnest-permission": "sso.update"
+      }
+    },
+    "/scim/v2/ResourceTypes": {
+      "get": {
+        "operationId": "list_scim_resource_types",
+        "responses": {
+          "200": {
+            "content": {
+              "application/scim+json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "summary": "What can be sent by SCIM"
+      }
+    },
+    "/scim/v2/Schemas": {
+      "get": {
+        "operationId": "list_scim_schemas",
+        "responses": {
+          "200": {
+            "content": {
+              "application/scim+json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "summary": "The attributes that this SCIM server keeps"
+      }
+    },
+    "/scim/v2/ServiceProviderConfig": {
+      "get": {
+        "operationId": "read_scim_config",
+        "responses": {
+          "200": {
+            "content": {
+              "application/scim+json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "summary": "What this SCIM server can do"
       }
     },
     "/scim/v2/Users": {
       "get": {
-        "operationId": "get_scim_v2_Users",
+        "description": "Takes `filter`, `startIndex`, `count`, `attributes` and `excludedAttributes`, as RFC 7644 says.",
+        "operationId": "list_scim_users",
         "responses": {
           "200": {
             "content": {
-              "application/json": {
+              "application/scim+json": {
                 "schema": {}
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "List SCIM Users",
-        "x-podnest-planned": true
+        "summary": "People of the company, sent by SCIM"
       },
       "post": {
-        "operationId": "post_scim_v2_Users",
+        "operationId": "create_scim_user",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -11971,35 +12203,19 @@
         ],
         "requestBody": {
           "content": {
-            "application/json": {
+            "application/scim+json": {
               "schema": {}
             }
           },
           "required": true
         },
         "responses": {
-          "200": {
+          "201": {
             "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {},
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
-                }
+              "application/scim+json": {
+                "schema": {}
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -12046,13 +12262,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create SCIM Users",
-        "x-podnest-planned": true
+        "summary": "Add a person by SCIM",
+        "x-podnest-action": "scim.create_user",
+        "x-podnest-permission": "sso.update"
       }
     },
     "/scim/v2/Users/{id}": {
       "delete": {
-        "operationId": "delete_scim_v2_Users_id",
+        "operationId": "delete_scim_user",
         "parameters": [
           {
             "in": "path",
@@ -12073,29 +12290,6 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {},
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "OK"
-          },
           "202": {
             "content": {
               "application/json": {
@@ -12139,13 +12333,15 @@
               }
             },
             "description": "Nothing was done yet. A person has to approve it first."
-          }
+          },
+          "204": {}
         },
-        "summary": "Delete SCIM Users",
-        "x-podnest-planned": true
+        "summary": "Remove a person by SCIM. They lose access to the team at once",
+        "x-podnest-action": "scim.delete_user",
+        "x-podnest-permission": "sso.update"
       },
       "get": {
-        "operationId": "get_scim_v2_Users_id",
+        "operationId": "read_scim_user",
         "parameters": [
           {
             "in": "path",
@@ -12159,18 +12355,16 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
+              "application/scim+json": {
                 "schema": {}
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Read one of the SCIM Users",
-        "x-podnest-planned": true
+        "summary": "One person, sent by SCIM"
       },
       "patch": {
-        "operationId": "patch_scim_v2_Users_id",
+        "operationId": "change_scim_user",
         "parameters": [
           {
             "in": "path",
@@ -12192,7 +12386,7 @@
         ],
         "requestBody": {
           "content": {
-            "application/json": {
+            "application/scim+json": {
               "schema": {}
             }
           },
@@ -12201,26 +12395,10 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {},
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
-                }
+              "application/scim+json": {
+                "schema": {}
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -12267,11 +12445,13 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change SCIM Users",
-        "x-podnest-planned": true
+        "summary": "Change a person by SCIM",
+        "x-podnest-action": "scim.update_user",
+        "x-podnest-permission": "sso.update"
       },
       "put": {
-        "operationId": "put_scim_v2_Users_id",
+        "description": "What is left out stays as it is. RFC 7644 leaves that choice to the server.",
+        "operationId": "replace_scim_user",
         "parameters": [
           {
             "in": "path",
@@ -12293,7 +12473,7 @@
         ],
         "requestBody": {
           "content": {
-            "application/json": {
+            "application/scim+json": {
               "schema": {}
             }
           },
@@ -12302,26 +12482,10 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {
-                  "allOf": [
-                    {},
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
-                }
+              "application/scim+json": {
+                "schema": {}
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -12368,8 +12532,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Replace SCIM Users",
-        "x-podnest-planned": true
+        "summary": "Replace a person by SCIM",
+        "x-podnest-action": "scim.update_user",
+        "x-podnest-permission": "sso.update"
       }
     },
     "/servers": {
