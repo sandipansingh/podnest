@@ -10,7 +10,7 @@ use tokio::time::timeout;
 
 use super::{
     Watch,
-    servers::ONLINE,
+    servers::answers,
     trouble::{Known, Subject, notice, team_of},
 };
 use crate::host::DiskSpace;
@@ -22,7 +22,7 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 
 pub async fn check(watch: &Watch<'_>, servers: &[servers::Model]) -> Result<()> {
     let known = Known::load(watch, "disk.full").await?;
-    for server in servers.iter().filter(|server| server.status == ONLINE) {
+    for server in servers.iter().filter(|server| answers(server)) {
         // One server that does not tell must not hide the others.
         let disk = match ask(watch, &server.id).await {
             Ok(disk) => disk,

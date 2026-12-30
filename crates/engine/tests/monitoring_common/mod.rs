@@ -210,14 +210,14 @@ impl Install {
     pub async fn switch(&self, enabled: bool) {
         let tx = self.db.begin_write().await.unwrap();
         settings::Entity::delete_many()
-            .filter(settings::Column::Key.eq("monitoring"))
+            .filter(settings::Column::Key.eq("monitoring.enabled"))
             .exec(&*tx)
             .await
             .unwrap();
         settings::ActiveModel {
             id: Set(new_id("set")),
-            key: Set("monitoring".into()),
-            value: Set(Some(Json(json!({ "enabled": enabled })))),
+            key: Set("monitoring.enabled".into()),
+            value: Set(Some(Json(json!(enabled)))),
             ..Default::default()
         }
         .insert(&*tx)
