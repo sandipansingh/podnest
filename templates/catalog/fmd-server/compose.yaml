@@ -1,0 +1,25 @@
+# Changed by Podnest's converter from dokploy blueprints/fmd-server (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  fmd-server:
+    image: registry.gitlab.com/fmd-foss/fmd-server:0.16.0
+    expose:
+      - 8080
+    environment:
+      - FMD_REGISTRATIONTOKEN=${FMD_REGISTRATIONTOKEN}
+      - FMD_USERIDLENGTH=${FMD_USERIDLENGTH}
+      - FMD_MAXSAVEDLOC=${FMD_MAXSAVEDLOC}
+      - FMD_MAXSAVEDPIC=${FMD_MAXSAVEDPIC}
+    volumes:
+      - fmd-server-data:/var/lib/fmd-server/db/
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - timeout 10s bash -c ':> /dev/tcp/127.0.0.1/8080'
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 5s
+      start_interval: 3s
+volumes:
+  fmd-server-data: null

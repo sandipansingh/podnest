@@ -1,0 +1,118 @@
+{
+  "slug": "oneuptime",
+  "name": "OneUptime",
+  "description": "OneUptime is an open-source observability platform: uptime monitoring, status pages, incident management, on-call rotations, logs, traces and metrics in one place.",
+  "category": "monitoring",
+  "tags": [
+    "monitoring",
+    "observability",
+    "status-page",
+    "incident-management",
+    "on-call",
+    "alerting"
+  ],
+  "docs": "https://oneuptime.com/docs",
+  "version": "11.5.6",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/oneuptime",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "redis_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "clickhouse_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "oneuptime_secret",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "encryption_secret",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "register_probe_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "probe_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "HOST",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "HTTP_PROTOCOL",
+      "value": "http"
+    },
+    {
+      "name": "DATABASE_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "REDIS_PASSWORD",
+      "value": "${redis_password}"
+    },
+    {
+      "name": "CLICKHOUSE_PASSWORD",
+      "value": "${clickhouse_password}"
+    },
+    {
+      "name": "ONEUPTIME_SECRET",
+      "value": "${oneuptime_secret}"
+    },
+    {
+      "name": "ENCRYPTION_SECRET",
+      "value": "${encryption_secret}"
+    },
+    {
+      "name": "REGISTER_PROBE_KEY",
+      "value": "${register_probe_key}"
+    },
+    {
+      "name": "PROBE_KEY",
+      "value": "${probe_key}"
+    }
+  ],
+  "web": [
+    {
+      "service": "ingress",
+      "port": 7849,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "clickhouse/cluster.xml",
+      "content": "<?xml version=\"1.0\"?>\n<clickhouse>\n    <!-- Embedded ClickHouse Keeper: coordinates ReplicatedMergeTree on this node. -->\n    <keeper_server>\n        <tcp_port>9181</tcp_port>\n        <server_id>1</server_id>\n        <log_storage_path>/var/lib/clickhouse/coordination/log</log_storage_path>\n        <snapshot_storage_path>/var/lib/clickhouse/coordination/snapshots</snapshot_storage_path>\n        <coordination_settings>\n            <operation_timeout_ms>10000</operation_timeout_ms>\n            <session_timeout_ms>30000</session_timeout_ms>\n            <raft_logs_level>warning</raft_logs_level>\n        </coordination_settings>\n        <raft_configuration>\n            <server>\n                <id>1</id>\n                <hostname>localhost</hostname>\n                <port>9234</port>\n            </server>\n        </raft_configuration>\n    </keeper_server>\n\n    <!-- Point this server at its own embedded Keeper for replication metadata. -->\n    <zookeeper>\n        <node>\n            <host>localhost</host>\n            <port>9181</port>\n        </node>\n    </zookeeper>\n\n    <!-- Replication macros. Single node => one shard, one replica. -->\n    <macros>\n        <shard>01</shard>\n        <replica>replica-1</replica>\n        <cluster>oneuptime</cluster>\n    </macros>\n\n    <!-- The cluster the app issues `ON CLUSTER 'oneuptime'` and\n         `Distributed('oneuptime', ...)` against. -->\n    <remote_servers>\n        <oneuptime>\n            <shard>\n                <internal_replication>true</internal_replication>\n                <replica>\n                    <host>localhost</host>\n                    <port>9000</port>\n                </replica>\n            </shard>\n        </oneuptime>\n    </remote_servers>\n</clickhouse>\n"
+    },
+    {
+      "path": "clickhouse/distributed-insert-tuning.xml",
+      "content": "<?xml version=\"1.0\"?>\n<clickhouse>\n    <profiles>\n        <default>\n            <!-- Coalesce many spooled files into one insert into the local table. -->\n            <distributed_background_insert_batch>1</distributed_background_insert_batch>\n            <!-- If a coalesced batch fails, retry its files individually. -->\n            <distributed_background_insert_split_batch_on_failure>1</distributed_background_insert_split_batch_on_failure>\n            <!-- Write to the local replica directly. -->\n            <prefer_localhost_replica>1</prefer_localhost_replica>\n        </default>\n    </profiles>\n</clickhouse>\n"
+    }
+  ]
+}

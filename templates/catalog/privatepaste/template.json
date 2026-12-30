@@ -1,0 +1,69 @@
+{
+  "slug": "privatepaste",
+  "name": "PrivatePaste",
+  "description": "Self-hosted clipboard sync: copy on one device, paste on your others, with an encrypted, searchable history and apps for Windows, macOS, Linux and Android.",
+  "category": "productivity",
+  "tags": [
+    "productivity",
+    "clipboard",
+    "sync"
+  ],
+  "docs": "https://github.com/DynamicsNinja/privatepaste/blob/main/docs/self-hosting.md",
+  "version": "0.5.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/privatepaste",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "login_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "PP_DB_KEY",
+      "value": "${db_key}"
+    },
+    {
+      "name": "PP_PASSWORD",
+      "value": "${login_password}"
+    },
+    {
+      "name": "PP_MAX_IMAGE_MB",
+      "value": "20"
+    },
+    {
+      "name": "PP_MAX_FILE_MB",
+      "value": "25"
+    },
+    {
+      "name": "PP_MAX_TEXT_KB",
+      "value": "1024"
+    },
+    {
+      "name": "PP_TRUST_CLOUDFLARE",
+      "value": "false"
+    }
+  ],
+  "web": [
+    {
+      "service": "privatepaste",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

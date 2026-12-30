@@ -1,0 +1,48 @@
+{
+  "slug": "pwpush",
+  "name": "Password Pusher",
+  "description": "Password Pusher is an application for securely sharing passwords and other sensitive data - push a secret, share its one-time URL, and it expires after a set number of views or days.",
+  "category": "passwords",
+  "tags": [
+    "passwords",
+    "security",
+    "sharing"
+  ],
+  "docs": "https://docs.pwpush.com/",
+  "version": "2.20.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/pwpush",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "secret_key_base",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "DATABASE_URL",
+      "value": "sqlite3:/opt/PasswordPusher/db/db.sqlite3"
+    },
+    {
+      "name": "SECRET_KEY_BASE",
+      "value": "${secret_key_base}"
+    }
+  ],
+  "web": [
+    {
+      "service": "pwpush",
+      "port": 5100,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

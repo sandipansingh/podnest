@@ -1,0 +1,39 @@
+{
+  "slug": "palmr",
+  "name": "Palmr",
+  "description": "Palmr the open-source, self-hosted alternative to WeTransfer. Share files securely, without tracking or limitations.",
+  "category": "file-sharing",
+  "tags": [
+    "file-sharing",
+    "self-hosted",
+    "open-source"
+  ],
+  "docs": "https://palmr.kyantech.com.br/docs/3.0-beta",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/palmr",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "ENCRYPTION_KEY",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "palmr",
+      "port": 5487,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,54 @@
+{
+  "slug": "erd-builder-pro",
+  "name": "ERD Builder Pro",
+  "description": "Design database schemas in an ERD canvas or DBML editor, export SQL DDL, and keep flowcharts, notes, and drawings in the same project. Create the administrator account right after deployment: the first account becomes the SuperAdmin. amd64 only.",
+  "category": "database",
+  "tags": [
+    "database",
+    "diagram",
+    "documentation",
+    "developer-tools"
+  ],
+  "docs": "https://docs.erdbuilderpro.com/",
+  "version": "3.5.6",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/erd-builder-pro",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "encryption_key",
+      "make": "password",
+      "length": 48
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "ERD_ENCRYPTION_KEY",
+      "value": "${encryption_key}"
+    }
+  ],
+  "web": [
+    {
+      "service": "erd-builder-pro",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

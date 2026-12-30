@@ -1,0 +1,101 @@
+{
+  "slug": "letterfeed",
+  "name": "Letterfeed",
+  "description": "Convert email newsletters into RSS feeds",
+  "category": "email",
+  "tags": [
+    "email",
+    "self-hosted",
+    "productivity"
+  ],
+  "docs": "https://github.com/leonmuscoden/letterfeed",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/letterfeed",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "secret_key",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "auth_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "LETTERFEED_APP_BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "LETTERFEED_BACKEND_URL",
+      "value": "http://backend:8000"
+    },
+    {
+      "name": "LETTERFEED_DATABASE_URL",
+      "value": "sqlite:////data/letterfeed.db"
+    },
+    {
+      "name": "LETTERFEED_IMAP_SERVER",
+      "value": ""
+    },
+    {
+      "name": "LETTERFEED_IMAP_USERNAME",
+      "value": ""
+    },
+    {
+      "name": "LETTERFEED_IMAP_PASSWORD",
+      "value": ""
+    },
+    {
+      "name": "LETTERFEED_SEARCH_FOLDER",
+      "value": "INBOX"
+    },
+    {
+      "name": "LETTERFEED_MOVE_TO_FOLDER",
+      "value": ""
+    },
+    {
+      "name": "LETTERFEED_MARK_AS_READ",
+      "value": "true"
+    },
+    {
+      "name": "LETTERFEED_EMAIL_CHECK_INTERVAL",
+      "value": "15"
+    },
+    {
+      "name": "LETTERFEED_AUTO_ADD_NEW_SENDERS",
+      "value": "false"
+    },
+    {
+      "name": "LETTERFEED_SECRET_KEY",
+      "value": "${secret_key}"
+    },
+    {
+      "name": "LETTERFEED_AUTH_USERNAME",
+      "value": "admin"
+    },
+    {
+      "name": "LETTERFEED_AUTH_PASSWORD",
+      "value": "${auth_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "frontend",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

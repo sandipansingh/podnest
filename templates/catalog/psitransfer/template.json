@@ -1,0 +1,35 @@
+{
+  "slug": "psitransfer",
+  "name": "PsiTransfer",
+  "description": "PsiTransfer is a simple open-source self-hosted file sharing solution - upload files and share them through links with expiry, download limits and optional password protection.",
+  "category": "file-sharing",
+  "tags": [
+    "file-sharing",
+    "upload",
+    "sharing"
+  ],
+  "docs": "",
+  "version": "2.4.6",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/psitransfer",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "psitransfer",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

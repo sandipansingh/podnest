@@ -1,0 +1,41 @@
+{
+  "slug": "oryx",
+  "name": "Oryx",
+  "description": "Oryx (formerly SRS Stack) is an all-in-one, open-source video streaming server with a web console. It ingests RTMP, WebRTC (WHIP) and SRT streams and plays them back over HLS, HTTP-FLV and WebRTC (WHEP), with built-in recording, forwarding, transcoding and virtual live streaming.",
+  "category": "streaming",
+  "tags": [
+    "streaming",
+    "video",
+    "rtmp",
+    "webrtc",
+    "srt",
+    "hls",
+    "media-server"
+  ],
+  "docs": "https://ossrs.io/lts/en-us/docs/v6/doc/getting-started-oryx",
+  "version": "5.15.20",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/oryx",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "oryx",
+      "port": 2022,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

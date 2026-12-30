@@ -1,0 +1,64 @@
+{
+  "slug": "karakeep",
+  "name": "KaraKeep",
+  "description": "A self-hostable bookmark-everything app (links, notes and images) with AI-based automatic tagging and full text search. Previously known as Hoarder.",
+  "category": "bookmarks",
+  "tags": [
+    "bookmarks",
+    "bookmark-manager",
+    "self-hosted",
+    "ai",
+    "search",
+    "notes",
+    "productivity"
+  ],
+  "docs": "https://github.com/karakeep-app/karakeep/tree/main/docs",
+  "version": "0.25.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/karakeep",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "karakeep_version",
+      "value": "release"
+    },
+    {
+      "name": "NEXTAUTH_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "password",
+      "length": 36
+    },
+    {
+      "name": "MEILI_MASTER_KEY",
+      "value": "${PODNEST_1}"
+    },
+    {
+      "name": "KARAKEEP_VERSION",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "web",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/karakeep.yaml"
+  }
+}

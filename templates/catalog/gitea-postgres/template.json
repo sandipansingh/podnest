@@ -1,0 +1,82 @@
+{
+  "slug": "gitea-postgres",
+  "name": "Gitea (PostgreSQL)",
+  "description": "Gitea is a lightweight Git service for hosting code repositories. Self-host it on your own server with Dokploy, which deploys Gitea as a Docker Compose service in a few clicks.",
+  "category": "git",
+  "tags": [
+    "git",
+    "scm",
+    "postgres",
+    "developer-tools",
+    "self-hosted"
+  ],
+  "docs": "https://docs.gitea.com/",
+  "version": "1.27.3",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/gitea-postgres",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "db_user",
+      "make": "username"
+    },
+    {
+      "name": "USER_UID",
+      "value": "1000"
+    },
+    {
+      "name": "USER_GID",
+      "value": "1000"
+    },
+    {
+      "name": "GITEA_DOMAIN",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "GITEA_SSH_DOMAIN",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "${db_user}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "gitea"
+    },
+    {
+      "name": "DISABLE_REGISTRATION",
+      "value": "false"
+    },
+    {
+      "name": "REQUIRE_SIGNIN_VIEW",
+      "value": "false"
+    }
+  ],
+  "web": [
+    {
+      "service": "gitea",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,78 @@
+{
+  "slug": "blinko",
+  "name": "Blinko",
+  "description": "Blinko is a modern web application for managing and organizing your digital content and workflows.",
+  "category": "productivity",
+  "tags": [
+    "productivity",
+    "organization",
+    "workflow",
+    "nextjs"
+  ],
+  "docs": "https://docs.blinko.space/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/blinko",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "nextauth_secret",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "database_url",
+      "value": "postgresql://postgres:${postgres_password}@blinko-postgres:5432/postgres"
+    },
+    {
+      "name": "nextauth_url",
+      "value": "http://${main_domain}"
+    },
+    {
+      "name": "next_public_base_url",
+      "value": "http://${main_domain}"
+    },
+    {
+      "name": "NEXTAUTH_SECRET",
+      "value": "${nextauth_secret}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "DATABASE_URL",
+      "value": "${database_url}"
+    },
+    {
+      "name": "NEXTAUTH_URL",
+      "value": "${nextauth_url}"
+    },
+    {
+      "name": "NEXT_PUBLIC_BASE_URL",
+      "value": "${next_public_base_url}"
+    }
+  ],
+  "web": [
+    {
+      "service": "blinko-website",
+      "port": 1111,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

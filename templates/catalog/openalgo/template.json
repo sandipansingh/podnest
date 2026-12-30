@@ -1,0 +1,172 @@
+{
+  "slug": "openalgo",
+  "name": "OpenAlgo",
+  "description": "OpenAlgo is an open-source algorithmic trading platform with a unified API layer across 38+ broker plugins, a strategy and flow builder, and live trading from the web UI.",
+  "category": "trading",
+  "tags": [
+    "trading",
+    "algo-trading",
+    "finance",
+    "brokers",
+    "automation"
+  ],
+  "docs": "https://docs.openalgo.in",
+  "version": "2.0.3.3",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/openalgo",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "app_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "api_key_pepper",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "fernet_salt",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "ENV_CONFIG_VERSION",
+      "value": "1.0.7"
+    },
+    {
+      "name": "FLASK_ENV",
+      "value": "production"
+    },
+    {
+      "name": "FLASK_DEBUG",
+      "value": "False"
+    },
+    {
+      "name": "FLASK_HOST_IP",
+      "value": "0.0.0.0"
+    },
+    {
+      "name": "FLASK_PORT",
+      "value": "5000"
+    },
+    {
+      "name": "TZ",
+      "value": "Asia/Kolkata"
+    },
+    {
+      "name": "HOST_SERVER",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "REDIRECT_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}/<broker>/callback"
+    },
+    {
+      "name": "BROKER_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "BROKER_API_SECRET",
+      "value": ""
+    },
+    {
+      "name": "VALID_BROKERS",
+      "value": "fivepaisa,fivepaisaxts,aliceblue,angel,arrow,compositedge,dhan,dhan_sandbox,definedge,deltaexchange,firstock,flattrade,fyers,groww,hdfcsecurities,hdfcsky,ibulls,iifl,iiflcapital,indmoney,jainamxts,kotak,motilal,mstock,nubra,nuvama,paytm,pocketful,rmoney,rupeezy,sahi,samco,shoonya,tradejini,tradesmart,upstox,wisdom,zebu,zerodha"
+    },
+    {
+      "name": "APP_KEY",
+      "value": "${app_key}"
+    },
+    {
+      "name": "API_KEY_PEPPER",
+      "value": "${api_key_pepper}"
+    },
+    {
+      "name": "FERNET_SALT",
+      "value": "${fernet_salt}"
+    },
+    {
+      "name": "DATABASE_URL",
+      "value": "sqlite:////app/db/openalgo.db"
+    },
+    {
+      "name": "LATENCY_DATABASE_URL",
+      "value": "sqlite:////app/db/latency.db"
+    },
+    {
+      "name": "LOGS_DATABASE_URL",
+      "value": "sqlite:////app/db/logs.db"
+    },
+    {
+      "name": "HEALTH_DATABASE_URL",
+      "value": "sqlite:////app/db/health.db"
+    },
+    {
+      "name": "SANDBOX_DATABASE_URL",
+      "value": "sqlite:////app/db/sandbox.db"
+    },
+    {
+      "name": "HISTORIFY_DATABASE_URL",
+      "value": "sqlite:////app/db/historify.db"
+    },
+    {
+      "name": "NGROK_ALLOW",
+      "value": "FALSE"
+    },
+    {
+      "name": "WEBSOCKET_HOST",
+      "value": "0.0.0.0"
+    },
+    {
+      "name": "WEBSOCKET_PORT",
+      "value": "8765"
+    },
+    {
+      "name": "WEBSOCKET_URL",
+      "value": "wss://${main_domain}"
+    },
+    {
+      "name": "OPENBLAS_NUM_THREADS",
+      "value": "2"
+    },
+    {
+      "name": "OMP_NUM_THREADS",
+      "value": "2"
+    },
+    {
+      "name": "MKL_NUM_THREADS",
+      "value": "2"
+    },
+    {
+      "name": "NUMEXPR_NUM_THREADS",
+      "value": "2"
+    },
+    {
+      "name": "NUMBA_NUM_THREADS",
+      "value": "2"
+    },
+    {
+      "name": "STRATEGY_MEMORY_LIMIT_MB",
+      "value": "1024"
+    }
+  ],
+  "web": [
+    {
+      "service": "openalgo",
+      "port": 5000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

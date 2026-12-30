@@ -1,0 +1,34 @@
+# Changed by Podnest's converter from dokploy blueprints/fontego (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  fontego:
+    image: ghcr.io/fontego-ai/fontego-server:0.4.0
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: ${FONTEGO_MEMORY:-1g}
+    memswap_limit: ${FONTEGO_MEMORY:-1g}
+    cpus: ${FONTEGO_CPUS:-1.0}
+    pids_limit: 256
+    expose:
+      - "8740"
+    environment:
+      FONTEGO_PUBLIC_URL: ${FONTEGO_PUBLIC_URL:?required}
+      FONTEGO_CLIENT_IP_HEADER: ${FONTEGO_CLIENT_IP_HEADER:-}
+      FONTEGO_INIT_ADMIN: ${FONTEGO_INIT_ADMIN:-}
+      FONTEGO_INIT_WORKSPACE: ${FONTEGO_INIT_WORKSPACE:-}
+      FONTEGO_INIT_WORKSPACE_TEMPLATE: ${FONTEGO_INIT_WORKSPACE_TEMPLATE:-}
+      FONTEGO_SMTP_HOST: ${FONTEGO_SMTP_HOST:-}
+      FONTEGO_SMTP_PORT: ${FONTEGO_SMTP_PORT:-}
+      FONTEGO_SMTP_USER: ${FONTEGO_SMTP_USER:-}
+      FONTEGO_SMTP_PASSWORD: ${FONTEGO_SMTP_PASSWORD:-}
+      FONTEGO_SMTP_FROM: ${FONTEGO_SMTP_FROM:-}
+    volumes:
+      - fontego-data:/data
+volumes:
+  fontego-data: {}

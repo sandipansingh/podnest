@@ -1,0 +1,64 @@
+{
+  "slug": "windmill",
+  "name": "Windmill",
+  "description": "Windmill is a developer platform to build production-grade multi-steps automations and internal apps.",
+  "category": "automation",
+  "tags": [
+    "windmill",
+    "workflow",
+    "automation",
+    "developer",
+    "platform"
+  ],
+  "docs": "https://www.windmill.dev/docs/",
+  "version": "1.875.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/windmill.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_WINDMILL",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_WINDMILL_8000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_WINDMILL}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input",
+      "value": "windmill-db"
+    },
+    {
+      "name": "SERVICE_URL_WINDMILL",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_WINDMILL}"
+    }
+  ],
+  "web": [
+    {
+      "service": "windmill-server",
+      "port": 8000,
+      "domain": "SERVICE_FQDN_WINDMILL",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/windmill"
+  }
+}

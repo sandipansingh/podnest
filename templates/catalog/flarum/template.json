@@ -1,0 +1,74 @@
+{
+  "slug": "flarum",
+  "name": "Flarum",
+  "description": "Flarum is a delightfully simple, modern forum software. It is fast, free, and easy to use with a clean and extensible architecture.",
+  "category": "forum",
+  "tags": [
+    "forum",
+    "community",
+    "discussion",
+    "php"
+  ],
+  "docs": "https://docs.flarum.org/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/flarum",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "db_root_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "db_user",
+      "value": "flarum"
+    },
+    {
+      "name": "db_name",
+      "value": "flarum"
+    },
+    {
+      "name": "FLARUM_DOMAIN",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "DB_NAME",
+      "value": "${db_name}"
+    },
+    {
+      "name": "DB_USER",
+      "value": "${db_user}"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "MYSQL_ROOT_PASSWORD",
+      "value": "${db_root_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "flarum",
+      "port": 8000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

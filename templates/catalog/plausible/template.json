@@ -1,0 +1,64 @@
+{
+  "slug": "plausible",
+  "name": "Plausible",
+  "description": "Plausible is an open-source, lightweight, and privacy-friendly web analytics tool. Self-host it on your own server with Dokploy, which deploys Plausible as a Docker Compose service in a few clicks.",
+  "category": "analytics",
+  "tags": [
+    "analytics"
+  ],
+  "docs": "https://plausible.io/docs",
+  "version": "v3.2.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/plausible",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "secret_base",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "totp_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "SECRET_KEY_BASE",
+      "value": "${secret_base}"
+    },
+    {
+      "name": "TOTP_VAULT_KEY",
+      "value": "${totp_key}"
+    }
+  ],
+  "web": [
+    {
+      "service": "plausible",
+      "port": 8000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "clickhouse/clickhouse-config.xml",
+      "content": "<clickhouse>\n  <logger>\n    <level>warning</level>\n    <console>true</console>\n  </logger>\n\n  <!-- Stop all the unnecessary logging -->\n  <query_thread_log remove=\"remove\"/>\n  <query_log remove=\"remove\"/>\n  <text_log remove=\"remove\"/>\n  <trace_log remove=\"remove\"/>\n  <metric_log remove=\"remove\"/>\n  <asynchronous_metric_log remove=\"remove\"/>\n  <session_log remove=\"remove\"/>\n  <part_log remove=\"remove\"/>\n</clickhouse>\n"
+    },
+    {
+      "path": "clickhouse/clickhouse-user-config.xml",
+      "content": "<clickhouse>\n  <profiles>\n    <default>\n      <log_queries>0</log_queries>\n      <log_query_threads>0</log_query_threads>\n    </default>\n  </profiles>\n</clickhouse>\n"
+    }
+  ]
+}

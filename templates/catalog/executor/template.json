@@ -1,0 +1,77 @@
+{
+  "slug": "executor",
+  "name": "Executor",
+  "description": "Self-hosted AI agent integrations and code execution server.",
+  "category": "development",
+  "tags": [
+    "executor",
+    "ai",
+    "agents",
+    "mcp",
+    "automation",
+    "development"
+  ],
+  "docs": "https://executor.sh/docs/run/self-host",
+  "version": "-1.6.10}",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/executor.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_EXECUTOR",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_EXECUTOR_4788",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_EXECUTOR}"
+    },
+    {
+      "name": "EXECUTOR_VERSION",
+      "make": "input",
+      "value": "1.6.10"
+    },
+    {
+      "name": "EXECUTOR_HOST",
+      "make": "input",
+      "value": "0.0.0.0"
+    },
+    {
+      "name": "PORT",
+      "make": "input",
+      "value": "4788"
+    },
+    {
+      "name": "EXECUTOR_DB_PATH",
+      "make": "input",
+      "value": "/data/data.db"
+    },
+    {
+      "name": "EXECUTOR_ORG_NAME",
+      "make": "input",
+      "value": "Default"
+    },
+    {
+      "name": "EXECUTOR_ORG_SLUG",
+      "make": "input",
+      "value": "default"
+    },
+    {
+      "name": "EXECUTOR_ALLOW_LOCAL_NETWORK",
+      "make": "input",
+      "value": "false"
+    }
+  ],
+  "web": [
+    {
+      "service": "executor",
+      "port": 4788,
+      "domain": "SERVICE_FQDN_EXECUTOR",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

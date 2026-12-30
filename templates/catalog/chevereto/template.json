@@ -1,0 +1,50 @@
+{
+  "slug": "chevereto",
+  "name": "Chevereto",
+  "description": "Chevereto is a powerful, self-hosted image and video hosting platform designed for individuals, communities, and businesses. It allows users to upload, organize, and share media effortlessly.",
+  "category": "image-hosting",
+  "tags": [
+    "image-hosting",
+    "file-management",
+    "open-source",
+    "multi-user",
+    "private-albums"
+  ],
+  "docs": "https://v4-docs.chevereto.com/",
+  "version": "4",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/chevereto",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "DOMAIN",
+      "value": "${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "chevereto",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

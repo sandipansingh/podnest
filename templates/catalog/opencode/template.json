@@ -1,0 +1,62 @@
+{
+  "slug": "opencode",
+  "name": "OpenCode",
+  "description": "OpenCode is an open source AI coding agent. This template runs its password-protected web UI; optionally set a repository URL to clone on start-up, then chat with, edit and run your code from the browser.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "coding",
+    "agent",
+    "development",
+    "self-hosted"
+  ],
+  "docs": "https://opencode.ai/v2/docs",
+  "version": "1.18.32",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/opencode",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "opencode_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "OPENCODE_SERVER_USERNAME",
+      "value": "opencode"
+    },
+    {
+      "name": "OPENCODE_SERVER_PASSWORD",
+      "value": "${opencode_password}"
+    },
+    {
+      "name": "TOOLCHAIN_PACKAGES",
+      "value": "git nodejs npm python3"
+    },
+    {
+      "name": "GIT_REPO_URL",
+      "value": ""
+    },
+    {
+      "name": "GIT_TOKEN",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "opencode",
+      "port": 4096,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

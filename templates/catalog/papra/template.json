@@ -1,0 +1,48 @@
+{
+  "slug": "papra",
+  "name": "Papra",
+  "description": "Papra is a self-hosted document archiving and sharing platform - store, organize, tag and search your documents and share them through secure links.",
+  "category": "documents",
+  "tags": [
+    "documents",
+    "archiving",
+    "files"
+  ],
+  "docs": "https://docs.papra.app/",
+  "version": "26.7.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/papra",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "auth_secret",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "AUTH_SECRET",
+      "value": "<redacted>"
+    },
+    {
+      "name": "SERVER_BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "papra",
+      "port": 1221,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

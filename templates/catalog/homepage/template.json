@@ -1,0 +1,52 @@
+{
+  "slug": "homepage",
+  "name": "Homepage",
+  "description": "Homepage is a customizable dashboard and start page for your apps and services. Self-host it on your own server with Dokploy, which deploys Homepage as a Docker Compose service in a few clicks.",
+  "category": "dashboard",
+  "tags": [
+    "dashboard",
+    "startpage",
+    "self-hosted",
+    "productivity"
+  ],
+  "docs": "https://gethomepage.dev/installation/",
+  "version": "1.13.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/homepage",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "HOMEPAGE_ALLOWED_HOSTS",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "PUID",
+      "value": "1000"
+    },
+    {
+      "name": "PGID",
+      "value": "1000"
+    }
+  ],
+  "web": [
+    {
+      "service": "homepage",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/homepage.yaml"
+  }
+}

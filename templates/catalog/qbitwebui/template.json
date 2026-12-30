@@ -1,0 +1,57 @@
+{
+  "slug": "qbitwebui",
+  "name": "qBittorrent Web UI",
+  "description": "A modern web interface for managing multiple qBittorrent instances. Built with React, Hono, and Bun.",
+  "category": "torrent",
+  "tags": [
+    "torrent",
+    "download",
+    "media",
+    "qbittorrent"
+  ],
+  "docs": "https://github.com/Maciejonos/qbitwebui#readme",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/qbitwebui",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "encryption_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "ENCRYPTION_KEY",
+      "value": "${encryption_key}"
+    },
+    {
+      "name": "PORT",
+      "value": "3000"
+    },
+    {
+      "name": "DATABASE_PATH",
+      "value": "/data/qbitwebui.db"
+    },
+    {
+      "name": "SALT_PATH",
+      "value": "/data/.salt"
+    }
+  ],
+  "web": [
+    {
+      "service": "qbitwebui",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}
