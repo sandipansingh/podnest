@@ -179,7 +179,7 @@ pub struct NewJob { pub kind: JobKind, pub payload: serde_json::Value, pub serve
 pub async fn enqueue(tx: &WriteTx, job: NewJob) -> Result<String>;
 pub async fn claim(db: &Db, clock: &dyn Clock, worker: &str, server_id: &str, kind: JobKind, at_once: u32) -> Result<Option<Job>>;
 pub async fn heartbeat(db: &Db, clock: &dyn Clock, job_id: &str, worker: &str) -> Result<bool>;  // false: canceled or taken over
-pub async fn finish(db: &Db, clock: &dyn Clock, job_id: &str, error: Option<String>) -> Result<()>;
+pub async fn finish(db: &Db, clock: &dyn Clock, job_id: &str, worker: &str, error: Option<String>) -> Result<bool>;  // false: no longer this worker's job
 pub async fn cancel_waiting(tx: &WriteTx, group_key: &str) -> Result<Vec<String>>;
 pub async fn recover(db: &Db, clock: &dyn Clock, server_id: &str) -> Result<Recovered>;          // Recovered { again: Vec<String>, gave_up: Vec<String> }
 ```
@@ -394,7 +394,7 @@ pub fn all() -> Vec<ProviderInfo>;                         // what GET /provider
 #[async_trait]
 pub trait Host: Send + Sync {
     async fn ensure_network(&self, environment_id: &str, subnet: &str) -> Result<()>;
-    async fn start(&self, spec: &ContainerSpec) -> Result<String>;
+    async fn start(&self, spec: &ContainerSpec) -> Result<String>;             // refuses names and aliases with a dot
     async fn stop(&self, id: &str, grace: Duration) -> Result<()>;
     async fn remove(&self, id: &str) -> Result<()>;
     async fn state(&self, id: &str) -> Result<Option<ContainerState>>;
@@ -433,7 +433,7 @@ async fn engine_survives_a_full_disk()            // DiskSpace below 2 GB: build
 ### Task 10: Routing with Caddy
 
 **Files:**
-- Create: `crates/engine/src/routes/{mod,caddy}.rs`, `install/caddy.json` (the starting config)
+- Create: `crates/engine/src/routes/{mod,caddy}.rs`, `crates/engine/src/routes/config.rs`. The starting config is `install/server/caddy.json`, from the installer thread
 - Test: `crates/engine/tests/routes.rs` (needs Docker)
 
 **Interfaces:**
@@ -441,7 +441,7 @@ async fn engine_survives_a_full_disk()            // DiskSpace below 2 GB: build
 
 ```rust
 pub struct Site { pub host: String, pub to: SiteTarget, pub headers: BTreeMap<String, String> }
-pub enum SiteTarget { App { container: String, port: u16 }, Dashboard, Redirect(String), Page(StaticPage) }
+pub enum SiteTarget { App { environment_id: String, container: String, port: u16 }, Dashboard, Redirect(String), Page(StaticPage) }
 pub enum Tls { Public { email: Option<String> }, Internal, Off }
 impl Caddy {
     pub fn new(socket: PathBuf) -> Self;

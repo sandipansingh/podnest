@@ -1,0 +1,32 @@
+//! The one path for every change in Podnest.
+//!
+//! A change is a type that implements [`Action`]. [`run`] checks the permission, makes the change,
+//! writes the audit record and saves how to undo it, all in one transaction. Nothing else may
+//! change Podnest's data because of what a person, a key or an AI asked for.
+//!
+//! To add one, write it in `src/areas/<area>/` and put `register_action!(YourAction);` next to it.
+//! `src/areas/projects` is the example to follow.
+
+mod actor;
+/// The actions of every area. The folders are found by `build.rs`.
+pub mod areas {
+    include!(concat!(env!("OUT_DIR"), "/areas.rs"));
+}
+mod audit;
+mod permission;
+mod plan;
+mod registry;
+mod run;
+pub mod testing;
+mod undo;
+
+pub use actor::{Actor, ActorKind};
+pub use audit::{Change, Target, first_broken_record, mark, record};
+pub use permission::{Access, BUILT_IN_ROLES, ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER, seed};
+pub use plan::{approve, reject};
+pub use registry::{Entry, Registry};
+pub use run::{Action, Cx, Outcome, Risk, preview, run};
+pub use undo::{Undo, undo};
+
+#[doc(hidden)]
+pub use inventory;

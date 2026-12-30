@@ -1,0 +1,55 @@
+name: check
+
+# Test minutes are limited while the repository is private, so a pull request runs only the quick
+# checks. Everything runs on the batch branches that go into main. See "Merging" in docs/areas.md.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: ["batch/*"]
+
+concurrency:
+  group: check-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  quick:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          check-latest: true
+      - run: npm --prefix dashboard ci
+        if: hashFiles('dashboard/package-lock.json') != ''
+      - run: make quick BASE="$BASE"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+
+  full:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          check-latest: true
+      - run: npm --prefix dashboard ci
+        if: hashFiles('dashboard/package-lock.json') != ''
+      - run: make check
+      - run: make e2e

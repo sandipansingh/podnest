@@ -1,0 +1,34 @@
+/* Podnest colors and type. Picked by the owner on 31 December 2026: black and white, dark only.
+   Color is used for status and nothing else. */
+:root {
+  color-scheme: dark;
+
+  --page: #000000;
+  --panel: #0b0b0c;
+  --selected: #1f1f22;
+  --line: #242427;
+  --line-strong: #3a3a3f; /* button outlines; decorative, not for text */
+
+  --text: #ffffff;
+  --text-muted: #a1a1a8;
+
+  --button: #ffffff;
+  --button-text: #000000;
+  --focus: #ffffff;
+
+  /* Status. Always shown with its word, never by color alone. */
+  --live: #6fe394;
+  --live-bg: #0d2b18;
+  --building: #f2c063;
+  --building-bg: #33260a;
+  --failed: #ff9c96;
+  --failed-bg: #3a1413;
+  --asleep: #b4b4bc;
+  --asleep-bg: #222225;
+
+  --font: "Inter Tight", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --radius-small: 6px;
+  --radius: 8px;
+}
