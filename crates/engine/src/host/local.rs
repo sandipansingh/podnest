@@ -1,0 +1,478 @@
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::PathBuf,
+    time::Duration,
+};
+
+use anyhow::{Context, anyhow};
+use async_trait::async_trait;
+use bollard::{
+    API_DEFAULT_VERSION, Docker,
+    container::LogOutput,
+    errors::Error as DockerError,
+    exec::{CreateExecOptions, StartExecOptions, StartExecResults},
+    models::{
+        ContainerCreateBody, ContainerInspectResponse, EndpointSettings, HostConfig,
+        HostConfigLogConfig, Ipam, IpamConfig, Mount, MountType, NetworkCreateRequest,
+        NetworkingConfig, RestartPolicy, RestartPolicyNameEnum, VolumeCreateRequest,
+    },
+    query_parameters::{
+        CreateContainerOptionsBuilder, ImportImageOptions, InspectImageOptions,
+        InspectNetworkOptions, ListContainersOptionsBuilder, LogsOptionsBuilder,
+        RemoveContainerOptionsBuilder, RemoveImageOptions, StopContainerOptionsBuilder,
+    },
+};
+use futures_util::{StreamExt, TryStreamExt, stream, stream::BoxStream};
+use podnest_core::{Config, ContainerSpec, Error, LogLine, OrInternal, Result, Stream};
+use tokio::sync::OnceCell;
+use tokio_util::io::ReaderStream;
+
+use super::{
+    BoxRead, ContainerState, DiskSpace, ENVIRONMENT, ExecOutput, Host, MANAGED, check::check,
+    logs::Lines,
+};
+use crate::network::network_name;
+
+const DEFAULT_SOCKET: &str = "/var/run/docker.sock";
+/// For everything that Docker should answer quickly.
+const TIMEOUT: Duration = Duration::from_secs(60);
+/// Docker answers only after it has read a whole image.
+const LOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+/// Stops an app that starts processes without end. Real apps stay far below.
+const MOST_PROCESSES: i64 = 4096;
+
+/// Docker on the server Podnest runs on.
+pub struct LocalHost {
+    socket: PathBuf,
+    data_dir: PathBuf,
+    /// Folders no app may mount.
+    private: Vec<PathBuf>,
+    /// Connected on first use, because Docker may start after engine.
+    docker: OnceCell<Docker>,
+}
+
+impl LocalHost {
+    /// Does not connect yet, so it works while Docker is stopped.
+    pub fn new(socket: PathBuf, config: &Config) -> Self {
+        let mut private = vec![socket.clone(), config.data_dir.clone()];
+        for socket in [&config.engine_socket, &config.caddy_socket] {
+            private.extend(socket.parent().map(PathBuf::from));
+        }
+        Self { socket, data_dir: config.data_dir.clone(), private, docker: OnceCell::new() }
+    }
+
+    /// Docker's usual socket, or the one in `DOCKER_HOST`.
+    pub fn from_env(config: &Config) -> Result<Self> {
+        let socket = match std::env::var("DOCKER_HOST") {
+            Ok(address) if !address.is_empty() => {
+                let path = address.strip_prefix("unix://").ok_or_else(|| {
+                    Error::invalid("DOCKER_HOST", "DOCKER_HOST must start with unix://.")
+                })?;
+                path.into()
+            }
+            _ => DEFAULT_SOCKET.into(),
+        };
+        Ok(Self::new(socket, config))
+    }
+
+    async fn docker(&self) -> Result<&Docker> {
+        let connect = async || {
+            let socket = self.socket.to_str().context("the path is not text")?;
+            let docker = Docker::connect_with_unix(socket, TIMEOUT.as_secs(), API_DEFAULT_VERSION)?;
+            // Older versions of Docker refuse a client that asks for a newer one.
+            anyhow::Ok(docker.negotiate_version().await?)
+        };
+        let docker = self.docker.get_or_try_init(connect).await;
+        Ok(docker
+            .with_context(|| format!("Docker does not answer at {}", self.socket.display()))?)
+    }
+
+    /// Looks a container up and hides it if Podnest did not make it.
+    async fn find(&self, id: &str) -> Result<Option<ContainerInspectResponse>> {
+        if id.is_empty() {
+            return Ok(None);
+        }
+        match self.docker().await?.inspect_container(id, None).await {
+            Ok(found) => {
+                let labels = found.config.as_ref().and_then(|config| config.labels.as_ref());
+                Ok(is_managed(labels).then_some(found))
+            }
+            Err(error) if status(&error) == Some(404) => Ok(None),
+            Err(error) => Err(explain(error, "container")),
+        }
+    }
+
+    /// The full ID and the name.
+    async fn find_id(&self, id: &str) -> Result<(String, String)> {
+        let state = self.state(id).await?.ok_or_else(|| Error::not_found("container"))?;
+        Ok((state.id, state.name))
+    }
+
+    async fn ensure_volume(&self, name: &str, environment_id: &str) -> Result<()> {
+        let docker = self.docker().await?;
+        // Returns the existing volume if there is one.
+        let volume = docker
+            .create_volume(VolumeCreateRequest {
+                name: Some(name.to_owned()),
+                labels: Some(labels(environment_id)),
+                ..Default::default()
+            })
+            .await
+            .map_err(|error| explain(error, "volume"))?;
+        if is_managed(Some(&volume.labels)) {
+            return Ok(());
+        }
+        Err(Error::conflict(format!(
+            "The volume {name} already exists on this server and does not belong to Podnest."
+        )))
+    }
+
+    /// `true` if the network exists as asked.
+    async fn has_network(&self, name: &str, subnet: &str) -> Result<bool> {
+        let docker = self.docker().await?;
+        let network = match docker.inspect_network(name, None::<InspectNetworkOptions>).await {
+            Ok(network) => network,
+            Err(error) if status(&error) == Some(404) => return Ok(false),
+            Err(error) => return Err(explain(error, "network")),
+        };
+        if !is_managed(network.labels.as_ref()) {
+            return Err(Error::conflict(format!(
+                "The network {name} already exists on this server and does not belong to Podnest."
+            )));
+        }
+        let ranges = network.ipam.and_then(|ipam| ipam.config).unwrap_or_default();
+        if ranges.iter().any(|range| range.subnet.as_deref() == Some(subnet)) {
+            return Ok(true);
+        }
+        Err(Error::conflict(format!("The network {name} already exists with another range.")))
+    }
+}
+
+#[async_trait]
+impl Host for LocalHost {
+    async fn ensure_network(&self, environment_id: &str, subnet: &str) -> Result<()> {
+        let name = network_name(environment_id);
+        if self.has_network(&name, subnet).await? {
+            return Ok(());
+        }
+        let range = IpamConfig { subnet: Some(subnet.to_owned()), ..Default::default() };
+        let network = NetworkCreateRequest {
+            name: name.clone(),
+            driver: Some("bridge".into()),
+            ipam: Some(Ipam { config: Some(vec![range]), ..Default::default() }),
+            labels: Some(labels(environment_id)),
+            ..Default::default()
+        };
+        match self.docker().await?.create_network(network).await {
+            Ok(_) => Ok(()),
+            // Somebody else made it in between.
+            Err(error) if status(&error) == Some(409) => {
+                match self.has_network(&name, subnet).await? {
+                    true => Ok(()),
+                    false => Err(explain(error, "network")),
+                }
+            }
+            Err(error) if error.to_string().contains("overlaps") => Err(Error::conflict(format!(
+                "The address range {subnet} is already used on this server."
+            ))),
+            Err(error) => Err(explain(error, "network")),
+        }
+    }
+
+    async fn start(&self, spec: &ContainerSpec) -> Result<String> {
+        check(spec, &self.private)?;
+        let docker = self.docker().await?;
+        let network = network_name(&spec.environment_id);
+        // Docker's own message would only come after the container is made.
+        docker
+            .inspect_network(&network, None::<InspectNetworkOptions>)
+            .await
+            .map_err(|error| explain(error, "environment's network"))?;
+        docker
+            .inspect_image(&spec.image, None::<InspectImageOptions>)
+            .await
+            .map_err(|error| explain(error, "image"))?;
+        for mount in spec.mounts.iter().filter(|mount| !mount.source.starts_with('/')) {
+            self.ensure_volume(&mount.source, &spec.environment_id).await?;
+        }
+
+        let options = CreateContainerOptionsBuilder::default().name(&spec.name).build();
+        let created = docker
+            .create_container(Some(options), body(spec, network))
+            .await
+            .map_err(|error| explain(error, "image"))?;
+        if let Err(error) = docker.start_container(&created.id, None).await {
+            // Otherwise its name would be taken at the next try.
+            if let Err(error) = self.remove(&created.id).await {
+                tracing::warn!("{} could not be removed after a failed start: {error}", spec.name);
+            }
+            return Err(match status(&error) {
+                // A program that is missing in the image, a wrong folder and the like. The person
+                // can fix these, so they see Docker's reason.
+                Some(400 | 404 | 500) => {
+                    Error::conflict(format!("The container could not start: {}", message(&error)))
+                }
+                _ => explain(error, "container"),
+            });
+        }
+        Ok(created.id)
+    }
+
+    async fn stop(&self, id: &str, grace: Duration) -> Result<()> {
+        let (id, _) = self.find_id(id).await?;
+        let seconds = i32::try_from(grace.as_secs()).unwrap_or(i32::MAX);
+        let options = StopContainerOptionsBuilder::default().t(seconds).build();
+        // Docker answers when the container has stopped.
+        let docker = self.docker().await?.clone().with_timeout(grace.saturating_add(TIMEOUT));
+        docker.stop_container(&id, Some(options)).await.map_err(|e| explain(e, "container"))?;
+        Ok(())
+    }
+
+    async fn remove(&self, id: &str) -> Result<()> {
+        let Some(id) = self.find(id).await?.and_then(|found| found.id) else { return Ok(()) };
+        // `v` removes only volumes without a name, which nobody could find again.
+        let options = RemoveContainerOptionsBuilder::default().force(true).v(true).build();
+        match self.docker().await?.remove_container(&id, Some(options)).await {
+            Err(error) if status(&error) != Some(404) => Err(explain(error, "container")),
+            _ => Ok(()),
+        }
+    }
+
+    async fn state(&self, id: &str) -> Result<Option<ContainerState>> {
+        Ok(self.find(id).await?.map(to_state))
+    }
+
+    async fn list(&self) -> Result<Vec<ContainerState>> {
+        let only_ours = HashMap::from([("label", vec![format!("{MANAGED}=true")])]);
+        let options = ListContainersOptionsBuilder::default().all(true).filters(&only_ours).build();
+        let docker = self.docker().await?;
+        let found = docker
+            .list_containers(Some(options))
+            .await
+            .map_err(|error| explain(error, "container"))?;
+        // The list lacks exit codes and restarts. Containers that vanish meanwhile are left out.
+        stream::iter(found.into_iter().filter_map(|container| container.id))
+            .map(async |id| self.state(&id).await)
+            .buffered(8)
+            .try_filter_map(async |state| Ok(state))
+            .try_collect()
+            .await
+    }
+
+    async fn logs(
+        &self,
+        id: &str,
+        since_ms: i64,
+        follow: bool,
+    ) -> Result<BoxStream<'static, Result<LogLine>>> {
+        let (id, name) = self.find_id(id).await?;
+        let since = i32::try_from(since_ms.max(0) / 1000).unwrap_or(i32::MAX);
+        let options = LogsOptionsBuilder::default()
+            .stdout(true)
+            .stderr(true)
+            .timestamps(true)
+            .since(since)
+            .follow(follow)
+            .build();
+        let docker = self.docker().await?.clone();
+        let messages = Box::pin(docker.logs(&id, Some(options)));
+        let state = Some((messages, Lines::new(name, since_ms)));
+        let lines = stream::try_unfold(state, async |state| {
+            let Some((mut messages, mut lines)) = state else { return Ok(None) };
+            let batch = match messages.next().await {
+                Some(Ok(output)) => {
+                    let stream = match output {
+                        LogOutput::StdErr { .. } => Stream::Err,
+                        _ => Stream::Out,
+                    };
+                    lines.add(stream, &output.into_bytes()).into_iter().collect()
+                }
+                Some(Err(error)) => return Err(explain(error, "container")),
+                None => return Ok(Some((lines.end(), None))),
+            };
+            Ok(Some((batch, Some((messages, lines)))))
+        });
+        Ok(lines.map_ok(|batch| stream::iter(batch.into_iter().map(Ok))).try_flatten().boxed())
+    }
+
+    async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
+        let (id, _) = self.find_id(id).await?;
+        let docker = self.docker().await?;
+        let explain = |error| explain(error, "container");
+        let options = CreateExecOptions {
+            attach_stdout: Some(true),
+            attach_stderr: Some(true),
+            cmd: Some(command.to_vec()),
+            ..Default::default()
+        };
+        let exec = docker.create_exec(&id, options).await.map_err(explain)?;
+        let started = docker.start_exec(&exec.id, None::<StartExecOptions>).await;
+        let StartExecResults::Attached { mut output, .. } = started.map_err(explain)? else {
+            return Err(anyhow!("Docker did not attach to the command").into());
+        };
+        let mut result = ExecOutput::default();
+        while let Some(part) = output.try_next().await.map_err(explain)? {
+            match part {
+                LogOutput::StdErr { message } => result.err.extend_from_slice(&message),
+                part => result.out.extend_from_slice(&part.into_bytes()),
+            }
+        }
+        let ended = docker.inspect_exec(&exec.id).await.map_err(explain)?;
+        result.exit_code = ended.exit_code.context("the command was cut off")?;
+        Ok(result)
+    }
+
+    async fn load_image(&self, tar: BoxRead) -> Result<String> {
+        let docker = self.docker().await?;
+        let mut answers = Box::pin(docker.clone().with_timeout(LOAD_TIMEOUT).import_image_stream(
+            ImportImageOptions::default(),
+            ReaderStream::with_capacity(tar, 64 * 1024),
+            None,
+        ));
+        let mut loaded = None;
+        while let Some(answer) = answers.try_next().await.map_err(|e| explain(e, "image"))? {
+            let text = answer.stream.unwrap_or_default();
+            // "Loaded image: name:tag", or "Loaded image ID: sha256:…" for one without a name.
+            if let Some((_, name)) = text.trim().split_once(": ")
+                && text.starts_with("Loaded image")
+            {
+                loaded = Some(name.to_owned());
+            }
+        }
+        let name = loaded.context("the file holds no image")?;
+        let image = docker
+            .inspect_image(&name, None::<InspectImageOptions>)
+            .await
+            .map_err(|error| explain(error, "image"))?;
+        Ok(image.id.context("Docker returned an image without an ID")?)
+    }
+
+    async fn remove_image(&self, image: &str) -> Result<()> {
+        match self.docker().await?.remove_image(image, None::<RemoveImageOptions>, None).await {
+            Err(error) if status(&error) != Some(404) => Err(explain(error, "image")),
+            _ => Ok(()),
+        }
+    }
+
+    async fn disk(&self) -> Result<DiskSpace> {
+        let info = self.docker().await?.info().await.map_err(|error| explain(error, "server"))?;
+        // Inside a container, only the data folder is a folder of the server itself.
+        let docker_dir = info.docker_root_dir.map(PathBuf::from).filter(|dir| dir.exists());
+        let data_dir = self.data_dir.ancestors().find(|dir| dir.exists()).map(PathBuf::from);
+        let disks = docker_dir.into_iter().chain(data_dir).map(|dir| {
+            let disk = rustix::fs::statvfs(&dir).internal()?;
+            Ok(DiskSpace {
+                total_bytes: disk.f_blocks * disk.f_frsize,
+                free_bytes: disk.f_bavail * disk.f_frsize,
+            })
+        });
+        let disks = disks.collect::<Result<Vec<_>>>()?;
+        Ok(disks.into_iter().min_by_key(|disk| disk.free_bytes).context("no disk was found")?)
+    }
+}
+
+fn labels(environment_id: &str) -> HashMap<String, String> {
+    HashMap::from([
+        (MANAGED.to_owned(), "true".to_owned()),
+        (ENVIRONMENT.to_owned(), environment_id.to_owned()),
+    ])
+}
+
+fn is_managed(labels: Option<&HashMap<String, String>>) -> bool {
+    labels.and_then(|labels| labels.get(MANAGED)).is_some_and(|value| value == "true")
+}
+
+fn body(spec: &ContainerSpec, network: String) -> ContainerCreateBody {
+    let env = spec.env.iter().map(|(name, value)| format!("{name}={}", value.expose()));
+    // Podnest's own labels win, so that nobody can hide a container from it.
+    let mut all_labels: HashMap<String, String> = spec.labels.clone().into_iter().collect();
+    all_labels.extend(labels(&spec.environment_id));
+    let endpoint = EndpointSettings { aliases: Some(spec.aliases.clone()), ..Default::default() };
+    ContainerCreateBody {
+        image: Some(spec.image.clone()),
+        env: Some(env.collect()),
+        cmd: spec.command.clone(),
+        labels: Some(all_labels),
+        host_config: Some(HostConfig {
+            network_mode: Some(network.clone()),
+            memory: Some(spec.memory_mb as i64 * 1024 * 1024),
+            nano_cpus: spec.cpu_milli.map(|milli| milli as i64 * 1_000_000),
+            pids_limit: Some(MOST_PROCESSES),
+            mounts: Some(spec.mounts.iter().map(to_mount).collect()),
+            privileged: Some(false),
+            security_opt: Some(vec!["no-new-privileges".into()]),
+            // Raw network access would let an app pretend to be its neighbour.
+            cap_drop: Some(vec!["NET_RAW".into(), "MKNOD".into()]),
+            // Not "always": an app that was put to sleep stays asleep after a reboot.
+            restart_policy: spec.restart.then(|| RestartPolicy {
+                name: Some(RestartPolicyNameEnum::UNLESS_STOPPED),
+                ..Default::default()
+            }),
+            log_config: Some(HostConfigLogConfig {
+                typ: Some("json-file".into()),
+                config: Some(HashMap::from([
+                    ("max-size".into(), "10m".into()),
+                    ("max-file".into(), "3".into()),
+                ])),
+            }),
+            ..Default::default()
+        }),
+        networking_config: Some(NetworkingConfig {
+            endpoints_config: Some(HashMap::from([(network, endpoint)])),
+        }),
+        ..Default::default()
+    }
+}
+
+fn to_mount(mount: &podnest_core::Mount) -> Mount {
+    let folder = mount.source.starts_with('/');
+    Mount {
+        source: Some(mount.source.clone()),
+        target: Some(mount.target.clone()),
+        typ: Some(if folder { MountType::BIND } else { MountType::VOLUME }),
+        read_only: Some(mount.read_only),
+        ..Default::default()
+    }
+}
+
+fn to_state(found: ContainerInspectResponse) -> ContainerState {
+    let state = found.state.unwrap_or_default();
+    // Between two tries it is not running, but it is not over either.
+    let running = state.running == Some(true) && state.restarting != Some(true);
+    // Docker writes the year 1 for "never".
+    let started = state.started_at.as_ref().is_some_and(|time| !time.starts_with("0001-"));
+    let labels = found.config.and_then(|config| config.labels).unwrap_or_default();
+    ContainerState {
+        id: found.id.unwrap_or_default(),
+        name: found.name.unwrap_or_default().trim_start_matches('/').to_owned(),
+        running,
+        exit_code: state.exit_code.filter(|_| started && !running),
+        restarts: found.restart_count.unwrap_or_default().try_into().unwrap_or_default(),
+        out_of_memory: state.oom_killed == Some(true),
+        labels: labels.into_iter().collect::<BTreeMap<_, _>>(),
+    }
+}
+
+fn status(error: &DockerError) -> Option<u16> {
+    match error {
+        DockerError::DockerResponseServerError { status_code, .. } => Some(*status_code),
+        _ => None,
+    }
+}
+
+fn message(error: &DockerError) -> String {
+    match error {
+        DockerError::DockerResponseServerError { message, .. } => message.trim().to_owned(),
+        error => error.to_string(),
+    }
+}
+
+/// `what` is what the request was about, in plain words.
+fn explain(error: DockerError, what: &str) -> Error {
+    match status(&error) {
+        Some(404) => Error::not_found(what),
+        Some(409) => Error::conflict(message(&error)),
+        Some(400) => Error::invalid(what, message(&error)),
+        _ => Error::Internal(anyhow::Error::new(error).context("Docker")),
+    }
+}
