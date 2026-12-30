@@ -1,0 +1,52 @@
+{
+  "slug": "emaki-video-starter",
+  "name": "Seedance 2.5 Video Generator",
+  "description": "One-page text-to-video and image-to-video web app on the Seedance 2.5 API from emaki. Set EMAKI_API_KEY; an access password is generated so only people you share it with can spend your credits.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "video-generation",
+    "text-to-video"
+  ],
+  "docs": "https://emaki.readthedocs.io/",
+  "version": "1.0.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/emaki-video-starter",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "access_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "EMAKI_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "ACCESS_PASSWORD",
+      "value": "${access_password}"
+    },
+    {
+      "name": "EMAKI_MODEL",
+      "value": "seedance_2_5"
+    }
+  ],
+  "web": [
+    {
+      "service": "emaki-video-starter",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

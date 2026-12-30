@@ -1,0 +1,54 @@
+{
+  "slug": "clickhouse",
+  "name": "ClickHouse",
+  "description": "ClickHouse is a fast, open-source columnar database built for real-time analytics. Self-host it on your own server with Dokploy, which deploys ClickHouse as a Docker Compose service in a few clicks.",
+  "category": "self-hosted",
+  "tags": [
+    "self-hosted",
+    "open-source",
+    "database",
+    "olap",
+    "analytics"
+  ],
+  "docs": "https://clickhouse.com/docs",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/clickhouse",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "clickhouse_user",
+      "value": "default"
+    },
+    {
+      "name": "clickhouse_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "CLICKHOUSE_USER",
+      "value": "${clickhouse_user}"
+    },
+    {
+      "name": "CLICKHOUSE_PASSWORD",
+      "value": "${clickhouse_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "clickhouse",
+      "port": 8123,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

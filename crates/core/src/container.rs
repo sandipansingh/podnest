@@ -17,6 +17,10 @@ pub struct ContainerSpec {
     /// Extra names it answers to inside its environment's network.
     pub aliases: Vec<String>,
     pub mounts: Vec<Mount>,
+    /// Whether `mounts` may hold folders of the server. Set it only after checking that the person
+    /// who chose them has the permission `servers.mount`, which gives control of the server and is
+    /// for the Owner alone. Named volumes do not need it.
+    pub server_folders: bool,
     pub memory_mb: u64,
     /// Thousandths of a CPU core. Empty means no limit.
     pub cpu_milli: Option<u64>,
@@ -35,7 +39,7 @@ pub struct Mount {
 }
 
 /// One line of a build log or an app log.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct LogLine {
     pub at_ms: i64,
     /// Where it comes from, such as a container's name or a build step.
@@ -44,7 +48,7 @@ pub struct LogLine {
     pub text: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Stream {
     Out,

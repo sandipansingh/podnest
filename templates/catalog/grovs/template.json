@@ -1,0 +1,244 @@
+{
+  "slug": "grovs",
+  "name": "Grovs",
+  "description": "Self-hosted deep linking, attribution and analytics for mobile and web apps.",
+  "category": "analytics",
+  "tags": [
+    "analytics",
+    "developer-tools"
+  ],
+  "docs": "https://github.com/grovs-io/self-host/blob/main/deploy/catalogs/dokploy/README.md",
+  "version": "2.3.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/grovs",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "clickhouse_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "secret_key_base",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "active_record_encryption_primary_key",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "active_record_encryption_deterministic_key",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "active_record_encryption_key_derivation_salt",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "admin_api_key",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "diagnostics_api_key",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "sent_quotas_webhook_key",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "oauth_client_uid",
+      "make": "lowercase",
+      "length": 48
+    },
+    {
+      "name": "oauth_client_secret",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "bootstrap_admin_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "SERVER_HOST",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "DOMAIN_LIVE",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "DOMAIN_TEST",
+      "value": "test.${main_domain}"
+    },
+    {
+      "name": "SERVER_HOST_PROTOCOL",
+      "value": "http://"
+    },
+    {
+      "name": "GROVS_CERT_RESOLVER",
+      "value": ""
+    },
+    {
+      "name": "BOOTSTRAP_ADMIN_EMAIL",
+      "value": "admin@${main_domain}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "CLICKHOUSE_PASSWORD",
+      "value": "${clickhouse_password}"
+    },
+    {
+      "name": "SECRET_KEY_BASE",
+      "value": "${secret_key_base}"
+    },
+    {
+      "name": "ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY",
+      "value": "${active_record_encryption_primary_key}"
+    },
+    {
+      "name": "ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY",
+      "value": "${active_record_encryption_deterministic_key}"
+    },
+    {
+      "name": "ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT",
+      "value": "${active_record_encryption_key_derivation_salt}"
+    },
+    {
+      "name": "ADMIN_API_KEY",
+      "value": "${admin_api_key}"
+    },
+    {
+      "name": "DIAGNOSTICS_API_KEY",
+      "value": "${diagnostics_api_key}"
+    },
+    {
+      "name": "SENT_QUOTAS_WEBHOOK_KEY",
+      "value": "${sent_quotas_webhook_key}"
+    },
+    {
+      "name": "OAUTH_CLIENT_UID",
+      "value": "${oauth_client_uid}"
+    },
+    {
+      "name": "OAUTH_CLIENT_SECRET",
+      "value": "${oauth_client_secret}"
+    },
+    {
+      "name": "BOOTSTRAP_ADMIN_PASSWORD",
+      "value": "${bootstrap_admin_password}"
+    },
+    {
+      "name": "PODNEST_1",
+      "value": "dashboard.${main_domain}"
+    },
+    {
+      "name": "PODNEST_2",
+      "value": "api.${main_domain}"
+    },
+    {
+      "name": "PODNEST_3",
+      "value": "sdk.${main_domain}"
+    },
+    {
+      "name": "PODNEST_4",
+      "value": "mcp.${main_domain}"
+    },
+    {
+      "name": "PODNEST_5",
+      "value": "go.${main_domain}"
+    },
+    {
+      "name": "PODNEST_6",
+      "value": "preview.${main_domain}"
+    },
+    {
+      "name": "PODNEST_7",
+      "value": "links.${main_domain}"
+    },
+    {
+      "name": "PODNEST_8",
+      "value": "links.test.${main_domain}"
+    },
+    {
+      "name": "APP_NAME",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "dashboard",
+      "port": 3000,
+      "domain": "PODNEST_1",
+      "path": "/"
+    },
+    {
+      "service": "web",
+      "port": 3000,
+      "domain": "PODNEST_2",
+      "path": "/"
+    },
+    {
+      "service": "web",
+      "port": 3000,
+      "domain": "PODNEST_3",
+      "path": "/"
+    },
+    {
+      "service": "web",
+      "port": 3000,
+      "domain": "PODNEST_4",
+      "path": "/"
+    },
+    {
+      "service": "web",
+      "port": 3000,
+      "domain": "PODNEST_5",
+      "path": "/"
+    },
+    {
+      "service": "web",
+      "port": 3000,
+      "domain": "PODNEST_6",
+      "path": "/"
+    },
+    {
+      "service": "web",
+      "port": 3000,
+      "domain": "PODNEST_7",
+      "path": "/"
+    },
+    {
+      "service": "web",
+      "port": 3000,
+      "domain": "PODNEST_8",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

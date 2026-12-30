@@ -1,0 +1,166 @@
+{
+  "slug": "pastefy",
+  "name": "Pastefy",
+  "description": "Pastefy is an open-source pastebin with support for syntax highlighting and OAuth2 authentication.",
+  "category": "pastebin",
+  "tags": [
+    "pastebin",
+    "text-sharing",
+    "collaboration",
+    "oauth2"
+  ],
+  "docs": "https://github.com/interaapps/pastefy/wiki",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/pastefy",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_root_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "db_user",
+      "value": "pastefy"
+    },
+    {
+      "name": "db_name",
+      "value": "pastefy"
+    },
+    {
+      "name": "http_server_cors",
+      "value": "*"
+    },
+    {
+      "name": "server_name",
+      "value": "https://${main_domain}"
+    },
+    {
+      "name": "oauth2_interaapps_client_id",
+      "value": "NONE"
+    },
+    {
+      "name": "oauth2_interaapps_client_secret",
+      "value": ""
+    },
+    {
+      "name": "oauth2_github_client_id",
+      "value": "NONE"
+    },
+    {
+      "name": "oauth2_github_client_secret",
+      "value": ""
+    },
+    {
+      "name": "oauth2_google_client_id",
+      "value": "NONE"
+    },
+    {
+      "name": "oauth2_google_client_secret",
+      "value": ""
+    },
+    {
+      "name": "oauth2_discord_client_id",
+      "value": "NONE"
+    },
+    {
+      "name": "oauth2_discord_client_secret",
+      "value": ""
+    },
+    {
+      "name": "oauth2_twitch_client_id",
+      "value": "NONE"
+    },
+    {
+      "name": "oauth2_twitch_client_secret",
+      "value": ""
+    },
+    {
+      "name": "DB_ROOT_PASSWORD",
+      "value": "${db_root_password}"
+    },
+    {
+      "name": "DB_NAME",
+      "value": "${db_name}"
+    },
+    {
+      "name": "DB_USER",
+      "value": "${db_user}"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "HTTP_SERVER_CORS",
+      "value": "${http_server_cors}"
+    },
+    {
+      "name": "SERVER_NAME",
+      "value": "${server_name}"
+    },
+    {
+      "name": "OAUTH2_INTERAAPPS_CLIENT_ID",
+      "value": "${oauth2_interaapps_client_id} # Interaapps API Key (optional)"
+    },
+    {
+      "name": "OAUTH2_INTERAAPPS_CLIENT_SECRET",
+      "value": "${oauth2_interaapps_client_secret} # Interaapps API Secret (optional)"
+    },
+    {
+      "name": "OAUTH2_GITHUB_CLIENT_ID",
+      "value": "${oauth2_github_client_id} # GitHub API Key (optional)"
+    },
+    {
+      "name": "OAUTH2_GITHUB_CLIENT_SECRET",
+      "value": "${oauth2_github_client_secret} # GitHub API Secret (optional)"
+    },
+    {
+      "name": "OAUTH2_GOOGLE_CLIENT_ID",
+      "value": "${oauth2_google_client_id} # Google API Key (optional)"
+    },
+    {
+      "name": "OAUTH2_GOOGLE_CLIENT_SECRET",
+      "value": "${oauth2_google_client_secret} # Google API Secret (optional)"
+    },
+    {
+      "name": "OAUTH2_DISCORD_CLIENT_ID",
+      "value": "${oauth2_discord_client_id} # Discord API Key (optional)"
+    },
+    {
+      "name": "OAUTH2_DISCORD_CLIENT_SECRET",
+      "value": "${oauth2_discord_client_secret} # Discord API Secret (optional)"
+    },
+    {
+      "name": "OAUTH2_TWITCH_CLIENT_ID",
+      "value": "${oauth2_twitch_client_id} # Twitch API Key (optional)"
+    },
+    {
+      "name": "OAUTH2_TWITCH_CLIENT_SECRET",
+      "value": "${oauth2_twitch_client_secret} # Twitch API Secret (optional)"
+    }
+  ],
+  "web": [
+    {
+      "service": "pastefy",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,48 @@
+{
+  "slug": "smtp4dev",
+  "name": "smtp4dev",
+  "description": "Fake SMTP email server for development and testing, with a web UI to inspect received mail.",
+  "category": "smtp",
+  "tags": [
+    "smtp",
+    "email",
+    "testing"
+  ],
+  "docs": "",
+  "version": "3.16",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/smtp4dev",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "web_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "SMTP4DEV_USER",
+      "value": "admin"
+    },
+    {
+      "name": "SMTP4DEV_PASSWORD",
+      "value": "${web_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "smtp4dev",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

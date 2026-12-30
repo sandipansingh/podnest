@@ -1,0 +1,15 @@
+# Changed by Podnest's converter from dokploy blueprints/palmr (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  palmr:
+    image: kyantech/palmr:latest
+    environment:
+      - ENABLE_S3=false
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+    expose:
+      - "5487"
+      - "3333"
+    volumes:
+      - palmr_data:/app/server
+    restart: unless-stopped
+volumes:
+  palmr_data: null

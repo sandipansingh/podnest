@@ -1,0 +1,48 @@
+{
+  "slug": "budgero",
+  "name": "Budgero",
+  "description": "Zero-based budgeting app with end-to-end encryption and offline use. The admin password is printed once in the logs on first start.",
+  "category": "budgeting",
+  "tags": [
+    "budgeting",
+    "finance",
+    "money"
+  ],
+  "docs": "https://budgero.app/docs/self-hosting-guide",
+  "version": "v1.21.5",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/budgero",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "jwt_secret",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "WEBSOCKET_ALLOWED_ORIGINS",
+      "value": "${PODNEST_SCHEME}://${main_domain},${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "SELF_HOST_JWT_SECRET",
+      "value": "${jwt_secret}"
+    }
+  ],
+  "web": [
+    {
+      "service": "budgero",
+      "port": 3001,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

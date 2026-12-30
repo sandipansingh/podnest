@@ -1,0 +1,140 @@
+{
+  "slug": "daylog",
+  "name": "daylog",
+  "description": "Self-hosted notes and boards with markdown, sharing and real-time collaboration.",
+  "category": "notes",
+  "tags": [
+    "notes",
+    "productivity",
+    "collaboration",
+    "markdown"
+  ],
+  "docs": "https://github.com/artifacts-oss/daylog/tree/main/deploy",
+  "version": "1.5.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/daylog",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "redis_password",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "encryption_key",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "setup_token",
+      "make": "lowercase",
+      "length": 48
+    },
+    {
+      "name": "APP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "daylog"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "daylog"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "REDIS_PASSWORD",
+      "value": "${redis_password}"
+    },
+    {
+      "name": "ENCRYPTION_MASTER_KEY",
+      "value": "${encryption_key}"
+    },
+    {
+      "name": "ADMIN_EMAIL",
+      "value": ""
+    },
+    {
+      "name": "ADMIN_PASSWORD",
+      "value": ""
+    },
+    {
+      "name": "ADMIN_NAME",
+      "value": "Admin"
+    },
+    {
+      "name": "SETUP_TOKEN",
+      "value": "${setup_token}"
+    },
+    {
+      "name": "SMTP_SERVER_HOST",
+      "value": ""
+    },
+    {
+      "name": "SMTP_SERVER_PORT",
+      "value": "587"
+    },
+    {
+      "name": "SMTP_SERVER_USER",
+      "value": ""
+    },
+    {
+      "name": "SMTP_SERVER_PASS",
+      "value": ""
+    },
+    {
+      "name": "S3_ENDPOINT",
+      "value": ""
+    },
+    {
+      "name": "S3_REGION",
+      "value": ""
+    },
+    {
+      "name": "S3_BUCKET",
+      "value": ""
+    },
+    {
+      "name": "S3_ACCESS_KEY_ID",
+      "value": ""
+    },
+    {
+      "name": "S3_SECRET_ACCESS_KEY",
+      "value": ""
+    },
+    {
+      "name": "UNSPLASH_ACCESS_KEY",
+      "value": ""
+    },
+    {
+      "name": "SHOW_SPONSOR_FOOTER",
+      "value": "true"
+    }
+  ],
+  "web": [
+    {
+      "service": "daylog",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

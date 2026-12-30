@@ -1,0 +1,95 @@
+{
+  "slug": "leantime",
+  "name": "Leantime",
+  "description": "Leantime is a goals focused project management system for non-project managers.",
+  "category": "productivity",
+  "tags": [
+    "project management",
+    "productivity",
+    "php",
+    "mysql",
+    "laravel",
+    "open source"
+  ],
+  "docs": "https://leantime.io",
+  "version": "3.15.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/leantime.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_LEANTIME",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_LEANTIME_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_LEANTIME}"
+    },
+    {
+      "name": "SERVICE_URL_LEANTIME",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_LEANTIME}"
+    },
+    {
+      "name": "SERVICE_USER_MYSQLDB",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQLDB",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "DB_NAME",
+      "make": "input",
+      "value": "leantime-db"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_SALT",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SESSION_EXPIRATION",
+      "make": "input",
+      "value": "28800"
+    },
+    {
+      "name": "USE_REDIS",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "REDIS_PORT",
+      "make": "input",
+      "value": "6379"
+    },
+    {
+      "name": "REDIS_SCHEME",
+      "make": "input",
+      "value": "tcp"
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQLROOT",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "leantime",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_LEANTIME",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/leantime"
+  }
+}

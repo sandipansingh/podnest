@@ -1,0 +1,62 @@
+{
+  "slug": "hedgedoc",
+  "name": "HedgeDoc",
+  "description": "HedgeDoc is a collaborative Markdown editor for teams that need real-time notes, documentation, and knowledge sharing.",
+  "category": "markdown",
+  "tags": [
+    "markdown",
+    "notes",
+    "documentation",
+    "collaboration",
+    "wiki"
+  ],
+  "docs": "https://docs.hedgedoc.org/",
+  "version": "1.10.8",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/hedgedoc",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "database_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${database_password}"
+    },
+    {
+      "name": "CMD_DB_URL",
+      "value": "postgres://hedgedoc:${database_password}@database:5432/hedgedoc"
+    },
+    {
+      "name": "CMD_DOMAIN",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "CMD_PROTOCOL_USESSL",
+      "value": "true"
+    },
+    {
+      "name": "CMD_URL_ADDPORT",
+      "value": "false"
+    }
+  ],
+  "web": [
+    {
+      "service": "hedgedoc",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

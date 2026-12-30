@@ -1,0 +1,45 @@
+{
+  "slug": "gitingest",
+  "name": "Gitingest",
+  "description": "Gitingest is an application that supports Prometheus metrics, Sentry integration, and S3-backed storage.",
+  "category": "analytics",
+  "tags": [
+    "analytics",
+    "s3",
+    "monitoring",
+    "sentry",
+    "metrics"
+  ],
+  "docs": "https://github.com/coderamp-labs/gitingest#readme",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/gitingest",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "SOFTWARE_VERSION_TAG",
+      "value": "latest"
+    },
+    {
+      "name": "ALLOWED_HOSTS",
+      "value": "${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "gitingest",
+      "port": 8000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,37 @@
+{
+  "slug": "ontime",
+  "name": "Ontime",
+  "description": "Ontime is browser-based application that manages event rundowns, scheduliing and cuing",
+  "category": "event",
+  "tags": [
+    "event"
+  ],
+  "docs": "https://docs.getontime.no",
+  "version": "v3.8.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/ontime",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "TZ",
+      "value": "UTC"
+    }
+  ],
+  "web": [
+    {
+      "service": "ontime",
+      "port": 4001,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

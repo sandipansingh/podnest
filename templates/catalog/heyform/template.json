@@ -1,0 +1,67 @@
+{
+  "slug": "heyform",
+  "name": "Heyform",
+  "description": "Allows anyone to create engaging conversational forms for surveys, questionnaires, quizzes, and polls. No coding skills required.",
+  "category": "productivity",
+  "tags": [
+    "form",
+    "builder",
+    "forms",
+    "survey",
+    "quiz",
+    "open source",
+    "self-hosted",
+    "docker"
+  ],
+  "docs": "https://docs.heyform.net/open-source/self-hosting",
+  "version": "v3.0.6",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/heyform.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_HEYFORM",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_HEYFORM_9157",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_HEYFORM}"
+    },
+    {
+      "name": "SERVICE_URL_HEYFORM",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_HEYFORM}"
+    },
+    {
+      "name": "SERVICE_BASE64_64_SESSION",
+      "make": "string",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_BASE64_64_FORM",
+      "make": "string",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_PASSWORD_KEYDB",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "heyform",
+      "port": 9157,
+      "domain": "SERVICE_FQDN_HEYFORM",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/heyform"
+  }
+}

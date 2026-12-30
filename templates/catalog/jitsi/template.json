@@ -1,0 +1,81 @@
+{
+  "slug": "jitsi",
+  "name": "Jitsi",
+  "description": "Self-hosted Jitsi Meet — open-source video conferencing platform",
+  "category": "productivity",
+  "tags": [
+    "jitsi",
+    "video",
+    "conference",
+    "webrtc",
+    "meeting",
+    "self-hosted"
+  ],
+  "docs": "https://jitsi.github.io/handbook/docs/devops-guide/devops-guide-docker/",
+  "version": "stable-11509",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/jitsi.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_JITSI",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_JITSI_8000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_JITSI}"
+    },
+    {
+      "name": "SERVICE_URL_JITSI",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_JITSI}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_JICOFO",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_JVB",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "TZ",
+      "make": "input",
+      "value": "UTC"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "make": "input",
+      "value": "info"
+    },
+    {
+      "name": "JVB_ADVERTISE_IPS",
+      "make": "input"
+    },
+    {
+      "name": "JVB_STUN_SERVERS",
+      "make": "input",
+      "value": "stun.l.google.com:19302"
+    }
+  ],
+  "web": [
+    {
+      "service": "jitsi-web",
+      "port": 8000,
+      "domain": "SERVICE_FQDN_JITSI",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/jitsi"
+  }
+}

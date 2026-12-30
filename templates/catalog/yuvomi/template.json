@@ -1,0 +1,67 @@
+{
+  "slug": "yuvomi",
+  "name": "Yuvomi",
+  "description": "Privacy-first, self-hosted family planner: tasks, calendar sync, shopping, meals, budget, health and more in one PWA. No cloud, no subscriptions, no tracking.",
+  "category": "open-source",
+  "tags": [
+    "open-source",
+    "family",
+    "productivity",
+    "calendar",
+    "tasks"
+  ],
+  "docs": "https://github.com/ulsklyc/yuvomi#readme",
+  "version": "2.100.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/yuvomi",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "session_secret",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "db_encryption_key",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SESSION_SECRET",
+      "value": "${session_secret}"
+    },
+    {
+      "name": "DB_ENCRYPTION_KEY",
+      "value": "${db_encryption_key}"
+    },
+    {
+      "name": "SESSION_SECURE",
+      "value": "true"
+    },
+    {
+      "name": "TRUST_PROXY",
+      "value": "1"
+    },
+    {
+      "name": "DOCUMENT_STORAGE_LOCAL_ENABLED",
+      "value": "false"
+    }
+  ],
+  "web": [
+    {
+      "service": "yuvomi",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

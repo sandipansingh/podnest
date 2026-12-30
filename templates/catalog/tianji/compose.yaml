@@ -1,0 +1,25 @@
+# Changed by Podnest's converter from dokploy blueprints/tianji (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  tianji:
+    image: moonrailgun/tianji
+    expose:
+      - "12345"
+    environment:
+      DATABASE_URL: postgresql://tianji:tianji@postgres:5432/tianji
+      JWT_SECRET: ${jwt_secret}
+      ALLOW_REGISTER: "false"
+      ALLOW_OPENAPI: "true"
+    depends_on:
+      - postgres
+    restart: unless-stopped
+  postgres:
+    image: postgres:15.4-alpine
+    environment:
+      POSTGRES_DB: tianji
+      POSTGRES_USER: tianji
+      POSTGRES_PASSWORD: tianji
+    volumes:
+      - tianji-db-data:/var/lib/postgresql/data
+    restart: unless-stopped
+volumes:
+  tianji-db-data: {}

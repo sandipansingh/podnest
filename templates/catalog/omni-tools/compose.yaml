@@ -1,0 +1,7 @@
+# Changed by Podnest's converter from dokploy blueprints/omni-tools (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  omni-tools:
+    image: iib0011/omni-tools:latest
+    restart: unless-stopped
+    expose:
+      - 80

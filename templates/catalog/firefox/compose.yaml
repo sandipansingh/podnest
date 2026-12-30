@@ -1,0 +1,21 @@
+# Changed by Podnest's converter from coolify templates/compose/firefox.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  firefox:
+    image: jlesage/firefox:v26.09.1
+    environment:
+      SERVICE_URL_FIREFOX_5800: ${SERVICE_URL_FIREFOX_5800}
+    volumes:
+      - firefox_config:/config
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - --spider
+        - http://127.0.0.1:5800/
+      interval: 5s
+      timeout: 20s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  firefox_config: null

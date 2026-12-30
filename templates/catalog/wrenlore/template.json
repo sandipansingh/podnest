@@ -1,0 +1,60 @@
+{
+  "slug": "wrenlore",
+  "name": "WrenLore",
+  "description": "A self-hosted team wiki for people and AI agents with real-time editing, SAML and a built-in MCP server. For public use, enable HTTPS and match APP_URL to your domain before signing in.",
+  "category": "wiki",
+  "tags": [
+    "wiki",
+    "knowledge-base",
+    "documentation",
+    "collaboration",
+    "ai",
+    "mcp"
+  ],
+  "docs": "https://wrenlore.com/docs/",
+  "version": "0.2.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/wrenlore",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "app_secret",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "postgres_password",
+      "make": "lowercase",
+      "length": 48
+    },
+    {
+      "name": "APP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "APP_SECRET",
+      "value": "${app_secret}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "wrenlore",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

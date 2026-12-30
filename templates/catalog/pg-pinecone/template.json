@@ -1,0 +1,51 @@
+{
+  "slug": "pg-pinecone",
+  "name": "pg_pinecone",
+  "description": "PostgreSQL 18 with pg_pinecone. Same SQL as pgvector, and the rows stay in Postgres.",
+  "category": "database",
+  "tags": [
+    "database",
+    "postgres",
+    "postgresql",
+    "vector",
+    "search"
+  ],
+  "docs": "https://docs.pinecone.io/guides/pg-pinecone/overview",
+  "version": "pg18",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/pg-pinecone",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "postgres_user",
+      "make": "username"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "postgres_db",
+      "value": "postgres"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "${postgres_user}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "${postgres_db}"
+    }
+  ],
+  "web": [],
+  "files": []
+}
