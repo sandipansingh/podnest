@@ -2,6 +2,8 @@
 
 pub mod build;
 pub mod host;
+pub mod monitoring;
 pub mod network;
 pub mod routes;
+pub mod saml;
 pub mod start;

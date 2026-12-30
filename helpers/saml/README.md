@@ -5,9 +5,13 @@ around [node-saml](https://github.com/node-saml/node-saml). `engine` starts it o
 connection is switched on, so it uses no memory otherwise.
 
 It stores nothing and never opens a network connection. `web` sends each request over a Unix socket,
-`/run/podnest/saml.sock` (change it with `PODNEST_SAML_SOCKET`), with everything it needs inside. Run
-the container with `--network none --read-only --cap-drop ALL`, as a user that may write to the
-socket's folder.
+with everything it needs inside. Inside the container this is `/run/podnest/saml.sock` (change it with
+`PODNEST_SAML_SOCKET`). On the server, and for `web`, it is `/run/podnest/saml/saml.sock`: the helper
+gets only that folder, because engine's socket is in the one above.
+
+`crates/engine/src/saml` runs the container without network, rights or a writable disk. It uses the
+image `ghcr.io/sandipansingh/podnest-saml:<version>`, which each release must publish.
+`PODNEST_SAML_IMAGE` replaces it.
 
 ## Routes
 
