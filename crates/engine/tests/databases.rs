@@ -21,6 +21,12 @@ use podnest_integrations::{
     databases::{DatabaseEngine, DbSpec},
 };
 use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{UnixListener, UnixStream},
+    time::Instant,
+};
+use tokio_util::sync::CancellationToken;
 
 const FIRST: &str = "p%41s's\"$w/@:#?";
 const SECOND: &str = "n'e\"w\\ $1";
@@ -47,6 +53,26 @@ const POSTGRES: Sample = Sample {
     image: "postgres:17-alpine",
     write: r#"psql -XqAt "$1" -c "CREATE TABLE t (v text); INSERT INTO t VALUES ('kept')""#,
     read: r#"psql -XqAt "$1" -c "SELECT v FROM t""#,
+};
+
+/// Redis and its relatives.
+const REDIS: Sample = Sample {
+    engine: "redis",
+    version: "8",
+    image: "redis:8",
+    write: r#"[ "$(redis-cli --no-auth-warning -u "$1" set k kept)" = OK ]"#,
+    read: r#"v=$(redis-cli --no-auth-warning -u "$1" get k); [ "$v" = kept ] && echo "$v""#,
+};
+
+const CLICKHOUSE: Sample = Sample {
+    engine: "clickhouse",
+    version: "26.8",
+    image: "clickhouse:26.8",
+    write: r#"
+        ask() { wget -qO- --post-data "$2" "${1%/*}/?database=${1##*/}"; }
+        ask "$1" "CREATE TABLE t (v String) ENGINE = MergeTree ORDER BY v"
+        ask "$1" "INSERT INTO t VALUES ('kept')""#,
+    read: r#"wget -qO- --post-data "SELECT v FROM t" "${1%/*}/?database=${1##*/}""#,
 };
 
 /// PostgreSQL that asks for its password everywhere, as other databases do.
@@ -494,4 +520,168 @@ async fn an_unknown_service_is_not_found() {
         assert_eq!(shop.databases.apply("svc_missing").await.unwrap_err().code(), "not_found");
     })
     .await;
+}
+
+/// An open tunnel, or the refusal.
+async fn tunnel(socket: &Path, path: &str) -> Result<UnixStream, String> {
+    let mut stream = UnixStream::connect(socket).await.unwrap();
+    let ask = format!(
+        "GET {path} HTTP/1.1\r\nHost: engine\r\nConnection: upgrade\r\nUpgrade: tcp\r\n\r\n"
+    );
+    stream.write_all(ask.as_bytes()).await.unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(stream.read_u8().await.unwrap());
+    }
+    let mut head = String::from_utf8(head).unwrap();
+    if head.starts_with("HTTP/1.1 101 ") {
+        return Ok(stream);
+    }
+    let mut body = [0; 1000];
+    let count = stream.read(&mut body).await.unwrap();
+    head.push_str(&String::from_utf8_lossy(&body[..count]));
+    Err(head)
+}
+
+/// What every engine must do, together with Podnest's part: start, answer, keep its data, change
+/// its password, and take a tunnel.
+async fn whole_life(sample: &'static Sample) {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("podnest.db");
+    let db = Db::connect(&format!("sqlite://{}", file.display())).await.unwrap();
+    let shop = Shop::new(db, sample).await;
+    shop.apply().await.unwrap();
+    shop.write(FIRST).await;
+    let first = shop.container().await.unwrap();
+
+    docker(&["restart", &shop.name]).unwrap();
+    shop.apply().await.unwrap();
+    assert_eq!(shop.container().await.unwrap(), first);
+    assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+
+    shop.settings(json!({ "memory_mb": 600 })).await;
+    shop.apply().await.unwrap();
+    assert_ne!(shop.container().await.unwrap(), first);
+    assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+
+    shop.ask_for_password(SECOND).await;
+    shop.apply().await.unwrap();
+    assert_eq!(shop.read(SECOND).await.unwrap(), "kept");
+    shop.read(FIRST).await.unwrap_err();
+    assert_eq!(shop.row().await.next_password_sealed, None);
+
+    // The password was changed, but engine was killed before it saved that.
+    shop.ask_for_password(FIRST).await;
+    let open = shop.databases.open(&shop.service).await.unwrap();
+    let command = open.engine.set_password(&open.spec, &Secret::from(FIRST));
+    assert_eq!(shop.host.exec(&shop.name, &command).await.unwrap().exit_code, 0);
+    let repaired = shop.databases.repair(&shop.server).await.unwrap();
+    assert!(repaired.failed.is_empty(), "{repaired:?}");
+    assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+    shop.read(SECOND).await.unwrap_err();
+
+    docker(&["rm", "-f", &shop.name]).unwrap();
+    shop.databases.repair(&shop.server).await.unwrap();
+    assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+
+    let socket = folder.path().join("engine.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let routes = podnest_engine::databases::tunnel::routes(shop.host.clone(), Default::default());
+    tokio::spawn(axum::serve(listener, routes).into_future());
+    let Shop { service, name, environment, .. } = &shop;
+    let port = open.engine.port();
+    let path =
+        format!("/databases/{service}/tunnel?name={name}&environment_id={environment}&port={port}");
+    tunnel(&socket, &path).await.unwrap();
+}
+
+macro_rules! whole_lives {
+    ($($name:ident: $sample:expr),* $(,)?) => {$(
+        #[tokio::test]
+        async fn $name() {
+            whole_life(&$sample).await;
+        }
+    )*};
+}
+
+whole_lives! {
+    postgres_18: Sample { version: "18", image: "postgres:18", ..POSTGRES },
+    redis: REDIS,
+    valkey: Sample { engine: "valkey", version: "8.1", image: "valkey/valkey:8.1", ..REDIS },
+    keydb: Sample { engine: "keydb", version: "latest", image: "eqalpha/keydb:latest", ..REDIS },
+    dragonfly: Sample { engine: "dragonfly", version: "v2.2.1", ..REDIS },
+    clickhouse: CLICKHOUSE,
+}
+
+async fn a_tunnel_reaches(sample: &'static Sample) {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("podnest.db");
+    let db = Db::connect(&format!("sqlite://{}", file.display())).await.unwrap();
+    let shop = Shop::new(db, sample).await;
+    shop.apply().await.unwrap();
+    let socket = folder.path().join("engine.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let stop = CancellationToken::new();
+    let routes = podnest_engine::databases::tunnel::routes(shop.host.clone(), stop.clone());
+    tokio::spawn(axum::serve(listener, routes).into_future());
+    let path = |environment: &str, port: u16| {
+        let Shop { service, name, .. } = &shop;
+        format!("/databases/{service}/tunnel?name={name}&environment_id={environment}&port={port}")
+    };
+    let right = path(&shop.environment, 5432);
+
+    // PostgreSQL's own words: "May I use TLS?", "No.", "I am shop.", "Prove it with a password."
+    let sign_in = async |stream: &mut UnixStream| {
+        stream.write_all(&[0, 0, 0, 8, 4, 210, 22, 47]).await.unwrap();
+        assert_eq!(stream.read_u8().await.unwrap(), b'N');
+        let names = b"user\0shop\0database\0shop\0\0";
+        stream.write_u32(8 + names.len() as u32).await.unwrap();
+        stream.write_u32(196_608).await.unwrap();
+        stream.write_all(names).await.unwrap();
+        assert_eq!(stream.read_u8().await.unwrap(), b'R');
+        stream.read_u32().await.unwrap();
+        assert_eq!(stream.read_u32().await.unwrap(), 10, "it must ask for the password");
+    };
+    let mut first = tunnel(&socket, &right).await.unwrap();
+    let mut second = tunnel(&socket, &right).await.unwrap();
+    sign_in(&mut second).await;
+    sign_in(&mut first).await;
+
+    // Nothing stays behind in the container.
+    let helpers = || {
+        let all = docker(&["top", &shop.name, "-eo", "pid,args"]).unwrap();
+        all.lines().filter(|line| line.contains("/dev/tcp") || line.contains(" nc ")).count()
+    };
+    assert!(helpers() >= 2);
+    drop(first);
+    drop(second);
+    let start = Instant::now();
+    while helpers() > 0 {
+        assert!(start.elapsed() < Duration::from_secs(10), "{} are left", helpers());
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    let refusal = tunnel(&socket, &path("env_other", 5432)).await.unwrap_err();
+    assert!(refusal.contains(" 404 ") && refusal.contains("not_found"), "{refusal}");
+    let refusal = tunnel(&socket, &path(&shop.environment, 5433)).await.unwrap_err();
+    assert!(refusal.contains(" 409 ") && refusal.contains("does not answer"), "{refusal}");
+
+    // engine can stop although somebody is connected.
+    let mut open = tunnel(&socket, &right).await.unwrap();
+    stop.cancel();
+    assert_eq!(open.read(&mut [0; 10]).await.unwrap(), 0);
+    shop.settings(json!({ "stopped": true })).await;
+    shop.apply().await.unwrap();
+    let refusal = tunnel(&socket, &right).await.unwrap_err();
+    assert!(refusal.contains(" 409 ") && refusal.contains("not running"), "{refusal}");
+}
+
+#[tokio::test]
+async fn a_tunnel_reaches_the_database_in_a_small_image() {
+    a_tunnel_reaches(&POSTGRES).await;
+}
+
+#[tokio::test]
+async fn a_tunnel_reaches_the_database_in_a_large_image() {
+    a_tunnel_reaches(&Sample { version: "17", image: "postgres:17", ..POSTGRES }).await;
 }

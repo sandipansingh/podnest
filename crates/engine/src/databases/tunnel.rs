@@ -1,0 +1,149 @@
+//! A connection from outside into a database that is closed to the internet, for work on a
+//! person's own computer. `web` checks who may open one.
+//!
+//! engine shares no network with the databases, so a small program inside the database's own
+//! container makes the connection. That also works for servers that are only reached over SSH.
+
+use std::sync::Arc;
+
+use axum::{
+    Json, Router,
+    extract::{Path, Query, Request, State},
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use hyper::upgrade::{OnUpgrade, Upgraded};
+use hyper_util::rt::TokioIo;
+use podnest_core::{Error, Result};
+use serde::Deserialize;
+use serde_json::json;
+use tokio::{
+    io::{AsyncWriteExt, copy, split},
+    sync::Semaphore,
+};
+use tokio_util::sync::CancellationToken;
+
+use super::SERVICE;
+use crate::host::{ENVIRONMENT, Host};
+
+/// Each one is a process in a database's container.
+const MOST_AT_ONCE: usize = 100;
+
+/// `$1` is the database's address and `$2` its port. It uses the address that apps use, because
+/// some databases trust everyone who comes over 127.0.0.1, even without a password.
+///
+/// Images made from Alpine have nc, and those made from Debian have bash. nc goes first, because
+/// Alpine's cat keeps back what it reads from a connection.
+const CONNECT: &str = r#"
+command -v nc >/dev/null 2>&1 && exec nc "$1" "$2"
+exec bash -c '
+  exec 3<>"/dev/tcp/$1/$2" 4<&0 || exit 1
+  cat <&3 & cat <&4 >&3 &
+  wait -n
+  kill $(jobs -p) 2>/dev/null
+  exit 0' /dev/tcp "$1" "$2""#;
+/// Not every nc knows -z, so here bash goes first.
+const TRY: &str = r#"
+command -v bash >/dev/null 2>&1 && exec bash -c ': <>"/dev/tcp/$1/$2"' /dev/tcp "$1" "$2"
+exec nc -z "$1" "$2""#;
+
+#[derive(Clone)]
+struct Tunnels {
+    host: Arc<dyn Host>,
+    free: Arc<Semaphore>,
+    stop: CancellationToken,
+}
+
+#[derive(Deserialize)]
+struct Wanted {
+    /// The database's address, which is also the name of its container.
+    name: String,
+    environment_id: String,
+    port: u16,
+}
+
+/// `GET /databases/{service_id}/tunnel?name=&environment_id=&port=` with `Upgrade: tcp`. After the
+/// answer 101, the connection carries the database's own bytes. All tunnels end with `stop`.
+pub fn routes(host: Arc<dyn Host>, stop: CancellationToken) -> Router {
+    let free = Arc::new(Semaphore::new(MOST_AT_ONCE));
+    Router::new().route("/databases/{service_id}/tunnel", get(open)).with_state(Tunnels {
+        host,
+        free,
+        stop,
+    })
+}
+
+async fn open(
+    State(tunnels): State<Tunnels>,
+    Path(service_id): Path<String>,
+    Query(wanted): Query<Wanted>,
+    mut request: Request,
+) -> Response {
+    let Some(upgrade) = request.extensions_mut().remove::<OnUpgrade>() else {
+        return refusal(&Error::invalid("", "This address needs the header Upgrade: tcp."));
+    };
+    let Ok(permit) = tunnels.free.clone().try_acquire_owned() else {
+        return refusal(&Error::TooMany);
+    };
+    let container = match find(&*tunnels.host, &service_id, &wanted).await {
+        Ok(container) => container,
+        Err(error) => return refusal(&error),
+    };
+    tokio::spawn(async move {
+        let _permit = permit;
+        let carry = async {
+            let stream = upgrade.await.map_err(anyhow::Error::from)?;
+            carry(&*tunnels.host, &container, &wanted, stream).await
+        };
+        tokio::select! {
+            () = tunnels.stop.cancelled() => {}
+            result = carry => if let Err(error) = result {
+                tracing::debug!("a tunnel to {} ended: {error}", wanted.name);
+            }
+        }
+    });
+    let headers = [(header::CONNECTION, "upgrade"), (header::UPGRADE, "tcp")];
+    (StatusCode::SWITCHING_PROTOCOLS, headers).into_response()
+}
+
+/// The container, if it is really this database's and answers.
+async fn find(host: &dyn Host, service_id: &str, wanted: &Wanted) -> Result<String> {
+    let state = host.state(&wanted.name).await?;
+    let state = state.ok_or_else(|| Error::conflict("This database is not running."))?;
+    let has = |label: &str, value: &str| state.labels.get(label).is_some_and(|has| has == value);
+    if !has(SERVICE, service_id) || !has(ENVIRONMENT, &wanted.environment_id) {
+        return Err(Error::not_found("database"));
+    }
+    if !state.running {
+        return Err(Error::conflict("This database is not running."));
+    }
+    if host.exec(&state.id, &command(TRY, wanted)).await?.exit_code != 0 {
+        return Err(Error::conflict("This database does not answer. It may still be starting."));
+    }
+    Ok(state.id)
+}
+
+async fn carry(host: &dyn Host, container: &str, wanted: &Wanted, stream: Upgraded) -> Result<()> {
+    let (input, mut output) = split(TokioIo::new(stream));
+    let command = command(CONNECT, wanted);
+    let mut answers = host.exec_stream(container, &command, Some(Box::pin(input))).await?;
+    copy(&mut answers, &mut output).await?;
+    Ok(output.shutdown().await?)
+}
+
+fn command(script: &str, wanted: &Wanted) -> [String; 6] {
+    let port = wanted.port.to_string();
+    ["sh", "-c", script, "tunnel", &wanted.name, &port].map(String::from)
+}
+
+/// The same shape as the errors of the public API.
+fn refusal(error: &Error) -> Response {
+    if let Error::Internal(cause) = error {
+        tracing::error!("{cause:#}");
+    }
+    let code = StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let message = error.public_message();
+    (code, Json(json!({ "error": { "code": error.code(), "message": message, "field": null } })))
+        .into_response()
+}

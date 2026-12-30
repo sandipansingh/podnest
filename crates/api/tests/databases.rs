@@ -1,0 +1,397 @@
+mod common;
+
+use std::sync::{Arc, Mutex};
+
+use axum::http::HeaderName;
+use common::Web;
+use futures_util::{SinkExt, StreamExt};
+use podnest_actions::{
+    Outcome,
+    areas::databases::{CreateDatabase, NewDatabase},
+    run,
+    testing::Team,
+};
+use podnest_api::guard;
+use podnest_db::{
+    Db,
+    entities::*,
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    },
+    testing::both,
+};
+use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream, UnixListener},
+};
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream,
+    tungstenite::{self, Message, client::IntoClientRequest},
+};
+
+/// A database made as `POST /services` does it.
+async fn with_database(db: Db) -> (Web, Team, String) {
+    let (web, team) = Web::with_team(db).await;
+    let owner = web.session(&team.owner).await;
+    web.new_project(&owner, &team, "Shop").await;
+    let environment = environments::Entity::find().one(web.cx.db.read()).await.unwrap().unwrap();
+    let action = CreateDatabase::new(NewDatabase {
+        environment_id: environment.id,
+        server_id: podnest_actions::LOCAL_SERVER.into(),
+        name: "Shop DB".into(),
+        engine: "postgres".into(),
+        version: Some("17".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    let Outcome::Done { value, .. } = run(&web.cx, &team.owner, action).await.unwrap() else {
+        panic!("it waits for approval")
+    };
+    (web, team, value.id)
+}
+
+#[tokio::test]
+async fn the_connection_shows_everything_but_the_password() {
+    both(|db| async move {
+        let (web, team, id) = with_database(db).await;
+        let member = web.session(&team.member).await;
+        let line = format!("GET /databases/{id}/connection");
+        assert_eq!(
+            web.call(&member, &line, Value::Null).await.is(200),
+            json!({
+                "engine": "postgres",
+                "version": "17",
+                "username": "app",
+                "database_name": "app",
+                "host": "shop-db",
+                "port": 5432,
+                "public_host": null,
+                "public_port": null,
+                "url_without_password": "postgres://app:PASSWORD@shop-db:5432/app",
+            })
+        );
+
+        let other = Team::add(&web.cx, "other").await;
+        let stranger = web.session(&other.owner).await;
+        let real = web.call(&stranger, &line, Value::Null).await;
+        let fake = web.call(&stranger, "GET /databases/svc_none/connection", Value::Null).await;
+        assert_eq!((real.status, &real.text), (404, &fake.text));
+        web.call("", &line, Value::Null).await.fails(401, "signed_out");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_a_random_password_is_shown_and_only_once() {
+    both(|db| async move {
+        let (web, team, id) = with_database(db).await;
+        let admin = web.session(&team.admin).await;
+        let line = format!("POST /databases/{id}/password");
+
+        let done = web.call(&admin, &line, json!({})).await.is(200);
+        assert_eq!(done["id"], json!(id));
+        assert_eq!(done["password"].as_str().unwrap().len(), 48);
+
+        // Taking it back must not show the older one.
+        let undo = format!("POST /audit-events/{}/undo", done["audit_event_id"].as_str().unwrap());
+        let undone = web.call(&admin, &undo, Value::Null).await;
+        assert_eq!(undone.status, 200);
+        assert!(!undone.text.contains("password"), "{}", undone.text);
+
+        let own = json!({ "password": "correct horse" });
+        let done = web.call(&admin, &line, own.clone()).await;
+        assert!(!done.text.contains("correct horse"));
+        assert_eq!(done.is(200)["password"], Value::Null);
+
+        let plan = web.call(&admin, &format!("{line}?plan=true"), json!({})).await.is(200);
+        assert!(plan["change"]["warnings"][0].as_str().unwrap().contains("restarts"));
+        let short = json!({ "password": "short" });
+        assert_eq!(web.call(&admin, &line, short).await.is(400)["error"]["field"], "password");
+        let member = web.session(&team.member).await;
+        web.call(&member, &line, own).await.fails(403, "forbidden");
+    })
+    .await;
+}
+
+/// A project's first environment, and a new service in it.
+async fn new_service(web: &Web, owner: &str, team: &Team, mut new: Value) -> common::Reply {
+    let project = web.new_project(owner, team, "Shop").await;
+    let line = format!("GET /environments?project_id={project}");
+    let environments = web.call(owner, &line, Value::Null).await.is(200);
+    new["environment_id"] = environments["items"][0]["id"].clone();
+    web.call(owner, "POST /services", new).await
+}
+
+#[tokio::test]
+async fn a_database_is_a_service() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let new = json!({
+            "kind": "database",
+            "name": "Shop DB",
+            "database": { "engine": "postgres", "version": "17", "database_name": "shop" },
+            "settings": { "memory_mb": 512 },
+        });
+        let made = new_service(&web, &owner, &team, new).await.is(200);
+        assert_eq!(made["password"].as_str().unwrap().len(), 48);
+        let id = made["id"].as_str().unwrap();
+        let line = |method: &str, end: &str| format!("{method} /services/{id}{end}");
+        let read = async || web.call(&owner, &line("GET", ""), Value::Null).await;
+        let service = read().await.is(200);
+        assert_eq!(service["kind"], "database");
+        assert_eq!(service["settings"]["memory_mb"], 512);
+        assert_eq!(service["url"], Value::Null);
+        let connection = format!("GET /databases/{id}/connection");
+        let connection = web.call(&owner, &connection, Value::Null).await.is(200);
+        assert_eq!(connection["url_without_password"], "postgres://app:PASSWORD@shop-db:5432/shop");
+
+        // Only what is given changes, and null goes back to the default.
+        let edit = json!({ "settings": { "cpu_milli": 500 } });
+        web.call(&owner, &line("PATCH", ""), edit).await.is(200);
+        let edit = json!({ "name": "Orders", "settings": { "memory_mb": null } });
+        web.call(&owner, &line("PATCH", ""), edit).await.is(200);
+        let service = read().await.is(200);
+        assert_eq!((&service["name"], &service["slug"]), (&json!("Orders"), &json!("shop-db")));
+        assert_eq!(service["settings"]["memory_mb"], 1024);
+        assert_eq!(service["settings"]["cpu_milli"], 500);
+
+        web.call(&owner, &line("POST", "/restart"), Value::Null).await.is(200);
+        web.call(&owner, &line("POST", "/stop"), Value::Null).await.is(200);
+        assert_eq!(read().await.is(200)["settings"]["stopped"], true);
+        web.call(&owner, &line("POST", "/restart"), Value::Null).await.fails(409, "conflict");
+        web.call(&owner, &line("POST", "/start"), Value::Null).await.is(200);
+
+        let done = web.call(&owner, &line("DELETE", ""), Value::Null).await.is(200);
+        read().await.fails(404, "not_found");
+        let undo = format!("POST /audit-events/{}/undo", done["audit_event_id"].as_str().unwrap());
+        web.call(&owner, &undo, Value::Null).await.is(200);
+        read().await.is(200);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_database_that_makes_no_sense_is_refused() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let postgres = json!({ "engine": "postgres" });
+        for (field, new) in [
+            ("database", json!({ "kind": "database", "name": "a" })),
+            ("database", json!({ "kind": "app", "name": "a", "database": postgres })),
+            ("engine", json!({ "kind": "database", "name": "a", "database": { "engine": "x" } })),
+            (
+                "port",
+                json!({ "kind": "database", "name": "a", "database": postgres,
+                    "settings": { "port": 3000 } }),
+            ),
+            (
+                "memory_mb",
+                json!({ "kind": "database", "name": "a", "database": postgres,
+                    "settings": { "memory_mb": "much" } }),
+            ),
+            (
+                "source",
+                json!({ "kind": "database", "name": "a", "database": postgres,
+                    "source": { "kind": "github", "repo": "someone/shop" } }),
+            ),
+        ] {
+            let answer = new_service(&web, &owner, &team, new.clone()).await.is(400);
+            assert_eq!(answer["error"]["field"], field, "{new}");
+        }
+        // A password of one's own is not sent back.
+        let own = json!({ "engine": "postgres", "password": "correct horse" });
+        let new = json!({ "kind": "database", "name": "a", "database": own });
+        let made = new_service(&web, &owner, &team, new).await;
+        assert!(!made.text.contains("password"), "{}", made.text);
+        made.is(200);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_stranger_cannot_tell_that_a_database_exists() {
+    both(|db| async move {
+        let (web, team, id) = with_database(db).await;
+        let stranger = web.session(&Team::add(&web.cx, "other").await.owner).await;
+        let member = web.session(&team.member).await;
+        for (method, end) in [
+            ("PATCH", ""),
+            ("DELETE", ""),
+            ("POST", "/stop"),
+            ("POST", "/start"),
+            ("POST", "/restart"),
+        ] {
+            let line = |id: &str| format!("{method} /services/{id}{end}");
+            let body = json!({ "name": "Mine" });
+            let real = web.call(&stranger, &line(&id), body.clone()).await;
+            let fake = web.call(&stranger, &line("svc_none"), body.clone()).await;
+            assert_eq!((real.status, &real.text), (404, &fake.text), "{method} {end}");
+            if end != "/restart" {
+                web.call(&member, &line(&id), body).await.fails(403, "forbidden");
+            }
+        }
+    })
+    .await;
+}
+
+/// An `engine` that repeats what it gets, and notes what it was asked for.
+fn stand_in_engine(web: &Web, answer: &'static str) -> Arc<Mutex<Vec<String>>> {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let listener = UnixListener::bind(web.folder.path().join("engine.sock")).unwrap();
+    let notes = asked.clone();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(stream.read_u8().await.unwrap());
+            }
+            let head = String::from_utf8(head).unwrap();
+            if head.contains("/tunnel") {
+                notes.lock().unwrap().push(head.lines().next().unwrap().to_owned());
+            }
+            stream.write_all(answer.as_bytes()).await.unwrap();
+            tokio::spawn(async move {
+                let (mut from, mut to) = stream.split();
+                tokio::io::copy(&mut from, &mut to).await.ok();
+            });
+        }
+    });
+    asked
+}
+
+const CONNECTED: &str =
+    "HTTP/1.1 101 Switching Protocols\r\nconnection: upgrade\r\nupgrade: tcp\r\n\r\n";
+
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+/// Opens a tunnel over a real connection. The error is the status and the answer.
+async fn tunnel(web: &Web, id: &str, headers: &[(&str, &str)]) -> Result<Socket, (u16, String)> {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(axum::serve(listener, web.router.clone()).into_future());
+    let mut request =
+        format!("ws://{address}/api/v1/databases/{id}/tunnel").into_client_request().unwrap();
+    for (name, value) in headers {
+        let name = HeaderName::from_bytes(name.as_bytes()).unwrap();
+        request.headers_mut().insert(name, value.parse().unwrap());
+    }
+    match tokio_tungstenite::connect_async(request).await {
+        Ok((socket, _)) => Ok(socket),
+        Err(tungstenite::Error::Http(answer)) => {
+            let body = answer.body().clone().unwrap_or_default();
+            Err((answer.status().as_u16(), String::from_utf8(body).unwrap()))
+        }
+        Err(error) => panic!("{error}"),
+    }
+}
+
+async fn opened(web: &Web) -> Vec<audit_events::Model> {
+    audit_events::Entity::find()
+        .filter(audit_events::Column::Action.eq("databases.tunnel"))
+        .all(web.cx.db.read())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_tunnel_carries_bytes_both_ways() {
+    both(|db| async move {
+        let (web, team, id) = with_database(db).await;
+        let asked = stand_in_engine(&web, CONNECTED);
+        let owner = web.session(&team.owner).await;
+        let mut socket = tunnel(&web, &id, &[("cookie", &owner)]).await.unwrap();
+        for bytes in [vec![0, 159, 146, 150], vec![7; 300_000]] {
+            socket.send(Message::binary(bytes.clone())).await.unwrap();
+            let mut back = Vec::new();
+            while back.len() < bytes.len() {
+                match socket.next().await.unwrap().unwrap() {
+                    Message::Binary(part) => back.extend(part),
+                    other => panic!("{other:?}"),
+                }
+            }
+            assert!(back == bytes);
+        }
+        socket.send(Message::Ping("still there".into())).await.unwrap();
+        let answer = socket.next().await.unwrap().unwrap();
+        assert_eq!(answer, Message::Pong("still there".into()));
+        socket.close(None).await.unwrap();
+
+        let environment =
+            environments::Entity::find().one(web.cx.db.read()).await.unwrap().unwrap();
+        let expected = format!(
+            "GET /databases/{id}/tunnel?name=shop-db&environment_id={}&port=5432 HTTP/1.1",
+            environment.id
+        );
+        assert_eq!(*asked.lock().unwrap(), [expected]);
+
+        // A program opens many connections. One record an hour says enough.
+        tunnel(&web, &id, &[("cookie", &owner)]).await.unwrap();
+        let records = opened(&web).await;
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].target_id.as_ref(), Some(&id));
+        let admin = web.session(&team.admin).await;
+        tunnel(&web, &id, &[("cookie", &admin)]).await.unwrap();
+        assert_eq!(opened(&web).await.len(), 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_tunnel_is_refused_before_it_opens() {
+    both(|db| async move {
+        let (web, team, id) = with_database(db).await;
+        let asked = stand_in_engine(&web, CONNECTED);
+        let owner = web.session(&team.owner).await;
+        let member = web.session(&team.member).await;
+        let stranger = web.session(&Team::add(&web.cx, "other").await.owner).await;
+        let key = api_keys::Entity::find_by_id(&team.key.id).one(web.cx.db.read()).await.unwrap();
+        let mut key = key.unwrap().into_active_model();
+        key.token_hash = Set(guard::hash_token("pod_secret"));
+        let tx = web.cx.db.begin_write().await.unwrap();
+        key.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let key = "Bearer pod_secret";
+        for (status, headers) in [
+            (401, vec![]),
+            (403, vec![("cookie", &*member)]),
+            (404, vec![("cookie", &*stranger)]),
+            // An AI would work on the data without anyone approving it.
+            (403, vec![("authorization", key), ("x-podnest-client", "mcp")]),
+            // Another website in the same browser. The cookie alone would let it in.
+            (403, vec![("cookie", &*owner), ("origin", "https://shop.example.com")]),
+        ] {
+            let (got, text) = tunnel(&web, &id, &headers).await.unwrap_err();
+            assert_eq!(got, status, "{headers:?}: {text}");
+            assert!(text.contains("\"error\""), "{text}");
+        }
+        assert!(asked.lock().unwrap().is_empty());
+        assert!(opened(&web).await.is_empty());
+        tunnel(&web, &id, &[("authorization", key)]).await.unwrap();
+
+        let line = format!("GET /databases/{id}/tunnel");
+        web.call(&owner, &line, Value::Null).await.fails(400, "invalid");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_tunnel_says_why_it_cannot_connect() {
+    const STOPPED: &str = "HTTP/1.1 409 Conflict\r\ncontent-type: application/json\r\n\
+        content-length: 87\r\n\r\n\
+        {\"error\":{\"code\":\"conflict\",\"message\":\"This database is not running.\",\"field\":null}}   ";
+    both(|db| async move {
+        let (web, team, id) = with_database(db).await;
+        let owner = web.session(&team.owner).await;
+        let (status, _) = tunnel(&web, &id, &[("cookie", &owner)]).await.unwrap_err();
+        assert_eq!(status, 409, "engine is not there");
+        stand_in_engine(&web, STOPPED);
+        let (status, text) = tunnel(&web, &id, &[("cookie", &owner)]).await.unwrap_err();
+        assert_eq!(status, 409, "{text}");
+        assert!(text.contains("This database is not running."), "{text}");
+        assert!(opened(&web).await.is_empty());
+    })
+    .await;
+}
