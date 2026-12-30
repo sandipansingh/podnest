@@ -104,7 +104,7 @@ impl Action for CreateApiKey {
             permissions: Set(Json(permissions)),
             project_id: Set(self.project_id.clone()),
             expires_at: Set(self.expires_at),
-            last_used_at: Set(None),
+            ..Default::default()
         })
         .exec_without_returning(&**tx)
         .await?;
