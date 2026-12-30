@@ -27,6 +27,10 @@ const MADE: &str = "tunnel.made";
 /// How often everything at Cloudflare is compared again, in case somebody changed it there.
 const CHECK_EVERY_MS: i64 = 60 * 60 * 1000;
 
+/// After this time without a connection, Caddy serves visitors directly again. Nobody can come
+/// through the tunnel then, and the owner may have to correct a wrong token in the dashboard.
+const GIVE_UP_AFTER_MS: i64 = 2 * 60 * 1000;
+
 /// Of the domains of other teams, only so many are looked up and shown. Other teams can add as many
 /// as they want, and Cloudflare limits how often it may be asked.
 const MOST_FOREIGN: usize = 20;
@@ -136,8 +140,17 @@ impl Follower {
             problems.insert(0, problem(None, &error));
         }
         let state = self.tunnel.state().await?;
-        let is_used = wanted.is_some() && (old.is_used || state == TunnelState::Connected);
-        let new = Status { state, problems, is_used };
+        let now = cx.clock.now_ms();
+        let (is_used, lost_at) = match state {
+            TunnelState::Connected => (wanted.is_some(), None),
+            _ if wanted.is_none() || !old.is_used => (false, None),
+            _ => {
+                let lost_at = old.lost_at.unwrap_or(now);
+                let is_used = now - lost_at < GIVE_UP_AFTER_MS;
+                (is_used, is_used.then_some(lost_at))
+            }
+        };
+        let new = Status { state, problems, is_used, lost_at };
         // Not written again every minute if nothing has changed.
         if status(cx.db.read()).await? != new {
             save_status(cx, &new).await?;

@@ -59,6 +59,8 @@ struct State {
     program: Mutex<Option<SendRequest<Bytes>>>,
     /// The sign-in messages, which hold the account and the tunnel's secret.
     signed_in_with: Mutex<Vec<Vec<u8>>>,
+    /// Whoever signs in with this secret is sent away.
+    refused: Mutex<Option<Vec<u8>>>,
 }
 
 pub struct Answer {
@@ -118,8 +120,17 @@ impl Edge {
 
     pub fn signed_in_with(&self, secret: &[u8]) -> bool {
         let messages = self.state.signed_in_with.lock().unwrap();
-        messages.iter().any(|message| message.windows(secret.len()).any(|part| part == secret))
+        messages.iter().any(|message| holds(message, secret))
     }
+
+    /// As if this secret was made invalid at Cloudflare.
+    pub fn refuse(&self, secret: Option<&[u8]>) {
+        *self.state.refused.lock().unwrap() = secret.map(<[u8]>::to_vec);
+    }
+}
+
+fn holds(message: &[u8], secret: &[u8]) -> bool {
+    message.windows(secret.len()).any(|part| part == secret)
 }
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
@@ -156,6 +167,12 @@ async fn serve(
                 // It has taken in the interface. It may sign in before that, but it can miss a
                 // welcome that arrives too early.
                 FINISHES if !welcomed => {
+                    let refused = state.refused.lock().unwrap().clone();
+                    let message = sign_in.as_deref().unwrap_or_default();
+                    if refused.is_some_and(|secret| holds(message, &secret)) {
+                        connection.abort();
+                        return Ok(());
+                    }
                     welcomed = true;
                     state.signed_in_with.lock().unwrap().extend(sign_in.clone());
                     send.send_data(hex(WELCOME), false)?;

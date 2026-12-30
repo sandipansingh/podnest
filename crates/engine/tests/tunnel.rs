@@ -602,6 +602,36 @@ async fn changes_made_at_cloudflare_are_seen_within_an_hour() {
     .await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tunnel_that_does_not_come_back_locks_nobody_out() {
+    both(|db| async move {
+        let world = World::new().await;
+        let (cx, team) = Team::new(db).await;
+        let follower = Follower::new(world.tunnel.clone(), &Config::default());
+        let use_token = async |secret: &str| {
+            let login = Login::Tunnel { token: token(secret) };
+            run(&cx, &team.owner, SwitchTunnelOn::new(LOCAL_SERVER, login)).await.unwrap();
+        };
+        use_token("good").await;
+        assert!(follow_until_connected(&follower, &cx).await.is_used);
+
+        world.edge.refuse(Some(b"wrong"));
+        use_token("wrong").await;
+        // It may only be a short interruption.
+        let status = follower.look(&cx).await.unwrap();
+        assert!(status.is_used && status.state == TunnelState::Connecting, "{status:?}");
+        team.clock.advance(Duration::from_secs(60));
+        assert!(follower.look(&cx).await.unwrap().is_used);
+        team.clock.advance(Duration::from_secs(60));
+        assert!(!follower.look(&cx).await.unwrap().is_used);
+        // It stays so until the tunnel is connected again.
+        assert!(!follower.look(&cx).await.unwrap().is_used);
+        use_token("good").await;
+        assert!(follow_until_connected(&follower, &cx).await.is_used);
+    })
+    .await;
+}
+
 /// The whole program: a person switches the tunnel, and visitors come through it.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_program_starts_and_stops_the_tunnel() {
@@ -618,7 +648,10 @@ async fn the_program_starts_and_stops_the_tunnel() {
         let host = Arc::new(LocalHost::from_env(&config).unwrap());
         let builder = Arc::new(Builder::new(&format!("{}-none", world.id), IDLE).unwrap());
         let engine = Engine::new(cx.clone(), config, host, world.caddy.clone(), builder);
-        let work = Work::new(Arc::new(engine.with_tunnel(follower)));
+        let engine = Arc::new(engine.with_tunnel(follower));
+        // The world starts with the tunnel's settings in Caddy, which this install never had.
+        engine.apply_routes(LOCAL_SERVER).await.unwrap();
+        let work = Work::new(engine);
         let finish = async || {
             for _ in 0..300 {
                 work.look().await.unwrap();

@@ -44,10 +44,13 @@ pub enum TunnelState {
 pub struct Status {
     pub state: TunnelState,
     pub problems: Vec<Problem>,
-    /// Visitors come through it, and only through it. It starts with the first connection, so that
-    /// a wrong token locks nobody out, and ends when the tunnel is switched off.
+    /// Visitors come through it, and only through it. It starts with the first connection and ends
+    /// when the tunnel is switched off or stays away, so that a wrong token locks nobody out.
     #[serde(default)]
     pub is_used: bool,
+    /// Since when it is used but not connected.
+    #[serde(default)]
+    pub lost_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
