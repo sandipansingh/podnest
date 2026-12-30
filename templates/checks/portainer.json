@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "2.45.3-alpine",
+  "checked_at": "2026-12-30T22:26:00.373Z",
+  "seconds": 0,
+  "reason": "not tested: it needs docker_socket"
+}
