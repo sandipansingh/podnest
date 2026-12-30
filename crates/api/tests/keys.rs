@@ -382,8 +382,10 @@ async fn a_key_is_useless_when_its_person_leaves_or_is_disabled() {
             .unwrap();
         tx.commit().await.unwrap();
 
-        let one = web.with_key(&key, &format!("GET /projects/{project}"), Value::Null).await;
-        assert!([401, 404].contains(&one.status), "{}", one.text);
+        // Also where any key is enough.
+        for line in [&*format!("GET /projects/{project}"), "GET /system/version"] {
+            web.with_key(&key, line, Value::Null).await.fails(401, "signed_out");
+        }
         web.with_key(&disabled, "GET /projects", Value::Null).await.fails(401, "signed_out");
         // Nor can they touch the team through the key they once had.
         let edit = json!({ "name": "Still here" });
@@ -450,6 +452,55 @@ async fn a_key_can_ask_what_it_is() {
         assert_eq!((&current["id"], &current["name"]), (&json!(id), &json!("CI")));
         web.call(&owner, "GET /api-keys/current", Value::Null).await.fails(404, "not_found");
         web.call("", "GET /api-keys/current", Value::Null).await.fails(401, "signed_out");
+    })
+    .await;
+}
+
+/// Waits for the write that a request leaves behind.
+async fn last_use(db: &Db, id: &str, wanted: i64) {
+    for _ in 0..200 {
+        if row(db, id).await.unwrap().last_used_at == Some(wanted) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("last_used_at is {:?}, not {wanted}", row(db, id).await.unwrap().last_used_at);
+}
+
+#[tokio::test]
+async fn the_last_use_is_saved_once_a_minute() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let owner = web.session(&team.owner).await;
+        let (id, key) = web.new_key(&owner, &team, json!(["*"])).await;
+        let first = web.cx.clock.now_ms();
+        web.with_key(&key, "GET /projects", Value::Null).await.is(200);
+        last_use(&db, &id, first).await;
+
+        team.clock.advance(Duration::from_secs(59));
+        web.with_key(&key, "GET /projects", Value::Null).await.is(200);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        last_use(&db, &id, first).await;
+
+        team.clock.advance(Duration::from_secs(1));
+        web.with_key(&key, "GET /projects", Value::Null).await.is(200);
+        last_use(&db, &id, first + 60_000).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_request_does_not_wait_until_its_use_is_saved() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let owner = web.session(&team.owner).await;
+        let (id, key) = web.new_key(&owner, &team, json!(["*"])).await;
+        let busy = db.begin_write().await.unwrap();
+        let answer = web.with_key(&key, "GET /projects", Value::Null);
+        tokio::time::timeout(Duration::from_secs(2), answer).await.unwrap().is(200);
+        assert_eq!(row(&db, &id).await.unwrap().last_used_at, None);
+        drop(busy);
+        last_use(&db, &id, web.cx.clock.now_ms()).await;
     })
     .await;
 }

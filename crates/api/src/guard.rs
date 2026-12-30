@@ -143,7 +143,10 @@ impl OptionalFromRequestParts<AppState> for Caller {
         };
         let access = Access::load(db, &actor, now).await?;
         if !access.is_active() {
-            return Ok(None); // The person was disabled.
+            return Ok(None); // The person was disabled, or left the team of the key.
+        }
+        if session_id.is_none() {
+            crate::routes::keys::save_use(state, &actor.id);
         }
         Ok(Some(Self { actor, access, session_id }))
     }

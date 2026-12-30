@@ -1,5 +1,7 @@
 //! API keys for the CLI, the MCP server and scripts.
 
+use std::{collections::HashMap, sync::Mutex, time::Duration};
+
 use axum::{
     Json,
     extract::{Path, State},
@@ -11,7 +13,7 @@ use podnest_actions::{
 use podnest_core::Error;
 use podnest_db::{
     entities::api_keys,
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -26,6 +28,8 @@ use crate::{
 
 /// Tools that look for leaked secrets find keys by this.
 const PREFIX: &str = "pod_";
+
+const SAVE_USE_EVERY: Duration = Duration::from_secs(60);
 
 pub fn routes() -> Routes {
     Routes::new()
@@ -221,4 +225,39 @@ async fn find(state: &AppState, id: &str) -> Result<api_keys::Model, Error> {
 
 fn not_found() -> Error {
     Error::not_found("API key")
+}
+
+/// Notes in the background that a key was used, at most once a minute. The request does not wait
+/// for it, and if it cannot be saved, the next minute tries again.
+pub(crate) fn save_use(state: &AppState, id: &str) {
+    /// When each key was last noted. Only keys that work get here, so it stays small.
+    static NOTED: Mutex<Option<HashMap<String, i64>>> = Mutex::new(None);
+
+    let now = state.cx.clock.now_ms();
+    {
+        let mut noted = NOTED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let noted = noted.get_or_insert_default();
+        let start = now - SAVE_USE_EVERY.as_millis() as i64;
+        if noted.get(id).is_some_and(|at| *at > start) {
+            return;
+        }
+        // Forgets keys that were not used lately, such as deleted ones.
+        noted.retain(|_, at| *at > start);
+        noted.insert(id.to_owned(), now);
+    }
+    let (db, id) = (state.cx.db.clone(), id.to_owned());
+    tokio::spawn(async move {
+        let saved = async {
+            let tx = db.begin_write().await?;
+            api_keys::Entity::update_many()
+                .col_expr(api_keys::Column::LastUsedAt, Expr::value(now))
+                .filter(api_keys::Column::Id.eq(&id))
+                .exec(&*tx)
+                .await?;
+            tx.commit().await
+        };
+        if let Err(error) = saved.await {
+            tracing::warn!("could not save when the key {id} was last used: {error}");
+        }
+    });
 }
