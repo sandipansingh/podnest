@@ -68,8 +68,9 @@ export async function finish(input: {
     throw explain(error);
   }
   if (!profile?.getAssertion) throw refused("The provider did not say who signed in.");
-  checkAddressedToUs(profile.getAssertion(), connection.callback_url, requestId);
-  return person(profile);
+  const signed: Record<string, any> = profile.getAssertion();
+  checkAddressedToUs(signed, connection.callback_url, requestId);
+  return person(profile, signed);
 }
 
 export function serviceMetadata(input: { connection: Service }): { xml: string } {
@@ -150,8 +151,11 @@ function checkAddressedToUs(signed: Record<string, any>, callbackUrl: string, re
   if (!ours) throw refused(`The provider's answer was made for another address. Set it to ${callbackUrl} there.`);
 }
 
-function person(profile: Profile): Person {
-  const { nameID: nameId, nameIDFormat: format } = profile;
+function person(profile: Profile, signed: Record<string, any>): Person {
+  // Not from `profile`, where an attribute called nameID stands in when the real one is missing.
+  const name = signed.Assertion?.Subject?.[0]?.NameID?.[0];
+  const nameId: string | undefined = name?._;
+  const format: string | undefined = name?.$?.Format;
   if (!nameId) throw refused("The provider's answer has no name ID, so it does not say who signed in.");
   if (format === TRANSIENT_FORMAT) {
     throw refused("The provider sends a name ID that changes every time. Set it to persistent or email there.");

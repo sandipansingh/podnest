@@ -177,6 +177,8 @@ describe("finish refuses", () => {
   test("a name ID that changes every time", () =>
     refused(signIn({ nameIdFormat: "urn:oasis:names:tc:SAML:2.0:nameid-format:transient" }), /changes every time/));
   test("an empty name ID", () => refused(signIn({ nameId: "" }), /name ID/));
+  test("an attribute that poses as the name ID", () =>
+    refused(signIn({ nameId: null, attributes: { nameID: ["admin"] } }), /name ID/));
   test("a refusal by the provider", () => refused(signIn({ status: "Requester", sign: ["response"] }), /provider/));
   test("an encrypted answer, and says so", () =>
     refused(
