@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use podnest_actions::areas::deploys::{CancelDeploy, ResumeDeploys, Rollback};
 use podnest_db::{
-    entities::deploys,
+    entities::{deploys, jobs},
     kinds::DeployState,
     sea_orm::{EntityTrait, PaginatorTrait},
     testing::both,
@@ -315,5 +315,52 @@ fn a_commit_from_elsewhere_is_refused() {
         git(&app.folder, &["tag", "kept", &old]);
         assert_eq!(app.deploy_commit(&old).await.state, DeployState::Ready);
         assert_eq!(app.visit("/").await.1, "one");
+    });
+}
+
+#[test]
+fn a_failed_return_does_not_show_secrets() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.env("API_KEY", "a-very-secret-key").await;
+        let start = "echo key=$API_KEY; cd /app/www && exec httpd -f -p $PORT";
+        app.set("start_command", json!(start)).await;
+        app.push_text("one");
+        let one = app.deploy().await;
+        app.push_text("two");
+        let two = app.deploy().await;
+
+        // The first version cannot start any more, and prints its key.
+        docker(&["rm", "-f", &one.id]);
+        docker(&["tag", "busybox:1.37", one.image.as_ref().unwrap()]);
+        let job = world.act(Rollback { deploy_id: one.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(app.live().await, Some(two.id), "{job:?}");
+        let log = world.log(&one.id).await.join("\n");
+        assert!(log.contains("could not go live") && log.contains("key=***"), "{log}");
+        let jobs = jobs::Entity::find().all(world.cx.db.read()).await.unwrap();
+        let errors: Vec<_> = jobs.into_iter().filter_map(|job| job.error).collect();
+        assert_eq!(errors.len(), 1);
+        assert!(!errors[0].contains("a-very-secret-key"), "{errors:?}");
+    });
+}
+
+/// With a wildcard for all apps, everybody's app address leads to this server, so it passes as an
+/// own domain of any app.
+#[test]
+fn a_domain_cannot_take_the_address_of_another_app() {
+    run(async {
+        let world = World::new().await;
+        let shop = world.app("shop").await;
+        let thief = world.app("thief").await;
+        shop.push_text("shop");
+        shop.deploy().await;
+        thief.push_text("thief");
+        thief.domain("shop.apps.test").await;
+        thief.domain("own.test").await;
+        thief.deploy().await;
+        assert_eq!(shop.visit("/").await.1, "shop");
+        assert_eq!(world.visit("own.test", "/").await.unwrap().1, "thief");
     });
 }

@@ -32,6 +32,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Engine,
     build::{BuildRequest, Method},
+    engine::BUILDS,
     network,
     work::Handler,
 };
@@ -107,7 +108,7 @@ async fn steps(
     advance(engine, id, DeployState::Building, change).await?;
 
     // Kept next to the database, because `/tmp` is small in engine's container.
-    let folder = engine.config.data_dir.join("builds");
+    let folder = engine.config.data_dir.join(BUILDS);
     tokio::fs::create_dir_all(&folder).await?;
     let code = tempfile::tempdir_in(&folder)?;
     let source = SourceSpec::find(engine.cx.db.read(), &found.service.id).await?;
