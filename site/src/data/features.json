@@ -1,0 +1,343 @@
+[
+  {
+    "stage": 1,
+    "features": [
+      {
+        "name": "Deploy from GitHub when you push, with the result shown on the commit",
+        "status": "planned"
+      },
+      {
+        "name": "Builds with Railpack, a Dockerfile, a static site or Nixpacks",
+        "status": "planned"
+      },
+      {
+        "name": "Build on your server or on GitHub's machines",
+        "status": "planned"
+      },
+      {
+        "name": "App settings for root folder, start command and port",
+        "status": "planned"
+      },
+      {
+        "name": "Stop a running build, and restart an app",
+        "status": "planned"
+      },
+      {
+        "name": "Switch to a new version without dropped requests",
+        "status": "planned"
+      },
+      {
+        "name": "One-click rollback without rebuilding",
+        "status": "planned"
+      },
+      {
+        "name": "A separate address for every deploy, asleep when idle",
+        "status": "planned"
+      },
+      {
+        "name": "Automatic HTTPS, custom domains and redirects",
+        "status": "planned"
+      },
+      {
+        "name": "Wildcard addresses through Cloudflare",
+        "status": "planned"
+      },
+      {
+        "name": "Encrypted environment variables",
+        "status": "planned"
+      },
+      {
+        "name": "Live build and app logs",
+        "status": "planned"
+      },
+      {
+        "name": "Owner, Admin and Member roles",
+        "status": "planned"
+      },
+      {
+        "name": "Two-factor sign-in codes and audit records",
+        "status": "planned"
+      },
+      {
+        "name": "Reset sign-in details from the server's terminal",
+        "status": "planned"
+      },
+      {
+        "name": "Uninstall, update and go back a version",
+        "status": "planned"
+      },
+      {
+        "name": "Full-disk protection",
+        "status": "planned"
+      },
+      {
+        "name": "Recovery after a restart or crash",
+        "status": "planned"
+      }
+    ]
+  },
+  {
+    "stage": 2,
+    "features": [
+      {
+        "name": "Company sign-in with OIDC and SAML, forced SSO and SCIM",
+        "status": "planned"
+      },
+      {
+        "name": "A sign-in gate in front of any app",
+        "status": "planned"
+      },
+      {
+        "name": "Custom roles, access per project and several teams",
+        "status": "planned"
+      },
+      {
+        "name": "Sign in with Google, GitHub, GitLab, Microsoft and others",
+        "status": "planned"
+      },
+      {
+        "name": "Passkeys, session list and ownership handover",
+        "status": "planned"
+      },
+      {
+        "name": "Audit log screen with search and export",
+        "status": "planned"
+      },
+      {
+        "name": "Resource limits that members cannot raise",
+        "status": "planned"
+      },
+      {
+        "name": "Your own name, logo and colors",
+        "status": "planned"
+      },
+      {
+        "name": "API keys and generated API docs",
+        "status": "planned"
+      },
+      {
+        "name": "Deploy hooks",
+        "status": "planned"
+      },
+      {
+        "name": "Deploys that undo themselves when errors jump",
+        "status": "planned"
+      },
+      {
+        "name": "Undo for settings changes, and a 7-day bin for deleted items",
+        "status": "planned"
+      }
+    ]
+  },
+  {
+    "stage": 3,
+    "features": [
+      {
+        "name": "PostgreSQL, MySQL, MariaDB, MongoDB, Redis and libSQL",
+        "status": "planned"
+      },
+      {
+        "name": "Valkey, KeyDB, Dragonfly, ClickHouse and SQLite",
+        "status": "planned"
+      },
+      {
+        "name": "Encrypted database connections and password change",
+        "status": "planned"
+      },
+      {
+        "name": "File storage that works like S3",
+        "status": "planned"
+      },
+      {
+        "name": "Volumes, mounts, ports and private networks",
+        "status": "planned"
+      },
+      {
+        "name": "A command that runs before a deploy goes live, such as a migration",
+        "status": "planned"
+      },
+      {
+        "name": "Database saved before a deploy changes it, with rollback that can include it",
+        "status": "planned"
+      },
+      {
+        "name": "Scheduled, encrypted backups to S3-type storage, SFTP and WebDAV",
+        "status": "planned"
+      },
+      {
+        "name": "Every backup restored and checked automatically",
+        "status": "planned"
+      },
+      {
+        "name": "Docker Compose from Git or pasted in",
+        "status": "planned"
+      },
+      {
+        "name": "One-click services that update safely",
+        "status": "planned"
+      },
+      {
+        "name": "Environments such as production and staging, with access per environment",
+        "status": "planned"
+      },
+      {
+        "name": "Shared variables and tags",
+        "status": "planned"
+      },
+      {
+        "name": "Move in from Dokploy or Coolify",
+        "status": "planned"
+      },
+      {
+        "name": "Export a project as plain Docker Compose files",
+        "status": "planned"
+      }
+    ]
+  },
+  {
+    "stage": 4,
+    "features": [
+      {
+        "name": "GitLab, Gitea, Forgejo, Bitbucket, Azure DevOps and any Git address",
+        "status": "planned"
+      },
+      {
+        "name": "Deploy a Docker image, an uploaded file or a Git tag",
+        "status": "planned"
+      },
+      {
+        "name": "Private image registries",
+        "status": "planned"
+      },
+      {
+        "name": "Heroku and Paketo buildpacks",
+        "status": "planned"
+      },
+      {
+        "name": "A preview for every pull request or branch, with a masked copy of the database",
+        "status": "planned"
+      },
+      {
+        "name": "Several servers over SSH and a separate build server",
+        "status": "planned"
+      },
+      {
+        "name": "Create servers at Hetzner, DigitalOcean, Vultr or Hostinger",
+        "status": "planned"
+      },
+      {
+        "name": "One app on several servers with shared traffic",
+        "status": "planned"
+      },
+      {
+        "name": "PostgreSQL as Podnest's own database",
+        "status": "planned"
+      },
+      {
+        "name": "Cloudflare Tunnel for servers with no public address",
+        "status": "planned"
+      },
+      {
+        "name": "Cron jobs",
+        "status": "planned"
+      },
+      {
+        "name": "Usage graphs, request logs, visitor analytics, uptime checks and alerts",
+        "status": "planned"
+      },
+      {
+        "name": "Container and file browser, and a web terminal",
+        "status": "planned"
+      },
+      {
+        "name": "One page with every deploy, and a map of each project",
+        "status": "planned"
+      },
+      {
+        "name": "Own certificates, password protection, header, path and IP rules",
+        "status": "planned"
+      },
+      {
+        "name": "Maintenance page and your own error pages",
+        "status": "planned"
+      },
+      {
+        "name": "Email, Slack, Discord, Telegram and webhook notifications",
+        "status": "planned"
+      }
+    ]
+  },
+  {
+    "stage": 5,
+    "features": [
+      {
+        "name": "MCP server, where a person approves what an AI wants to change",
+        "status": "planned"
+      },
+      {
+        "name": "Command line tool",
+        "status": "planned"
+      },
+      {
+        "name": "Settings as a file in your repository",
+        "status": "planned"
+      },
+      {
+        "name": "AI assistant that uses your own key",
+        "status": "planned"
+      },
+      {
+        "name": "Secrets from Vault, OpenBao, AWS, Azure and other stores",
+        "status": "planned"
+      },
+      {
+        "name": "Log and metric export, such as OpenTelemetry, Loki and Prometheus",
+        "status": "planned"
+      },
+      {
+        "name": "Server safety: firewall, Fail2ban, updates, CrowdSec and image scans",
+        "status": "planned"
+      },
+      {
+        "name": "DNS records at Cloudflare, Route 53 and other providers",
+        "status": "planned"
+      },
+      {
+        "name": "Teams, Mattermost, Ntfy, Gotify, Pushover, Lark and Resend notifications",
+        "status": "planned"
+      },
+      {
+        "name": "TypeScript SDK and API-only mode",
+        "status": "planned"
+      },
+      {
+        "name": "Move an app between servers",
+        "status": "planned"
+      },
+      {
+        "name": "File patches at build time",
+        "status": "planned"
+      },
+      {
+        "name": "Sandboxes",
+        "status": "planned"
+      },
+      {
+        "name": "Docker Swarm and high availability",
+        "status": "planned"
+      },
+      {
+        "name": "Terraform, OpenTofu and Pulumi",
+        "status": "planned"
+      },
+      {
+        "name": "GPU apps",
+        "status": "planned"
+      },
+      {
+        "name": "GitHub Actions jobs on your own servers",
+        "status": "planned"
+      }
+    ]
+  }
+]

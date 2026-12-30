@@ -14,8 +14,8 @@ They win over your own assumptions. [docs/data-model.md](docs/data-model.md) and
 
 ## Commands
 
-Task 1 of the [foundation plan](docs/plans/foundation.md) creates these. Until it is merged, they do
-not exist.
+`make dev` and `make api` say "not built yet" until the later tasks of the
+[foundation plan](docs/plans/foundation.md) are merged.
 
 | Command | Does |
 |---|---|
