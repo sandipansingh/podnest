@@ -3326,6 +3326,13 @@
                 },
                 "team_id": {
                   "type": "string"
+                },
+                "undo_of": {
+                  "description": "The audit record that it takes back, if it is an undo. It may bring back an older value,\nwhich nothing shows.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -3723,6 +3730,13 @@
           },
           "team_id": {
             "type": "string"
+          },
+          "undo_of": {
+            "description": "The audit record that it takes back, if it is an undo. It may bring back an older value,\nwhich nothing shows.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
