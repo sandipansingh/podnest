@@ -1,6 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { type ComponentProps, type ReactNode, useId } from 'react'
-import { ApiError } from '../../api/client'
+import type { ReactNode } from 'react'
 import type { Source } from './data'
 import type { Status } from './words'
 
@@ -69,64 +68,8 @@ export function Form(props: { label: string; submit: () => void; children: React
   )
 }
 
-const box = 'rounded-sm border border-line-strong bg-panel px-3 py-1.5'
-
-type SelectProps = ComponentProps<'select'> & { label: string; error?: unknown }
-
-export function Select({ label, name, error, children, ...props }: SelectProps) {
-  const id = useId()
-  const problem = error instanceof ApiError && error.field === name ? error.message : undefined
-  return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={id}>{label}</label>
-      <select
-        id={id}
-        name={name}
-        aria-invalid={problem !== undefined}
-        aria-describedby={problem ? `${id}-note` : undefined}
-        className={box}
-        {...props}
-      >
-        {children}
-      </select>
-      {problem && (
-        <p id={`${id}-note`} className="text-failed">
-          {problem}
-        </p>
-      )}
-    </div>
-  )
-}
-
-type LongTextProps = ComponentProps<'textarea'> & { label: string; hint: string; error?: unknown }
-
-/** For text with several lines, such as a key file. A normal field would join them. */
-export function LongText({ label, hint, name, error, ...props }: LongTextProps) {
-  const id = useId()
-  const problem = error instanceof ApiError && error.field === name ? error.message : undefined
-  return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={id}>{label}</label>
-      <textarea
-        id={id}
-        name={name}
-        rows={4}
-        spellCheck={false}
-        autoComplete="off"
-        aria-invalid={problem !== undefined}
-        aria-describedby={`${id}-note`}
-        className={`${box} font-mono`}
-        {...props}
-      />
-      <p id={`${id}-note`} className={problem ? 'text-failed' : 'text-muted'}>
-        {problem ?? hint}
-      </p>
-    </div>
-  )
-}
-
 /** The choices for what to back up. An empty value is Podnest itself. */
-export function SourceOptions({ sources }: { sources: Source[] }) {
+export function SourceOptions({ sources, podnest }: { sources: Source[]; podnest: boolean }) {
   const groups = [
     ['Databases', sources.filter(({ kind }) => kind === 'database')],
     ['Saved files of apps', sources.filter(({ kind }) => kind !== 'database')],
@@ -145,7 +88,7 @@ export function SourceOptions({ sources }: { sources: Source[] }) {
             </optgroup>
           ),
       )}
-      <option value="">Podnest itself</option>
+      {podnest && <option value="">Podnest itself</option>}
     </>
   )
 }

@@ -177,6 +177,7 @@ test('a plan is made, changed, switched off and deleted', async ({ page, podnest
   await row.getByRole('button', { name: /^Switch off/ }).click()
   await expect(row).toContainText('Switched off')
   await row.getByRole('button', { name: /^Delete/ }).click()
+  await expect(page.getByText('The backup plan of shop-db (Shop) was deleted.')).toBeVisible()
   await expect(row).toHaveCount(0)
   expect(changes).toEqual([
     {
@@ -248,5 +249,21 @@ test('the backup pages fit on a phone', async ({ page, podnest }) => {
     await expect(page.getByRole('listitem').first()).toBeVisible()
     const width = await page.evaluate(() => document.documentElement.scrollWidth)
     expect(width, path).toBeLessThanOrEqual(360)
+  }
+})
+
+test('someone who may only look sees no button that changes something', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  await standIn(page, {})
+  const me = await (await page.request.get(new URL('/api/v1/me', page.url()).href)).json()
+  me.teams[0].permissions = ['*.read']
+  await page.route(/\/api\/v1\/me$/, (route) => route.fulfill({ json: me }))
+  for (const path of ['/backups', '/backups/plans', '/backups/stores']) {
+    await page.goto(`${podnest.url}${path}`)
+    await expect(page.getByRole('listitem').first()).toBeVisible()
+    await expect(page.getByRole('main').getByRole('button'), path).toHaveCount(0)
   }
 })

@@ -1,21 +1,9 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCan } from '../../api/access'
 import { api, client } from '../../api/client'
 import type { BackupPlan, BackupStore, Provider, Service } from '../../api/schema'
+import { readAll } from '../projects/data'
 import { hasOpenWork } from './words'
-
-type Page<T> = { items: T[]; next?: string | null }
-
-/** Every item of a list, however many pages it has. */
-export async function everyPage<T>(load: (after?: string) => Promise<Page<T>>): Promise<T[]> {
-  const items: T[] = []
-  let after: string | undefined
-  do {
-    const page = await load(after)
-    items.push(...page.items)
-    after = page.next ?? undefined
-  } while (after)
-  return items
-}
 
 const pageOf = (after?: string) => ({ params: { query: { limit: 100, after } } })
 
@@ -26,20 +14,20 @@ const sure = <T>({ data }: { data?: T }) => data as NonNullable<T>
 export const useStores = () =>
   useQuery<BackupStore[]>({
     queryKey: ['get', '/backup-stores', 'all'],
-    queryFn: () => everyPage(async (at) => sure(await client.GET('/backup-stores', pageOf(at)))),
+    queryFn: () => readAll(async (at) => sure(await client.GET('/backup-stores', pageOf(at)))),
   })
 
 export const usePlans = () =>
   useQuery<BackupPlan[]>({
     queryKey: ['get', '/backup-plans', 'all'],
-    queryFn: () => everyPage(async (at) => sure(await client.GET('/backup-plans', pageOf(at)))),
+    queryFn: () => readAll(async (at) => sure(await client.GET('/backup-plans', pageOf(at)))),
   })
 
 export const useStoreKinds = () =>
   useQuery<Provider[]>({
     queryKey: ['get', '/providers', 'backup_stores'],
     queryFn: async () => {
-      const all = await everyPage(async (at) => sure(await client.GET('/providers', pageOf(at))))
+      const all = await readAll(async (at) => sure(await client.GET('/providers', pageOf(at))))
       return all
         .filter((provider) => provider.kind === 'backup_stores')
         .toSorted((a, b) => a.name.localeCompare(b.name))
@@ -59,7 +47,7 @@ export const useBackups = () =>
   })
 
 /** A service, and the place where a permission for it is checked. */
-export type Source = Service & { team_id?: string; label: string }
+export type Source = Service & { team_id: string; label: string }
 
 /** What can be backed up, by its ID. */
 export const useSources = () =>
@@ -67,15 +55,15 @@ export const useSources = () =>
     queryKey: ['get', '/services', 'sources'],
     queryFn: async () => {
       const [services, projects] = await Promise.all([
-        everyPage(async (at) => sure(await client.GET('/services', pageOf(at)))),
-        everyPage(async (at) => sure(await client.GET('/projects', pageOf(at)))),
+        readAll(async (at) => sure(await client.GET('/services', pageOf(at)))),
+        readAll(async (at) => sure(await client.GET('/projects', pageOf(at)))),
       ])
       return new Map(
         services
           .map((service): Source => {
             const project = projects.find(({ id }) => id === service.project_id)
             const label = project ? `${service.name} (${project.name})` : service.name
-            return { ...service, team_id: project?.team_id, label }
+            return { ...service, team_id: project?.team_id ?? '', label }
           })
           .toSorted((a, b) => a.label.localeCompare(b.label))
           .map((source) => [source.id, source]),
@@ -95,6 +83,16 @@ export function useRefresh() {
   const queries = useQueryClient()
   return (path: '/backups' | '/backup-plans' | '/backup-stores') =>
     queries.invalidateQueries({ queryKey: ['get', path] })
+}
+
+/** What someone may back up. Podnest itself belongs to no project, so its rule is `podnest`. */
+export function useMayCreate(sources: Map<string, Source> | undefined) {
+  const can = useCan()
+  const teams = useTeams()
+  return {
+    sources: [...(sources?.values() ?? [])].filter((source) => can('backups.create', source)),
+    podnest: teams.some(({ id }) => can('backups.create', { team_id: id })),
+  }
 }
 
 /** How to call what a backup or a plan is for. */

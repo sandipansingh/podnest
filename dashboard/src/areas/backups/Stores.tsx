@@ -4,8 +4,9 @@ import { api } from '../../api/client'
 import type { BackupStore, Provider, ProviderField, StoreKind } from '../../api/schema'
 import { Button, Empty, Field, Load, Problem, Screen } from '../../ui'
 import { offerUndo } from '../../ui/changes'
+import { Check, Select, TextArea } from '../../ui/fields'
 import { useRefresh, useStoreKinds, useStores, useTeams } from './data'
-import { Form, Item, List, LongText, Select, Tabs } from './parts'
+import { Form, Item, List, Tabs } from './parts'
 import {
   type Values,
   changedSettings,
@@ -19,6 +20,7 @@ export default function Stores() {
   const stores = useStores()
   const kinds = useStoreKinds()
   const can = useCan()
+  const teams = useTeams().filter(({ id }) => can('backups.create', { team_id: id }))
   const [adding, setAdding] = useState(false)
   return (
     <Screen
@@ -26,13 +28,13 @@ export default function Stores() {
       actions={
         stores.data &&
         !adding &&
-        can('backups.create') && <Button onClick={() => setAdding(true)}>Add a place</Button>
+        teams.length > 0 && <Button onClick={() => setAdding(true)}>Add a place</Button>
       }
     >
       <Tabs />
       {adding && (
         <Load query={kinds}>
-          {(found) => <NewStore kinds={found} close={() => setAdding(false)} />}
+          {(found) => <NewStore kinds={found} teams={teams} close={() => setAdding(false)} />}
         </Load>
       )}
       <Load query={stores}>
@@ -111,9 +113,13 @@ function Row({ store, kinds }: { store: BackupStore; kinds: Provider[] }) {
   )
 }
 
-function NewStore({ kinds, close }: { kinds: Provider[]; close: () => void }) {
+function NewStore(props: {
+  kinds: Provider[]
+  teams: { id: string; name: string }[]
+  close: () => void
+}) {
+  const { kinds, teams, close } = props
   const refresh = useRefresh()
-  const teams = useTeams()
   const [teamId, setTeamId] = useState('')
   const [kindId, setKindId] = useState('')
   const [name, setName] = useState('')
@@ -253,20 +259,17 @@ function EditStore(props: { store: BackupStore; kind: Provider; close: () => voi
               />
             )}
             {saved && !field.required && (
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={gone}
-                  onChange={(event) =>
-                    setRemoved(
-                      event.target.checked
-                        ? [...removed, field.id]
-                        : removed.filter((id) => id !== field.id),
-                    )
-                  }
-                />
-                Remove the saved {field.name.toLowerCase()}
-              </label>
+              <Check
+                label={`Remove the saved ${field.name.toLowerCase()}`}
+                checked={gone}
+                onChange={(event) =>
+                  setRemoved(
+                    event.target.checked
+                      ? [...removed, field.id]
+                      : removed.filter((id) => id !== field.id),
+                  )
+                }
+              />
             )}
           </div>
         )
@@ -299,7 +302,7 @@ function Setting(props: {
   }
   // A key file has several lines, and a password field would join them.
   if (field.id === 'private_key') {
-    return <LongText {...common} onChange={(event) => change(event.target.value)} />
+    return <TextArea {...common} onChange={(event) => change(event.target.value)} />
   }
   return (
     <Field

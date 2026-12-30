@@ -5,8 +5,17 @@ import { api } from '../../api/client'
 import type { Backup, BackupStore } from '../../api/schema'
 import { Button, Empty, Load, Problem, Screen } from '../../ui'
 import { Confirm } from '../../ui/changes'
-import { type Source, sourceName, useBackups, useRefresh, useSources, useStores } from './data'
-import { Form, Item, List, Select, SourceOptions, StatusWord, Tabs } from './parts'
+import { Select } from '../../ui/fields'
+import {
+  type Source,
+  sourceName,
+  useBackups,
+  useMayCreate,
+  useRefresh,
+  useSources,
+  useStores,
+} from './data'
+import { Form, Item, List, SourceOptions, StatusWord, Tabs } from './parts'
 import {
   backupStatus,
   checkStatus,
@@ -23,7 +32,7 @@ export default function Backups() {
   const backups = useBackups()
   const stores = useStores()
   const sources = useSources()
-  const can = useCan()
+  const may = useMayCreate(sources.data)
   const [adding, setAdding] = useState(false)
   const all = backups.data?.pages.flatMap((page) => page.items) ?? []
   // Until the server can do it, there is nothing to press.
@@ -34,14 +43,17 @@ export default function Backups() {
       actions={
         ready &&
         !adding &&
-        can('backups.create') && <Button onClick={() => setAdding(true)}>Back up now</Button>
+        (may.podnest || may.sources.length > 0) && (
+          <Button onClick={() => setAdding(true)}>Back up now</Button>
+        )
       }
     >
       <Tabs />
       {adding && stores.data && sources.data && (
         <BackUpNow
           stores={stores.data}
-          sources={[...sources.data.values()]}
+          sources={may.sources}
+          podnest={may.podnest}
           close={() => setAdding(false)}
         />
       )}
@@ -95,7 +107,7 @@ function Row(props: {
     onSuccess: () => refresh('/backups'),
   })
   const source = backup.service_id ? sources.get(backup.service_id) : undefined
-  const place = source ?? { team_id: store?.team_id }
+  const place = source ?? { team_id: store?.team_id ?? '' }
   const time = timeText(backup.created_at)
   const name = sourceName(backup.service_id, sources)
   const states = [backupStatus(backup), checkStatus(backup), restoreStatus(backup)]
@@ -188,7 +200,12 @@ function Restore(props: { backup: Backup; source: Source; close: () => void }) {
   )
 }
 
-function BackUpNow(props: { stores: BackupStore[]; sources: Source[]; close: () => void }) {
+function BackUpNow(props: {
+  stores: BackupStore[]
+  sources: Source[]
+  podnest: boolean
+  close: () => void
+}) {
   const { sources, close } = props
   const refresh = useRefresh()
   const [serviceId, setServiceId] = useState(sources[0]?.id ?? '')
@@ -216,7 +233,7 @@ function BackUpNow(props: { stores: BackupStore[]; sources: Source[]; close: () 
         error={create.error}
         onChange={(event) => setServiceId(event.target.value)}
       >
-        <SourceOptions sources={sources} />
+        <SourceOptions sources={sources} podnest={props.podnest} />
       </Select>
       <StoreSelect stores={stores} value={store?.id} error={create.error} choose={setStoreId} />
       <Problem error={create.error} fields={['service_id', 'store_id']} />

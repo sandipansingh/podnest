@@ -4,9 +4,18 @@ import { api } from '../../api/client'
 import type { BackupPlan, BackupStore } from '../../api/schema'
 import { Button, Empty, Field, Load, Problem, Screen } from '../../ui'
 import { offerUndo } from '../../ui/changes'
+import { Select } from '../../ui/fields'
 import { StoreSelect } from './Backups'
-import { type Source, sourceName, usePlans, useRefresh, useSources, useStores } from './data'
-import { Form, Item, List, Select, SourceOptions, StatusWord, Tabs } from './parts'
+import {
+  type Source,
+  sourceName,
+  useMayCreate,
+  usePlans,
+  useRefresh,
+  useSources,
+  useStores,
+} from './data'
+import { Form, Item, List, SourceOptions, StatusWord, Tabs } from './parts'
 import { limit, planChanges } from './plan-form'
 import { type Schedule, describe, read, weekdays, write } from './schedule'
 import { keepText, timeText } from './words'
@@ -15,7 +24,7 @@ export default function Plans() {
   const plans = usePlans()
   const stores = useStores()
   const sources = useSources()
-  const can = useCan()
+  const may = useMayCreate(sources.data)
   const [adding, setAdding] = useState(false)
   const ready = plans.data && stores.data && sources.data
   return (
@@ -24,7 +33,9 @@ export default function Plans() {
       actions={
         ready &&
         !adding &&
-        can('backups.create') && <Button onClick={() => setAdding(true)}>New plan</Button>
+        (may.podnest || may.sources.length > 0) && (
+          <Button onClick={() => setAdding(true)}>New plan</Button>
+        )
       }
     >
       <Tabs />
@@ -64,7 +75,7 @@ function Row(props: { plan: BackupPlan; stores: BackupStore[]; sources: Map<stri
   const store = stores.find(({ id }) => id === plan.store_id)
   const name = sourceName(plan.service_id, sources)
   const place = (plan.service_id ? sources.get(plan.service_id) : undefined) ?? {
-    team_id: store?.team_id,
+    team_id: store?.team_id ?? '',
   }
   const change = api.useMutation('patch', '/backup-plans/{id}', {
     onSuccess: () => refresh('/backup-plans'),
@@ -157,9 +168,10 @@ function PlanForm(props: {
   close: () => void
 }) {
   const { plan, sources, close } = props
+  const may = useMayCreate(sources)
   const refresh = useRefresh()
   const [serviceId, setServiceId] = useState(
-    plan ? (plan.service_id ?? '') : ([...sources.keys()][0] ?? ''),
+    plan ? (plan.service_id ?? '') : (may.sources[0]?.id ?? ''),
   )
   const [storeId, setStoreId] = useState(plan?.store_id)
   const [schedule, setSchedule] = useState<Schedule>(
@@ -213,7 +225,7 @@ function PlanForm(props: {
           error={error}
           onChange={(event) => setServiceId(event.target.value)}
         >
-          <SourceOptions sources={[...sources.values()]} />
+          <SourceOptions sources={may.sources} podnest={may.podnest} />
         </Select>
       )}
       <StoreSelect stores={stores} value={store?.id} error={error} choose={setStoreId} />
