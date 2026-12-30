@@ -278,6 +278,15 @@ async fn of_scope(
     Ok(limit.one(&**tx).await?)
 }
 
+/// Whether new settings let a service use more. Without its own processor limit it may take
+/// everything.
+pub fn grows(old: &Value, new: &Value) -> bool {
+    let default = AppSettings::default().memory_mb as i64;
+    let memory = |settings: &Value| settings["memory_mb"].as_i64().unwrap_or(default);
+    let cpu = |settings: &Value| settings["cpu_milli"].as_i64().unwrap_or(i64::MAX);
+    memory(new) > memory(old) || cpu(new) > cpu(old)
+}
+
 /// Fails if the services in this environment, its project or its team use more than they may.
 ///
 /// Call it in `apply`, after saving a service that is new, came back from the bin, or got more

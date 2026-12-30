@@ -44,7 +44,7 @@ saved and deleted with `?path=`.
 
 | Area | Routes |
 |---|---|
-| Setup and sign-in | `POST /setup` · `POST /sign-in` · `POST /sign-out` · `GET /me` · `/me/sessions` · `/me/passkeys` · `/me/two-factor` · `GET /sso/find` · `GET /sso/{connection}/start` · `GET` and `POST /sso/{connection}/callback` · `POST /sso/{connection}/link` · `GET /sso/{connection}/metadata` |
+| Setup and sign-in | `POST /setup` · `POST /sign-in` · `POST /sign-in/invite/check` and `/sign-in/invite` · `POST /sign-out` · `GET /me` · `/me/sessions` · `/me/passkeys` · `/me/two-factor` · `GET /sso/find` · `GET /sso/{connection}/start` · `GET` and `POST /sso/{connection}/callback` · `POST /sso/{connection}/link` · `GET /sso/{connection}/metadata` |
 | Teams | CRUD `/teams` · `/members` · `/invites` · `/roles` · `/sso-connections` · `/scim-tokens` · `GET /scim-groups` · `PATCH /scim-groups/{id}` · `/api-keys` · `/limits` · `/scim/v2/*` |
 | Audit and undo | `GET /audit-events` · `GET /audit-events/export` · `GET /audit-events/check` · `POST /audit-events/{id}/undo` · `GET /bin` · `POST /bin/{id}/restore` |
 | Plans | `GET /plans` (`?state=waiting`) · `GET /plans/{id}` · `POST /plans/{id}/approve` · `POST /plans/{id}/reject` · `POST /plans/{id}/reveal` |

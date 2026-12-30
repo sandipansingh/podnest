@@ -3,8 +3,9 @@ use std::fmt::Debug;
 use crate::{
     Actor, ActorKind, Cx, Outcome, ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER, Ref,
     areas::{
+        environments::{CreateEnvironment, DeleteEnvironment},
         projects::{CreateProject, DeleteProject},
-        services::CreateService,
+        services::{ChangeService, CreateService, DeleteService},
         teams::{
             ChangeTeam, CreateTeam, DeleteTeam,
             invites::{self, CreateInvite, DeleteInvite},
@@ -704,6 +705,102 @@ async fn a_team_without_an_active_owner_can_still_be_tidied_up() {
         let member = member_of(&db, &team.id, &team.member).await;
         run(&cx, &team.admin, change_role(&member, ROLE_ADMIN)).await.unwrap();
         run(&cx, &team.admin, RemoveMember::new(&member.id)).await.unwrap();
+    })
+    .await;
+}
+
+fn change(id: &str, setting: &str, value: Value) -> ChangeService {
+    let mut change = ChangeService::new(id);
+    change.settings.insert(setting.to_owned(), value);
+    change
+}
+
+#[tokio::test]
+async fn services_stay_within_the_limits() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let owner = &team.owner;
+        let project = id(run(&cx, owner, CreateProject::new(&team.id, "Shop")).await);
+        let environment = id(run(&cx, owner, CreateEnvironment::new(&project, "Test")).await);
+        let app = |memory: i64| {
+            let mut new = CreateService::new(&environment, ServiceKind::App, "Web");
+            new.settings.insert("memory_mb".to_owned(), json!(memory));
+            new
+        };
+        let amounts = Amounts { services_max: Some(2), ..Amounts::memory(1000) };
+        let limit = id(run(&cx, owner, CreateLimit::new(ScopeType::Team, &team.id, amounts)).await);
+
+        // New ones, also when a refused change must leave nothing behind.
+        let first = id(run(&cx, owner, app(600)).await);
+        refused(run(&cx, owner, app(401)).await, "conflict");
+        assert_eq!(services::Entity::find().count(db.read()).await.unwrap(), 1);
+        let second = id(run(&cx, owner, app(400)).await);
+        refused(run(&cx, owner, app(64)).await, "conflict");
+
+        // Growing, also by going back to the default of 512 MB or by undo.
+        refused(run(&cx, owner, change(&second, "memory_mb", json!(401))).await, "conflict");
+        refused(run(&cx, owner, change(&second, "memory_mb", Value::Null)).await, "conflict");
+        let smaller = event(run(&cx, owner, change(&first, "memory_mb", json!(500))).await);
+        run(&cx, owner, change(&second, "memory_mb", json!(500))).await.unwrap();
+        refused(undo(&cx, owner, &smaller).await, "conflict");
+
+        // Coming back from the bin: a service, an environment and a project.
+        for back in ["service", "environment", "project"] {
+            let deleted = event(match back {
+                "service" => run(&cx, owner, DeleteService { id: second.clone() }).await,
+                "environment" => {
+                    run(&cx, owner, DeleteEnvironment { id: environment.clone() }).await
+                }
+                _ => run(&cx, owner, DeleteProject { id: project.clone() }).await,
+            });
+            let less = NewAmounts { memory_mb: Some(Some(999)), ..NewAmounts::default() };
+            let less = ChangeLimit { id: limit.clone(), amounts: less };
+            let less = event(run(&cx, owner, less).await);
+            refused(undo(&cx, owner, &deleted).await, "conflict");
+            undo(&cx, owner, &less).await.unwrap();
+            undo(&cx, owner, &deleted).await.unwrap();
+        }
+
+        // Above a limit that was lowered, everything that does not use more still works.
+        let less = NewAmounts { memory_mb: Some(Some(100)), ..NewAmounts::default() };
+        run(&cx, owner, ChangeLimit { id: limit, amounts: less }).await.unwrap();
+        run(&cx, owner, change(&first, "memory_mb", json!(499))).await.unwrap();
+        run(&cx, owner, change(&first, "port", json!(4000))).await.unwrap();
+        let mut rename = ChangeService::new(&first);
+        rename.name = Some("Shop".to_owned());
+        run(&cx, owner, rename).await.unwrap();
+        refused(run(&cx, owner, change(&first, "memory_mb", json!(500))).await, "conflict");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_processor_limit_asks_each_service_for_its_own() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let owner = &team.owner;
+        let project = id(run(&cx, owner, CreateProject::new(&team.id, "Shop")).await);
+        let environment = id(run(&cx, owner, CreateEnvironment::new(&project, "Test")).await);
+        let cpu = |most| Amounts { cpu_milli: Some(most), ..Amounts::default() };
+        run(&cx, owner, CreateLimit::new(ScopeType::Project, &project, cpu(2000))).await.unwrap();
+        let mut app = CreateService::new(&environment, ServiceKind::App, "Web");
+        refused(run(&cx, owner, app).await, "conflict");
+        app = CreateService::new(&environment, ServiceKind::App, "Web");
+        app.settings.insert("cpu_milli".to_owned(), json!(1500));
+        let app = id(run(&cx, owner, app).await);
+
+        // A limit of one service counts too.
+        run(&cx, owner, CreateLimit::new(ScopeType::Service, &app, cpu(1800))).await.unwrap();
+        for (value, fits) in
+            [(json!(1800), true), (json!(1900), false), (Value::Null, false), (json!(100), true)]
+        {
+            let done = run(&cx, owner, change(&app, "cpu_milli", value)).await;
+            if fits {
+                done.unwrap();
+            } else {
+                refused(done, "conflict");
+            }
+        }
     })
     .await;
 }
