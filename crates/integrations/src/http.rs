@@ -1,0 +1,257 @@
+//! How providers talk to the outside.
+
+use std::time::Duration;
+
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+use podnest_core::{Error, Result, Secret};
+use reqwest::{Client, IntoUrl, Method, RequestBuilder, Response, StatusCode, redirect::Policy};
+use serde::de::DeserializeOwned;
+use url::Url;
+
+use crate::Settings;
+
+/// Sends requests for one provider. Every error names the provider, and none holds a setting.
+pub(crate) struct Http {
+    provider: &'static str,
+    client: Client,
+    settings: Vec<Secret>,
+}
+
+impl Http {
+    pub(crate) fn new(provider: &'static str, settings: &Settings) -> Result<Self> {
+        let client = Client::builder()
+            .user_agent(concat!("Podnest/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(10))
+            // For the whole answer. A large upload sets its own with `RequestBuilder::timeout`.
+            .timeout(Duration::from_secs(30))
+            // Following one could hand a token to somebody else.
+            .redirect(Policy::none())
+            .build()
+            .map_err(|error| Error::Internal(error.into()))?;
+        let mut settings: Vec<_> = settings.values().cloned().collect();
+        // The longest first, in case one is a part of another.
+        settings.sort_by_key(|value| std::cmp::Reverse(value.expose().len()));
+        Ok(Self { provider, client, settings })
+    }
+
+    pub(crate) fn get(&self, url: impl IntoUrl) -> RequestBuilder {
+        self.client.get(url)
+    }
+
+    pub(crate) fn post(&self, url: impl IntoUrl) -> RequestBuilder {
+        self.client.post(url)
+    }
+
+    pub(crate) fn request(&self, method: Method, url: impl IntoUrl) -> RequestBuilder {
+        self.client.request(method, url)
+    }
+
+    /// Any answer but a 2xx is an error. A 404 is `Error::NotFound`.
+    pub(crate) async fn send(&self, request: RequestBuilder) -> Result<Response> {
+        let request = request.build().map_err(|error| self.failed(error))?;
+        self.execute(request).await
+    }
+
+    pub(crate) async fn execute(&self, request: reqwest::Request) -> Result<Response> {
+        let answer = self.client.execute(request).await.map_err(|error| self.failed(error))?;
+        let status = answer.status();
+        if status.is_success() {
+            return Ok(answer);
+        }
+        Err(match status {
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Error::invalid(
+                "connection",
+                format!(
+                    "{} refused the sign-in details. Check that they are right and allow this.",
+                    self.provider
+                ),
+            ),
+            StatusCode::NOT_FOUND => Error::not_found(format!("item at {}", self.provider)),
+            StatusCode::TOO_MANY_REQUESTS => self.error("wants fewer requests. Try again later."),
+            _ if status.is_redirection() => {
+                self.error("sent Podnest to another address. Enter the final address instead.")
+            }
+            _ => match self.explanation(answer).await {
+                Some(text) => self.error(&format!("answered: {text}")),
+                None => self.error(&format!("answered with the error {}.", status.as_u16())),
+            },
+        })
+    }
+
+    pub(crate) async fn json<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T> {
+        let answer = self.send(request).await?;
+        let bytes = answer.bytes().await.map_err(|error| self.failed(error))?;
+        // The error of serde can quote the answer, so it is left out.
+        serde_json::from_slice(&bytes)
+            .map_err(|_| self.error("gave an answer that Podnest does not understand."))
+    }
+
+    /// An error that a person can read: the provider's name, then `text`.
+    pub(crate) fn error(&self, text: &str) -> Error {
+        Error::conflict(format!("{} {text}", self.provider))
+    }
+
+    /// The address is left out, because it can hold a token.
+    pub(crate) fn failed(&self, error: reqwest::Error) -> Error {
+        if error.is_timeout() {
+            self.error("did not answer in time.")
+        } else if error.is_connect() {
+            self.error("could not be reached. Check the address and the network.")
+        } else {
+            self.error("could not be asked, or its answer was cut off.")
+        }
+    }
+
+    /// The provider's own words for what is wrong.
+    async fn explanation(&self, mut answer: Response) -> Option<String> {
+        let mut body = Vec::new();
+        while let Ok(Some(piece)) = answer.chunk().await {
+            body.extend_from_slice(&piece);
+            if body.len() > 64 * 1024 {
+                break;
+            }
+        }
+        let text = match serde_json::from_slice::<serde_json::Value>(&body) {
+            Ok(json) => [
+                "/error/message",
+                "/errors/0/message",
+                "/errors/0",
+                "/error_description",
+                "/message",
+                "/error",
+            ]
+            .iter()
+            .find_map(|place| json.pointer(place)?.as_str().map(str::to_owned))?,
+            Err(_) => String::from_utf8_lossy(&body).into_owned(),
+        };
+        let text = self.without_settings(text.trim());
+        (!text.is_empty() && !text.starts_with('<')).then(|| text.chars().take(300).collect())
+    }
+
+    fn without_settings(&self, text: &str) -> String {
+        let values = self.settings.iter().map(Secret::expose).filter(|value| !value.is_empty());
+        values.fold(text.to_owned(), |text, value| text.replace(value, "***"))
+    }
+}
+
+/// Adds parts to the path of an address. Each stays one part, whatever it holds.
+pub(crate) fn join<'a>(base: &Url, parts: impl IntoIterator<Item = &'a str>) -> Result<Url> {
+    let mut url = base.clone();
+    {
+        let mut path = url
+            .path_segments_mut()
+            .map_err(|()| Error::invalid("url", "This address cannot have a path."))?;
+        path.pop_if_empty();
+        for part in parts {
+            if matches!(part, "" | "." | "..") {
+                return Err(Error::invalid("path", "This path is not allowed."));
+            }
+            path.push(part);
+        }
+    }
+    Ok(url)
+}
+
+/// Puts a name and password into an address. `Url` alone would leave a `%` in them as it is.
+pub(crate) fn set_login(url: &mut Url, username: &str, password: &Secret) -> Result<()> {
+    let encode = |text: &str| utf8_percent_encode(text, NON_ALPHANUMERIC).to_string();
+    url.set_username(&encode(username))
+        .and_then(|()| url.set_password(Some(&encode(password.expose()))))
+        .map_err(|()| Error::invalid("url", "This address cannot have a password."))
+}
+
+#[cfg(test)]
+mod tests {
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+
+    use super::*;
+
+    fn http() -> Http {
+        let settings = Settings::from([("token".into(), Secret::from("hunter2"))]);
+        Http::new("Acme DNS", &settings).unwrap()
+    }
+
+    async fn answer(status: u16, body: &str) -> Error {
+        let server = MockServer::start().await;
+        let answer = ResponseTemplate::new(status)
+            .insert_header("location", "/hunter2")
+            .set_body_string(body);
+        Mock::given(any()).respond_with(answer).mount(&server).await;
+        let http = http();
+        http.send(http.get(server.uri())).await.err().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_refusal_names_the_provider_and_no_secret() {
+        for status in [401, 403] {
+            let error = answer(status, "bad token hunter2").await;
+            assert_eq!(error.code(), "invalid");
+            assert!(error.public_message().contains("Acme DNS"));
+            assert!(!format!("{error:?}").contains("hunter2"));
+        }
+    }
+
+    #[tokio::test]
+    async fn the_providers_own_words_are_passed_on_without_secrets() {
+        for (body, expected) in [
+            (r#"{"errors":[{"message":"no zone for hunter2"}]}"#, "no zone for ***"),
+            (r#"{"error":{"message":"name is taken"}}"#, "name is taken"),
+            (r#"{"errors":["disk is full"]}"#, "disk is full"),
+            (r#"{"message":"wrong size"}"#, "wrong size"),
+            (r#"{"error":"invalid_grant","error_description":"code expired"}"#, "code expired"),
+            ("entry too far behind", "entry too far behind"),
+        ] {
+            let error = answer(400, body).await;
+            assert!(error.public_message().contains(expected), "{error}");
+            assert!(error.public_message().contains("Acme DNS"));
+            assert!(!format!("{error:?}").contains("hunter2"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_web_page_as_an_error_is_not_shown() {
+        let error = answer(502, "<html><body>Bad gateway</body></html>").await;
+        assert!(!error.public_message().contains("html"), "{error}");
+        assert!(error.public_message().contains("502"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_long_error_is_cut() {
+        assert!(answer(500, &"ä".repeat(100_000)).await.public_message().len() < 1_000);
+    }
+
+    #[tokio::test]
+    async fn missing_and_moved_things_are_told_apart() {
+        assert_eq!(answer(404, "").await.code(), "not_found");
+        // Following a redirect would hand the token to whoever is at the other end.
+        let moved = answer(302, "").await;
+        assert!(moved.public_message().contains("another address"), "{moved}");
+        assert!(!format!("{moved:?}").contains("hunter2"));
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_provider_does_not_show_its_address() {
+        // Some providers have the token in the address.
+        let http = http();
+        let error = http.send(http.get("http://127.0.0.1:1/bot-hunter2/send")).await.err().unwrap();
+        assert!(error.public_message().contains("Acme DNS"));
+        assert!(!format!("{error:?}").contains("hunter2"), "{error:?}");
+    }
+
+    #[test]
+    fn parts_of_an_address_cannot_leave_their_place() {
+        let base = Url::parse("https://acme.test/v1/").unwrap();
+        let url = join(&base, ["zones", "a/b?c#d"]).unwrap();
+        assert_eq!(url.as_str(), "https://acme.test/v1/zones/a%2Fb%3Fc%23d");
+        for bad in ["", ".", ".."] {
+            assert!(join(&base, ["zones", bad]).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn sign_in_details_survive_being_put_in_an_address() {
+        let mut url = Url::parse("https://acme.test/shop.git").unwrap();
+        set_login(&mut url, "a@b", &Secret::from("p%41/:@")).unwrap();
+        assert_eq!(url.as_str(), "https://a%40b:p%2541%2F%3A%40@acme.test/shop.git");
+    }
+}
