@@ -34,7 +34,9 @@ The dashboard can ask for an update too. `engine` writes a version or `latest` t
 its socket. systemd notices, and `podnest-admin requested-update` runs the same update as root. It answers in
 `update-status.json` with `state` (`running`, `done` or `failed`), `version`, `tried`,
 `message` and `at`. `version` is the installed one. `tried` is the one to install, and empty until it is
-known. `web` sees that folder read-only, so it cannot ask by itself.
+known. `web` sees that folder read-only, but it shares the database with
+`engine`. So whatever makes `engine` write a request must go through `podnest_actions::run`, which checks the
+permission.
 
 A new Caddy version is only installed with `update --with-caddy`, because it pauses sites for a moment.
 

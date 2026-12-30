@@ -4,7 +4,7 @@
 # web, engine and Caddy run as one ordinary user, 10001, so they can share files and sockets. Only
 # engine is also in Docker's group. The data dir and engine's folder have the same path here and inside
 # the containers, because engine passes such paths on to Docker.
-name: podnest
+name: podnest-system # not "podnest", which any folder with that name would get too
 
 x-logs: &logs
   driver: json-file

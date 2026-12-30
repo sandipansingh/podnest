@@ -314,6 +314,12 @@ main() {
     exit 0
   fi
 
+  if [ -s $data/updates/in-progress ]; then
+    say "An update was cut off, and Podnest was removed before it was repaired."
+    say "The database in $data/data may be half changed. Copies from before each update are in $data/updates."
+    fail "Put the database you want in $data/data, remove $data/updates/in-progress, then run this again."
+  fi
+
   check_system
   check_ports
   read_old_answers

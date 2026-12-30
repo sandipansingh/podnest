@@ -248,7 +248,7 @@ scenario() {
   printf '#!/bin/bash\ncase "$*" in *rm*|*down*|*stop*|*kill*|*prune*) echo "$*" >>%q; exit 1 ;; esac\nexec %q "$@"\n' "$work/removals" "$(command -v docker)" >"$work/guard/docker"
   chmod +x "$work/guard/docker"
   cp -p /opt/podnest/.env "$work/env"
-  for name in PODNEST_IMAGE PODNEST_VERSION PODNEST_CADDY_IMAGE; do
+  for name in PODNEST_IMAGE PODNEST_VERSION PODNEST_CADDY_IMAGE PODNEST_APPS_DOMAIN PODNEST_DATABASE_URL PODNEST_DOCKER_GROUP; do
     : >"$work/removals"
     sed -i "/^$name=/d" /opt/podnest/.env
     check "uninstall stops when $name is missing" no env PATH="$work/guard:$PATH" podnest-admin uninstall --yes --remove-apps
@@ -261,7 +261,25 @@ scenario() {
   check "uninstall stops when PODNEST_IMAGE is a pattern" no env PATH="$work/guard:$PATH" podnest-admin uninstall --yes
   cp -p "$work/env" /opt/podnest/.env
 
+  sed -i 's/^PODNEST_DATABASE=.*/PODNEST_DATABASE=mysql/' /opt/podnest/.env
+  check "stops when the kind of database is unknown" no env PATH="$work/guard:$PATH" podnest-admin uninstall --yes
+  cp -p "$work/env" /opt/podnest/.env
+  sed -i '/^PODNEST_IMAGE=/d' /opt/podnest/.env
+  ask_for_update latest
+  check "a request from the dashboard still gets an answer" said '"state":"failed".*PODNEST_IMAGE is missing'
+  check "and does not stay" test ! -e $run_dir/update-request
+  cp -p "$work/env" /opt/podnest/.env
+
   echo "== $db: uninstall"
+  # Other people's containers, in Compose projects with names like ours.
+  for name in podnest podnest-system; do
+    docker run -d --name "shop-of-$name" --label com.docker.compose.project=$name --label com.docker.compose.service=shop caddy:2.11.9-alpine sleep 9999 >/dev/null
+  done
+  # A volume of an app that another program uses too.
+  docker volume create --label dev.podnest.managed=true other-test-files >/dev/null
+  docker run -d --name other-test-program -v other-test-files:/files caddy:2.11.9-alpine sleep 9999 >/dev/null
+  # An update that was cut off, and never repaired.
+  echo "switching $(basename "$(ls -d /var/lib/podnest/updates/*_update | tail -n 1)")" >/var/lib/podnest/updates/in-progress
   docker tag $registry/caddy:one podnest-test-other:1
   docker tag "$image:0.5.0" podnest-test-other:2
   check "asks first, and does nothing without an answer" no admin uninstall
@@ -271,10 +289,20 @@ scenario() {
   check "the hosted app still runs" is "$(docker inspect -f '{{.State.Running}}' podnest-test-app)" true
   check "BuildKit and its cache are gone" is "$(docker ps -aq --filter label=dev.podnest.part)$(docker volume ls -q --filter label=dev.podnest.part)" ""
   check "it says that data was kept, and where" said "/var/lib/podnest"
+  check "no note of a cut off update is left" test ! -e /var/lib/podnest/updates/in-progress
+  echo "switching something" >/var/lib/podnest/updates/in-progress
+  check "refuses to install on top of such a note" no install_podnest
+  check "and explains it" said "update was cut off"
+  rm /var/lib/podnest/updates/in-progress
   check "installs again on the kept data" install_podnest
   check "with everything still there" is "$(version) $(notes)" '0.5.0 ["first", "second"]'
   check "and no new setup link" no said "setup\?token"
+  site $domain "/test/add?note=third" >/dev/null; admin recover
+  check "a repair later does not bring old data back" is "$(version) $(notes)" '0.5.0 ["first", "second", "third"]'
   check "removes everything when told to" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
+  check "says which volume another program still uses" said "other-test-files"
+  check "containers of other Compose projects still run" is "$(docker ps -q --filter name=^shop-of-podnest --filter name=^other-test-program | wc -l)" 3
+  docker rm -f shop-of-podnest shop-of-podnest-system other-test-program >/dev/null; docker volume rm other-test-files >/dev/null
   check "images of other programs stay" is "$(docker images -q podnest-test-other | wc -l)" 2
   docker rmi podnest-test-other:1 podnest-test-other:2 >/dev/null
   check "no unnamed volume is left" is "$(docker volume ls -q --filter dangling=true | sort)" "$volumes"
@@ -288,6 +316,8 @@ scenario() {
 
 cleanup() {
   rm -f "$work/visiting"
+  docker rm -fv shop-of-podnest shop-of-podnest-system other-test-program >/dev/null 2>&1
+  docker volume rm other-test-files >/dev/null 2>&1
   docker rm -fv podnest-test-registry podnest-test-app podnest-test-buildkit podnest-saml >/dev/null 2>&1
   docker images --format '{{.Repository}}:{{.Tag}}' | grep "^$registry/" | xargs -r docker rmi -f >/dev/null 2>&1
   docker volume rm podnest-test-cache >/dev/null 2>&1
@@ -326,6 +356,16 @@ after_restart() {
   remove_all
 }
 
+version_order() {
+  echo "== the order of versions"
+  local older newer
+  eval "$(sed -n '/^is_older()/,/^}/p' "$install/server/podnest-admin")"
+  while read -r older newer; do
+    check "$older is older than $newer" is_older "$older" "$newer"
+    check "$newer is not older than $older" no is_older "$newer" "$older"
+  done <<<$'0.1.0-beta.1 0.1.0\n0.1.0-beta.2 0.1.0-beta.10\n0.1.0 0.1.1-beta.1\n0.9.0 0.10.0'
+}
+
 result() { echo; echo "$passed passed, $failed failed"; [ "$failed" = 0 ]; }
 
 if ! command -v docker >/dev/null; then clean_server; fi
@@ -343,6 +383,7 @@ case ${1:-all} in
   sqlite | postgres | all)
     trap cleanup EXIT
     prepare
+    version_order
     for db in sqlite postgres; do case ${1:-all} in all | "$db") scenario "$db" ;; esac; done
     ;;
   *) echo "Unknown: $1"; exit 2 ;;
