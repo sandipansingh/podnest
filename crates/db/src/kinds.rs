@@ -1,0 +1,39 @@
+//! The fixed choices of `docs/data-model.md`, kept as snake_case text.
+
+use sea_orm::{DeriveActiveEnum, EnumIter};
+
+/// Writes an enum whose value in the database is its name in snake_case.
+macro_rules! kind {
+    ($(#[$doc:meta])* $name:ident: $($choice:ident)*) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, EnumIter, DeriveActiveEnum)]
+        #[sea_orm(rs_type = "String", db_type = "Text", rename_all = "snake_case")]
+        pub enum $name {
+            $($choice,)*
+        }
+    };
+}
+
+kind!(EnvironmentKind: Production Standard Preview);
+kind!(SsoKind: Oidc Saml);
+kind!(
+    /// What an env var or a limit belongs to.
+    ScopeType: Team Project Environment Service
+);
+kind!(ServerKind: Local Ssh);
+kind!(ConnectionKind: Git Dns Registry Secrets Logs Cloud Ai);
+kind!(ServiceKind: App Database Compose Template);
+kind!(SourceKind: Github Git Image Upload Inline);
+kind!(VolumeKind: Volume Folder File);
+kind!(StoreKind: S3 Sftp Webdav Local);
+kind!(BackupState: Queued Running Done Failed);
+kind!(BackupReason: Schedule Manual BeforeDeploy BeforeUpdate BeforeRestore);
+kind!(
+    /// "Live" is not a state. It is the deploy that `services.live_deploy_id` points to.
+    DeployState: Queued Building Starting Checking Ready Failed Canceled
+);
+kind!(DeployTrigger: Push Manual Rollback Api Schedule);
+kind!(AlertState: Open Closed);
+kind!(JobKind: Deploy Switch Backup Restore Verify Cron Update Check);
+kind!(JobState: Waiting Running Done Failed Canceled);
+kind!(PlanState: Waiting Approved Rejected Expired Failed);
