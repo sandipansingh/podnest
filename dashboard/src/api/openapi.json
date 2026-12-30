@@ -3275,6 +3275,10 @@
                   "format": "int64",
                   "type": "integer"
                 },
+                "hidden_value": {
+                  "description": "Whether the plan sets a value that is not in `preview`. `POST /plans/{id}/reveal` shows it.",
+                  "type": "boolean"
+                },
                 "id": {
                   "type": "string"
                 },
@@ -3289,6 +3293,13 @@
                   ]
                 },
                 "project_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "scope_name": {
+                  "description": "What the item is a part of, such as the app of an env var.",
                   "type": [
                     "string",
                     "null"
@@ -3321,6 +3332,7 @@
                 "id",
                 "team_id",
                 "target_type",
+                "hidden_value",
                 "actor_type",
                 "actor_id",
                 "action",
@@ -3660,6 +3672,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "hidden_value": {
+            "description": "Whether the plan sets a value that is not in `preview`. `POST /plans/{id}/reveal` shows it.",
+            "type": "boolean"
+          },
           "id": {
             "type": "string"
           },
@@ -3674,6 +3690,13 @@
             ]
           },
           "project_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope_name": {
+            "description": "What the item is a part of, such as the app of an env var.",
             "type": [
               "string",
               "null"
@@ -3706,6 +3729,7 @@
           "id",
           "team_id",
           "target_type",
+          "hidden_value",
           "actor_type",
           "actor_id",
           "action",
@@ -3939,6 +3963,24 @@
         },
         "required": [
           "publish_newest"
+        ],
+        "type": "object"
+      },
+      "Revealed": {
+        "properties": {
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "By name. An env var has only `value`.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "values"
         ],
         "type": "object"
       },
@@ -11399,6 +11441,34 @@
           }
         },
         "summary": "Turn a plan down"
+      }
+    },
+    "/plans/{id}/reveal": {
+      "post": {
+        "description": "Only for a signed-in person who may approve it, and only while it waits. It is written to the\nhistory, without the values.",
+        "operationId": "reveal_plan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Revealed"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Show the new values that a plan hides"
       }
     },
     "/previews/{id}/close": {
