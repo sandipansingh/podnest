@@ -47,14 +47,11 @@ impl Signer {
         if let Some(token) = &self.session_token {
             send.push(("x-amz-security-token", token.expose().to_owned()));
         }
-        // S3 wants it as a header too, and the others do not. S3 also reads the path as it is sent,
-        // while the others encode it once more.
-        let path = if self.service == "s3" {
+        // S3 wants it as a header too, and the others do not.
+        if self.service == "s3" {
             send.push(("x-amz-content-sha256", checksum.clone()));
-            url.path().to_owned()
-        } else {
-            url.path().replace('%', "%25")
-        };
+        }
+        let path = signed_path(url, self.service);
 
         let mut signed = send.clone();
         signed.push(("host", host(url)));
@@ -79,6 +76,14 @@ impl Signer {
         send.push(("authorization", authorization));
         send
     }
+}
+
+/// The path as the signature wants it. `Url` leaves characters such as `=` as they are, but AWS
+/// signs them encoded. S3 keeps what is already encoded, and the others encode that once more.
+fn signed_path(url: &Url, service: &str) -> String {
+    const PATH: &AsciiSet = &ENCODE.remove(b'/');
+    const S3_PATH: &AsciiSet = &PATH.remove(b'%');
+    utf8_percent_encode(url.path(), if service == "s3" { S3_PATH } else { PATH }).to_string()
 }
 
 /// Sets the query, sorted and encoded as the signature wants it.
@@ -189,6 +194,30 @@ mod tests {
              Signature=34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7"
         );
         assert!(headers.contains(&("x-amz-content-sha256", sha256(b""))));
+    }
+
+    // "PUT Object" in the same documentation. Its key has a `$`, which `Url` does not encode.
+    #[test]
+    fn encodes_a_name_in_the_path_like_s3() {
+        let signer =
+            signer("AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "s3");
+        let url = Url::parse("https://examplebucket.s3.amazonaws.com/test$file.text").unwrap();
+        let given = [
+            ("date", "Fri, 24 May 2013 00:00:00 GMT"),
+            ("x-amz-storage-class", "REDUCED_REDUNDANCY"),
+        ];
+        let body = b"Welcome to Amazon S3.";
+        let headers = signer.sign(&Method::PUT, &url, &given, body, at(1_369_353_600));
+        assert!(authorization(&headers).ends_with(
+            "Signature=98ad721746da40c64f1a55b78f14c238d841ea1380cd77a1b5971af0ece108bd"
+        ));
+    }
+
+    #[test]
+    fn only_s3_does_not_encode_a_path_twice() {
+        let url = Url::parse("https://a.test/a=b/c%20d+(~é)").unwrap();
+        assert_eq!(signed_path(&url, "s3"), "/a%3Db/c%20d%2B%28~%C3%A9%29");
+        assert_eq!(signed_path(&url, "ssm"), "/a%3Db/c%2520d%2B%28~%25C3%25A9%29");
     }
 
     #[test]
