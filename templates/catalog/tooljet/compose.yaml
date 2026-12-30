@@ -3,7 +3,7 @@ services:
   tooljet:
     tty: true
     stdin_open: true
-    image: tooljet/tooljet:ee-lts-latest
+    image: tooljet/tooljet-ce:ce-lts-latest
     restart: always
     expose:
       - 80
@@ -63,6 +63,7 @@ services:
       DEPLOYMENT_PLATFORM: ${DEPLOYMENT_PLATFORM}
       SERVE_CLIENT: "true"
       PORT: "80"
+      LISTEN_ADDR: 0.0.0.0
     command: npm run start:prod
   postgres:
     image: postgres:13
