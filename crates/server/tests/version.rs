@@ -12,7 +12,7 @@ fn prints_its_version() {
 
 #[test]
 fn modes_that_are_not_built_say_so() {
-    for mode in ["web", "engine", "admin"] {
+    for mode in ["web", "admin"] {
         let out = run(mode);
         assert_eq!(out.status.code(), Some(1), "{mode}");
         assert!(String::from_utf8(out.stderr).unwrap().contains("not built yet"), "{mode}");

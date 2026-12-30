@@ -1,0 +1,120 @@
+//! Turns what Docker sends into log lines.
+
+use podnest_core::{LogLine, Stream};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+
+/// A longer line is cut into pieces, so that one app cannot fill engine's memory.
+const LONGEST_LINE: usize = 256 * 1024;
+
+/// Docker cuts lines longer than 16 KB into parts, and sends the parts of both streams mixed.
+pub struct Lines {
+    source: String,
+    since_ms: i64,
+    out: Option<Part>,
+    err: Option<Part>,
+}
+
+struct Part {
+    at_ms: i64,
+    text: Vec<u8>,
+}
+
+impl Lines {
+    pub fn new(source: String, since_ms: i64) -> Self {
+        Self { source, since_ms, out: None, err: None }
+    }
+
+    /// Takes one message, which starts with its time, and returns a line if one is complete.
+    pub fn add(&mut self, stream: Stream, message: &[u8]) -> Option<LogLine> {
+        let (time, text) = split_time(message);
+        let waiting = if stream == Stream::Err { &mut self.err } else { &mut self.out };
+        let mut part = waiting.take().unwrap_or_else(|| Part { at_ms: time, text: Vec::new() });
+        part.text.extend_from_slice(text);
+        if !part.text.ends_with(b"\n") && part.text.len() < LONGEST_LINE {
+            *waiting = Some(part);
+            return None;
+        }
+        self.finish(stream, part)
+    }
+
+    /// What is left when the log ends without a line break.
+    pub fn end(&mut self) -> Vec<LogLine> {
+        let rest = [(Stream::Out, self.out.take()), (Stream::Err, self.err.take())];
+        let lines = rest.into_iter().filter_map(|(stream, part)| self.finish(stream, part?));
+        let mut lines: Vec<LogLine> = lines.collect();
+        lines.sort_by_key(|line| line.at_ms);
+        lines
+    }
+
+    fn finish(&self, stream: Stream, part: Part) -> Option<LogLine> {
+        // Docker can only be asked for whole seconds.
+        if part.at_ms < self.since_ms {
+            return None;
+        }
+        let text = part.text.strip_suffix(b"\n").unwrap_or(&part.text);
+        let text = text.strip_suffix(b"\r").unwrap_or(text);
+        Some(LogLine {
+            at_ms: part.at_ms,
+            source: self.source.clone(),
+            stream,
+            text: String::from_utf8_lossy(text).into_owned(),
+        })
+    }
+}
+
+fn split_time(message: &[u8]) -> (i64, &[u8]) {
+    let parsed = message.iter().position(|byte| *byte == b' ').and_then(|end| {
+        let time = std::str::from_utf8(&message[..end]).ok()?;
+        let time = OffsetDateTime::parse(time, &Rfc3339).ok()?;
+        Some(((time.unix_timestamp_nanos() / 1_000_000) as i64, &message[end + 1..]))
+    });
+    parsed.unwrap_or((0, message))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const AT: &str = "2026-12-31T00:00:01.234567891Z ";
+    const AT_MS: i64 = 1_798_675_201_234;
+
+    fn message(text: &str) -> Vec<u8> {
+        format!("{AT}{text}").into_bytes()
+    }
+
+    #[test]
+    fn a_line_has_its_time_and_text() {
+        let mut lines = Lines::new("shop".into(), 0);
+        let line = lines.add(Stream::Err, &message("two words\r\n")).unwrap();
+        assert_eq!((line.at_ms, line.text.as_str()), (AT_MS, "two words"));
+        assert_eq!((line.source.as_str(), line.stream), ("shop", Stream::Err));
+        assert_eq!(lines.add(Stream::Out, &message("\n")).unwrap().text, "");
+        assert!(lines.end().is_empty());
+    }
+
+    #[test]
+    fn parts_are_joined_per_stream() {
+        let mut lines = Lines::new("shop".into(), 0);
+        assert_eq!(lines.add(Stream::Out, &message("a")), None);
+        assert_eq!(lines.add(Stream::Err, &message("x")), None);
+        assert_eq!(lines.add(Stream::Out, &message("b\n")).unwrap().text, "ab");
+        assert_eq!(lines.end()[0].text, "x");
+    }
+
+    #[test]
+    fn a_line_without_an_end_does_not_fill_the_memory() {
+        let mut lines = Lines::new("shop".into(), 0);
+        let part = message(&"x".repeat(16 * 1024));
+        let line = (0..16).find_map(|_| lines.add(Stream::Out, &part)).unwrap();
+        assert_eq!(line.text.len(), LONGEST_LINE);
+        assert!(lines.end().is_empty());
+    }
+
+    #[test]
+    fn earlier_lines_of_the_same_second_are_left_out() {
+        let mut lines = Lines::new("shop".into(), AT_MS + 1);
+        assert_eq!(lines.add(Stream::Out, &message("old\n")), None);
+        let mut lines = Lines::new("shop".into(), AT_MS);
+        assert!(lines.add(Stream::Out, &message("new\n")).is_some());
+    }
+}
