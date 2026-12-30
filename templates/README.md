@@ -30,20 +30,14 @@ npm run check -- n8n ghost
 npm run check -- --letters a-c --prune-images
 ```
 
-A test machine without IPv6 fails apps that listen on `::`. Give such a template the setting that
-makes it listen on `0.0.0.0` in its fix.
-
 `check` starts the template, asks each web port for a page, looks again 15 seconds later, and then
 removes the containers and their data. It does not run a template that asks for power over the
 server (see `needs`). `--timeout` changes the 300 seconds it waits. `--prune-images` deletes unused
 images after each template, **all of them on this machine**, to save disk.
 
-## For template testers
+## Testing and fixing
 
-1. Run `check` for your letters and commit the files in `checks/`.
-2. For each failure, write `fixes/<slug>.json`, then run `convert` and `check` again.
-3. Each template has its own files, so two testers never edit the same one. Commit your own
-   `catalog/<slug>/` folders only, and leave `report.json` to the thread that owns the converter.
+[TESTING.md](TESTING.md) says how to test a template and record the result.
 
 A fix can hold any of these:
 
