@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Installs, updates, goes back and uninstalls on THIS machine, with a stand-in image.
-# It needs root and a machine you can throw away: it removes everything Podnest has there.
+# It needs root. It installs Docker if there is none, and at the end removes Podnest and everything the
+# test made. It leaves Docker, and touches no folders except Podnest's own.
 #
-#   PODNEST_THROWAWAY=yes install/tests/on-server.sh [sqlite|postgres]
-#
-# Without an argument it runs both. Docker must already be there, because the stand-in is built here.
-# So this does not show that the installer can install Docker. clean-system.sh tests most of that.
+#   export PODNEST_THROWAWAY=yes
+#   install/tests/on-server.sh [sqlite|postgres]   # without an argument, both
+#   install/tests/on-server.sh before-restart      # cuts an update off half way. Then restart the server
+#   install/tests/on-server.sh after-restart       # checks that everything came back, then cleans up
 set -uo pipefail
 [ "${PODNEST_THROWAWAY:-}" = yes ] || { echo "Set PODNEST_THROWAWAY=yes on a machine you can throw away."; exit 2; }
-[ ! -e /opt/podnest ] && [ ! -e /var/lib/podnest ] || { echo "Podnest is already here. Refusing."; exit 2; }
+[ "${1:-}" = after-restart ] || { [ ! -e /opt/podnest ] && [ ! -e /var/lib/podnest ]; } || { echo "Podnest is already here. Refusing."; exit 2; }
 
 here=$(cd "$(dirname "$0")" && pwd)
 install=$(dirname "$here")
@@ -43,9 +44,26 @@ build() { # build version schema break caddy-tag
 newest() { docker pull -q "$image:$1" >/dev/null && docker tag "$image:$1" "$image:latest" && docker push -q "$image:latest" >/dev/null; }
 forget() { docker images -q "$image" | sort -u | xargs -r docker rmi -f >/dev/null; }
 
+clean_server() { # the first try installs Docker, but cannot find the stand-in image yet
+  echo "== a server without Docker"
+  no install_podnest
+  check "installs Docker" docker info
+  check "with Compose" docker compose version
+  if [ -d /run/systemd/system ]; then check "Docker starts with the server" systemctl is-enabled docker; fi
+  check "then says that the image is missing" said "Could not download $image:latest"
+  check "and leaves nothing half done" test ! -e /opt/podnest
+  if [ "$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo)" -lt 3900 ]; then
+    check "a small server has swap" bash -c '[ "$(wc -l </proc/swaps)" -gt 1 ]'
+  fi
+}
+
 prepare() {
   if [ ! -d "$here/stand-in/wheels" ]; then
-    python3 -m pip download -q --only-binary :all: -d "$here/stand-in/wheels" pg8000 || exit 2
+    if python3 -m pip --version >/dev/null 2>&1; then
+      python3 -m pip download -q --only-binary :all: -d "$here/stand-in/wheels" pg8000 || exit 2
+    else
+      docker run --rm -v "$here/stand-in:/out" python:3.13-alpine pip download -q --only-binary :all: -d /out/wheels pg8000 || exit 2
+    fi
   fi
   docker rm -f podnest-test-registry >/dev/null 2>&1
   docker run -d --name podnest-test-registry -p $registry:5000 registry:2 >/dev/null || exit 2
@@ -95,6 +113,8 @@ scenario() {
   check "web has no extra rights" is "$(docker inspect -f '{{.HostConfig.CapDrop}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.SecurityOpt}}' podnest-web)" "[ALL] true [no-new-privileges:true]"
   check "no part that is ours runs as root" is "$(for p in web engine caddy; do docker exec podnest-$p id -u; done | sort -u)" 10001
   check "only engine is in Docker's group" is "$(for p in web caddy engine; do docker exec podnest-$p id -G | tr ' ' '\n' | grep -cx "$(stat -c %g /var/run/docker.sock)"; done | tr -d '\n')" 001
+  check "Caddy moves waiting connections to a new config" is "$(docker exec podnest-caddy cat /proc/sys/net/ipv4/tcp_migrate_req)" 1
+  check "engine can write to Caddy's /config" docker exec podnest-caddy sh -c 'mkdir -p /config/podnest && touch /config/podnest/x && rm /config/podnest/x'
   check "the key file is private" is "$(stat -c '%a %u' /var/lib/podnest/data/secret.key)" "600 10001"
   check "web cannot see certificates or update copies" no docker exec podnest-web ls /var/lib/podnest/caddy /var/lib/podnest/updates
   check "only Caddy is reachable from outside" is "$(docker ps -q --filter name=^podnest-web$ --filter name=^podnest-engine$ --filter name=^podnest-postgres$ | xargs docker inspect -f '{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}{{.HostPort}}{{end}}{{end}}' | tr -d '\n')" ""
@@ -194,8 +214,57 @@ cleanup() {
   docker rmi podnest-test-app:1 >/dev/null 2>&1
   rm -rf "$work"
 }
-trap cleanup EXIT
-prepare
-for db in ${1:-sqlite postgres}; do scenario "$db"; done
-echo; echo "$passed passed, $failed failed"
-[ "$failed" = 0 ]
+remove_all() {
+  check "removes everything" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
+}
+
+before_restart() {
+  echo "== before the restart"
+  newest 0.2.0
+  check "installs" install_podnest
+  site $domain "/test/add?note=first" >/dev/null
+  hosted_app
+  check "a hosted app answers" app_answers
+  newest 0.4.0
+  PODNEST_HEALTH_SECONDS=600 setsid podnest-admin update >/dev/null 2>&1 </dev/null &
+  for _ in $(seq 80); do docker inspect -f '{{.Config.Image}} {{.State.Running}}' podnest-web 2>/dev/null | grep '0.4.0 true' >/dev/null && break; sleep 0.25; done
+  check "an update is half way" grep switching /var/lib/podnest/updates/in-progress
+  sync
+  echo "Restart the server now. After it, run: $0 after-restart"
+}
+
+after_restart() {
+  echo "== after the restart"
+  for _ in $(seq 90); do [ ! -e /var/lib/podnest/updates/in-progress ] && break; sleep 1; done
+  if [ -d /run/systemd/system ]; then
+    check "podnest-recover did the repair" is "$(systemctl show -p Result -p ExecMainStatus --value podnest-recover.service | sort | tr '\n' ' ')" "0 success "
+  fi
+  check "the update is no longer half way" test ! -e /var/lib/podnest/updates/in-progress
+  check "the version and data from before it are back" is "$(version) $(notes)" '0.2.0 ["first"]'
+  check "a hosted app came back by itself" app_answers
+  check "web reaches engine" is "$(site $domain /test/engine)" '"HTTP/1.0 200 OK"'
+  remove_all
+}
+
+result() { echo; echo "$passed passed, $failed failed"; [ "$failed" = 0 ]; }
+
+if ! command -v docker >/dev/null; then clean_server; fi
+docker info >/dev/null 2>&1 || { echo "Docker is not running."; exit 2; }
+case ${1:-all} in
+  before-restart)
+    trap 'rm -rf "$work"' EXIT
+    prepare
+    before_restart
+    ;;
+  after-restart)
+    trap cleanup EXIT
+    after_restart
+    ;;
+  sqlite | postgres | all)
+    trap cleanup EXIT
+    prepare
+    for db in sqlite postgres; do case ${1:-all} in all | "$db") scenario "$db" ;; esac; done
+    ;;
+  *) echo "Unknown: $1"; exit 2 ;;
+esac
+result

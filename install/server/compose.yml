@@ -66,6 +66,8 @@ services:
     command: [caddy, run, --config, /etc/caddy/caddy.json, --resume]
     restart: unless-stopped
     stop_grace_period: 35s # longer than the 30 seconds Caddy gives open requests
+    # When the config is replaced, waiting connections move to the new one instead of being reset.
+    sysctls: { net.ipv4.tcp_migrate_req: 1 }
     ports: ["80:80", "443:443", "443:443/udp"]
     volumes:
       - /opt/podnest/caddy.json:/etc/caddy/caddy.json:ro

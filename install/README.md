@@ -59,6 +59,7 @@ The scripts depend on this. Change both sides together.
 ```
 install/tests/clean-system.sh                           # three systems side by side, in containers
 PODNEST_THROWAWAY=yes install/tests/on-server.sh        # the whole life of an install, on this machine
+# and "on-server.sh before-restart", a restart of the server, then "on-server.sh after-restart"
 ```
 
 `on-server.sh` uses a stand-in for the Podnest image (`tests/stand-in`), and refuses to run where Podnest is
