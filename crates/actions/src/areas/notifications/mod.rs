@@ -12,7 +12,7 @@ use podnest_db::{
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, ModelTrait},
     values::{Json, Sealed},
 };
-use podnest_integrations::{notifications::Notifier, open};
+use podnest_integrations::{notifications::Notifier, open, providers};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -77,6 +77,7 @@ impl Action for CreateNotificationTarget {
             "name": clean_name(&self.name)?,
             "provider": self.provider,
             "events": self.events,
+            "settings": shown(&self.provider, &self.settings),
         });
         Ok(Change { after, ..Default::default() })
     }
@@ -182,6 +183,7 @@ impl Action for ChangeNotificationTarget {
         }
         if !self.settings.is_empty() {
             after["changed_settings"] = json!(self.settings.keys().collect::<Vec<_>>());
+            after["settings"] = shown(&row.provider, &self.settings);
         }
         Ok(Change { before: self.before(&row), after, warnings: Vec::new() })
     }
@@ -204,6 +206,7 @@ impl Action for ChangeNotificationTarget {
             row.events = Set(Json(json!(events)));
         }
         if !self.settings.is_empty() {
+            self.check_secrets(&old.provider, &settings)?;
             for (field, value) in &self.settings {
                 let before = match value {
                     Some(value) => settings.insert(field.clone(), Some(value.clone())),
@@ -226,6 +229,25 @@ impl Action for ChangeNotificationTarget {
 }
 
 impl ChangeNotificationTarget {
+    /// Whoever changes where messages go must know the secrets. Otherwise they could have a saved
+    /// password sent to a server of their own.
+    fn check_secrets(&self, provider: &str, saved: &Fields) -> Result<()> {
+        let text = |value: Option<&Option<Secret>>| value?.as_ref().map(|v| v.expose().to_owned());
+        let moves = self.settings.iter().any(|(field, value)| {
+            !is_secret(provider, field) && text(Some(value)) != text(saved.get(field))
+        });
+        let missing = saved.iter().find(|(field, value)| {
+            value.is_some() && is_secret(provider, field) && !self.settings.contains_key(*field)
+        });
+        match missing {
+            Some((field, _)) if moves => Err(Error::invalid(
+                field,
+                format!("Fill in {field} again. A saved secret is not sent to a changed address."),
+            )),
+            _ => Ok(()),
+        }
+    }
+
     /// Only what this change touches, so that undo refuses exactly when that was changed since.
     fn before(&self, row: &notification_targets::Model) -> Value {
         let mut before = json!({});
@@ -293,6 +315,20 @@ impl Action for DeleteNotificationTarget {
 pub fn read_settings(secrets: &SecretBox, row: &notification_targets::Model) -> Result<Fields> {
     let plain = secrets.open(row.settings_sealed.as_str(), &place(&row.id))?;
     serde_json::from_slice(&plain).internal()
+}
+
+/// Whether a field may never be shown. One that nobody knows any more may have been a secret.
+pub fn is_secret(provider: &str, field: &str) -> bool {
+    providers::<dyn Notifier>()
+        .find(|known| known.id == provider)
+        .and_then(|known| known.fields.iter().find(|known| known.id == field))
+        .is_none_or(|field| field.secret)
+}
+
+/// The settings that are not secret, so that a person sees where messages would go.
+fn shown(provider: &str, settings: &Fields) -> Value {
+    let open = settings.iter().filter(|(field, _)| !is_secret(provider, field));
+    open.map(|(field, value)| (field.clone(), json!(value.as_ref().map(Secret::expose)))).collect()
 }
 
 /// Opens the provider of a target.

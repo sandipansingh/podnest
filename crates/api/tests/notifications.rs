@@ -137,6 +137,43 @@ async fn secrets_are_never_shown() {
 }
 
 #[tokio::test]
+async fn a_saved_secret_does_not_go_to_a_new_address() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let mut gotify = new(&team);
+        gotify["provider"] = json!("gotify");
+        gotify["settings"] = json!({ "url": "https://push.example.com", "token": "hunter2" });
+        let made = web.call(&owner, "POST /notification-targets", gotify).await.is(200);
+        let one = format!("/notification-targets/{}", made["id"].as_str().unwrap());
+        let before = settings(&web, &one).await;
+        let edit = |settings: Value| json!({ "settings": settings });
+        let patch = format!("PATCH {one}");
+
+        let elsewhere = "https://thief.example.org";
+        let answer = web.call(&owner, &patch, edit(json!({ "url": elsewhere }))).await;
+        assert!(answer.fails(400, "invalid").contains("token"));
+        assert_eq!(settings(&web, &one).await, before);
+        // A form may send the old address along.
+        let same = edit(json!({ "url": "https://push.example.com" }));
+        web.call(&owner, &patch, same).await.is(200);
+
+        let both = edit(json!({ "url": elsewhere, "token": "hunter3" }));
+        let plan = web.call(&owner, &format!("{patch}?plan=true"), both.clone()).await;
+        assert!(plan.text.contains(elsewhere), "who approves it must see the address");
+        assert!(!plan.text.contains("hunter3"));
+        let changed = web.call(&owner, &patch, both.clone()).await.is(200);
+        assert_eq!(settings(&web, &one).await, both["settings"]);
+
+        // The old address and the old token come back together.
+        let id = changed["audit_event_id"].as_str().unwrap();
+        web.call(&owner, &format!("POST /audit-events/{id}/undo"), Value::Null).await.is(200);
+        assert_eq!(settings(&web, &one).await, before);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn wrong_input_is_explained() {
     both(|db| async move {
         let (web, team, owner, one) = start(db).await;

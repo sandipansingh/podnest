@@ -1185,7 +1185,7 @@
           },
           "settings": {
             "additionalProperties": {},
-            "description": "Only the fields that change. The others keep their values, and `null` empties one.",
+            "description": "Only the fields that change. The others keep their values, and `null` empties one. If one\nthat is not secret changes, such as the address, fill in the secret ones again too.",
             "propertyNames": {
               "type": "string"
             },
