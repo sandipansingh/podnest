@@ -1,5 +1,7 @@
 //! Servers, and what runs on them.
 
+mod tunnel;
+
 use axum::http::Method;
 use podnest_db::kinds::ServerKind;
 use serde::{Deserialize, Serialize};
@@ -84,7 +86,7 @@ pub struct Image {
 }
 
 pub fn routes() -> Routes {
-    Routes::new()
+    tunnel::add_to(Routes::new())
         .planned(later::crud::<Server, NewServer, EditServer>("/servers", "servers"))
         .planned([
             later::act::<Id>(Method::POST, "/servers/{id}/check", "Check that it can be used"),

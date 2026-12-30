@@ -158,14 +158,15 @@ async fn save(cx: &Cx, tx: &WriteTx, login: Option<&Login>) -> Result<()> {
     Ok(())
 }
 
-async fn target(tx: &WriteTx, server_id: &str) -> Result<Target> {
-    let server = servers::Entity::find_by_id(server_id).one(&**tx).await?;
+/// Whose server it is, for the permission check.
+pub async fn target(db: &impl ConnectionTrait, server_id: &str) -> Result<Target> {
+    let server = servers::Entity::find_by_id(server_id).one(db).await?;
     let server = server.ok_or_else(|| Error::not_found("server"))?;
     Ok(Target {
         team_id: match server.team_id {
             Some(team_id) => team_id,
             // It belongs to the whole install, so only the first team's Owner may change it.
-            None => instance_team(&**tx).await?,
+            None => instance_team(db).await?,
         },
         project_id: None,
         environment_id: None,
@@ -174,7 +175,8 @@ async fn target(tx: &WriteTx, server_id: &str) -> Result<Target> {
     })
 }
 
-fn check_server(server_id: &str) -> Result<()> {
+/// Refuses a server that cannot have a tunnel.
+pub fn check_server(server_id: &str) -> Result<()> {
     if server_id == LOCAL_SERVER {
         return Ok(());
     }
@@ -209,7 +211,7 @@ impl Action for SwitchTunnelOn {
     type Output = ();
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
-        target(tx, &self.server_id).await
+        target(&**tx, &self.server_id).await
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -244,7 +246,7 @@ impl Action for SwitchTunnelOff {
     type Output = ();
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
-        target(tx, &self.server_id).await
+        target(&**tx, &self.server_id).await
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
