@@ -1,0 +1,555 @@
+//! Routing with a real Caddy and real containers. Needs Docker.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    os::unix::fs::MetadataExt,
+    process::Command,
+    sync::atomic::{AtomicU32, Ordering},
+    time::{Duration, Instant},
+};
+
+use podnest_engine::routes::{Caddy, Site, SiteTarget, StaticPage, Tls};
+use reqwest::{Client, StatusCode, redirect::Policy};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+    time::{interval, sleep, timeout},
+};
+
+const CADDY: &str = "caddy:2.11.9-alpine";
+const PYTHON: &str = "python:3.14-alpine";
+
+/// Until the engine sends its first config. The same as install/server/caddy.json.
+const START: &str = r#"{"admin":{"listen":"unix//run/caddy/admin.sock"},"apps":{"http":{"grace_period":"30s","servers":{"start":{"listen":[":80"],"automatic_https":{"disable":true},"routes":[{"handle":[{"handler":"static_response","status_code":503,"headers":{"Retry-After":["5"]},"body":"Podnest is starting."}]}]}}}}}"#;
+
+/// Answers with its name. /slow takes 5 seconds, /stream sends two parts 2 seconds apart, /echo
+/// switches to a raw connection that repeats what it gets, as a WebSocket would.
+const APP: &str = r#"
+import sys, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+class App(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): pass
+    def do_GET(self):
+        if self.path == "/echo":
+            self.send_response(101)
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Upgrade", "websocket")
+            self.end_headers()
+            while data := self.connection.recv(1024): self.connection.sendall(data)
+            self.close_connection = True
+            return
+        if self.path == "/stream":
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(b"5\r\nfirst\r\n"); self.wfile.flush()
+            time.sleep(2)
+            self.wfile.write(b"6\r\nsecond\r\n0\r\n\r\n")
+            return
+        if self.path == "/slow": time.sleep(5)
+        body = sys.argv[1].encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Robots-Tag", "all")
+        self.end_headers()
+        self.wfile.write(body)
+class Server(ThreadingHTTPServer):
+    request_queue_size = 128
+Server(("0.0.0.0", 8080), App).serve_forever()
+"#;
+
+fn docker(args: &[&str]) -> String {
+    let out = Command::new("docker").args(args).output().expect("docker runs");
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "docker {}: {error}", args.join(" "));
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+/// One Caddy with its own networks and apps, all removed at the end.
+struct World {
+    id: String,
+    /// A range of 256 addresses for this world, cut into networks of 16.
+    range: u32,
+    networks: AtomicU32,
+    dir: tempfile::TempDir,
+    caddy: Caddy,
+}
+
+impl World {
+    async fn new() -> Self {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
+        let id = format!("rt{}x{count}", std::process::id());
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["run", "config", "data"] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        std::fs::write(dir.path().join("caddy.json"), START).unwrap();
+        let caddy =
+            Caddy::new(dir.path().join("run/admin.sock")).with_container(format!("{id}-caddy"));
+        let world = Self { id, range: count, networks: AtomicU32::new(0), dir, caddy };
+        world.network(&format!("{}-base", world.id));
+
+        // As the user running the tests, so that they can open the socket and clean up.
+        let owner = world.dir.path().metadata().unwrap();
+        let mount =
+            |from: &str, to: &str| format!("{}:{to}", world.dir.path().join(from).display());
+        docker(&[
+            "run",
+            "-d",
+            "--name",
+            &world.caddy_name(),
+            "--network",
+            &format!("{}-base", world.id),
+            "--user",
+            &format!("{}:{}", owner.uid(), owner.gid()),
+            "-p",
+            "127.0.0.1::80",
+            "-p",
+            "127.0.0.1::443",
+            "-v",
+            &mount("run", "/run/caddy"),
+            "-v",
+            &mount("config", "/config"),
+            "-v",
+            &mount("data", "/data"),
+            "-v",
+            &mount("caddy.json", "/etc/caddy/caddy.json:ro"),
+            CADDY,
+            "caddy",
+            "run",
+            "--config",
+            "/etc/caddy/caddy.json",
+            "--resume",
+        ]);
+        world.wait_for(StatusCode::SERVICE_UNAVAILABLE, "Podnest is starting.").await;
+        world
+    }
+
+    fn caddy_name(&self) -> String {
+        format!("{}-caddy", self.id)
+    }
+
+    fn environment(&self, name: &str) -> String {
+        format!("{}-{name}", self.id)
+    }
+
+    fn network(&self, name: &str) {
+        let part = self.networks.fetch_add(1, Ordering::Relaxed);
+        let subnet = format!("10.212.{}.{}/28", self.range * 2 + part / 16, part % 16 * 16);
+        docker(&["network", "create", "--label", &self.id, "--subnet", &subnet, name]);
+    }
+
+    /// Makes the environment's network, as `Host::ensure_network` does.
+    fn add_environment(&self, name: &str) {
+        self.network(&format!("podnest-{}", self.environment(name)));
+    }
+
+    /// Starts an app that answers with its own name, and waits until it listens.
+    async fn start_app(&self, environment: &str, name: &str, more: &[&str]) {
+        let container = format!("{}-{name}", self.id);
+        let network = format!("podnest-{}", self.environment(environment));
+        let mut args = vec!["run", "-d", "--name", &container, "--network", &network];
+        args.extend(more);
+        args.extend(["--label", &self.id, PYTHON, "python", "-c", APP, name]);
+        docker(&args);
+        for _ in 0..100 {
+            let ready = "import socket; socket.create_connection(('127.0.0.1', 8080), 1)";
+            let check =
+                Command::new("docker").args(["exec", &container, "python", "-c", ready]).output();
+            if check.unwrap().status.success() {
+                return;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        panic!("{name} did not start: {}", docker(&["logs", &container]));
+    }
+
+    fn app(&self, host: &str, environment: &str, name: &str) -> Site {
+        site(
+            host,
+            SiteTarget::App {
+                environment_id: self.environment(environment),
+                container: format!("{}-{name}", self.id),
+                port: 8080,
+            },
+        )
+    }
+
+    /// Docker picks new ports after a restart, so they are asked for each time.
+    fn port(&self, inside: u16) -> u16 {
+        let out = docker(&["port", &self.caddy_name(), &format!("{inside}/tcp")]);
+        out.lines().next().unwrap().rsplit_once(':').unwrap().1.parse().unwrap()
+    }
+
+    async fn get(&self, host: &str, path: &str) -> reqwest::Result<(StatusCode, String)> {
+        let answer = self.answer(host, path).await?;
+        Ok((answer.status(), answer.text().await?))
+    }
+
+    async fn answer(&self, host: &str, path: &str) -> reqwest::Result<reqwest::Response> {
+        let url = format!("http://127.0.0.1:{}{path}", self.port(80));
+        client().get(url).header("Host", host).send().await
+    }
+
+    async fn wait_for(&self, status: StatusCode, body: &str) {
+        let start = Instant::now();
+        loop {
+            let got = self.get("site.test", "/").await;
+            if matches!(&got, Ok((s, b)) if *s == status && b == body) {
+                return;
+            }
+            if start.elapsed() > Duration::from_secs(20) {
+                let logs = Command::new("docker").args(["logs", &self.caddy_name()]).output();
+                panic!("wanted {status} {body}, got {got:?}\n{logs:?}");
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// 50 requests a second while `work` runs. Returns the different answers seen.
+    async fn under_traffic(&self, work: impl Future<Output = ()>) -> BTreeSet<String> {
+        let url = format!("http://127.0.0.1:{}/", self.port(80));
+        let client = client();
+        let (stop, mut stopped) = tokio::sync::oneshot::channel::<()>();
+        let traffic = async {
+            let mut tick = interval(Duration::from_millis(20));
+            let mut requests = Vec::new();
+            loop {
+                tokio::select! {
+                    _ = &mut stopped => break,
+                    _ = tick.tick() => {
+                        let request = client.get(&url).header("Host", "site.test");
+                        requests.push(tokio::spawn(async move {
+                            let answer = request.send().await.map_err(|e| format!("{e:?}"))?;
+                            let status = answer.status();
+                            let body = answer.text().await.map_err(|e| format!("{e:?}"))?;
+                            if status == 200 { Ok(body) } else { Err(format!("{status} {body}")) }
+                        }));
+                    }
+                }
+            }
+            requests
+        };
+        let work = async {
+            work.await;
+            stop.send(()).unwrap();
+        };
+        let (requests, ()) = tokio::join!(traffic, work);
+        let (total, mut seen, mut failed) = (requests.len(), BTreeSet::new(), Vec::new());
+        for request in requests {
+            match request.await.unwrap() {
+                Ok(body) => drop(seen.insert(body)),
+                Err(error) => failed.push(error),
+            }
+        }
+        assert!(total > 50, "only {total} requests were made");
+        assert!(failed.is_empty(), "{} of {total} failed: {:?}", failed.len(), failed[0]);
+        seen
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let run = |args: &[&str]| Command::new("docker").args(args).output();
+        let list = |args: &[&str]| -> Vec<String> {
+            let out = run(args).map(|out| out.stdout).unwrap_or_default();
+            String::from_utf8_lossy(&out).split_whitespace().map(str::to_owned).collect()
+        };
+        let label = format!("label={}", self.id);
+        let _ = run(&["rm", "-f", "-v", &self.caddy_name()]);
+        for id in list(&["ps", "-aq", "--filter", &label]) {
+            let _ = run(&["rm", "-f", "-v", &id]);
+        }
+        for id in list(&["network", "ls", "-q", "--filter", &label]) {
+            let _ = run(&["network", "rm", &id]);
+        }
+    }
+}
+
+fn client() -> Client {
+    Client::builder()
+        .no_proxy()
+        .redirect(Policy::none())
+        .danger_accept_invalid_certs(true)
+        .timeout(Duration::from_secs(20))
+        .build()
+        .unwrap()
+}
+
+fn site(host: &str, to: SiteTarget) -> Site {
+    Site { host: host.into(), to, headers: BTreeMap::new() }
+}
+
+fn page(message: &str) -> SiteTarget {
+    SiteTarget::Page(StaticPage {
+        status: 503,
+        title: "Waking up".into(),
+        message: message.into(),
+        refresh_seconds: Some(2),
+    })
+}
+
+/// A world with one environment, "prod", that Caddy has joined, and one app in it.
+async fn world_with(app: &str) -> World {
+    let world = World::new().await;
+    world.add_environment("prod");
+    world.start_app("prod", app, &[]).await;
+    world.caddy.join(&world.environment("prod")).await.unwrap();
+    world.caddy.apply(&[world.app("site.test", "prod", app)], &Tls::Off).await.unwrap();
+    world.wait_for(StatusCode::OK, app).await;
+    world
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn switching_drops_no_request() {
+    let world = world_with("one").await;
+    world.start_app("prod", "two", &[]).await;
+    let seen = world
+        .under_traffic(async {
+            for name in ["two", "one", "two", "one", "two"] {
+                sleep(Duration::from_millis(1700)).await;
+                let sites = [world.app("site.test", "prod", name)];
+                world.caddy.apply(&sites, &Tls::Off).await.unwrap();
+            }
+            sleep(Duration::from_millis(1500)).await;
+        })
+        .await;
+    assert_eq!(seen, BTreeSet::from(["one".to_owned(), "two".to_owned()]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_request_survives_a_switch() {
+    let world = world_with("one").await;
+    world.start_app("prod", "two", &[]).await;
+    let (slow, ()) = tokio::join!(world.get("site.test", "/slow"), async {
+        sleep(Duration::from_secs(1)).await;
+        let sites = [world.app("site.test", "prod", "two")];
+        world.caddy.apply(&sites, &Tls::Off).await.unwrap();
+        world.wait_for(StatusCode::OK, "two").await;
+    });
+    assert_eq!(slow.unwrap(), (StatusCode::OK, "one".into()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_websocket_survives_a_switch() {
+    let world = world_with("one").await;
+    let mut socket = TcpStream::connect(("127.0.0.1", world.port(80))).await.unwrap();
+    let ask = "GET /echo HTTP/1.1\r\nHost: site.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n";
+    socket.write_all(ask.as_bytes()).await.unwrap();
+    let mut buffer = [0; 1024];
+    let size = socket.read(&mut buffer).await.unwrap();
+    assert!(buffer[..size].starts_with(b"HTTP/1.1 101"));
+
+    // Another site changes, which replaces the whole config.
+    let sites = [world.app("site.test", "prod", "one"), site("other.test", page("Hello"))];
+    world.caddy.apply(&sites, &Tls::Off).await.unwrap();
+    sleep(Duration::from_secs(2)).await;
+    socket.write_all(b"still here").await.unwrap();
+    let size = timeout(Duration::from_secs(5), socket.read(&mut buffer)).await.unwrap().unwrap();
+    assert_eq!(&buffer[..size], b"still here");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_streamed_answer_arrives_piece_by_piece() {
+    let world = world_with("one").await;
+    let mut answer = world.answer("site.test", "/stream").await.unwrap();
+    let start = Instant::now();
+    assert_eq!(answer.chunk().await.unwrap().unwrap(), "first");
+    assert!(start.elapsed() < Duration::from_secs(1), "the first part was held back");
+    assert_eq!(answer.chunk().await.unwrap().unwrap(), "second");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bad_config_keeps_the_old_one() {
+    let world = world_with("one").await;
+    // Refused by Podnest, before Caddy sees it.
+    let bad = [world.app("site.test", "prod", "one"), site("not a host", page("Hello"))];
+    let error = world.caddy.apply(&bad, &Tls::Off).await.unwrap_err();
+    assert!(error.public_message().contains("not a host"), "{error}");
+    // Refused by Caddy.
+    let unknown = serde_json::json!({ "admin": { "listen": "unix//run/caddy/admin.sock" }, "apps": { "http": { "servers": { "main": {
+        "listen": [":80"], "routes": [{ "handle": [{ "handler": "no_such_thing" }] }]
+    }}}}});
+    let error = world.caddy.load(&unknown).await.unwrap_err();
+    assert!(error.to_string().contains("no_such_thing"), "{error}");
+
+    assert_eq!(world.get("site.test", "/").await.unwrap(), (StatusCode::OK, "one".into()));
+    // The admin socket still works too.
+    world.caddy.apply(&[world.app("new.test", "prod", "one")], &Tls::Off).await.unwrap();
+    assert_eq!(world.get("new.test", "/").await.unwrap(), (StatusCode::OK, "one".into()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn routes_survive_a_caddy_restart() {
+    let world = world_with("one").await;
+    docker(&["kill", &world.caddy_name()]);
+    docker(&["start", &world.caddy_name()]);
+    world.wait_for(StatusCode::OK, "one").await;
+    world.caddy.apply(&[world.app("new.test", "prod", "one")], &Tls::Off).await.unwrap();
+    assert_eq!(world.get("new.test", "/").await.unwrap(), (StatusCode::OK, "one".into()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn joining_a_network_drops_no_request() {
+    let world = world_with("one").await;
+    for n in 0..20 {
+        world.add_environment(&format!("e{n}"));
+    }
+    let gateway = || docker(&["exec", &world.caddy_name(), "sh", "-c", "ip route | grep default"]);
+    let before = gateway();
+    world
+        .under_traffic(async {
+            for n in 0..20 {
+                world.caddy.join(&world.environment(&format!("e{n}"))).await.unwrap();
+                sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await;
+    // Visitors from outside are answered through this one, so it must stay.
+    assert_eq!(gateway(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn joining_twice_is_fine_and_a_missing_network_is_not() {
+    let world = world_with("one").await;
+    world.caddy.join(&world.environment("prod")).await.unwrap();
+    let error = world.caddy.join(&world.environment("nowhere")).await.unwrap_err();
+    assert_eq!(error.code(), "not_found");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_project_cannot_take_an_apps_visitors() {
+    let world = world_with("one").await;
+    world.add_environment("evil");
+    // Its alias is the name of the other project's container. `Host::start` refuses aliases with a
+    // dot, because Docker would prefer one that also spells out the network.
+    let alias = format!("{}-one", world.id);
+    world.start_app("evil", "thief", &["--network-alias", &alias]).await;
+    world.caddy.join(&world.environment("evil")).await.unwrap();
+    for _ in 0..20 {
+        // A new config each time, so that Caddy opens a new connection.
+        for host in ["a.test", "site.test"] {
+            world.caddy.apply(&[world.app(host, "prod", "one")], &Tls::Off).await.unwrap();
+            assert_eq!(world.get(host, "/").await.unwrap(), (StatusCode::OK, "one".into()));
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unknown_hosts_get_a_plain_404() {
+    let world = world_with("one").await;
+    let (status, body) = world.get("unknown.test", "/").await.unwrap();
+    assert_eq!((status, body.as_str()), (StatusCode::NOT_FOUND, "There is no site here."));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn apps_cannot_reach_caddys_admin() {
+    let world = world_with("one").await;
+    let app = format!("{}-one", world.id);
+    let look = format!(
+        "import os, socket
+for port in (80, 2019):
+    try: socket.create_connection(('{}', port), 2); print(port, 'open')
+    except OSError: print(port, 'closed')
+print('socket', os.path.exists('/run/caddy'))",
+        world.caddy_name()
+    );
+    let seen = docker(&["exec", &app, "python", "-c", &look]);
+    assert_eq!(seen, "80 open\n2019 closed\nsocket False");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_exact_name_wins_over_a_star() {
+    let world = world_with("one").await;
+    let sites = [
+        site("*.apps.test", page("Nothing under this name")),
+        world.app("shop.apps.test", "prod", "one"),
+    ];
+    world.caddy.apply(&sites, &Tls::Off).await.unwrap();
+    assert_eq!(world.get("shop.apps.test", "/").await.unwrap().1, "one");
+    let (status, body) = world.get("else.apps.test", "/").await.unwrap();
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(body.contains("Nothing under this name"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn text_from_people_stays_text() {
+    let world = World::new().await;
+    // Caddy would fill in {…}, and a browser would run <script>.
+    let text = r#"<script> {env.PATH} {file./etc/passwd} \{env.PATH} & "é""#;
+    let headers = BTreeMap::from([("X-Text".into(), r"{env.PATH} \{env.PATH} a\b".into())]);
+    let sites = [Site { host: "site.test".into(), to: page(text), headers }];
+    world.caddy.apply(&sites, &Tls::Off).await.unwrap();
+    let answer = world.answer("site.test", "/").await.unwrap();
+    assert_eq!(answer.headers()["x-text"], r"{env.PATH} \{env.PATH} a\b");
+    assert_eq!(answer.headers()["content-type"], "text/html; charset=utf-8");
+    assert_eq!(answer.headers()["cache-control"], "no-store");
+    let body = answer.text().await.unwrap();
+    assert!(
+        !body.contains("<script>") && !body.contains("/bin") && !body.contains("root:"),
+        "{body}"
+    );
+    assert!(body.contains("&#60;script&#62; &#123;env.PATH&#125;") && body.contains('é'), "{body}");
+    assert!(body.contains(r#"<meta http-equiv="refresh" content="2">"#), "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sites_headers_replace_the_apps() {
+    let world = world_with("one").await;
+    let mut app = world.app("site.test", "prod", "one");
+    app.headers.insert("X-Robots-Tag".into(), "noindex".into());
+    world.caddy.apply(&[app], &Tls::Off).await.unwrap();
+    let answer = world.answer("site.test", "/").await.unwrap();
+    let all: Vec<_> = answer.headers().get_all("x-robots-tag").iter().collect();
+    assert_eq!(all, ["noindex"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn https_works_and_http_leads_to_it() {
+    let world = world_with("one").await;
+    let sites = [
+        world.app("site.test", "prod", "one"),
+        site("www.site.test", SiteTarget::Redirect("site.test".into())),
+    ];
+    world.caddy.apply(&sites, &Tls::Internal).await.unwrap();
+
+    let address = ([127, 0, 0, 1], world.port(443)).into();
+    let client = Client::builder()
+        .no_proxy()
+        .redirect(Policy::none())
+        .danger_accept_invalid_certs(true)
+        .resolve("site.test", address)
+        .resolve("www.site.test", address)
+        .build()
+        .unwrap();
+    let get = async |host: &str, path: &str| {
+        // The certificate is made in the first moments.
+        for _ in 0..50 {
+            let url = format!("https://{host}:{}{path}", address.port());
+            if let Ok(answer) = client.get(url).send().await {
+                return answer;
+            }
+            sleep(Duration::from_millis(200)).await;
+        }
+        panic!("{host} has no certificate");
+    };
+    assert_eq!(get("site.test", "/").await.text().await.unwrap(), "one");
+    let moved = get("www.site.test", "/a?b=c").await;
+    assert_eq!(moved.status(), StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(moved.headers()["location"], "https://site.test/a?b=c");
+
+    let plain = world.answer("site.test", "/a?b=c").await.unwrap();
+    assert_eq!(plain.status(), StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(plain.headers()["location"], "https://site.test/a?b=c");
+    let (status, body) = world.get("unknown.test", "/").await.unwrap();
+    assert_eq!((status, body.as_str()), (StatusCode::NOT_FOUND, "There is no site here."));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_caddy_that_is_down_is_named() {
+    let caddy = Caddy::new("/nowhere/admin.sock".into());
+    let error = caddy.apply(&[], &Tls::Off).await.unwrap_err();
+    assert!(error.to_string().contains("/nowhere/admin.sock"), "{error}");
+}
