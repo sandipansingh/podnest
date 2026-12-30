@@ -1,10 +1,12 @@
 mod common;
 
+use std::os::unix::fs::PermissionsExt;
+
 use common::Web;
 use podnest_actions::testing::Team;
 use podnest_db::{
-    entities::jobs,
-    sea_orm::{EntityTrait, PaginatorTrait},
+    entities::{jobs, servers},
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, PaginatorTrait},
     testing::both,
 };
 use serde_json::{Value, json};
@@ -81,6 +83,80 @@ async fn the_version_page_shows_how_the_last_update_went() {
 
         let member = web.session(&team.member).await;
         web.call(&member, "GET /system/version", Value::Null).await.is(200);
+    })
+    .await;
+}
+
+async fn finding(web: &Web, cookie: &str, name: &str) -> Value {
+    let list = web.call(cookie, "GET /system/doctor", Value::Null).await.is(200);
+    let mut found = list.as_array().unwrap().iter().filter(|finding| finding["name"] == name);
+    let finding = found.next().unwrap_or_else(|| panic!("no {name} in {list}")).clone();
+    assert!(found.next().is_none(), "{name} is there twice");
+    // Whoever reads a problem must also learn what to do about it.
+    assert_eq!(finding["ok"] == false, finding["fix"].is_string(), "{finding}");
+    assert!(!finding["message"].as_str().unwrap().is_empty());
+    assert_eq!(finding["can_fix"], false);
+    finding
+}
+
+#[tokio::test]
+async fn the_doctor_finds_what_is_wrong_and_says_what_to_do() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let owner = web.session(&team.owner).await;
+
+        // No engine runs in this test.
+        let engine = finding(&web, &owner, "engine").await;
+        assert!(engine["fix"].as_str().unwrap().contains("docker restart podnest-engine"));
+
+        assert_eq!(finding(&web, &owner, "key_file").await["ok"], false);
+        let key = web.folder.path().join("secret.key");
+        std::fs::write(&key, "key").unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(finding(&web, &owner, "key_file").await["ok"], true);
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let open = finding(&web, &owner, "key_file").await;
+        assert!(open["fix"].as_str().unwrap().contains("chmod 600"), "{open}");
+
+        assert_eq!(finding(&web, &owner, "update").await["ok"], true);
+        let failed = json!({ "state": "failed", "tried": "0.2.0", "message": "It crashed." });
+        std::fs::write(web.folder.path().join("update-status.json"), failed.to_string()).unwrap();
+        let update = finding(&web, &owner, "update").await;
+        assert!(update["message"].as_str().unwrap().contains("It crashed."), "{update}");
+
+        assert_eq!(finding(&web, &owner, "jobs").await["ok"], true);
+        web.call(&owner, "POST /system/update", Value::Null).await.is(200);
+        assert_eq!(finding(&web, &owner, "jobs").await["ok"], true);
+        team.clock.advance(std::time::Duration::from_secs(60 * 60));
+        let owner = web.session(&team.owner).await;
+        assert_eq!(finding(&web, &owner, "jobs").await["ok"], false);
+
+        assert_eq!(finding(&web, &owner, "servers").await["ok"], true);
+        let tx = db.begin_write().await.unwrap();
+        let mut server = servers::Entity::find_by_id("srv_local")
+            .one(&*tx)
+            .await
+            .unwrap()
+            .unwrap()
+            .into_active_model();
+        server.status = Set("unreachable".to_owned());
+        server.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let lost = finding(&web, &owner, "servers").await;
+        assert!(lost["message"].as_str().unwrap().contains("This server"), "{lost}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_the_first_team_sees_the_doctor() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let other = Team::add(&web.cx, "other").await;
+        let (member, stranger) = (web.session(&team.member).await, web.session(&other.owner).await);
+        web.call(&member, "GET /system/doctor", Value::Null).await.is(200);
+        web.call(&stranger, "GET /system/doctor", Value::Null).await.fails(404, "not_found");
+        web.call("", "GET /system/doctor", Value::Null).await.fails(401, "signed_out");
     })
     .await;
 }

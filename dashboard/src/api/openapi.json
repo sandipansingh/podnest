@@ -1995,6 +1995,40 @@
         ],
         "type": "object"
       },
+      "Finding": {
+        "description": "One thing that was checked.",
+        "properties": {
+          "can_fix": {
+            "description": "Whether Podnest can do that by itself, with `POST /system/doctor/{name}/fix`.",
+            "type": "boolean"
+          },
+          "fix": {
+            "description": "What to do about it. Empty if nothing is wrong.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "description": "What was found, for people.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Always the same word for the same check, such as `disk_space`.",
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "ok",
+          "message",
+          "can_fix"
+        ],
+        "type": "object"
+      },
       "FirstCode": {
         "properties": {
           "code": {
@@ -20231,45 +20265,118 @@
     },
     "/system/doctor": {
       "get": {
-        "operationId": "get_system_doctor",
+        "operationId": "read_doctor",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
                   "items": {
-                    "properties": {
-                      "fix": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "message": {
-                        "type": "string"
-                      },
-                      "name": {
-                        "type": "string"
-                      },
-                      "ok": {
-                        "type": "boolean"
-                      }
-                    },
-                    "required": [
-                      "name",
-                      "ok",
-                      "message"
-                    ],
-                    "type": "object"
+                    "$ref": "#/components/schemas/Finding"
                   },
                   "type": "array"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Look for problems, with a fix for each",
+        "summary": "Look for problems, with a fix for each"
+      }
+    },
+    "/system/doctor/{name}/fix": {
+      "post": {
+        "operationId": "post_system_doctor_name_fix",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Id"
+                    },
+                    {
+                      "properties": {
+                        "audit_event_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "audit_event_id"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Let Podnest fix a problem by itself",
         "x-podnest-planned": true
       }
     },
