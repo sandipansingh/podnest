@@ -230,7 +230,11 @@ mod tests {
     /// The engines have no web address to stand in for, so this runs a real one.
     #[test]
     fn postgres_works() {
-        let db = DbSpec { username: "sh-op".into(), database: "my-\"shop".into(), ..sample("17-alpine") };
+        let db = DbSpec {
+            username: "sh-op".into(),
+            database: "my-\"shop".into(),
+            ..sample("17-alpine")
+        };
         let password = db.password.expose();
         let container = Container::start(&db);
         let query = |sql: &str| container.query(&db, password, sql).unwrap();

@@ -179,7 +179,8 @@ impl Hetzner {
             return Ok(key.id);
         }
         // The name must be unique too, and the end of a key is.
-        let end: String = wanted.chars().rev().filter(char::is_ascii_alphanumeric).take(8).collect();
+        let end: String =
+            wanted.chars().rev().filter(char::is_ascii_alphanumeric).take(8).collect();
         let body = json!({ "name": format!("podnest-{end}"), "public_key": public_key });
         let request = self.request(Method::POST, &["ssh_keys"])?.json(&body);
         Ok(self.http.json::<SshKeyAnswer>(request).await?.ssh_key.id)
@@ -392,9 +393,7 @@ mod tests {
             { "id": 1, "name": "fsn1", "city": "Falkenstein", "country": "DE" },
         ]});
         on(&server, "GET", "/locations", 200, locations).await;
-        let price = |location: &str| {
-            json!({ "location": location, "price_monthly": { "net": "3.7900000000", "gross": "4.5101" } })
-        };
+        let price = |location: &str| json!({ "location": location, "price_monthly": { "net": "3.7900000000", "gross": "4.5101" } });
         let size = |name: &str, places: Value| {
             json!({
                 "id": 1, "name": name, "cores": 2, "memory": 4.0, "disk": 40,
@@ -402,9 +401,7 @@ mod tests {
                 "locations": places,
             })
         };
-        let place = |name: &str, old: Value, available: bool| {
-            json!({ "name": name, "deprecation": old, "available": available })
-        };
+        let place = |name: &str, old: Value, available: bool| json!({ "name": name, "deprecation": old, "available": available });
         let old = json!({ "announced": "2026-01-01T00:00:00Z" });
         let sizes = json!({ "server_types": [
             size("cx23", json!([place("fsn1", json!(null), true), place("nbg1", json!(null), false)])),

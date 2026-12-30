@@ -270,7 +270,8 @@ mod tests {
     #[tokio::test]
     async fn an_address_replaces_the_old_ones() {
         let server = MockServer::start().await;
-        let old = json!([{ "id": "r1", "content": "1.1.1.1" }, { "id": "r2", "content": "2.2.2.2" }]);
+        let old =
+            json!([{ "id": "r1", "content": "1.1.1.1" }, { "id": "r2", "content": "2.2.2.2" }]);
         existing(&server, "A", old).await;
         accept_changes(&server).await;
         cloudflare(&server).put(&zone(), &record(RecordKind::A, "2.2.2.2")).await.unwrap();
