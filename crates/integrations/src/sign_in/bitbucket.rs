@@ -2,7 +2,7 @@
 //!
 //! Atlassian said that Bitbucket has no PKCE (BCLOUD-23469). Podnest sends it all the same: a
 //! provider has to ignore what it does not know, and it protects as soon as Bitbucket has it. Until
-//! then the state and the client secret are what protects a sign-in.
+//! then, somebody who steals an unused code could use it in a sign-in of their own.
 
 use async_trait::async_trait;
 use podnest_core::{Error, Result};
