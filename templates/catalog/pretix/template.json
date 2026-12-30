@@ -1,0 +1,89 @@
+{
+  "slug": "pretix",
+  "name": "Pretix",
+  "description": "Ticket shop application for conferences, festivals, concerts, tech events, shows, workshops, etc.",
+  "category": "ticketing",
+  "tags": [
+    "ticketing",
+    "events",
+    "e-commerce"
+  ],
+  "docs": "https://docs.pretix.eu/",
+  "version": "2026.8.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/pretix",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "secret_key",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "PRETIX_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "PRETIX_SECRET_KEY",
+      "value": "${secret_key}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "PRETIX_INSTANCE_NAME",
+      "value": "pretix"
+    },
+    {
+      "name": "PRETIX_CURRENCY",
+      "value": "EUR"
+    },
+    {
+      "name": "PRETIX_MAIL_FROM",
+      "value": "tickets@example.com"
+    },
+    {
+      "name": "PRETIX_MAIL_HOST",
+      "value": "localhost"
+    },
+    {
+      "name": "PRETIX_MAIL_PORT",
+      "value": "25"
+    },
+    {
+      "name": "PRETIX_MAIL_USER",
+      "value": ""
+    },
+    {
+      "name": "PRETIX_MAIL_PASSWORD",
+      "value": ""
+    },
+    {
+      "name": "PRETIX_MAIL_TLS",
+      "value": "false"
+    }
+  ],
+  "web": [
+    {
+      "service": "pretix",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,15 @@
+# Changed by Podnest's converter from dokploy blueprints/couchdb (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  couchdb:
+    image: couchdb:latest
+    expose:
+      - "5984"
+    volumes:
+      - couchdb-data:/opt/couchdb/data
+    environment:
+      - COUCHDB_USER=${COUCHDB_USER}
+      - COUCHDB_PASSWORD=${COUCHDB_PASSWORD}
+    restart: unless-stopped
+volumes:
+  couchdb-data:
+    driver: local

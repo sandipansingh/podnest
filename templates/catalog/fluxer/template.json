@@ -1,0 +1,202 @@
+{
+  "slug": "fluxer",
+  "name": "Fluxer",
+  "description": "Fluxer is a self-hosted, scalable chat and community platform.",
+  "category": "chat",
+  "tags": [
+    "chat",
+    "community",
+    "communication"
+  ],
+  "docs": "https://github.com/fluxerapp",
+  "version": "1.0.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/fluxer",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "FLUXER_DOMAIN",
+      "make": "domain"
+    },
+    {
+      "name": "FLUXER_PUBLIC_SCHEME",
+      "value": "http"
+    },
+    {
+      "name": "FLUXER_PUBLIC_PORT",
+      "value": "80"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "MEILI_MASTER_KEY",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "FLUXER_S3_ACCESS_KEY",
+      "value": "fluxer"
+    },
+    {
+      "name": "FLUXER_S3_SECRET_KEY",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "FLUXER_SUDO_MODE_SECRET",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "FLUXER_CONNECTION_INITIATION_SECRET",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "FLUXER_GATEWAY_RPC_AUTH_TOKEN",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "FLUXER_MEDIA_PROXY_SECRET_KEY",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "FLUXER_ADMIN_SECRET_KEY_BASE",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "FLUXER_ADMIN_OAUTH_CLIENT_SECRET",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "FLUXER_ERLANG_COOKIE",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "FLUXER_PROFILE_PSEUDONYM_SECRET",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "FLUXER_MEDIA_PROXY_UPLOAD_RELAY_SECRET_BASE64",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "FLUXER_VAPID_PUBLIC_KEY",
+      "value": ""
+    },
+    {
+      "name": "FLUXER_VAPID_PRIVATE_KEY",
+      "value": ""
+    },
+    {
+      "name": "FLUXER_VAPID_EMAIL",
+      "value": "admin@example.com"
+    },
+    {
+      "name": "LIVEKIT_API_KEY",
+      "value": "fluxer"
+    },
+    {
+      "name": "LIVEKIT_API_SECRET",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "FLUXER_PASSKEY_RP_NAME",
+      "value": "Fluxer"
+    },
+    {
+      "name": "FLUXER_PASSKEY_RP_ID",
+      "value": "${FLUXER_DOMAIN}"
+    },
+    {
+      "name": "FLUXER_PASSKEY_ADDITIONAL_ALLOWED_ORIGINS",
+      "value": "http://${FLUXER_DOMAIN}"
+    },
+    {
+      "name": "FLUXER_EMAIL_ENABLED",
+      "value": "false"
+    },
+    {
+      "name": "FLUXER_EMAIL_PROVIDER",
+      "value": "none"
+    },
+    {
+      "name": "FLUXER_EMAIL_FROM_EMAIL",
+      "value": "noreply@example.com"
+    },
+    {
+      "name": "FLUXER_EMAIL_FROM_NAME",
+      "value": "Fluxer"
+    },
+    {
+      "name": "FLUXER_EMAIL_SMTP_HOST",
+      "value": ""
+    },
+    {
+      "name": "FLUXER_EMAIL_SMTP_PORT",
+      "value": "587"
+    },
+    {
+      "name": "FLUXER_EMAIL_SMTP_USERNAME",
+      "value": ""
+    },
+    {
+      "name": "FLUXER_EMAIL_SMTP_PASSWORD",
+      "value": ""
+    },
+    {
+      "name": "FLUXER_EMAIL_SMTP_SECURE",
+      "value": "true"
+    },
+    {
+      "name": "FLUXER_CAPTCHA_ENABLED",
+      "value": "false"
+    },
+    {
+      "name": "FLUXER_CAPTCHA_PROVIDER",
+      "value": "none"
+    },
+    {
+      "name": "FLUXER_DISCOVERY_ENABLED",
+      "value": "true"
+    },
+    {
+      "name": "FLUXER_KLIPY_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "FLUXER_REGISTRY",
+      "make": "input"
+    },
+    {
+      "name": "FLUXER_IMAGE_TAG",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "caddy",
+      "port": 80,
+      "domain": "FLUXER_DOMAIN",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

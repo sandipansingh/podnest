@@ -1,0 +1,53 @@
+{
+  "slug": "parseable",
+  "name": "Parseable",
+  "description": "Fast observability and log analytics platform on object storage",
+  "category": "observability",
+  "tags": [
+    "observability",
+    "logging",
+    "analytics",
+    "monitoring"
+  ],
+  "docs": "https://www.parseable.com/docs",
+  "version": "v1.6.5",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/parseable",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "parseable_username",
+      "make": "username"
+    },
+    {
+      "name": "parseable_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "PARSEABLE_USERNAME",
+      "value": "${parseable_username}"
+    },
+    {
+      "name": "PARSEABLE_PASSWORD",
+      "value": "${parseable_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "parseable",
+      "port": 8000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,99 @@
+{
+  "slug": "notifuse",
+  "name": "Notifuse",
+  "description": "Self-hosted email marketing and automation platform with built-in cookieless web analytics.",
+  "category": "email",
+  "tags": [
+    "email",
+    "newsletter",
+    "marketing",
+    "automation",
+    "smtp",
+    "analytics",
+    "self-hosted"
+  ],
+  "docs": "https://docs.notifuse.com/self-hosting/installation",
+  "version": "v44.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/notifuse.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_NOTIFUSE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_NOTIFUSE_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_NOTIFUSE}"
+    },
+    {
+      "name": "SERVICE_URL_NOTIFUSE",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_NOTIFUSE}"
+    },
+    {
+      "name": "SERVICE_REALBASE64_64_NOTIFUSE",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "NOTIFUSE_ROOT_EMAIL",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "NOTIFUSE_SMTP_HOST",
+      "make": "input"
+    },
+    {
+      "name": "NOTIFUSE_SMTP_PORT",
+      "make": "input"
+    },
+    {
+      "name": "NOTIFUSE_SMTP_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "NOTIFUSE_SMTP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "NOTIFUSE_SMTP_FROM_EMAIL",
+      "make": "input"
+    },
+    {
+      "name": "NOTIFUSE_SMTP_FROM_NAME",
+      "make": "input"
+    },
+    {
+      "name": "NOTIFUSE_SMTP_EHLO_HOSTNAME",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "notifuse",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_NOTIFUSE",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/notifuse"
+  }
+}

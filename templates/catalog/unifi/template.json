@@ -1,0 +1,29 @@
+{
+  "slug": "unifi",
+  "name": "Unifi Network",
+  "description": "Unifi Network is an open-source enterprise network management platform for wireless networks.",
+  "category": "self-hosted",
+  "tags": [
+    "self-hosted",
+    "networking"
+  ],
+  "docs": "https://help.ui.com/hc/en-us/articles/360012282453-Self-Hosting-a-UniFi-Network-Server",
+  "version": "11.6.6",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/unifi",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [],
+  "web": [],
+  "files": [
+    {
+      "path": "init-mongo.sh",
+      "content": "#!/bin/bash\nmongo <<EOF\nuse unifi\ndb.createUser({\nuser: \"unifi\",\npwd: \"unifi_password\",\nroles: [\n    { db: \"unifi\", role: \"dbOwner\" },\n    { db: \"unifi_stat\", role: \"dbOwner\" }\n]\n})\nEOF \n"
+    }
+  ]
+}

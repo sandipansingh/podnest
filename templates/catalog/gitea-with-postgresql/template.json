@@ -1,0 +1,59 @@
+{
+  "slug": "gitea-with-postgresql",
+  "name": "Gitea With Postgresql",
+  "description": "Gitea is a self-hosted, lightweight Git service, offering version control, collaboration, and code hosting.",
+  "category": "git",
+  "tags": [
+    "version control",
+    "collaboration",
+    "code",
+    "hosting",
+    "lightweight",
+    "postgresql"
+  ],
+  "docs": "https://docs.gitea.com",
+  "version": "28.4.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/gitea-with-postgresql.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_GITEA",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_GITEA_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_GITEA}"
+    },
+    {
+      "name": "POSTGRESQL_DATABASE",
+      "make": "input",
+      "value": "gitea"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRESQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRESQL",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "gitea",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_GITEA",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,134 @@
+{
+  "slug": "firefly-iii",
+  "name": "Firefly III",
+  "description": "Firefly III is a personal finance manager for tracking budgets and expenses. Self-host it on your own server with Dokploy, which deploys Firefly III as a Docker Compose service in a few clicks.",
+  "category": "finance",
+  "tags": [
+    "finance",
+    "budgeting",
+    "self-hosted"
+  ],
+  "docs": "https://docs.firefly-iii.org/",
+  "version": "6.6.3",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/firefly-iii",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "app_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "db_name",
+      "value": "firefly"
+    },
+    {
+      "name": "db_user",
+      "value": "firefly"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "cron_token",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "site_owner",
+      "make": "email"
+    },
+    {
+      "name": "timezone",
+      "value": "UTC"
+    },
+    {
+      "name": "default_language",
+      "value": "en_US"
+    },
+    {
+      "name": "default_locale",
+      "value": "equal"
+    },
+    {
+      "name": "APP_KEY",
+      "value": "base64:${app_key}"
+    },
+    {
+      "name": "APP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "TRUSTED_PROXIES",
+      "value": "**"
+    },
+    {
+      "name": "TZ",
+      "value": "${timezone}"
+    },
+    {
+      "name": "SITE_OWNER",
+      "value": "${site_owner}"
+    },
+    {
+      "name": "DEFAULT_LANGUAGE",
+      "value": "${default_language}"
+    },
+    {
+      "name": "DEFAULT_LOCALE",
+      "value": "${default_locale}"
+    },
+    {
+      "name": "DB_DATABASE",
+      "value": "${db_name}"
+    },
+    {
+      "name": "DB_USERNAME",
+      "value": "${db_user}"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "STATIC_CRON_TOKEN",
+      "value": "${cron_token}"
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "value": "${db_name}"
+    },
+    {
+      "name": "MYSQL_USER",
+      "value": "${db_user}"
+    },
+    {
+      "name": "MYSQL_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "MYSQL_RANDOM_ROOT_PASSWORD",
+      "value": "yes"
+    }
+  ],
+  "web": [
+    {
+      "service": "firefly-iii",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,13 @@
+# Changed by Podnest's converter from dokploy blueprints/wbo (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  wbo:
+    image: lovasoa/wbo:v2.18.61
+    restart: unless-stopped
+    expose:
+      - "80"
+    environment:
+      - WBO_IP_SOURCE=x-forwarded-for
+    volumes:
+      - wbo-data:/opt/app/server-data
+volumes:
+  wbo-data: null

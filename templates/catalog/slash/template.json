@@ -1,0 +1,64 @@
+{
+  "slug": "slash",
+  "name": "Slash",
+  "description": "Slash is a modern, self-hosted bookmarking service and link shortener that helps you organize and share your favorite links.",
+  "category": "bookmarks",
+  "tags": [
+    "bookmarks",
+    "link-shortener",
+    "self-hosted"
+  ],
+  "docs": "https://github.com/yourselfhosted/slash/wiki",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/slash",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "db_user",
+      "value": "slash"
+    },
+    {
+      "name": "db_name",
+      "value": "slash"
+    },
+    {
+      "name": "DB_USER",
+      "value": "${db_user}"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "DB_NAME",
+      "value": "${db_name}"
+    }
+  ],
+  "web": [
+    {
+      "service": "slash-app",
+      "port": 5231,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/slash.yaml"
+  }
+}

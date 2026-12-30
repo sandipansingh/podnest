@@ -1,0 +1,78 @@
+{
+  "slug": "paperless-ngx",
+  "name": "Paperless-ngx",
+  "description": "Paperless-ngx is a document management system that turns scanned paperwork into a searchable archive. Self-host it on your own server with Dokploy, which deploys Paperless-ngx as a Docker Compose service in a few clicks.",
+  "category": "documents",
+  "tags": [
+    "documents",
+    "ocr",
+    "productivity",
+    "self-hosted"
+  ],
+  "docs": "https://docs.paperless-ngx.com/",
+  "version": "2.20.15",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/paperless-ngx",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "paperless_secret_key",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "paperless_url",
+      "value": "http://${main_domain}"
+    },
+    {
+      "name": "paperless_timezone",
+      "value": "UTC"
+    },
+    {
+      "name": "paperless_ocr_language",
+      "value": "eng"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "PAPERLESS_SECRET_KEY",
+      "value": "${paperless_secret_key}"
+    },
+    {
+      "name": "PAPERLESS_URL",
+      "value": "${paperless_url}"
+    },
+    {
+      "name": "PAPERLESS_TIME_ZONE",
+      "value": "${paperless_timezone}"
+    },
+    {
+      "name": "PAPERLESS_OCR_LANGUAGE",
+      "value": "${paperless_ocr_language}"
+    }
+  ],
+  "web": [
+    {
+      "service": "paperless-ngx",
+      "port": 8000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

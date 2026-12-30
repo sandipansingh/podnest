@@ -1,0 +1,42 @@
+{
+  "slug": "filebrowser",
+  "name": "File Browser",
+  "description": "Filebrowser is a standalone file manager for uploading, deleting, previewing, renaming, and editing files, with support for multiple users, each with their own directory.",
+  "category": "file-manager",
+  "tags": [
+    "file-manager",
+    "storage"
+  ],
+  "docs": "https://filebrowser.org/",
+  "version": "2.31.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/filebrowser",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "FB_BASEURL",
+      "value": "/filebrowser"
+    }
+  ],
+  "web": [
+    {
+      "service": "filebrowser",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/filebrowser.yaml"
+  }
+}

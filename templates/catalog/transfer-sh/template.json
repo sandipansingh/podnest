@@ -1,0 +1,47 @@
+{
+  "slug": "transfer-sh",
+  "name": "Transfer.sh",
+  "description": "Transfer.sh is easy file sharing from the command line and the web: upload a file and get a shareable download link. Uploaded files are stored in a persistent volume.",
+  "category": "file-sharing",
+  "tags": [
+    "file-sharing",
+    "upload"
+  ],
+  "docs": "",
+  "version": "1.7.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/transfer-sh",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "auth_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "HTTP_AUTH_USER",
+      "value": "admin"
+    },
+    {
+      "name": "HTTP_AUTH_PASS",
+      "value": "${auth_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "transfer-sh",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,115 @@
+{
+  "slug": "openpanel",
+  "name": "OpenPanel",
+  "description": "An open-source web and product analytics platform that combines the power of Mixpanel with the ease of Plausible and one of the best Google Analytics replacements.",
+  "category": "analytics",
+  "tags": [
+    "analytics"
+  ],
+  "docs": "https://openpanel.dev/docs",
+  "version": "2.2.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/openpanel",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "cookie_secret",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "redis_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "DASHBOARD_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "API_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}/api"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "openpanel"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "openpanel"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "REDIS_PASSWORD",
+      "value": "${redis_password}"
+    },
+    {
+      "name": "COOKIE_SECRET",
+      "value": "${cookie_secret}"
+    },
+    {
+      "name": "ALLOW_REGISTRATION",
+      "value": "true"
+    },
+    {
+      "name": "ALLOW_INVITATION",
+      "value": "true"
+    },
+    {
+      "name": "EMAIL_SENDER",
+      "value": ""
+    },
+    {
+      "name": "RESEND_API_KEY",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "op-dashboard",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    },
+    {
+      "service": "op-api",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/api"
+    }
+  ],
+  "files": [
+    {
+      "path": "clickhouse_config/op-config.xml",
+      "content": "<clickhouse>\n    <logger>\n        <level>warning</level>\n        <console>true</console>\n    </logger>\n    <keep_alive_timeout>10</keep_alive_timeout>\n    <!-- Stop all the unnecessary logging -->\n    <query_thread_log remove=\"remove\"/>\n    <query_log remove=\"remove\"/>\n    <text_log remove=\"remove\"/>\n    <trace_log remove=\"remove\"/>\n    <metric_log remove=\"remove\"/>\n    <asynchronous_metric_log remove=\"remove\"/>\n    <session_log remove=\"remove\"/>\n    <part_log remove=\"remove\"/>\n    <listen_host>0.0.0.0</listen_host>\n    <interserver_listen_host>0.0.0.0</interserver_listen_host>\n    <interserver_http_host>op-ch</interserver_http_host>\n    <!-- Disable cgroup memory observer -->\n    <cgroups_memory_usage_observer_wait_time>0</cgroups_memory_usage_observer_wait_time>\n    <!-- Not used anymore, but kept for backwards compatibility -->\n    <macros>\n        <shard>1</shard>\n        <replica>replica1</replica>\n        <cluster>openpanel_cluster</cluster>\n    </macros>\n</clickhouse>\n"
+    },
+    {
+      "path": "clickhouse_users/op-user-config.xml",
+      "content": "<clickhouse>\n    <profiles>\n        <default>\n            <log_queries>0</log_queries>\n            <log_query_threads>0</log_query_threads>\n        </default>\n    </profiles>\n</clickhouse>\n"
+    },
+    {
+      "path": "clickhouse_init/1_init-db.sql",
+      "content": "CREATE DATABASE IF NOT EXISTS openpanel;\n"
+    }
+  ],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/openpanel.yaml"
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "slug": "dumbassets",
+  "name": "DumbAssets",
+  "description": "DumbAssets is a simple, self-hosted asset tracking service with no database or authentication required.",
+  "category": "asset-tracking",
+  "tags": [
+    "asset-tracking",
+    "self-hosted",
+    "simple"
+  ],
+  "docs": "https://github.com/dumbwareio/dumbassets",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/dumbassets",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "default_pin",
+      "make": "password",
+      "length": 4
+    },
+    {
+      "name": "NODE_ENV",
+      "value": "production"
+    },
+    {
+      "name": "DEBUG",
+      "value": "false"
+    },
+    {
+      "name": "SITE_TITLE",
+      "value": "DumbAssets"
+    },
+    {
+      "name": "BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "DUMBASSETS_PIN",
+      "value": "${default_pin}"
+    },
+    {
+      "name": "ALLOWED_ORIGINS",
+      "value": "*"
+    },
+    {
+      "name": "DEMO_MODE",
+      "value": "false"
+    },
+    {
+      "name": "APPRISE_URL",
+      "value": ""
+    },
+    {
+      "name": "CURRENCY_CODE",
+      "value": "USD"
+    },
+    {
+      "name": "CURRENCY_LOCALE",
+      "value": "en-US"
+    }
+  ],
+  "web": [
+    {
+      "service": "dumbassets",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

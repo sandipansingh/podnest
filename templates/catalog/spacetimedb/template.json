@@ -1,0 +1,35 @@
+{
+  "slug": "spacetimedb",
+  "name": "SpacetimeDB",
+  "description": "SpacetimeDB is a relational database with a built-in server runtime. Clients connect directly to the database and run server-side logic (modules) inside it, making it ideal for real-time multiplayer games, chat and collaborative applications without a separate backend.",
+  "category": "database",
+  "tags": [
+    "database",
+    "realtime",
+    "backend"
+  ],
+  "docs": "https://spacetimedb.com/docs",
+  "version": "v2.6.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/spacetimedb",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "spacetimedb",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

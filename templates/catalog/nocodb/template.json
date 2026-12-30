@@ -1,0 +1,47 @@
+{
+  "slug": "nocodb",
+  "name": "Nocodb",
+  "description": "NocoDB is an open source Airtable alternative. Turns any MySQL, PostgreSQL, SQL Server, SQLite & MariaDB into a smart-spreadsheet.",
+  "category": "productivity",
+  "tags": [
+    "nocodb",
+    "airtable",
+    "mysql",
+    "postgresql",
+    "sqlserver",
+    "sqlite",
+    "mariadb"
+  ],
+  "docs": "https://nocodb.com/",
+  "version": "2026.10.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/nocodb.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_NOCODB",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_NOCODB_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_NOCODB}"
+    }
+  ],
+  "web": [
+    {
+      "service": "nocodb",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_NOCODB",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/nocodb"
+  }
+}

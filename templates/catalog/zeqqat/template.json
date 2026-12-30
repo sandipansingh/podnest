@@ -1,0 +1,107 @@
+{
+  "slug": "zeqqat",
+  "name": "Zeqqat",
+  "description": "Give AI agents access to your Dokploy without handing them your API key. Per-tool permissions, team roles and a full log of every call.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "mcp",
+    "devops",
+    "security"
+  ],
+  "docs": "https://zeqqat.com/docs/self-host",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/zeqqat",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "auth_secret",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "encryption_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "ZEQQAT_PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "BETTER_AUTH_SECRET",
+      "value": "${auth_secret}"
+    },
+    {
+      "name": "ZEQQAT_ENCRYPTION_KEY",
+      "value": "${encryption_key}"
+    },
+    {
+      "name": "ZEQQAT_VERSION",
+      "make": "input"
+    },
+    {
+      "name": "ENABLED_AUTH_PROVIDERS",
+      "make": "input"
+    },
+    {
+      "name": "GITHUB_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "GITHUB_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "GOOGLE_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "GOOGLE_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_FROM",
+      "make": "input"
+    },
+    {
+      "name": "RESEND_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_URL",
+      "make": "input"
+    },
+    {
+      "name": "ZEQQAT_TELEMETRY",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "zeqqat",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

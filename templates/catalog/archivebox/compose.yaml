@@ -1,0 +1,16 @@
+# Changed by Podnest's converter from dokploy blueprints/archivebox (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  archivebox:
+    image: archivebox/archivebox:latest
+    restart: unless-stopped
+    command: server --quick-init 0.0.0.0:8000
+    environment:
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS}
+      PUBLIC_INDEX: ${PUBLIC_INDEX}
+      PUBLIC_SNAPSHOTS: ${PUBLIC_SNAPSHOTS}
+    volumes:
+      - archivebox_data:/data
+    expose:
+      - "8000"
+volumes:
+  archivebox_data: null

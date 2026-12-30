@@ -1,0 +1,69 @@
+{
+  "slug": "unleash-without-database",
+  "name": "Unleash Without Database",
+  "description": "Open source feature flag management for enterprises.",
+  "category": "devtools",
+  "tags": [
+    "unleash",
+    "feature flags",
+    "feature toggles",
+    "ab testing",
+    "open source"
+  ],
+  "docs": "https://docs.getunleash.io",
+  "version": "8.3.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/unleash-without-database.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_UNLEASH",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_UNLEASH_4242",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_UNLEASH}"
+    },
+    {
+      "name": "SERVICE_URL_UNLEASH",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_UNLEASH}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_UNLEASH",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "DATABASE_URL",
+      "make": "input"
+    },
+    {
+      "name": "DATABASE_SSL",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_UNLEASHFRONTEND",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_UNLEASHCLIENT",
+      "make": "password",
+      "length": 64
+    }
+  ],
+  "web": [
+    {
+      "service": "unleash",
+      "port": 4242,
+      "domain": "SERVICE_FQDN_UNLEASH",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

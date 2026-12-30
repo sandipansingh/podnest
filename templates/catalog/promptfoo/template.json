@@ -1,0 +1,35 @@
+{
+  "slug": "promptfoo",
+  "name": "Promptfoo",
+  "description": "Tool for testing prompts, agents and RAGs with eval comparisons and red-teaming; self-hosted server stores and shares eval results.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "llm",
+    "testing"
+  ],
+  "docs": "https://www.promptfoo.dev/docs/usage/self-hosting/",
+  "version": "0.127.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/promptfoo",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "promptfoo",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

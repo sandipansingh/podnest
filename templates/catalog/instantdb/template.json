@@ -1,0 +1,100 @@
+{
+  "slug": "instantdb",
+  "name": "InstantDB",
+  "description": "InstantDB is a real-time database server that provides instant data synchronization and real-time updates for applications.",
+  "category": "database",
+  "tags": [
+    "database",
+    "real-time",
+    "self-hosted"
+  ],
+  "docs": "https://github.com/instantdb/instant",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/instantdb",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "postgres_user",
+      "value": "instant"
+    },
+    {
+      "name": "postgres_db",
+      "value": "instant"
+    },
+    {
+      "name": "aws_access_key_id",
+      "value": "FILL-YOUR-CREDENTIALS"
+    },
+    {
+      "name": "aws_secret_access_key",
+      "value": "FILL-YOUR-CREDENTIALS"
+    },
+    {
+      "name": "aws_region",
+      "value": "us-east-1"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "${postgres_user}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "${postgres_db}"
+    },
+    {
+      "name": "DATABASE_URL",
+      "value": "postgresql://${postgres_user}:${postgres_password}@postgres:5432/${postgres_db}"
+    },
+    {
+      "name": "NREPL_BIND_ADDRESS",
+      "value": "0.0.0.0"
+    },
+    {
+      "name": "PORT",
+      "value": "8888"
+    },
+    {
+      "name": "HOST",
+      "value": "0.0.0.0"
+    },
+    {
+      "name": "AWS_ACCESS_KEY_ID",
+      "value": "${aws_access_key_id}"
+    },
+    {
+      "name": "AWS_SECRET_ACCESS_KEY",
+      "value": "${aws_secret_access_key}"
+    },
+    {
+      "name": "AWS_REGION",
+      "value": "${aws_region}"
+    }
+  ],
+  "web": [
+    {
+      "service": "server",
+      "port": 8888,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

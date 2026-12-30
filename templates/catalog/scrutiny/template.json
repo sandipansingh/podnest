@@ -1,0 +1,26 @@
+{
+  "slug": "scrutiny",
+  "name": "Scrutiny",
+  "description": "Hard Drive S.M.A.R.T Monitoring, Historical Trends & Real World Failure Thresholds",
+  "category": "monitoring",
+  "tags": [
+    "monitoring",
+    "nas"
+  ],
+  "docs": "",
+  "version": "v0.8.3-omnibus",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/scrutiny",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "cap_add",
+    "devices",
+    "host_path"
+  ],
+  "variables": [],
+  "web": [],
+  "files": []
+}

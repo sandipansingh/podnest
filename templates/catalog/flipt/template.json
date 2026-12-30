@@ -1,0 +1,44 @@
+{
+  "slug": "flipt",
+  "name": "Flipt",
+  "description": "Flipt is a fully managed feature flag solution that enables you to keep your feature flags and remote config next to your code in Git.",
+  "category": "backend",
+  "tags": [
+    "feature flags",
+    "devops",
+    "CI",
+    "CD"
+  ],
+  "docs": "https://docs.flipt.io/v1/introduction",
+  "version": "v1.62.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/flipt.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_FLIPT",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_FLIPT_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_FLIPT}"
+    }
+  ],
+  "web": [
+    {
+      "service": "flipt",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_FLIPT",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/flipt"
+  }
+}
