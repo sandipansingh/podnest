@@ -187,6 +187,20 @@ async fn lost_servers_and_full_disks_are_reported_even_when_it_is_switched_off()
 }
 
 #[tokio::test]
+async fn the_disk_of_podnests_own_server_is_checked() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        // What the first start writes. Nobody tests the connection to the server itself.
+        install.set_server("ok").await;
+        *install.host.free_bytes.lock().unwrap() = GB;
+        install.minute().await;
+        install.work().await;
+        assert_eq!(install.events().await, ["disk.full"]);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_server_that_was_never_connected_is_not_lost() {
     both(async |db| {
         let install = Install::new(db).await;

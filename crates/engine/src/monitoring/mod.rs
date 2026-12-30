@@ -4,7 +4,7 @@
 //! last answers of a site in `uptime_checks`, and what the team already knows in `alerts`.
 //!
 //! Lost servers and full disks are always looked for. Sites are only asked while the setting
-//! `monitoring` is `{ "enabled": true }`.
+//! `monitoring.enabled` is `true`.
 
 mod disks;
 pub mod notify;

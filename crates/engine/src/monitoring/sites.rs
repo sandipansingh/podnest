@@ -91,11 +91,10 @@ pub async fn check(watch: &Watch<'_>, servers: &[servers::Model]) -> Result<()> 
 
 async fn is_on(watch: &Watch<'_>) -> Result<bool> {
     let setting = settings::Entity::find()
-        .filter(settings::Column::Key.eq("monitoring"))
+        .filter(settings::Column::Key.eq("monitoring.enabled"))
         .one(watch.db.read())
         .await?;
-    let value = setting.and_then(|setting| setting.value).unwrap_or_default().0;
-    Ok(value["enabled"] == true)
+    Ok(setting.and_then(|setting| setting.value).is_some_and(|value| value.0 == true))
 }
 
 /// Every service that visitors can reach.

@@ -43,7 +43,7 @@ impl Known {
         Ok(Self { rule, open })
     }
 
-    pub fn has(&self, subject: &Subject) -> bool {
+    fn has(&self, subject: &Subject) -> bool {
         self.open.iter().any(|alert| subject.is(alert))
     }
 
