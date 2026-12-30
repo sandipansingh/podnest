@@ -1,0 +1,827 @@
+//! Tests with a real Docker. Everything a test makes is removed when it ends.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use async_trait::async_trait;
+use futures_util::{StreamExt, TryStreamExt, stream::BoxStream};
+use podnest_core::{
+    Config, ContainerSpec, Error, LogLine, Mount, Result, Secret, Stream, TestClock, new_id,
+};
+use podnest_db::{
+    Db,
+    entities::jobs,
+    kinds::{JobKind, JobState},
+    queue::{self, NewJob},
+    sea_orm::{ConnectionTrait, EntityTrait},
+};
+use podnest_engine::{
+    host::{BoxRead, ContainerState, DiskSpace, ENVIRONMENT, ExecOutput, Host, LocalHost, MANAGED},
+    network::{network_name, next_subnet},
+    start::{self, Look},
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::UnixStream,
+};
+use tokio_util::sync::CancellationToken;
+
+const IMAGE: &str = "busybox:1.37";
+const DOCKER: &str = "/var/run/docker.sock";
+
+fn try_docker(args: &[&str]) -> std::result::Result<String, String> {
+    let out = Command::new("docker").args(args).output().expect("the docker command");
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
+    }
+}
+
+fn docker(args: &[&str]) -> String {
+    try_docker(args).unwrap_or_else(|error| panic!("docker {args:?}: {error}"))
+}
+
+fn inspect(id: &str, format: &str) -> String {
+    docker(&["inspect", "--format", format, id])
+}
+
+fn config(folder: &Path) -> Config {
+    Config {
+        data_dir: folder.join("data"),
+        database_url: format!("sqlite://{}/data/podnest.db", folder.display()),
+        web_addr: "127.0.0.1:0".parse().unwrap(),
+        engine_socket: folder.join("engine.sock"),
+        caddy_socket: folder.join("caddy.sock"),
+    }
+}
+
+fn local() -> LocalHost {
+    if try_docker(&["image", "inspect", IMAGE]).is_err() {
+        docker(&["pull", "-q", IMAGE]);
+    }
+    LocalHost::new(DOCKER.into(), &config(Path::new("/srv/podnest-test")))
+}
+
+/// An environment with its network. Dropping it removes its containers, volumes and network.
+struct Env {
+    id: String,
+    subnet: String,
+}
+
+impl Env {
+    async fn new(host: &LocalHost) -> Self {
+        let id = new_id("env");
+        // Tests run side by side, so another one may take the same range in between.
+        for _ in 0..200 {
+            let subnet = next_subnet(&taken_subnets()).unwrap();
+            match host.ensure_network(&id, &subnet).await {
+                Ok(()) => return Self { id, subnet },
+                Err(Error::Conflict { .. }) => {}
+                Err(error) => panic!("{error}"),
+            }
+        }
+        panic!("no free range");
+    }
+
+    fn spec(&self, name: &str, script: &str) -> ContainerSpec {
+        ContainerSpec {
+            name: format!("{name}-{}", &self.id[self.id.len() - 10..]),
+            image: IMAGE.into(),
+            command: Some(vec!["sh".into(), "-c".into(), script.into()]),
+            environment_id: self.id.clone(),
+            aliases: vec![name.into()],
+            memory_mb: 64,
+            ..Default::default()
+        }
+    }
+
+    /// A container that answers "hello" on port 8080.
+    fn web(&self, name: &str) -> ContainerSpec {
+        self.spec(name, "mkdir /www; echo hello > /www/index.html; exec httpd -f -p 8080 -h /www")
+    }
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        let label = format!("label={ENVIRONMENT}={}", self.id);
+        for (list, remove) in [
+            (vec!["ps", "-aq"], vec!["rm", "-fv"]),
+            (vec!["volume", "ls", "-q"], vec!["volume", "rm"]),
+            (vec!["network", "ls", "-q"], vec!["network", "rm"]),
+        ] {
+            let list = [list, vec!["--filter", &label]].concat();
+            for id in try_docker(&list).unwrap_or_default().lines() {
+                try_docker(&[remove.clone(), vec![id]].concat()).ok();
+            }
+        }
+    }
+}
+
+/// Removes something of a test that Podnest did not make.
+struct Foreign(&'static [&'static str], String);
+
+impl Drop for Foreign {
+    fn drop(&mut self) {
+        try_docker(&[self.0, &[self.1.as_str()]].concat()).ok();
+    }
+}
+
+fn taken_subnets() -> Vec<String> {
+    let ids = docker(&["network", "ls", "-q"]);
+    let format = "{{range .IPAM.Config}}{{.Subnet}} {{end}}";
+    // It fails when a network of another test is gone by now, but still prints the others.
+    let out = Command::new("docker")
+        .args(["network", "inspect", "--format", format])
+        .args(ids.lines())
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap().split_whitespace().map(str::to_owned).collect()
+}
+
+async fn sh(host: &LocalHost, id: &str, script: &str) -> ExecOutput {
+    host.exec(id, &["sh".into(), "-c".into(), script.into()]).await.unwrap()
+}
+
+async fn fetch(host: &LocalHost, from: &str, address: &str) -> std::result::Result<String, String> {
+    let out = sh(host, from, &format!("wget -q -T 3 -O - http://{address}/")).await;
+    if out.exit_code == 0 {
+        Ok(String::from_utf8(out.out).unwrap().trim().to_owned())
+    } else {
+        Err(String::from_utf8_lossy(&out.err).into_owned())
+    }
+}
+
+async fn eventually(what: &str, seconds: u64, check: impl AsyncFn() -> bool) {
+    let (start, limit) = (Instant::now(), Duration::from_secs(seconds));
+    while !check().await {
+        assert!(start.elapsed() < limit, "{what}: not within {limit:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+async fn stopped(host: &LocalHost, id: &str) -> ContainerState {
+    eventually("it stops", 20, async || !host.state(id).await.unwrap().unwrap().running).await;
+    host.state(id).await.unwrap().unwrap()
+}
+
+fn address(id: &str) -> String {
+    inspect(id, "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}")
+}
+
+// ---- Networks ----
+
+#[tokio::test]
+async fn environments_cannot_reach_each_other() {
+    let host = local();
+    let (a, b) = (Env::new(&host).await, Env::new(&host).await);
+    let client = host.start(&a.spec("client", "sleep 300")).await.unwrap();
+    let neighbour = host.start(&a.web("shop")).await.unwrap();
+    let stranger_spec = b.web("other");
+    let stranger = host.start(&stranger_spec).await.unwrap();
+
+    eventually("the neighbour answers", 10, async || {
+        fetch(&host, &client, "shop:8080").await.as_deref() == Ok("hello")
+    })
+    .await;
+    let neighbour = format!("{}:8080", address(&neighbour));
+    assert_eq!(fetch(&host, &client, &neighbour).await.unwrap(), "hello");
+    // The other one does answer, only not to this environment.
+    eventually("the stranger answers itself", 10, async || {
+        fetch(&host, &stranger, "127.0.0.1:8080").await.is_ok()
+    })
+    .await;
+    for name in [address(&stranger), "other".into(), stranger_spec.name] {
+        fetch(&host, &client, &format!("{name}:8080")).await.expect_err(&name);
+    }
+}
+
+#[tokio::test]
+async fn apps_cannot_reach_podnest() {
+    let host = local();
+    let env = Env::new(&host).await;
+
+    // `web` as it is installed: in Podnest's own network, and on the server only at 127.0.0.1.
+    let own = new_id("podnest-test");
+    docker(&["network", "create", &own]);
+    let _network = Foreign(&["network", "rm"], own.clone());
+    let script = "mkdir /www; echo web > /www/index.html; exec httpd -f -p 3000 -h /www";
+    let run = ["run", "-d", "--name", &own, "--network", &own, "-p", "127.0.0.1::3000"];
+    let web = docker(&[&run[..], &[IMAGE, "sh", "-c", script]].concat());
+    let _web = Foreign(&["rm", "-f"], web.clone());
+    let port = docker(&["port", &web, "3000/tcp"]).rsplit(':').next().unwrap().to_owned();
+
+    let app = host.start(&env.spec("app", "sleep 300")).await.unwrap();
+    let gateway = inspect(&app, "{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}");
+    for address in [
+        format!("{}:3000", address(&web)),
+        format!("{own}:3000"),
+        format!("{gateway}:3000"),
+        format!("{gateway}:{port}"),
+    ] {
+        fetch(&host, &app, &address).await.expect_err(&address);
+    }
+    for path in ["/run/podnest", "/run/caddy", DOCKER, "/run/docker.sock"] {
+        assert_ne!(sh(&host, &app, &format!("test -e {path}")).await.exit_code, 0, "{path}");
+    }
+
+    // Asking for them does not help either.
+    for source in ["/run/podnest", "/run/podnest/engine.sock", DOCKER, "/srv/podnest-test/data"] {
+        let mut spec = env.spec("spy", "sleep 300");
+        spec.mounts = vec![Mount { source: source.into(), target: "/x".into(), read_only: true }];
+        assert_eq!(host.start(&spec).await.unwrap_err().code(), "invalid", "{source}");
+        assert_eq!(host.state(&spec.name).await.unwrap(), None);
+    }
+}
+
+#[tokio::test]
+async fn an_app_cannot_take_the_address_of_another() {
+    let host = local();
+    let env = Env::new(&host).await;
+    // Docker would prefer these over the real ones when Caddy looks for "<container>.<network>".
+    for alias in ["my-shop.podnest-env_a", "podnest-web.podnest", "podnest-web", ""] {
+        let mut spec = env.spec("spy", "sleep 300");
+        spec.aliases = vec![alias.into()];
+        assert_eq!(host.start(&spec).await.unwrap_err().code(), "invalid", "{alias}");
+        assert_eq!(host.state(&spec.name).await.unwrap(), None);
+    }
+    for name in ["my-shop.podnest-env_a", "podnest-web", ""] {
+        let spec = ContainerSpec { name: name.into(), ..env.spec("spy", "sleep 300") };
+        assert_eq!(host.start(&spec).await.unwrap_err().code(), "invalid", "{name}");
+    }
+}
+
+#[tokio::test]
+async fn forty_environments_fit() {
+    let host = local();
+    let mut all = Vec::new();
+    for _ in 0..40 {
+        all.push(Env::new(&host).await);
+    }
+    let subnets: BTreeSet<&str> = all.iter().map(|env| env.subnet.as_str()).collect();
+    assert_eq!(subnets.len(), 40);
+    for env in &all {
+        let format = "{{(index .IPAM.Config 0).Subnet}} {{index .Labels \"dev.podnest.managed\"}}";
+        let got = docker(&["network", "inspect", "--format", format, &network_name(&env.id)]);
+        assert_eq!(got, format!("{} true", env.subnet));
+    }
+}
+
+#[tokio::test]
+async fn making_a_network_twice_changes_nothing() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let id = inspect(&network_name(&env.id), "{{.Id}}");
+    host.ensure_network(&env.id, &env.subnet).await.unwrap();
+    assert_eq!(inspect(&network_name(&env.id), "{{.Id}}"), id);
+
+    let error = host.ensure_network(&env.id, "10.211.255.192/26").await.unwrap_err();
+    assert_eq!(error.code(), "conflict", "{error}");
+    let error = host.ensure_network(&new_id("env"), &env.subnet).await.unwrap_err();
+    assert_eq!(error.code(), "conflict", "{error}");
+}
+
+// ---- Containers ----
+
+#[tokio::test]
+async fn containers_run_without_extra_rights() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let mut spec = env.spec("app", "sleep 300");
+    spec.cpu_milli = Some(500);
+    let id = host.start(&spec).await.unwrap();
+
+    let get = |field: &str| inspect(&id, &format!("{{{{json .HostConfig.{field}}}}}"));
+    assert!(get("SecurityOpt").contains("no-new-privileges"));
+    assert_eq!(get("Privileged"), "false");
+    assert_eq!(get("Memory"), (64 * 1024 * 1024).to_string());
+    assert_eq!(get("NanoCpus"), "500000000");
+    assert_ne!(get("PidsLimit"), "null");
+    assert!(matches!(get("PortBindings").as_str(), "{}" | "null"));
+    assert!(!docker(&["inspect", &id]).contains("docker.sock"));
+    let status = sh(&host, &id, "grep NoNewPrivs /proc/self/status").await;
+    assert!(String::from_utf8(status.out).unwrap().ends_with("1\n"));
+
+    // Without a limit one app could take the whole server's memory.
+    let spec = ContainerSpec { memory_mb: 0, ..env.spec("greedy", "sleep 300") };
+    assert_eq!(host.start(&spec).await.unwrap_err().code(), "invalid");
+}
+
+#[tokio::test]
+async fn logs_are_limited() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let id = host.start(&env.spec("app", "sleep 300")).await.unwrap();
+    let log = inspect(&id, "{{json .HostConfig.LogConfig}}");
+    let log: serde_json::Value = serde_json::from_str(&log).unwrap();
+    assert_eq!(log["Type"], "json-file");
+    assert_eq!(log["Config"], serde_json::json!({ "max-size": "10m", "max-file": "3" }));
+}
+
+#[tokio::test]
+async fn values_arrive_unchanged() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let mut spec = env.spec("app", "sleep 300");
+    let values = ["a\nb", "it's \"$HOME\"", "🎉", ""];
+    for (i, value) in values.iter().enumerate() {
+        spec.env.insert(format!("V{i}"), Secret::from(*value));
+    }
+    let id = host.start(&spec).await.unwrap();
+    for (i, value) in values.iter().enumerate() {
+        let out = sh(&host, &id, &format!("printf '%s.' \"$V{i}\"")).await.out;
+        assert_eq!(String::from_utf8(out).unwrap(), format!("{value}."));
+    }
+
+    // Docker's own message about a bad name repeats the value.
+    for (name, value) in [("", "hunter2"), ("A=B", "hunter2"), ("A", "hunter2\0")] {
+        let mut spec = env.spec("bad", "sleep 300");
+        spec.env.insert(name.into(), Secret::from(value));
+        let error = host.start(&spec).await.unwrap_err();
+        assert!(error.code() == "invalid" && !error.to_string().contains("hunter2"), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn state_tells_how_a_container_ended() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let mut spec = env.spec("app", "exit 7");
+    spec.labels = BTreeMap::from([
+        ("dev.podnest.service".into(), "svc_1".into()),
+        (ENVIRONMENT.into(), "env_other".into()),
+    ]);
+    let id = host.start(&spec).await.unwrap();
+    let state = stopped(&host, &id).await;
+    assert_eq!((state.id.as_str(), state.name.as_str()), (id.as_str(), spec.name.as_str()));
+    assert_eq!((state.exit_code, state.out_of_memory, state.restarts), (Some(7), false, 0));
+    assert_eq!(state.labels["dev.podnest.service"], "svc_1");
+    assert_eq!(state.labels[MANAGED], "true");
+    assert_eq!(state.labels[ENVIRONMENT], env.id);
+
+    let mut spec = env.spec("greedy", "x=aaaaaaaa; while true; do x=$x$x; done");
+    spec.memory_mb = 16;
+    let greedy = host.start(&spec).await.unwrap();
+    assert!(stopped(&host, &greedy).await.out_of_memory);
+
+    let running = host.start(&env.spec("ok", "sleep 300")).await.unwrap();
+    let state = host.state(&running).await.unwrap().unwrap();
+    assert_eq!((state.running, state.exit_code), (true, None));
+
+    let label = format!("{MANAGED}=true");
+    let never = docker(&[
+        "create",
+        "--label",
+        &label,
+        "--label",
+        &format!("{ENVIRONMENT}={}", env.id),
+        IMAGE,
+    ]);
+    assert_eq!(host.state(&never).await.unwrap().unwrap().exit_code, None);
+
+    assert_eq!(host.state("no-such-container").await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_crashed_app_starts_again_but_a_stopped_one_stays_asleep() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let mut spec = env.spec("app", "sleep 1; exit 1");
+    spec.restart = true;
+    let id = host.start(&spec).await.unwrap();
+    eventually("it starts again", 20, async || {
+        host.state(&id).await.unwrap().unwrap().restarts >= 1
+    })
+    .await;
+    // With this rule, Docker also keeps a stopped one asleep after a restart of the server.
+    assert_eq!(inspect(&id, "{{.HostConfig.RestartPolicy.Name}}"), "unless-stopped");
+    host.stop(&id, Duration::from_secs(1)).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!host.state(&id).await.unwrap().unwrap().running);
+}
+
+#[tokio::test]
+async fn stopping_waits_for_the_app_and_may_be_repeated() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let polite = "trap 'echo bye; exit 0' TERM; echo ready; while true; do sleep 0.1; done";
+    let polite = host.start(&env.spec("polite", polite)).await.unwrap();
+    let rude = "trap '' TERM; echo ready; while true; do sleep 1; done";
+    let rude = host.start(&env.spec("rude", rude)).await.unwrap();
+    for id in [&polite, &rude] {
+        let mut lines = host.logs(id, 0, true).await.unwrap();
+        assert_eq!(lines.next().await.unwrap().unwrap().text, "ready");
+    }
+
+    host.stop(&polite, Duration::from_secs(20)).await.unwrap();
+    assert_eq!(host.state(&polite).await.unwrap().unwrap().exit_code, Some(0));
+    let start = Instant::now();
+    host.stop(&rude, Duration::from_secs(1)).await.unwrap();
+    assert!(start.elapsed() < Duration::from_secs(10));
+    assert_eq!(host.state(&rude).await.unwrap().unwrap().exit_code, Some(137));
+
+    host.stop(&polite, Duration::from_secs(1)).await.unwrap();
+    host.remove(&polite).await.unwrap();
+    host.remove(&polite).await.unwrap();
+    assert_eq!(host.state(&polite).await.unwrap(), None);
+    let error = host.stop(&polite, Duration::from_secs(1)).await.unwrap_err();
+    assert_eq!(error.code(), "not_found");
+}
+
+#[tokio::test]
+async fn only_podnests_own_containers_can_be_touched() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let own = host.start(&env.spec("app", "sleep 300")).await.unwrap();
+    let foreign = docker(&["run", "-d", IMAGE, "sleep", "300"]);
+    let _foreign = Foreign(&["rm", "-f"], foreign.clone());
+
+    let ids: Vec<String> = host.list().await.unwrap().into_iter().map(|c| c.id).collect();
+    assert!(ids.contains(&own) && !ids.contains(&foreign));
+    assert_eq!(host.state(&foreign).await.unwrap(), None);
+    host.stop(&foreign, Duration::from_secs(1)).await.unwrap_err();
+    host.exec(&foreign, &["true".into()]).await.unwrap_err();
+    assert!(host.logs(&foreign, 0, false).await.is_err());
+    host.remove(&foreign).await.unwrap();
+    assert_eq!(inspect(&foreign, "{{.State.Running}}"), "true");
+}
+
+#[tokio::test]
+async fn volumes_keep_their_data_and_are_labelled() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let volume = new_id("vol");
+    let mut spec = env.spec("db", "echo kept >> /data/file; sleep 300");
+    spec.mounts = vec![Mount { source: volume.clone(), target: "/data".into(), read_only: false }];
+    let first = host.start(&spec).await.unwrap();
+    let format = "{{index .Labels \"dev.podnest.managed\"}}";
+    assert_eq!(docker(&["volume", "inspect", "--format", format, &volume]), "true");
+    eventually("it writes", 10, async || {
+        sh(&host, &first, "cat /data/file").await.out == b"kept\n"
+    })
+    .await;
+    host.remove(&first).await.unwrap();
+
+    spec.mounts[0].read_only = true;
+    spec.command = Some(vec!["sleep".into(), "300".into()]);
+    let second = host.start(&spec).await.unwrap();
+    assert_eq!(sh(&host, &second, "cat /data/file").await.out, b"kept\n");
+    assert_ne!(sh(&host, &second, "echo x > /data/file").await.exit_code, 0);
+}
+
+#[tokio::test]
+async fn a_volume_podnest_did_not_make_is_refused() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let volume = docker(&["volume", "create"]);
+    let _volume = Foreign(&["volume", "rm"], volume.clone());
+    let mut spec = env.spec("app", "sleep 300");
+    spec.mounts = vec![Mount { source: volume, target: "/data".into(), read_only: false }];
+    assert_eq!(host.start(&spec).await.unwrap_err().code(), "conflict");
+}
+
+#[tokio::test]
+async fn a_failed_start_says_why_and_leaves_nothing() {
+    let host = local();
+    let env = Env::new(&host).await;
+
+    let mut spec = env.spec("app", "");
+    spec.command = Some(vec!["no-such-program".into()]);
+    let error = host.start(&spec).await.unwrap_err();
+    assert!(error.public_message().contains("no-such-program"), "{error}");
+    assert_eq!(host.state(&spec.name).await.unwrap(), None);
+
+    let spec =
+        ContainerSpec { image: "podnest-no-such-image:1".into(), ..env.spec("app", "sleep 300") };
+    let error = host.start(&spec).await.unwrap_err();
+    assert_eq!(error.code(), "not_found", "{error}");
+    assert!(error.public_message().contains("image"), "{error}");
+
+    let spec = ContainerSpec { environment_id: "env_none".into(), ..env.spec("app", "sleep 300") };
+    let error = host.start(&spec).await.unwrap_err();
+    assert_eq!(error.code(), "not_found", "{error}");
+    assert!(error.public_message().contains("network"), "{error}");
+    assert_eq!(host.state(&spec.name).await.unwrap(), None);
+
+    let spec = env.spec("app", "sleep 300");
+    host.start(&spec).await.unwrap();
+    assert_eq!(host.start(&spec).await.unwrap_err().code(), "conflict");
+    assert!(host.state(&spec.name).await.unwrap().unwrap().running);
+}
+
+// ---- Logs, commands and images ----
+
+#[tokio::test]
+async fn logs_come_line_by_line() {
+    let host = local();
+    let env = Env::new(&host).await;
+    // 40,000 letters in one line, which Docker saves in three parts.
+    let script = "echo one; sleep 0.2; echo two >&2; sleep 0.2; \
+                  head -c 40000 /dev/zero | tr '\\0' x; echo; printf end";
+    let spec = env.spec("app", script);
+    let id = host.start(&spec).await.unwrap();
+    let all: Vec<LogLine> = host.logs(&id, 0, true).await.unwrap().try_collect().await.unwrap();
+
+    let texts: Vec<&str> = all.iter().map(|line| line.text.as_str()).collect();
+    assert_eq!(texts, ["one", "two", &"x".repeat(40_000), "end"]);
+    assert_eq!((all[0].stream, all[1].stream), (Stream::Out, Stream::Err));
+    assert!(all.iter().all(|line| line.source == spec.name));
+    assert!(all.is_sorted_by_key(|line| line.at_ms) && all[0].at_ms > 1_700_000_000_000);
+
+    let later = host.logs(&id, all[1].at_ms, false).await.unwrap();
+    let later: Vec<LogLine> = later.try_collect().await.unwrap();
+    assert_eq!(later, all[1..]);
+}
+
+#[tokio::test]
+async fn a_command_returns_its_output_and_code() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let id = host.start(&env.spec("app", "sleep 300")).await.unwrap();
+    let out = sh(&host, &id, "printf 'a\\0b\\n\\nc'; printf oops >&2; exit 3").await;
+    let expected = ExecOutput { exit_code: 3, out: b"a\0b\n\nc".to_vec(), err: b"oops".to_vec() };
+    assert_eq!(out, expected);
+    host.stop(&id, Duration::ZERO).await.unwrap();
+    let error = host.exec(&id, &["true".into()]).await.unwrap_err();
+    assert_eq!(error.code(), "conflict");
+}
+
+#[tokio::test]
+async fn an_image_can_be_loaded_started_and_removed() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let folder = tempfile::tempdir().unwrap();
+    let tag = format!("{}:1", new_id("podnest-test"));
+    let _tag = Foreign(&["rmi", "-f"], tag.clone());
+    // An image of its own, so that removing it does not touch the one the other tests use.
+    let made = docker(&["create", IMAGE]);
+    let _made = Foreign(&["rm", "-f"], made.clone());
+    docker(&["commit", "-m", &tag, &made, &tag]);
+    let file = folder.path().join("image.tar");
+    docker(&["save", "-o", file.to_str().unwrap(), &tag]);
+    docker(&["rmi", &tag]);
+
+    let tar: BoxRead = Box::pin(tokio::fs::File::open(&file).await.unwrap());
+    let image = host.load_image(tar).await.unwrap();
+    assert!(image.starts_with("sha256:"), "{image}");
+    let spec = ContainerSpec { image: image.clone(), ..env.spec("app", "sleep 300") };
+    let id = host.start(&spec).await.unwrap();
+    assert_eq!(host.remove_image(&image).await.unwrap_err().code(), "conflict");
+    host.remove(&id).await.unwrap();
+    host.remove_image(&image).await.unwrap();
+    host.remove_image(&image).await.unwrap();
+    assert_eq!(host.start(&spec).await.unwrap_err().code(), "not_found");
+
+    let broken: BoxRead = Box::pin(&b"this is not an image"[..]);
+    host.load_image(broken).await.unwrap_err();
+}
+
+// ---- The engine program ----
+
+struct Engine {
+    socket: PathBuf,
+    stop: CancellationToken,
+    task: tokio::task::JoinHandle<Result<()>>,
+}
+
+impl Engine {
+    async fn start(folder: &Path, host: Arc<dyn Host>, look: Look) -> Self {
+        let (config, stop) = (config(folder), CancellationToken::new());
+        let socket = config.engine_socket.clone();
+        let token = stop.clone();
+        let task = tokio::spawn(async move { start::run(&config, host, look, token).await });
+        eventually("the socket opens", 5, async || UnixStream::connect(&socket).await.is_ok())
+            .await;
+        Self { socket, stop, task }
+    }
+
+    /// Status and body.
+    async fn ask(&self, method: &str, path: &str) -> (u16, String) {
+        let mut stream = UnixStream::connect(&self.socket).await.unwrap();
+        let request = format!("{method} {path} HTTP/1.0\r\nHost: engine\r\n\r\n");
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).await.unwrap();
+        let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+        (head.split(' ').nth(1).unwrap().parse().unwrap(), body.to_owned())
+    }
+
+    async fn health(&self) -> (u16, String) {
+        let (code, body) = self.ask("GET", "/health").await;
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        (code, body["status"].as_str().unwrap().to_owned())
+    }
+
+    async fn becomes(&self, code: u16, status: &str) {
+        eventually(status, 10, async || self.health().await == (code, status.into())).await;
+    }
+
+    async fn stop(self) {
+        self.stop.cancel();
+        tokio::time::timeout(Duration::from_secs(5), self.task).await.unwrap().unwrap().unwrap();
+        assert!(!self.socket.exists());
+    }
+}
+
+fn no_jobs() -> Look {
+    Arc::new(|_| Box::pin(async { Ok(()) }))
+}
+
+/// Counts how often the engine looks for jobs. The first look fails, which must not end the loop.
+fn counted() -> (Look, Arc<AtomicUsize>) {
+    let looks = Arc::new(AtomicUsize::new(0));
+    let count = looks.clone();
+    let look: Look = Arc::new(move |_| {
+        let first = count.fetch_add(1, Ordering::SeqCst) == 0;
+        Box::pin(async move { if first { Err(Error::TooMany) } else { Ok(()) } })
+    });
+    (look, looks)
+}
+
+#[tokio::test]
+async fn engine_waits_for_docker() {
+    let folder = tempfile::tempdir().unwrap();
+    let docker = folder.path().join("docker.sock");
+    let host = Arc::new(LocalHost::new(docker.clone(), &config(folder.path())));
+    let engine = Engine::start(folder.path(), host, no_jobs()).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(engine.health().await, (503, "docker_unreachable".into()));
+
+    std::os::unix::fs::symlink(DOCKER, &docker).unwrap();
+    engine.becomes(200, "ok").await;
+
+    std::fs::remove_file(&docker).unwrap();
+    assert_eq!(engine.health().await, (503, "docker_unreachable".into()));
+    engine.stop().await;
+}
+
+/// The real Docker on a server whose disk is almost full.
+struct FullDisk(LocalHost);
+
+#[async_trait]
+impl Host for FullDisk {
+    async fn ensure_network(&self, environment_id: &str, subnet: &str) -> Result<()> {
+        self.0.ensure_network(environment_id, subnet).await
+    }
+    async fn start(&self, spec: &ContainerSpec) -> Result<String> {
+        self.0.start(spec).await
+    }
+    async fn stop(&self, id: &str, grace: Duration) -> Result<()> {
+        self.0.stop(id, grace).await
+    }
+    async fn remove(&self, id: &str) -> Result<()> {
+        self.0.remove(id).await
+    }
+    async fn state(&self, id: &str) -> Result<Option<ContainerState>> {
+        self.0.state(id).await
+    }
+    async fn list(&self) -> Result<Vec<ContainerState>> {
+        self.0.list().await
+    }
+    async fn logs(
+        &self,
+        id: &str,
+        since_ms: i64,
+        follow: bool,
+    ) -> Result<BoxStream<'static, Result<LogLine>>> {
+        self.0.logs(id, since_ms, follow).await
+    }
+    async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
+        self.0.exec(id, command).await
+    }
+    async fn load_image(&self, tar: BoxRead) -> Result<String> {
+        self.0.load_image(tar).await
+    }
+    async fn remove_image(&self, image: &str) -> Result<()> {
+        self.0.remove_image(image).await
+    }
+    async fn disk(&self) -> Result<DiskSpace> {
+        Ok(DiskSpace { free_bytes: 1 << 30, ..self.0.disk().await? })
+    }
+}
+
+#[tokio::test]
+async fn engine_survives_a_full_disk() {
+    let folder = tempfile::tempdir().unwrap();
+    let real = local().disk().await.unwrap();
+    assert!(real.total_bytes > real.free_bytes && real.free_bytes > 0, "{real:?}");
+
+    let host = Arc::new(FullDisk(local()));
+    let refusal = host.disk().await.unwrap().check_room_for_build().unwrap_err();
+    assert!(refusal.public_message().contains("1.0 GB is free"), "{refusal}");
+    let engine = Engine::start(folder.path(), host, no_jobs()).await;
+    // Still 200: it runs, switches and rolls back apps. Only builds wait.
+    engine.becomes(200, "disk_full").await;
+    engine.stop().await;
+}
+
+#[tokio::test]
+async fn engine_waits_for_its_database() {
+    let folder = tempfile::tempdir().unwrap();
+    // A file where the data folder should be, so the database cannot open.
+    std::fs::write(folder.path().join("data"), "").unwrap();
+    let (look, looks) = counted();
+    let engine = Engine::start(folder.path(), Arc::new(local()), look).await;
+    assert_eq!(engine.health().await, (503, "database_unreachable".into()));
+    assert_eq!(looks.load(Ordering::SeqCst), 0);
+
+    std::fs::remove_file(folder.path().join("data")).unwrap();
+    engine.becomes(200, "ok").await;
+    eventually("it looks for jobs", 5, async || looks.load(Ordering::SeqCst) > 0).await;
+    engine.stop().await;
+}
+
+#[tokio::test]
+async fn engine_looks_for_jobs_when_told_and_by_itself() {
+    let folder = tempfile::tempdir().unwrap();
+    let (look, looks) = counted();
+    let engine = Engine::start(folder.path(), Arc::new(local()), look).await;
+    eventually("the first look", 5, async || looks.load(Ordering::SeqCst) >= 1).await;
+    assert_eq!(engine.ask("POST", "/wake").await.0, 204);
+    eventually("a look right after", 1, async || looks.load(Ordering::SeqCst) >= 2).await;
+    eventually("a look by itself", 5, async || looks.load(Ordering::SeqCst) >= 3).await;
+    engine.stop().await;
+}
+
+#[tokio::test]
+async fn engine_puts_interrupted_jobs_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let db = Db::connect(&config(folder.path()).database_url).await.unwrap();
+    let tx = db.begin_write().await.unwrap();
+    let server =
+        "INSERT INTO servers (id, name, kind, status) VALUES ('srv_1', 'x', 'local', 'ok')";
+    tx.execute_unprepared(server).await.unwrap();
+    let job = NewJob {
+        kind: JobKind::Deploy,
+        payload: serde_json::json!({}),
+        server_id: "srv_1".into(),
+        group_key: None,
+        run_at_ms: 0,
+    };
+    let id = queue::enqueue(&tx, job).await.unwrap();
+    tx.commit().await.unwrap();
+    // A worker that took the job long ago and was then killed.
+    let long_ago = TestClock::new(1_000);
+    let claimed = queue::claim(&db, &long_ago, "old", "srv_1", JobKind::Deploy, 1).await.unwrap();
+    assert_eq!(claimed.unwrap().id, id);
+
+    let engine = Engine::start(folder.path(), Arc::new(local()), no_jobs()).await;
+    eventually("the job waits again", 5, async || {
+        let job = jobs::Entity::find_by_id(&id).one(db.read()).await.unwrap().unwrap();
+        job.state == JobState::Waiting
+    })
+    .await;
+    engine.stop().await;
+}
+
+#[tokio::test]
+async fn engine_streams_logs_of_apps_only() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = Arc::new(local());
+    let env = Env::new(&host).await;
+    let engine = Engine::start(folder.path(), host.clone(), no_jobs()).await;
+    let id = host.start(&env.spec("app", "echo one; echo two; sleep 300")).await.unwrap();
+    let path = format!("/containers/{id}/logs");
+    eventually("both lines", 10, async || engine.ask("GET", &path).await.1.lines().count() == 2)
+        .await;
+    let (code, body) = engine.ask("GET", &path).await;
+    let lines: Vec<LogLine> = body.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!((code, lines[0].text.as_str(), lines[1].text.as_str()), (200, "one", "two"));
+
+    let foreign = docker(&["run", "-d", IMAGE, "sh", "-c", "echo private; sleep 300"]);
+    let _foreign = Foreign(&["rm", "-f"], foreign.clone());
+    let (code, body) = engine.ask("GET", &format!("/containers/{foreign}/logs")).await;
+    assert!(code == 404 && !body.contains("private"), "{code} {body}");
+
+    // Somebody still following a log does not keep the engine from stopping.
+    let mut open = UnixStream::connect(&engine.socket).await.unwrap();
+    let request = format!("GET {path}?follow=true HTTP/1.1\r\nHost: engine\r\n\r\n");
+    open.write_all(request.as_bytes()).await.unwrap();
+    open.read_u8().await.unwrap();
+    engine.stop().await;
+}
+
+#[tokio::test]
+async fn a_second_engine_does_not_take_over() {
+    let folder = tempfile::tempdir().unwrap();
+    let engine = Engine::start(folder.path(), Arc::new(local()), no_jobs()).await;
+    let config = config(folder.path());
+    let second = start::run(&config, Arc::new(local()), no_jobs(), CancellationToken::new()).await;
+    assert!(second.unwrap_err().to_string().contains("already"));
+    assert_eq!(engine.ask("POST", "/wake").await.0, 204);
+    engine.stop().await;
+
+    // A socket left behind by a crash is no obstacle.
+    drop(std::os::unix::net::UnixListener::bind(&config.engine_socket).unwrap());
+    assert!(config.engine_socket.exists());
+    let engine = Engine::start(folder.path(), Arc::new(local()), no_jobs()).await;
+    engine.stop().await;
+}

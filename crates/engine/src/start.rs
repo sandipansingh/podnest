@@ -1,0 +1,226 @@
+//! The engine program: its socket, its health, and the loop that looks for jobs.
+//!
+//! It never ends because something else is missing. Docker, the database and disk space may all
+//! come back later, and `GET /health` says what it is waiting for.
+
+use std::{
+    fs::Permissions,
+    io::ErrorKind,
+    os::unix::fs::PermissionsExt,
+    path::Path as FilePath,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use anyhow::{Context, anyhow};
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::{Path, Query, State},
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use bytes::Bytes;
+use futures_util::{StreamExt, future::BoxFuture};
+use podnest_core::{Config, Error, LogLine, Result, SystemClock};
+use podnest_db::{Db, entities::servers, queue, sea_orm::EntityTrait};
+use serde::Deserialize;
+use serde_json::json;
+use tokio::{
+    net::{UnixListener, UnixStream},
+    sync::Notify,
+    time::{Instant, sleep, timeout},
+};
+use tokio_util::sync::CancellationToken;
+
+use crate::host::Host;
+
+/// A lost wake-up delays a job by this much at most.
+const LOOK_EVERY: Duration = Duration::from_secs(3);
+const RECOVER_EVERY: Duration = Duration::from_secs(10);
+const RETRY_DATABASE: Duration = Duration::from_secs(2);
+/// Somebody waits for the answer, so a Docker that hangs counts as unreachable.
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Looks for waiting jobs and starts them. Interrupted ones were already put back. It must not wait for a job to finish, because only one
+/// look runs at a time. It is called once the database is open, then every 3 seconds and right
+/// after `POST /wake`.
+pub type Look = Arc<dyn Fn(Db) -> BoxFuture<'static, Result<()>> + Send + Sync>;
+
+struct Engine {
+    host: Arc<dyn Host>,
+    wake: Notify,
+    database: AtomicBool,
+    stop: CancellationToken,
+}
+
+/// Runs until `stop` is canceled. Fails only if the socket cannot be opened.
+pub async fn run(
+    config: &Config,
+    host: Arc<dyn Host>,
+    look: Look,
+    stop: CancellationToken,
+) -> Result<()> {
+    let socket = &config.engine_socket;
+    let listener = listen(socket)
+        .await
+        .with_context(|| format!("could not open the socket {}", socket.display()))?;
+    let engine = Arc::new(Engine {
+        host,
+        wake: Notify::new(),
+        database: AtomicBool::new(false),
+        stop: stop.clone(),
+    });
+    let app = Router::new()
+        .route("/health", get(health))
+        .route("/containers/{id}/logs", get(logs))
+        .route("/wake", post(wake))
+        .with_state(engine.clone());
+
+    tracing::info!("engine listens on {}", socket.display());
+    let jobs = async {
+        tokio::select! {
+            () = stop.cancelled() => {}
+            () = look_for_jobs(&engine, &config.database_url, look) => {}
+        }
+    };
+    let serve = axum::serve(listener, app).with_graceful_shutdown(stop.clone().cancelled_owned());
+    let (served, ()) = tokio::join!(serve.into_future(), jobs);
+    std::fs::remove_file(socket).ok();
+    Ok(served?)
+}
+
+async fn listen(socket: &FilePath) -> anyhow::Result<UnixListener> {
+    if let Some(folder) = socket.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    if UnixStream::connect(socket).await.is_ok() {
+        return Err(anyhow!("another engine already uses it"));
+    }
+    // Left behind by a crash.
+    match std::fs::remove_file(socket) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
+    let listener = UnixListener::bind(socket)?;
+    std::fs::set_permissions(socket, Permissions::from_mode(0o660))?;
+    Ok(listener)
+}
+
+async fn look_for_jobs(engine: &Engine, database_url: &str, look: Look) {
+    let mut said = String::new();
+    let db = loop {
+        match Db::connect(database_url).await {
+            Ok(db) => break db,
+            Err(error) => {
+                // The same reason is logged once, not every two seconds.
+                let reason = error.to_string();
+                if reason != said {
+                    tracing::error!("the database does not open, trying again: {reason}");
+                    said = reason;
+                }
+            }
+        }
+        sleep(RETRY_DATABASE).await;
+    };
+    engine.database.store(true, Ordering::Relaxed);
+    let mut recovered: Option<Instant> = None;
+    loop {
+        if recovered.is_none_or(|last| last.elapsed() >= RECOVER_EVERY) {
+            if let Err(error) = recover(&db).await {
+                tracing::error!("could not look for interrupted jobs: {error}");
+            }
+            recovered = Some(Instant::now());
+        }
+        if let Err(error) = look(db.clone()).await {
+            tracing::error!("could not look for jobs: {error}");
+        }
+        timeout(LOOK_EVERY, engine.wake.notified()).await.ok();
+    }
+}
+
+/// Jobs whose worker went away: engine was killed, or the server lost power.
+async fn recover(db: &Db) -> Result<()> {
+    for server in servers::Entity::find().all(db.read()).await? {
+        let found = queue::recover(db, &SystemClock, &server.id).await?;
+        if !found.again.is_empty() {
+            tracing::warn!("interrupted jobs that run again: {}", found.again.join(", "));
+        }
+        if !found.gave_up.is_empty() {
+            tracing::error!("jobs interrupted too often: {}", found.gave_up.join(", "));
+        }
+    }
+    Ok(())
+}
+
+/// 200 when engine can do its work. A full disk is still 200, because only builds wait for it.
+async fn health(State(engine): State<Arc<Engine>>) -> Response {
+    let disk = timeout(HEALTH_TIMEOUT, engine.host.disk()).await;
+    let disk = disk.unwrap_or_else(|_| Err(anyhow!("Docker takes too long to answer").into()));
+    let (code, status, message) = match disk {
+        Err(error) => {
+            tracing::warn!("Docker cannot be reached: {error}");
+            (503, "docker_unreachable", Some("Docker does not answer. Is it running?".into()))
+        }
+        _ if !engine.database.load(Ordering::Relaxed) => {
+            (503, "database_unreachable", Some("Podnest's database does not open.".into()))
+        }
+        Ok(disk) => match disk.check_room_for_build() {
+            Err(error) => (200, "disk_full", Some(error.public_message())),
+            Ok(()) => (200, "ok", None),
+        },
+    };
+    let code = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    (code, Json(json!({ "status": status, "message": message }))).into_response()
+}
+
+async fn wake(State(engine): State<Arc<Engine>>) -> StatusCode {
+    engine.wake.notify_one();
+    StatusCode::NO_CONTENT
+}
+
+#[derive(Deserialize)]
+struct LogQuery {
+    #[serde(default)]
+    since_ms: i64,
+    #[serde(default)]
+    follow: bool,
+}
+
+/// One `LogLine` as JSON per line. If reading fails halfway, the answer is cut off.
+async fn logs(
+    State(engine): State<Arc<Engine>>,
+    Path(id): Path<String>,
+    Query(query): Query<LogQuery>,
+) -> Response {
+    let lines = match engine.host.logs(&id, query.since_ms, query.follow).await {
+        Ok(lines) => lines,
+        Err(error) => return refusal(&error),
+    };
+    // Otherwise a person who follows a log would keep engine from stopping.
+    let body = lines.map(to_json).take_until(engine.stop.clone().cancelled_owned());
+    ([(header::CONTENT_TYPE, "application/x-ndjson")], Body::from_stream(body)).into_response()
+}
+
+fn to_json(line: Result<LogLine>) -> anyhow::Result<Bytes> {
+    let mut json = serde_json::to_vec(&line?)?;
+    json.push(b'\n');
+    Ok(json.into())
+}
+
+/// The same shape as the errors of the public API.
+fn refusal(error: &Error) -> Response {
+    if let Error::Internal(cause) = error {
+        tracing::error!("{cause:#}");
+    }
+    let code = StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let field = if let Error::Invalid { field, .. } = error { Some(field) } else { None };
+    let body = json!({
+        "error": { "code": error.code(), "message": error.public_message(), "field": field }
+    });
+    (code, Json(body)).into_response()
+}
