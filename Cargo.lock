@@ -2345,6 +2345,7 @@ dependencies = [
  "podnest-actions",
  "podnest-core",
  "podnest-db",
+ "podnest-integrations",
  "reqwest",
  "rustix",
  "serde",
@@ -2357,6 +2358,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "url",
+ "wiremock",
 ]
 
 [[package]]
