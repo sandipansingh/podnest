@@ -168,7 +168,8 @@ CREATE TABLE api_keys (
     permissions TEXT NOT NULL,
     project_id TEXT REFERENCES projects (id) ON DELETE CASCADE,
     expires_at BIGINT,
-    last_used_at BIGINT
+    last_used_at BIGINT,
+    for_ai BOOLEAN NOT NULL DEFAULT FALSE
 );
 CREATE INDEX api_keys_team_id ON api_keys (team_id);
 CREATE INDEX api_keys_user_id ON api_keys (user_id);

@@ -12,7 +12,7 @@ use axum::{
     http::{Method, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
 };
-use podnest_actions::{Actor, ActorKind, Change, ROLE_OWNER, Target, record};
+use podnest_actions::{Actor, ActorKind, Change, ROLE_OWNER, Target, record, set_instance_team};
 use podnest_core::{Error, OrInternal, Result, Secret, clean_name, new_id, slug};
 use podnest_db::{
     WriteTx,
@@ -156,7 +156,7 @@ async fn setup(
     Body(new): Body<Setup>,
 ) -> Result<Response, ApiError> {
     let now = state.cx.clock.now_ms();
-    let ip = visitor.ip.to_string();
+    let ip = guard::counted_address(visitor.ip);
     state.tries.check(&[&ip], now)?;
     let done = || Error::conflict("Podnest is already set up. Sign in instead.");
     if users::Entity::find().count(state.cx.db.read()).await? > 0 {
@@ -210,6 +210,7 @@ async fn setup(
     })
     .exec_without_returning(&*tx)
     .await?;
+    set_instance_team(&tx, &team_id).await?;
     let actor = Actor::person(&user_id, known(&visitor));
     let change = Change { after: json!({ "email": email }), ..Default::default() };
     record(&tx, &actor, "setup", &user_target(Some(team_id), Some(&user_id)), &change).await?;
@@ -233,7 +234,7 @@ async fn sign_in(
 ) -> Result<Response, ApiError> {
     let now = state.cx.clock.now_ms();
     let email = given.email.trim().to_lowercase();
-    let ip = visitor.ip.to_string();
+    let ip = guard::counted_address(visitor.ip);
     let counted: [&str; 2] = [&email, &ip];
     // Without an address, as in tests, only the email counts.
     let counted = if visitor.ip.is_unspecified() { &counted[..1] } else { &counted[..] };

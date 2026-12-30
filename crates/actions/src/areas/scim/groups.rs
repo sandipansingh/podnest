@@ -13,7 +13,9 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{ScimRef, is_like_owner, refresh_role, sent_by_the_company, target, text_or_none};
+use super::{
+    ScimRef, is_like_owner, needs_of, refresh_role, sent_by_the_company, target, text_or_none,
+};
 use crate::{Action, Change, Cx, Risk, Target, Undo, register_action};
 
 /// SQLite and PostgreSQL both limit how many values one statement can have.
@@ -325,6 +327,12 @@ impl Action for SetScimGroupRole {
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         let group = self.group(tx).await?;
         Ok(target(&group.team_id, "group", &self.id))
+    }
+
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let target = self.target(tx).await?;
+        let role = self.role(tx, &target.team_id).await?;
+        Ok(needs_of(role.as_slice(), &target))
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {

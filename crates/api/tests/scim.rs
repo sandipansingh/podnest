@@ -560,6 +560,50 @@ async fn only_an_owner_makes_tokens_and_a_deleted_one_stops_at_once() {
     .await;
 }
 
+/// Someone who may set up company login, but is no Admin, must not become one through a group.
+#[tokio::test]
+async fn nobody_gives_more_than_they_have_through_scim() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let provider = Provider::new(&web, &team).await;
+        let group = provider.add_group("Leads", &[]).await;
+        let tx = db.begin_write().await.unwrap();
+        let role = podnest_db::entities::roles::ActiveModel {
+            id: Set("role_login".to_owned()),
+            team_id: Set(Some(team.id.clone())),
+            name: Set("Login".to_owned()),
+            permissions: Set(Json(json!(["*.read", "sso.*", "deploys.*", "services.restart"]))),
+            ..Default::default()
+        };
+        podnest_db::entities::roles::Entity::insert(role)
+            .exec_without_returning(&*tx)
+            .await
+            .unwrap();
+        members::Entity::update_many()
+            .col_expr(
+                members::Column::RoleId,
+                podnest_db::sea_orm::sea_query::Expr::value("role_login"),
+            )
+            .filter(members::Column::UserId.eq(team.member.id.as_str()))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let session = web.session(&team.member).await;
+        let line = format!("PATCH /scim-groups/{group}");
+        let admin = json!({ "role_id": ROLE_ADMIN });
+        web.call(&session, &line, admin.clone()).await.fails(403, "forbidden");
+        web.call(&session, &line, json!({ "role_id": ROLE_MEMBER })).await.is(200);
+        let new = json!({ "team_id": team.id });
+        web.call(&session, "POST /scim-tokens", new.clone()).await.is(200);
+        // With a token they could put themselves into a group that already makes Admins.
+        set_role(&web, &team, &group, admin["role_id"].clone()).await.is(200);
+        web.call(&session, "POST /scim-tokens", new).await.fails(403, "forbidden");
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn only_scim_tokens_open_scim_and_they_open_nothing_else() {
     both(|db| async move {

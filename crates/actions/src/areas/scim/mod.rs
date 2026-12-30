@@ -187,6 +187,12 @@ fn permissions(list: &Json) -> Vec<String> {
     serde_json::from_value(list.0.clone()).unwrap_or_default()
 }
 
+/// For `Action::needs`: what someone must be allowed to do before they can give these roles.
+fn needs_of(roles: &[roles::Model], target: &Target) -> Vec<(String, Target)> {
+    let all = roles.iter().flat_map(|role| permissions(&role.permissions));
+    all.map(|permission| (permission, target.clone())).collect()
+}
+
 /// The role that someone gets through their groups. Admin wins over a team's own roles, of which
 /// the one of the oldest group counts, and these win over Member.
 async fn role_from_groups(tx: &WriteTx, scim_user_id: &str) -> Result<Option<String>> {
