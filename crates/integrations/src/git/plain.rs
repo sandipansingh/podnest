@@ -103,8 +103,10 @@ impl Plain {
     }
 
     async fn refs(&self) -> Result<Refs> {
-        let mut request =
-            self.http.get(join(&self.url, ["info", "refs"])?).query(&[("service", "git-upload-pack")]);
+        let mut request = self
+            .http
+            .get(join(&self.url, ["info", "refs"])?)
+            .query(&[("service", "git-upload-pack")]);
         if let Some(password) = &self.password {
             request = request.basic_auth(self.username(), Some(password.expose()));
         }

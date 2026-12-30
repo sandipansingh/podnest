@@ -6,9 +6,10 @@ use std::pin::Pin;
 
 use async_trait::async_trait;
 use openidconnect::{
-    AccessTokenHash, AsyncHttpClient, AuthorizationCode, ClientId, ClientSecret, CsrfToken, DiscoveryError,
-    HttpRequest, HttpResponse, IssuerUrl, Nonce, OAuth2TokenResponse, PkceCodeChallenge,
-    PkceCodeVerifier, RedirectUrl, RequestTokenError, Scope, TokenResponse, UserInfoError,
+    AccessTokenHash, AsyncHttpClient, AuthorizationCode, ClientId, ClientSecret, CsrfToken,
+    DiscoveryError, HttpRequest, HttpResponse, IssuerUrl, Nonce, OAuth2TokenResponse,
+    PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, RequestTokenError, Scope, TokenResponse,
+    UserInfoError,
     core::{CoreAuthenticationFlow, CoreClient, CoreProviderMetadata, CoreUserInfoClaims},
 };
 use podnest_core::{Error, Result, Secret};
@@ -184,8 +185,8 @@ impl SignInProvider for Oidc {
 
         // Some providers keep the email out of the token.
         if profile.email.is_none()
-            && let Ok(request) = client
-                .user_info(tokens.access_token().clone(), Some(claims.subject().clone()))
+            && let Ok(request) =
+                client.user_info(tokens.access_token().clone(), Some(claims.subject().clone()))
         {
             let info: CoreUserInfoClaims =
                 request.request_async(self).await.map_err(|error| match error {
@@ -226,7 +227,10 @@ mod tests {
         let start = [48, 46, 2, 1, 0, 48, 5, 6, 3, 43, 101, 112, 4, 34, 4, 32];
         let der = [&start[..], &[number; 32]].concat();
         let kind = "PRIVATE KEY";
-        let pem = format!("-----BEGIN {kind}-----\n{}\n-----END {kind}-----\n", BASE64_STANDARD.encode(der));
+        let pem = format!(
+            "-----BEGIN {kind}-----\n{}\n-----END {kind}-----\n",
+            BASE64_STANDARD.encode(der)
+        );
         CoreEdDsaPrivateSigningKey::from_ed25519_pem(&pem, Some(JsonWebKeyId::new("k1".into())))
             .unwrap()
     }
