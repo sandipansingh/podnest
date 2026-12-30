@@ -9,3 +9,21 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+getrandom = "0.4"
+percent-encoding = "2"
+podnest-core = { path = "../core" }
+reqwest = { version = "0.13", features = ["json", "query"] }
+rmcp = { version = "3.17", default-features = false, features = ["server", "transport-io"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["time"] }
+
+[dev-dependencies]
+axum = "0.8"
+futures-util = "0.3"
+podnest-actions = { path = "../actions" }
+podnest-api = { path = "../api" }
+podnest-db = { path = "../db" }
+rmcp = { version = "3.17", default-features = false, features = ["client"] }
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread"] }
