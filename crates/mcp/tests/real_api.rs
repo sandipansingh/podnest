@@ -66,6 +66,17 @@ impl Podnest {
         data(&made.await)["id"].as_str().unwrap().to_owned()
     }
 
+    /// The ID of what a change made. If the change has to wait, the owner approves it.
+    async fn id_after_approval(&self, answer: &str) -> String {
+        let mut made = data(answer);
+        if let Some(plan) = made["plan_id"].as_str() {
+            let done = podnest_actions::approve(&self.cx, &self.team.owner, plan).await.unwrap();
+            let podnest_actions::Outcome::Done { value, .. } = done else { panic!("{done:?}") };
+            made = value;
+        }
+        made["id"].as_str().unwrap().to_owned()
+    }
+
     async fn is_deleted(&self, id: &str) -> bool {
         let row = projects::Entity::find_by_id(id).one(self.cx.db.read()).await.unwrap();
         row.unwrap().deleted_at.is_some()
@@ -270,7 +281,7 @@ async fn an_ai_sets_up_an_app_and_never_reads_its_secrets() {
                                 "watch_paths": [] } } }),
             )
             .await;
-        let service = data(&made)["id"].clone();
+        let service = podnest.id_after_approval(&made).await;
         let variable = json!({
             "operation": "POST /services/{id}/env-vars", "path": { "id": service },
             "body": { "name": "API_TOKEN", "value": "hunter2", "secret": true } });
