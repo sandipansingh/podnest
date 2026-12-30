@@ -65,6 +65,10 @@ impl Reading {
                     let extra = self.errors.len().saturating_sub(KEPT_ERRORS);
                     self.errors.drain(..extra);
                 }
+                // Without a terminal, only half a frame at the end of the stream arrives as this.
+                LogOutput::Console { .. } => {
+                    return Err(io::Error::other("the connection to Docker broke off"));
+                }
                 part => return Ok(Some(part.into_bytes())),
             }
         }
