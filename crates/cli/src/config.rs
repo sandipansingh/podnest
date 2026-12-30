@@ -52,12 +52,24 @@ impl Servers {
         self.save()
     }
 
-    /// Forgets this server, or the current one.
+    /// Works from now on with a server that was signed in to before.
+    pub fn choose_current(&mut self, url: String) -> Result<()> {
+        if !self.keys.contains_key(&url) {
+            bail!("You are not signed in to {url}. Run podnest login {url}.");
+        }
+        self.current = Some(url);
+        self.save()
+    }
+
+    /// Forgets this server, or the current one. Never moves on to another server by itself,
+    /// because the next command would then change something in the wrong place.
     pub fn remove(&mut self, url: Option<&str>) -> Result<Option<String>> {
-        let Some(url) = url.map(str::to_owned).or(self.current.take()) else { return Ok(None) };
+        let Some(url) = url.map(str::to_owned).or_else(|| self.current.clone()) else {
+            return Ok(None);
+        };
         let known = self.keys.remove(&url).is_some();
-        if self.current.as_ref().is_none_or(|current| *current == url) {
-            self.current = self.keys.keys().next().cloned();
+        if self.current.as_ref() == Some(&url) {
+            self.current = None;
         }
         self.save()?;
         Ok(known.then_some(url))
@@ -75,7 +87,12 @@ impl Servers {
             return Ok(Login { url, key });
         }
         let url = link.map(|link| &link.server).or(self.current.as_ref());
-        let url = url.context("You are not signed in. Run podnest login <address>.")?;
+        let url = url.with_context(|| match self.keys.keys().cloned().collect::<Vec<_>>() {
+            none if none.is_empty() => {
+                "You are not signed in. Run podnest login <address>.".to_owned()
+            }
+            known => format!("Choose a server with podnest use <address>: {}.", known.join(", ")),
+        })?;
         let key = self.keys.get(url);
         let key = key
             .with_context(|| format!("You are not signed in to {url}. Run podnest login {url}."))?;

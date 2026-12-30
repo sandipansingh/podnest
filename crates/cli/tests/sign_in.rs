@@ -48,3 +48,53 @@ async fn a_key_is_never_sent_over_the_internet_without_encryption() {
     let err = podnest(folder.path(), &args, &[], &format!("{KEY}\n")).await.fails(1);
     assert!(err.contains("https"), "{err}");
 }
+
+async fn signed_in_to_three() -> (Vec<Server>, tempfile::TempDir) {
+    let folder = tempfile::tempdir().unwrap();
+    let mut servers = Vec::new();
+    for name in ["one", "two", "three"] {
+        let server = Server::start().await;
+        server.on("GET /system/version", 200, json!({}));
+        server.list("GET /services", json!([common::app("svc_1", name)]));
+        let args = ["login", &server.url];
+        podnest(folder.path(), &args, &[], KEY).await.ok();
+        servers.push(server);
+    }
+    (servers, folder)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_out_of_another_server_keeps_the_current_one() {
+    let (servers, folder) = signed_in_to_three().await;
+    podnest(folder.path(), &["use", &servers[1].url], &[], "").await.ok();
+    podnest(folder.path(), &["logout", &servers[2].url], &[], "").await.ok();
+    assert!(podnest(folder.path(), &["list"], &[], "").await.ok().contains("two"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_out_of_the_current_server_chooses_no_other() {
+    let (servers, folder) = signed_in_to_three().await;
+    podnest(folder.path(), &["logout"], &[], "").await.ok();
+    let err = podnest(folder.path(), &["list"], &[], "").await.fails(1);
+    assert!(err.contains("podnest use") && err.contains(&servers[0].url), "{err}");
+    podnest(folder.path(), &["use", &servers[2].url], &[], "").await.fails(1);
+    podnest(folder.path(), &["use", &servers[0].url], &[], "").await.ok();
+    assert!(podnest(folder.path(), &["list"], &[], "").await.ok().contains("one"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unencrypted_key_never_goes_through_a_proxy() {
+    let server = Server::start().await;
+    server.list("GET /services", json!([common::app("svc_1", "shop")]));
+    let folder = tempfile::tempdir().unwrap();
+    // Nothing listens there, so a request through it would fail.
+    let nowhere = "http://127.0.0.1:1";
+    let env = [
+        ("PODNEST_URL", &*server.url),
+        ("PODNEST_API_KEY", KEY),
+        ("HTTP_PROXY", nowhere),
+        ("http_proxy", nowhere),
+        ("ALL_PROXY", nowhere),
+    ];
+    assert!(podnest(folder.path(), &["list"], &env, "").await.ok().contains("shop"));
+}

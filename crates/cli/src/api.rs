@@ -156,15 +156,18 @@ pub fn part(text: &str) -> String {
 
 impl Client {
     pub fn new(login: Login) -> Result<Self> {
-        let http = reqwest::Client::builder()
+        let mut http = reqwest::Client::builder()
             .user_agent(concat!("podnest-cli/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(15))
             // The key goes to the server that was chosen, and nowhere else.
             .redirect(reqwest::redirect::Policy::none())
             // A tunnel starts as a request of HTTP/1.
-            .http1_only()
-            .build()?;
-        Ok(Self { http, login })
+            .http1_only();
+        if login.url.starts_with("http://") {
+            // A proxy could read the key. With https:// it sees only where the connection goes.
+            http = http.no_proxy();
+        }
+        Ok(Self { http: http.build()?, login })
     }
 
     pub fn url(&self) -> &str {

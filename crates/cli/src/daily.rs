@@ -51,6 +51,13 @@ pub fn logout(server: Option<String>) -> Result<()> {
     Ok(())
 }
 
+pub fn use_server(server: &str) -> Result<()> {
+    let url = address(server, true)?;
+    Servers::load()?.choose_current(url.clone())?;
+    say(format!("podnest now works with {url}."));
+    Ok(())
+}
+
 pub async fn link(name: &str) -> Result<()> {
     let folder = env::current_dir()?;
     let client = Client::new(Servers::load()?.choose(None)?)?;

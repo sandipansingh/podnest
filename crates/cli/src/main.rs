@@ -54,6 +54,8 @@ enum Command {
         /// Without it, the server you signed in to last
         address: Option<String>,
     },
+    /// Choose the server to work with, if you are signed in to several
+    Use { address: String },
     /// Choose which app this folder is
     Link {
         /// The app's name or ID
@@ -160,6 +162,7 @@ async fn run(command: Command) -> Result<u8> {
         Command::Doctor(args) => return doctor::doctor(args).await,
         Command::Login(args) => daily::login(args).await?,
         Command::Logout { address } => daily::logout(address)?,
+        Command::Use { address } => daily::use_server(&address)?,
         Command::Link { service } => daily::link(&service).await?,
         Command::List { json } => daily::list(json.json).await?,
         Command::Open(app) => daily::open(&app).await?,
