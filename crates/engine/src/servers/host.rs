@@ -1,9 +1,17 @@
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    io,
+    path::PathBuf,
+    pin::Pin,
+    sync::Arc,
+    task::{self, Poll, ready},
+    time::Duration,
+};
 
 use anyhow::{Context, anyhow};
 use async_trait::async_trait;
 use futures_util::stream::BoxStream;
 use podnest_core::{Config, ContainerSpec, Error, LogLine, Result};
+use tokio::io::{AsyncRead, ReadBuf};
 
 use super::{
     door::Door,
@@ -37,6 +45,7 @@ pub struct SshHost {
     streams: LocalHost,
     caddy: Caddy,
     places: Places,
+    config: Config,
     _doors: [Door; 3],
 }
 
@@ -65,6 +74,7 @@ impl SshHost {
                 .with_docker(calls.path().clone()),
             link,
             places,
+            config,
             _doors: [calls, streams, routes],
         })
     }
@@ -84,6 +94,13 @@ impl SshHost {
         set_up(&self.link, &self.places).await
     }
 
+    /// A door for one command, which then knows whether its own connection was lost.
+    fn own_door(&self) -> Result<(Door, LocalHost)> {
+        let door = Door::new(self.link.clone(), DOCKER, true)?;
+        let host = LocalHost::new(door.path().clone(), &self.config);
+        Ok((door, host))
+    }
+
     /// First makes sure that the server answers, because that error explains more.
     async fn there<T>(&self, work: impl Future<Output = Result<T>>) -> Result<T> {
         self.link.reach().await?;
@@ -94,6 +111,30 @@ impl SshHost {
             error => error,
         })
     }
+}
+
+/// What a command writes. Docker sends it without a length, so a lost connection looks like the end,
+/// and the command itself may have ended well. Half a dump must not pass for a whole one.
+struct Whole {
+    output: BoxRead,
+    door: Door,
+}
+
+impl AsyncRead for Whole {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut task::Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let (before, room) = (buffer.filled().len(), buffer.remaining() > 0);
+        let read = ready!(self.output.as_mut().poll_read(cx, buffer));
+        let ended = read.is_err() || room && buffer.filled().len() == before;
+        Poll::Ready(if ended && self.door.broken() { Err(broke_off()) } else { read })
+    }
+}
+
+fn broke_off() -> io::Error {
+    io::Error::other("the SSH connection broke off before the command was done")
 }
 
 #[async_trait]
@@ -132,7 +173,9 @@ impl Host for SshHost {
     }
 
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
-        self.there(self.streams.exec(id, command)).await
+        let (door, host) = self.own_door()?;
+        let output = self.there(host.exec(id, command)).await;
+        if door.broken() { Err(broke_off().into()) } else { output }
     }
 
     async fn exec_stream(
@@ -141,7 +184,9 @@ impl Host for SshHost {
         command: &[String],
         input: Option<BoxRead>,
     ) -> Result<BoxRead> {
-        self.there(self.streams.exec_stream(id, command, input)).await
+        let (door, host) = self.own_door()?;
+        let output = self.there(host.exec_stream(id, command, input)).await?;
+        Ok(Box::pin(Whole { output, door }))
     }
 
     async fn pull_image(&self, image: &str) -> Result<()> {

@@ -2,20 +2,25 @@
 
 use std::{
     borrow::Cow,
-    sync::{Arc, Mutex as SyncMutex},
+    sync::{
+        Arc, Mutex as SyncMutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use anyhow::{Context, anyhow};
 use podnest_core::{Error, OrInternal, Result, Secret};
 use russh::{
-    ChannelMsg, ChannelStream, Disconnect, Preferred,
+    Channel, ChannelMsg, Disconnect, Preferred,
     client::{self, Handle, Msg},
     keys::{
         Algorithm, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate,
     },
 };
 use tokio::{
+    io::AsyncWriteExt,
+    net::UnixStream,
     sync::{Mutex, Semaphore},
     time::timeout,
 };
@@ -125,7 +130,7 @@ struct Shared {
 
 /// An open way to a program or socket on the server.
 pub struct Way {
-    pub stream: ChannelStream<Msg>,
+    channel: Channel<Msg>,
     connection: Arc<Connection>,
     own: bool,
 }
@@ -290,7 +295,7 @@ impl Link {
             // Only the administrator can open these sockets.
             if self.login.user == "root" {
                 match connection.channel_open_direct_streamlocal(socket).await {
-                    Ok(channel) => return anyhow::Ok(channel.into_stream()),
+                    Ok(channel) => return anyhow::Ok(channel),
                     // Many servers have forwarding switched off.
                     Err(russh::Error::ChannelOpenFailure(_)) => {}
                     Err(error) => return Err(error.into()),
@@ -301,21 +306,70 @@ impl Link {
             let relay =
                 format!("exec docker -H {} system dial-stdio", quote(&format!("unix://{socket}")));
             channel.exec(true, self.as_admin(&relay)).await?;
-            Ok(channel.into_stream())
+            Ok(channel)
         };
-        let stream = timeout(ANSWER_TIMEOUT, work)
+        let channel = timeout(ANSWER_TIMEOUT, work)
             .await
             .map_err(|_| anyhow!("no answer in time"))
             .flatten()
             .with_context(|| format!("{socket} on {}", self.login.host))?;
-        Ok(Way { stream, connection, own })
+        Ok(Way { channel, connection, own })
     }
 }
 
 impl Way {
-    /// Call this when it is no longer used.
-    pub async fn close(self) {
-        drop(self.stream);
+    /// Carries everything between `here` and the other end, until both are done. `broke` is set when
+    /// the way was lost, before `here` ends: a Unix socket cannot say so by itself.
+    pub async fn carry(self, here: UnixStream, broke: &AtomicBool) {
+        let (mut from, to) = self.channel.split();
+        let (mut said, mut tell) = here.into_split();
+        let send = async {
+            tokio::io::copy(&mut said, &mut to.make_writer()).await.ok();
+            to.eof().await.ok();
+            // Only the other direction decides when it is over.
+            std::future::pending::<()>().await;
+        };
+        let receive = async {
+            while let Some(message) = from.wait().await {
+                match message {
+                    ChannelMsg::Data { data } => {
+                        // Nobody here wants the rest, such as a log that nobody follows any more.
+                        if tell.write_all(&data).await.is_err() {
+                            return;
+                        }
+                    }
+                    ChannelMsg::Eof => break,
+                    ChannelMsg::Close => return,
+                    ChannelMsg::ExitStatus { exit_status: 0 } => {}
+                    // The program that led to the socket did not end well.
+                    ChannelMsg::ExitStatus { .. } | ChannelMsg::ExitSignal { .. } => {
+                        broke.store(true, Ordering::SeqCst);
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            // The other end has nothing more to say. How it ended comes after that.
+            to.eof().await.ok();
+            let ending = async {
+                while let Some(message) = from.wait().await {
+                    match message {
+                        ChannelMsg::Close => return true,
+                        ChannelMsg::ExitStatus { exit_status } if exit_status != 0 => return false,
+                        ChannelMsg::ExitSignal { .. } => return false,
+                        _ => {}
+                    }
+                }
+                false
+            };
+            if !timeout(ANSWER_TIMEOUT, ending).await.unwrap_or(false) {
+                broke.store(true, Ordering::SeqCst);
+            }
+        };
+        tokio::select! {
+            () = send => {}
+            () = receive => {}
+        }
         if self.own {
             self.connection.disconnect(Disconnect::ByApplication, "", "").await.ok();
         }

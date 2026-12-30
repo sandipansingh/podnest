@@ -120,6 +120,15 @@ impl Machine {
         panic!("no SSH: {}", docker(&["logs", &self.name]));
     }
 
+    /// Sends a signal to every open SSH connection, but not to the server that takes new ones.
+    fn signal_connections(&self, signal: &str) {
+        let script = format!(
+            "for one in /proc/[0-9]*; do id=${{one#/proc/}}; [ $id != 1 ] && \
+             grep -qs sshd $one/comm && kill -{signal} $id; done; true"
+        );
+        docker(&["exec", &self.name, "sh", "-c", &script]);
+    }
+
     async fn login(&self, user: &str) -> Login {
         Login {
             host: "127.0.0.1".into(),
@@ -547,6 +556,46 @@ async fn data_streams_in_and_out_of_a_container() {
     host.remove(&id).await.unwrap();
     host.remove_volume(&volume).await.unwrap();
     assert!(there(&["volume", "inspect", &volume]).is_err());
+}
+
+/// The rest of the dump is still on its way when SSH is lost, and the command itself ends well. Only
+/// the missing end of the connection shows that something is missing.
+#[tokio::test(flavor = "multi_thread")]
+async fn half_a_dump_is_never_taken_for_a_whole_one() {
+    // One way for each kind of tunnel to the other Docker.
+    for user in ["root", "deploy"] {
+        let machine = Machine::start(&[]).await;
+        let host = machine.host(user).await;
+        let env = Env::new(&host).await;
+        let id = host.start(&env.spec("db", "sleep 60")).await.unwrap();
+        let script = "echo first; while [ ! -e /go ]; do sleep 0.1; done; echo last; touch /done";
+        let command = ["sh", "-c", script].map(str::to_owned);
+
+        for stream in [true, false] {
+            there(&["exec", &id, "rm", "-f", "/go", "/done"]).unwrap();
+            let read = async {
+                if !stream {
+                    return host.exec(&id, &command).await.map(|output| output.out);
+                }
+                let mut all = Vec::new();
+                host.exec_stream(&id, &command, None).await?.read_to_end(&mut all).await?;
+                Ok(all)
+            };
+            let cut = async {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                machine.signal_connections("STOP");
+                there(&["exec", &id, "touch", "/go"]).unwrap();
+                while there(&["exec", &id, "test", "-e", "/done"]).is_err() {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                machine.signal_connections("KILL");
+            };
+            let (read, ()) = tokio::join!(read, cut);
+            let error = read.expect_err("half a dump passed for a whole one");
+            assert!(format!("{error:?}").contains("broke off"), "{error:?}");
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
