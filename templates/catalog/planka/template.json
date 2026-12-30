@@ -1,0 +1,66 @@
+{
+  "slug": "planka",
+  "name": "PLANKA",
+  "description": "PLANKA is an elegant, Trello-like kanban board for team project tracking: projects, boards, lists and cards with real-time updates, labels, members, due dates, checklists and attachments — self-hosted, with a free Community edition.",
+  "category": "productivity",
+  "tags": [
+    "productivity",
+    "kanban",
+    "project-management"
+  ],
+  "docs": "https://docs.planka.cloud",
+  "version": "2.3.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/planka",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "secret_key",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "APP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "SECRET_KEY",
+      "value": "${secret_key}"
+    },
+    {
+      "name": "DEFAULT_ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "planka",
+      "port": 1337,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

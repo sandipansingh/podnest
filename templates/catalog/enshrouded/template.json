@@ -1,0 +1,33 @@
+{
+  "slug": "enshrouded",
+  "name": "Enshrouded",
+  "description": "Enshrouded steam dedicated server.",
+  "category": "gaming",
+  "tags": [
+    "gaming"
+  ],
+  "docs": "",
+  "version": "1.0.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/enshrouded",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "SERVER_NAME",
+      "value": "Enshrouded Dokploy"
+    },
+    {
+      "name": "SERVER_PASSWORD",
+      "make": "password",
+      "length": 15
+    }
+  ],
+  "web": [],
+  "files": []
+}

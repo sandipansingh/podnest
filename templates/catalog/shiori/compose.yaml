@@ -1,0 +1,13 @@
+# Changed by Podnest's converter from dokploy blueprints/shiori (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  shiori:
+    image: ghcr.io/go-shiori/shiori:v1.8.0-2-g585ea34
+    restart: unless-stopped
+    expose:
+      - "8080"
+    environment:
+      - SHIORI_DIR=/srv/shiori
+    volumes:
+      - shiori-data:/srv/shiori
+volumes:
+  shiori-data: null

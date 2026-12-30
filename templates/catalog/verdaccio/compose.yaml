@@ -1,0 +1,16 @@
+# Changed by Podnest's converter from dokploy blueprints/verdaccio (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  verdaccio:
+    image: verdaccio/verdaccio:6
+    environment:
+      - VERDACCIO_PORT=4873
+    expose:
+      - 4873
+    volumes:
+      - verdaccio_storage:/verdaccio/storage
+      - verdaccio_plugins:/verdaccio/plugins
+      - ./files/conf:/verdaccio/conf
+    restart: unless-stopped
+volumes:
+  verdaccio_storage: null
+  verdaccio_plugins: null

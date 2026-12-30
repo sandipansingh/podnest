@@ -1,0 +1,9 @@
+# Changed by Podnest's converter from dokploy blueprints/otterwiki (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  otterwiki:
+    image: redimp/otterwiki:2
+    restart: unless-stopped
+    volumes:
+      - otterwiki-data:/app-data
+volumes:
+  otterwiki-data: {}

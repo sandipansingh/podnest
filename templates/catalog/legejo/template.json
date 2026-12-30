@@ -1,0 +1,98 @@
+{
+  "slug": "legejo",
+  "name": "Legejo",
+  "description": "Legejo is a self-hosted library for your EPUB books, with a web reader, Kobo sync, OPDS for reading apps, KOReader progress sync, shared shelves and audiobooks. Runs on SQLite with no other services needed.",
+  "category": "ebooks",
+  "tags": [
+    "ebooks",
+    "library",
+    "reading",
+    "kobo",
+    "opds"
+  ],
+  "docs": "https://github.com/jularboolean/legejo#readme",
+  "version": "1.33.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/legejo",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "LEGEJO_ADMIN_USER",
+      "value": "admin"
+    },
+    {
+      "name": "LEGEJO_ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    },
+    {
+      "name": "LEGEJO_PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "LEGEJO_SMTP_HOST",
+      "value": ""
+    },
+    {
+      "name": "LEGEJO_SMTP_PORT",
+      "value": "587"
+    },
+    {
+      "name": "LEGEJO_SMTP_USER",
+      "value": ""
+    },
+    {
+      "name": "LEGEJO_SMTP_PASSWORD",
+      "value": ""
+    },
+    {
+      "name": "LEGEJO_MAIL_FROM",
+      "value": ""
+    },
+    {
+      "name": "LEGEJO_FULLTEXT",
+      "value": ""
+    },
+    {
+      "name": "LEGEJO_MCP",
+      "value": "false"
+    },
+    {
+      "name": "LEGEJO_AI_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "LEGEJO_OIDC_ISSUER",
+      "value": ""
+    },
+    {
+      "name": "LEGEJO_OIDC_CLIENT_ID",
+      "value": ""
+    },
+    {
+      "name": "LEGEJO_OIDC_CLIENT_SECRET",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "legejo",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,116 @@
+{
+  "slug": "azuracast",
+  "name": "AzuraCast",
+  "description": "AzuraCast is a self-hosted, all-in-one web radio management suite. Easily manage your online radio stations with a powerful web interface.",
+  "category": "radio",
+  "tags": [
+    "radio",
+    "streaming",
+    "media",
+    "broadcasting",
+    "music",
+    "entertainment"
+  ],
+  "docs": "https://docs.azuracast.com/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/azuracast",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "mysql_root_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "mysql_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "LANG",
+      "value": "en_US.UTF-8"
+    },
+    {
+      "name": "AZURACAST_DC_REVISION",
+      "value": "1"
+    },
+    {
+      "name": "MYSQL_HOST",
+      "value": "mariadb"
+    },
+    {
+      "name": "MYSQL_PORT",
+      "value": "3306"
+    },
+    {
+      "name": "MYSQL_USER",
+      "value": "azuracast"
+    },
+    {
+      "name": "MYSQL_PASSWORD",
+      "value": "${mysql_password}"
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "value": "azuracast"
+    },
+    {
+      "name": "MYSQL_ROOT_PASSWORD",
+      "value": "${mysql_root_password}"
+    },
+    {
+      "name": "LETSENCRYPT_HOST",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "VIRTUAL_HOST",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "DISABLE_LETSENCRYPT",
+      "value": "true"
+    },
+    {
+      "name": "AUTO_ASSIGN_PORT_HTTP",
+      "value": "80"
+    },
+    {
+      "name": "AUTO_ASSIGN_PORT_HTTPS",
+      "value": "443"
+    },
+    {
+      "name": "NGINX_RADIO_PORTS",
+      "value": "8000,8010,8020,8030,8040,8050"
+    },
+    {
+      "name": "PREFER_RELEASE_BUILDS",
+      "value": "true"
+    },
+    {
+      "name": "COMPOSER_PLUGIN_MODE",
+      "value": "false"
+    },
+    {
+      "name": "ADDITIONAL_MEDIA_SYNC_WORKER_COUNT",
+      "value": "0"
+    }
+  ],
+  "web": [
+    {
+      "service": "azuracast",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

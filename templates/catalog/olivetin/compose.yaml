@@ -1,0 +1,11 @@
+# Changed by Podnest's converter from dokploy blueprints/olivetin (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  olivetin:
+    image: jamesread/olivetin:3000.24.0
+    restart: unless-stopped
+    expose:
+      - "1337"
+    volumes:
+      - olivetin-config:/config
+volumes:
+  olivetin-config: null

@@ -1,0 +1,34 @@
+{
+  "slug": "technitium",
+  "name": "Technitium DNS Server",
+  "description": "Technitium DNS Server is a self-hosted, privacy-focused DNS server for your network - an authoritative and recursive resolver with a web console, DNS-over-HTTPS/TLS, blocking and detailed logging.",
+  "category": "dns",
+  "tags": [
+    "dns",
+    "networking"
+  ],
+  "docs": "https://technitium.com/dns/",
+  "version": "15.6.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/technitium",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "technitium",
+      "port": 5380,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

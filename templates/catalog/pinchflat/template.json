@@ -1,0 +1,97 @@
+{
+  "slug": "pinchflat",
+  "name": "Pinchflat",
+  "description": "Pinchflat is a self-hosted YouTube downloader that allows you to download videos and playlists with a simple web interface.",
+  "category": "youtube",
+  "tags": [
+    "youtube",
+    "downloader",
+    "media"
+  ],
+  "docs": "https://github.com/kieraneglin/pinchflat",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/pinchflat",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "basic_auth_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "TZ",
+      "value": "America/New_York"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "value": "debug"
+    },
+    {
+      "name": "UMASK",
+      "value": "022"
+    },
+    {
+      "name": "BASIC_AUTH_USERNAME",
+      "value": ""
+    },
+    {
+      "name": "BASIC_AUTH_PASSWORD",
+      "value": "${basic_auth_password}"
+    },
+    {
+      "name": "EXPOSE_FEED_ENDPOINTS",
+      "value": "false"
+    },
+    {
+      "name": "ENABLE_IPV6",
+      "value": "false"
+    },
+    {
+      "name": "JOURNAL_MODE",
+      "value": "wal"
+    },
+    {
+      "name": "TZ_DATA_DIR",
+      "value": "/etc/elixir_tzdata_data"
+    },
+    {
+      "name": "BASE_ROUTE_PATH",
+      "value": "/"
+    },
+    {
+      "name": "YT_DLP_WORKER_CONCURRENCY",
+      "value": "2"
+    },
+    {
+      "name": "ENABLE_PROMETHEUS",
+      "value": "false"
+    }
+  ],
+  "web": [
+    {
+      "service": "pinchflat",
+      "port": 8945,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "files/config",
+      "content": ""
+    },
+    {
+      "path": "files/downloads",
+      "content": ""
+    }
+  ]
+}

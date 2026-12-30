@@ -1,0 +1,96 @@
+{
+  "slug": "netbird",
+  "name": "Netbird",
+  "description": "Self-hosted NetBird control plane: management, signal, relay, STUN and the web dashboard for your WireGuard®-based overlay network.",
+  "category": "vpn",
+  "tags": [
+    "wireguard",
+    "mesh-networks",
+    "vpn",
+    "zero-trust-network-access",
+    "sso",
+    "open source"
+  ],
+  "docs": "https://docs.netbird.io/selfhosted/selfhosted-quickstart",
+  "version": "v2.97.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/netbird.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_NETBIRD_DASHBOARD",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_NETBIRD_DASHBOARD_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_NETBIRD_DASHBOARD}"
+    },
+    {
+      "name": "SERVICE_URL_NETBIRD_DASHBOARD",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_NETBIRD_DASHBOARD}"
+    },
+    {
+      "name": "AUTH_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "USE_AUTH0",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "AUTH_SUPPORTED_SCOPES",
+      "make": "input",
+      "value": "openid profile email groups"
+    },
+    {
+      "name": "LETSENCRYPT_DOMAIN",
+      "make": "input",
+      "value": "none"
+    },
+    {
+      "name": "SERVICE_REALBASE64_32_NBAUTH",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_REALBASE64_32_NBCOOKIE",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_REALBASE64_32_NBSTORE",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "NETBIRD_LOG_LEVEL",
+      "make": "input",
+      "value": "info"
+    }
+  ],
+  "web": [
+    {
+      "service": "netbird-dashboard",
+      "port": 80,
+      "domain": "SERVICE_FQDN_NETBIRD_DASHBOARD",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "default.conf",
+      "content": "# The default.conf of netbirdio/dashboard, plus the proxy locations for netbird-server.\nmap $http_upgrade $netbird_connection_upgrade {\n  default upgrade;\n  '' '';\n}\n\nserver {\n  listen 80 default_server;\n  listen [::]:80 default_server;\n\n  root /usr/share/nginx/html;\n\n  location ~ ^/(relay|ws-proxy/|api|oauth2) {\n    proxy_pass http://netbird-server:80;\n    proxy_http_version 1.1;\n    proxy_set_header Upgrade $http_upgrade;\n    proxy_set_header Connection $netbird_connection_upgrade;\n    proxy_set_header Host $host;\n    proxy_set_header X-Real-IP $remote_addr;\n    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n    proxy_read_timeout 1d;\n    proxy_send_timeout 1d;\n    proxy_buffering off;\n  }\n\n  location = /netbird.wasm {\n    root /usr/share/nginx/html;\n    default_type application/wasm;\n  }\n\n  location = /ironrdp-pkg/ironrdp_web_bg.wasm {\n    root /usr/share/nginx/html;\n    default_type application/wasm;\n  }\n\n  location / {\n    try_files $uri $uri.html $uri/ =404;\n    add_header Cache-Control \"no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0\" always;\n    add_header X-Frame-Options \"SAMEORIGIN\" always;\n    add_header X-Content-Type-Options \"nosniff\" always;\n    add_header Strict-Transport-Security \"max-age=31536000; includeSubDomains\" always;\n    add_header Content-Security-Policy \"default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: ws: wss: https:;\" always;\n    add_header Last-Modified \"\";\n    expires off;\n  }\n\n  error_page 404 /404.html;\n  location = /404.html {\n    internal;\n    add_header Cache-Control \"no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0\" always;\n    add_header X-Frame-Options \"SAMEORIGIN\" always;\n    add_header X-Content-Type-Options \"nosniff\" always;\n    add_header Strict-Transport-Security \"max-age=31536000; includeSubDomains\" always;\n    add_header Content-Security-Policy \"default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: ws: wss: https:;\" always;\n    add_header Last-Modified \"\";\n    expires off;\n  }\n}\n"
+    }
+  ],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/netbird"
+  }
+}

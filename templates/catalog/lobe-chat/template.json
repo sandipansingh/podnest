@@ -1,0 +1,113 @@
+{
+  "slug": "lobe-chat",
+  "name": "Lobe Chat",
+  "description": "LobeHub (formerly Lobe Chat) is an open-source AI chat and agent workspace for many model providers.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "chat",
+    "openai",
+    "llm",
+    "chatbot",
+    "agent",
+    "lobehub"
+  ],
+  "docs": "https://lobehub.com/docs/self-hosting/platform/docker-compose",
+  "version": "2.3.3",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/lobe-chat.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_LOBECHAT",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_LOBECHAT_3210",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_LOBECHAT}"
+    },
+    {
+      "name": "SERVICE_FQDN_RUSTFS",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_RUSTFS_9000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_RUSTFS}"
+    },
+    {
+      "name": "SERVICE_URL_LOBECHAT",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_LOBECHAT}"
+    },
+    {
+      "name": "SERVICE_REALBASE64_32_KEYVAULTS",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_REALBASE64_32_AUTH",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input",
+      "value": "lobechat"
+    },
+    {
+      "name": "SERVICE_URL_RUSTFS",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_RUSTFS}"
+    },
+    {
+      "name": "S3_BUCKET",
+      "make": "input",
+      "value": "lobe"
+    },
+    {
+      "name": "SERVICE_USER_RUSTFS",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_RUSTFS",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "OPENAI_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "OPENAI_BASE_URL",
+      "make": "input",
+      "value": "https://api.openai.com/v1"
+    }
+  ],
+  "web": [
+    {
+      "service": "lobe-chat",
+      "port": 3210,
+      "domain": "SERVICE_FQDN_LOBECHAT",
+      "path": "/"
+    },
+    {
+      "service": "rustfs",
+      "port": 9000,
+      "domain": "SERVICE_FQDN_RUSTFS",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/lobe-chat"
+  }
+}

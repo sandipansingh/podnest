@@ -1,0 +1,12 @@
+# Changed by Podnest's converter from dokploy blueprints/jupyter-notebook (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  jupyter-notebook:
+    image: jupyter/base-notebook:notebook-7.0.6
+    restart: unless-stopped
+    command: start-notebook.py --IdentityProvider.token=${JUPYTER_TOKEN}
+    volumes:
+      - jupyter-work:/home/jovyan/work
+    expose:
+      - "8888"
+volumes:
+  jupyter-work: null

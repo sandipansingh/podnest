@@ -1,0 +1,134 @@
+{
+  "slug": "pocket-id-with-postgresql",
+  "name": "Pocket Id With Postgresql",
+  "description": "A simple and secure OIDC provider with passkey authentication",
+  "category": "auth",
+  "tags": [
+    "identity",
+    "oidc",
+    "oauth",
+    "passkey",
+    "webauthn",
+    "authentication",
+    "sso",
+    "openid",
+    "postgresql"
+  ],
+  "docs": "https://pocket-id.org/docs/setup/installation",
+  "version": "v2.19",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/pocket-id-with-postgresql.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_POCKETID",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_POCKETID_1411",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_POCKETID}"
+    },
+    {
+      "name": "SERVICE_URL_POCKETID",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_POCKETID}"
+    },
+    {
+      "name": "TRUST_PROXY",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRESQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRESQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input",
+      "value": "pocketid"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_POCKETID",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "MAXMIND_LICENSE_KEY",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_HOST",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_PORT",
+      "make": "input",
+      "value": "587"
+    },
+    {
+      "name": "SMTP_FROM",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_USER",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_TLS",
+      "make": "input",
+      "value": "starttls"
+    },
+    {
+      "name": "SMTP_SKIP_CERT_VERIFY",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "EMAIL_LOGIN_NOTIFICATION_ENABLED",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "EMAIL_ONE_TIME_ACCESS_AS_ADMIN_ENABLED",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "EMAIL_API_KEY_EXPIRATION_ENABLED",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "PUID",
+      "make": "input",
+      "value": "1000"
+    },
+    {
+      "name": "PGID",
+      "make": "input",
+      "value": "1000"
+    }
+  ],
+  "web": [
+    {
+      "service": "pocket-id",
+      "port": 1411,
+      "domain": "SERVICE_FQDN_POCKETID",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

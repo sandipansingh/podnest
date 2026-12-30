@@ -1,0 +1,13 @@
+# Changed by Podnest's converter from dokploy blueprints/quireink (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  quireink:
+    image: quireink/quireink:2.2.1
+    restart: unless-stopped
+    environment:
+      SITE_URL: https://${QUIREINK_HOST}
+    volumes:
+      - quireink-data:/var/lib/quire/data
+      - quireink-uploads:/var/lib/quire/uploads
+volumes:
+  quireink-data: {}
+  quireink-uploads: {}

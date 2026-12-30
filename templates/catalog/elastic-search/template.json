@@ -1,0 +1,51 @@
+{
+  "slug": "elastic-search",
+  "name": "Elasticsearch",
+  "description": "Elasticsearch is free and Open Source, Distributed, RESTful Search Engine.",
+  "category": "search",
+  "tags": [
+    "search",
+    "engine",
+    "fulltext",
+    "full",
+    "text",
+    "elasticsearch"
+  ],
+  "docs": "https://www.elastic.co/products/elasticsearch",
+  "version": "8.19.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/elasticsearch.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_ELASTICSEARCH",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_ELASTICSEARCH_9200",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ELASTICSEARCH}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_ELASTICSEARCH",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "elasticsearch",
+      "port": 9200,
+      "domain": "SERVICE_FQDN_ELASTICSEARCH",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/elastic-search"
+  }
+}

@@ -1,0 +1,126 @@
+{
+  "slug": "pterodactyl",
+  "name": "Pterodactyl",
+  "description": "A free, open-source game server management panel.",
+  "category": "self-hosted",
+  "tags": [
+    "self-hosted",
+    "open-source",
+    "management"
+  ],
+  "docs": "https://pterodactyl.io/project/introduction.html",
+  "version": "v2.0.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/pterodactyl",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "db_root_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "secret_key",
+      "make": "base64",
+      "length": 48
+    },
+    {
+      "name": "Domain",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "APP_URL",
+      "value": "{$main_domain}"
+    },
+    {
+      "name": "APP_TIMEZONE",
+      "value": "UTC"
+    },
+    {
+      "name": "APP_SERVICE_AUTHOR",
+      "value": "noreply@example.com"
+    },
+    {
+      "name": "MAIL_FROM",
+      "value": "noreply@example.com"
+    },
+    {
+      "name": "MAIL_DRIVER",
+      "value": "smtp"
+    },
+    {
+      "name": "MAIL_HOST",
+      "value": "mail"
+    },
+    {
+      "name": "MAIL_PORT",
+      "value": "1025"
+    },
+    {
+      "name": "MAIL_USERNAME",
+      "value": ""
+    },
+    {
+      "name": "MAIL_PASSWORD",
+      "value": ""
+    },
+    {
+      "name": "MAIL_ENCRYPTION",
+      "value": "true"
+    },
+    {
+      "name": "MYSQL_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "MYSQL_ROOT_PASSWORD",
+      "value": "${db_root_password}"
+    },
+    {
+      "name": "DB_PORT",
+      "value": "3306"
+    },
+    {
+      "name": "CACHE_DRIVER",
+      "value": "redis"
+    },
+    {
+      "name": "SESSION_DRIVER",
+      "value": "redis"
+    },
+    {
+      "name": "QUEUE_DRIVER",
+      "value": "redis"
+    },
+    {
+      "name": "REDIS_HOST",
+      "value": "cache"
+    },
+    {
+      "name": "DB_HOST",
+      "value": "database"
+    }
+  ],
+  "web": [
+    {
+      "service": "panel",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

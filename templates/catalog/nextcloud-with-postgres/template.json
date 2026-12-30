@@ -1,0 +1,61 @@
+{
+  "slug": "nextcloud-with-postgres",
+  "name": "Nextcloud With Postgres",
+  "description": "NextCloud is a self-hosted, open-source platform that provides file storage, collaboration, and communication tools for seamless data management.",
+  "category": "storage",
+  "tags": [
+    "cloud",
+    "collaboration",
+    "communication",
+    "filestorage",
+    "data"
+  ],
+  "docs": "https://docs.nextcloud.com",
+  "version": "35.0.3",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/nextcloud-with-postgres.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_NEXTCLOUD",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_NEXTCLOUD_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_NEXTCLOUD}"
+    },
+    {
+      "name": "TZ",
+      "make": "input",
+      "value": "Europe/Paris"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input",
+      "value": "nextcloud"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "nextcloud",
+      "port": 80,
+      "domain": "SERVICE_FQDN_NEXTCLOUD",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

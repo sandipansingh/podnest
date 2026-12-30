@@ -1,0 +1,159 @@
+{
+  "slug": "nolvi",
+  "name": "Nolvi",
+  "description": "Self-hosted workspace for agencies and freelancers: CRM, proposals with e-signature, projects, time tracking and Factur-X invoicing.",
+  "category": "crm",
+  "tags": [
+    "crm",
+    "finance",
+    "project-management",
+    "business",
+    "self-hosted"
+  ],
+  "docs": "https://github.com/nolvihq/nolvi/blob/main/docs/self-hosting.md",
+  "version": "1.4.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/nolvi",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "portal_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "lowercase",
+      "length": 16
+    },
+    {
+      "name": "auth_secret",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "portal_jwt_secret",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "payment_link_secret",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "webhook_encryption_key",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "einvoice_key",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "signing_passphrase",
+      "make": "lowercase",
+      "length": 16
+    },
+    {
+      "name": "BETTER_AUTH_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "PORTAL_APP_URL",
+      "value": "${PODNEST_SCHEME}://${portal_domain}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "BETTER_AUTH_SECRET",
+      "value": "${auth_secret}"
+    },
+    {
+      "name": "PORTAL_JWT_SECRET",
+      "value": "${portal_jwt_secret}"
+    },
+    {
+      "name": "PAYMENT_LINK_SECRET",
+      "value": "${payment_link_secret}"
+    },
+    {
+      "name": "WEBHOOK_ENCRYPTION_KEY",
+      "value": "${webhook_encryption_key}"
+    },
+    {
+      "name": "EINVOICE_CREDENTIALS_KEYS",
+      "value": "k1:${einvoice_key}"
+    },
+    {
+      "name": "SIGNING_P12_PASSPHRASE",
+      "value": "${signing_passphrase}"
+    },
+    {
+      "name": "STRIPE_SECRET_KEY",
+      "value": "sk_test_xxx"
+    },
+    {
+      "name": "SIGNUP_MODE",
+      "value": "closed"
+    },
+    {
+      "name": "STRIPE_WEBHOOK_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_HOST",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_PORT",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_SECURE",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_USER",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_FROM",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "caddy",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    },
+    {
+      "service": "caddy",
+      "port": 5174,
+      "domain": "portal_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "Caddyfile",
+      "content": "{\n\tservers {\n\t\ttrusted_proxies static private_ranges\n\t}\n}\n\n:80 {\n\theader {\n\t\tReferrer-Policy \"no-referrer\"\n\t\tX-Content-Type-Options \"nosniff\"\n\t\tX-Frame-Options \"DENY\"\n\t}\n\n\thandle /api/health {\n\t\trewrite * /health\n\t\treverse_proxy api:3000\n\t}\n\n\thandle /api/* {\n\t\treverse_proxy api:3000\n\t}\n\n\thandle /mcp* {\n\t\treverse_proxy api:3000\n\t}\n\n\thandle /.well-known/oauth-* {\n\t\treverse_proxy api:3000\n\t}\n\n\thandle {\n\t\treverse_proxy web:80\n\t}\n}\n\n:5174 {\n\theader {\n\t\tReferrer-Policy \"no-referrer\"\n\t\tX-Content-Type-Options \"nosniff\"\n\t\tX-Frame-Options \"DENY\"\n\t}\n\n\thandle /portal/* {\n\t\treverse_proxy api:3000\n\t}\n\n\thandle {\n\t\treverse_proxy portal:80\n\t}\n}\n"
+    }
+  ]
+}

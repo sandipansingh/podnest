@@ -1,0 +1,132 @@
+{
+  "slug": "frappe-lending",
+  "name": "Frappe Lending",
+  "description": "A comprehensive loan management system built on Frappe Framework. 100% open source and customizable for managing loans, repayments, and lending operations.",
+  "category": "lending",
+  "tags": [
+    "lending",
+    "finance",
+    "loans",
+    "payments",
+    "accounting",
+    "self-hosted"
+  ],
+  "docs": "https://docs.frappe.io/lending",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/frappe-lending",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "site_name",
+      "value": "frappe.lending"
+    },
+    {
+      "name": "db_root_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SITE_NAME",
+      "value": "${site_name}"
+    },
+    {
+      "name": "ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    },
+    {
+      "name": "DB_ROOT_PASSWORD",
+      "value": "${db_root_password}"
+    },
+    {
+      "name": "MIGRATE",
+      "value": "1"
+    },
+    {
+      "name": "ENABLE_DB",
+      "value": "1"
+    },
+    {
+      "name": "DB_HOST",
+      "value": "db"
+    },
+    {
+      "name": "CREATE_SITE",
+      "value": "1"
+    },
+    {
+      "name": "CONFIGURE",
+      "value": "1"
+    },
+    {
+      "name": "REGENERATE_APPS_TXT",
+      "value": "1"
+    },
+    {
+      "name": "INSTALL_APP_ARGS",
+      "value": "--install-app erpnext --install-app lending"
+    },
+    {
+      "name": "IMAGE_NAME",
+      "value": "frappe/erpnext"
+    },
+    {
+      "name": "VERSION",
+      "value": "latest"
+    },
+    {
+      "name": "FRAPPE_SITE_NAME_HEADER",
+      "value": ""
+    },
+    {
+      "name": "MAIN_DOMAIN",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "PULL_POLICY",
+      "make": "input"
+    },
+    {
+      "name": "NGINX_PID",
+      "make": "input"
+    },
+    {
+      "name": "DB_PORT",
+      "make": "input"
+    },
+    {
+      "name": "SITE_VOLUME_TYPE",
+      "make": "input"
+    },
+    {
+      "name": "SITE_VOLUME_OPTS",
+      "make": "input"
+    },
+    {
+      "name": "SITE_VOLUME_DEV",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "frontend",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,11 @@
+# Changed by Podnest's converter from dokploy blueprints/3dokploy (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  3dokploy:
+    image: ghcr.io/suleyman/3dokploy:0.1.1
+    restart: unless-stopped
+    environment:
+      - DOKPLOY_URL=${DOKPLOY_URL}
+      - DOKPLOY_API_KEY=${DOKPLOY_API_KEY}
+      - BASIC_AUTH=${BASIC_AUTH}
+    extra_hosts:
+      - host.docker.internal:host-gateway

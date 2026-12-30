@@ -1,0 +1,91 @@
+{
+  "slug": "jean",
+  "name": "Jean",
+  "description": "Open-source desktop and server client for orchestrating AI coding agents.",
+  "category": "development",
+  "tags": [
+    "jean",
+    "ai",
+    "coding",
+    "agents",
+    "development",
+    "git",
+    "worktrees"
+  ],
+  "docs": "https://github.com/coollabsio/jean/blob/main/docs/headless-server.md",
+  "version": "-v1.0.16}",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/jean.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_JEAN",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_JEAN_3456",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_JEAN}"
+    },
+    {
+      "name": "JEAN_VERSION",
+      "make": "input",
+      "value": "v1.0.16"
+    },
+    {
+      "name": "JEAN_HEADLESS",
+      "make": "input",
+      "value": "1"
+    },
+    {
+      "name": "JEAN_HOST",
+      "make": "input",
+      "value": "0.0.0.0"
+    },
+    {
+      "name": "JEAN_PORT",
+      "make": "input",
+      "value": "3456"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_JEAN",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "JEAN_NO_TOKEN",
+      "make": "input",
+      "value": "0"
+    },
+    {
+      "name": "JEAN_ALLOW_UNSAFE_NO_TOKEN",
+      "make": "input",
+      "value": "0"
+    },
+    {
+      "name": "JEAN_ALLOW_NATIVE_OPEN",
+      "make": "input",
+      "value": "0"
+    },
+    {
+      "name": "JEAN_ALLOWED_ORIGINS",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "jean",
+      "port": 3456,
+      "domain": "SERVICE_FQDN_JEAN",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/jean"
+  }
+}

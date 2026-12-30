@@ -1,0 +1,14 @@
+# Changed by Podnest's converter from dokploy blueprints/dbgate (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  dbgate:
+    image: dbgate/dbgate:7.3.6
+    restart: unless-stopped
+    environment:
+      - LOGIN=${LOGIN}
+      - PASSWORD=${PASSWORD}
+    volumes:
+      - dbgate_data:/root/.dbgate
+    expose:
+      - "3000"
+volumes:
+  dbgate_data: null

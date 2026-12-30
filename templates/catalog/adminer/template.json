@@ -1,0 +1,36 @@
+{
+  "slug": "adminer",
+  "name": "Adminer",
+  "description": "Adminer is a lightweight, web-based database management tool. Self-host it on your own server with Dokploy, which deploys Adminer as a Docker Compose service in a few clicks.",
+  "category": "databases",
+  "tags": [
+    "databases",
+    "developer-tools",
+    "mysql",
+    "postgresql"
+  ],
+  "docs": "https://www.adminer.org/en/plugins/",
+  "version": "4.8.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/adminer",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "adminer",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,64 @@
+{
+  "slug": "converter-studio",
+  "name": "Converter Studio Workbench",
+  "description": "Self-hosted file conversion workbench with offline tabular and CLI conversions, watched-folder NAS automation, and optional Converter Studio Cloud API support for 615 formats.",
+  "category": "pdf",
+  "tags": [
+    "pdf",
+    "tools",
+    "productivity",
+    "file-conversion"
+  ],
+  "docs": "https://converter.studio/developers",
+  "version": "1.0.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/converter-studio",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "HOST",
+      "value": "0.0.0.0"
+    },
+    {
+      "name": "PORT",
+      "value": "8080"
+    },
+    {
+      "name": "CONVERTER_STUDIO_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "WATCH_USE_CLOUD",
+      "value": "false"
+    },
+    {
+      "name": "WATCH_INPUT_DIR",
+      "make": "input"
+    },
+    {
+      "name": "WATCH_OUTPUT_DIR",
+      "make": "input"
+    },
+    {
+      "name": "WATCH_RULES",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "converter-studio",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

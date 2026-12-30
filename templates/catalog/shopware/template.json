@@ -1,0 +1,311 @@
+{
+  "slug": "shopware",
+  "name": "Shopware",
+  "description": "One-click Shopware 6 blueprint with bundled MySQL, Redis, bootstrap, init, worker, and scheduler services.",
+  "category": "e-commerce",
+  "tags": [
+    "e-commerce",
+    "shop",
+    "php",
+    "mysql",
+    "redis"
+  ],
+  "docs": "https://developer.shopware.com/",
+  "version": "6.7.8.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/shopware",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "app_url",
+      "value": "http://${main_domain}"
+    },
+    {
+      "name": "app_secret",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "instance_id",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "database_name",
+      "value": "shopware"
+    },
+    {
+      "name": "database_user",
+      "value": "shopware"
+    },
+    {
+      "name": "database_password",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "mysql_root_password",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "redis_password",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "database_url",
+      "value": "mysql://${database_user}:${database_password}@database:3306/${database_name}?charset=utf8mb4"
+    },
+    {
+      "name": "lock_dsn",
+      "value": "redis://:${redis_password}@redis:6379/1"
+    },
+    {
+      "name": "php_session_save_path",
+      "value": "tcp://redis:6379?auth=${redis_password}"
+    },
+    {
+      "name": "install_admin_username",
+      "value": "admin"
+    },
+    {
+      "name": "install_admin_password",
+      "make": "password",
+      "length": 20
+    },
+    {
+      "name": "shopware_version",
+      "value": "6.7.12.1"
+    },
+    {
+      "name": "shopware_docker_version",
+      "value": "0.3.0"
+    },
+    {
+      "name": "shopware_cli_image",
+      "value": "shopware/shopware-cli:0.14.3-php-8.4"
+    },
+    {
+      "name": "shopware_base_image",
+      "value": "shopware/docker-base:8.4.19-nginx"
+    },
+    {
+      "name": "enable_demo_data",
+      "value": "1"
+    },
+    {
+      "name": "demo_data_version",
+      "value": "2.1.0"
+    },
+    {
+      "name": "APP_ENV",
+      "value": "prod"
+    },
+    {
+      "name": "APP_URL",
+      "value": "${app_url}"
+    },
+    {
+      "name": "APP_SECRET",
+      "value": "${app_secret}"
+    },
+    {
+      "name": "INSTANCE_ID",
+      "value": "${instance_id}"
+    },
+    {
+      "name": "SHOPWARE_VERSION",
+      "value": "${shopware_version}"
+    },
+    {
+      "name": "SHOPWARE_DOCKER_VERSION",
+      "value": "${shopware_docker_version}"
+    },
+    {
+      "name": "SHOPWARE_CLI_IMAGE",
+      "value": "${shopware_cli_image}"
+    },
+    {
+      "name": "SHOPWARE_BASE_IMAGE",
+      "value": "${shopware_base_image}"
+    },
+    {
+      "name": "ENABLE_DEMO_DATA",
+      "value": "${enable_demo_data}"
+    },
+    {
+      "name": "DEMO_DATA_VERSION",
+      "value": "${demo_data_version}"
+    },
+    {
+      "name": "DATABASE_HOST",
+      "value": "database"
+    },
+    {
+      "name": "DATABASE_PORT",
+      "value": "3306"
+    },
+    {
+      "name": "DATABASE_NAME",
+      "value": "${database_name}"
+    },
+    {
+      "name": "DATABASE_USER",
+      "value": "${database_user}"
+    },
+    {
+      "name": "DATABASE_PASSWORD",
+      "value": "${database_password}"
+    },
+    {
+      "name": "DATABASE_URL",
+      "value": "${database_url}"
+    },
+    {
+      "name": "MYSQL_ROOT_PASSWORD",
+      "value": "${mysql_root_password}"
+    },
+    {
+      "name": "REDIS_HOST",
+      "value": "redis"
+    },
+    {
+      "name": "REDIS_PORT",
+      "value": "6379"
+    },
+    {
+      "name": "REDIS_PASSWORD",
+      "value": "${redis_password}"
+    },
+    {
+      "name": "MAILER_DSN",
+      "value": "null://localhost"
+    },
+    {
+      "name": "LOCK_DSN",
+      "value": "${lock_dsn}"
+    },
+    {
+      "name": "TRUSTED_PROXIES",
+      "value": "private_ranges"
+    },
+    {
+      "name": "SYMFONY_TRUSTED_PROXIES",
+      "value": "private_ranges"
+    },
+    {
+      "name": "SYMFONY_TRUSTED_HEADERS",
+      "value": "x-forwarded-for,x-forwarded-host,x-forwarded-proto,x-forwarded-port,x-forwarded-prefix"
+    },
+    {
+      "name": "COMPOSER_PLUGIN_LOADER",
+      "value": "1"
+    },
+    {
+      "name": "SHOPWARE_HTTP_CACHE_ENABLED",
+      "value": "1"
+    },
+    {
+      "name": "SHOPWARE_HTTP_DEFAULT_TTL",
+      "value": "7200"
+    },
+    {
+      "name": "INSTALL_LOCALE",
+      "value": "en-GB"
+    },
+    {
+      "name": "INSTALL_CURRENCY",
+      "value": "EUR"
+    },
+    {
+      "name": "INSTALL_ADMIN_USERNAME",
+      "value": "${install_admin_username}"
+    },
+    {
+      "name": "INSTALL_ADMIN_PASSWORD",
+      "value": "${install_admin_password}"
+    },
+    {
+      "name": "PHP_SESSION_HANDLER",
+      "value": "redis"
+    },
+    {
+      "name": "PHP_SESSION_SAVE_PATH",
+      "value": "${php_session_save_path}"
+    },
+    {
+      "name": "PHP_SESSION_COOKIE_LIFETIME",
+      "value": "0"
+    },
+    {
+      "name": "PHP_SESSION_GC_MAXLIFETIME",
+      "value": "1440"
+    },
+    {
+      "name": "PHP_MAX_UPLOAD_SIZE",
+      "value": "128M"
+    },
+    {
+      "name": "PHP_MAX_EXECUTION_TIME",
+      "value": "300"
+    },
+    {
+      "name": "PHP_MEMORY_LIMIT",
+      "value": "512M"
+    },
+    {
+      "name": "FPM_PM",
+      "value": "dynamic"
+    },
+    {
+      "name": "FPM_PM_MAX_CHILDREN",
+      "value": "20"
+    },
+    {
+      "name": "FPM_PM_START_SERVERS",
+      "value": "4"
+    },
+    {
+      "name": "FPM_PM_MIN_SPARE_SERVERS",
+      "value": "2"
+    },
+    {
+      "name": "FPM_PM_MAX_SPARE_SERVERS",
+      "value": "6"
+    },
+    {
+      "name": "MESSENGER_TRANSPORT_DSN",
+      "value": "doctrine://default?queue_name=async"
+    },
+    {
+      "name": "MESSENGER_TRANSPORT_LOW_PRIORITY_DSN",
+      "value": "doctrine://default?queue_name=low_priority"
+    },
+    {
+      "name": "MESSENGER_TRANSPORT_FAILURE_DSN",
+      "value": "doctrine://default?queue_name=failed"
+    },
+    {
+      "name": "BLUE_GREEN_DEPLOYMENT",
+      "value": "0"
+    }
+  ],
+  "web": [
+    {
+      "service": "shopware",
+      "port": 8000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

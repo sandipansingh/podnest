@@ -1,0 +1,18 @@
+# Changed by Podnest's converter from coolify templates/compose/dozzle.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  dozzle:
+    image: amir20/dozzle:v11.4.3
+    environment:
+      SERVICE_URL_DOZZLE_8080: ${SERVICE_URL_DOZZLE_8080}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test:
+        - CMD
+        - /dozzle
+        - healthcheck
+      interval: 3s
+      timeout: 30s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped

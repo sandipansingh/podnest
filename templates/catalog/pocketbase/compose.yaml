@@ -1,0 +1,25 @@
+# Changed by Podnest's converter from dokploy blueprints/pocketbase (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  pocketbase:
+    image: adrianmusante/pocketbase:latest
+    restart: always
+    expose:
+      - 8090
+    volumes:
+      - pocketbase-data:/pocketbase
+    environment:
+      - POCKETBASE_ADMIN_EMAIL=${ADMIN_EMAIL}
+      - POCKETBASE_ADMIN_PASSWORD=${ADMIN_PASSWORD}
+      - POCKETBASE_ADMIN_UPSERT=true
+      - POCKETBASE_PORT_NUMBER=8090
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -qO-
+        - http://localhost:8090/_/
+      interval: 30s
+      timeout: 10s
+      retries: 3
+volumes:
+  pocketbase-data: {}

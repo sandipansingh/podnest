@@ -1,0 +1,70 @@
+{
+  "slug": "paperclip",
+  "name": "Paperclip",
+  "description": "Paperclip is an open-source control plane for managing teams of AI agents, goals, budgets, tickets, and recurring work.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "agents",
+    "automation",
+    "self-hosted"
+  ],
+  "docs": "https://docs.paperclip.ing/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/paperclip",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "better_auth_secret",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "DATABASE_URL",
+      "value": "postgres://paperclip:${postgres_password}@postgres:5432/paperclip"
+    },
+    {
+      "name": "BETTER_AUTH_SECRET",
+      "value": "${better_auth_secret}"
+    },
+    {
+      "name": "PAPERCLIP_DEPLOYMENT_MODE",
+      "value": "authenticated"
+    },
+    {
+      "name": "PAPERCLIP_DEPLOYMENT_EXPOSURE",
+      "value": "private"
+    },
+    {
+      "name": "PAPERCLIP_PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "paperclip",
+      "port": 3100,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}
