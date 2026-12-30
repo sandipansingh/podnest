@@ -1,0 +1,14 @@
+[Unit]
+Description=Finish a Podnest update that a restart interrupted
+Documentation=https://github.com/sandipansingh/podnest
+Requires=docker.service
+After=docker.service
+ConditionPathExists=/var/lib/podnest/updates/in-progress
+
+[Service]
+Type=oneshot
+ExecStart=/opt/podnest/podnest-admin recover
+TimeoutStartSec=15min
+
+[Install]
+WantedBy=multi-user.target
