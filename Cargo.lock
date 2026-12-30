@@ -2288,6 +2288,9 @@ dependencies = [
  "async-trait",
  "automod",
  "base64 0.23.1",
+ "bytes",
+ "chrono",
+ "futures-util",
  "hex",
  "hmac",
  "http",
@@ -2295,12 +2298,14 @@ dependencies = [
  "openidconnect",
  "percent-encoding",
  "podnest-core",
+ "quick-xml",
  "reqwest",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "tempfile",
  "tokio",
+ "tokio-util",
  "url",
  "wiremock",
 ]
@@ -2407,6 +2412,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00f528c9ee4b908f08eb962dc889d0131b4f10de6eecd9e83c18fbaee1bef229"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "quick-xml"
+version = "0.43.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
+dependencies = [
+ "memchr",
+ "serde",
 ]
 
 [[package]]
