@@ -9,7 +9,7 @@ use std::{
 use futures_util::{StreamExt, stream};
 use podnest_core::{OrInternal, Result, new_id};
 use podnest_db::{
-    entities::{domains, environments, projects, servers, services, settings, uptime_checks},
+    entities::{domains, environments, projects, servers, services, uptime_checks},
     kinds::ServiceKind,
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect},
 };
@@ -17,7 +17,7 @@ use podnest_integrations::notifications::Level;
 use reqwest::{Client, redirect::Policy};
 
 use super::{
-    Watch,
+    Watch, is_on,
     servers::OFFLINE,
     trouble::{Known, Subject, notice},
 };
@@ -87,14 +87,6 @@ pub async fn check(watch: &Watch<'_>, servers: &[servers::Model]) -> Result<()> 
         }
     }
     save(watch, &answers, now).await
-}
-
-async fn is_on(watch: &Watch<'_>) -> Result<bool> {
-    let setting = settings::Entity::find()
-        .filter(settings::Column::Key.eq("monitoring.enabled"))
-        .one(watch.db.read())
-        .await?;
-    Ok(setting.and_then(|setting| setting.value).is_some_and(|value| value.0 == true))
 }
 
 /// Every service that visitors can reach.

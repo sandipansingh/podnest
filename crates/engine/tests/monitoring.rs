@@ -130,6 +130,7 @@ async fn a_lost_server_sends_one_alert_and_nothing_about_its_sites() {
     both(async |db| {
         let install = Install::new(db).await;
         install.minute().await;
+        let asked = install.host.asked.load(Ordering::SeqCst);
         install.set_server("offline").await;
         answer(&install.site, 502).await;
         for _ in 0..3 {
@@ -138,7 +139,11 @@ async fn a_lost_server_sends_one_alert_and_nothing_about_its_sites() {
         }
         let lost = ("server.lost".to_owned(), "The server main does not answer".to_owned());
         assert_eq!(install.sent().await, [lost]);
-        assert_eq!(install.host.asked.load(Ordering::SeqCst), 1, "its disk is not asked either");
+        assert_eq!(
+            install.host.asked.load(Ordering::SeqCst),
+            asked,
+            "its disk is not asked either"
+        );
 
         answer(&install.site, 200).await;
         install.set_server("online").await;
