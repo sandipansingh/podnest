@@ -6,11 +6,6 @@
 use std::{net::IpAddr, time::SystemTime};
 
 use async_trait::async_trait;
-use aws_credential_types::Credentials;
-use aws_sigv4::{
-    http_request::{SignableBody, SignableRequest, SigningSettings, sign},
-    sign::v4,
-};
 use podnest_core::{Error, Result, Secret};
 use quick_xml::escape::partial_escape;
 use reqwest::Method;
@@ -20,6 +15,7 @@ use url::Url;
 use super::{DnsProvider, Record, RecordKind, Zone};
 use crate::{
     Field, Label, Provider, Settings,
+    aws::{Signer, set_query},
     http::{Http, join},
     settings::Read,
 };
@@ -57,8 +53,7 @@ const VERSION: &str = "2013-04-01";
 struct Route53 {
     http: Http,
     api: Url,
-    key_id: Secret,
-    key: Secret,
+    signer: Signer,
 }
 
 #[derive(Deserialize)]
@@ -135,20 +130,31 @@ struct Existing {
 }
 
 impl Route53 {
-    fn new(settings: Settings, api: &str) -> Result<Self> {
+    fn new(mut settings: Settings, api: &str) -> Result<Self> {
+        // Copied keys often bring a space or a new line along.
+        for value in settings.values_mut() {
+            *value = Secret::from(value.expose().trim());
+        }
         let key = |id| {
-            let value = Secret::from(settings.need(id)?.expose().trim());
+            let value = settings.need(id)?;
             // It goes into a header.
             if !value.expose().bytes().all(|b| b.is_ascii_graphic()) {
                 return Err(Error::invalid(id, "This has characters that a key cannot have."));
             }
             Ok(value)
         };
+        let signer = Signer {
+            access_key_id: key("access_key_id")?,
+            secret_access_key: key("secret_access_key")?,
+            session_token: None,
+            // Route 53 is one service for the whole world, signed for this region.
+            region: "us-east-1".into(),
+            service: "route53",
+        };
         Ok(Self {
             http: Http::new("Route 53", &settings)?,
             api: Url::parse(api).map_err(|error| Error::Internal(error.into()))?,
-            key_id: key("access_key_id")?,
-            key: key("secret_access_key")?,
+            signer,
         })
     }
 
@@ -160,44 +166,14 @@ impl Route53 {
         query: &[(&str, &str)],
         body: String,
     ) -> Result<T> {
-        let internal = |error: Box<dyn std::error::Error + Send + Sync>| {
-            Error::Internal(anyhow::anyhow!(error))
-        };
         let mut url = join(&self.api, [VERSION].into_iter().chain(path.iter().copied()))?;
-        if !query.is_empty() {
-            url.query_pairs_mut().extend_pairs(query);
-        }
-        let mut request = http::Request::builder()
-            .method(method)
-            .uri(url.as_str())
-            .body(body.into_bytes())
-            .map_err(|error| internal(error.into()))?;
-
-        let identity =
-            Credentials::new(self.key_id.expose(), self.key.expose(), None, None, "podnest").into();
-        let params = v4::SigningParams::builder()
-            .identity(&identity)
-            // Route 53 is one service for the whole world, signed for this region.
-            .region("us-east-1")
-            .name("route53")
-            .time(SystemTime::now())
-            .settings(SigningSettings::default())
-            .build()
-            .map_err(|error| internal(error.into()))?
-            .into();
-        let signable = SignableRequest::new(
-            request.method().as_str(),
-            url.as_str(),
-            std::iter::empty(),
-            SignableBody::Bytes(request.body()),
-        )
-        .map_err(|error| internal(error.into()))?;
-        let (instructions, _) =
-            sign(signable, &params).map_err(|error| internal(error.into()))?.into_parts();
-        instructions.apply_to_request_http1x(&mut request);
-
-        let request = request.try_into().map_err(|error| self.http.failed(error))?;
-        let answer = self.http.execute(request).await?;
+        set_query(&mut url, query);
+        let headers = self.signer.sign(&method, &url, &[], body.as_bytes(), SystemTime::now());
+        let request = headers
+            .into_iter()
+            .fold(self.http.request(method, url), |request, (name, v)| request.header(name, v))
+            .body(body);
+        let answer = self.http.send(request).await?;
         let text = answer.text().await.map_err(|error| self.http.failed(error))?;
         // The error of the parser can quote the answer, so it is left out.
         quick_xml::de::from_str(&text)
@@ -475,7 +451,7 @@ mod tests {
         route53(&server).put(&zone(), &record(RecordKind::A, "203.0.113.10")).await.unwrap();
         assert_eq!(changes(&server).await, [change("UPSERT", "A", 300, &["203.0.113.10"])]);
         let requests = server.received_requests().await.unwrap();
-        assert_eq!(requests[0].url.query(), Some("name=x.example.com.&type=A&maxitems=100"));
+        assert_eq!(requests[0].url.query(), Some("maxitems=100&name=x.example.com.&type=A"));
         for request in requests {
             let sign = request.headers["authorization"].to_str().unwrap();
             assert!(sign.starts_with("AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/"), "{sign}");
@@ -604,6 +580,19 @@ mod tests {
         let expected = [("Z1", "one.test"), ("Z2", "two.test")]
             .map(|(id, name)| Zone { id: id.into(), name: name.into() });
         assert_eq!(zones, expected);
+    }
+
+    #[tokio::test]
+    async fn a_rejected_change_shows_amazons_reason() {
+        let server = MockServer::start().await;
+        let answer = "<ErrorResponse><Error><Code>InvalidChangeBatch</Code>\
+            <Message>The set is already there</Message></Error></ErrorResponse>";
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(400).set_body_raw(answer, "text/xml"))
+            .mount(&server)
+            .await;
+        let error = route53(&server).zones().await.unwrap_err();
+        assert!(error.public_message().contains("The set is already there"), "{error}");
     }
 
     #[tokio::test]

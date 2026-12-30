@@ -92,5 +92,6 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/ghost"
-  }
+  },
+  "fixed": true
 }

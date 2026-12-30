@@ -13,6 +13,9 @@
 //!
 //! `tests/providers.rs` checks the rest.
 
+// The AWS providers of the next batch use it.
+#[allow(dead_code)]
+mod aws;
 pub mod backup_stores;
 pub mod clouds;
 pub mod databases;
