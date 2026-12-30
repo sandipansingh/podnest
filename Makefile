@@ -1,13 +1,17 @@
 # What each command does is listed in CLAUDE.md.
-.PHONY: setup dev check quick test e2e api dashboard-check dashboard-format
+.PHONY: setup dev check quick test e2e api dashboard-check dashboard-format site-check
 
 HAS_DASHBOARD := $(wildcard dashboard/package.json)
+HAS_SITE := $(wildcard site/package.json)
 
 setup:
 	rustup show active-toolchain || rustup toolchain install
 	docker pull -q postgres:17-alpine
 ifneq ($(HAS_DASHBOARD),)
 	npm --prefix dashboard ci
+endif
+ifneq ($(HAS_SITE),)
+	npm --prefix site ci
 endif
 
 dev api:
@@ -17,6 +21,7 @@ check: quick
 	cargo clippy --workspace --all-targets -- -D warnings
 	$(MAKE) test
 	$(MAKE) dashboard-check
+	$(MAKE) site-check
 
 # Nothing here compiles. BASE and PR_TITLE are set for pull requests by .github/workflows/check.yml.
 quick: dashboard-format
@@ -44,4 +49,9 @@ ifneq ($(HAS_DASHBOARD),)
 	npm --prefix dashboard run typecheck
 	npm --prefix dashboard run lint
 	npm --prefix dashboard test
+endif
+
+site-check:
+ifneq ($(HAS_SITE),)
+	cd site && npm ci && npm run check
 endif
