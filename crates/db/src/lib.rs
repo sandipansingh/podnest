@@ -4,6 +4,7 @@ mod connect;
 pub mod entities;
 pub mod kinds;
 mod migrations;
+pub mod queue;
 pub mod testing;
 pub mod values;
 
