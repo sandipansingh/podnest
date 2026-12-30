@@ -1,0 +1,15 @@
+# Changed by Podnest's converter from dokploy blueprints/ontime (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  ontime:
+    image: getontime/ontime:v3.8.0
+    expose:
+      - 4001
+      - 8888
+      - 9999
+    volumes:
+      - ontime-data:/data/
+    environment:
+      - TZ
+    restart: unless-stopped
+volumes:
+  ontime-data: null

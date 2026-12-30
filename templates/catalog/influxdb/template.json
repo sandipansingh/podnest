@@ -1,0 +1,71 @@
+{
+  "slug": "influxdb",
+  "name": "Influxdb",
+  "description": "Open source time series database for metrics, events, and analytics.",
+  "category": "databases",
+  "tags": [
+    "influxdb",
+    "time series",
+    "metrics",
+    "iot",
+    "monitoring",
+    "telegraf"
+  ],
+  "docs": "https://docs.influxdata.com/influxdb/",
+  "version": "2.9-alpine",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/influxdb.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_INFLUXDB",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_INFLUXDB_8086",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_INFLUXDB}"
+    },
+    {
+      "name": "SERVICE_USER_INFLUXDB",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_INFLUXDB",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "INFLUXDB_ORG",
+      "make": "input",
+      "value": "coolify"
+    },
+    {
+      "name": "INFLUXDB_BUCKET",
+      "make": "input",
+      "value": "coolify"
+    },
+    {
+      "name": "SERVICE_PASSWORD_INFLUXDBTOKEN",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "influxdb",
+      "port": 8086,
+      "domain": "SERVICE_FQDN_INFLUXDB",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/influxdb"
+  }
+}

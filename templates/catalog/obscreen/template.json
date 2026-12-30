@@ -1,0 +1,48 @@
+{
+  "slug": "obscreen",
+  "name": "Obscreen",
+  "description": "A self-hosted digital signage platform to manage playlists and display images, videos, and web pages on TVs, computers, tablets, or any browser.",
+  "category": "digital-signage",
+  "tags": [
+    "digital-signage",
+    "media",
+    "display"
+  ],
+  "docs": "https://docs.obscreen.com/",
+  "version": "v2026.12.13",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/obscreen",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "secret_key",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "SECRET_KEY",
+      "value": "${secret_key}"
+    },
+    {
+      "name": "EXTERNAL_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "obscreen",
+      "port": 5000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

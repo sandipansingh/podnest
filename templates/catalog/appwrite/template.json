@@ -1,0 +1,1060 @@
+{
+  "slug": "appwrite",
+  "name": "Appwrite",
+  "description": "A backend-as-a-service platform that simplifies the web & mobile app development.",
+  "category": "backend",
+  "tags": [
+    "backend",
+    "backend-as-a-service",
+    "platform"
+  ],
+  "docs": "https://appwrite.io/docs",
+  "version": "2.7.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/appwrite.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "docker_socket",
+    "host_path"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_APPWRITE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_APPWRITE",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_APPWRITE}"
+    },
+    {
+      "name": "SERVICE_URL_APPWRITE_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_APPWRITE}"
+    },
+    {
+      "name": "_APP_DNS_EXTERNAL",
+      "make": "input"
+    },
+    {
+      "name": "_APP_ALLOWED_INTERNAL_ADDRESSES",
+      "make": "input"
+    },
+    {
+      "name": "_APP_ENV",
+      "make": "input",
+      "value": "production"
+    },
+    {
+      "name": "_APP_MEMORY_LIMIT",
+      "make": "input",
+      "value": "512M"
+    },
+    {
+      "name": "_APP_USAGE_STATS",
+      "make": "input",
+      "value": "enabled"
+    },
+    {
+      "name": "_APP_ALERTS_USAGE_LAG",
+      "make": "input",
+      "value": "120"
+    },
+    {
+      "name": "SERVICE_PASSWORD_CLICKHOUSE",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "_APP_POOL_SIZE_USAGE",
+      "make": "input",
+      "value": "2"
+    },
+    {
+      "name": "_APP_POOL_SIZE_EXECUTIONS",
+      "make": "input",
+      "value": "2"
+    },
+    {
+      "name": "_APP_MAINTENANCE_RETENTION_USAGE_TTL",
+      "make": "input",
+      "value": "180"
+    },
+    {
+      "name": "_APP_STATS_USAGE_QUEUE_NAME",
+      "make": "input",
+      "value": "v1-stats-usage"
+    },
+    {
+      "name": "_APP_STATS_RESOURCES_QUEUE_NAME",
+      "make": "input",
+      "value": "v1-stats-resources"
+    },
+    {
+      "name": "_APP_STATS_RESOURCES_INTERVAL",
+      "make": "input",
+      "value": "3600"
+    },
+    {
+      "name": "_APP_EDITION",
+      "make": "input",
+      "value": "self-hosted"
+    },
+    {
+      "name": "_APP_WORKER_PER_CORE",
+      "make": "input",
+      "value": "6"
+    },
+    {
+      "name": "_APP_LOCALE",
+      "make": "input",
+      "value": "en"
+    },
+    {
+      "name": "_APP_COMPRESSION_ENABLED",
+      "make": "input",
+      "value": "enabled"
+    },
+    {
+      "name": "_APP_COMPRESSION_MIN_SIZE_BYTES",
+      "make": "input"
+    },
+    {
+      "name": "_APP_CONSOLE_WHITELIST_ROOT",
+      "make": "input",
+      "value": "enabled"
+    },
+    {
+      "name": "_APP_CONSOLE_WHITELIST_EMAILS",
+      "make": "input"
+    },
+    {
+      "name": "_APP_CONSOLE_SESSION_ALERTS",
+      "make": "input",
+      "value": "disabled"
+    },
+    {
+      "name": "_APP_CONSOLE_WHITELIST_IPS",
+      "make": "input"
+    },
+    {
+      "name": "_APP_CONSOLE_HOSTNAMES",
+      "make": "input"
+    },
+    {
+      "name": "_APP_CONSOLE_SCHEMA",
+      "make": "input",
+      "value": "appwriteio"
+    },
+    {
+      "name": "_APP_CONSOLE_GITHUB_APP_ID",
+      "make": "input"
+    },
+    {
+      "name": "_APP_CONSOLE_GITHUB_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_CONSOLE_GITLAB_APP_ID",
+      "make": "input"
+    },
+    {
+      "name": "_APP_CONSOLE_GITLAB_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_CONSOLE_GITLAB_ENDPOINT",
+      "make": "input"
+    },
+    {
+      "name": "_APP_CONSOLE_BITBUCKET_APP_ID",
+      "make": "input"
+    },
+    {
+      "name": "_APP_CONSOLE_BITBUCKET_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_CONSOLE_GOOGLE_APP_ID",
+      "make": "input"
+    },
+    {
+      "name": "_APP_CONSOLE_GOOGLE_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_SYSTEM_EMAIL_NAME",
+      "make": "input",
+      "value": "Appwrite"
+    },
+    {
+      "name": "_APP_SYSTEM_EMAIL_ADDRESS",
+      "make": "input",
+      "value": "noreply@appwrite.io"
+    },
+    {
+      "name": "_APP_SYSTEM_TEAM_EMAIL",
+      "make": "input",
+      "value": "team@appwrite.io"
+    },
+    {
+      "name": "_APP_EMAIL_SECURITY",
+      "make": "input",
+      "value": "security@appwrite.io"
+    },
+    {
+      "name": "_APP_SYSTEM_RESPONSE_FORMAT",
+      "make": "input"
+    },
+    {
+      "name": "_APP_OPTIONS_ABUSE",
+      "make": "input",
+      "value": "enabled"
+    },
+    {
+      "name": "_APP_OPTIONS_ABUSE_INCREASED_LIMIT_PROJECTS",
+      "make": "input"
+    },
+    {
+      "name": "_APP_OPTIONS_ROUTER_PROTECTION",
+      "make": "input",
+      "value": "disabled"
+    },
+    {
+      "name": "_APP_OPTIONS_FORCE_HTTPS",
+      "make": "input",
+      "value": "disabled"
+    },
+    {
+      "name": "_APP_OPTIONS_ROUTER_FORCE_HTTPS",
+      "make": "input",
+      "value": "disabled"
+    },
+    {
+      "name": "_APP_ROUTER_AUTO_CERTIFICATES",
+      "make": "input",
+      "value": "disabled"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_APPWRITE",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "_APP_OPENSSL_KEY_V2",
+      "make": "input"
+    },
+    {
+      "name": "_APP_OPENSSL_KEY_CURRENT",
+      "make": "input",
+      "value": "1"
+    },
+    {
+      "name": "_APP_OPENSSL_KEY_OLDEST",
+      "make": "input",
+      "value": "1"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_NOTIFICATIONS",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "_APP_DOMAIN",
+      "make": "input"
+    },
+    {
+      "name": "_APP_CONSOLE_DOMAIN",
+      "make": "input"
+    },
+    {
+      "name": "_APP_CONSOLE_URL",
+      "make": "input"
+    },
+    {
+      "name": "_APP_CONSOLE_TRUSTED_PROJECTS",
+      "make": "input"
+    },
+    {
+      "name": "_APP_DOMAIN_TARGET_CNAME",
+      "make": "input",
+      "value": "localhost"
+    },
+    {
+      "name": "_APP_DOMAIN_TARGET_AAAA",
+      "make": "input",
+      "value": "::1"
+    },
+    {
+      "name": "_APP_DOMAIN_TARGET_A",
+      "make": "input",
+      "value": "127.0.0.1"
+    },
+    {
+      "name": "_APP_DOMAIN_TARGET_CAA",
+      "make": "input"
+    },
+    {
+      "name": "_APP_DNS",
+      "make": "input"
+    },
+    {
+      "name": "_APP_DOMAIN_FUNCTIONS",
+      "make": "input"
+    },
+    {
+      "name": "_APP_DOMAIN_FUNCTIONS_FALLBACK",
+      "make": "input"
+    },
+    {
+      "name": "_APP_REDIS_HOST",
+      "make": "input",
+      "value": "appwrite-redis"
+    },
+    {
+      "name": "_APP_REDIS_PORT",
+      "make": "input",
+      "value": "6379"
+    },
+    {
+      "name": "_APP_REDIS_USER",
+      "make": "input"
+    },
+    {
+      "name": "_APP_REDIS_PASS",
+      "make": "input"
+    },
+    {
+      "name": "_APP_DB_ADAPTER",
+      "make": "input",
+      "value": "postgresql"
+    },
+    {
+      "name": "_APP_DB_HOST",
+      "make": "input",
+      "value": "appwrite-postgresql"
+    },
+    {
+      "name": "_APP_DB_PORT",
+      "make": "input",
+      "value": "5432"
+    },
+    {
+      "name": "_APP_DB_SCHEMA",
+      "make": "input",
+      "value": "appwrite"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "_APP_DB_ADAPTER_VECTORSDB",
+      "make": "input",
+      "value": "postgresql"
+    },
+    {
+      "name": "_APP_DB_HOST_VECTORSDB",
+      "make": "input",
+      "value": "appwrite-postgresql"
+    },
+    {
+      "name": "_APP_DB_PORT_VECTORSDB",
+      "make": "input",
+      "value": "5432"
+    },
+    {
+      "name": "_APP_DB_SCHEMA_VECTORSDB",
+      "make": "input",
+      "value": "appwrite"
+    },
+    {
+      "name": "_APP_DB_ADAPTER_DOCUMENTSDB",
+      "make": "input",
+      "value": "mongodb"
+    },
+    {
+      "name": "_APP_DB_HOST_DOCUMENTSDB",
+      "make": "input"
+    },
+    {
+      "name": "_APP_DB_PORT_DOCUMENTSDB",
+      "make": "input",
+      "value": "27017"
+    },
+    {
+      "name": "_APP_DB_SCHEMA_DOCUMENTSDB",
+      "make": "input"
+    },
+    {
+      "name": "_APP_DB_USER_DOCUMENTSDB",
+      "make": "input"
+    },
+    {
+      "name": "_APP_DB_PASS_DOCUMENTSDB",
+      "make": "input"
+    },
+    {
+      "name": "_APP_CONNECTIONS_DATABASE_DOCUMENTSDB",
+      "make": "input"
+    },
+    {
+      "name": "_APP_CONNECTIONS_DATABASE_VECTORSDB",
+      "make": "input"
+    },
+    {
+      "name": "_APP_SMTP_HOST",
+      "make": "input"
+    },
+    {
+      "name": "_APP_SMTP_PORT",
+      "make": "input"
+    },
+    {
+      "name": "_APP_SMTP_SECURE",
+      "make": "input"
+    },
+    {
+      "name": "_APP_SMTP_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "_APP_SMTP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "_APP_STORAGE_LIMIT",
+      "make": "input",
+      "value": "30000000"
+    },
+    {
+      "name": "_APP_STORAGE_PREVIEW_LIMIT",
+      "make": "input",
+      "value": "20000000"
+    },
+    {
+      "name": "_APP_AUTOGRAVITY_HOST",
+      "make": "input"
+    },
+    {
+      "name": "_APP_EXIFTOOL_HOST",
+      "make": "input",
+      "value": "http://appwrite-exiftool:8080"
+    },
+    {
+      "name": "_APP_STORAGE_ANTIVIRUS",
+      "make": "input",
+      "value": "disabled"
+    },
+    {
+      "name": "_APP_STORAGE_ANTIVIRUS_HOST",
+      "make": "input"
+    },
+    {
+      "name": "_APP_STORAGE_ANTIVIRUS_PORT",
+      "make": "input",
+      "value": "3310"
+    },
+    {
+      "name": "_APP_STORAGE_DEVICE",
+      "make": "input",
+      "value": "local"
+    },
+    {
+      "name": "_APP_STORAGE_S3_ACCESS_KEY",
+      "make": "input"
+    },
+    {
+      "name": "_APP_STORAGE_S3_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_STORAGE_S3_REGION",
+      "make": "input",
+      "value": "us-east-1"
+    },
+    {
+      "name": "_APP_STORAGE_S3_BUCKET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_STORAGE_S3_ENDPOINT",
+      "make": "input"
+    },
+    {
+      "name": "_APP_STORAGE_S3_PATH_STYLE",
+      "make": "input"
+    },
+    {
+      "name": "_APP_STORAGE_DO_SPACES_ACCESS_KEY",
+      "make": "input"
+    },
+    {
+      "name": "_APP_STORAGE_DO_SPACES_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_STORAGE_DO_SPACES_REGION",
+      "make": "input",
+      "value": "us-east-1"
+    },
+    {
+      "name": "_APP_STORAGE_DO_SPACES_BUCKET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_STORAGE_BACKBLAZE_ACCESS_KEY",
+      "make": "input"
+    },
+    {
+      "name": "_APP_STORAGE_BACKBLAZE_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_STORAGE_BACKBLAZE_REGION",
+      "make": "input",
+      "value": "us-west-004"
+    },
+    {
+      "name": "_APP_STORAGE_BACKBLAZE_BUCKET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_STORAGE_LINODE_ACCESS_KEY",
+      "make": "input"
+    },
+    {
+      "name": "_APP_STORAGE_LINODE_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_STORAGE_LINODE_REGION",
+      "make": "input",
+      "value": "eu-central-1"
+    },
+    {
+      "name": "_APP_STORAGE_LINODE_BUCKET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_STORAGE_WASABI_ACCESS_KEY",
+      "make": "input"
+    },
+    {
+      "name": "_APP_STORAGE_WASABI_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_STORAGE_WASABI_REGION",
+      "make": "input",
+      "value": "eu-central-1"
+    },
+    {
+      "name": "_APP_STORAGE_WASABI_BUCKET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_COMPUTE_SIZE_LIMIT",
+      "make": "input",
+      "value": "30000000"
+    },
+    {
+      "name": "_APP_COMPUTE_BUILD_SIZE_LIMIT",
+      "make": "input",
+      "value": "2000000000"
+    },
+    {
+      "name": "_APP_FUNCTIONS_TIMEOUT",
+      "make": "input",
+      "value": "900"
+    },
+    {
+      "name": "_APP_SITES_TIMEOUT",
+      "make": "input",
+      "value": "900"
+    },
+    {
+      "name": "_APP_COMPUTE_BUILD_TIMEOUT",
+      "make": "input",
+      "value": "2700"
+    },
+    {
+      "name": "_APP_COMPUTE_CPUS",
+      "make": "input",
+      "value": "0"
+    },
+    {
+      "name": "_APP_COMPUTE_MEMORY",
+      "make": "input",
+      "value": "0"
+    },
+    {
+      "name": "_APP_FUNCTIONS_RUNTIMES",
+      "make": "input",
+      "value": "node-22"
+    },
+    {
+      "name": "_APP_SITES_RUNTIMES",
+      "make": "input",
+      "value": "static-1,node-22"
+    },
+    {
+      "name": "_APP_DOMAIN_SITES",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_EXECUTOR",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "_APP_EXECUTOR_HOST",
+      "make": "input",
+      "value": "http://openruntimes-executor/v1"
+    },
+    {
+      "name": "COMPOSE_PROJECT_NAME",
+      "make": "input"
+    },
+    {
+      "name": "_APP_JOBS_HOST",
+      "make": "input",
+      "value": "http://orchestrator:8080"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_JOBS",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "_APP_JOBS_ENDPOINT",
+      "make": "input",
+      "value": "http://appwrite"
+    },
+    {
+      "name": "_APP_LOGGING_CONFIG",
+      "make": "input"
+    },
+    {
+      "name": "_APP_LOGGING_FORMAT",
+      "make": "input",
+      "value": "pretty"
+    },
+    {
+      "name": "_APP_LOCKING_ENABLED",
+      "make": "input",
+      "value": "enabled"
+    },
+    {
+      "name": "_APP_MAINTENANCE_INTERVAL",
+      "make": "input",
+      "value": "86400"
+    },
+    {
+      "name": "_APP_MAINTENANCE_RETENTION_EXECUTION",
+      "make": "input",
+      "value": "1209600"
+    },
+    {
+      "name": "_APP_MAINTENANCE_RETENTION_CACHE",
+      "make": "input",
+      "value": "2592000"
+    },
+    {
+      "name": "_APP_MAINTENANCE_RETENTION_ABUSE",
+      "make": "input",
+      "value": "86400"
+    },
+    {
+      "name": "_APP_MAINTENANCE_RETENTION_AUDIT",
+      "make": "input",
+      "value": "1209600"
+    },
+    {
+      "name": "_APP_MAINTENANCE_RETENTION_AUDIT_CONSOLE",
+      "make": "input"
+    },
+    {
+      "name": "_APP_MAINTENANCE_RETENTION_SCHEDULES",
+      "make": "input",
+      "value": "86400"
+    },
+    {
+      "name": "_APP_MAINTENANCE_RETENTION_ALERTS",
+      "make": "input",
+      "value": "7776000"
+    },
+    {
+      "name": "_APP_SMS_PROVIDER",
+      "make": "input"
+    },
+    {
+      "name": "_APP_SMS_FROM",
+      "make": "input"
+    },
+    {
+      "name": "_APP_GRAPHQL_INTROSPECTION",
+      "make": "input",
+      "value": "enabled"
+    },
+    {
+      "name": "_APP_GRAPHQL_MAX_BATCH_SIZE",
+      "make": "input",
+      "value": "10"
+    },
+    {
+      "name": "_APP_GRAPHQL_MAX_COMPLEXITY",
+      "make": "input",
+      "value": "250"
+    },
+    {
+      "name": "_APP_GRAPHQL_MAX_DEPTH",
+      "make": "input",
+      "value": "3"
+    },
+    {
+      "name": "_APP_VCS_GITHUB_APP_NAME",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_GITHUB_PRIVATE_KEY",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_GITHUB_APP_ID",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_GITHUB_WEBHOOK_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_GITHUB_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_GITHUB_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_GITEA_ENDPOINT",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_GITEA_BROWSER_ENDPOINT",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_GITEA_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_GITEA_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_GITEA_WEBHOOK_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_GITLAB_ENDPOINT",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_GITLAB_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_GITLAB_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_GITLAB_WEBHOOK_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_BITBUCKET_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_BITBUCKET_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_BITBUCKET_WEBHOOK_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_ORIGIN_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_ORIGIN_PRIVATE_KEY",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_ENTIRE_PLUGIN",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_ENTIRE_PRIVATE_KEY",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_ENTIRE_ISSUER",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_ENTIRE_ENDPOINT",
+      "make": "input"
+    },
+    {
+      "name": "_APP_VCS_WEBHOOK_URL",
+      "make": "input"
+    },
+    {
+      "name": "_APP_MIGRATIONS_FIREBASE_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "_APP_MIGRATIONS_FIREBASE_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "_APP_CONSOLE_COUNTRIES_DENYLIST",
+      "make": "input"
+    },
+    {
+      "name": "_APP_DATABASE_SHARED_TABLES",
+      "make": "input"
+    },
+    {
+      "name": "_APP_DATABASE_SHARED_NAMESPACE",
+      "make": "input"
+    },
+    {
+      "name": "_APP_FUNCTIONS_CREATION_ABUSE_LIMIT",
+      "make": "input"
+    },
+    {
+      "name": "_APP_CUSTOM_DOMAIN_DENY_LIST",
+      "make": "input",
+      "value": "example.com,test.com,app.example.com"
+    },
+    {
+      "name": "_APP_TRUSTED_HEADERS",
+      "make": "input",
+      "value": "x-forwarded-for"
+    },
+    {
+      "name": "_APP_TRUSTED_PROXIES",
+      "make": "input",
+      "value": "127.0.0.1,::1,10.0.0.0/8,100.64.0.0/10,172.16.0.0/12,192.168.0.0/16"
+    },
+    {
+      "name": "_APP_MIGRATION_HOST",
+      "make": "input",
+      "value": "appwrite"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_GEO",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "_APP_GEO_ENDPOINT",
+      "make": "input",
+      "value": "http://appwrite-geo/v1"
+    },
+    {
+      "name": "_APP_PWNED_PASSWORDS_DSN",
+      "make": "input",
+      "value": "none://localhost"
+    },
+    {
+      "name": "_APP_LIMIT_DATABASE_BATCH",
+      "make": "input",
+      "value": "100"
+    },
+    {
+      "name": "_APP_DOCUMENTSDB",
+      "make": "input",
+      "value": "disabled"
+    },
+    {
+      "name": "_APP_VECTORSDB",
+      "make": "input",
+      "value": "disabled"
+    },
+    {
+      "name": "_APP_EMBEDDING",
+      "make": "input",
+      "value": "disabled"
+    },
+    {
+      "name": "_APP_REALTIME_TAIL_RATE",
+      "make": "input",
+      "value": "50"
+    },
+    {
+      "name": "_APP_LIMIT_REALTIME_SUBSCRIPTIONS",
+      "make": "input",
+      "value": "100"
+    },
+    {
+      "name": "_APP_LIMIT_REALTIME_CHANNELS",
+      "make": "input",
+      "value": "100"
+    },
+    {
+      "name": "_APP_LIMIT_REALTIME_QUERIES",
+      "make": "input",
+      "value": "100"
+    },
+    {
+      "name": "_APP_MAINTENANCE_QUEUE_NAME",
+      "make": "input",
+      "value": "v1-maintenance"
+    },
+    {
+      "name": "_APP_EMAIL_CERTIFICATES",
+      "make": "input"
+    },
+    {
+      "name": "_APP_QUEUE_NAME",
+      "make": "input"
+    },
+    {
+      "name": "_APP_WEBHOOK_MAX_FAILED_ATTEMPTS",
+      "make": "input",
+      "value": "10"
+    },
+    {
+      "name": "_APP_DOCKER_HUB_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "_APP_DOCKER_HUB_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "_APP_OPEN_RUNTIMES_NFT",
+      "make": "input",
+      "value": "enabled"
+    },
+    {
+      "name": "_APP_BROWSER_HOST",
+      "make": "input",
+      "value": "http://appwrite-browser:3000/v1"
+    },
+    {
+      "name": "_APP_WORKER_SCREENSHOTS_ROUTER",
+      "make": "input",
+      "value": "http://appwrite"
+    },
+    {
+      "name": "_APP_SMS_PROJECTS_DENY_LIST",
+      "make": "input"
+    },
+    {
+      "name": "_APP_FUNCTIONS_SCHEDULE_SPREAD",
+      "make": "input",
+      "value": "0"
+    },
+    {
+      "name": "_APP_MAINTENANCE_INACTIVE_INTERVAL",
+      "make": "input",
+      "value": "604800"
+    },
+    {
+      "name": "_APP_ALERTS_INTERVAL",
+      "make": "input",
+      "value": "60"
+    },
+    {
+      "name": "_APP_MAINTENANCE_START_TIME",
+      "make": "input"
+    },
+    {
+      "name": "_APP_INTERVAL_DOMAIN_VERIFICATION",
+      "make": "input",
+      "value": "120"
+    },
+    {
+      "name": "_APP_INTERVAL_CLEANUP_STALE_EXECUTIONS",
+      "make": "input",
+      "value": "300"
+    },
+    {
+      "name": "_APP_EXECUTOR_IMAGES",
+      "make": "input",
+      "value": "openruntimes/node:v5-22,openruntimes/static:v5-1"
+    },
+    {
+      "name": "_APP_COMPUTE_INACTIVE_THRESHOLD",
+      "make": "input",
+      "value": "600"
+    },
+    {
+      "name": "_APP_COMPUTE_MAINTENANCE_INTERVAL",
+      "make": "input",
+      "value": "600"
+    },
+    {
+      "name": "_APP_COMPUTE_RUNTIMES_NETWORK",
+      "make": "input",
+      "value": "runtimes"
+    },
+    {
+      "name": "_APP_EXECUTOR_CONNECTION_STORAGE",
+      "make": "input",
+      "value": "local://localhost"
+    },
+    {
+      "name": "_APP_DB_MAX_CONNECTIONS",
+      "make": "input",
+      "value": "500"
+    }
+  ],
+  "web": [
+    {
+      "service": "appwrite",
+      "port": 80,
+      "domain": "SERVICE_FQDN_APPWRITE",
+      "path": "/v1"
+    },
+    {
+      "service": "appwrite-realtime",
+      "port": 80,
+      "domain": "SERVICE_FQDN_APPWRITE",
+      "path": "/v1/realtime"
+    },
+    {
+      "service": "appwrite-console",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_APPWRITE",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "clickhouse-config.xml",
+      "content": "<?xml version=\"1.0\"?>\n<!--\n    Retention for ClickHouse's own system log tables.\n\n    Every <ttl> in the image's config.xml sits inside an XML comment, so these\n    tables keep every row forever, and the metric ones add a row per second\n    whether or not the instance serves traffic. Left alone they outgrow the\n    usage data they sit next to and fill the volume.\n\n    When a window here changes, ClickHouse replaces the table on the next\n    restart and keeps the old one, rows and all, as <log>_<N>.\n    clickhouse-init.sh gives those old tables the same window.\n-->\n<clickhouse>\n    <!-- The metric, trace and profile logs sample the server every second whether\n         or not Appwrite serves traffic, and nothing reads them back, so their\n         writes and the merges behind them are pure overhead. -->\n    <asynchronous_metric_log remove=\"1\"/>\n    <metric_log remove=\"1\"/>\n    <histogram_metric_log remove=\"1\"/>\n    <query_metric_log remove=\"1\"/>\n    <processors_profile_log remove=\"1\"/>\n    <trace_log remove=\"1\"/>\n    <!-- text_log repeats the server log the container already writes. -->\n    <text_log remove=\"1\"/>\n\n    <!-- Kept for debugging, capped so they cannot fill the volume. -->\n    <asynchronous_insert_log><ttl>event_date + INTERVAL 3 DAY DELETE</ttl></asynchronous_insert_log>\n    <query_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></query_log>\n    <query_views_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></query_views_log>\n    <query_thread_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></query_thread_log>\n    <part_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></part_log>\n    <background_schedule_pool_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></background_schedule_pool_log>\n\n    <!-- Longer, so it still covers a report that reaches us late. crash_log is\n         deliberately left alone: it is tiny and worth keeping. -->\n    <error_log><ttl>event_date + INTERVAL 14 DAY DELETE</ttl></error_log>\n</clickhouse>\n"
+    },
+    {
+      "path": "clickhouse-init.sh",
+      "content": "#!/bin/bash\n# The ClickHouse entrypoint sources this file, so a subshell keeps these options out of it.\n(\n  set -euo pipefail\n\n  client() {\n    clickhouse-client --host 127.0.0.1 --user \"$CLICKHOUSE_USER\" --password \"$CLICKHOUSE_PASSWORD\" \"$@\"\n  }\n\n  # Flushing replaces log tables whose definition changed, keeping each old table as <log>_<N>.\n  client --query 'SYSTEM FLUSH LOGS'\n\n  # Tables left behind never expire on their own: take the TTL of the log that\n  # replaced this one, or a week when the log is no longer written at all.\n  # The named logs must match the ones clickhouse-config.xml removes: a log that\n  # is still written gets replaced on the next restart if its TTL is altered here.\n  client --format TSVRaw <<'SQL' | client --multiquery\nSELECT concat('ALTER TABLE system.', stale.name, ' MODIFY TTL ', if(active.name = '', 'event_date + INTERVAL 7 DAY DELETE', splitByString(' SETTINGS ', splitByString(' TTL ', active.engine_full)[2])[1]), ';')\nFROM (\n  SELECT name, splitByChar('_', name)[-1] AS suffix, arrayStringConcat(arrayPopBack(splitByChar('_', name)), '_') AS log\n  FROM system.tables\n  WHERE database = 'system'\n    AND position(engine_full, ' TTL ') = 0\n    AND endsWith(engine, 'MergeTree')\n    AND name IN (SELECT table FROM system.columns WHERE database = 'system' AND name = 'event_date' AND type = 'Date')\n) AS stale\nLEFT JOIN system.tables AS active\n  ON active.database = 'system'\n  AND active.name = stale.log\n  AND position(active.engine_full, ' TTL ') > 0\nWHERE (endsWith(stale.log, '_log') AND toUInt64OrNull(stale.suffix) IS NOT NULL)\n  OR stale.name IN ('asynchronous_metric_log', 'metric_log', 'histogram_metric_log', 'query_metric_log', 'processors_profile_log', 'trace_log', 'text_log')\nSQL\n)\n"
+    }
+  ],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/appwrite"
+  }
+}

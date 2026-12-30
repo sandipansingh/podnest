@@ -1,0 +1,58 @@
+{
+  "slug": "flagsmith",
+  "name": "Flagsmith",
+  "description": "Flagsmith is an open-source feature flagging and remote config service.",
+  "category": "feature-flag",
+  "tags": [
+    "feature-flag",
+    "feature-management",
+    "feature-toggle",
+    "remote-configuration"
+  ],
+  "docs": "https://docs.flagsmith.com/",
+  "version": "2.177.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/flagsmith",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "django_secret_key",
+      "make": "password",
+      "length": 8
+    },
+    {
+      "name": "database_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "DATABASE_PASSWORD",
+      "value": "${database_password}"
+    },
+    {
+      "name": "DJANGO_SECRET_KEY",
+      "value": "${django_secret_key}"
+    },
+    {
+      "name": "FLAGSMITH_DOMAIN",
+      "value": "${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "flagsmith",
+      "port": 8000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

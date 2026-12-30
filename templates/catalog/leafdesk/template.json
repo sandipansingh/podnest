@@ -1,0 +1,82 @@
+{
+  "slug": "leafdesk",
+  "name": "Leafdesk",
+  "description": "Leafdesk is an open source workspace of pages and databases with real-time collaborative editing, AI chat and agents, an MCP server and a REST API.",
+  "category": "productivity",
+  "tags": [
+    "productivity",
+    "knowledge-base",
+    "collaboration",
+    "self-hosted"
+  ],
+  "docs": "https://github.com/esmworks/leafdesk/tree/main/docs",
+  "version": "0.10.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/leafdesk",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "auth_secret",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "APP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "BETTER_AUTH_SECRET",
+      "value": "${auth_secret}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "DISABLE_SIGNUP",
+      "value": "false"
+    },
+    {
+      "name": "SMTP_URL",
+      "value": ""
+    },
+    {
+      "name": "MAIL_FROM",
+      "value": ""
+    },
+    {
+      "name": "AI_PROVIDER",
+      "value": ""
+    },
+    {
+      "name": "AI_MODEL",
+      "value": ""
+    },
+    {
+      "name": "AI_API_KEY",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "leafdesk",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,10 @@
+# Changed by Podnest's converter from dokploy blueprints/keydb (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  keydb:
+    image: eqalpha/keydb:latest
+    restart: unless-stopped
+    command: keydb-server /etc/keydb/keydb.conf --server-threads 2 --requirepass ${KEYDB_PASSWORD}
+    volumes:
+      - keydb-data:/data
+volumes:
+  keydb-data: {}

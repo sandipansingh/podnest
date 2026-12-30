@@ -1,0 +1,48 @@
+{
+  "slug": "collabora-office",
+  "name": "Collabora Office",
+  "description": "Collabora Online is a powerful, flexible, and secure online office suite designed to break free from vendor lock-in and put you in full control of your documents.",
+  "category": "office",
+  "tags": [
+    "office",
+    "documents",
+    "collaboration"
+  ],
+  "docs": "https://sdk.collaboraonline.com/docs",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/collabora-office",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "DOMAIN",
+      "make": "domain"
+    },
+    {
+      "name": "USERNAME",
+      "value": "user"
+    },
+    {
+      "name": "PASSWORD",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "collabora",
+      "port": 9980,
+      "domain": "PODNEST_1",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

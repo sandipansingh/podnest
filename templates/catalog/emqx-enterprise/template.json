@@ -1,0 +1,49 @@
+{
+  "slug": "emqx-enterprise",
+  "name": "Emqx Enterprise",
+  "description": "Open-source MQTT broker for IoT, IIoT, and connected vehicles.",
+  "category": "Networking",
+  "tags": [
+    "mqtt",
+    "broker",
+    "iot",
+    "messaging",
+    "emqx",
+    "iiot"
+  ],
+  "docs": "https://www.emqx.io/docs/en/latest/deploy/install-docker.html",
+  "version": "6.3.3",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/emqx-enterprise.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_EMQX",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_EMQX_18083",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_EMQX}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_EMQX",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "emqx",
+      "port": 18083,
+      "domain": "SERVICE_FQDN_EMQX",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

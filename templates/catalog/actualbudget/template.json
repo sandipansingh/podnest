@@ -1,0 +1,47 @@
+{
+  "slug": "actualbudget",
+  "name": "Actualbudget",
+  "description": "A local-first personal finance app.",
+  "category": "finance",
+  "tags": [
+    "budgeting",
+    "actual",
+    "finance",
+    "budget",
+    "money",
+    "expenses",
+    "income"
+  ],
+  "docs": "https://actualbudget.org/docs/install/docker",
+  "version": "26.11.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/actualbudget.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_ACTUAL",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_ACTUAL_5006",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ACTUAL}"
+    }
+  ],
+  "web": [
+    {
+      "service": "actual_server",
+      "port": 5006,
+      "domain": "SERVICE_FQDN_ACTUAL",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/actualbudget"
+  }
+}

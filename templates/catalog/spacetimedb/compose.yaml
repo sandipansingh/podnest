@@ -1,0 +1,12 @@
+# Changed by Podnest's converter from dokploy blueprints/spacetimedb (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  spacetimedb:
+    image: clockworklabs/spacetime:v2.6.1
+    restart: unless-stopped
+    command: start
+    expose:
+      - 3000
+    volumes:
+      - spacetimedb-data:/home/spacetime
+volumes:
+  spacetimedb-data: {}

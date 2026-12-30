@@ -1,0 +1,40 @@
+{
+  "slug": "omni-tools",
+  "name": "Omni-Tools",
+  "description": "Omni-Tools is a collection of useful tools in a single self-hosted web application.",
+  "category": "tools",
+  "tags": [
+    "tools",
+    "utilities",
+    "collection",
+    "self-hosted"
+  ],
+  "docs": "https://github.com/iib0011/omni-tools",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/omni-tools",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "LOCIZE_API_KEY",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "omni-tools",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

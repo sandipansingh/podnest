@@ -1,0 +1,38 @@
+{
+  "slug": "conduit",
+  "name": "Conduit",
+  "description": "Conduit is a simple, fast and reliable chat server powered by Matrix",
+  "category": "matrix",
+  "tags": [
+    "matrix",
+    "communication"
+  ],
+  "docs": "https://docs.conduit.rs/",
+  "version": "v0.9.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/conduit",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "MATRIX_SUBDOMAIN",
+      "value": "${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "homeserver",
+      "port": 6167,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

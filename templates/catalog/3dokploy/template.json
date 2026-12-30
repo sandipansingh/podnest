@@ -1,0 +1,52 @@
+{
+  "slug": "3dokploy",
+  "name": "3Dokploy",
+  "description": "A live, isometric 3D view of your Dokploy: projects as buildings, services as racks, deploys rolling in on carts, network traffic as packets. Read-only.",
+  "category": "monitoring",
+  "tags": [
+    "monitoring",
+    "dashboard",
+    "devops"
+  ],
+  "docs": "https://github.com/suleyman/3dokploy#readme",
+  "version": "0.1.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/3dokploy",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "auth_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "DOKPLOY_URL",
+      "value": "http://host.docker.internal:3000"
+    },
+    {
+      "name": "DOKPLOY_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "BASIC_AUTH",
+      "value": "admin:${auth_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "3dokploy",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,84 @@
+{
+  "slug": "openlivery",
+  "name": "OpenLivery",
+  "description": "MIT-licensed WhatsApp AI agents for agencies, with separate client workspaces and branded portals in one self-hosted installation",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "chat",
+    "customer-support"
+  ],
+  "docs": "https://github.com/sarrazola/openlivery/blob/main/docs/en/self-hosting.md",
+  "version": "v0.4.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/openlivery",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "lowercase",
+      "length": 48
+    },
+    {
+      "name": "secret_key",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "encryption_key",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "bridge_token",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "FRONTEND_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "COOKIE_SECURE",
+      "value": "false"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "SECRET_KEY",
+      "value": "${secret_key}"
+    },
+    {
+      "name": "ENCRYPTION_KEY",
+      "value": "${encryption_key}"
+    },
+    {
+      "name": "WHATSAPP_BRIDGE_TOKEN",
+      "value": "${bridge_token}"
+    }
+  ],
+  "web": [
+    {
+      "service": "openlivery",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "Caddyfile",
+      "content": ":80 {\n  handle /api/* {\n    reverse_proxy api:8000\n  }\n  handle {\n    reverse_proxy web:3000\n  }\n}\n"
+    }
+  ]
+}

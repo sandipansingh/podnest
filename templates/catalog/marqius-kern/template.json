@@ -1,0 +1,65 @@
+{
+  "slug": "marqius-kern",
+  "name": "Marqius Kern",
+  "description": "Gotenberg-compatible PDF API: HTML, Word, Excel, PowerPoint and emails to PDF. Gotenberg 8 and 9 on one server, from a 41 MB image.",
+  "category": "api",
+  "tags": [
+    "api",
+    "backend",
+    "pdf",
+    "tools"
+  ],
+  "docs": "https://marqius.com/gotenberg/guide/",
+  "version": "0.12.20",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/marqius-kern",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "api_username",
+      "value": "gotenberg"
+    },
+    {
+      "name": "api_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "gotenberg_version",
+      "value": "8.40.0"
+    },
+    {
+      "name": "GOTENBERG_API_BASIC_AUTH_USERNAME",
+      "value": "${api_username}"
+    },
+    {
+      "name": "GOTENBERG_API_BASIC_AUTH_PASSWORD",
+      "value": "${api_password}"
+    },
+    {
+      "name": "MARQIUS_LICENCE",
+      "value": ""
+    },
+    {
+      "name": "KERN_GOTENBERG_VERSION",
+      "value": "${gotenberg_version}"
+    }
+  ],
+  "web": [
+    {
+      "service": "marqius-kern",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

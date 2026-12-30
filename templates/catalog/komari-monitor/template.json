@@ -1,0 +1,47 @@
+{
+  "slug": "komari-monitor",
+  "name": "Komari Monitor",
+  "description": "A lightweight, self-hosted server monitoring tool for tracking server performance.",
+  "category": "monitoring",
+  "tags": [
+    "monitoring",
+    "self-hosted"
+  ],
+  "docs": "https://github.com/komari-monitor/komari#readme",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/komari-monitor",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "ADMIN_USERNAME",
+      "value": "admin"
+    },
+    {
+      "name": "ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "komari",
+      "port": 25774,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

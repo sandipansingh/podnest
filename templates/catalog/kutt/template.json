@@ -1,0 +1,91 @@
+{
+  "slug": "kutt",
+  "name": "Kutt",
+  "description": "Kutt is a modern URL shortener with support for custom domains. Create and edit links, view statistics, manage users, and more.",
+  "category": "link-shortener",
+  "tags": [
+    "link-shortener",
+    "link-sharing"
+  ],
+  "docs": "https://github.com/thedevs-network/kutt#kuttit",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/kutt",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "jwt_secret",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "JWT_SECRET",
+      "value": "${jwt_secret}"
+    },
+    {
+      "name": "DEFAULT_DOMAIN",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "TRUST_PROXY",
+      "value": "false"
+    },
+    {
+      "name": "DISALLOW_ANONYMOUS_LINKS",
+      "value": "true"
+    },
+    {
+      "name": "CUSTOM_DOMAIN_USE_HTTPS",
+      "value": "true"
+    },
+    {
+      "name": "MAIL_ENABLED",
+      "value": "false"
+    },
+    {
+      "name": "MAIL_HOST",
+      "value": "''"
+    },
+    {
+      "name": "MAIL_PORT",
+      "value": "'22'"
+    },
+    {
+      "name": "MAIL_SECURE",
+      "value": "true"
+    },
+    {
+      "name": "MAIL_USER",
+      "value": "''"
+    },
+    {
+      "name": "MAIL_FROM",
+      "value": "''"
+    },
+    {
+      "name": "MAIL_PASSWORD",
+      "value": "''"
+    },
+    {
+      "name": "CONTACT_EMAIL",
+      "value": "''"
+    }
+  ],
+  "web": [
+    {
+      "service": "kutt",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

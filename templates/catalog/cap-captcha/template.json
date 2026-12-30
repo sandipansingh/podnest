@@ -1,0 +1,49 @@
+{
+  "slug": "cap-captcha",
+  "name": "Cap Captcha",
+  "description": "The self-hosted CAPTCHA for the modern web.",
+  "category": "security",
+  "tags": [
+    "captcha",
+    "security",
+    "privacy",
+    "proof-of-work"
+  ],
+  "docs": "https://capjs.js.org/guide/",
+  "version": "4.0.15",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/cap-captcha.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_CAP",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_CAP_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_CAP}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_ADMIN",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "cap",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_CAP",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/cap-captcha"
+  }
+}

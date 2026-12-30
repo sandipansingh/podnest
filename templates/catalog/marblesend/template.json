@@ -1,0 +1,53 @@
+{
+  "slug": "marblesend",
+  "name": "MarbleSend Community",
+  "description": "Self-hosted email marketing: contacts and groups, email design, campaigns sent through your own SMTP service, opens and clicks.",
+  "category": "email",
+  "tags": [
+    "email",
+    "newsletter",
+    "marketing"
+  ],
+  "docs": "https://marblesend.com/en/docs/",
+  "version": "1.10.7",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/marblesend",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "setup_token",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "SETUP_TOKEN",
+      "value": "${setup_token}"
+    }
+  ],
+  "web": [
+    {
+      "service": "marblesend",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

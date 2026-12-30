@@ -1,0 +1,12 @@
+# Changed by Podnest's converter from dokploy blueprints/statping-ng (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  statping-ng:
+    image: adamboutcher/statping-ng:latest
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ}
+      - DB_CONN=sqlite
+    volumes:
+      - ./files/statping-ng:/app
+    expose:
+      - 8080

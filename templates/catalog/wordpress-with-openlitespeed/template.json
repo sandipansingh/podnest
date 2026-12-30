@@ -1,0 +1,68 @@
+{
+  "slug": "wordpress-with-openlitespeed",
+  "name": "Wordpress With Openlitespeed",
+  "description": "WordPress served by OpenLiteSpeed, a high-performance web server with built-in LSPHP and HTTP/3.",
+  "category": "cms",
+  "tags": [
+    "cms",
+    "blog",
+    "wordpress",
+    "openlitespeed",
+    "litespeed",
+    "php",
+    "mariadb"
+  ],
+  "docs": "https://openlitespeed.org/kb/",
+  "version": "1.9.4-lsphp83",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/wordpress-with-openlitespeed.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_OPENLITESPEED",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_OPENLITESPEED_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_OPENLITESPEED}"
+    },
+    {
+      "name": "TZ",
+      "make": "input",
+      "value": "UTC"
+    },
+    {
+      "name": "WORDPRESS_DB_NAME",
+      "make": "input",
+      "value": "wordpress"
+    },
+    {
+      "name": "SERVICE_USER_WORDPRESS",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_WORDPRESS",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_ROOT",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "openlitespeed",
+      "port": 80,
+      "domain": "SERVICE_FQDN_OPENLITESPEED",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

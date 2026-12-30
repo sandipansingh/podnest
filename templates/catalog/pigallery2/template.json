@@ -1,0 +1,35 @@
+{
+  "slug": "pigallery2",
+  "name": "PiGallery2",
+  "description": "A fast self-hosted photo gallery that serves images and videos from a folder.",
+  "category": "photos",
+  "tags": [
+    "photos",
+    "gallery",
+    "media"
+  ],
+  "docs": "",
+  "version": "3.8.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/pigallery2",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "pigallery2",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

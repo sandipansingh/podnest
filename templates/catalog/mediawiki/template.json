@@ -1,0 +1,43 @@
+{
+  "slug": "mediawiki",
+  "name": "Mediawiki",
+  "description": "MediaWiki is a collaboration and documentation platform brought to you by a vibrant community.",
+  "category": "cms",
+  "tags": [
+    "wiki",
+    "collaboration",
+    "documentation"
+  ],
+  "docs": "https://www.mediawiki.org",
+  "version": "1.46.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/mediawiki.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_MEDIAWIKI",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_MEDIAWIKI_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_MEDIAWIKI}"
+    }
+  ],
+  "web": [
+    {
+      "service": "mediawiki",
+      "port": 80,
+      "domain": "SERVICE_FQDN_MEDIAWIKI",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/mediawiki"
+  }
+}

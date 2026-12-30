@@ -1,0 +1,285 @@
+# Changed by Podnest's converter from dokploy blueprints/mailu (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+x-mailu-env:
+  - SECRET_KEY=${SECRET_KEY}
+  - DOMAIN=${DOMAIN}
+  - HOSTNAMES=${DOMAIN}
+  - POSTMASTER=admin
+  - TLS_FLAVOR=mail-letsencrypt
+  - SUBNET=${SUBNET}
+  - ADMIN=true
+  - WEBMAIL=roundcube
+  - API=false
+  - WEBDAV=none
+  - ANTIVIRUS=none
+  - SCAN_MACROS=false
+  - PORTS=25,80,443,465,587,993,4190
+  - MESSAGE_SIZE_LIMIT=50000000
+  - FULL_TEXT_SEARCH=en
+  - WEBROOT_REDIRECT=/webmail
+  - WEB_ADMIN=/admin
+  - WEB_WEBMAIL=/webmail
+  - SITENAME=Mailu
+  - WEBSITE=https://mailu.io
+  - REAL_IP_FROM=${SUBNET}
+  - REAL_IP_HEADER=X-Forwarded-For
+  - INITIAL_ADMIN_ACCOUNT=${INITIAL_ADMIN_ACCOUNT}
+  - INITIAL_ADMIN_DOMAIN=${DOMAIN}
+  - INITIAL_ADMIN_PW=${INITIAL_ADMIN_PW}
+  - INITIAL_ADMIN_MODE=ifmissing
+x-mailu-dns:
+  - 1.1.1.1
+  - 8.8.8.8
+services:
+  front:
+    image: ghcr.io/mailu/nginx:2024.06
+    restart: unless-stopped
+    environment:
+      - SECRET_KEY=${SECRET_KEY}
+      - DOMAIN=${DOMAIN}
+      - HOSTNAMES=${DOMAIN}
+      - POSTMASTER=admin
+      - TLS_FLAVOR=mail-letsencrypt
+      - SUBNET=${SUBNET}
+      - ADMIN=true
+      - WEBMAIL=roundcube
+      - API=false
+      - WEBDAV=none
+      - ANTIVIRUS=none
+      - SCAN_MACROS=false
+      - PORTS=25,80,443,465,587,993,4190
+      - MESSAGE_SIZE_LIMIT=50000000
+      - FULL_TEXT_SEARCH=en
+      - WEBROOT_REDIRECT=/webmail
+      - WEB_ADMIN=/admin
+      - WEB_WEBMAIL=/webmail
+      - SITENAME=Mailu
+      - WEBSITE=https://mailu.io
+      - REAL_IP_FROM=${SUBNET}
+      - REAL_IP_HEADER=X-Forwarded-For
+      - INITIAL_ADMIN_ACCOUNT=${INITIAL_ADMIN_ACCOUNT}
+      - INITIAL_ADMIN_DOMAIN=${DOMAIN}
+      - INITIAL_ADMIN_PW=${INITIAL_ADMIN_PW}
+      - INITIAL_ADMIN_MODE=ifmissing
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
+    ports:
+      - 25:25
+      - 465:465
+      - 587:587
+      - 993:993
+    volumes:
+      - mailu-certs:/certs
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - curl -m3 -skfLo /dev/null http://127.0.0.1:10204/health
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    depends_on:
+      - admin
+  admin:
+    image: ghcr.io/mailu/admin:2024.06
+    restart: unless-stopped
+    environment:
+      - SECRET_KEY=${SECRET_KEY}
+      - DOMAIN=${DOMAIN}
+      - HOSTNAMES=${DOMAIN}
+      - POSTMASTER=admin
+      - TLS_FLAVOR=mail-letsencrypt
+      - SUBNET=${SUBNET}
+      - ADMIN=true
+      - WEBMAIL=roundcube
+      - API=false
+      - WEBDAV=none
+      - ANTIVIRUS=none
+      - SCAN_MACROS=false
+      - PORTS=25,80,443,465,587,993,4190
+      - MESSAGE_SIZE_LIMIT=50000000
+      - FULL_TEXT_SEARCH=en
+      - WEBROOT_REDIRECT=/webmail
+      - WEB_ADMIN=/admin
+      - WEB_WEBMAIL=/webmail
+      - SITENAME=Mailu
+      - WEBSITE=https://mailu.io
+      - REAL_IP_FROM=${SUBNET}
+      - REAL_IP_HEADER=X-Forwarded-For
+      - INITIAL_ADMIN_ACCOUNT=${INITIAL_ADMIN_ACCOUNT}
+      - INITIAL_ADMIN_DOMAIN=${DOMAIN}
+      - INITIAL_ADMIN_PW=${INITIAL_ADMIN_PW}
+      - INITIAL_ADMIN_MODE=ifmissing
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
+    volumes:
+      - mailu-data:/data
+      - mailu-dkim:/dkim
+    depends_on:
+      - redis
+  imap:
+    image: ghcr.io/mailu/dovecot:2024.06
+    restart: unless-stopped
+    environment:
+      - SECRET_KEY=${SECRET_KEY}
+      - DOMAIN=${DOMAIN}
+      - HOSTNAMES=${DOMAIN}
+      - POSTMASTER=admin
+      - TLS_FLAVOR=mail-letsencrypt
+      - SUBNET=${SUBNET}
+      - ADMIN=true
+      - WEBMAIL=roundcube
+      - API=false
+      - WEBDAV=none
+      - ANTIVIRUS=none
+      - SCAN_MACROS=false
+      - PORTS=25,80,443,465,587,993,4190
+      - MESSAGE_SIZE_LIMIT=50000000
+      - FULL_TEXT_SEARCH=en
+      - WEBROOT_REDIRECT=/webmail
+      - WEB_ADMIN=/admin
+      - WEB_WEBMAIL=/webmail
+      - SITENAME=Mailu
+      - WEBSITE=https://mailu.io
+      - REAL_IP_FROM=${SUBNET}
+      - REAL_IP_HEADER=X-Forwarded-For
+      - INITIAL_ADMIN_ACCOUNT=${INITIAL_ADMIN_ACCOUNT}
+      - INITIAL_ADMIN_DOMAIN=${DOMAIN}
+      - INITIAL_ADMIN_PW=${INITIAL_ADMIN_PW}
+      - INITIAL_ADMIN_MODE=ifmissing
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
+    volumes:
+      - mailu-mail:/mail
+    depends_on:
+      - front
+  smtp:
+    image: ghcr.io/mailu/postfix:2024.06
+    restart: unless-stopped
+    environment:
+      - SECRET_KEY=${SECRET_KEY}
+      - DOMAIN=${DOMAIN}
+      - HOSTNAMES=${DOMAIN}
+      - POSTMASTER=admin
+      - TLS_FLAVOR=mail-letsencrypt
+      - SUBNET=${SUBNET}
+      - ADMIN=true
+      - WEBMAIL=roundcube
+      - API=false
+      - WEBDAV=none
+      - ANTIVIRUS=none
+      - SCAN_MACROS=false
+      - PORTS=25,80,443,465,587,993,4190
+      - MESSAGE_SIZE_LIMIT=50000000
+      - FULL_TEXT_SEARCH=en
+      - WEBROOT_REDIRECT=/webmail
+      - WEB_ADMIN=/admin
+      - WEB_WEBMAIL=/webmail
+      - SITENAME=Mailu
+      - WEBSITE=https://mailu.io
+      - REAL_IP_FROM=${SUBNET}
+      - REAL_IP_HEADER=X-Forwarded-For
+      - INITIAL_ADMIN_ACCOUNT=${INITIAL_ADMIN_ACCOUNT}
+      - INITIAL_ADMIN_DOMAIN=${DOMAIN}
+      - INITIAL_ADMIN_PW=${INITIAL_ADMIN_PW}
+      - INITIAL_ADMIN_MODE=ifmissing
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
+    volumes:
+      - mailu-mailqueue:/queue
+    depends_on:
+      - front
+  antispam:
+    image: ghcr.io/mailu/rspamd:2024.06
+    restart: unless-stopped
+    hostname: antispam
+    environment:
+      - SECRET_KEY=${SECRET_KEY}
+      - DOMAIN=${DOMAIN}
+      - HOSTNAMES=${DOMAIN}
+      - POSTMASTER=admin
+      - TLS_FLAVOR=mail-letsencrypt
+      - SUBNET=${SUBNET}
+      - ADMIN=true
+      - WEBMAIL=roundcube
+      - API=false
+      - WEBDAV=none
+      - ANTIVIRUS=none
+      - SCAN_MACROS=false
+      - PORTS=25,80,443,465,587,993,4190
+      - MESSAGE_SIZE_LIMIT=50000000
+      - FULL_TEXT_SEARCH=en
+      - WEBROOT_REDIRECT=/webmail
+      - WEB_ADMIN=/admin
+      - WEB_WEBMAIL=/webmail
+      - SITENAME=Mailu
+      - WEBSITE=https://mailu.io
+      - REAL_IP_FROM=${SUBNET}
+      - REAL_IP_HEADER=X-Forwarded-For
+      - INITIAL_ADMIN_ACCOUNT=${INITIAL_ADMIN_ACCOUNT}
+      - INITIAL_ADMIN_DOMAIN=${DOMAIN}
+      - INITIAL_ADMIN_PW=${INITIAL_ADMIN_PW}
+      - INITIAL_ADMIN_MODE=ifmissing
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
+    volumes:
+      - mailu-filter:/var/lib/rspamd
+    depends_on:
+      - front
+      - redis
+  webmail:
+    image: ghcr.io/mailu/webmail:2024.06
+    restart: unless-stopped
+    environment:
+      - SECRET_KEY=${SECRET_KEY}
+      - DOMAIN=${DOMAIN}
+      - HOSTNAMES=${DOMAIN}
+      - POSTMASTER=admin
+      - TLS_FLAVOR=mail-letsencrypt
+      - SUBNET=${SUBNET}
+      - ADMIN=true
+      - WEBMAIL=roundcube
+      - API=false
+      - WEBDAV=none
+      - ANTIVIRUS=none
+      - SCAN_MACROS=false
+      - PORTS=25,80,443,465,587,993,4190
+      - MESSAGE_SIZE_LIMIT=50000000
+      - FULL_TEXT_SEARCH=en
+      - WEBROOT_REDIRECT=/webmail
+      - WEB_ADMIN=/admin
+      - WEB_WEBMAIL=/webmail
+      - SITENAME=Mailu
+      - WEBSITE=https://mailu.io
+      - REAL_IP_FROM=${SUBNET}
+      - REAL_IP_HEADER=X-Forwarded-For
+      - INITIAL_ADMIN_ACCOUNT=${INITIAL_ADMIN_ACCOUNT}
+      - INITIAL_ADMIN_DOMAIN=${DOMAIN}
+      - INITIAL_ADMIN_PW=${INITIAL_ADMIN_PW}
+      - INITIAL_ADMIN_MODE=ifmissing
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
+    volumes:
+      - mailu-webmail:/data
+    depends_on:
+      - front
+      - imap
+  redis:
+    image: redis:alpine
+    restart: unless-stopped
+    volumes:
+      - mailu-redis:/data
+volumes:
+  mailu-certs: {}
+  mailu-data: {}
+  mailu-dkim: {}
+  mailu-mail: {}
+  mailu-mailqueue: {}
+  mailu-filter: {}
+  mailu-webmail: {}
+  mailu-redis: {}

@@ -1,0 +1,180 @@
+{
+  "slug": "n8n-with-postgres-worker-and-ai-assistant",
+  "name": "N8n With Postgres Worker And Ai Assistant",
+  "description": "n8n with queue mode, workers, and n8n Assistant.",
+  "category": "automation",
+  "tags": [
+    "n8n",
+    "workflow",
+    "automation",
+    "open",
+    "source",
+    "low",
+    "code",
+    "queue",
+    "worker",
+    "scalable",
+    "assistant",
+    "ai",
+    "sandbox",
+    "searxng"
+  ],
+  "docs": "https://docs.n8n.io/deploy/host-n8n/configure-n8n/set-up-n8n-assistant",
+  "version": "2.38.7",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/n8n-with-postgres-worker-and-ai-assistant.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "privileged"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_N8N",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_N8N_5678",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_N8N}"
+    },
+    {
+      "name": "SERVICE_URL_N8N",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_N8N}"
+    },
+    {
+      "name": "N8N_PROTOCOL",
+      "make": "input",
+      "value": "https"
+    },
+    {
+      "name": "GENERIC_TIMEZONE",
+      "make": "input",
+      "value": "UTC"
+    },
+    {
+      "name": "TZ",
+      "make": "input",
+      "value": "UTC"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input",
+      "value": "n8n"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_ENCRYPTION",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "N8N_RUNNERS_BROKER_LISTEN_ADDRESS",
+      "make": "input",
+      "value": "0.0.0.0"
+    },
+    {
+      "name": "N8N_RUNNERS_BROKER_PORT",
+      "make": "input",
+      "value": "5679"
+    },
+    {
+      "name": "SERVICE_PASSWORD_N8N",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "N8N_NATIVE_PYTHON_RUNNER",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "N8N_RUNNERS_MAX_CONCURRENCY",
+      "make": "input",
+      "value": "5"
+    },
+    {
+      "name": "N8N_BLOCK_ENV_ACCESS_IN_NODE",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "N8N_GIT_NODE_DISABLE_BARE_REPOS",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "N8N_PROXY_HOPS",
+      "make": "input",
+      "value": "1"
+    },
+    {
+      "name": "N8N_SKIP_AUTH_ON_OAUTH_CALLBACK",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "SERVICE_PASSWORD_SANDBOXAPI",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "N8N_INSTANCE_AI_MODEL_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "N8N_RUNNERS_TASK_BROKER_URI",
+      "make": "input",
+      "value": "http://n8n-worker:5679"
+    },
+    {
+      "name": "N8N_RUNNERS_AUTO_SHUTDOWN_TIMEOUT",
+      "make": "input",
+      "value": "15"
+    },
+    {
+      "name": "SERVICE_PASSWORD_SANDBOXREG",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_SANDBOXRUNNER",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_SEARXNGSECRET",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "n8n",
+      "port": 5678,
+      "domain": "SERVICE_FQDN_N8N",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "searxng-settings.yml",
+      "content": "use_default_settings: true\nserver:\n  limiter: false\nsearch:\n  formats:\n    - html\n    - json\n"
+    }
+  ]
+}

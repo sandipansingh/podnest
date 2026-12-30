@@ -1,0 +1,161 @@
+{
+  "slug": "calnode",
+  "name": "Calnode",
+  "description": "Calnode is a Calendly-style booking app — with first-party video meetings, recording, and AI notetaking built in. It's API-first, webhook-native, and built for a world where agents do the booking. Nothing is paywalled.",
+  "category": "scheduling",
+  "tags": [
+    "scheduling",
+    "booking",
+    "calendar",
+    "meetings"
+  ],
+  "docs": "https://github.com/Calnode/calnode/tree/main/docs",
+  "version": "v0.12.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/calnode",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "calnode_encryption_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "PORT",
+      "value": "3000"
+    },
+    {
+      "name": "BASE_URL",
+      "value": "http:${main_domain}"
+    },
+    {
+      "name": "PUBLIC_BASE_URL",
+      "value": ""
+    },
+    {
+      "name": "DATABASE_URL",
+      "value": "sqlite://./data/calnode.db"
+    },
+    {
+      "name": "COOKIE_SECURE",
+      "value": ""
+    },
+    {
+      "name": "CALNODE_ENCRYPTION_KEY",
+      "value": "${calnode_encryption_key}"
+    },
+    {
+      "name": "CALNODE_RECOVERY_SECRET",
+      "value": ""
+    },
+    {
+      "name": "GOOGLE_CLIENT_ID",
+      "value": ""
+    },
+    {
+      "name": "GOOGLE_CLIENT_SECRET",
+      "value": ""
+    },
+    {
+      "name": "MICROSOFT_CLIENT_ID",
+      "value": ""
+    },
+    {
+      "name": "MICROSOFT_CLIENT_SECRET",
+      "value": ""
+    },
+    {
+      "name": "MICROSOFT_TENANT",
+      "value": "common"
+    },
+    {
+      "name": "EMAIL_SMTP_HOST",
+      "value": ""
+    },
+    {
+      "name": "EMAIL_SMTP_PORT",
+      "value": "587"
+    },
+    {
+      "name": "EMAIL_SMTP_CONNECT_HOST",
+      "value": ""
+    },
+    {
+      "name": "EMAIL_SMTP_CONNECT_PORT",
+      "value": ""
+    },
+    {
+      "name": "EMAIL_SMTP_USER",
+      "value": ""
+    },
+    {
+      "name": "EMAIL_SMTP_PASS",
+      "value": ""
+    },
+    {
+      "name": "EMAIL_FROM_ADDRESS",
+      "value": ""
+    },
+    {
+      "name": "EMAIL_FROM_NAME",
+      "value": "Calnode"
+    },
+    {
+      "name": "EMAIL_SMTP_TLS",
+      "value": ""
+    },
+    {
+      "name": "EMAIL_SMTP_STARTTLS",
+      "value": ""
+    },
+    {
+      "name": "LITESTREAM_REPLICA_URL",
+      "value": ""
+    },
+    {
+      "name": "LITESTREAM_ACCESS_KEY_ID",
+      "value": ""
+    },
+    {
+      "name": "LITESTREAM_SECRET_ACCESS_KEY",
+      "value": ""
+    },
+    {
+      "name": "LITESTREAM_ENDPOINT",
+      "value": ""
+    },
+    {
+      "name": "LITESTREAM_REGION",
+      "value": ""
+    },
+    {
+      "name": "TRUSTED_PROXY_CIDRS",
+      "value": ""
+    },
+    {
+      "name": "FRAME_ANCESTORS",
+      "value": ""
+    },
+    {
+      "name": "LOG_LEVEL",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "calnode",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

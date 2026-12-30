@@ -1,0 +1,70 @@
+{
+  "slug": "shlink",
+  "name": "Shlink",
+  "description": "The definitive self-hosted URL shortener",
+  "category": "productivity",
+  "tags": [
+    "links",
+    "shortener",
+    "sharing",
+    "url",
+    "short",
+    "link",
+    "sharing"
+  ],
+  "docs": "https://shlink.io/",
+  "version": "5.1.8",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/shlink.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_SHLINK",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_SHLINK_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_SHLINK}"
+    },
+    {
+      "name": "SERVICE_FQDN_SHLINKWEB",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_SHLINKWEB_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_SHLINKWEB}"
+    },
+    {
+      "name": "SERVICE_BASE64_SHLINKAPIKEY",
+      "make": "string",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_URL_SHLINK",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_SHLINK}"
+    }
+  ],
+  "web": [
+    {
+      "service": "shlink",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_SHLINK",
+      "path": "/"
+    },
+    {
+      "service": "shlink-web",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_SHLINKWEB",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/shlink"
+  }
+}

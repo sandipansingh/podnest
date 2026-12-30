@@ -1,0 +1,45 @@
+{
+  "slug": "open-webui",
+  "name": "Open Webui",
+  "description": "User-friendly AI Interface (Supports Ollama, OpenAI API, ...)",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "models",
+    "deployment",
+    "open-web-ui",
+    "integration"
+  ],
+  "docs": "https://docs.openwebui.com",
+  "version": "v0.13.3",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/open-webui.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_OPENWEBUI",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_OPENWEBUI_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_OPENWEBUI}"
+    }
+  ],
+  "web": [
+    {
+      "service": "open-webui",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_OPENWEBUI",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/open-webui"
+  }
+}

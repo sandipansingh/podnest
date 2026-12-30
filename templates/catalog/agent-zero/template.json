@@ -1,0 +1,52 @@
+{
+  "slug": "agent-zero",
+  "name": "Agent Zero",
+  "description": "Agent Zero is an open-source autonomous AI agent framework with memory and tool use capabilities.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "agent",
+    "automation"
+  ],
+  "docs": "https://www.agent-zero.ai/p/docs/",
+  "version": "v1.9",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/agent-zero",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "auth_login",
+      "make": "username"
+    },
+    {
+      "name": "auth_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "AUTH_LOGIN",
+      "value": "${auth_login}"
+    },
+    {
+      "name": "AUTH_PASSWORD",
+      "value": "${auth_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "agent-zero",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

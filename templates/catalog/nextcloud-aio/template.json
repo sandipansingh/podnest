@@ -1,0 +1,89 @@
+{
+  "slug": "nextcloud-aio",
+  "name": "Nextcloud",
+  "description": "Nextcloud is a self-hosted file storage and sync platform with powerful collaboration capabilities. It integrates Files, Talk, Groupware, Office, Assistant, and more into a single platform. Self-host it on your own server with Dokploy, which deploys Nextcloud as a Docker Compose service in a few clicks.",
+  "category": "file-manager",
+  "tags": [
+    "file-manager",
+    "sync"
+  ],
+  "docs": "https://docs.nextcloud.com/",
+  "version": "33.0.6",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/nextcloud-aio",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "domain_name",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "db_root_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "region",
+      "value": "DE"
+    },
+    {
+      "name": "MYSQL_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "MYSQL_ROOT_PASSWORD",
+      "value": "${db_root_password}"
+    },
+    {
+      "name": "DEFAULT_PHONE_REGION",
+      "value": "${region}"
+    },
+    {
+      "name": "NEXTCLOUD_DOMAIN",
+      "value": "${domain_name}"
+    },
+    {
+      "name": "OVERWRITEPROTOCOL",
+      "value": "https"
+    },
+    {
+      "name": "TRUSTED_PROXIES",
+      "value": "10.0.0.0/8 172.16.0.0/12"
+    },
+    {
+      "name": "REDIS_HOST",
+      "value": "nextcloud_redis"
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "value": "nextcloud"
+    },
+    {
+      "name": "MYSQL_USER",
+      "value": "nextcloud"
+    }
+  ],
+  "web": [
+    {
+      "service": "nextcloud",
+      "port": 80,
+      "domain": "domain_name",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "fix-nextcloud.sh",
+      "content": "#!/bin/sh\n#\n# Nextcloud Optimization Script\n# ==============================\n# This script applies production-ready optimizations to Nextcloud.\n#\n# MANUAL EXECUTION REQUIRED\n# -------------------------\n# After Nextcloud completes its initial setup (create admin account, etc.),\n# run this script manually:\n#\n# Option 1 (From Dokploy UI):\n#   1. Go to your Nextcloud service in Dokploy\n#   2. Open the Terminal tab\n#   3. Run: su -s /bin/sh www-data -c \"/bin/sh /usr/local/bin/fix-nextcloud.sh\"\n#\n# Option 2 (From command line):\n#   docker exec -u www-data <container-name> /bin/sh /usr/local/bin/fix-nextcloud.sh\n#\n# Optimizations include:\n# - Trusted proxy configuration for reverse proxy support\n# - HTTPS protocol override\n# - Regional settings (phone region, maintenance window)\n# - Performance optimizations (database repair, missing indices)\n# - Redis caching configuration (APCu, distributed, locking)\n#\n# The script is idempotent - it creates a marker file to prevent re-running.\n# To re-run manually: delete /var/www/html/data/.nextcloud-optimized and restart container\n#\n\nMARKER_FILE=\"/var/www/html/data/.nextcloud-optimized\"\nOCC=\"php /var/www/html/occ\"\n\n# Check if already run\nif [ -f \"$MARKER_FILE\" ]; then\n  echo \"Optimizations already applied (marker file exists).\"\n  exit 0\nfi\n\necho \"==========================================\"\necho \"  Nextcloud Optimization Script\"\necho \"==========================================\"\necho \"\"\n\n# Check if running as www-data\nCURRENT_USER=$(whoami)\nif [ \"$CURRENT_USER\" = \"www-data\" ]; then\n  RUN_AS_WWWDATA=\"\"\nelse\n  RUN_AS_WWWDATA=\"su -s /bin/sh www-data -c\"\nfi\n\n# Function to run occ command with error handling\nrun_occ() {\n  description=\"$1\"\n  shift\n  printf \"  - %s... \" \"$description\"\n  if [ -z \"$RUN_AS_WWWDATA\" ]; then\n    # Already running as www-data\n    if $OCC \"$@\" >/dev/null 2>&1; then\n      echo \"✓\"\n      return 0\n    else\n      echo \"✗ (failed, but continuing)\"\n      return 1\n    fi\n  else\n    # Need to switch to www-data\n    if $RUN_AS_WWWDATA \"$OCC $*\" >/dev/null 2>&1; then\n      echo \"✓\"\n      return 0\n    else\n      echo \"✗ (failed, but continuing)\"\n      return 1\n    fi\n  fi\n}\n\n# Test database connectivity\necho \"[1/5] Testing database connectivity...\"\nif [ -z \"$RUN_AS_WWWDATA\" ]; then\n  if $OCC status >/dev/null 2>&1; then\n    echo \"  ✓ Database is accessible\"\n  else\n    echo \"  ✗ Database not accessible\"\n    exit 1\n  fi\nelse\n  if $RUN_AS_WWWDATA \"$OCC status\" >/dev/null 2>&1; then\n    echo \"  ✓ Database is accessible\"\n  else\n    echo \"  ✗ Database not accessible\"\n    exit 1\n  fi\nfi\n\n# Configure trusted proxies\necho \"[2/5] Configuring trusted proxies...\"\nrun_occ \"Set trusted proxy 10.0.0.0/8\" config:system:set trusted_proxies 0 --value='10.0.0.0/8'\nrun_occ \"Set trusted proxy 172.16.0.0/12\" config:system:set trusted_proxies 1 --value='172.16.0.0/12'\nrun_occ \"Set trusted proxy 192.168.0.0/16\" config:system:set trusted_proxies 2 --value='192.168.0.0/16'\nrun_occ \"Set HTTPS protocol override\" config:system:set overwriteprotocol --value='https'\n\n# Configure regional settings\necho \"[3/5] Configuring regional settings...\"\nrun_occ \"Set phone region to DE\" config:system:set default_phone_region --value='DE'\nrun_occ \"Set maintenance window start\" config:system:set maintenance_window_start --value=1 --type=integer\n\n# Run performance optimizations\necho \"[4/5] Running performance optimizations...\"\necho \"  - Running maintenance repair (this may take a while)...\"\nif [ -z \"$RUN_AS_WWWDATA\" ]; then\n  if $OCC maintenance:repair --include-expensive 2>&1 | grep -q \"No repair steps available\"; then\n    echo \"    ✓ No repairs needed\"\n  else\n    echo \"    ✓ Repair completed\"\n  fi\nelse\n  if $RUN_AS_WWWDATA \"$OCC maintenance:repair --include-expensive\" 2>&1 | grep -q \"No repair steps available\"; then\n    echo \"    ✓ No repairs needed\"\n  else\n    echo \"    ✓ Repair completed\"\n  fi\nfi\nrun_occ \"Add missing database indices\" db:add-missing-indices\n\n# Configure Redis caching\necho \"[5/5] Configuring Redis caching...\"\nrun_occ \"Set APCu for local cache\" config:system:set memcache.local --value='\\OC\\Memcache\\APCu'\nrun_occ \"Set Redis for distributed cache\" config:system:set memcache.distributed --value='\\OC\\Memcache\\Redis'\nrun_occ \"Set Redis for locking\" config:system:set memcache.locking --value='\\OC\\Memcache\\Redis'\nrun_occ \"Set Redis host\" config:system:set redis host --value='nextcloud_redis'\nrun_occ \"Set Redis port\" config:system:set redis port --value=6379 --type=integer\n\n# Create marker file\ntouch \"$MARKER_FILE\"\n\necho \"\"\necho \"==========================================\"\necho \"  Optimization Complete!\"\necho \"==========================================\"\necho \"All optimizations have been applied.\"\necho \"Marker file created at: $MARKER_FILE\"\necho \"\"\n"
+    }
+  ]
+}

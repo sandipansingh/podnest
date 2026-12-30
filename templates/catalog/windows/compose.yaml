@@ -1,0 +1,17 @@
+# Changed by Podnest's converter from dokploy blueprints/windows (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  windows:
+    image: dockurr/windows:4.00
+    volumes:
+      - win-storage:/storage
+    environment:
+      - VERSION
+      - KVM
+    devices:
+      - /dev/kvm
+    cap_add:
+      - NET_ADMIN
+    stop_grace_period: 2m
+    restart: unless-stopped
+volumes:
+  win-storage: null

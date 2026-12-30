@@ -1,0 +1,12 @@
+# Changed by Podnest's converter from dokploy blueprints/komari-monitor (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  komari:
+    image: ghcr.io/komari-monitor/komari:latest
+    restart: unless-stopped
+    volumes:
+      - komari-data:/app/data
+    environment:
+      - ADMIN_USERNAME
+      - ADMIN_PASSWORD
+volumes:
+  komari-data: {}

@@ -1,0 +1,36 @@
+{
+  "slug": "baikal",
+  "name": "Baikal",
+  "description": "Baikal is a lightweight, self-hosted CalDAV and CardDAV server that enables users to manage calendars and contacts efficiently. It provides a simple and effective solution for syncing and sharing events, tasks, and address books across multiple devices.",
+  "category": "calendar",
+  "tags": [
+    "calendar",
+    "contacts",
+    "caldav",
+    "carddav"
+  ],
+  "docs": "https://sabre.io/baikal/install/",
+  "version": "nginx-php8.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/baikal",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "baikal",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

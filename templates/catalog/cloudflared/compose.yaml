@@ -1,0 +1,17 @@
+# Changed by Podnest's converter from coolify templates/compose/cloudflared.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  cloudflared:
+    image: cloudflare/cloudflared:2026.11.0
+    restart: unless-stopped
+    network_mode: host
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
+    healthcheck:
+      test:
+        - CMD
+        - cloudflared
+        - --version
+      interval: 5s
+      timeout: 20s
+      retries: 10

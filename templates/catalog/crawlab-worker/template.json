@@ -1,0 +1,37 @@
+{
+  "slug": "crawlab-worker",
+  "name": "Crawlab (Worker)",
+  "description": "Crawlab worker node for distributed web crawling. Connects to an existing Crawlab master node via gRPC.",
+  "category": "crawler",
+  "tags": [
+    "crawler",
+    "scraping",
+    "distributed",
+    "self-hosted"
+  ],
+  "docs": "https://docs.crawlab.cn",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/crawlab-worker",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "MASTER_GRPC_ADDRESS",
+      "value": "<master_node_ip>:9666"
+    },
+    {
+      "name": "MASTER_FILER_URL",
+      "value": "http://<master_node_ip>:8080/api/filer"
+    },
+    {
+      "name": "CPU_LIMIT",
+      "value": "0.8"
+    }
+  ],
+  "web": [],
+  "files": []
+}

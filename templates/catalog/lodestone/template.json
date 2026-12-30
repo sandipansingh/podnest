@@ -1,0 +1,37 @@
+{
+  "slug": "lodestone",
+  "name": "Lodestone",
+  "description": "A free, open source server hosting tool for Minecraft and other multiplayers games.",
+  "category": "minecraft",
+  "tags": [
+    "minecraft",
+    "hosting",
+    "server"
+  ],
+  "docs": "https://github.com/Lodestone-Team/lodestone/wiki",
+  "version": "0.5.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/lodestone",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "lodestone_dashboard",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

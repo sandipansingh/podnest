@@ -1,0 +1,85 @@
+{
+  "slug": "hermes",
+  "name": "Hermes",
+  "description": "Hermes is an open agent runtime from Nous Research, exposing an OpenAI-compatible gateway API and a supervised web dashboard for building and running AI agents.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "agent",
+    "llm",
+    "self-hosted"
+  ],
+  "docs": "https://hermes-agent.nousresearch.com/docs/user-guide/docker",
+  "version": "stable",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/hermes",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "cap_add"
+  ],
+  "variables": [
+    {
+      "name": "dashboard_domain",
+      "make": "domain"
+    },
+    {
+      "name": "dashboard_username",
+      "make": "username"
+    },
+    {
+      "name": "dashboard_password",
+      "make": "base64",
+      "length": 96
+    },
+    {
+      "name": "dashboard_secret",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "api_key",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "HERMES_DASHBOARD",
+      "value": "1"
+    },
+    {
+      "name": "HERMES_DASHBOARD_BASIC_AUTH_USERNAME",
+      "value": "${dashboard_username}"
+    },
+    {
+      "name": "HERMES_DASHBOARD_BASIC_AUTH_PASSWORD",
+      "value": "${dashboard_password}"
+    },
+    {
+      "name": "HERMES_DASHBOARD_BASIC_AUTH_SECRET",
+      "value": "${dashboard_secret}"
+    },
+    {
+      "name": "API_SERVER_ENABLED",
+      "value": "true"
+    },
+    {
+      "name": "API_SERVER_HOST",
+      "value": "127.0.0.1"
+    },
+    {
+      "name": "API_SERVER_KEY",
+      "value": "${api_key}"
+    }
+  ],
+  "web": [
+    {
+      "service": "hermes",
+      "port": 9119,
+      "domain": "dashboard_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

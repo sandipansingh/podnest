@@ -1,0 +1,55 @@
+{
+  "slug": "rustdesk",
+  "name": "RustDesk",
+  "description": "RustDesk is a remote desktop tool and an open-source alternative to TeamViewer. Self-host it on your own server with Dokploy, which deploys RustDesk as a Docker Compose service in a few clicks.",
+  "category": "remote-desktop",
+  "tags": [
+    "remote-desktop",
+    "self-hosted",
+    "productivity"
+  ],
+  "docs": "https://rustdesk.com/docs/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/rustdesk",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "server_domain",
+      "make": "domain"
+    },
+    {
+      "name": "encryption_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "RELAY_HOST",
+      "value": "${server_domain}"
+    },
+    {
+      "name": "RUSTDESK_RELAY_SERVER",
+      "value": "${server_domain}:21117"
+    },
+    {
+      "name": "RUSTDESK_API_SERVER",
+      "value": "${PODNEST_SCHEME}://${server_domain}:21118"
+    },
+    {
+      "name": "RUSTDESK_ID_SERVER",
+      "value": "${server_domain}:21116"
+    },
+    {
+      "name": "ENCRYPTION_KEY",
+      "value": "${encryption_key}"
+    }
+  ],
+  "web": [],
+  "files": []
+}
