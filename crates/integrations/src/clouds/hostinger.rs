@@ -41,10 +41,15 @@ inventory::submit! {
 /// A hostname needs a dot. No public address ends like this.
 const DOMAIN: &str = ".podnest.internal";
 
+/// Ends every error that may have left an order behind.
+const LOOK_FIRST: &str = "Look in hPanel before you order again.";
+
 struct Hostinger {
     http: Http,
     api: Url,
     token: Secret,
+    /// Paying and setting up can take longer than other requests.
+    order_timeout: Duration,
 }
 
 #[derive(Deserialize)]
@@ -142,6 +147,7 @@ impl Hostinger {
             http: Http::new("Hostinger", &settings)?,
             api: Url::parse(api).map_err(|error| Error::Internal(error.into()))?,
             token: settings.need("api_token")?,
+            order_timeout: Duration::from_secs(120),
         })
     }
 
@@ -167,6 +173,45 @@ impl Hostinger {
         let body = json!({ "name": "podnest", "content": content });
         let request = self.request(Method::POST, PATH)?.json(&body);
         Ok(self.http.json::<Script>(request).await?.id)
+    }
+
+    /// Sends the order, once. It costs money, so unless Hostinger clearly refused it, every error
+    /// tells the person to look whether it worked before they try again.
+    async fn order(&self, body: &Value) -> Result<CloudServer> {
+        let unclear = |text: &str| self.http.error(&format!("{text} {LOOK_FIRST}"));
+        let request = self
+            .request(Method::POST, "vps/v1/virtual-machines")?
+            .timeout(self.order_timeout)
+            .json(body);
+        // Not `Http::send`, because its errors do not keep the status apart.
+        let answer = request.send().await.map_err(|error| {
+            if error.is_timeout() {
+                unclear("did not answer the order in time.")
+            } else {
+                unclear("could not be asked, or its answer was cut off.")
+            }
+        })?;
+        let status = answer.status();
+        if status == StatusCode::ACCEPTED {
+            return Err(unclear("is still processing the payment, so the server is not set up."));
+        }
+        if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+            let message = "Hostinger refused the sign-in details. Check that they are right and \
+                           allow this.";
+            return Err(Error::invalid("connection", message));
+        }
+        if matches!(status, StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY) {
+            let answer: Value = answer.json().await.unwrap_or_default();
+            let words = answer["message"].as_str().unwrap_or("The order was refused.");
+            let words = words.replace(self.token.expose(), "***");
+            let words: String = words.chars().take(300).collect();
+            return Err(self.http.error(&format!("answered: {words}")));
+        }
+        if !status.is_success() {
+            return Err(unclear(&format!("answered with the error {}.", status.as_u16())));
+        }
+        let bought: Bought = answer.json().await.map_err(|_| unclear("gave an unclear answer."))?;
+        Ok(bought.virtual_machine.into())
     }
 
     async fn machine(&self, id: &str) -> Result<Machine> {
@@ -278,24 +323,7 @@ impl CloudProvider for Hostinger {
             }
             setup["post_install_script_id"] = json!(self.script(script).await?);
         }
-        let body = json!({ "item_id": server.size, "setup": setup });
-        let request = self
-            .request(Method::POST, "vps/v1/virtual-machines")?
-            // Paying and setting up can take longer than other requests.
-            .timeout(Duration::from_secs(120))
-            .json(&body);
-        let answer = self.http.send(request).await?;
-        if answer.status() == StatusCode::ACCEPTED {
-            return Err(self.http.error(
-                "is still processing the payment, so the server is not set up. Do not order \
-                 again. Finish setting it up in hPanel.",
-            ));
-        }
-        let bytes = answer.bytes().await.map_err(|error| self.http.failed(error))?;
-        let bought: Bought = serde_json::from_slice(&bytes).map_err(|_| {
-            self.http.error("gave an unclear answer. Look in hPanel before you order again.")
-        })?;
-        Ok(bought.virtual_machine.into())
+        self.order(&json!({ "item_id": server.size, "setup": setup })).await
     }
 
     async fn state(&self, id: &str) -> Result<CloudServer> {
@@ -442,7 +470,45 @@ mod tests {
         let server = MockServer::start().await;
         on(&server, "POST", VMS, 202, json!({ "order": { "id": 1 } })).await;
         let error = cloud(&server).create(&new_server()).await.unwrap_err();
-        assert!(error.public_message().contains("Do not order again"), "{error}");
+        assert!(error.public_message().contains(LOOK_FIRST), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_slow_answer_to_an_order_warns_and_does_not_order_twice() {
+        let server = MockServer::start().await;
+        let answer = ResponseTemplate::new(200).set_delay(Duration::from_secs(5));
+        Mock::given(path(VMS)).respond_with(answer).mount(&server).await;
+        let mut cloud = cloud(&server);
+        cloud.order_timeout = Duration::from_millis(200);
+        let error = cloud.create(&new_server()).await.unwrap_err();
+        assert!(error.public_message().contains(LOOK_FIRST), "{error}");
+        assert_eq!(sent_to(&server, VMS).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn only_a_clear_refusal_of_an_order_goes_without_the_warning() {
+        for (status, clear) in [
+            (400, true),
+            (401, true),
+            (403, true),
+            (422, true),
+            (202, false),
+            (404, false),
+            (409, false),
+            (429, false),
+            (500, false),
+            (502, false),
+            (302, false),
+            (200, false),
+        ] {
+            let server = MockServer::start().await;
+            on(&server, "POST", VMS, status, json!({ "message": "bad hunter2" })).await;
+            let error = cloud(&server).create(&new_server()).await.unwrap_err();
+            let message = error.public_message();
+            assert!(message.contains("Hostinger"), "{status}: {message}");
+            assert_eq!(message.contains(LOOK_FIRST), !clear, "{status}: {message}");
+            assert!(!format!("{error:?}").contains("hunter2"), "{status}: {error:?}");
+        }
     }
 
     #[tokio::test]
