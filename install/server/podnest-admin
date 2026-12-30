@@ -468,6 +468,8 @@ uninstall() {
   if [ -d /run/systemd/system ]; then
     systemctl -q disable --now podnest-update.path || true
     systemctl -q disable podnest-recover.service || true
+    # Otherwise systemd keeps listing one that failed, even without its file.
+    systemctl reset-failed podnest-recover.service podnest-update.service podnest-update.path 2>/dev/null || true
     rm -f "$units"/podnest-recover.service "$units"/podnest-update.service "$units"/podnest-update.path
     systemctl daemon-reload
   fi

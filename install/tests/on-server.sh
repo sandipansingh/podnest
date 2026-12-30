@@ -176,6 +176,13 @@ scenario() {
   check "a hosted app still answers" app_answers
   check "nothing older to go back to" no admin back --yes
   undone=$(basename /var/lib/podnest/updates/*_undone)
+  ask_for_update 0.2.0
+  check "an update from the dashboard says it is done" said '"state":"done","version":"0\.2\.0","tried":"0\.2\.0"'
+  check "and really moved to the new version, with the data" is "$(version) $(notes)" '0.2.0 ["first"]'
+  if [ -d /run/systemd/system ]; then
+    check "systemd still waits for the next request" systemctl is-active podnest-update.path
+    check "and the update ended well there too" is "$(systemctl show -p Result --value podnest-update.service)" success
+  fi
   check "going back can be undone" admin back --yes --to "$undone"
   check "with the newer data" is "$(version) $(notes)" '0.2.0 ["first", "second"]'
 
@@ -273,6 +280,9 @@ scenario() {
   check "no unnamed volume is left" is "$(docker volume ls -q --filter dangling=true | sort)" "$volumes"
   check "no image of ours is left" is "$(docker images -q $image-saml)" ""
   check "the images of apps are gone" is "$(docker images -q podnest-test-app)" ""
+  if [ -d /run/systemd/system ]; then
+    check "systemd has forgotten Podnest" is "$(systemctl list-units --all --plain --no-legend 'podnest-*')" ""
+  fi
   check "nothing is left" is "$(docker ps -aq --filter label=dev.podnest.managed)$(docker volume ls -q --filter name=podnest)$(docker network ls -q --filter name=podnest)$(ls -d /opt/podnest /var/lib/podnest /swapfile.podnest /etc/systemd/system/podnest-*.* 2>/dev/null)" ""
 }
 
