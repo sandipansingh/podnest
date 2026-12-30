@@ -1,0 +1,80 @@
+{
+  "slug": "postgres-pgdog",
+  "name": "PostgreSQL with PgDog",
+  "description": "PostgreSQL database with PgDog connection pooler, load balancer, and horizontal scaling proxy. A modern alternative to PgBouncer with multi-threading support.",
+  "category": "database",
+  "tags": [
+    "database",
+    "postgresql",
+    "pooler",
+    "proxy",
+    "load-balancer"
+  ],
+  "docs": "https://docs.pgdog.dev",
+  "version": "0.1.26",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/postgres-pgdog",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "postgres_user",
+      "make": "username"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "postgres_db",
+      "value": "postgres"
+    },
+    {
+      "name": "pgdog_image",
+      "value": "ghcr.io/pgdogdev/pgdog:v0.1.26"
+    },
+    {
+      "name": "postgres_image",
+      "value": "postgres:18-alpine"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "${postgres_user}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "${postgres_db}"
+    },
+    {
+      "name": "PGDOG_IMAGE",
+      "value": "${pgdog_image}"
+    },
+    {
+      "name": "POSTGRES_IMAGE",
+      "value": "${postgres_image}"
+    },
+    {
+      "name": "RUST_LOG",
+      "value": "info"
+    }
+  ],
+  "web": [],
+  "files": [
+    {
+      "path": "pgdog.toml",
+      "content": "[general]\nhost = \"0.0.0.0\"\nport = 6432\n\n[[databases]]\nname = \"${postgres_db}\"\nhost = \"postgres\"\nport = 5432\n"
+    },
+    {
+      "path": "users.toml",
+      "content": "[[users]]\nname = \"${postgres_user}\"\ndatabase = \"${postgres_db}\"\npassword = \"${postgres_password}\"\n"
+    }
+  ]
+}

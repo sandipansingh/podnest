@@ -1,0 +1,61 @@
+{
+  "slug": "homeassistant",
+  "name": "Home Assistant",
+  "description": "Open source home automation that puts local control and privacy first.",
+  "category": "automation",
+  "tags": [
+    "home-automation",
+    "iot",
+    "smart-home",
+    "automation",
+    "domotics",
+    "mqtt",
+    "zigbee",
+    "zwave"
+  ],
+  "docs": "https://www.home-assistant.io/installation/linux#docker-compose",
+  "version": "2026.11.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/home-assistant.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "host_path",
+    "privileged"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_HOMEASSISTANT",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_HOMEASSISTANT_8123",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_HOMEASSISTANT}"
+    },
+    {
+      "name": "TZ",
+      "make": "input",
+      "value": "UTC"
+    }
+  ],
+  "web": [
+    {
+      "service": "homeassistant",
+      "port": 8123,
+      "domain": "SERVICE_FQDN_HOMEASSISTANT",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "configuration.yaml",
+      "content": "# Loads default set of integrations. Do not remove.\ndefault_config:\n\n# Configuration for reverse proxy support (required for Coolify)\nhttp:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 10.0.0.0/8\n    - 172.16.0.0/12\n    - 192.168.0.0/16\n  ip_ban_enabled: true\n  login_attempts_threshold: 5\n"
+    }
+  ],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/homeassistant"
+  }
+}

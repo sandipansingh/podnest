@@ -1,0 +1,59 @@
+{
+  "slug": "autogpt",
+  "name": "AutoGPT",
+  "description": "AutoGPT gives you a team of AI experts for research, content, sales, and operations.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "agents",
+    "automation"
+  ],
+  "docs": "https://agpt.co/docs/platform/self-hosting/single-container",
+  "version": "v0.12.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/autogpt",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "AUTOGPT_PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "email"
+    },
+    {
+      "name": "AUTH_SIGNUP_ALLOWLIST",
+      "value": "${PODNEST_1}"
+    },
+    {
+      "name": "AUTH_ALLOW_NEW_ACCOUNTS",
+      "value": "true"
+    },
+    {
+      "name": "OPEN_ROUTER_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "OPENAI_API_KEY",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "autogpt",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

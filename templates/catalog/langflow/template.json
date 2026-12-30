@@ -1,0 +1,79 @@
+{
+  "slug": "langflow",
+  "name": "Langflow",
+  "description": "Langflow is an open-source, Python-based, customizable framework for building AI applications.",
+  "category": "ai",
+  "tags": [
+    "langflow",
+    "ai",
+    "openai",
+    "gpt",
+    "llm",
+    "workflow",
+    "automation",
+    "open source",
+    "low code"
+  ],
+  "docs": "https://docs.langflow.org",
+  "version": "1.13.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/langflow.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_LANGFLOW",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_LANGFLOW_7860",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_LANGFLOW}"
+    },
+    {
+      "name": "LANGFLOW_AUTO_LOGIN",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "SERVICE_USER_LANGFLOW",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_LANGFLOW",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input",
+      "value": "langflow-db"
+    }
+  ],
+  "web": [
+    {
+      "service": "langflow",
+      "port": 7860,
+      "domain": "SERVICE_FQDN_LANGFLOW",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/langflow"
+  }
+}

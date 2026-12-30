@@ -1,0 +1,77 @@
+{
+  "slug": "linkstack",
+  "name": "LinkStack",
+  "description": "LinkStack is an open-source link-in-bio platform for sharing multiple links using a customizable landing page.",
+  "category": "bio",
+  "tags": [
+    "bio",
+    "personal",
+    "cms",
+    "php"
+  ],
+  "docs": "https://docs.linkstack.org/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/linkstack",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_email",
+      "make": "email"
+    },
+    {
+      "name": "mysql_root_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "TZ",
+      "value": "Europe/Berlin"
+    },
+    {
+      "name": "SERVER_ADMIN",
+      "value": "${admin_email}"
+    },
+    {
+      "name": "HTTP_SERVER_NAME",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "HTTPS_SERVER_NAME",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "value": "info"
+    },
+    {
+      "name": "PHP_MEMORY_LIMIT",
+      "value": "256M"
+    },
+    {
+      "name": "UPLOAD_MAX_FILESIZE",
+      "value": "8M"
+    },
+    {
+      "name": "MYSQL_ROOT_PASSWORD",
+      "value": "${mysql_root_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "linkstack",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

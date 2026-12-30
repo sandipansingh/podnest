@@ -1,0 +1,25 @@
+# Changed by Podnest's converter from coolify templates/compose/appsmith.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  appsmith:
+    image: index.docker.io/appsmith/appsmith-ce:v2.7.0
+    environment:
+      SERVICE_URL_APPSMITH: ${SERVICE_URL_APPSMITH}
+      APPSMITH_MAIL_ENABLED: ${APPSMITH_MAIL_ENABLED:-false}
+      APPSMITH_DISABLE_TELEMETRY: ${APPSMITH_DISABLE_TELEMETRY:-false}
+      APPSMITH_DISABLE_INTERCOM: ${APPSMITH_DISABLE_INTERCOM:-true}
+      APPSMITH_SENTRY_DSN: ${APPSMITH_SENTRY_DSN}
+      APPSMITH_SMART_LOOK_ID: ${APPSMITH_SMART_LOOK_ID}
+    volumes:
+      - stacks-data:/appsmith-stacks
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://127.0.0.1:80
+      interval: 5s
+      timeout: 20s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  stacks-data: null

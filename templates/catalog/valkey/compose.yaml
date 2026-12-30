@@ -1,0 +1,21 @@
+# Changed by Podnest's converter from dokploy blueprints/valkey (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  valkey:
+    image: valkey/valkey:8.1.4
+    restart: unless-stopped
+    volumes:
+      - ./files/valkey.conf:/etc/valkey/valkey.conf
+      - valkey-data:/data
+    command: valkey-server /etc/valkey/valkey.conf
+    environment:
+      - VALKEY_PASSWORD=${VALKEY_PASSWORD}
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - valkey-cli -a "$$VALKEY_PASSWORD" ping | grep PONG
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+volumes:
+  valkey-data: {}

@@ -1,0 +1,41 @@
+{
+  "slug": "anythingllm",
+  "name": "AnythingLLM",
+  "description": "AnythingLLM is a private AI chat app for working with your own documents. Self-host it on your own server with Dokploy, which deploys AnythingLLM as a Docker Compose service in a few clicks.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "llm",
+    "chatbot"
+  ],
+  "docs": "https://docs.anythingllm.com/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/anythingllm",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "cap_add"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "anythingllm",
+      "port": 3001,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/anythingllm.yaml"
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "slug": "semaphore",
+  "name": "Semaphore",
+  "description": "Modern web UI for running Ansible, Terraform, OpenTofu, PowerShell and Bash tasks with schedules and logs.",
+  "category": "automation",
+  "tags": [
+    "automation",
+    "ansible",
+    "devops"
+  ],
+  "docs": "https://semaphoreui.com/docs",
+  "version": "2.20.23",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/semaphore",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "access_key_encryption",
+      "make": "base64",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "semaphore",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,35 @@
+{
+  "slug": "morphos",
+  "name": "Morphos",
+  "description": "Morphos is a lightweight service for distributed operations and orchestration.",
+  "category": "server",
+  "tags": [
+    "server",
+    "orchestration",
+    "lightweight"
+  ],
+  "docs": "https://github.com/danvergara/morphos-server#readme",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/morphos",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "morphos-server",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

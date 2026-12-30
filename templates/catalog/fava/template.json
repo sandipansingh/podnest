@@ -1,0 +1,35 @@
+{
+  "slug": "fava",
+  "name": "Fava",
+  "description": "Web interface for Beancount double-entry accounting with charts and reports.",
+  "category": "accounting",
+  "tags": [
+    "accounting",
+    "finance",
+    "beancount"
+  ],
+  "docs": "https://beancount.github.io/fava/",
+  "version": "v1.30",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/fava",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "fava",
+      "port": 5000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,66 @@
+{
+  "slug": "coralproject",
+  "name": "Coral",
+  "description": "Coral is a revolutionary commenting platform designed to enhance website interactions. It features smart technology for meaningful discussions, journalist identification, moderation tools with AI support, and complete data control without ads or trackers. Used by major news sites worldwide.",
+  "category": "communication",
+  "tags": [
+    "communication",
+    "community",
+    "privacy"
+  ],
+  "docs": "https://docs.coralproject.net/",
+  "version": "9.7.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/coralproject",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "DOMAIN",
+      "make": "domain"
+    },
+    {
+      "name": "MONGO_PASSWORD",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "REDIS_PASSWORD",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "SIGNING_SECRET",
+      "make": "password",
+      "length": 45
+    },
+    {
+      "name": "MONGODB_URI",
+      "value": "mongodb://mongo:${MONGO_PASSWORD}@mongo:27017"
+    },
+    {
+      "name": "REDIS_URI",
+      "value": "redis://default:${REDIS_PASSWORD}@redis:6379"
+    },
+    {
+      "name": "NODE_ENV",
+      "value": "production"
+    },
+    {
+      "name": "MONGO_USER",
+      "value": "mongo"
+    }
+  ],
+  "web": [
+    {
+      "service": "coral",
+      "port": 3000,
+      "domain": "DOMAIN",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

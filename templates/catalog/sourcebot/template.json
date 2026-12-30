@@ -1,0 +1,50 @@
+{
+  "slug": "sourcebot",
+  "name": "Sourcebot",
+  "description": "Self-hosted code search and codebase Q&A across GitHub, GitLab, Bitbucket and Gitea.",
+  "category": "code-search",
+  "tags": [
+    "code-search",
+    "developer-tools",
+    "ai"
+  ],
+  "docs": "https://docs.sourcebot.dev",
+  "version": "4.0.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/sourcebot",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "auth_secret",
+      "make": "base64",
+      "length": 33
+    },
+    {
+      "name": "encryption_key",
+      "make": "base64",
+      "length": 24
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 20
+    }
+  ],
+  "web": [
+    {
+      "service": "sourcebot",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

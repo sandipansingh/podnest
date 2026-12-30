@@ -1,0 +1,23 @@
+# Changed by Podnest's converter from dokploy blueprints/budgero (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  budgero:
+    image: budgero/budgero:v1.21.5
+    restart: unless-stopped
+    environment:
+      WEBSOCKET_ALLOWED_ORIGINS: ${WEBSOCKET_ALLOWED_ORIGINS}
+      SELF_HOST_JWT_SECRET: ${SELF_HOST_JWT_SECRET}
+    volumes:
+      - budgero-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - --spider
+        - http://127.0.0.1:3001/api/v1/health
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+volumes:
+  budgero-data: null

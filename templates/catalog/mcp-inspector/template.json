@@ -1,0 +1,49 @@
+{
+  "slug": "mcp-inspector",
+  "name": "MCP Inspector",
+  "description": "Visual testing tool for Model Context Protocol servers, with a web UI to inspect tools, resources and prompts.",
+  "category": "mcp",
+  "tags": [
+    "mcp",
+    "developer-tools",
+    "debugging"
+  ],
+  "docs": "https://modelcontextprotocol.io/docs/tools/inspector",
+  "version": "2.18.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/mcp-inspector",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "api_token",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "inspector_username",
+      "value": "admin"
+    },
+    {
+      "name": "inspector_password",
+      "make": "password",
+      "length": 24
+    }
+  ],
+  "web": [
+    {
+      "service": "proxy",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,110 @@
+{
+  "slug": "alexandrie",
+  "name": "Alexandrie",
+  "description": "Alexandrie is a self-hosted, open-source knowledge base with an extended Markdown editor - organize, search, share and export your notes from any device, even offline, with teams, workspaces and S3 backups.",
+  "category": "notes",
+  "tags": [
+    "notes",
+    "markdown",
+    "wiki",
+    "documentation"
+  ],
+  "docs": "https://alexandrie-hub.fr",
+  "version": "8.14.4",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/alexandrie",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "api_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_root_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "jwt_secret",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "s3_secret_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "DB_ROOT_PASSWORD",
+      "value": "${db_root_password}"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "JWT_SECRET",
+      "value": "${jwt_secret}"
+    },
+    {
+      "name": "S3_SECRET_KEY",
+      "value": "${s3_secret_key}"
+    },
+    {
+      "name": "COOKIE_DOMAIN",
+      "value": "${api_domain}"
+    },
+    {
+      "name": "FRONTEND_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "MINIO_PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${api_domain}"
+    },
+    {
+      "name": "NUXT_PUBLIC_BASE_API",
+      "value": "${PODNEST_SCHEME}://${api_domain}"
+    },
+    {
+      "name": "NUXT_PUBLIC_BASE_CDN",
+      "value": "${PODNEST_SCHEME}://${api_domain}"
+    },
+    {
+      "name": "NUXT_PUBLIC_BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "alexandrie",
+      "port": 8200,
+      "domain": "main_domain",
+      "path": "/"
+    },
+    {
+      "service": "backend",
+      "port": 8201,
+      "domain": "api_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/alexandrie.yaml"
+  }
+}

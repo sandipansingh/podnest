@@ -1,0 +1,70 @@
+{
+  "slug": "doublezero",
+  "name": "Double Zero",
+  "description": "00 is a self hostable SES dashboard for sending and monitoring emails with AWS",
+  "category": "email",
+  "tags": [
+    "email"
+  ],
+  "docs": "https://github.com/technomancy-dev/00",
+  "version": "v0.2.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/doublezero",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "secret_key_base",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "DOUBLEZERO_HOST",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "DOUBLEZERO_PORT",
+      "value": "4000"
+    },
+    {
+      "name": "SECRET_KEY_BASE",
+      "value": "${secret_key_base}"
+    },
+    {
+      "name": "AWS_ACCESS_KEY_ID",
+      "value": "your-aws-access-key"
+    },
+    {
+      "name": "AWS_SECRET_ACCESS_KEY",
+      "value": "your-aws-secret-key"
+    },
+    {
+      "name": "AWS_REGION",
+      "value": "your-aws-region"
+    },
+    {
+      "name": "SQS_URL",
+      "value": "your-aws-sqs-url"
+    },
+    {
+      "name": "SYSTEM_EMAIL",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "doublezero",
+      "port": 4000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

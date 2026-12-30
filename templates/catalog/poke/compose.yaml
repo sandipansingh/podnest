@@ -1,0 +1,5 @@
+# Changed by Podnest's converter from dokploy blueprints/poke (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  poke:
+    image: codeberg.org/poketube/poke:amd64
+    restart: unless-stopped
