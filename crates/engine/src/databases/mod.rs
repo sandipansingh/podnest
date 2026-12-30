@@ -1,0 +1,446 @@
+//! Runs the databases that people create for their apps.
+//!
+//! Podnest's own tables say what should run, and `Databases::apply` makes Docker match them. It can
+//! be interrupted at any point and called again, so every change to a database is the same two
+//! steps: save it, then `apply`.
+
+mod network;
+mod volume;
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::{Arc, LazyLock, Mutex, PoisonError},
+    time::Duration,
+};
+
+use anyhow::{Context, anyhow};
+use futures_util::{StreamExt, TryStreamExt, stream};
+use podnest_actions::areas::databases::{Settings, password_place};
+use podnest_core::{ContainerSpec, Error, OrInternal, Result, Secret, SecretBox};
+use podnest_db::{
+    Db,
+    entities::{databases, services, volumes},
+    kinds::{ServiceKind, VolumeKind},
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
+    values::Sealed,
+};
+use podnest_integrations::{
+    Settings as ProviderSettings,
+    databases::{DatabaseEngine, DbSpec},
+};
+use sha2::{Digest, Sha256};
+use tokio::time::{Instant, sleep};
+
+use crate::host::{ContainerState, Host};
+
+/// The service a container belongs to.
+const SERVICE: &str = "dev.podnest.service";
+/// What the container was made from. If it no longer fits, the container is replaced.
+const MADE_FROM: &str = "dev.podnest.made-from";
+
+/// Databases write their data to the disk before they stop, which can take a while.
+const GRACE: Duration = Duration::from_secs(60);
+const ASK_EVERY: Duration = Duration::from_millis(500);
+/// After this many crashes it will not start by itself.
+const MOST_CRASHES: u32 = 3;
+const REPAIR_AT_ONCE: usize = 4;
+
+/// A database with everything needed to talk to it. The commands of `engine` run in the container
+/// named `spec.name`.
+pub struct OpenDatabase {
+    pub engine: Box<dyn DatabaseEngine>,
+    pub spec: DbSpec,
+}
+
+#[derive(Debug, Default)]
+pub struct Repaired {
+    /// The services whose database was started, replaced, stopped or removed.
+    pub repaired: Vec<String>,
+    /// The services that need a person, and why.
+    pub failed: Vec<(String, Error)>,
+}
+
+/// The databases on one server.
+pub struct Databases {
+    db: Db,
+    secrets: Arc<SecretBox>,
+    host: Arc<dyn Host>,
+    /// How long a database may take until it answers.
+    pub patience: Duration,
+}
+
+/// The rows of one database.
+struct Rows {
+    service: services::Model,
+    database: databases::Model,
+    volume: volumes::Model,
+    settings: Settings,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wanted {
+    Running,
+    Stopped,
+    Gone,
+}
+
+impl Rows {
+    fn wanted(&self) -> Wanted {
+        match self.settings.stopped {
+            _ if self.service.deleted_at.is_some() => Wanted::Gone,
+            true => Wanted::Stopped,
+            false => Wanted::Running,
+        }
+    }
+
+    /// Changes whenever the container must be replaced. It is a label, so it only holds a
+    /// fingerprint, and of the password only the sealed form goes into it.
+    fn made_from(&self) -> String {
+        let Settings { limits, stopped: _, restarted_at } = &self.settings;
+        let sealed = self.database.password_sealed.as_ref().map(Sealed::as_str);
+        let parts = (
+            (&self.database.engine, &self.database.version, sealed),
+            (self.database.public_port, self.database.tls),
+            (&limits.image, limits.memory_mb, limits.cpu_milli, restarted_at),
+        );
+        Sha256::digest(format!("{parts:?}")).iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    /// Whether nothing needs to be done.
+    fn fits(&self, state: Option<&ContainerState>) -> bool {
+        match (self.wanted(), state) {
+            (Wanted::Gone, state) => state.is_none(),
+            (Wanted::Stopped, state) => state.is_none_or(|state| !state.running),
+            (Wanted::Running, None) => false,
+            (Wanted::Running, Some(state)) => {
+                self.is_current(state)
+                    && self.database.next_password_sealed.is_none()
+                    && self.volume.marker_id.is_some()
+            }
+        }
+    }
+
+    fn is_current(&self, state: &ContainerState) -> bool {
+        state.running && state.labels.get(MADE_FROM) == Some(&self.made_from())
+    }
+
+    /// Docker keeps trying to start it. Starting it from here would only throw its log away.
+    fn keeps_crashing(&self, state: Option<&ContainerState>) -> bool {
+        self.wanted() == Wanted::Running
+            && state.is_some_and(|state| {
+                !state.running
+                    && state.restarts > 0
+                    && state.labels.get(MADE_FROM) == Some(&self.made_from())
+            })
+    }
+}
+
+impl Databases {
+    pub fn new(db: Db, secrets: Arc<SecretBox>, host: Arc<dyn Host>) -> Self {
+        Self { db, secrets, host, patience: Duration::from_secs(180) }
+    }
+
+    /// Makes Docker match what is saved about a database: starts, replaces, stops or removes its
+    /// container, and gives it a new password. Its data is never removed.
+    ///
+    /// Returns when the database answers. The error is written for the person who owns it.
+    pub async fn apply(&self, service_id: &str) -> Result<()> {
+        let lock = lock_of(service_id);
+        let _only_one = lock.lock().await;
+        let mut rows = self.rows(service_id).await?;
+        let state = self.host.state(&rows.service.slug).await?;
+        if let Some(state) = &state
+            && state.labels.get(SERVICE).map(String::as_str) != Some(service_id)
+        {
+            return Err(Error::conflict(format!(
+                "Another container on this server is already named {}.",
+                rows.service.slug
+            )));
+        }
+        match (rows.wanted(), state) {
+            (Wanted::Gone, Some(state)) => self.remove(&state).await,
+            (Wanted::Stopped, Some(state)) => self.host.stop(&state.id, GRACE).await,
+            (Wanted::Gone | Wanted::Stopped, None) => Ok(()),
+            (Wanted::Running, state) => {
+                self.run(&mut rows, state).await?;
+                if rows.database.next_password_sealed.is_some() {
+                    self.change_password(&mut rows).await?;
+                    // Some databases read their password at every start, so the old one must not
+                    // stay in the container's settings.
+                    let state = self.host.state(&rows.service.slug).await?;
+                    self.run(&mut rows, state).await?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Compares every database of a server with Docker, and corrects what differs.
+    pub async fn repair(&self, server_id: &str) -> Result<Repaired> {
+        let found = self.host.list().await?;
+        let mut states: HashMap<_, _> =
+            found.into_iter().map(|state| (state.name.clone(), state)).collect();
+        let services = services::Entity::find()
+            .filter(services::Column::ServerId.eq(server_id))
+            .filter(services::Column::Kind.eq(ServiceKind::Database))
+            .all(self.db.read())
+            .await?;
+        let services: Vec<_> = services
+            .into_iter()
+            .map(|service| (states.remove(&service.slug), service.id))
+            .collect();
+        let results: Vec<_> = stream::iter(services)
+            .map(async |(state, id)| {
+                let result = self.repair_one(state.as_ref(), &id).await;
+                (id, result)
+            })
+            .buffer_unordered(REPAIR_AT_ONCE)
+            .collect()
+            .await;
+        let mut repaired = Repaired::default();
+        for (id, result) in results {
+            match result {
+                Ok(true) => repaired.repaired.push(id),
+                Ok(false) => {}
+                Err(error) => repaired.failed.push((id, error)),
+            }
+        }
+        Ok(repaired)
+    }
+
+    async fn repair_one(&self, state: Option<&ContainerState>, id: &str) -> Result<bool> {
+        let rows = self.rows(id).await?;
+        if rows.fits(state) || rows.keeps_crashing(state) {
+            return Ok(false);
+        }
+        self.apply(id).await?;
+        Ok(true)
+    }
+
+    /// For everything that talks to a database, such as backups. It does not check whether the
+    /// database runs.
+    pub async fn open(&self, service_id: &str) -> Result<OpenDatabase> {
+        self.open_rows(&self.rows(service_id).await?)
+    }
+
+    async fn rows(&self, service_id: &str) -> Result<Rows> {
+        let missing = || Error::not_found("database");
+        let db = self.db.read();
+        let service =
+            services::Entity::find_by_id(service_id).one(db).await?.ok_or_else(missing)?;
+        let database = databases::Entity::find()
+            .filter(databases::Column::ServiceId.eq(service_id))
+            .one(db)
+            .await?
+            .ok_or_else(missing)?;
+        let volume = volumes::Entity::find()
+            .filter(volumes::Column::ServiceId.eq(service_id))
+            .filter(volumes::Column::Kind.eq(VolumeKind::Volume))
+            .one(db)
+            .await?
+            .with_context(|| format!("the database {service_id} has no volume"))?;
+        let settings = Settings::read(&service)?;
+        Ok(Rows { service, database, volume, settings })
+    }
+
+    fn open_rows(&self, rows: &Rows) -> Result<OpenDatabase> {
+        let Rows { service, database, volume, settings } = rows;
+        let engine = podnest_integrations::open::<dyn DatabaseEngine>(
+            &database.engine,
+            ProviderSettings::new(),
+        )?;
+        let place = password_place(&database.id);
+        let spec = DbSpec {
+            name: service.slug.clone(),
+            environment_id: service.environment_id.clone(),
+            version: database.version.clone(),
+            username: database.username.clone().unwrap_or_default(),
+            password: self.unseal(database.password_sealed.as_ref(), &place)?,
+            database: database.database_name.clone().unwrap_or_default(),
+            volume: volume.id.clone(),
+            memory_mb: settings.limits.memory_mb,
+            cpu_milli: settings.limits.cpu_milli,
+            tls: None,
+        };
+        Ok(OpenDatabase { engine, spec })
+    }
+
+    fn unseal(&self, sealed: Option<&Sealed>, place: &str) -> Result<Secret> {
+        let Some(sealed) = sealed else { return Ok(Secret::default()) };
+        let plain = self.secrets.open(sealed.as_str(), place)?;
+        Ok(Secret::from(String::from_utf8(plain).internal()?))
+    }
+
+    fn container(rows: &Rows, open: &OpenDatabase) -> Result<ContainerSpec> {
+        let mut spec = open.engine.container(&open.spec)?;
+        if let Some(image) = &rows.settings.limits.image {
+            spec.image.clone_from(image);
+        }
+        spec.labels.extend(BTreeMap::from([
+            (SERVICE.to_owned(), rows.service.id.clone()),
+            (MADE_FROM.to_owned(), rows.made_from()),
+        ]));
+        Ok(spec)
+    }
+
+    /// Makes sure that the right container runs, and waits until the database answers.
+    async fn run(&self, rows: &mut Rows, state: Option<ContainerState>) -> Result<()> {
+        let open = self.open_rows(rows)?;
+        let spec = Self::container(rows, &open)?;
+        let current = state.as_ref().is_some_and(|state| rows.is_current(state));
+        if !current {
+            // Two containers must never use the same data, so the old one goes first. Everything
+            // that can fail before that is done while it still runs.
+            network::ensure(&self.db, &*self.host, &spec.environment_id).await?;
+            if let Some(marker) = &rows.volume.marker_id {
+                volume::check(&*self.host, &spec, &rows.volume.id, marker).await?;
+            }
+            if let Some(state) = &state {
+                self.remove(state).await?;
+            }
+            self.host.start(&spec).await?;
+        }
+        let next = match &rows.database.next_password_sealed {
+            Some(next) => {
+                let password = self.unseal(Some(next), &password_place(&rows.database.id))?;
+                Some(DbSpec { password, ..open.spec.clone() })
+            }
+            None => None,
+        };
+        self.wait(&open, next.as_ref()).await?;
+        if rows.volume.marker_id.is_none() {
+            rows.volume = volume::mark(&self.db, &*self.host, &spec, &rows.volume).await?;
+        }
+        Ok(())
+    }
+
+    async fn remove(&self, state: &ContainerState) -> Result<()> {
+        if state.running {
+            self.host.stop(&state.id, GRACE).await?;
+        }
+        self.host.remove(&state.id).await
+    }
+
+    /// `next` has the next password, if there is one. After an interrupted change, the database may
+    /// already know only that one, and some databases need a password to say that they are ready.
+    async fn wait(&self, open: &OpenDatabase, next: Option<&DbSpec>) -> Result<()> {
+        let start = Instant::now();
+        let ready: Vec<_> = [Some(&open.spec), next]
+            .into_iter()
+            .flatten()
+            .map(|db| open.engine.ready(db))
+            .collect();
+        loop {
+            let state = self.host.state(&open.spec.name).await?;
+            let state = state.ok_or_else(|| Error::conflict("The database was removed."))?;
+            // It may stop between the two questions, so an error here only means "not yet".
+            for ready in ready.iter().filter(|_| state.running) {
+                if self.host.exec(&state.id, ready).await.is_ok_and(|out| out.exit_code == 0) {
+                    return Ok(());
+                }
+            }
+            let why = if state.out_of_memory {
+                "It ran out of memory. Give it a higher memory limit."
+            } else if state.restarts >= MOST_CRASHES {
+                "It keeps stopping by itself."
+            } else if start.elapsed() >= self.patience {
+                "It takes too long to answer."
+            } else {
+                sleep(ASK_EVERY).await;
+                continue;
+            };
+            let lines = self.last_lines(open, next).await;
+            return Err(Error::conflict(format!("The database does not start. {why}{lines}")));
+        }
+    }
+
+    /// The end of the database's log, without its password.
+    async fn last_lines(&self, open: &OpenDatabase, next: Option<&DbSpec>) -> String {
+        let lines = async {
+            let lines = self.host.logs(&open.spec.name, 0, false).await?;
+            lines.map_ok(|line| line.text).try_collect::<Vec<_>>().await
+        };
+        let lines = lines.await.unwrap_or_default();
+        let last = &lines[lines.len().saturating_sub(10)..];
+        if last.is_empty() {
+            return String::new();
+        }
+        let secrets: Vec<_> =
+            [Some(&open.spec), next].into_iter().flatten().map(|db| &db.password).collect();
+        let text = without(&last.join("\n"), &secrets);
+        format!(" Its last log lines:\n{text}")
+    }
+
+    /// Gives the running database its next password and saves that it has it.
+    async fn change_password(&self, rows: &mut Rows) -> Result<()> {
+        let mut open = self.open_rows(rows)?;
+        let id = rows.database.id.clone();
+        let place = password_place(&id);
+        let sealed = rows.database.next_password_sealed.clone();
+        let next = self.unseal(sealed.as_ref(), &place)?;
+
+        let command = open.engine.set_password(&open.spec, &next);
+        let first = self.host.exec(&open.spec.name, &command).await?;
+        if first.exit_code != 0 {
+            // If engine was killed right after this step, the database has the new one already.
+            let old = std::mem::replace(&mut open.spec.password, next.clone());
+            let command = open.engine.set_password(&open.spec, &next);
+            let second = self.host.exec(&open.spec.name, &command).await?;
+            if second.exit_code != 0 {
+                let reason = without(&String::from_utf8_lossy(&first.err), &[&old, &next]);
+                return Err(Error::conflict(format!(
+                    "The database did not accept the new password: {}",
+                    reason.trim()
+                )));
+            }
+        }
+
+        let tx = self.db.begin_write().await?;
+        let row = databases::Entity::find_by_id(&id).one(&*tx).await?;
+        let row = row.ok_or_else(|| Error::not_found("database"))?;
+        // An even newer one may have been asked for meanwhile. It stays for the next `apply`.
+        let newer = row.next_password_sealed.filter(|next| Some(next) != sealed.as_ref());
+        rows.database = databases::ActiveModel {
+            id: Set(id),
+            // Both are sealed for the same place. Undo recognises the password by its sealed form.
+            password_sealed: Set(sealed),
+            next_password_sealed: Set(newer),
+            ..Default::default()
+        }
+        .update(&*tx)
+        .await?;
+        tx.commit().await
+    }
+}
+
+/// Replaces secrets in the output of a program.
+fn without(text: &str, secrets: &[&Secret]) -> String {
+    secrets.iter().filter(|secret| !secret.expose().is_empty()).fold(
+        text.to_owned(),
+        // Programs that quote a command double the quotes in it.
+        |text, secret| {
+            text.replace(secret.expose(), "***")
+                .replace(&secret.expose().replace('\'', "''"), "***")
+        },
+    )
+}
+
+/// Two changes to one database never overlap, no matter who asks for them.
+fn lock_of(service_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    type Locks = Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>;
+    static LOCKS: LazyLock<Locks> = LazyLock::new(Locks::default);
+    let mut locks = LOCKS.lock().unwrap_or_else(PoisonError::into_inner);
+    // Nobody else holds these, so they are not needed anymore.
+    locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+    locks.entry(service_id.to_owned()).or_default().clone()
+}
+
+/// The output of a command that must work.
+async fn run_in(host: &dyn Host, id: &str, command: &[String]) -> Result<()> {
+    let out = host.exec(id, command).await?;
+    if out.exit_code == 0 {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&out.err);
+    Err(anyhow!("a command in {id} failed with {}: {}", out.exit_code, text.trim()).into())
+}
