@@ -90,6 +90,15 @@ hosted_app() { # what engine will do: an app on a network of its own, and a rout
   curl -fsS --unix-socket /var/lib/podnest/run/caddy/admin.sock -X POST -H 'Content-Type: application/json' http://localhost/config/apps/http/servers/podnest/routes \
     -d '{"match":[{"host":["app.apps.podnest.test"]}],"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"podnest-test-app:8080"}]}]}'
 }
+saml_helper() { # what engine does when SAML is on: a folder next to its socket, shared with another user
+  local folder
+  folder=$(docker exec podnest-engine sh -c 'd=$(dirname "$PODNEST_ENGINE_SOCKET")/saml; mkdir -p "$d" && chmod 770 "$d" && echo "$d"') || return 1
+  docker tag caddy:2.11.9-alpine $image-saml:0.1.0
+  docker run -d --name podnest-saml --label dev.podnest.part=saml --user 65532:10001 --network none --read-only --cap-drop ALL \
+    --mount "type=bind,source=$folder,target=/run/podnest" $image-saml:0.1.0 sh -c 'echo hello >/run/podnest/answer && sleep 9999' || return 1
+  for _ in $(seq 20); do docker exec podnest-web cat "$folder/answer" 2>/dev/null && return; sleep 0.2; done
+  return 1
+}
 app_answers() { for _ in $(seq 20); do [ "$(site app.apps.podnest.test / 2>/dev/null)" = "hello from the app" ] && return; sleep 0.5; done; site app.apps.podnest.test /; return 1; }
 visit() { # keeps visiting the app until the file "visiting" is gone
   : >"$work/visiting"; : >"$work/visits"
@@ -132,6 +141,8 @@ scenario() {
   check "web publishes no port on the server" is "$(docker inspect -f '{{json .HostConfig.PortBindings}}' podnest-web)" "{}"
   check "a hosted app cannot open web's port" no docker exec podnest-test-app sh -c "for ip in $before 172.17.0.1; do wget -qO- -T 2 http://\$ip:3000/api/v1/system/health && exit 0; done; exit 1"
 
+  check "web can read what the SAML helper offers" saml_helper
+
   echo "== $db: update"
   newest 0.2.0; before=$(id_of podnest-caddy)
   visit & visitor=$!
@@ -139,6 +150,7 @@ scenario() {
   check "hosted sites miss no visit" all_visits_good
   check "runs the new version" is "$(version)" 0.2.0
   check "keeps the data" is "$(notes)" '["first"]'
+  check "leaves the SAML helper to engine" is "$(docker inspect -f '{{.State.Running}}' podnest-saml)" true
   check "does not touch Caddy" is "$(id_of podnest-caddy)" "$before"
   admin update; check "a second update has nothing to do" said "already"
   check "refuses to 'update' to an older version" no admin update --version 0.1.0
@@ -202,13 +214,14 @@ scenario() {
   check "with everything still there" is "$(version) $(notes)" '0.5.0 ["first", "second"]'
   check "and no new setup link" no said "setup\?token"
   check "removes everything when told to" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
+  check "no image of ours is left" is "$(docker images -q $image-saml)" ""
   check "the images of apps are gone" is "$(docker images -q podnest-test-app)" ""
   check "nothing is left" is "$(docker ps -aq --filter label=dev.podnest.managed)$(docker volume ls -q --filter name=podnest)$(docker network ls -q --filter name=podnest)$(ls -d /opt/podnest /var/lib/podnest /swapfile.podnest /etc/systemd/system/podnest-recover.service 2>/dev/null)" ""
 }
 
 cleanup() {
   rm -f "$work/visiting"
-  docker rm -f podnest-test-registry podnest-test-app podnest-test-buildkit >/dev/null 2>&1
+  docker rm -f podnest-test-registry podnest-test-app podnest-test-buildkit podnest-saml >/dev/null 2>&1
   docker images --format '{{.Repository}}:{{.Tag}}' | grep "^$registry/" | xargs -r docker rmi -f >/dev/null 2>&1
   docker volume rm podnest-test-cache >/dev/null 2>&1
   docker rmi podnest-test-app:1 >/dev/null 2>&1
