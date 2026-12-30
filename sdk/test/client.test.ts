@@ -38,7 +38,7 @@ test("without a key, the session cookie from sign-in is sent afterwards", async 
   const { podnest, sent } = fake((request) =>
     request.url.endsWith("/sign-in")
       ? json({ user_id: "usr_1" }, 200, {
-          "set-cookie": "podnest_session=abc; Path=/; HttpOnly; Secure; SameSite=Lax",
+          "set-cookie": "__Host-podnest_session=abc; Path=/; HttpOnly; Secure; SameSite=Lax",
         })
       : json({}),
   );
@@ -47,11 +47,11 @@ test("without a key, the session cookie from sign-in is sent afterwards", async 
   await podnest.GET("/me");
 
   assert.equal(sent[0]?.headers.get("cookie"), null);
-  assert.equal(sent[1]?.headers.get("cookie"), "podnest_session=abc");
+  assert.equal(sent[1]?.headers.get("cookie"), "__Host-podnest_session=abc");
 });
 
 test("signing out forgets the session", async () => {
-  const cookie = (value: string) => ({ "set-cookie": `podnest_session=${value}; Path=/` });
+  const cookie = (value: string) => ({ "set-cookie": `__Host-podnest_session=${value}; Path=/` });
   const { podnest, sent } = fake((request) => {
     if (request.url.endsWith("/sign-in")) return json({}, 200, cookie("abc"));
     if (request.url.endsWith("/sign-out")) {

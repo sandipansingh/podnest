@@ -40,7 +40,7 @@ export class PodnestError extends Error {
   }
 }
 
-const SESSION = "podnest_session=";
+const SESSION = "__Host-podnest_session=";
 
 /** A client for one Podnest install. Paths and types are those of the API, without `/api/v1`. */
 export function createPodnest(options: Options): Podnest {
