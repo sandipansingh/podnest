@@ -1,0 +1,208 @@
+use std::time::Duration;
+
+use podnest_core::{Error, OrInternal, Result, new_id};
+use podnest_db::{
+    WriteTx,
+    entities::plans,
+    kinds::PlanState,
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+    values::Json,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{
+    Access, Actor, ActorKind, Change, Cx, Outcome, Target,
+    audit::record_at,
+    registry::AnyAction,
+    run::{Stop, check, finish, require, settle},
+    undo::open_step,
+};
+
+const EXPIRES_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+const APPROVE: &str = "plans.approve";
+
+/// What is sealed in a plan.
+#[derive(Serialize, Deserialize)]
+struct Asked {
+    args: Value,
+    /// The record that this takes back, if it is an undo.
+    undo_of: Option<String>,
+}
+
+pub(crate) async fn save<T>(
+    cx: &Cx,
+    tx: &WriteTx,
+    actor: &Actor,
+    action: &dyn AnyAction,
+    undo_of: Option<&str>,
+    target: &Target,
+    change: Change,
+) -> Result<Outcome<T>> {
+    let id = new_id("plan");
+    let name = action.entry().name;
+    let now = cx.clock.now_ms();
+    let asked = Asked { args: action.args()?, undo_of: undo_of.map(str::to_owned) };
+    let asked = serde_json::to_vec(&asked).internal()?;
+    plans::Entity::insert(plans::ActiveModel {
+        id: Set(id.clone()),
+        team_id: Set(target.team_id.clone()),
+        actor_type: Set(actor.kind.as_str().to_owned()),
+        actor_id: Set(actor.id.clone()),
+        action: Set(name.to_owned()),
+        args_sealed: Set(cx.secrets.seal(&asked, &place(&id))?.into()),
+        preview: Set(Json(serde_json::to_value(&change).internal()?)),
+        state: Set(PlanState::Waiting),
+        expires_at: Set(now + EXPIRES_AFTER.as_millis() as i64),
+        ..Default::default()
+    })
+    .exec_without_returning(&**tx)
+    .await?;
+    record_at(tx, now, actor, &format!("{name}.waiting"), target, &change).await?;
+    Ok(Outcome::Waiting { plan_id: id, change })
+}
+
+fn place(plan_id: &str) -> String {
+    format!("plans:{plan_id}")
+}
+
+/// Carries out a plan. The person needs `plans.approve` and the permission for the change itself.
+pub async fn approve(cx: &Cx, actor: &Actor, plan_id: &str) -> Result<Outcome<Value>> {
+    let tx = cx.db.begin_write().await?;
+    let result = approve_in(cx, &tx, actor, plan_id).await;
+    settle(cx, tx, actor, result).await
+}
+
+async fn approve_in(
+    cx: &Cx,
+    tx: &WriteTx,
+    actor: &Actor,
+    plan_id: &str,
+) -> Result<Outcome<Value>, Stop> {
+    let (plan, access) = find(cx, tx, actor, plan_id).await?;
+    let asked = cx.secrets.open(plan.args_sealed.as_str(), &place(&plan.id))?;
+    let Asked { args, undo_of } = serde_json::from_slice(&asked).internal()?;
+    let action = cx.registry.parse(&plan.action, args)?;
+    let entry = action.entry();
+    let outdated = |error: Error| match error {
+        // Not the plan's fault, so it can be tried again.
+        Error::Internal(_) => Stop::Failed(error),
+        _ => Stop::Plan { plan_id: plan.id.clone(), state: PlanState::Failed, error },
+    };
+
+    let target = action.find_target(tx).await.map_err(outdated)?;
+    require_person(actor, &access, &target)?;
+    require(&access, entry.permission, APPROVE, &target)?;
+
+    let asker =
+        Actor { kind: ActorKind::parse(&plan.actor_type)?, id: plan.actor_id.clone(), ip: None };
+    let (target, change) = match check(cx, tx, &asker, &*action).await {
+        Ok(checked) => checked,
+        Err(Stop::Refused { .. }) => {
+            return Err(outdated(Error::conflict(
+                "Whoever asked for this no longer has the permission for it.",
+            )));
+        }
+        Err(Stop::Failed(error)) => return Err(outdated(error)),
+        Err(stop) => return Err(stop),
+    };
+    if serde_json::to_value(&change).internal()? != plan.preview.0 {
+        return Err(outdated(Error::conflict(
+            "Something changed since this was planned, so it was not done. Ask for it again.",
+        )));
+    }
+    if let Some(event) = &undo_of {
+        open_step(tx, event).await.map_err(outdated)?;
+    }
+
+    let (value, undo) = action.make(cx, tx).await.map_err(outdated)?;
+    let event =
+        finish(cx, tx, &asker, entry.name, &target, &change, undo, undo_of.as_deref()).await?;
+    decide(cx, tx, actor, plan, &target, PlanState::Approved).await?;
+    Ok(Outcome::Done { value, audit_event_id: event })
+}
+
+/// Turns a plan down. It needs `plans.approve`.
+pub async fn reject(cx: &Cx, actor: &Actor, plan_id: &str) -> Result<()> {
+    let tx = cx.db.begin_write().await?;
+    let result = async {
+        let (plan, access) = find(cx, &tx, actor, plan_id).await?;
+        let target = plan_target(&plan);
+        require_person(actor, &access, &target)?;
+        decide(cx, &tx, actor, plan, &target, PlanState::Rejected).await?;
+        Ok(())
+    }
+    .await;
+    settle(cx, tx, actor, result).await
+}
+
+/// A plan that still waits, for someone who belongs to its team.
+async fn find(
+    cx: &Cx,
+    tx: &WriteTx,
+    actor: &Actor,
+    plan_id: &str,
+) -> Result<(plans::Model, Access), Stop> {
+    let now = cx.clock.now_ms();
+    let access = Access::load(&**tx, actor, now).await?;
+    let plan = plans::Entity::find_by_id(plan_id)
+        .one(&**tx)
+        .await?
+        .filter(|plan| access.sees_team(&plan.team_id))
+        .ok_or_else(|| Error::not_found("plan"))?;
+    if plan.state != PlanState::Waiting {
+        return Err(Error::conflict("This plan is already decided or no longer valid.").into());
+    }
+    if plan.expires_at <= now {
+        let error = Error::conflict("This plan is older than a day. Ask for the change again.");
+        return Err(Stop::Plan { plan_id: plan.id, state: PlanState::Expired, error });
+    }
+    Ok((plan, access))
+}
+
+/// Only a person decides. Otherwise an AI could approve its own plan with a key.
+fn require_person(actor: &Actor, access: &Access, target: &Target) -> Result<(), Stop> {
+    let nobody = Access::default();
+    let person = matches!(actor.kind, ActorKind::Person | ActorKind::System);
+    match require(if person { access } else { &nobody }, APPROVE, APPROVE, target) {
+        // Members of the team are told what is missing, also when it is a key that asks.
+        Err(Stop::Refused { event, target, .. }) if access.sees_team(&target.team_id) => {
+            let error = Error::Forbidden { permission: APPROVE.to_owned() };
+            Err(Stop::Refused { event, target, error })
+        }
+        other => other,
+    }
+}
+
+fn plan_target(plan: &plans::Model) -> Target {
+    Target {
+        team_id: plan.team_id.clone(),
+        project_id: None,
+        environment_id: None,
+        kind: "plan",
+        id: Some(plan.id.clone()),
+    }
+}
+
+async fn decide(
+    cx: &Cx,
+    tx: &WriteTx,
+    actor: &Actor,
+    plan: plans::Model,
+    target: &Target,
+    state: PlanState,
+) -> Result<()> {
+    let now = cx.clock.now_ms();
+    let event = if state == PlanState::Approved { APPROVE } else { "plans.reject" };
+    let change = Change {
+        after: json!({ "plan_id": plan.id, "action": plan.action }),
+        ..Default::default()
+    };
+    record_at(tx, now, actor, event, target, &change).await?;
+    let mut plan = plan.into_active_model();
+    plan.state = Set(state);
+    plan.decided_by = Set(Some(actor.id.clone()));
+    plan.decided_at = Set(Some(now));
+    plan.update(&**tx).await?;
+    Ok(())
+}
