@@ -602,7 +602,8 @@ async fn join(
         team_id: Set(invite.team_id.clone()),
         user_id: Set(user_id.to_owned()),
         role_id: Set(invite.role_id.clone()),
-        ..Default::default()
+        project_id: Set(invite.project_id.clone()),
+        environment_id: Set(invite.environment_id.clone()),
     })
     .exec_without_returning(&**tx)
     .await?;

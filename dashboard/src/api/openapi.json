@@ -1297,7 +1297,9 @@
               "null"
             ]
           },
-          "settings": {}
+          "settings": {
+            "description": "Only what is different. An empty value keeps the old one"
+          }
         },
         "type": "object"
       },
@@ -2549,7 +2551,7 @@
             "type": "string"
           },
           "settings": {
-            "description": "Depends on the kind. Secrets in it are never returned"
+            "description": "For `oidc`: `issuer`, `client_id` and `client_secret`. For `saml`: `metadata`, or\n`idp_issuer`, `idp_sign_in_url` and `idp_certificates`, which can also be added later.\nSecrets in it are never returned"
           },
           "team_id": {
             "type": "string"
@@ -3150,6 +3152,89 @@
         ],
         "type": "object"
       },
+      "Page_SsoConnection": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "callback_url": {
+                  "description": "Register exactly this address at the provider",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "domains": {
+                  "description": "The part after the @ of the emails that may be matched to a person of the team",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/SsoKind"
+                },
+                "metadata_url": {
+                  "description": "For SAML, our metadata and also our entity ID. Give it to the provider",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "ready": {
+                  "description": "Whether people can sign in with it. A SAML connection first needs the provider's metadata",
+                  "type": "boolean"
+                },
+                "settings": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Without the secret ones",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "team_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "team_id",
+                "kind",
+                "name",
+                "domains",
+                "enabled",
+                "ready",
+                "settings"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Passkey": {
         "properties": {
           "id": {
@@ -3501,6 +3586,17 @@
           "name",
           "permissions",
           "built_in"
+        ],
+        "type": "object"
+      },
+      "SamlForm": {
+        "properties": {
+          "SAMLResponse": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "SAMLResponse"
         ],
         "type": "object"
       },
@@ -3922,9 +4018,38 @@
         ],
         "type": "object"
       },
+      "SsoChoice": {
+        "description": "A company login that fits an email",
+        "properties": {
+          "id": {
+            "description": "Go on at `/sso/{id}/start`",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SsoKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "type": "object"
+      },
       "SsoConnection": {
         "properties": {
+          "callback_url": {
+            "description": "Register exactly this address at the provider",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "domains": {
+            "description": "The part after the @ of the emails that may be matched to a person of the team",
             "items": {
               "type": "string"
             },
@@ -3939,8 +4064,29 @@
           "kind": {
             "$ref": "#/components/schemas/SsoKind"
           },
+          "metadata_url": {
+            "description": "For SAML, our metadata and also our entity ID. Give it to the provider",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
+          },
+          "ready": {
+            "description": "Whether people can sign in with it. A SAML connection first needs the provider's metadata",
+            "type": "boolean"
+          },
+          "settings": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Without the secret ones",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
           },
           "team_id": {
             "type": "string"
@@ -3952,7 +4098,9 @@
           "kind",
           "name",
           "domains",
-          "enabled"
+          "enabled",
+          "ready",
+          "settings"
         ],
         "type": "object"
       },
@@ -17409,17 +17557,21 @@
     },
     "/sso-connections": {
       "get": {
-        "operationId": "get_sso_connections",
+        "operationId": "list_sso_connections",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -17433,39 +17585,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/SsoConnection"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_SsoConnection"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "List: company logins",
-        "x-podnest-planned": true
+        "summary": "Company logins you can see"
       },
       "post": {
-        "operationId": "post_sso_connections",
+        "operationId": "create_sso_connection",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -17492,26 +17621,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -17558,13 +17671,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create: company logins",
-        "x-podnest-planned": true
+        "summary": "Add a company login",
+        "x-podnest-action": "sso.create",
+        "x-podnest-permission": "sso.create"
       }
     },
     "/sso-connections/{id}": {
       "delete": {
-        "operationId": "delete_sso_connections_id",
+        "operationId": "delete_sso_connection",
         "parameters": [
           {
             "in": "path",
@@ -17589,26 +17703,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -17655,11 +17753,12 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete: company logins",
-        "x-podnest-planned": true
+        "summary": "Remove a company login",
+        "x-podnest-action": "sso.delete",
+        "x-podnest-permission": "sso.delete"
       },
       "get": {
-        "operationId": "get_sso_connections_id",
+        "operationId": "read_sso_connection",
         "parameters": [
           {
             "in": "path",
@@ -17678,15 +17777,13 @@
                   "$ref": "#/components/schemas/SsoConnection"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Read: company logins",
-        "x-podnest-planned": true
+        "summary": "One company login"
       },
       "patch": {
-        "operationId": "patch_sso_connections_id",
+        "operationId": "change_sso_connection",
         "parameters": [
           {
             "in": "path",
@@ -17721,26 +17818,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -17787,13 +17868,111 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change: company logins",
-        "x-podnest-planned": true
+        "summary": "Change a company login",
+        "x-podnest-action": "sso.update",
+        "x-podnest-permission": "sso.update"
+      }
+    },
+    "/sso/find": {
+      "get": {
+        "operationId": "find_sso_connections",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "email",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SsoChoice"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The company logins for an email. It says nothing about whether the person exists"
       }
     },
     "/sso/{connection}/callback": {
       "get": {
-        "operationId": "get_sso_connection_callback",
+        "operationId": "finish_sso",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "To `/`, or to `/sign-in?problem=…`"
+          }
+        },
+        "summary": "Come back from OpenID Connect"
+      },
+      "post": {
+        "operationId": "finish_sso_with_form",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/SamlForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "303": {
+            "description": "To `/`, or to `/sign-in?problem=…`"
+          }
+        },
+        "summary": "Come back from SAML"
+      }
+    },
+    "/sso/{connection}/link": {
+      "post": {
+        "description": "Go to the address in the answer. From then on you can sign in with that account, also if you\nhave other teams. It is not a `GET`, so that another website cannot start it for you.",
+        "operationId": "link_sso",
         "parameters": [
           {
             "in": "path",
@@ -17812,17 +17991,42 @@
                   "$ref": "#/components/schemas/Redirect"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Come back from it",
-        "x-podnest-planned": true
+        "summary": "Connect your company account"
+      }
+    },
+    "/sso/{connection}/metadata": {
+      "get": {
+        "operationId": "read_sso_metadata",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/samlmetadata+xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Podnest's side of a SAML connection, for the provider"
       }
     },
     "/sso/{connection}/start": {
       "get": {
-        "operationId": "get_sso_connection_start",
+        "operationId": "start_sso",
         "parameters": [
           {
             "in": "path",
@@ -17831,22 +18035,23 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The token of an invite, if the person came from its link.",
+            "in": "query",
+            "name": "invite",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Redirect"
-                }
-              }
-            },
-            "description": "OK"
+          "303": {
+            "description": "To the provider, or to `/sign-in?problem=…`"
           }
         },
-        "summary": "Go to the company's login page",
-        "x-podnest-planned": true
+        "summary": "Go to the company's login page"
       }
     },
     "/system/doctor": {

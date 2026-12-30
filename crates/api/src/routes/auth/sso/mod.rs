@@ -15,9 +15,12 @@ use axum::{
     http::header,
     response::{IntoResponse, Response},
 };
-use podnest_actions::areas::sso::{
-    ChangeConnection, ConnectionRef, CreateConnection, DeleteConnection, Settings, describe, open,
-    pack, shown, target,
+use podnest_actions::{
+    Ref,
+    areas::sso::{
+        ChangeConnection, CreateConnection, DeleteConnection, Settings, describe, open, pack,
+        shown, target,
+    },
 };
 use podnest_core::{Config, Error, Result, Secret, new_id};
 use podnest_db::{
@@ -180,7 +183,7 @@ async fn create(
     caller: Caller,
     Query(plan): Query<PlanOnly>,
     Body(new): Body<NewSsoConnection>,
-) -> Result<ChangeAnswer<ConnectionRef>, ApiError> {
+) -> Result<ChangeAnswer<Ref>, ApiError> {
     let mut action = CreateConnection {
         id: new_id("sso"),
         team_id: new.team_id,
@@ -217,7 +220,7 @@ async fn change(
     Path(id): Path<String>,
     Query(plan): Query<PlanOnly>,
     Body(edit): Body<EditSsoConnection>,
-) -> Result<ChangeAnswer<ConnectionRef>, ApiError> {
+) -> Result<ChangeAnswer<Ref>, ApiError> {
     let row = find_row(&state, &id).await?;
     caller.require("sso.update", &target(&row))?;
     let made_from = Some(describe(&row));
@@ -244,7 +247,7 @@ async fn delete(
     caller: Caller,
     Path(id): Path<String>,
     Query(plan): Query<PlanOnly>,
-) -> Result<ChangeAnswer<ConnectionRef>, ApiError> {
+) -> Result<ChangeAnswer<Ref>, ApiError> {
     caller.change(&state, plan, DeleteConnection { id }).await
 }
 

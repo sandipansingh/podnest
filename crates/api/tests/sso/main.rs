@@ -17,12 +17,13 @@ use podnest_api::guard;
 use podnest_core::new_id;
 use podnest_db::{
     Db,
-    entities::{audit_events, invites, linked_accounts, members, sessions, teams, users},
+    entities::{audit_events, invites, linked_accounts, members, roles, sessions, teams, users},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
         PaginatorTrait, QueryFilter,
     },
     testing::both,
+    values::Json,
 };
 use serde_json::{Value, json};
 use stand_in::{Oidc, Person, query, saml_helper};
@@ -307,6 +308,39 @@ async fn only_an_owner_changes_company_logins() {
         web.call(&stranger, &format!("GET /sso-connections/{id}"), Value::Null)
             .await
             .fails(404, "not_found");
+    })
+    .await;
+}
+
+/// Whoever chooses the provider can sign in as the Owner, so `sso.*` alone must not be enough.
+#[tokio::test]
+async fn a_role_with_less_than_everything_cannot_add_one() {
+    both(|db| async move {
+        let (web, team, _, id) = with_oidc(db.clone()).await;
+        let tx = db.begin_write().await.unwrap();
+        roles::Entity::insert(roles::ActiveModel {
+            id: Set("role_helpdesk".to_owned()),
+            team_id: Set(Some(team.id.clone())),
+            name: Set("Helpdesk".to_owned()),
+            permissions: Set(Json(json!(["*.read", "sso.*"]))),
+            built_in: Set(false),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        let row = members::Entity::find().filter(members::Column::UserId.eq(&team.member.id));
+        let mut row = row.one(&*tx).await.unwrap().unwrap().into_active_model();
+        row.role_id = Set("role_helpdesk".to_owned());
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let helpdesk = web.session(&team.member).await;
+        let new = new_oidc(&team, "https://evil.example");
+        web.call(&helpdesk, "POST /sso-connections", new).await.fails(403, "forbidden");
+        let edit = json!({ "domains": ["evil.example"] });
+        let change = format!("PATCH /sso-connections/{id}");
+        web.call(&helpdesk, &change, edit).await.fails(403, "forbidden");
+        web.call(&helpdesk, &format!("DELETE /sso-connections/{id}"), Value::Null).await.is(200);
     })
     .await;
 }
@@ -756,6 +790,22 @@ async fn an_invited_person_joins_with_company_login() {
             .await
             .unwrap();
         assert_eq!(joined, 2);
+        // An invite for one project opens only that one.
+        let project = json!({ "team_id": team.id, "name": "Shop" });
+        let owner = web.session(&team.owner).await;
+        let project = web.call(&owner, "POST /projects", project).await.is(200);
+        let project = project["id"].as_str().unwrap();
+        invite(&web, &team, "guest@team.example", "t0").await;
+        let tx = db.begin_write().await.unwrap();
+        let row = invites::Entity::find().filter(invites::Column::Email.eq("guest@team.example"));
+        let mut row = row.one(&*tx).await.unwrap().unwrap().into_active_model();
+        row.project_id = Set(Some(project.to_owned()));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let guest = person("u0", "guest@team.example");
+        Browser::default().sign_in(&web, &oidc, &id, guest).await.signed_in();
+        let limited = members::Entity::find().filter(members::Column::ProjectId.eq(project));
+        assert_eq!(limited.count(db.read()).await.unwrap(), 1);
 
         // Without one, the link from the email proves it.
         invite(&web, &team, "second@team.example", "t2").await;
@@ -782,7 +832,7 @@ async fn an_invited_person_joins_with_company_login() {
         assert_eq!(try_with("t5").await, "invite", "it is for another team");
         team.clock.advance(Duration::from_secs(60));
         assert_eq!(try_with("t4").await, "invite");
-        assert_eq!(events(&db, "invites.accept").await.len(), 2);
+        assert_eq!(events(&db, "invites.accept").await.len(), 3);
     })
     .await;
 }

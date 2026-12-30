@@ -19,7 +19,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Action, Change, Cx, ROLE_OWNER, Risk, Target, Undo, mark, register_action};
+use crate::{Action, Change, Cx, ROLE_OWNER, Ref, Risk, Target, Undo, mark, register_action};
 
 /// What the provider and Podnest know about each other, by name.
 pub type Settings = BTreeMap<String, Secret>;
@@ -70,11 +70,6 @@ fn of_team(team_id: &str, id: &str) -> Target {
     }
 }
 
-#[derive(Debug, Serialize)]
-pub struct ConnectionRef {
-    pub id: String,
-}
-
 /// Adds a company login.
 #[derive(Serialize, Deserialize)]
 pub struct CreateConnection {
@@ -96,10 +91,14 @@ impl Action for CreateConnection {
     const NAME: &'static str = "sso.create";
     const PERMISSION: &'static str = "sso.create";
     const RISK: Risk = Risk::Risky;
-    type Output = ConnectionRef;
+    type Output = Ref;
 
     async fn target(&self, _tx: &WriteTx) -> Result<Target> {
         Ok(of_team(&self.team_id, &self.id))
+    }
+
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        everything(self.target(tx).await?)
     }
 
     async fn preview(&self, _tx: &WriteTx) -> Result<Change> {
@@ -113,7 +112,7 @@ impl Action for CreateConnection {
         Ok(Change { after, ..Default::default() })
     }
 
-    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(ConnectionRef, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         sso_connections::Entity::insert(sso_connections::ActiveModel {
             id: Set(self.id.clone()),
             team_id: Set(self.team_id.clone()),
@@ -130,7 +129,7 @@ impl Action for CreateConnection {
             args: json!({ "id": self.id }),
             expects: describe(&find(tx, &self.id).await?),
         };
-        Ok((ConnectionRef { id: self.id.clone() }, undo))
+        Ok((Ref { id: self.id.clone() }, undo))
     }
 }
 
@@ -155,10 +154,14 @@ impl Action for ChangeConnection {
     const NAME: &'static str = "sso.update";
     const PERMISSION: &'static str = "sso.update";
     const RISK: Risk = Risk::Risky;
-    type Output = ConnectionRef;
+    type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         find(tx, &self.id).await.map(|row| target(&row))
+    }
+
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        everything(self.target(tx).await?)
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -179,7 +182,7 @@ impl Action for ChangeConnection {
         Ok(Change { before, after, warnings })
     }
 
-    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(ConnectionRef, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let row = find(tx, &self.id).await?;
         let args = json!({
             "id": row.id,
@@ -200,7 +203,7 @@ impl Action for ChangeConnection {
         }
         let row = row.update(&**tx).await?;
         let undo = Undo::Run { action: Self::NAME, args, expects: describe(&row) };
-        Ok((ConnectionRef { id: self.id.clone() }, undo))
+        Ok((Ref { id: self.id.clone() }, undo))
     }
 }
 
@@ -217,7 +220,7 @@ impl Action for DeleteConnection {
     const NAME: &'static str = "sso.delete";
     const PERMISSION: &'static str = "sso.delete";
     const RISK: Risk = Risk::Risky;
-    type Output = ConnectionRef;
+    type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         find(tx, &self.id).await.map(|row| target(&row))
@@ -229,7 +232,7 @@ impl Action for DeleteConnection {
         Ok(Change { before: describe(&row), after: Value::Null, warnings })
     }
 
-    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(ConnectionRef, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let row = find(tx, &self.id).await?;
         let undo = Undo::Run {
             action: CreateConnection::NAME,
@@ -245,8 +248,14 @@ impl Action for DeleteConnection {
             expects: Value::Null,
         };
         sso_connections::Entity::delete_by_id(&self.id).exec(&**tx).await?;
-        Ok((ConnectionRef { id: self.id.clone() }, undo))
+        Ok((Ref { id: self.id.clone() }, undo))
     }
+}
+
+/// Whoever chooses the provider can let it name anyone in the team, also an Owner. So this takes
+/// everything that an Owner may do, and a role with only `sso.*` cannot make itself one.
+fn everything(target: Target) -> Result<Vec<(String, Target)>> {
+    Ok(vec![("*".to_owned(), target)])
 }
 
 async fn find(tx: &WriteTx, id: &str) -> Result<sso_connections::Model> {
