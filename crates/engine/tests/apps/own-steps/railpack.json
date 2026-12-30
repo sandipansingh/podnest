@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.railpack.com",
+  "steps": {
+    "build": {
+      "inputs": [{ "image": "node:22-slim" }, { "local": true, "include": ["."] }],
+      "commands": [{ "src": ".", "dest": "/app" }, "node build.js"],
+      "secrets": ["*"]
+    }
+  },
+  "deploy": {
+    "base": { "image": "node:22-slim" },
+    "startCommand": "node server.js",
+    "inputs": [{ "step": "build", "include": ["/app"] }]
+  }
+}
