@@ -72,25 +72,25 @@ func TestProject(t *testing.T) {
 
 func TestAppWithEnvVars(t *testing.T) {
 	s := newStandIn(t)
-	app := func(name, branch, value string) string {
+	app := func(project, name, branch, value, settings string) string {
 		return s.config(fmt.Sprintf(`
 resource "podnest_project" "p" {
   team_id = "team_1"
-  name    = "Shop"
+  name    = %q
 }
 data "podnest_environment" "production" {
   project_id = podnest_project.p.id
   name       = "production"
 }
 resource "podnest_app" "web" {
-  environment_id = data.podnest_environment.production.id
+  environment_id = podnest_project.p.production_environment_id
   name           = %q
   source = {
     kind   = "git"
     repo   = "https://example.com/shop.git"
     branch = %q
   }
-  settings = jsonencode({ port = 3000 })
+  settings = jsonencode(%s)
 }
 resource "podnest_env_var" "key" {
   service_id = podnest_app.web.id
@@ -102,7 +102,7 @@ resource "podnest_env_var" "mode" {
   name       = "MODE"
   value      = "live"
   secret     = false
-}`, name, branch, value))
+}`, project, name, branch, settings, value))
 	}
 	secretIs := func(want string) resource.TestCheckFunc {
 		return s.check(func() bool {
@@ -120,21 +120,31 @@ resource "podnest_env_var" "mode" {
 			return len(s.rows["projects"])+len(s.rows["services"])+len(s.rows["env-vars"]) == 0
 		}, "nothing left"),
 		Steps: []resource.TestStep{
-			{Config: app("web", "main", "s3cret-one"), ConfigPlanChecks: resource.ConfigPlanChecks{
+			{Config: app("Shop", "web", "main", "s3cret-one", "{ port = 3000, memory_mb = 256 }"), ConfigPlanChecks: resource.ConfigPlanChecks{
 				PreApply: []plancheck.PlanCheck{
 					plancheck.ExpectSensitiveValue("podnest_env_var.key", tfjsonpath.New("value")),
 				},
 				PostApplyPostRefresh: noChanges.PostApplyPostRefresh,
 			}, Check: resource.ComposeTestCheckFunc(
 				resource.TestCheckResourceAttr("podnest_app.web", "server_id", "srv_local"),
+				resource.TestCheckResourceAttrPair("podnest_app.web", "environment_id", "data.podnest_environment.production", "id"),
 				resource.TestCheckResourceAttr("podnest_app.web", "source.root_dir", ""),
 				secretIs("s3cret-one"),
 			)},
-			{Config: app("front", "next", "s3cret-two"), ConfigPlanChecks: noChanges, Check: resource.ComposeTestCheckFunc(
+			// Renaming the project must not make the app again.
+			{Config: app("Store", "front", "next", "s3cret-two", "{ port = 3000 }"), ConfigPlanChecks: resource.ConfigPlanChecks{
+				PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("podnest_app.web", plancheck.ResourceActionUpdate),
+					plancheck.ExpectResourceAction("podnest_env_var.key", plancheck.ResourceActionUpdate),
+				},
+				PostApplyPostRefresh: noChanges.PostApplyPostRefresh,
+			}, Check: resource.ComposeTestCheckFunc(
 				s.check(func() bool {
 					row := s.only("services")
 					return row["name"] == "front" && row["source"].(object)["branch"] == "next"
 				}, "the new name and branch"),
+				// A setting taken out of the file goes back to its default.
+				s.check(func() bool { return s.only("services")["settings"].(object)["memory_mb"] == float64(512) }, "the default memory"),
 				secretIs("s3cret-two"),
 			)},
 			{ResourceName: "podnest_app.web", ImportState: true, ImportStateVerify: true,
