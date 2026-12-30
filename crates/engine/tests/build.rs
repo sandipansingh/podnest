@@ -400,6 +400,20 @@ fn a_changed_value_is_not_taken_from_the_cache() {
 }
 
 #[test]
+fn a_change_that_keeps_the_size_is_built() {
+    run(async {
+        let bench = Bench::shared();
+        for page in ["one", "two"] {
+            let source = with_dockerfile("FROM busybox:1.37\nCOPY page /page\nCMD cat /page\n");
+            fs::write(source.path().join("page"), page).unwrap();
+            let request = bench.request(source.path(), Method::Auto);
+            bench.build(&request).await.0.unwrap();
+            assert_eq!(docker_text(&["run", "--rm", &request.image]), page);
+        }
+    });
+}
+
+#[test]
 fn secrets_are_not_in_the_image() {
     run(async {
         let bench = Bench::shared();
@@ -898,7 +912,7 @@ async fn answer_git(stream: TcpStream, root: PathBuf) -> std::io::Result<()> {
     stream.write_all(&out).await
 }
 
-fn refused(result: Result<()>) -> (Error, String) {
+fn refused<T: std::fmt::Debug>(result: Result<T>) -> (Error, String) {
     let error = result.unwrap_err();
     let all = format!("{error} {error:?} {}", error.public_message());
     (error, all)
