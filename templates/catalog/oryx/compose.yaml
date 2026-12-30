@@ -1,0 +1,13 @@
+# Changed by Podnest's converter from dokploy blueprints/oryx (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  oryx:
+    image: ossrs/oryx:5.15.20
+    restart: unless-stopped
+    ports:
+      - 1935:1935
+      - 8000:8000/udp
+      - 10080:10080/udp
+    volumes:
+      - oryx-data:/data
+volumes:
+  oryx-data: {}

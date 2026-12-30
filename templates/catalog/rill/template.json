@@ -1,0 +1,44 @@
+{
+  "slug": "rill",
+  "name": "Rill",
+  "description": "Fast operational BI on DuckDB: SQL models and YAML metrics become interactive dashboards.",
+  "category": "bi",
+  "tags": [
+    "bi",
+    "analytics",
+    "duckdb"
+  ],
+  "docs": "https://docs.rilldata.com",
+  "version": "0.93.7",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/rill",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "rill_username",
+      "value": "admin"
+    },
+    {
+      "name": "rill_password",
+      "make": "password",
+      "length": 24
+    }
+  ],
+  "web": [
+    {
+      "service": "proxy",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

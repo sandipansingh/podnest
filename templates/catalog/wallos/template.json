@@ -1,0 +1,37 @@
+{
+  "slug": "wallos",
+  "name": "Wallos",
+  "description": "Wallos is a self-hosted subscription tracking application that helps you manage and monitor your subscriptions, providing insights into your spending habits.",
+  "category": "finance",
+  "tags": [
+    "finance",
+    "subscription",
+    "budgeting",
+    "expense-tracking",
+    "spending"
+  ],
+  "docs": "https://github.com/ellite/wallos?tab=readme-ov-file#getting-started",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/wallos",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "wallos",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

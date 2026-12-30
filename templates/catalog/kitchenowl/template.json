@@ -1,0 +1,78 @@
+{
+  "slug": "kitchenowl",
+  "name": "KitchenOwl",
+  "description": "KitchenOwl is a self-hosted grocery list and recipe manager.",
+  "category": "self-hosted",
+  "tags": [
+    "self-hosted",
+    "recipes",
+    "grocery",
+    "personal"
+  ],
+  "docs": "https://github.com/TomBursch/kitchenowl/wiki",
+  "version": "v0.7.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/kitchenowl",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "app_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "db_user",
+      "value": "kitchenowl"
+    },
+    {
+      "name": "db_name",
+      "value": "kitchenowl"
+    },
+    {
+      "name": "JWT_SECRET_KEY",
+      "value": "${app_password}"
+    },
+    {
+      "name": "DB_DRIVER",
+      "value": "postgresql"
+    },
+    {
+      "name": "DB_HOST",
+      "value": "db"
+    },
+    {
+      "name": "DB_NAME",
+      "value": "${db_name}"
+    },
+    {
+      "name": "DB_USER",
+      "value": "${db_user}"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "web",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

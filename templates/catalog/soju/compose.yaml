@@ -1,0 +1,21 @@
+# Changed by Podnest's converter from coolify templates/compose/soju.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  soju:
+    image: codeberg.org/emersion/soju:v0.11.1
+    volumes:
+      - soju-db:/db
+      - soju-uploads:/uploads
+      - soju-run:/run/soju
+      - ./files/soju/config:/soju-config
+    restart: unless-stopped
+  gamja:
+    image: codeberg.org/emersion/gamja:latest
+    environment:
+      SERVICE_FQDN_GAMJA_80: ${SERVICE_FQDN_GAMJA_80}
+    depends_on:
+      - soju
+    restart: unless-stopped
+volumes:
+  soju-db: null
+  soju-uploads: null
+  soju-run: null

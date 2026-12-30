@@ -1,0 +1,24 @@
+# Changed by Podnest's converter from dokploy blueprints/openlmnp (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  openlmnp:
+    image: manganate06/openlmnp:1.6.6
+    restart: unless-stopped
+    environment:
+      APP_URL: https://${OPENLMNP_HOST}
+      ALLOW_REGISTRATION: auto
+    volumes:
+      - openlmnp-database:/var/www/html/database
+      - openlmnp-storage:/var/www/html/storage
+    healthcheck:
+      test:
+        - CMD
+        - php
+        - -r
+        - "exit(@file_get_contents('http://127.0.0.1:8000/up') === false ? 1 : 0);"
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+volumes:
+  openlmnp-database: null
+  openlmnp-storage: null

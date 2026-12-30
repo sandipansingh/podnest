@@ -1,0 +1,74 @@
+{
+  "slug": "wud",
+  "name": "WUD (What's Up Docker?)",
+  "description": "WUD monitors Docker containers for image updates and shows available versions in a web dashboard. This template includes administrator authentication, persistent storage, and a Docker socket proxy that blocks write requests.",
+  "category": "monitoring",
+  "tags": [
+    "monitoring",
+    "docker",
+    "devops"
+  ],
+  "docs": "https://getwud.app/docs/quickstart/",
+  "version": "9.5.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/wud",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "docker_socket"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_password",
+      "make": "lowercase",
+      "length": 48
+    },
+    {
+      "name": "WUD_AUTH_ADMIN_USER",
+      "value": "admin"
+    },
+    {
+      "name": "WUD_AUTH_ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    },
+    {
+      "name": "WUD_WATCHER_DOCKER_LOCAL_WATCHBYDEFAULT",
+      "value": "true"
+    },
+    {
+      "name": "WUD_WATCHER_DOCKER_LOCAL_EXCLUDE",
+      "value": "^dokploy([._-]|$)"
+    },
+    {
+      "name": "WUD_WATCHER_DOCKER_LOCAL_WATCHALL",
+      "value": "false"
+    },
+    {
+      "name": "WUD_WATCHER_DOCKER_LOCAL_CRON",
+      "value": "0 * * * *"
+    },
+    {
+      "name": "WUD_LOG_LEVEL",
+      "value": "info"
+    },
+    {
+      "name": "TZ",
+      "value": "UTC"
+    }
+  ],
+  "web": [
+    {
+      "service": "wud",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

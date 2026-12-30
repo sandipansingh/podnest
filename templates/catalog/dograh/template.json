@@ -1,0 +1,195 @@
+{
+  "slug": "dograh",
+  "name": "Dograh",
+  "description": "Dograh is an open-source, self-hostable voice AI platform (an alternative to Vapi/Retell) with a visual workflow builder, MCP support, and telephony integrations.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "voice",
+    "voice-ai",
+    "agent",
+    "telephony",
+    "ivr",
+    "webrtc",
+    "stun",
+    "turn",
+    "coturn",
+    "conversational-ai",
+    "mcp",
+    "vapi-alternative",
+    "retell-alternative"
+  ],
+  "docs": "https://docs.dograh.com",
+  "version": "RELEASE.2025-10-15T17-29-55Z",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/dograh.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_MINIO",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_MINIO_9000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_MINIO}"
+    },
+    {
+      "name": "SERVICE_FQDN_API",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_API_8000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_API}"
+    },
+    {
+      "name": "SERVICE_FQDN_UI",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_UI_3010",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_UI}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input",
+      "value": "dograh"
+    },
+    {
+      "name": "SERVICE_PASSWORD_REDIS",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_MINIO",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MINIO",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "ENVIRONMENT",
+      "make": "input",
+      "value": "production"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "make": "input",
+      "value": "INFO"
+    },
+    {
+      "name": "ENABLE_SIGNUP",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "SERVICE_URL_API",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_API}"
+    },
+    {
+      "name": "ENABLE_AWS_S3",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "AWS_ACCESS_KEY_ID",
+      "make": "input"
+    },
+    {
+      "name": "AWS_SECRET_ACCESS_KEY",
+      "make": "input"
+    },
+    {
+      "name": "S3_BUCKET",
+      "make": "input"
+    },
+    {
+      "name": "S3_REGION",
+      "make": "input",
+      "value": "us-east-1"
+    },
+    {
+      "name": "S3_ENDPOINT_URL",
+      "make": "input"
+    },
+    {
+      "name": "FASTAPI_WORKERS",
+      "make": "input",
+      "value": "1"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_OSSJWT",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "ENABLE_TELEMETRY",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "TURN_EXTERNAL_IP",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "TURN_PORT",
+      "make": "input",
+      "value": "3478"
+    },
+    {
+      "name": "TURN_TLS_PORT",
+      "make": "input",
+      "value": "5349"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_TURN",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "FORCE_TURN_RELAY",
+      "make": "input",
+      "value": "false"
+    }
+  ],
+  "web": [
+    {
+      "service": "minio",
+      "port": 9000,
+      "domain": "SERVICE_FQDN_MINIO",
+      "path": "/"
+    },
+    {
+      "service": "api",
+      "port": 8000,
+      "domain": "SERVICE_FQDN_API",
+      "path": "/"
+    },
+    {
+      "service": "ui",
+      "port": 3010,
+      "domain": "SERVICE_FQDN_UI",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

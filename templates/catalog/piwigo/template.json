@@ -1,0 +1,40 @@
+{
+  "slug": "piwigo",
+  "name": "Piwigo",
+  "description": "Open-source photo gallery software to publish and manage picture collections on your own server.",
+  "category": "photos",
+  "tags": [
+    "photos",
+    "gallery",
+    "media"
+  ],
+  "docs": "https://doc.piwigo.org",
+  "version": "16.5.0b",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/piwigo",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 20
+    }
+  ],
+  "web": [
+    {
+      "service": "piwigo",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,56 @@
+{
+  "slug": "wordpress-with-mariadb",
+  "name": "Wordpress With Mariadb",
+  "description": "WordPress is open source software you can use to create a beautiful website, blog, or app.",
+  "category": "cms",
+  "tags": [
+    "cms",
+    "blog",
+    "content",
+    "management",
+    "mariadb"
+  ],
+  "docs": "https://wordpress.org",
+  "version": "7.1.4",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/wordpress-with-mariadb.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_WORDPRESS",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_WORDPRESS",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_WORDPRESS}"
+    },
+    {
+      "name": "SERVICE_USER_WORDPRESS",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_WORDPRESS",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_ROOT",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "wordpress",
+      "port": 80,
+      "domain": "SERVICE_FQDN_WORDPRESS",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,88 @@
+{
+  "slug": "freescout",
+  "name": "Freescout",
+  "description": "FreeScout is the super lightweight and powerful free open source help desk and shared inbox written in PHP (Laravel framework).",
+  "category": "helpdesk",
+  "tags": [
+    "helpdesk",
+    "support",
+    "ticketing",
+    "customer-support"
+  ],
+  "docs": "https://github.com/freescout-help-desk/freescout/wiki/",
+  "version": "2.2.25",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/freescout.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_FREESCOUT",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_FREESCOUT_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_FREESCOUT}"
+    },
+    {
+      "name": "MARIADB_DATABASE",
+      "make": "input",
+      "value": "freescout"
+    },
+    {
+      "name": "SERVICE_USER_MARIADB",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MARIADB",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_URL_FREESCOUT",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_FREESCOUT}"
+    },
+    {
+      "name": "ADMIN_EMAIL",
+      "make": "input",
+      "value": "admin@example.com"
+    },
+    {
+      "name": "SERVICE_PASSWORD_ADMIN",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "FREESCOUT_APP_DEBUG",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "TIMEZONE",
+      "make": "input",
+      "value": "UTC"
+    },
+    {
+      "name": "SERVICE_PASSWORD_ROOT",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "freescout",
+      "port": 80,
+      "domain": "SERVICE_FQDN_FREESCOUT",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/freescout"
+  }
+}

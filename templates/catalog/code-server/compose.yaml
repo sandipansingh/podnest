@@ -1,0 +1,26 @@
+# Changed by Podnest's converter from coolify templates/compose/code-server.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  code-server:
+    image: lscr.io/linuxserver/code-server:4.145.2
+    environment:
+      SERVICE_URL_CODESERVER_8443: ${SERVICE_URL_CODESERVER_8443}
+      PUID: "1000"
+      PGID: "1000"
+      TZ: Europe/Madrid
+      PASSWORD: $SERVICE_PASSWORD_64_PASSWORDCODESERVER
+      SUDO_PASSWORD: $SERVICE_PASSWORD_SUDOCODESERVER
+      DEFAULT_WORKSPACE: /config/workspace
+    volumes:
+      - code-server-config:/config
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://127.0.0.1:8443
+      interval: 2s
+      timeout: 10s
+      retries: 15
+    restart: unless-stopped
+volumes:
+  code-server-config: null

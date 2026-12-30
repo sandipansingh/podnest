@@ -1,0 +1,69 @@
+{
+  "slug": "tandoor-recipes",
+  "name": "Tandoor Recipes",
+  "description": "Tandoor Recipes is a self-hosted recipe manager, meal planner, and shopping list application.",
+  "category": "recipes",
+  "tags": [
+    "recipes",
+    "meal-planning",
+    "self-hosted"
+  ],
+  "docs": "https://docs.tandoor.dev/",
+  "version": "2.6.11",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/tandoor-recipes",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "secret_key",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SECRET_KEY",
+      "value": "${secret_key}"
+    },
+    {
+      "name": "ALLOWED_HOSTS",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "CSRF_TRUSTED_ORIGINS",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "tandoor"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "tandoor"
+    }
+  ],
+  "web": [
+    {
+      "service": "tandoor-recipes",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

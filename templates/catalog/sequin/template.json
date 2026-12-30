@@ -1,0 +1,74 @@
+{
+  "slug": "sequin",
+  "name": "Sequin",
+  "description": "Sequin is a change data capture (CDC) platform for PostgreSQL: it captures row changes via logical replication and streams them to sinks such as Kafka, SQS, HTTP endpoints and more, with a web console to manage databases and sinks.",
+  "category": "database",
+  "tags": [
+    "database",
+    "streaming",
+    "cdc"
+  ],
+  "docs": "https://sequinstream.com/docs",
+  "version": "0.14.6",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/sequin",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "pg_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "secret_key_base",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "vault_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "APP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "APP_DOMAIN",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "PG_PASSWORD",
+      "value": "${pg_password}"
+    },
+    {
+      "name": "SECRET_KEY_BASE",
+      "value": "${secret_key_base}"
+    },
+    {
+      "name": "VAULT_KEY",
+      "value": "${vault_key}"
+    }
+  ],
+  "web": [
+    {
+      "service": "sequin",
+      "port": 7376,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/sequin.yaml"
+  }
+}

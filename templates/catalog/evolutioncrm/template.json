@@ -1,0 +1,212 @@
+{
+  "slug": "evolutioncrm",
+  "name": "Evolution CRM",
+  "description": "Evo CRM Community is the open-source edition of the Evo CRM platform — a complete suite for AI-assisted customer support. It brings together authentication, CRM, AI agents, agent processing, bot pipelines and a modern frontend into a unified, self-hostable stack.",
+  "category": "crm",
+  "tags": [
+    "crm",
+    "ai",
+    "agent",
+    "processing",
+    "bot",
+    "pipeline"
+  ],
+  "docs": "https://docs.evolutionfoundation.com.br",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/evolutioncrm",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "auth_domain",
+      "make": "domain"
+    },
+    {
+      "name": "front_domain",
+      "make": "domain"
+    },
+    {
+      "name": "api_domain",
+      "make": "domain"
+    },
+    {
+      "name": "evoia_domain",
+      "make": "domain"
+    },
+    {
+      "name": "processor_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "secret_key_base",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "jwt_secret_key",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "api_token",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "doorkeeper_jwt_secret_key",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "bot_runtime_secret",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "encryption_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "global_api_key",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "SECRET_KEY_BASE",
+      "value": "${secret_key_base}"
+    },
+    {
+      "name": "JWT_SECRET_KEY",
+      "value": "${jwt_secret_key}"
+    },
+    {
+      "name": "EVOAI_CRM_API_TOKEN",
+      "value": "${api_token}"
+    },
+    {
+      "name": "GLOBAL_API_KEY",
+      "value": "${global_api_key}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "POSTGRES_DATABASE",
+      "value": "evo_crm_community"
+    },
+    {
+      "name": "POSTGRES_USERNAME",
+      "value": "postgres"
+    },
+    {
+      "name": "REDIS_URL",
+      "value": "redis://redis:6379/3"
+    },
+    {
+      "name": "FRONT_DOMAIN",
+      "value": "${front_domain}"
+    },
+    {
+      "name": "FRONT_URL",
+      "value": "\"${PODNEST_SCHEME}://${front_domain}\""
+    },
+    {
+      "name": "BACK_DOMAIN",
+      "value": "${api_domain}"
+    },
+    {
+      "name": "BACK_URL",
+      "value": "\"${PODNEST_SCHEME}://${api_domain}\""
+    },
+    {
+      "name": "AUTH_DOMAIN",
+      "value": "${auth_domain}"
+    },
+    {
+      "name": "AUTH_URL",
+      "value": "\"${PODNEST_SCHEME}://${auth_domain}\""
+    },
+    {
+      "name": "PROCESSOR_DOMAIN",
+      "value": "${processor_domain}"
+    },
+    {
+      "name": "PROCESSOR_URL",
+      "value": "\"${PODNEST_SCHEME}://${processor_domain}\""
+    },
+    {
+      "name": "EVOIA_DOMAIN",
+      "value": "${evoia_domain}"
+    },
+    {
+      "name": "EVOIA_URL",
+      "value": "\"${PODNEST_SCHEME}://${evoia_domain}\""
+    },
+    {
+      "name": "DOORKEEPER_JWT_SECRET_KEY",
+      "value": "${doorkeeper_jwt_secret_key}"
+    },
+    {
+      "name": "DOORKEEPER_JWT_ALGORITHM",
+      "value": "hs256"
+    },
+    {
+      "name": "DOORKEEPER_JWT_ISS",
+      "value": "evo-auth-service"
+    },
+    {
+      "name": "MFA_ISSUER",
+      "value": "EvoCRM"
+    },
+    {
+      "name": "BOT_RUNTIME_SECRET",
+      "value": "${bot_runtime_secret}"
+    },
+    {
+      "name": "ENCRYPTION_KEY",
+      "value": "${encryption_key}"
+    },
+    {
+      "name": "REDIS_PASSWORD",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "evo-auth",
+      "port": 3001,
+      "domain": "auth_domain",
+      "path": "/"
+    },
+    {
+      "service": "evo-crm-frontend",
+      "port": 80,
+      "domain": "front_domain",
+      "path": "/"
+    },
+    {
+      "service": "evo-crm",
+      "port": 3000,
+      "domain": "api_domain",
+      "path": "/"
+    },
+    {
+      "service": "evo-processor",
+      "port": 8000,
+      "domain": "processor_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

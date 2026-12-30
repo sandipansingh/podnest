@@ -1,0 +1,56 @@
+{
+  "slug": "wise-mcp",
+  "name": "Wise MCP (unofficial)",
+  "description": "Self-hosted MCP connector that lets Claude and ChatGPT read your Wise balances, card payments and transfers, and prepare transfers you approve twice.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "mcp",
+    "finance"
+  ],
+  "docs": "https://github.com/BlanketByte/wise-mcp#readme",
+  "version": "1.1.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/wise-mcp",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "encryption_key",
+      "make": "password",
+      "length": 48
+    },
+    {
+      "name": "PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "TOKEN_ENCRYPTION_KEY",
+      "value": "${encryption_key}"
+    },
+    {
+      "name": "ALLOWED_WISE_USERS",
+      "value": ""
+    },
+    {
+      "name": "WRITES_ENABLED",
+      "value": "true"
+    }
+  ],
+  "web": [
+    {
+      "service": "wise-mcp",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,40 @@
+{
+  "slug": "wordpress-without-database",
+  "name": "Wordpress Without Database",
+  "description": "WordPress is open source software you can use to create a beautiful website, blog, or app.",
+  "category": "cms",
+  "tags": [
+    "cms",
+    "blog",
+    "content",
+    "management"
+  ],
+  "docs": "https://wordpress.org",
+  "version": "7.1.4",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/wordpress-without-database.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_WORDPRESS",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_WORDPRESS",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_WORDPRESS}"
+    }
+  ],
+  "web": [
+    {
+      "service": "wordpress",
+      "port": 80,
+      "domain": "SERVICE_FQDN_WORDPRESS",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

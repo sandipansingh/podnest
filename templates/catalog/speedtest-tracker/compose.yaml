@@ -1,0 +1,16 @@
+# Changed by Podnest's converter from dokploy blueprints/speedtest-tracker (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  speedtest-tracker:
+    image: lscr.io/linuxserver/speedtest-tracker:latest
+    restart: unless-stopped
+    environment:
+      PUID: ${PUID}
+      PGID: ${PGID}
+      APP_KEY: ${APP_KEY}
+      DB_CONNECTION: sqlite
+    volumes:
+      - speedtest_config:/config
+    expose:
+      - "80"
+volumes:
+  speedtest_config: null

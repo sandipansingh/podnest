@@ -1,0 +1,18 @@
+# Changed by Podnest's converter from coolify templates/compose/uptime-kuma.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  uptime-kuma:
+    image: louislam/uptime-kuma:2
+    environment:
+      SERVICE_URL_UPTIMEKUMA_3001: ${SERVICE_URL_UPTIMEKUMA_3001}
+    volumes:
+      - uptime-kuma-data:/app/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - extra/healthcheck
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  uptime-kuma-data: null

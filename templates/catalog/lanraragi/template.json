@@ -1,0 +1,34 @@
+{
+  "slug": "lanraragi",
+  "name": "LANraragi",
+  "description": "LANraragi is a web application for archival and reading of manga and comics. Upload comic archives (zip, rar, 7z, cbz, cbr and more), browse them in a responsive library, and read them in the browser. Redis is bundled in the image.",
+  "category": "manga",
+  "tags": [
+    "manga",
+    "comics"
+  ],
+  "docs": "https://sugoi.gitbook.io/lanraragi",
+  "version": "0.9.82",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/lanraragi",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "lanraragi",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

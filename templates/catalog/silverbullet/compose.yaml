@@ -1,0 +1,22 @@
+# Changed by Podnest's converter from coolify templates/compose/silverbullet.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  silverbullet:
+    image: ghcr.io/silverbulletmd/silverbullet:v2
+    environment:
+      SERVICE_URL_SILVERBULLET_3000: ${SERVICE_URL_SILVERBULLET_3000}
+      SB_USER: ${SERVICE_USER_SILVERBULLET}:${SERVICE_PASSWORD_SILVERBULLET}
+    volumes:
+      - silverbullet-space:/space
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - --spider
+        - --quiet
+        - http://127.0.0.1:3000
+      interval: 2s
+      timeout: 10s
+      retries: 5
+    restart: unless-stopped
+volumes:
+  silverbullet-space: null

@@ -1,0 +1,73 @@
+{
+  "slug": "autobase",
+  "name": "Autobase",
+  "description": "Autobase for PostgreSQL® is an open-source alternative to cloud-managed databases (self-hosted DBaaS).",
+  "category": "database",
+  "tags": [
+    "database",
+    "postgres",
+    "automation",
+    "self-hosted",
+    "dbaas"
+  ],
+  "docs": "https://autobase.tech/docs",
+  "version": "2.12.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/autobase.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "docker_socket",
+    "host_path"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_AUTOBASE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_FQDN_AUTOBASE_80",
+      "value": "${SERVICE_FQDN_AUTOBASE}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_UI",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_BASE64_ENCRYPTIONKEY",
+      "make": "string",
+      "length": 32
+    },
+    {
+      "name": "PG_CONSOLE_LOGGER_LEVEL",
+      "make": "input",
+      "value": "info"
+    },
+    {
+      "name": "CORS_ORIGIN",
+      "make": "input",
+      "value": "*"
+    }
+  ],
+  "web": [
+    {
+      "service": "autobase",
+      "port": 80,
+      "domain": "SERVICE_FQDN_AUTOBASE",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/autobase"
+  }
+}

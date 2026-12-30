@@ -1,0 +1,50 @@
+# Changed by Podnest's converter from dokploy blueprints/feasible (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  feasible:
+    image: ghcr.io/feasible-analytics/feasible:0.0.79
+    restart: unless-stopped
+    expose:
+      - 19301
+    environment:
+      FEASIBLE_APP_BASE_URL: ${FEASIBLE_APP_BASE_URL}
+      FEASIBLE_INGEST_SALT: ${FEASIBLE_INGEST_SALT}
+      FEASIBLE_INGEST_TRUSTED_PROXIES: ${FEASIBLE_INGEST_TRUSTED_PROXIES}
+      FEASIBLE_OPERATOR_EMAIL: ${FEASIBLE_OPERATOR_EMAIL}
+    volumes:
+      - feasible-data:/data
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+  migrate:
+    image: ghcr.io/feasible-analytics/feasible:0.0.79
+    restart: no
+    command:
+      - db
+      - migrate
+    environment:
+      FEASIBLE_APP_BASE_URL: ${FEASIBLE_APP_BASE_URL}
+      FEASIBLE_INGEST_SALT: ${FEASIBLE_INGEST_SALT}
+      FEASIBLE_OPERATOR_EMAIL: ${FEASIBLE_OPERATOR_EMAIL}
+    volumes:
+      - feasible-data:/data
+  account:
+    image: ghcr.io/feasible-analytics/feasible:0.0.79
+    restart: no
+    command:
+      - account
+      - create
+      - --email
+      - ${FEASIBLE_OPERATOR_EMAIL}
+      - --name
+      - Owner
+    environment:
+      FEASIBLE_APP_BASE_URL: ${FEASIBLE_APP_BASE_URL}
+      FEASIBLE_INGEST_SALT: ${FEASIBLE_INGEST_SALT}
+      FEASIBLE_OPERATOR_EMAIL: ${FEASIBLE_OPERATOR_EMAIL}
+    volumes:
+      - feasible-data:/data
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+volumes:
+  feasible-data: {}

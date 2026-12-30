@@ -1,0 +1,121 @@
+{
+  "slug": "calibre-web-automated-book-downloader",
+  "name": "Calibre Web Automated Book Downloader",
+  "description": "An intuitive web interface for searching and requesting book downloads, designed to work seamlessly with Calibre-Web-Automated.",
+  "category": "media",
+  "tags": [
+    "calibre",
+    "calibre-web",
+    "ebook",
+    "library",
+    "epub",
+    "ereader",
+    "kindle",
+    "book",
+    "reader",
+    "download",
+    "downloader"
+  ],
+  "docs": "https://github.com/calibrain/calibre-web-automated-book-downloader",
+  "version": "v4.0.8",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/calibre-web-automated-book-downloader.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_CWA",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_CWA_8083",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_CWA}"
+    },
+    {
+      "name": "SERVICE_FQDN_DOWNLOADER",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_DOWNLOADER_8084",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_DOWNLOADER}"
+    },
+    {
+      "name": "PUID",
+      "make": "input",
+      "value": "1000"
+    },
+    {
+      "name": "PGID",
+      "make": "input",
+      "value": "1000"
+    },
+    {
+      "name": "TZ",
+      "make": "input",
+      "value": "UTC"
+    },
+    {
+      "name": "NETWORK_SHARE_MODE",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "FLASK_PORT",
+      "make": "input",
+      "value": "8084"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "make": "input",
+      "value": "info"
+    },
+    {
+      "name": "BOOK_LANGUAGE",
+      "make": "input",
+      "value": "en"
+    },
+    {
+      "name": "USE_BOOK_TITLE",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "APP_ENV",
+      "make": "input",
+      "value": "prod"
+    },
+    {
+      "name": "UID",
+      "make": "input",
+      "value": "1000"
+    },
+    {
+      "name": "GID",
+      "make": "input",
+      "value": "100"
+    },
+    {
+      "name": "CWA_DB_PATH",
+      "make": "input",
+      "value": "/cwa-config/app.db"
+    }
+  ],
+  "web": [
+    {
+      "service": "calibre-web-automated",
+      "port": 8083,
+      "domain": "SERVICE_FQDN_CWA",
+      "path": "/"
+    },
+    {
+      "service": "calibre-web-downloader",
+      "port": 8084,
+      "domain": "SERVICE_FQDN_DOWNLOADER",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,75 @@
+{
+  "slug": "mattermost",
+  "name": "Mattermost",
+  "description": "Mattermost is a team chat platform and an alternative to Slack. Self-host it on your own server with Dokploy, which deploys Mattermost as a Docker Compose service in a few clicks.",
+  "category": "chat",
+  "tags": [
+    "chat",
+    "self-hosted"
+  ],
+  "docs": "https://docs.mattermost.com/",
+  "version": "10.6.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/mattermost",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "Domain",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "mmuser"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${PODNEST_1}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "mattermost"
+    },
+    {
+      "name": "MM_SQLSETTINGS_DRIVERNAME",
+      "value": "postgres"
+    },
+    {
+      "name": "MM_SQLSETTINGS_DATASOURCE",
+      "value": "postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable&connect_timeout=10"
+    },
+    {
+      "name": "APP_PORT",
+      "value": "8065"
+    },
+    {
+      "name": "TZ",
+      "value": "UTC"
+    }
+  ],
+  "web": [
+    {
+      "service": "mattermost",
+      "port": 8065,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/mattermost.yaml"
+  }
+}

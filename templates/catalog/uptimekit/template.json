@@ -1,0 +1,75 @@
+{
+  "slug": "uptimekit",
+  "name": "Uptimekit",
+  "description": "The modern open-source status page and monitoring solution.",
+  "category": "monitoring",
+  "tags": [
+    "monitoring",
+    "uptime",
+    "status-page",
+    "distributed"
+  ],
+  "docs": "https://docs.uptimekit.dev/",
+  "version": "5.2.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/uptimekit",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "second_domain",
+      "make": "domain"
+    },
+    {
+      "name": "secret_base",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "clickhouse_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "BETTER_AUTH_SECRET",
+      "value": "${secret_base}"
+    },
+    {
+      "name": "BETTER_AUTH_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "NEXT_PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "CLICKHOUSE_PASSWORD",
+      "value": "${clickhouse_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "dash",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

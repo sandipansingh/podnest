@@ -1,0 +1,35 @@
+{
+  "slug": "gonic",
+  "name": "Gonic",
+  "description": "Lightweight Subsonic-compatible music streaming server with a web player.",
+  "category": "music",
+  "tags": [
+    "music",
+    "subsonic",
+    "streaming"
+  ],
+  "docs": "",
+  "version": "0.23.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/gonic",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "gonic",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,7 @@
+# Changed by Podnest's converter from dokploy blueprints/super-productivity (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  super-productivity:
+    image: johannesjo/super-productivity:v20.3.2
+    restart: unless-stopped
+    expose:
+      - "80"

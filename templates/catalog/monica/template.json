@@ -1,0 +1,80 @@
+{
+  "slug": "monica",
+  "name": "Monica",
+  "description": "Monica is an open-source personal relationship manager that helps you organize your social life.",
+  "category": "productivity",
+  "tags": [
+    "crm",
+    "contacts",
+    "personal",
+    "relationship-manager",
+    "php",
+    "laravel"
+  ],
+  "docs": "https://github.com/monicahq/docker",
+  "version": "4.1.2-apache",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/monica.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_MONICA",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_MONICA_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_MONICA}"
+    },
+    {
+      "name": "SERVICE_BASE64_APPKEY",
+      "make": "string",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_HASHSALT",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_URL_MONICA",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_MONICA}"
+    },
+    {
+      "name": "MARIADB_DATABASE",
+      "make": "input",
+      "value": "monica"
+    },
+    {
+      "name": "SERVICE_USER_MARIADB",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MARIADB",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_MARIADBROOT",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "monica",
+      "port": 80,
+      "domain": "SERVICE_FQDN_MONICA",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/monica"
+  }
+}

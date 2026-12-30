@@ -1,0 +1,56 @@
+{
+  "slug": "hatchet",
+  "name": "Hatchet",
+  "description": "Hatchet is an open-source orchestration engine for background tasks, AI agents and durable workflows — run fast and reliable background jobs at scale on a high-throughput, fault-tolerant queue, with cron schedules and event-driven triggers.",
+  "category": "workflow",
+  "tags": [
+    "workflow",
+    "queue",
+    "automation"
+  ],
+  "docs": "https://docs.hatchet.run",
+  "version": "0.120.24",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/hatchet",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "APP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "APP_DOMAIN",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "hatchet",
+      "port": 8888,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/hatchet.yaml"
+  }
+}

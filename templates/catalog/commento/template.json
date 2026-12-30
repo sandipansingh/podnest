@@ -1,0 +1,48 @@
+{
+  "slug": "commento",
+  "name": "Commento",
+  "description": "Commento is a comments widget designed to enhance the interaction on your website. It allows your readers to contribute to the discussion by upvoting comments that add value and downvoting those that don't. The widget supports markdown formatting and provides moderation tools to manage conversations.",
+  "category": "comments",
+  "tags": [
+    "comments",
+    "discussion",
+    "website"
+  ],
+  "docs": "https://commento.io/",
+  "version": "v1.8.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/commento",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "DOMAIN",
+      "make": "domain"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "COMMENTO_ORIGIN",
+      "value": "${PODNEST_SCHEME}://${DOMAIN}"
+    },
+    {
+      "name": "COMMENTO_POSTGRES",
+      "value": "postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/postgres?sslmode=disable"
+    }
+  ],
+  "web": [
+    {
+      "service": "commento",
+      "port": 8080,
+      "domain": "DOMAIN",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

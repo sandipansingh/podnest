@@ -1,0 +1,83 @@
+{
+  "slug": "wuzapi",
+  "name": "WuzAPI",
+  "description": "A RESTful API service for WhatsApp with multiple device support and concurrent sessions.",
+  "category": "api",
+  "tags": [
+    "api",
+    "whatsapp",
+    "messaging",
+    "automation"
+  ],
+  "docs": "https://github.com/asternic/wuzapi/blob/main/README.md",
+  "version": "v1.0.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/wuzapi",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_token",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "encryption_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "db_user",
+      "value": "wuzapi"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "db_name",
+      "value": "wuzapi"
+    },
+    {
+      "name": "WUZAPI_ADMIN_TOKEN",
+      "value": "${admin_token}"
+    },
+    {
+      "name": "WUZAPI_GLOBAL_ENCRYPTION_KEY",
+      "value": "${encryption_key}"
+    },
+    {
+      "name": "DB_USER",
+      "value": "${db_user}"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "DB_NAME",
+      "value": "${db_name}"
+    },
+    {
+      "name": "TZ",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "wuzapi-server",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

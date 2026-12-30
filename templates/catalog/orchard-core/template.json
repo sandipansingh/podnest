@@ -1,0 +1,35 @@
+{
+  "slug": "orchard-core",
+  "name": "Orchard Core",
+  "description": "Modular, multi-tenant .NET CMS and application framework with a web admin.",
+  "category": "cms",
+  "tags": [
+    "cms",
+    "dotnet",
+    "website"
+  ],
+  "docs": "https://docs.orchardcore.net",
+  "version": "3.0.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/orchard-core",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "orchard-core",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

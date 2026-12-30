@@ -1,0 +1,39 @@
+{
+  "slug": "embystat",
+  "name": "EmbyStat",
+  "description": "EmbyStat is a personal web server that calculates all kinds of statistics from your local Emby server — library, user and playback statistics presented in a web dashboard.",
+  "category": "media",
+  "tags": [
+    "media",
+    "statistics",
+    "emby"
+  ],
+  "docs": "https://github.com/mregni/EmbyStat/wiki",
+  "version": "0.2.0-beta",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/embystat",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "embystat",
+      "port": 6555,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/embystat.yaml"
+  }
+}

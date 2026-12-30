@@ -1,0 +1,55 @@
+{
+  "slug": "directory-lister",
+  "name": "Directory Lister",
+  "description": "Directory Lister is a simple PHP application that lists the contents of any web-accessible directory and allows navigation there within.",
+  "category": "file-manager",
+  "tags": [
+    "file-manager",
+    "directory-listing",
+    "php"
+  ],
+  "docs": "https://docs.directorylister.com/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/directory-lister",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "app_domain",
+      "make": "domain"
+    },
+    {
+      "name": "APP_LANGUAGE",
+      "value": "en"
+    },
+    {
+      "name": "DISPLAY_READMES",
+      "value": "true"
+    },
+    {
+      "name": "READMES_FIRST",
+      "value": "false"
+    },
+    {
+      "name": "ZIP_DOWNLOADS",
+      "value": "true"
+    },
+    {
+      "name": "TIMEZONE",
+      "value": "UTC"
+    }
+  ],
+  "web": [
+    {
+      "service": "directory-lister",
+      "port": 80,
+      "domain": "app_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

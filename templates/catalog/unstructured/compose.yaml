@@ -1,0 +1,17 @@
+# Changed by Podnest's converter from coolify templates/compose/unstructured.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  unstructured:
+    image: downloads.unstructured.io/unstructured-io/unstructured-api:0.1.16
+    environment:
+      SERVICE_URL_UNSTRUCTURED_8000: ${SERVICE_URL_UNSTRUCTURED_8000}
+      UNSTRUCTURED_API_KEY: ${SERVICE_PASSWORD_APIKEY}
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -qO-
+        - http://0.0.0.0:8000/healthcheck
+      interval: 5s
+      timeout: 30s
+      retries: 10
+    restart: unless-stopped

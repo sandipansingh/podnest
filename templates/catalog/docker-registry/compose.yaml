@@ -1,0 +1,30 @@
+# Changed by Podnest's converter from coolify templates/compose/docker-registry.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  registry:
+    image: registry:3
+    environment:
+      SERVICE_URL_REGISTRY_5000: ${SERVICE_URL_REGISTRY_5000}
+      USERNAME: ${SERVICE_USER_REGISTRY}
+      PASSWORD: ${SERVICE_PASSWORD_REGISTRY}
+      REGISTRY_AUTH: htpasswd
+      REGISTRY_AUTH_HTPASSWD_REALM: Registry Realm
+      REGISTRY_AUTH_HTPASSWD_PATH: /auth/registry.password
+    command:
+      - /entrypoint.sh
+    volumes:
+      - registry-data:/var/lib/registry
+      - ./files/etc/entrypoint.sh:/entrypoint.sh
+      - ./files/config/config.yml:/etc/docker/registry/config.yml
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - --spider
+        - http://localhost:5000/
+      interval: 5s
+      timeout: 20s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  registry-data: null

@@ -1,0 +1,68 @@
+{
+  "slug": "hortusfox",
+  "name": "HortusFox",
+  "description": "HortusFox is an open source task and photo management app, designed for photographers and creatives to manage projects, tasks, and images effectively.",
+  "category": "productivity",
+  "tags": [
+    "productivity",
+    "photo",
+    "task-management",
+    "php",
+    "mariadb"
+  ],
+  "docs": "https://github.com/danielbrendel/hortusfox-web#readme",
+  "version": "5.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/hortusfox",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "APP_ADMIN_EMAIL",
+      "make": "email"
+    },
+    {
+      "name": "APP_ADMIN_PASSWORD",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "APP_TIMEZONE",
+      "value": "UTC"
+    },
+    {
+      "name": "DB_DATABASE",
+      "value": "hortusfox"
+    },
+    {
+      "name": "DB_USERNAME",
+      "value": "hortususer"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "make": "password",
+      "length": 20
+    },
+    {
+      "name": "MARIADB_ROOT_PASSWORD",
+      "make": "password",
+      "length": 24
+    }
+  ],
+  "web": [
+    {
+      "service": "app",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}
