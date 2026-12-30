@@ -370,7 +370,7 @@ async fn a_person_looks_at_a_new_value_before_approving_it() {
             (&gone, "OLD", true, false, false),
         ] {
             let shown = web.call(&owner, &format!("GET /plans/{plan}"), Value::Null).await.is(200);
-            assert_eq!(shown["target_name"], name);
+            assert_eq!((&shown["target_name"], &shown["undo_of"]), (&json!(name), &Value::Null));
             assert_eq!(
                 (&shown["scope_name"], &shown["hidden_value"]),
                 (&json!("Web"), &json!(hides))
@@ -471,6 +471,7 @@ async fn an_older_value_is_not_shown() {
 
         let shown = web.call(&owner, &format!("GET /plans/{plan}"), Value::Null).await.is(200);
         assert_eq!(shown["hidden_value"], false);
+        assert_eq!(shown["undo_of"], gone["audit_event_id"]);
         let reveal = format!("POST /plans/{plan}/reveal");
         let message = web.call(&owner, &reveal, Value::Null).await.fails(409, "conflict");
         assert!(message.contains("older"), "{message}");

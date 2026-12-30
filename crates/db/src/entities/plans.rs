@@ -22,6 +22,8 @@ pub struct Model {
     pub scope_name: Option<String>,
     /// Whether there is a new value that only `podnest_actions::reveal` shows.
     pub hidden_value: bool,
+    /// The audit record that it takes back, if it is an undo.
+    pub undo_of: Option<String>,
     pub actor_type: String,
     pub actor_id: String,
     pub action: String,

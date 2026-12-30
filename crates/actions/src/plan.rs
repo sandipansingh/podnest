@@ -68,6 +68,7 @@ pub(crate) async fn save<T>(
         target_id: Set(target.id.clone()),
         target_name: Set(target_name),
         scope_name: Set(scope_name),
+        undo_of: Set(undo_of.map(str::to_owned)),
         hidden_value: Set(undo_of.is_none() && !action.hidden_values().is_empty()),
         actor_type: Set(actor.kind.as_str().to_owned()),
         actor_id: Set(actor.id.clone()),

@@ -546,6 +546,7 @@ CREATE TABLE plans (
     target_name TEXT,
     scope_name TEXT,
     hidden_value BOOLEAN NOT NULL DEFAULT FALSE,
+    undo_of TEXT,
     actor_type TEXT NOT NULL,
     actor_id TEXT NOT NULL,
     action TEXT NOT NULL,

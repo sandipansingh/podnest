@@ -51,6 +51,9 @@ pub struct Plan {
     pub scope_name: Option<String>,
     /// Whether the plan sets a value that is not in `preview`. `POST /plans/{id}/reveal` shows it.
     pub hidden_value: bool,
+    /// The audit record that it takes back, if it is an undo. It may bring back an older value,
+    /// which nothing shows.
+    pub undo_of: Option<String>,
     pub actor_type: String,
     pub actor_id: String,
     pub action: String,
@@ -78,6 +81,7 @@ impl Plan {
             target_name: row.target_name,
             scope_name: row.scope_name,
             hidden_value: row.hidden_value,
+            undo_of: row.undo_of,
             actor_type: row.actor_type,
             actor_id: row.actor_id,
             action: row.action,
