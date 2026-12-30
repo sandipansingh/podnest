@@ -311,7 +311,7 @@ impl Action for DeleteServer {
         let server = find_remote(tx, &self.id).await?;
         let credentials = Credentials::open(&cx.secrets, &server)?;
         let roles = serde_json::from_value(server.roles.0.clone()).unwrap_or_default();
-        let back = AddServer {
+        let back = RestoreServer(AddServer {
             id: server.id.clone(),
             team_id: server.team_id.clone(),
             name: server.name.clone(),
@@ -321,14 +321,40 @@ impl Action for DeleteServer {
             roles,
             builds_at_once: server.builds_at_once,
             credentials,
-        };
+        });
         servers::Entity::delete_by_id(&self.id).exec(&**tx).await?;
         let undo = Undo::Run {
-            action: AddServer::NAME,
+            action: RestoreServer::NAME,
             args: serde_json::to_value(back).map_err(anyhow::Error::from)?,
             expects: Value::Null,
         };
         Ok((ServerRef { id: self.id.clone() }, undo))
+    }
+}
+
+/// Brings a deleted server back, with its key.
+#[derive(Serialize, Deserialize)]
+pub struct RestoreServer(AddServer);
+
+register_action!(RestoreServer);
+
+#[async_trait]
+impl Action for RestoreServer {
+    const NAME: &'static str = "servers.restore";
+    const PERMISSION: &'static str = "servers.delete";
+    const RISK: Risk = Risk::Risky;
+    type Output = ServerRef;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        self.0.target(tx).await
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        self.0.preview(tx).await
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(ServerRef, Undo)> {
+        self.0.apply(cx, tx).await
     }
 }
 

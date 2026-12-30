@@ -1,10 +1,10 @@
 //! Adding, changing and removing servers.
 
 use crate::{
-    Actor, ActorKind, Cx, LOCAL_SERVER, Outcome,
+    Action, Actor, ActorKind, Cx, LOCAL_SERVER, Outcome,
     areas::servers::{
-        AddServer, CheckServer, Credentials, DeleteServer, OFFLINE, ONLINE, SaveHostKey, ServerRef,
-        TrustNewKey, UpdateServer, WAITING, fingerprint,
+        AddServer, CheckServer, Credentials, DeleteServer, OFFLINE, ONLINE, RestoreServer,
+        SaveHostKey, ServerRef, TrustNewKey, UpdateServer, WAITING, fingerprint,
     },
     preview, run,
     testing::Team,
@@ -263,6 +263,8 @@ async fn a_server_with_services_is_not_deleted() {
 #[tokio::test]
 async fn a_deleted_server_comes_back_with_its_key() {
     both(|db| async move {
+        // The bin finds what can come back by this name.
+        assert_eq!(RestoreServer::NAME, "servers.restore");
         let (cx, team) = Team::new(db).await;
         let id = add(&cx, &team.owner, None, "a.com").await;
         let before = Credentials::open(&cx.secrets, &row(&cx, &id).await).unwrap().public_key;
