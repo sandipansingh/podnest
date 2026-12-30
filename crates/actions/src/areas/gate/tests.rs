@@ -1,11 +1,9 @@
-use podnest_core::Error;
 use podnest_db::{
     Db,
     entities::{environments, jobs, services},
     kinds::ServiceKind,
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
     testing::both,
-    values::Json,
 };
 use serde_json::json;
 
@@ -35,7 +33,6 @@ async fn service(cx: &Cx, team: &Team, kind: ServiceKind) -> String {
         kind: Set(kind),
         name: Set("Shop".to_owned()),
         slug: Set(id.clone()),
-        settings: Set(Json(json!({ "port": 8080 }))),
         ..Default::default()
     })
     .exec_without_returning(&*tx)
@@ -45,8 +42,10 @@ async fn service(cx: &Cx, team: &Team, kind: ServiceKind) -> String {
     id
 }
 
-async fn row(db: &Db, id: &str) -> services::Model {
-    services::Entity::find_by_id(id).one(db.read()).await.unwrap().unwrap()
+async fn on(db: &Db, id: &str) -> bool {
+    let on = is_on(db.read(), id).await.unwrap();
+    assert_eq!(all_on(db.read()).await.unwrap().contains(id), on);
+    on
 }
 
 fn set(service_id: &str, on: bool) -> SetLoginGate {
@@ -58,7 +57,7 @@ async fn an_admin_switches_it_and_undo_puts_it_back() {
     both(|db| async move {
         let (cx, team) = Team::new(db.clone()).await;
         let id = service(&cx, &team, ServiceKind::App).await;
-        assert!(!is_on(&row(&db, &id).await));
+        assert!(!on(&db, &id).await);
 
         let refused = run(&cx, &team.member, set(&id, true)).await.unwrap_err();
         assert!(matches!(refused, Error::Forbidden { .. }), "{refused:?}");
@@ -68,12 +67,10 @@ async fn an_admin_switches_it_and_undo_puts_it_back() {
 
         let done = run(&cx, &team.admin, set(&id, true)).await.unwrap();
         let Outcome::Done { audit_event_id, .. } = done else { panic!("it waits") };
-        let now = row(&db, &id).await;
-        assert!(is_on(&now));
-        assert_eq!(now.settings.0["port"], 8080, "the other settings stay");
+        assert!(on(&db, &id).await);
 
         undo(&cx, &team.admin, &audit_event_id).await.unwrap();
-        assert!(!is_on(&row(&db, &id).await));
+        assert!(!on(&db, &id).await);
     })
     .await;
 }
@@ -101,7 +98,7 @@ async fn an_ai_cannot_open_an_app_to_everyone_by_itself() {
         let ai = Actor { kind: ActorKind::Mcp, ..team.key.clone() };
         let waits = run(&cx, &ai, set(&id, false)).await.unwrap();
         assert!(matches!(waits, Outcome::Waiting { .. }));
-        assert!(is_on(&row(&db, &id).await));
+        assert!(on(&db, &id).await);
     })
     .await;
 }
@@ -115,17 +112,4 @@ async fn a_database_has_no_visitors_to_ask() {
         assert!(matches!(refused, Error::Conflict { .. }), "{refused:?}");
     })
     .await;
-}
-
-#[test]
-fn a_damaged_setting_keeps_the_gate_closed() {
-    for (settings, on) in [
-        (json!({}), false),
-        (json!({ "login_gate": null }), false),
-        (json!({ "login_gate": false }), false),
-        (json!({ "login_gate": true }), true),
-        (json!({ "login_gate": "false" }), true),
-    ] {
-        assert_eq!(on_in(&settings), on, "{settings}");
-    }
 }

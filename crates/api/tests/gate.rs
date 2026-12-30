@@ -16,9 +16,8 @@ use podnest_core::new_id;
 use podnest_db::{
     entities::{environments, members, services, sessions},
     kinds::ServiceKind,
-    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
     testing::both,
-    values::Json,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -133,12 +132,12 @@ async fn new_service(web: &Web, team: &Team, on: bool) -> String {
         kind: Set(ServiceKind::App),
         name: Set("Shop".to_owned()),
         slug: Set(id.clone()),
-        settings: Set(Json(json!({ gate::SETTING: on }))),
         ..Default::default()
     })
     .exec_without_returning(&*tx)
     .await
     .unwrap();
+    gate::save(&tx, &id, on).await.unwrap();
     tx.commit().await.unwrap();
     id
 }
@@ -445,6 +444,47 @@ async fn nothing_it_hands_out_is_kept_in_the_database() {
         let before = count().await;
         enter(&web, &service, &member).await;
         assert_eq!(count().await, before);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_member_of_another_project_stays_out() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let service = new_service(&web, &team, true).await;
+        let owner = web.session(&team.owner).await;
+        let member = web.session(&team.member).await;
+        let pass = enter(&web, &service, &member).await;
+        let other = web.new_project(&owner, &team, "Other").await;
+        let tx = web.cx.db.begin_write().await.unwrap();
+        members::Entity::update_many()
+            .col_expr(members::Column::ProjectId, Expr::value(other))
+            .filter(members::Column::UserId.eq(&team.member.id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(check(&web, &service, &pass, &[]).await.status, 403);
+        let first = check(&web, &service, "", &[]).await;
+        assert_eq!(on_dashboard(&web, &first.redirect(), &member).await.status, 403);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_other_settings_of_the_service_have_nothing_to_do_with_it() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let service = new_service(&web, &team, true).await;
+        let owner = web.session(&team.owner).await;
+        let line = format!("PATCH /services/{service}");
+        web.call(&owner, &line, json!({ "settings": { "memory_mb": 256 } })).await.is(200);
+        web.call(&owner, &format!("GET /services/{service}"), Value::Null).await.is(200);
+        for value in [Value::Null, json!(false)] {
+            web.call(&owner, &line, json!({ "settings": { "login_gate": value } })).await;
+            assert_eq!(check(&web, &service, "", &[]).await.status, 302, "it opened: {value}");
+        }
     })
     .await;
 }

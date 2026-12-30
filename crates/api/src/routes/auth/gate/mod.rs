@@ -25,7 +25,10 @@ use axum::{
 };
 use podnest_actions::{
     Access, Actor,
-    areas::gate::{self, GateState, SetLoginGate},
+    areas::{
+        gate::{self, GateState, SetLoginGate},
+        services::Found,
+    },
 };
 use podnest_core::{Error, OrInternal, Result};
 use podnest_db::{
@@ -128,8 +131,9 @@ impl Token for Pass {
         (status = 401, description = "Sign in first"), (status = 403, description = "No")))]
 async fn check(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
     let door = door(&state, &headers)?;
-    let (service, target) = gate::find(state.cx.db.read(), &door.service_id).await?;
-    if !gate::is_on(&service) {
+    let db = state.cx.db.read();
+    let target = Found::find_active(db, &door.service_id).await?.target();
+    if !gate::is_on(db, &door.service_id).await? {
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
     let pass = guard::cookie(&headers, PASS_COOKIE).and_then(|pass| Pass::open(&state, pass));
@@ -187,8 +191,8 @@ async fn start(
         let next = start_path(&query.ticket);
         return redirect(&format!("/sign-in?next={}", encode(&next)), None);
     };
-    let allowed = match gate::find(state.cx.db.read(), &ticket.door.service_id).await {
-        Ok((_, target)) => caller.access.allows(gate::PERMISSION, &target),
+    let allowed = match Found::find_active(state.cx.db.read(), &ticket.door.service_id).await {
+        Ok(found) => caller.access.allows(gate::PERMISSION, &found.target()),
         Err(Error::NotFound { .. }) => false,
         Err(error) => return Err(error.into()),
     };
@@ -244,9 +248,9 @@ async fn read(
     caller: Caller,
     Path(id): Path<String>,
 ) -> Answer<LoginGate> {
-    let (service, target) = gate::find(state.cx.db.read(), &id).await?;
-    caller.require("services.read", &target)?;
-    Ok(Json(LoginGate { on: gate::is_on(&service) }))
+    let db = state.cx.db.read();
+    caller.require("services.read", &Found::find_active(db, &id).await?.target())?;
+    Ok(Json(LoginGate { on: gate::is_on(db, &id).await? }))
 }
 
 /// Make visitors of a service sign in, or stop it

@@ -1,56 +1,70 @@
 //! The login gate: only signed-in people who may see an app can open it.
 
+use std::collections::HashSet;
+
 use async_trait::async_trait;
-use podnest_core::{Error, Result};
+use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{environments, projects, services},
+    entities::settings,
     kinds::ServiceKind,
     queue::{JobKind, NewJob, enqueue},
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, EntityTrait, IntoActiveModel},
+    sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
+    values::Json,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 
-use crate::{Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo, register_action};
+use crate::{
+    Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo, areas::services::Found, register_action,
+};
 
 /// The name of the job's handler in `engine`, which builds the routes again from the database. The
 /// payload also holds the `service_id`.
 pub const APPLY: &str = "routes.apply";
 
-/// Where the switch is kept in `services.settings`, so that a copy of a service has a gate too.
-/// Only [`SetLoginGate`] may change it.
-pub const SETTING: &str = "login_gate";
-
 /// What a person needs to pass the gate. The built-in roles all have it.
 pub const PERMISSION: &str = "services.read";
 
-/// Whether visitors have to sign in. `engine` asks this for every address of the service.
-pub fn is_on(service: &services::Model) -> bool {
-    on_in(&service.settings.0)
+/// Each gate that is on has a row in `settings` with this and the ID of the service. It is not in
+/// `services.settings`, because other actions change those without the approval that this needs.
+const KEY: &str = "login_gate:";
+
+/// Whether visitors have to sign in.
+pub async fn is_on(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
+    let row = settings::Entity::find().filter(settings::Column::Key.eq(key(service_id)));
+    Ok(row.one(db).await?.is_some())
 }
 
-/// A value that makes no sense counts as on, so that damage never opens an app.
-fn on_in(settings: &Value) -> bool {
-    !matches!(settings.get(SETTING), None | Some(Value::Null | Value::Bool(false)))
+/// The IDs of all services with a gate. `engine` asks this when it builds the routes.
+pub async fn all_on(db: &impl ConnectionTrait) -> Result<HashSet<String>> {
+    let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(KEY));
+    let rows = rows.all(db).await?;
+    Ok(rows.iter().filter_map(|row| Some(row.key.strip_prefix(KEY)?.to_owned())).collect())
 }
 
-/// A service that is not in the bin, and where it belongs.
-pub async fn find(db: &impl ConnectionTrait, id: &str) -> Result<(services::Model, Target)> {
-    let missing = || Error::not_found("service");
-    let service = services::Entity::find_by_id(id).one(db).await?;
-    let service = service.filter(|service| service.deleted_at.is_none()).ok_or_else(missing)?;
-    let environment = environments::Entity::find_by_id(&service.environment_id).one(db).await?;
-    let environment = environment.ok_or_else(missing)?;
-    let project = projects::Entity::find_by_id(&environment.project_id).one(db).await?;
-    let target = Target {
-        team_id: project.ok_or_else(missing)?.team_id,
-        project_id: Some(environment.project_id),
-        environment_id: Some(environment.id),
-        kind: "service",
-        id: Some(service.id.clone()),
-    };
-    Ok((service, target))
+/// Only for [`SetLoginGate`], and for actions that make a copy of a service: a copy needs the gate
+/// of its original, or everyone could open it.
+pub async fn save(tx: &WriteTx, service_id: &str, on: bool) -> Result<()> {
+    settings::Entity::delete_many()
+        .filter(settings::Column::Key.eq(key(service_id)))
+        .exec(&**tx)
+        .await?;
+    if on {
+        settings::Entity::insert(settings::ActiveModel {
+            id: Set(new_id("set")),
+            key: Set(key(service_id)),
+            value: Set(Some(Json(json!(true)))),
+            ..Default::default()
+        })
+        .exec_without_returning(&**tx)
+        .await?;
+    }
+    Ok(())
+}
+
+fn key(service_id: &str) -> String {
+    format!("{KEY}{service_id}")
 }
 
 #[derive(Debug, Serialize)]
@@ -76,39 +90,35 @@ impl Action for SetLoginGate {
     type Output = GateState;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
-        Ok(find(&**tx, &self.service_id).await?.1)
+        Ok(Found::find_active(&**tx, &self.service_id).await?.target())
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let (service, _) = find(&**tx, &self.service_id).await?;
+        let service = Found::find_active(&**tx, &self.service_id).await?.service;
         if service.kind == ServiceKind::Database {
             return Err(Error::conflict("A database has no web address, so it needs no gate."));
         }
-        let before = is_on(&service);
+        let before = is_on(&**tx, &service.id).await?;
         let warning = match (before, self.on) {
             (true, false) => Some("Everyone on the internet can open it."),
             (false, true) => Some("Visitors have to sign in, and so do other programs."),
             _ => None,
         };
         Ok(Change {
-            before: json!({ SETTING: before }),
-            after: json!({ SETTING: self.on }),
+            before: json!({ "login_gate": before }),
+            after: json!({ "login_gate": self.on }),
             warnings: warning.map(str::to_owned).into_iter().collect(),
         })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(GateState, Undo)> {
-        let (service, _) = find(&**tx, &self.service_id).await?;
+        let before = is_on(&**tx, &self.service_id).await?;
         let undo = Undo::Run {
             action: Self::NAME,
-            args: json!({ "service_id": self.service_id, "on": is_on(&service) }),
-            expects: json!({ SETTING: self.on }),
+            args: json!({ "service_id": self.service_id, "on": before }),
+            expects: json!({ "login_gate": self.on }),
         };
-        let mut settings = service.settings.clone();
-        settings.0[SETTING] = json!(self.on);
-        let mut row = service.into_active_model();
-        row.settings = Set(settings);
-        row.update(&**tx).await?;
+        save(tx, &self.service_id, self.on).await?;
         let job = NewJob {
             kind: JobKind::Update,
             payload: json!({ "handler": APPLY, "service_id": self.service_id }),
