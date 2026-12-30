@@ -31,9 +31,10 @@ use podnest_actions::{
 use podnest_core::{Config, Secret, new_id};
 use podnest_db::{
     Db,
-    entities::{build_logs, deploys, env_vars, environments, jobs, services},
+    entities::{build_logs, deploys, domains, env_vars, environments, jobs, services},
     kinds::{JobState, ScopeType, ServiceKind, SourceKind},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
+    values::Json,
 };
 use podnest_engine::{
     Engine,
@@ -42,7 +43,7 @@ use podnest_engine::{
     routes::Caddy,
     work::Work,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::{runtime::Runtime, time::sleep};
 
 pub use repository::{SITE, commit, git, serve_git};
@@ -313,6 +314,23 @@ impl App<'_> {
         let mut change = ChangeEnvVar::new(row.unwrap().id);
         change.value = Some(Secret::from(value));
         self.world.act(change).await;
+    }
+
+    /// An own domain that passed its check.
+    pub async fn domain(&self, host: &str) {
+        let tx = self.world.cx.db.begin_write().await.unwrap();
+        let row = domains::ActiveModel {
+            id: Set(new_id("dom")),
+            service_id: Set(self.id.clone()),
+            host: Set(host.into()),
+            path: Set("/".into()),
+            headers: Set(Json(json!({}))),
+            access_rules: Set(Json(json!({}))),
+            status: Set("active".into()),
+            ..Default::default()
+        };
+        domains::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
     }
 
     /// Whether the address leads nowhere.

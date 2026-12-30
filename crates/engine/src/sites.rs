@@ -21,12 +21,6 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
     let mut sites = BTreeMap::new();
     let mut add = |site: Site| sites.insert(site.host.clone(), site);
     let live = live(engine, server_id).await?;
-    if let Some(domain) = &engine.config.apps_domain {
-        for (service, deploy) in &live {
-            let host = format!("{}.{domain}", service.slug);
-            add(Site { host, to: app(service, deploy, None), headers: BTreeMap::new() });
-        }
-    }
     let ids: Vec<&str> = live.iter().map(|(service, _)| &*service.id).collect();
     let of_apps = domains::Entity::find()
         .filter(domains::Column::ServiceId.is_in(ids))
@@ -44,7 +38,14 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         let headers = serde_json::from_value(domain.headers.0).unwrap_or_default();
         add(Site { host: domain.host, to, headers });
     }
-    // Last, so that no app can take the dashboard's address.
+    // These come later, so they win. With a wildcard for all apps, another app's address and the
+    // dashboard's pass the check of an own domain too.
+    if let Some(domain) = &engine.config.apps_domain {
+        for (service, deploy) in &live {
+            let host = format!("{}.{domain}", service.slug);
+            add(Site { host, to: app(service, deploy, None), headers: BTreeMap::new() });
+        }
+    }
     if server_id == LOCAL_SERVER
         && let Some(host) = engine.config.dashboard_domain.clone()
     {
