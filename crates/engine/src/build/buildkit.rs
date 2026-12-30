@@ -1,0 +1,590 @@
+//! The BuildKit container: starting it for a build, running `buildctl` inside it, and putting it
+//! to sleep afterwards.
+//!
+//! `buildctl` runs inside the container instead of beside `engine`. So BuildKit needs no socket or
+//! port that anything else could reach, and both are always the same version.
+
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use anyhow::{Context, anyhow};
+use bollard::{
+    Docker, body_full, body_try_stream,
+    container::LogOutput,
+    errors::Error as DockerError,
+    exec::{StartExecOptions, StartExecResults},
+    models::{
+        ContainerCreateBody, ContainerInspectResponse, ContainerUpdateBody, ExecConfig, HostConfig,
+        RestartPolicy, RestartPolicyNameEnum,
+    },
+    query_parameters::{
+        CreateContainerOptionsBuilder, CreateImageOptionsBuilder,
+        DownloadFromContainerOptionsBuilder, EventsOptionsBuilder, InspectImageOptions,
+        LogsOptionsBuilder, RemoveContainerOptionsBuilder, StopContainerOptionsBuilder,
+        UploadToContainerOptionsBuilder,
+    },
+};
+use bytes::Bytes;
+use futures_util::{StreamExt, TryStreamExt};
+use podnest_core::{Error, OrInternal, Result, Stream, new_id};
+use tokio::sync::{Mutex, mpsc};
+use tokio_util::io::{ReaderStream, StreamReader, SyncIoBridge};
+
+use super::{
+    BuildRequest, Built, Recipe, failed,
+    output::{BuildLog, Lines, Progress, port_of_image},
+    source,
+};
+use crate::host::{Host, MANAGED};
+
+/// Version 0.35.2.
+const IMAGE: &str =
+    "moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c";
+/// How much cache is kept, how much disk stays free, and the most the cache may take, in MB.
+const CACHE: &str = "2000,5000,20000";
+const MB: i64 = 1024 * 1024;
+
+#[derive(Clone)]
+pub struct BuildKit(Arc<Inner>);
+
+struct Inner {
+    docker: Docker,
+    name: String,
+    idle: Duration,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    /// The running builds and their memory limits.
+    builds: HashMap<String, i64>,
+    /// Whether the container was started by this program, and not by one that crashed.
+    ours: bool,
+    /// Goes up with every build, so that an old sleep timer knows it is too late.
+    round: u64,
+}
+
+impl BuildKit {
+    pub fn new(name: &str, idle: Duration) -> Result<Self> {
+        // The time is for one answer of Docker, and a big app takes a while to send.
+        let docker = Docker::connect_with_defaults().internal()?;
+        Ok(Self(Arc::new(Inner {
+            docker: docker.with_timeout(Duration::from_secs(15 * 60)),
+            name: name.into(),
+            idle,
+            state: Mutex::default(),
+        })))
+    }
+
+    pub async fn stop_leftovers(&self) -> Result<()> {
+        let state = self.0.state.lock().await;
+        if state.builds.is_empty() && !state.ours {
+            self.0.stop().await?;
+        }
+        Ok(())
+    }
+
+    /// A place for one build. Nothing is started yet.
+    pub fn work(&self) -> Work {
+        Work { kit: self.clone(), id: new_id("build"), finished: false }
+    }
+}
+
+/// One build inside BuildKit. Dropping it ends the build and cleans up, also when the program was
+/// not able to call `finish`.
+pub struct Work {
+    kit: BuildKit,
+    id: String,
+    finished: bool,
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        if let (false, Ok(runtime)) = (self.finished, tokio::runtime::Handle::try_current()) {
+            let (inner, id) = (self.kit.0.clone(), self.id.clone());
+            runtime.spawn(async move { inner.finish(&id).await });
+        }
+    }
+}
+
+impl Work {
+    pub async fn finish(mut self) {
+        self.kit.0.clone().finish(&self.id).await;
+        self.finished = true;
+    }
+
+    /// Wakes BuildKit and gives it the memory for this build.
+    pub async fn start(&self, memory_mb: u64) -> Result<()> {
+        let inner = &self.kit.0;
+        let mut state = inner.state.lock().await;
+        if state.builds.is_empty() && !state.ours {
+            inner.stop().await?;
+        }
+        let memory = i64::try_from(memory_mb).unwrap_or(i64::MAX / MB).saturating_mul(MB);
+        state.builds.insert(self.id.clone(), memory);
+        state.round += 1;
+        state.ours = true;
+        // Only ever raised while builds run, because taking memory away could kill one.
+        let total = state.builds.values().fold(0_i64, |sum, memory| sum.saturating_add(*memory));
+        inner.wake(total, state.builds.len() == 1).await
+    }
+
+    /// Runs `buildctl build` and hands the image to the host while it is written.
+    pub async fn solve(
+        &self,
+        host: &dyn Host,
+        req: &BuildRequest,
+        recipe: &Recipe,
+        log: &BuildLog,
+    ) -> Result<Built> {
+        let inner = &self.kit.0;
+        let began = now_seconds();
+        inner.upload(&inner.name, "/", &format!("work/{}", self.id), recipe).await?;
+
+        let mut env = vec![];
+        let mut command: Vec<String> = [
+            "sh",
+            "-c",
+            // The number is how `finish` finds it. If the folder is gone already, nothing starts.
+            "cd \"$0\" && echo $$ > pid && exec buildctl build \"$@\"",
+        ]
+        .map(String::from)
+        .into();
+        command.push(format!("/work/{}", self.id));
+        command.push("--progress=rawjson".into());
+        command.push(format!("--output=type=docker,name={},compression=uncompressed", req.image));
+        for (index, (name, value)) in req.env.iter().enumerate() {
+            // Under names of our own, so that a value called PATH cannot change `buildctl` itself.
+            env.push(format!("PODNEST_VALUE_{index}={}", value.expose()));
+            command.push(format!("--secret=id={name},env=PODNEST_VALUE_{index}"));
+        }
+        command.extend(recipe.args.iter().cloned());
+
+        let (exec, mut output) = inner.exec(command, env).await?;
+        let (to_host, for_host) = mpsc::channel::<std::io::Result<Bytes>>(16);
+        let (to_reader, for_reader) = mpsc::channel::<std::io::Result<Bytes>>(16);
+
+        let follow = async {
+            let mut progress = Progress::default();
+            let mut lines = Lines::default();
+            let mut size = 0;
+            while let Some(chunk) = output.next().await {
+                match chunk.internal()? {
+                    LogOutput::StdOut { message } => {
+                        size += message.len() as u64;
+                        // Either side may have stopped reading. It reports that by itself.
+                        to_reader.send(Ok(message.clone())).await.ok();
+                        to_host.send(Ok(message)).await.ok();
+                    }
+                    LogOutput::StdErr { message } => {
+                        for line in lines.push(&message) {
+                            for (source, stream, text) in progress.read(&line) {
+                                log.line(&source, stream, &text).await;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(line) = lines.rest() {
+                progress.read(&line);
+            }
+            for (source, stream, text) in progress.finish() {
+                log.line(&source, stream, &text).await;
+            }
+            let code = inner.exit_code(&exec).await?;
+            if code != Some(0) {
+                // Without this, the host would take half an image for a whole one.
+                let broken = || Err(std::io::Error::other("the build failed"));
+                to_host.send(broken()).await.ok();
+                to_reader.send(broken()).await.ok();
+            }
+            drop((to_host, to_reader));
+            Ok::<_, Error>((code, size, progress.error))
+        };
+        let load = async {
+            let mut chunks = tokio_stream(for_host).peekable();
+            // A build that fails writes no image, and then there is nothing to load.
+            match std::pin::Pin::new(&mut chunks).peek().await {
+                Some(Ok(_)) => host.load_image(Box::pin(StreamReader::new(chunks))).await.map(Some),
+                _ => Ok(None),
+            }
+        };
+        let port = tokio::task::spawn_blocking(move || {
+            port_of_image(SyncIoBridge::new(StreamReader::new(tokio_stream(for_reader))))
+        });
+        let (followed, image_id, port) = tokio::join!(follow, load, port);
+        let (code, size_bytes, error) = followed?;
+        if code != Some(0) {
+            return Err(inner.explain(began, code, error, req, log).await);
+        }
+        let image_id = image_id?.ok_or_else(|| anyhow!("BuildKit gave no image"))?;
+        Ok(Built { image_id, port: port.internal()?.internal()?, size_bytes })
+    }
+
+    /// Runs one command on the app's files in a container that can do nothing else, and returns
+    /// one file it wrote. `None` means that the command failed.
+    ///
+    /// The files may come from anyone who can push, so nothing looks at them inside `engine`.
+    pub async fn run_apart(
+        &self,
+        image: &str,
+        command: Vec<String>,
+        env: Vec<String>,
+        context: &Path,
+        result: &str,
+        log: &BuildLog,
+    ) -> Result<Option<Vec<u8>>> {
+        let inner = &self.kit.0;
+        let docker = &inner.docker;
+        let name = apart(&self.id);
+        inner.pull(image).await?;
+        let body = ContainerCreateBody {
+            image: Some(image.into()),
+            entrypoint: Some(vec![]),
+            cmd: Some(command),
+            env: Some(env),
+            labels: Some(labels("prepare")),
+            host_config: Some(HostConfig {
+                memory: Some(512 * MB),
+                memory_swap: Some(512 * MB),
+                pids_limit: Some(256),
+                cap_drop: Some(vec!["ALL".into()]),
+                security_opt: Some(vec!["no-new-privileges".into()]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let options = CreateContainerOptionsBuilder::default().name(&name).build();
+        docker.create_container(Some(options), body).await.internal()?;
+        inner.trust_our_certificates(&name).await?;
+        let recipe = Recipe {
+            context: context.to_owned(),
+            extra: vec![],
+            args: vec![],
+            asks_for_secrets: false,
+        };
+        inner.upload(&name, "/", "podnest", &recipe).await?;
+        docker.start_container(&name, None).await.internal()?;
+
+        let options = LogsOptionsBuilder::default().follow(true).stdout(true).stderr(true).build();
+        let mut logs = docker.logs(&name, Some(options));
+        let mut lines = Lines::default();
+        while let Some(chunk) = logs.next().await {
+            for line in lines.push(&chunk.internal()?.into_bytes()) {
+                log.line("railpack", Stream::Out, &line).await;
+            }
+        }
+        if let Some(line) = lines.rest() {
+            log.line("railpack", Stream::Out, &line).await;
+        }
+        let state = docker.inspect_container(&name, None).await.internal()?.state;
+        if state.and_then(|state| state.exit_code) != Some(0) {
+            return Ok(None);
+        }
+        let options = DownloadFromContainerOptionsBuilder::default().path(result).build();
+        let tar: Vec<Bytes> =
+            docker.download_from_container(&name, Some(options)).try_collect().await.internal()?;
+        source::unpack_one(&tar.concat()).map(Some)
+    }
+}
+
+impl Inner {
+    /// Makes sure the container runs with this much memory. `alone` means no other build uses it.
+    async fn wake(&self, memory: i64, alone: bool) -> Result<()> {
+        let mut found = self.inspect().await?;
+        let old = found.as_ref().is_some_and(|found| {
+            found.config.as_ref().and_then(|c| c.image.as_deref()) != Some(IMAGE)
+        });
+        if old && alone {
+            // Podnest was updated. The cache is in the volume and stays.
+            self.remove(&self.name).await?;
+            found = None;
+        }
+        if found.is_none() {
+            self.create(memory).await?;
+        }
+        // Swap would let one build slow down the whole server.
+        let limits = ContainerUpdateBody {
+            memory: Some(memory),
+            memory_swap: Some(memory),
+            ..Default::default()
+        };
+        self.docker.update_container(&self.name, limits).await.internal()?;
+        if !found.as_ref().is_some_and(is_running) {
+            self.docker.start_container(&self.name, None).await.internal()?;
+        }
+        let ready = ["timeout", "60", "buildctl", "--wait", "debug", "workers"];
+        let (code, text) = self.run(&ready).await?;
+        if code != Some(0) {
+            return Err(anyhow!("BuildKit did not start: {text}").into());
+        }
+        if alone {
+            // Left behind by a crash.
+            self.run(&["rm", "-rf", "/work"]).await?;
+        }
+        Ok(())
+    }
+
+    async fn create(&self, memory: i64) -> Result<()> {
+        self.pull(IMAGE).await?;
+        let body = ContainerCreateBody {
+            image: Some(IMAGE.into()),
+            cmd: Some(vec![
+                "--oci-worker-gc".into(),
+                format!("--oci-worker-gc-keepstorage={CACHE}"),
+            ]),
+            labels: Some(labels("buildkit")),
+            host_config: Some(HostConfig {
+                // BuildKit makes containers itself. It gets neither the Docker socket nor a folder
+                // of the server.
+                privileged: Some(true),
+                cgroupns_mode: Some(bollard::models::HostConfigCgroupnsModeEnum::PRIVATE),
+                binds: Some(vec![format!("{}:/var/lib/buildkit", self.name)]),
+                memory: Some(memory),
+                memory_swap: Some(memory),
+                // When the server is busy, live sites go first.
+                cpu_shares: Some(256),
+                oom_score_adj: Some(500),
+                restart_policy: Some(RestartPolicy {
+                    name: Some(RestartPolicyNameEnum::NO),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let volume = bollard::models::VolumeCreateRequest {
+            name: Some(self.name.clone()),
+            labels: Some(labels("buildkit")),
+            ..Default::default()
+        };
+        self.docker.create_volume(volume).await.internal()?;
+        let options = CreateContainerOptionsBuilder::default().name(&self.name).build();
+        self.docker.create_container(Some(options), body).await.internal()?;
+        self.trust_our_certificates(&self.name).await
+    }
+
+    /// Companies with their own certificates set `SSL_CERT_FILE` for `engine`. Builds pull images
+    /// through the same network, so they need them too.
+    async fn trust_our_certificates(&self, container: &str) -> Result<()> {
+        let Some(path) = std::env::var_os("SSL_CERT_FILE").filter(|path| !path.is_empty()) else {
+            return Ok(());
+        };
+        let bytes = std::fs::read(&path).with_context(|| format!("SSL_CERT_FILE {path:?}"))?;
+        let mut tar = tar::Builder::new(vec![]);
+        let mut file = tar::Header::new_gnu();
+        file.set_mode(0o644);
+        file.set_size(bytes.len() as u64);
+        tar.append_data(&mut file, "etc/ssl/certs/ca-certificates.crt", &bytes[..])?;
+        let options = UploadToContainerOptionsBuilder::default().path("/").build();
+        let body = body_full(tar.into_inner()?.into());
+        self.docker.upload_to_container(container, Some(options), body).await.internal()
+    }
+
+    async fn pull(&self, image: &str) -> Result<()> {
+        match self.docker.inspect_image(image, None::<InspectImageOptions>).await {
+            Ok(_) => return Ok(()),
+            Err(error) if is_missing(&error) => {}
+            Err(error) => return Err(error).internal(),
+        }
+        let options = CreateImageOptionsBuilder::default().from_image(image).build();
+        let mut pull = self.docker.create_image(Some(options), None, None);
+        while let Some(step) = pull.next().await {
+            step.with_context(|| format!("could not download {image}"))?;
+        }
+        Ok(())
+    }
+
+    /// Packs the files and sends them without keeping them all in memory.
+    async fn upload(&self, container: &str, to: &str, prefix: &str, recipe: &Recipe) -> Result<()> {
+        let (write, read) = tokio::io::duplex(256 * 1024);
+        let (prefix, context) = (prefix.to_owned(), recipe.context.clone());
+        let extra = recipe.extra.clone();
+        let write = SyncIoBridge::new(write);
+        let pack =
+            tokio::task::spawn_blocking(move || source::pack(write, &prefix, &context, &extra));
+        let options = UploadToContainerOptionsBuilder::default().path(to).build();
+        let body = body_try_stream(ReaderStream::with_capacity(read, 64 * 1024));
+        let sent = self.docker.upload_to_container(container, Some(options), body).await;
+        // If packing failed, that is the real reason.
+        pack.await.internal()?.context("could not read the source code")?;
+        sent.internal()
+    }
+
+    async fn exec(
+        &self,
+        command: Vec<String>,
+        env: Vec<String>,
+    ) -> Result<(
+        String,
+        std::pin::Pin<Box<dyn futures_util::Stream<Item = Result<LogOutput, DockerError>> + Send>>,
+    )> {
+        let config = ExecConfig {
+            cmd: Some(command),
+            env: Some(env),
+            attach_stdout: Some(true),
+            attach_stderr: Some(true),
+            ..Default::default()
+        };
+        let exec = self.docker.create_exec(&self.name, config).await.internal()?.id;
+        let options = StartExecOptions { output_capacity: Some(256 * 1024), ..Default::default() };
+        match self.docker.start_exec(&exec, Some(options)).await.internal()? {
+            StartExecResults::Attached { output, .. } => Ok((exec, output)),
+            StartExecResults::Detached => Err(anyhow!("Docker did not attach").into()),
+        }
+    }
+
+    /// Runs a small command and returns everything it wrote.
+    async fn run(&self, command: &[&str]) -> Result<(Option<i64>, String)> {
+        let command = command.iter().map(|part| part.to_string()).collect();
+        let (exec, mut output) = self.exec(command, vec![]).await?;
+        let mut text = vec![];
+        while let Some(chunk) = output.next().await {
+            text.extend_from_slice(&chunk.internal()?.into_bytes());
+        }
+        Ok((self.exit_code(&exec).await?, String::from_utf8_lossy(&text).trim().to_owned()))
+    }
+
+    /// `None` when the container went away under it.
+    async fn exit_code(&self, exec: &str) -> Result<Option<i64>> {
+        for _ in 0..50 {
+            match self.docker.inspect_exec(exec).await {
+                Ok(state) if state.running != Some(true) => return Ok(state.exit_code),
+                Ok(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+                Err(error) if is_missing(&error) => return Ok(None),
+                Err(error) => return Err(error).internal(),
+            }
+        }
+        Ok(None)
+    }
+
+    async fn explain(
+        &self,
+        began: u64,
+        code: Option<i64>,
+        error: Option<String>,
+        req: &BuildRequest,
+        log: &BuildLog,
+    ) -> Error {
+        if self.ran_out_of_memory(began).await {
+            return failed(format!(
+                "The build needed more memory than its limit of {} MB. Raise the limit, or build \
+                 on GitHub.",
+                req.memory_mb
+            ));
+        }
+        let error = log.hide(error.as_deref().unwrap_or_default());
+        let error = ["error: ", "failed to solve: "]
+            .iter()
+            .fold(error.as_str(), |error, start| error.strip_prefix(start).unwrap_or(error));
+        match (code, error) {
+            (Some(_), "") => failed("The build failed. The build log says why."),
+            (Some(_), error) => failed(format!("The build failed: {error}")),
+            (None, _) => failed("The build was cut off, because BuildKit stopped."),
+        }
+    }
+
+    /// Whether Linux killed something in the container for its memory since `began`.
+    async fn ran_out_of_memory(&self, began: u64) -> bool {
+        let filters =
+            HashMap::from([("container", vec![self.name.as_str()]), ("event", vec!["oom"])]);
+        let options = EventsOptionsBuilder::default()
+            .since(&began.to_string())
+            // With an end, Docker sends what it remembers and closes.
+            .until(&(now_seconds() + 1).to_string())
+            .filters(&filters)
+            .build();
+        let mut events = self.docker.events(Some(options));
+        matches!(events.next().await, Some(Ok(_)))
+    }
+
+    async fn finish(self: Arc<Self>, id: &str) {
+        let mut state = self.state.lock().await;
+        self.remove(&apart(id)).await.unwrap_or_else(|error| tracing::warn!(%error, "prepare"));
+        let Some(_) = state.builds.remove(id) else { return };
+        // `buildctl` ends its build when it is asked to stop. After three seconds it is killed,
+        // and BuildKit then ends the build because the connection is gone.
+        let clean = "cd /work/$0 2>/dev/null || exit 0
+            if pid=$(cat pid 2>/dev/null) && kill $pid 2>/dev/null; then
+                for _ in $(seq 30); do kill -0 $pid 2>/dev/null || break; sleep 0.1; done
+                kill -9 $pid 2>/dev/null
+            fi
+            rm -rf /work/$0";
+        if let Err(error) = self.run(&["sh", "-c", clean, id]).await {
+            // The container may have died with the build.
+            tracing::debug!(%error, "could not clean up after a build");
+        }
+        if state.builds.is_empty() {
+            let round = state.round;
+            drop(state);
+            tokio::spawn(async move {
+                tokio::time::sleep(self.idle).await;
+                let mut state = self.state.lock().await;
+                if state.round == round && state.builds.is_empty() {
+                    match self.stop().await {
+                        Ok(()) => state.ours = false,
+                        Err(error) => tracing::warn!(%error, "BuildKit could not be put to sleep"),
+                    }
+                }
+            });
+        }
+    }
+
+    /// Stopping a missing or stopped container is fine.
+    async fn stop(&self) -> Result<()> {
+        let options = StopContainerOptionsBuilder::default().t(10).build();
+        match self.docker.stop_container(&self.name, Some(options)).await {
+            Err(error) if !is_missing(&error) => Err(error).internal(),
+            _ => Ok(()),
+        }
+    }
+
+    async fn remove(&self, container: &str) -> Result<()> {
+        let options = RemoveContainerOptionsBuilder::default().force(true).v(true).build();
+        match self.docker.remove_container(container, Some(options)).await {
+            Err(error) if !is_missing(&error) => Err(error).internal(),
+            _ => Ok(()),
+        }
+    }
+
+    async fn inspect(&self) -> Result<Option<ContainerInspectResponse>> {
+        match self.docker.inspect_container(&self.name, None).await {
+            Ok(found) => Ok(Some(found)),
+            Err(error) if is_missing(&error) => Ok(None),
+            Err(error) => Err(error).internal(),
+        }
+    }
+}
+
+fn is_running(container: &ContainerInspectResponse) -> bool {
+    container.state.as_ref().and_then(|state| state.running) == Some(true)
+}
+
+fn is_missing(error: &DockerError) -> bool {
+    matches!(error, DockerError::DockerResponseServerError { status_code: 404, .. })
+}
+
+fn apart(id: &str) -> String {
+    format!("podnest-{id}")
+}
+
+fn labels(role: &str) -> HashMap<String, String> {
+    HashMap::from([
+        (MANAGED.into(), "true".into()),
+        // Tells the builder apart from apps.
+        ("dev.podnest.role".into(), role.into()),
+    ])
+}
+
+fn now_seconds() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+fn tokio_stream<T>(mut from: mpsc::Receiver<T>) -> impl futures_util::Stream<Item = T> + Unpin {
+    futures_util::stream::poll_fn(move |context| from.poll_recv(context))
+}
