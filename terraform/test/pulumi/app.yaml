@@ -1,0 +1,15 @@
+  # Added under `resources` of Pulumi.yaml.
+  web:
+    type: podnest:App
+    properties:
+      environmentId: ${test.productionEnvironmentId}
+      name: ${name} web
+      source:
+        kind: image
+        repo: nginx:alpine
+  apiKey:
+    type: podnest:EnvVar
+    properties:
+      serviceId: ${web.id}
+      name: API_KEY
+      value: not-a-real-secret-${name}

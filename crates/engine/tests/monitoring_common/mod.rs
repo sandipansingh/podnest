@@ -25,7 +25,7 @@ use podnest_db::{
     values::Json,
 };
 use podnest_engine::{
-    host::{BoxRead, ContainerState, DiskSpace, ExecOutput, Host},
+    host::{BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, ServerUsage},
     monitoring::{self, Hosts, Watch},
     routes::Tls,
 };
@@ -66,10 +66,25 @@ impl Host for FakeHost {
     async fn exec(&self, _: &str, _: &[String]) -> Result<ExecOutput> {
         unimplemented!()
     }
+    async fn exec_stream(&self, _: &str, _: &[String], _: Option<BoxRead>) -> Result<BoxRead> {
+        unimplemented!()
+    }
     async fn load_image(&self, _: BoxRead) -> Result<String> {
         unimplemented!()
     }
+    async fn pull_image(&self, _: &str) -> Result<()> {
+        unimplemented!()
+    }
     async fn remove_image(&self, _: &str) -> Result<()> {
+        unimplemented!()
+    }
+    async fn remove_volume(&self, _: &str) -> Result<()> {
+        unimplemented!()
+    }
+    async fn usage(&self) -> Result<Vec<ContainerUsage>> {
+        unimplemented!()
+    }
+    async fn server_usage(&self) -> Result<ServerUsage> {
         unimplemented!()
     }
     async fn disk(&self) -> Result<DiskSpace> {

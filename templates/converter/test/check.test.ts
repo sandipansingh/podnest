@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { check } from "../src/check.ts";
+import { check, pullFailure } from "../src/check.ts";
 import type { Template } from "../src/types.ts";
 
 const docker = (() => { try { execFileSync("docker", ["info"], { stdio: "ignore" }); return true; } catch { return false; } })();
@@ -30,4 +30,10 @@ test("does not run a template that wants power over the server", async () => {
   const result = await check({ ...nginx(), needs: ["docker_socket"] }, { timeoutSeconds: 5, settleSeconds: 0 });
   assert.equal(result.ok, false);
   assert.match(result.reason!, /not tested.*docker_socket/);
+});
+
+test("says a download the network refused is untested, and keeps signed links out", () => {
+  const refused = 'Error: failed to copy: Get "https://host.example/blob?sig=abc": Forbidden (agent proxy: no rule)';
+  assert.equal(pullFailure(refused), "not tested: this machine's network blocks host.example");
+  assert.equal(pullFailure("a\nmanifest for x:9 not found"), "an image could not be pulled: manifest for x:9 not found");
 });

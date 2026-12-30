@@ -1,11 +1,12 @@
 # What each command does is listed in CLAUDE.md.
-.PHONY: setup dev check quick format test e2e api dashboard-check dashboard-format site-check saml-install saml-check
+.PHONY: setup dev check quick format test e2e api dashboard-check dashboard-format site-check sdk-check saml-install saml-check terraform-check
 
 HAS_DASHBOARD := $(wildcard dashboard/package.json)
 # `cargo fmt` misses the areas' files, because the compiler finds them by itself.
 RUST_FILES := git ls-files -co --exclude-standard '*.rs'
 HAS_SITE := $(wildcard site/package.json)
 HAS_SAML := $(wildcard helpers/saml/package.json)
+HAS_SDK := $(wildcard sdk/package.json)
 
 setup:
 	rustup show active-toolchain || rustup toolchain install
@@ -15,6 +16,9 @@ ifneq ($(HAS_DASHBOARD),)
 endif
 ifneq ($(HAS_SITE),)
 	npm --prefix site ci
+endif
+ifneq ($(HAS_SDK),)
+	npm --prefix sdk ci
 endif
 	$(MAKE) saml-install
 
@@ -33,6 +37,8 @@ check: quick
 	$(MAKE) dashboard-check
 	$(MAKE) site-check
 	$(MAKE) saml-check
+	$(MAKE) sdk-check
+	$(MAKE) terraform-check
 
 # Nothing here compiles. BASE and PR_TITLE are set for pull requests by .github/workflows/check.yml.
 quick: dashboard-format
@@ -76,6 +82,13 @@ ifneq ($(HAS_SITE),)
 	cd site && npm ci && npm run check
 endif
 
+# The SDK's types are made from the API description here, so they cannot fall behind it.
+sdk-check:
+ifneq ($(HAS_SDK),)
+	npm --prefix sdk ci
+	npm --prefix sdk run check
+endif
+
 saml-install:
 ifneq ($(HAS_SAML),)
 	npm --prefix helpers/saml ci --ignore-scripts
@@ -85,4 +98,12 @@ saml-check: saml-install
 ifneq ($(HAS_SAML),)
 	npm --prefix helpers/saml run check
 	npm --prefix helpers/saml test
+endif
+
+# Go does not notice when openapi.json changes, so it must not use an old result.
+terraform-check:
+ifneq ($(shell command -v go),)
+	cd terraform && go vet ./... && go test -count=1 ./...
+else
+	@echo "terraform: SKIPPED, its tests did not run because Go is not installed"
 endif
