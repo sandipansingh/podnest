@@ -9,7 +9,10 @@ use hyper::{
 use podnest_core::{Error, Result};
 use serde_json::{Value, json};
 
-use super::{Site, SiteTarget, StaticPage, Tls};
+use super::{
+    Site, SiteTarget, StaticPage, Tls,
+    targets::{Targets, file_name, placeholder},
+};
 use crate::network::network_name;
 
 /// The dashboard's container in Podnest's own network. The network is named so that no app can
@@ -55,6 +58,18 @@ pub(super) fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
     Ok(config)
 }
 
+/// Where each app answers. The config itself does not hold it, see `targets.rs`.
+pub(super) fn targets(sites: &[Site]) -> Targets {
+    let mut targets = Targets::new();
+    for site in sites {
+        if let SiteTarget::App { environment_id, container, port } = &site.to {
+            let address = format!("{container}.{}:{port}", network_name(environment_id));
+            targets.entry(file_name(&site.host)).or_insert(address);
+        }
+    }
+    targets
+}
+
 fn issuers(issuers: Value) -> Value {
     json!({ "automation": { "policies": [{ "issuers": issuers }] } })
 }
@@ -82,7 +97,10 @@ fn route(site: &Site, tls: &Tls) -> Result<Value> {
         SiteTarget::App { environment_id, container, port } => {
             check_name(container)?;
             check_name(environment_id)?;
-            proxy(&format!("{container}.{}:{port}", network_name(environment_id)))
+            if *port == 0 {
+                return Err(Error::invalid("port", "The port cannot be 0."));
+            }
+            proxy(&placeholder(&site.host))
         }
         SiteTarget::Dashboard => proxy(DASHBOARD),
         SiteTarget::Redirect(to) => {
@@ -200,6 +218,18 @@ mod tests {
         let config = config(&sites, &Tls::Public { email: None }).unwrap();
         let route = &config["apps"]["http"]["servers"]["main"]["routes"][0];
         assert_eq!(route["handle"][0]["upstreams"][0]["dial"], "podnest-web.podnest:3000");
+    }
+
+    #[test]
+    fn a_switch_does_not_change_the_config() {
+        let app = |container: &str| {
+            let (environment_id, container) = ("env_1".into(), container.into());
+            [site("*.shop.test", SiteTarget::App { environment_id, container, port: 8080 })]
+        };
+        let made = |container| config(&app(container), &Tls::Off).unwrap();
+        assert_eq!(made("one"), made("two"));
+        let address = "two.podnest-env_1:8080".to_owned();
+        assert_eq!(targets(&app("two")), Targets::from([("_.shop.test".into(), address)]));
     }
 
     #[test]
