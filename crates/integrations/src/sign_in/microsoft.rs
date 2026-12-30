@@ -24,8 +24,8 @@ inventory::submit! {
                 "tenant_id",
                 "Directory (tenant) ID",
                 "On the overview page of the app you registered in Microsoft Entra. Only people of \
-                 this directory can sign in. For personal accounts, enter \
-                 9188040d-6c67-4c5b-b112-36a304b66dad.",
+                 this directory can sign in. The ID 9188040d-6c67-4c5b-b112-36a304b66dad lets in \
+                 everybody with a personal Microsoft account.",
             ),
             Field::text(
                 "client_id",
@@ -50,14 +50,14 @@ struct Microsoft(Oidc);
 
 impl Microsoft {
     fn new(login: Url, settings: Settings) -> Result<Self> {
-        // Names like "common" would let in everybody with a Microsoft account. The name of a domain
+        // Names like "common" would let in everybody with a Microsoft account by accident. The name of a domain
         // does not work either, because Microsoft signs with the ID.
         let tenant = settings.need("tenant_id")?.expose().trim().to_lowercase();
         if !is_id(&tenant) {
             return Err(Error::invalid(
                 "tenant_id",
                 "This must be the ID of one directory, such as \
-                 9188040d-6c67-4c5b-b112-36a304b66dad.",
+                 11111111-2222-3333-4444-555555555555.",
             ));
         }
         let issuer = join(&login, [tenant.as_str(), "v2.0"])?;
@@ -115,7 +115,7 @@ mod tests {
         stand_in.hand_out(&start, stand_in.token()).await;
         let expected = Profile {
             subject: "user-1".into(),
-            email: Some("ada@example.com".into()),
+            email: Some("ada@gmail.com".into()),
             email_verified: false,
             name: None,
         };
