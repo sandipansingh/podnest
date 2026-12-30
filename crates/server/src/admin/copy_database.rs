@@ -96,7 +96,7 @@ async fn copy_table(from: &impl ConnectionTrait, to: &WriteTx, table: &str) -> R
              WHERE rowid > {last} ORDER BY rowid LIMIT {BATCH}"
         );
         let rows = query(from, &page).await?;
-        let Some(newest) = rows.last() else { return Ok(copied) };
+        let Some(newest) = rows.last() else { break };
         last = newest.try_get("", "copy_position")?;
 
         let mut values = Vec::with_capacity(rows.len() * columns.len());
@@ -121,8 +121,15 @@ async fn copy_table(from: &impl ConnectionTrait, to: &WriteTx, table: &str) -> R
                 "The table {table} could not be copied, so nothing was: {error}"
             ))
         })?;
-        copied += rows.len() as u64;
+        copied += rows.len() as i64;
     }
+    let count = format!("SELECT count(*) AS total FROM \"{table}\"");
+    for total in [query(from, &count).await?, query(&**to, &count).await?] {
+        if total[0].try_get::<i64>("", "total")? != copied {
+            return Err(Error::conflict(format!("Not every row of the table {table} arrived.")));
+        }
+    }
+    Ok(copied as u64)
 }
 
 /// The only kinds of column that both databases have, see docs/data-model.md.
