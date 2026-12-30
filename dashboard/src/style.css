@@ -1,0 +1,46 @@
+@import 'tailwindcss';
+@import '../design/tokens.css';
+@import '@fontsource-variable/inter-tight';
+@import '@fontsource-variable/jetbrains-mono';
+
+/* The names in design/tokens.css as classes: bg-panel, text-muted, border-line … */
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-page: var(--page);
+  --color-panel: var(--panel);
+  --color-selected: var(--selected);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-text: var(--text);
+  --color-muted: var(--text-muted);
+  --color-button: var(--button);
+  --color-button-text: var(--button-text);
+  --color-focus: var(--focus);
+  --color-live: var(--live);
+  --color-live-bg: var(--live-bg);
+  --color-building: var(--building);
+  --color-building-bg: var(--building-bg);
+  --color-failed: var(--failed);
+  --color-failed-bg: var(--failed-bg);
+  --color-asleep: var(--asleep);
+  --color-asleep-bg: var(--asleep-bg);
+  --font-sans: 'Inter Tight Variable', var(--font);
+  --font-mono: 'JetBrains Mono Variable', var(--font-mono);
+  --radius-sm: var(--radius-small);
+  --radius-md: var(--radius);
+}
+
+@layer base {
+  body {
+    background: var(--page);
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+}
