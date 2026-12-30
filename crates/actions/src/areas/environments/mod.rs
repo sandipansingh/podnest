@@ -195,7 +195,7 @@ impl Action for DeleteEnvironment {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        move_to(tx, &self.id, Some(cx.clock.now_ms()), RestoreEnvironment::NAME).await
+        move_to(cx, tx, &self.id, Some(cx.clock.now_ms()), RestoreEnvironment::NAME).await
     }
 }
 
@@ -210,7 +210,7 @@ register_action!(RestoreEnvironment);
 impl Action for RestoreEnvironment {
     const NAME: &'static str = "environments.restore";
     const PERMISSION: &'static str = "environments.delete";
-    const RISK: Risk = Risk::Safe;
+    const RISK: Risk = Risk::Risky;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -232,19 +232,20 @@ impl Action for RestoreEnvironment {
         Ok(Change { before, after, warnings: Vec::new() })
     }
 
-    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        move_to(tx, &self.id, None, DeleteEnvironment::NAME).await
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        move_to(cx, tx, &self.id, None, DeleteEnvironment::NAME).await
     }
 }
 
 async fn move_to(
+    cx: &Cx,
     tx: &WriteTx,
     id: &str,
     to: Option<i64>,
     back: &'static str,
 ) -> Result<(Ref, Undo)> {
     let environment = Place::find(&**tx, id).await?.environment;
-    move_services(tx, services_in([id]), environment.deleted_at, to).await?;
+    move_services(cx, tx, services_in([id]), environment.deleted_at, to).await?;
     let mut row = environment.into_active_model();
     row.deleted_at = Set(to);
     row.update(&**tx).await?;

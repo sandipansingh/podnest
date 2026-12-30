@@ -1,10 +1,11 @@
+mod dashboard;
+mod engine;
 mod web;
 
-use std::{io::IsTerminal, process::ExitCode, sync::Arc};
+use std::{io::IsTerminal, process::ExitCode};
 
 use clap::{Parser, Subcommand};
 use podnest_core::{Config, Result};
-use podnest_engine::{host::LocalHost, start};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio_util::sync::CancellationToken;
 
@@ -64,10 +65,7 @@ async fn web() -> Result<()> {
 async fn engine() -> Result<()> {
     start_log();
     let config = Config::from_env()?;
-    let host = Arc::new(LocalHost::from_env(&config)?);
-    // Task 12 of the foundation plan starts the jobs here. Until then they wait in the database.
-    let look: start::Look = Arc::new(|_| Box::pin(async { Ok(()) }));
-    start::run(&config, host, look, stop_signal()?).await
+    engine::run(&config, stop_signal()?).await
 }
 
 fn start_log() {

@@ -1,14 +1,22 @@
 //! Alone in its own program, because it counts every byte the program holds.
+//! The two tests must not run at once, so each one takes `ALONE` first.
 
 mod monitoring_common;
 
 use std::{
     alloc::{GlobalAlloc, Layout, System},
-    sync::atomic::{AtomicIsize, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicIsize, Ordering},
+    },
+    time::Duration,
 };
 
 use monitoring_common::Install;
-use podnest_db::testing::both;
+use podnest_db::{
+    Db,
+    testing::{both, both_urls},
+};
 
 struct Counting;
 
@@ -29,40 +37,77 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static COUNTING: Counting = Counting;
 
-/// What a few statements kept by a database connection may take. The client for the site checks
-/// alone takes several times as much.
-const NOISE: isize = 64 * 1024;
+static ALONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn held() -> isize {
+    HELD.load(Ordering::Relaxed)
+}
 
 async fn minutes(install: &Install, count: usize) -> isize {
     for _ in 0..count {
         install.minute().await;
     }
-    // The stand-in remembers every request.
-    monitoring_common::answer(&install.site, 200).await;
-    HELD.load(Ordering::Relaxed)
+    held()
 }
 
 #[tokio::test]
-async fn monitoring_holds_no_memory_while_it_is_off() {
+async fn it_does_not_grow_while_it_is_off() {
+    let _alone = ALONE.lock().await;
     both(async |db| {
         let install = Install::new(db).await;
         install.switch(false).await;
-        let never_on = minutes(&install, 20).await;
-        // A leak would grow every time. Something the database keeps for later grows once.
+        let mut before = minutes(&install, 20).await;
+        // A leak grows every time. A new connection to the database, which a busy machine may open
+        // at any moment, grows once, and there are only a few of them.
         let mut grew = Vec::new();
-        let mut before = never_on;
-        for _ in 0..4 {
+        while grew.last().is_none_or(|bytes| *bytes > 0) {
+            assert!(grew.len() < 30, "it grows while it is off: {grew:?}");
             let after = minutes(&install, 20).await;
             grew.push(after - before);
             before = after;
         }
-        assert!(grew.iter().any(|bytes| *bytes <= 0), "it grows while it is off: {grew:?}");
-
-        install.switch(true).await;
-        minutes(&install, 20).await;
-        install.switch(false).await;
-        let after = minutes(&install, 20).await;
-        assert!(after - never_on < NOISE, "{} bytes stayed after it ran", after - never_on);
     })
     .await;
+}
+
+/// Runs a whole install, takes it down again and returns what is still held after each database.
+///
+/// Its database connections are gone by then. While they are open, they keep every statement they
+/// have seen, and that would count as monitoring's memory.
+async fn left_after(enabled: bool) -> Vec<isize> {
+    let left = Mutex::new(Vec::new());
+    both_urls(async |url| {
+        let install = Install::new(Db::connect(&url).await.unwrap()).await;
+        install.switch(enabled).await;
+        minutes(&install, 20).await;
+        install.switch(false).await;
+        minutes(&install, 1).await;
+        drop(install);
+        // Connections close in the background.
+        let mut now = held();
+        loop {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            if now == held() {
+                break;
+            }
+            now = held();
+        }
+        left.lock().unwrap().push(now);
+    })
+    .await;
+    left.into_inner().unwrap()
+}
+
+#[tokio::test]
+async fn nothing_stays_after_it_is_switched_off() {
+    let _alone = ALONE.lock().await;
+    // Libraries set up a few things on first use, and keep them.
+    drop(reqwest::get("https://127.0.0.1:1").await);
+    left_after(false).await;
+    let never_on = left_after(false).await;
+    let was_on = left_after(true).await;
+    for (never_on, was_on) in never_on.iter().zip(&was_on) {
+        // The client for the site checks alone takes about 150 KB.
+        assert!(was_on - never_on < 16 * 1024, "{} bytes stayed", was_on - never_on);
+    }
 }

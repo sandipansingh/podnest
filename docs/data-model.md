@@ -80,7 +80,7 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 
 | Table | Main columns |
 |---|---|
-| `deploys` | service_id, number, state, reason, commit_sha, commit_message, branch, image, url_id (unique), env_sealed, trigger (`push`, `manual`, `rollback`, `api`, `schedule`), actor_id, tries, schema_before, schema_after, database_backup_id, started_at, ready_at, live_at |
+| `deploys` | service_id, number, state, reason, commit_sha, commit_message, branch, image, url_id (unique), env_sealed, settings (JSON, as they were then), trigger (`push`, `manual`, `rollback`, `api`, `schedule`), actor_id, tries, schema_before, schema_after, database_backup_id, started_at, ready_at, live_at |
 | `build_logs` | deploy_id, sequence, at, stream, line. Unique per deploy and sequence |
 | `previews` | service_id, environment_id, pull_request, branch, closed_at |
 | `deploy_hooks` | service_id, name, token_hash, last_used_at |
@@ -114,7 +114,7 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 | `jobs` | kind, payload, server_id, group_key, state, tries, worker, run_at, claimed_at, heartbeat_at, finished_at, error |
 | `audit_events` | sequence (unique), team_id, actor_type, actor_id, action, target_type, target_id, before, after, ip, at, previous_fingerprint, fingerprint. Edits and deletes are refused by the database |
 | `undo_steps` | audit_event_id (unique), action, args_sealed, expects_sealed, undone_by_event_id, impossible_reason |
-| `plans` | team_id, actor_type, actor_id, action, args_sealed, preview, state (`waiting`, `approved`, `rejected`, `expired`, `failed`), decided_by, decided_at, expires_at |
+| `plans` | team_id, project_id, project_name, environment_id, environment_name, target_type, target_id, target_name, scope_name, hidden_value, undo_of, actor_type, actor_id, action, args_sealed, preview, state (`waiting`, `approved`, `rejected`, `expired`, `failed`), decided_by, decided_at, expires_at |
 | `settings` | key (unique), value, value_sealed |
 
 ## Kept apart: usage and request logs
