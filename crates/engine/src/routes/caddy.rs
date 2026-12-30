@@ -35,12 +35,7 @@ const DOCKER_TIMEOUT: u64 = 60;
 
 impl Caddy {
     pub fn new(socket: PathBuf) -> Self {
-        Self {
-            socket,
-            container: "podnest-caddy".into(),
-            changing: Arc::default(),
-            docker: None,
-        }
+        Self { socket, container: "podnest-caddy".into(), changing: Arc::default(), docker: None }
     }
 
     /// For a Caddy whose container has another name.

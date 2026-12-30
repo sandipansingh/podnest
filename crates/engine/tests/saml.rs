@@ -71,6 +71,7 @@ impl Install {
             web_addr: "127.0.0.1:0".parse().unwrap(),
             engine_socket: folder.join("engine.sock"),
             caddy_socket: folder.join("caddy.sock"),
+            ..Config::default()
         }
     }
 
