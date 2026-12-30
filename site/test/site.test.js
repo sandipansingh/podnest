@@ -1,0 +1,87 @@
+// Checks what the site says. Run `npm run build` first: most tests read dist/.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const dist = join(root, 'dist');
+const features = JSON.parse(readFileSync(join(root, 'src/data/features.json'), 'utf8'));
+const all = features.flatMap((stage) => stage.features);
+
+const walk = (dir) =>
+  readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    return statSync(path).isDirectory() ? walk(path) : [path];
+  });
+
+const htmlFiles = () => {
+  assert.ok(existsSync(dist), 'dist/ is missing: run `npm run build` first');
+  return walk(dist).filter((f) => f.endsWith('.html'));
+};
+
+const page = (path) => readFileSync(join(dist, path, 'index.html'), 'utf8');
+const text = (html) => html.replace(/<(script|style)[\s\S]*?<\/\1>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+const unescape = (s) => s.replace(/&#x26;|&#38;|&amp;/g, '&').replace(/&#x27;|&#39;/g, "'").replace(/&quot;|&#34;|&#x22;/g, '"');
+
+test('the features are the five beta stages', () => {
+  assert.deepEqual(features.map((s) => s.stage), [1, 2, 3, 4, 5]);
+  assert.equal(new Set(all.map((f) => f.name)).size, all.length, 'a feature is listed twice');
+});
+
+test('a feature is called working only with proof', () => {
+  for (const f of all) {
+    assert.ok(['planned', 'experimental', 'stable'].includes(f.status), `${f.name}: ${f.status}`);
+    if (f.status !== 'planned') assert.ok(f.proof, `${f.name} is ${f.status} but has no proof`);
+  }
+});
+
+test('the pages exist', () => {
+  for (const path of ['', 'status', 'features', 'requirements', 'how-it-works', 'security', 'contributing']) {
+    assert.ok(existsSync(join(dist, path, 'index.html')), `missing page /${path}`);
+  }
+});
+
+test('the home and status pages say there is nothing to install', () => {
+  for (const path of ['', 'status']) assert.match(text(page(path)), /nothing to install yet/i, `/${path}`);
+});
+
+test('the features page shows every feature with its status', () => {
+  const html = unescape(page('features'));
+  const rows = [...html.matchAll(/<tr data-status="(\w+)"><td>([\s\S]*?)<\/td>/g)].map((m) => [m[2].trim(), m[1]]);
+  assert.deepEqual(rows, all.map((f) => [f.name, f.status]));
+});
+
+test('no page tells people to run an installer', () => {
+  for (const file of htmlFiles()) {
+    assert.doesNotMatch(text(readFileSync(file, 'utf8')), /install\.sh|curl\s+-|\|\s*(sudo\s+)?(ba)?sh\b/i, relative(dist, file));
+  }
+});
+
+test('pages load nothing from other servers', () => {
+  for (const file of htmlFiles()) {
+    const html = readFileSync(file, 'utf8');
+    const loads = html.match(/<(script|img|iframe|source)\b[^>]*\ssrc="(https?:)?\/\/[^"]*"|<link\b[^>]*rel="(stylesheet|preload|preconnect)"[^>]*href="(https?:)?\/\/[^"]*"/g);
+    assert.equal(loads, null, `${relative(dist, file)}: ${loads}`);
+  }
+});
+
+test('links inside the site go somewhere', () => {
+  const broken = [];
+  for (const file of htmlFiles()) {
+    const html = readFileSync(file, 'utf8');
+    const from = new URL(relative(dist, file).replace(/index\.html$/, ''), 'http://site/');
+    for (const [, href] of html.matchAll(/<a\b[^>]*\shref="([^"]+)"/g)) {
+      const url = new URL(unescape(href), from);
+      if (url.host !== 'site') continue;
+      let target = join(dist, decodeURIComponent(url.pathname));
+      if (url.pathname.endsWith('/')) target = join(target, 'index.html');
+      const anchor = decodeURIComponent(url.hash.slice(1));
+      if (!existsSync(target) || (anchor && !readFileSync(target, 'utf8').includes(`id="${anchor}"`))) {
+        broken.push(`${relative(dist, file)} -> ${href}`);
+      }
+    }
+  }
+  assert.deepEqual(broken, []);
+});
