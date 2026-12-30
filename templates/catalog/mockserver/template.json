@@ -1,0 +1,35 @@
+{
+  "slug": "mockserver",
+  "name": "MockServer",
+  "description": "HTTP mock server and proxy for testing APIs, with a live dashboard of requests and expectations.",
+  "category": "testing",
+  "tags": [
+    "testing",
+    "mock",
+    "api"
+  ],
+  "docs": "https://www.mock-server.com/mock_server/getting_started.html",
+  "version": "9.4.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/mockserver",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "mockserver",
+      "port": 1080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

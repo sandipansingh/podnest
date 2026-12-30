@@ -1,0 +1,58 @@
+{
+  "slug": "silo",
+  "name": "Silo",
+  "description": "S3-Compatible Object Storage. A MinIO fork maintained by PGSTY",
+  "category": "s3",
+  "tags": [
+    "s3",
+    "file",
+    "storage"
+  ],
+  "docs": "https://silo.pgsty.com/docs/",
+  "version": "RELEASE.2026-08-06T00-00-00Z",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/silo",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "console_domain",
+      "make": "domain"
+    },
+    {
+      "name": "password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MINIO_ROOT_USER",
+      "value": "silo_usr"
+    },
+    {
+      "name": "MINIO_ROOT_PASSWORD",
+      "value": "${password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "silo",
+      "port": 9000,
+      "domain": "main_domain",
+      "path": "/"
+    },
+    {
+      "service": "silo",
+      "port": 9001,
+      "domain": "console_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

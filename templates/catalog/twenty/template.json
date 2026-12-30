@@ -1,0 +1,170 @@
+{
+  "slug": "twenty",
+  "name": "Twenty",
+  "description": "Twenty is a CRM designed to fit your unique business needs.",
+  "category": "productivity",
+  "tags": [
+    "crm",
+    "self-hosted",
+    "dashboard"
+  ],
+  "docs": "https://docs.twenty.com",
+  "version": "v2.58",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/twenty.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_TWENTY",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_TWENTY_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_TWENTY}"
+    },
+    {
+      "name": "SERVICE_URL_TWENTY",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_TWENTY}"
+    },
+    {
+      "name": "SERVICE_BASE64_32_SECRET",
+      "make": "string",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_BASE64_32_ENCRYPTION",
+      "make": "string",
+      "length": 32
+    },
+    {
+      "name": "API_RATE_LIMITING_TTL",
+      "make": "input",
+      "value": "100"
+    },
+    {
+      "name": "API_RATE_LIMITING_LIMIT",
+      "make": "input",
+      "value": "100"
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input",
+      "value": "twenty-db"
+    },
+    {
+      "name": "IS_SIGN_UP_DISABLED",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "PASSWORD_RESET_TOKEN_EXPIRES_IN",
+      "make": "input",
+      "value": "5m"
+    },
+    {
+      "name": "WORKSPACE_INACTIVE_DAYS_BEFORE_NOTIFICATION",
+      "make": "input",
+      "value": "7"
+    },
+    {
+      "name": "WORKSPACE_INACTIVE_DAYS_BEFORE_DELETION",
+      "make": "input",
+      "value": "21"
+    },
+    {
+      "name": "STORAGE_TYPE",
+      "make": "input",
+      "value": "local"
+    },
+    {
+      "name": "STORAGE_S3_REGION",
+      "make": "input"
+    },
+    {
+      "name": "STORAGE_S3_NAME",
+      "make": "input"
+    },
+    {
+      "name": "STORAGE_S3_ENDPOINT",
+      "make": "input"
+    },
+    {
+      "name": "STORAGE_S3_ACCESS_KEY_ID",
+      "make": "input"
+    },
+    {
+      "name": "STORAGE_S3_SECRET_ACCESS_KEY",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_FROM_ADDRESS",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_FROM_NAME",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_SYSTEM_ADDRESS",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_DRIVER",
+      "make": "input",
+      "value": "logger"
+    },
+    {
+      "name": "EMAIL_SMTP_HOST",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_SMTP_PORT",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_SMTP_USER",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_SMTP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "DEBUG_MODE",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "TELEMETRY_ENABLED",
+      "make": "input",
+      "value": "false"
+    }
+  ],
+  "web": [
+    {
+      "service": "twenty",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_TWENTY",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/twenty"
+  }
+}

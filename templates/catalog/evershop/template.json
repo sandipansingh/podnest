@@ -1,0 +1,66 @@
+{
+  "slug": "evershop",
+  "name": "Evershop",
+  "description": "Your All-in-One open source ecommerce solution.",
+  "category": "e-commerce",
+  "tags": [
+    "e-commerce",
+    "shopping"
+  ],
+  "docs": "https://evershop.io/docs/development/getting-started/introduction",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/evershop",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_user",
+      "value": "postgres"
+    },
+    {
+      "name": "db_password",
+      "value": "postgres"
+    },
+    {
+      "name": "db_name",
+      "value": "evershop"
+    },
+    {
+      "name": "db_port",
+      "value": "5432"
+    },
+    {
+      "name": "DB_USER",
+      "value": "${db_user}"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "DB_NAME",
+      "value": "${db_name}"
+    },
+    {
+      "name": "DB_PORT",
+      "value": "${db_port}"
+    }
+  ],
+  "web": [
+    {
+      "service": "evershop-app",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,26 @@
+# Changed by Podnest's converter from dokploy blueprints/focalboard (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  focalboard:
+    image: mattermost/focalboard:7.11.4
+    restart: unless-stopped
+    volumes:
+      - focalboardData:/opt/focalboard/data
+    environment:
+      - VIRTUAL_HOST
+      - VIRTUAL_PORT
+      - DB_TYPE
+      - DB_CONFIG=postgres://${POSTGRES_USER}:${POSTGRES_password}@postgres:5432/${postgres_db}?sslmode=disable
+  postgres:
+    image: postgres:17
+    environment:
+      - POSTGRES_USER
+      - POSTGRES_PASSWORD
+      - POSTGRES_DB
+    volumes:
+      - ./files/postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+volumes:
+  focalboardData:
+    driver: local
+  focalboardPostgre:
+    driver: local

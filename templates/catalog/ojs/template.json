@@ -1,0 +1,83 @@
+{
+  "slug": "ojs",
+  "name": "Open Journal Systems",
+  "description": "Open Journal Systems (OJS) is a journal management and publishing system that has been developed by the Public Knowledge Project through its federally funded efforts to expand and improve access to research.",
+  "category": "publishing",
+  "tags": [
+    "publishing",
+    "journal",
+    "research",
+    "academic"
+  ],
+  "docs": "https://pkp.sfu.ca/ojs/docs/",
+  "version": "3.3.0-21",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/ojs",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "ojs_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "mysql_root_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "ojs_db_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "COMPOSE_PROJECT_NAME",
+      "value": "ojs"
+    },
+    {
+      "name": "MYSQL_ROOT_PASSWORD",
+      "value": "${mysql_root_password}"
+    },
+    {
+      "name": "OJS_DB_NAME",
+      "value": "ojs"
+    },
+    {
+      "name": "OJS_DB_USER",
+      "value": "ojs"
+    },
+    {
+      "name": "OJS_DB_PASSWORD",
+      "value": "${ojs_db_password}"
+    },
+    {
+      "name": "OJS_DB_HOST",
+      "value": "db"
+    },
+    {
+      "name": "OJS_DB_DRIVER",
+      "value": "mysqli"
+    },
+    {
+      "name": "OJS_CLI_INSTALL",
+      "value": "0"
+    }
+  ],
+  "web": [
+    {
+      "service": "ojs",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,13 @@
+# Changed by Podnest's converter from dokploy blueprints/shaarli (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  shaarli:
+    image: shaarli/shaarli:v0.16.11
+    restart: unless-stopped
+    expose:
+      - "80"
+    volumes:
+      - shaarli-data:/var/www/shaarli/data
+      - shaarli-cache:/var/www/shaarli/cache
+volumes:
+  shaarli-data: null
+  shaarli-cache: null

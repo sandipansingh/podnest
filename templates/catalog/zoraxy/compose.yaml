@@ -1,0 +1,11 @@
+# Changed by Podnest's converter from dokploy blueprints/zoraxy (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  zoraxy:
+    image: zoraxydocker/zoraxy:v3.3.5
+    restart: unless-stopped
+    expose:
+      - "8000"
+    volumes:
+      - zoraxy-config:/opt/zoraxy/config
+volumes:
+  zoraxy-config: null

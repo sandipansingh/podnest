@@ -1,0 +1,61 @@
+{
+  "slug": "zabbix",
+  "name": "Zabbix",
+  "description": "Zabbix is an open-source enterprise-grade monitoring platform for networks, servers, virtual machines, and cloud services. This template includes PostgreSQL, Nginx frontend, SNMP traps, and Java gateway.",
+  "category": "monitoring",
+  "tags": [
+    "monitoring",
+    "infrastructure",
+    "observability",
+    "alerting"
+  ],
+  "docs": "https://www.zabbix.com/documentation/current/en/manual/installation/containers",
+  "version": "7.4",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/zabbix",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "zabbix"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "zabbix"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "PHP_TZ",
+      "value": "UTC"
+    },
+    {
+      "name": "ZBX_SERVER_NAME",
+      "value": "Dokploy Zabbix Monitoring"
+    }
+  ],
+  "web": [
+    {
+      "service": "zabbix-web-nginx-pgsql",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

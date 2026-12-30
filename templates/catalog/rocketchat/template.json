@@ -1,0 +1,80 @@
+{
+  "slug": "rocketchat",
+  "name": "Rocketchat",
+  "description": "Self-hosted, secure and highly customizable open-source communication platform for organizations with sophisticated security and privacy concerns.",
+  "category": "messaging",
+  "tags": [
+    "rocketchat",
+    "chat",
+    "communication",
+    "privacy",
+    "mongodb",
+    "open",
+    "source"
+  ],
+  "docs": "https://github.com/RocketChat/Rocket.Chat",
+  "version": "9.0.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/rocketchat.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_ROCKETCHAT",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_ROCKETCHAT_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ROCKETCHAT}"
+    },
+    {
+      "name": "MONGODB_ADVERTISED_HOSTNAME",
+      "make": "input",
+      "value": "mongodb"
+    },
+    {
+      "name": "MONGODB_INITIAL_PRIMARY_PORT_NUMBER",
+      "make": "input",
+      "value": "27017"
+    },
+    {
+      "name": "MONGODB_DATABASE",
+      "make": "input",
+      "value": "rocketchat"
+    },
+    {
+      "name": "MONGODB_REPLICA_SET_NAME",
+      "make": "input",
+      "value": "rs0"
+    },
+    {
+      "name": "SERVICE_URL_ROCKETCHAT",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ROCKETCHAT}"
+    },
+    {
+      "name": "REG_TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_URL",
+      "make": "input",
+      "value": "test@example.com"
+    }
+  ],
+  "web": [
+    {
+      "service": "rocketchat",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_ROCKETCHAT",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/rocketchat"
+  }
+}

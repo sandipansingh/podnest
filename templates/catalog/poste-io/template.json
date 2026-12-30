@@ -1,0 +1,50 @@
+{
+  "slug": "poste-io",
+  "name": "Poste.io",
+  "description": "Complete mail server solution with SMTP, IMAP, POP3, antispam, antivirus, web administration and webmail client.",
+  "category": "email",
+  "tags": [
+    "email",
+    "mail-server",
+    "smtp",
+    "imap",
+    "pop3",
+    "antispam",
+    "antivirus",
+    "webmail"
+  ],
+  "docs": "https://poste.io/doc/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/poste.io",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "TZ",
+      "value": "UTC"
+    },
+    {
+      "name": "DOMAIN",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "mailserver",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

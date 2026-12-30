@@ -1,0 +1,9 @@
+# Changed by Podnest's converter from dokploy blueprints/homepage (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  homepage:
+    image: ghcr.io/gethomepage/homepage:v1.13.1
+    restart: unless-stopped
+    expose:
+      - 3000
+    volumes:
+      - ./files/homepage-config:/app/config

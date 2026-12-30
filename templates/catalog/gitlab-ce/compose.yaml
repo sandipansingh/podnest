@@ -1,0 +1,24 @@
+# Changed by Podnest's converter from dokploy blueprints/gitlab-ce (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  gitlab:
+    image: gitlab/gitlab-ce:19.1.2-ce.0
+    restart: unless-stopped
+    shm_size: 256m
+    environment:
+      GITLAB_OMNIBUS_CONFIG: |
+        external_url 'http://${GITLAB_HOST}'
+        nginx['listen_port'] = 80
+        nginx['listen_https'] = false
+        gitlab_rails['initial_root_password'] = '${GITLAB_ROOT_PASSWORD}'
+        gitlab_rails['gitlab_email_enabled'] = false
+        puma['worker_processes'] = 0
+        sidekiq['concurrency'] = 10
+        prometheus_monitoring['enable'] = false
+    volumes:
+      - gitlab_config:/etc/gitlab
+      - gitlab_logs:/var/log/gitlab
+      - gitlab_data:/var/opt/gitlab
+volumes:
+  gitlab_config: null
+  gitlab_logs: null
+  gitlab_data: null

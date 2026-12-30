@@ -1,0 +1,50 @@
+{
+  "slug": "docling-serve",
+  "name": "Docling Serve",
+  "description": "Running Docling as an API service for document processing and conversion with AI-powered capabilities.",
+  "category": "document-processing",
+  "tags": [
+    "document-processing",
+    "api",
+    "ai",
+    "conversion",
+    "pdf",
+    "office"
+  ],
+  "docs": "https://github.com/docling-project/docling-serve/blob/main/docs/README.md",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/docling-serve",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "DOCLING_SERVE_ENABLE_UI",
+      "value": "1"
+    },
+    {
+      "name": "DOCLING_SERVE_HOST",
+      "value": "0.0.0.0"
+    },
+    {
+      "name": "DOCLING_SERVE_PORT",
+      "value": "5001"
+    }
+  ],
+  "web": [
+    {
+      "service": "docling-serve",
+      "port": 5001,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

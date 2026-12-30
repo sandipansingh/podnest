@@ -1,0 +1,88 @@
+{
+  "slug": "gotify",
+  "name": "Gotify",
+  "description": "Gotify is an open-source self-hosted notification server.",
+  "category": "messaging",
+  "tags": [
+    "productivity",
+    "notification",
+    "collaboration"
+  ],
+  "docs": "https://gotify.net/docs/install",
+  "version": "3.1.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/gotify.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_GOTIFY",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_GOTIFY_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_GOTIFY}"
+    },
+    {
+      "name": "GOTIFY_USERNAME",
+      "make": "input",
+      "value": "admin"
+    },
+    {
+      "name": "SERVICE_PASSWORD_GOTIFY",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "GOTIFY_DATABASE_DIALECT",
+      "make": "input",
+      "value": "sqlite3"
+    },
+    {
+      "name": "GOTIFY_DATABASE_CONNECTION",
+      "make": "input",
+      "value": "data/gotify.db"
+    },
+    {
+      "name": "GOTIFY_PASSSTRENGTH",
+      "make": "input",
+      "value": "10"
+    },
+    {
+      "name": "GOTIFY_UPLOADEDIMAGESDIR",
+      "make": "input",
+      "value": "data/images"
+    },
+    {
+      "name": "GOTIFY_PLUGINSDIR",
+      "make": "input",
+      "value": "data/plugins"
+    },
+    {
+      "name": "GOTIFY_SERVER_PORT",
+      "make": "input",
+      "value": "80"
+    },
+    {
+      "name": "GOTIFY_REGISTRATION",
+      "make": "input",
+      "value": "false"
+    }
+  ],
+  "web": [
+    {
+      "service": "gotify",
+      "port": 80,
+      "domain": "SERVICE_FQDN_GOTIFY",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/gotify"
+  }
+}

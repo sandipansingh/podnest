@@ -1,0 +1,79 @@
+{
+  "slug": "shopnex",
+  "name": "ShopNex",
+  "description": "Open-source ecommerce platform with an admin, hosted checkout, storefront and Stripe payments, all configured from the browser.",
+  "category": "ecommerce",
+  "tags": [
+    "ecommerce",
+    "self-hosted",
+    "storefront"
+  ],
+  "docs": "https://docs.shopnex.ai/docs/self-hosting/dokploy",
+  "version": "v0.13.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/shopnex",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "stripe_domain",
+      "make": "domain"
+    },
+    {
+      "name": "auth_secret",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "shopnex_secret",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "APP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "STRIPE_APP_URL",
+      "value": "${PODNEST_SCHEME}://${stripe_domain}"
+    },
+    {
+      "name": "SHOPNEX_VERSION",
+      "value": "v0.13.1"
+    },
+    {
+      "name": "BETTER_AUTH_SECRET",
+      "value": "${auth_secret}"
+    },
+    {
+      "name": "SHOPNEX_SECRET",
+      "value": "${shopnex_secret}"
+    },
+    {
+      "name": "DEFAULT_SHOP_NAME",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "shopnex",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    },
+    {
+      "service": "stripe",
+      "port": 4600,
+      "domain": "stripe_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,35 @@
+{
+  "slug": "bludit",
+  "name": "Bludit",
+  "description": "Bludit is a flat-file CMS - a fast, simple and extensible content management system and blog engine that stores everything in JSON files, with no database to manage.",
+  "category": "cms",
+  "tags": [
+    "cms",
+    "blog",
+    "website"
+  ],
+  "docs": "https://docs.bludit.com/",
+  "version": "3.20.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/bludit",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "bludit",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

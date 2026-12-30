@@ -1,0 +1,130 @@
+{
+  "slug": "adventurelog",
+  "name": "AdventureLog",
+  "description": "AdventureLog is an open-source activity tracker with maps, journaling, and Strava integration.",
+  "category": "activity",
+  "tags": [
+    "activity",
+    "maps",
+    "django",
+    "react",
+    "postgres"
+  ],
+  "docs": "https://adventurelog.app/docs/intro/adventurelog_overview.html",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/adventurelog",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "frontend_domain",
+      "make": "domain"
+    },
+    {
+      "name": "backend_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "secret_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "admin_username",
+      "value": "admin"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 12
+    },
+    {
+      "name": "admin_email",
+      "make": "email"
+    },
+    {
+      "name": "PGHOST",
+      "value": "db"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "adventure"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "adventure"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "SECRET_KEY",
+      "value": "${secret_key}"
+    },
+    {
+      "name": "DJANGO_ADMIN_USERNAME",
+      "value": "${admin_username}"
+    },
+    {
+      "name": "DJANGO_ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    },
+    {
+      "name": "DJANGO_ADMIN_EMAIL",
+      "value": "${admin_email}"
+    },
+    {
+      "name": "DEBUG",
+      "value": "False"
+    },
+    {
+      "name": "CSRF_TRUSTED_ORIGINS",
+      "value": "${PODNEST_SCHEME}://${backend_domain},${PODNEST_SCHEME}://${frontend_domain}"
+    },
+    {
+      "name": "FRONTEND_URL",
+      "value": "${PODNEST_SCHEME}://${frontend_domain}"
+    },
+    {
+      "name": "PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${backend_domain}"
+    },
+    {
+      "name": "PUBLIC_SERVER_URL",
+      "value": "${backend_domain}"
+    },
+    {
+      "name": "ORIGIN",
+      "value": "${PODNEST_SCHEME}://${frontend_domain}"
+    },
+    {
+      "name": "BODY_SIZE_LIMIT",
+      "value": "Infinity"
+    }
+  ],
+  "web": [
+    {
+      "service": "web",
+      "port": 3000,
+      "domain": "frontend_domain",
+      "path": "/"
+    },
+    {
+      "service": "server",
+      "port": 80,
+      "domain": "backend_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,60 @@
+{
+  "slug": "joplin-server",
+  "name": "Joplin Server",
+  "description": "Joplin Server is the sync backend for the Joplin note-taking app. Self-host it on your own server with Dokploy, which deploys Joplin Server as a Docker Compose service in a few clicks.",
+  "category": "notes",
+  "tags": [
+    "notes",
+    "sync",
+    "productivity"
+  ],
+  "docs": "https://github.com/laurent22/joplin/tree/dev/packages/server",
+  "version": "3.7.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/joplin-server",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "APP_BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "APP_PORT",
+      "value": "22300"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "joplin"
+    },
+    {
+      "name": "POSTGRES_DATABASE",
+      "value": "joplin"
+    }
+  ],
+  "web": [
+    {
+      "service": "joplin-server",
+      "port": 22300,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

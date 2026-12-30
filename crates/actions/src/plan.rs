@@ -162,16 +162,15 @@ async fn find(
 
 /// Only a person decides. Otherwise an AI could approve its own plan with a key.
 fn require_person(actor: &Actor, access: &Access, target: &Target) -> Result<(), Stop> {
-    let nobody = Access::default();
     let person = matches!(actor.kind, ActorKind::Person | ActorKind::System);
-    match require(if person { access } else { &nobody }, APPROVE, APPROVE, target) {
-        // Members of the team are told what is missing, also when it is a key that asks.
-        Err(Stop::Refused { event, target, .. }) if access.sees_team(&target.team_id) => {
-            let error = Error::Forbidden { permission: APPROVE.to_owned() };
-            Err(Stop::Refused { event, target, error })
-        }
-        other => other,
+    if person || !access.sees_team(&target.team_id) {
+        return require(access, APPROVE, APPROVE, target);
     }
+    Err(Stop::Refused {
+        event: format!("{APPROVE}.refused"),
+        target: Box::new(target.clone()),
+        error: Error::Forbidden { permission: APPROVE.to_owned() },
+    })
 }
 
 fn plan_target(plan: &plans::Model) -> Target {

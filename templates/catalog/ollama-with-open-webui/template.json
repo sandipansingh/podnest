@@ -1,0 +1,42 @@
+{
+  "slug": "ollama-with-open-webui",
+  "name": "Ollama With Open Webui",
+  "description": "Ollama with Open Web UI integrates AI model deployment with a user-friendly interface.",
+  "category": "ai",
+  "tags": [
+    "ollama",
+    "ai",
+    "models",
+    "deployment",
+    "open-web-ui",
+    "integration"
+  ],
+  "docs": "https://docs.openwebui.com",
+  "version": "v0.13.3",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/ollama-with-open-webui.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_OLLAMA",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_OLLAMA_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_OLLAMA}"
+    }
+  ],
+  "web": [
+    {
+      "service": "open-webui",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_OLLAMA",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

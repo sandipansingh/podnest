@@ -1,0 +1,105 @@
+{
+  "slug": "usesend",
+  "name": "Usesend",
+  "description": "Usesend is an open-source alternative to Resend, Sendgrid, Mailgun and Postmark etc.",
+  "category": "email",
+  "tags": [
+    "resend",
+    "mailer",
+    "marketing emails",
+    "transaction emails",
+    "self-hosting",
+    "postmark"
+  ],
+  "docs": "https://docs.usesend.com/self-hosting/overview",
+  "version": "v1.10.3",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/usesend.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_USESEND",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_USESEND_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_USESEND}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_DB_POSTGRES",
+      "make": "input",
+      "value": "usesend"
+    },
+    {
+      "name": "SERVICE_URL_USESEND",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_USESEND}"
+    },
+    {
+      "name": "SERVICE_BASE64_64_NEXTAUTHSECRET",
+      "make": "string",
+      "length": 64
+    },
+    {
+      "name": "AWS_ACCESS_KEY",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "AWS_SECRET_KEY",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "AWS_DEFAULT_REGION",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "GITHUB_ID",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "GITHUB_SECRET",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "NEXT_PUBLIC_IS_CLOUD",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "API_RATE_LIMIT",
+      "make": "input",
+      "value": "1"
+    }
+  ],
+  "web": [
+    {
+      "service": "usesend",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_USESEND",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/usesend"
+  }
+}

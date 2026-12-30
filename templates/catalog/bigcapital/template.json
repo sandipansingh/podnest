@@ -1,0 +1,430 @@
+{
+  "slug": "bigcapital",
+  "name": "BigCapital",
+  "description": "BigCapital is a great open source alternative to QuickBooks. A comprehensive accounting and financial management system for businesses.",
+  "category": "accounting",
+  "tags": [
+    "accounting",
+    "finance",
+    "bookkeeping",
+    "quickbooks",
+    "erp",
+    "business"
+  ],
+  "docs": "https://github.com/bigcapitalhq/bigcapital",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/bigcapital",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "base_url",
+      "value": "https://${main_domain}"
+    },
+    {
+      "name": "db_user",
+      "value": "bigcapital"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "db_root_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "db_charset",
+      "value": "utf8mb4"
+    },
+    {
+      "name": "system_db_name",
+      "value": "bigcapital"
+    },
+    {
+      "name": "tenant_db_name_prefix",
+      "value": "bigcapital_tenant_"
+    },
+    {
+      "name": "jwt_secret",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "mail_host",
+      "value": ""
+    },
+    {
+      "name": "mail_username",
+      "value": ""
+    },
+    {
+      "name": "mail_password",
+      "value": ""
+    },
+    {
+      "name": "mail_port",
+      "value": "587"
+    },
+    {
+      "name": "mail_secure",
+      "value": "false"
+    },
+    {
+      "name": "mail_from_name",
+      "value": "BigCapital"
+    },
+    {
+      "name": "mail_from_address",
+      "value": "noreply@${main_domain}"
+    },
+    {
+      "name": "agendash_auth_user",
+      "value": "admin"
+    },
+    {
+      "name": "agendash_auth_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "signup_disabled",
+      "value": "false"
+    },
+    {
+      "name": "signup_allowed_domains",
+      "value": ""
+    },
+    {
+      "name": "signup_allowed_emails",
+      "value": ""
+    },
+    {
+      "name": "signup_email_confirmation",
+      "value": "false"
+    },
+    {
+      "name": "gotenberg_url",
+      "value": "http://gotenberg:9000"
+    },
+    {
+      "name": "gotenberg_docs_url",
+      "value": "http://gotenberg:9000"
+    },
+    {
+      "name": "exchange_rate_service",
+      "value": "openexchangerates"
+    },
+    {
+      "name": "open_exchange_rate_app_id",
+      "value": ""
+    },
+    {
+      "name": "banking_connect",
+      "value": "false"
+    },
+    {
+      "name": "plaid_env",
+      "value": "sandbox"
+    },
+    {
+      "name": "plaid_client_id",
+      "value": ""
+    },
+    {
+      "name": "plaid_secret",
+      "value": ""
+    },
+    {
+      "name": "plaid_link_webhook",
+      "value": ""
+    },
+    {
+      "name": "lemonsqueezy_api_key",
+      "value": ""
+    },
+    {
+      "name": "lemonsqueezy_store_id",
+      "value": ""
+    },
+    {
+      "name": "lemonsqueezy_webhook_secret",
+      "value": ""
+    },
+    {
+      "name": "hosted_on_bigcapital_cloud",
+      "value": "false"
+    },
+    {
+      "name": "new_relic_distributed_tracing_enabled",
+      "value": "false"
+    },
+    {
+      "name": "new_relic_log",
+      "value": "false"
+    },
+    {
+      "name": "new_relic_ai_monitoring_enabled",
+      "value": "false"
+    },
+    {
+      "name": "new_relic_custom_insights_events_max_samples_stored",
+      "value": "10000"
+    },
+    {
+      "name": "new_relic_span_events_max_samples_stored",
+      "value": "10000"
+    },
+    {
+      "name": "new_relic_license_key",
+      "value": ""
+    },
+    {
+      "name": "new_relic_app_name",
+      "value": "BigCapital"
+    },
+    {
+      "name": "s3_region",
+      "value": ""
+    },
+    {
+      "name": "s3_access_key_id",
+      "value": ""
+    },
+    {
+      "name": "s3_secret_access_key",
+      "value": ""
+    },
+    {
+      "name": "s3_endpoint",
+      "value": ""
+    },
+    {
+      "name": "s3_bucket",
+      "value": ""
+    },
+    {
+      "name": "MAIL_HOST",
+      "value": "${mail_host}"
+    },
+    {
+      "name": "MAIL_USERNAME",
+      "value": "${mail_username}"
+    },
+    {
+      "name": "MAIL_PASSWORD",
+      "value": "${mail_password}"
+    },
+    {
+      "name": "MAIL_PORT",
+      "value": "${mail_port}"
+    },
+    {
+      "name": "MAIL_SECURE",
+      "value": "${mail_secure}"
+    },
+    {
+      "name": "MAIL_FROM_NAME",
+      "value": "${mail_from_name}"
+    },
+    {
+      "name": "MAIL_FROM_ADDRESS",
+      "value": "${mail_from_address}"
+    },
+    {
+      "name": "DB_HOST",
+      "value": "mysql"
+    },
+    {
+      "name": "DB_USER",
+      "value": "${db_user}"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "DB_CHARSET",
+      "value": "${db_charset}"
+    },
+    {
+      "name": "SYSTEM_DB_NAME",
+      "value": "${system_db_name}"
+    },
+    {
+      "name": "TENANT_DB_NAME_PERFIX",
+      "value": "${tenant_db_name_prefix}"
+    },
+    {
+      "name": "JWT_SECRET",
+      "value": "${jwt_secret}"
+    },
+    {
+      "name": "MONGODB_DATABASE_URL",
+      "value": "mongodb://mongo/bigcapital"
+    },
+    {
+      "name": "BASE_URL",
+      "value": "${base_url}"
+    },
+    {
+      "name": "AGENDASH_AUTH_USER",
+      "value": "${agendash_auth_user}"
+    },
+    {
+      "name": "AGENDASH_AUTH_PASSWORD",
+      "value": "${agendash_auth_password}"
+    },
+    {
+      "name": "SIGNUP_DISABLED",
+      "value": "${signup_disabled}"
+    },
+    {
+      "name": "SIGNUP_ALLOWED_DOMAINS",
+      "value": "${signup_allowed_domains}"
+    },
+    {
+      "name": "SIGNUP_ALLOWED_EMAILS",
+      "value": "${signup_allowed_emails}"
+    },
+    {
+      "name": "SIGNUP_EMAIL_CONFIRMATION",
+      "value": "${signup_email_confirmation}"
+    },
+    {
+      "name": "GOTENBERG_URL",
+      "value": "${gotenberg_url}"
+    },
+    {
+      "name": "GOTENBERG_DOCS_URL",
+      "value": "${gotenberg_docs_url}"
+    },
+    {
+      "name": "EXCHANGE_RATE_SERVICE",
+      "value": "${exchange_rate_service}"
+    },
+    {
+      "name": "OPEN_EXCHANGE_RATE_APP_ID",
+      "value": "${open_exchange_rate_app_id}"
+    },
+    {
+      "name": "BANKING_CONNECT",
+      "value": "${banking_connect}"
+    },
+    {
+      "name": "PLAID_ENV",
+      "value": "${plaid_env}"
+    },
+    {
+      "name": "PLAID_CLIENT_ID",
+      "value": "${plaid_client_id}"
+    },
+    {
+      "name": "PLAID_SECRET",
+      "value": "${plaid_secret}"
+    },
+    {
+      "name": "PLAID_LINK_WEBHOOK",
+      "value": "${plaid_link_webhook}"
+    },
+    {
+      "name": "LEMONSQUEEZY_API_KEY",
+      "value": "${lemonsqueezy_api_key}"
+    },
+    {
+      "name": "LEMONSQUEEZY_STORE_ID",
+      "value": "${lemonsqueezy_store_id}"
+    },
+    {
+      "name": "LEMONSQUEEZY_WEBHOOK_SECRET",
+      "value": "${lemonsqueezy_webhook_secret}"
+    },
+    {
+      "name": "HOSTED_ON_BIGCAPITAL_CLOUD",
+      "value": "${hosted_on_bigcapital_cloud}"
+    },
+    {
+      "name": "NEW_RELIC_DISTRIBUTED_TRACING_ENABLED",
+      "value": "${new_relic_distributed_tracing_enabled}"
+    },
+    {
+      "name": "NEW_RELIC_LOG",
+      "value": "${new_relic_log}"
+    },
+    {
+      "name": "NEW_RELIC_AI_MONITORING_ENABLED",
+      "value": "${new_relic_ai_monitoring_enabled}"
+    },
+    {
+      "name": "NEW_RELIC_CUSTOM_INSIGHTS_EVENTS_MAX_SAMPLES_STORED",
+      "value": "${new_relic_custom_insights_events_max_samples_stored}"
+    },
+    {
+      "name": "NEW_RELIC_SPAN_EVENTS_MAX_SAMPLES_STORED",
+      "value": "${new_relic_span_events_max_samples_stored}"
+    },
+    {
+      "name": "NEW_RELIC_LICENSE_KEY",
+      "value": "${new_relic_license_key}"
+    },
+    {
+      "name": "NEW_RELIC_APP_NAME",
+      "value": "${new_relic_app_name}"
+    },
+    {
+      "name": "S3_REGION",
+      "value": "${s3_region}"
+    },
+    {
+      "name": "S3_ACCESS_KEY_ID",
+      "value": "${s3_access_key_id}"
+    },
+    {
+      "name": "S3_SECRET_ACCESS_KEY",
+      "value": "${s3_secret_access_key}"
+    },
+    {
+      "name": "S3_ENDPOINT",
+      "value": "${s3_endpoint}"
+    },
+    {
+      "name": "S3_BUCKET",
+      "value": "${s3_bucket}"
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "value": "${system_db_name}"
+    },
+    {
+      "name": "MYSQL_USER",
+      "value": "${db_user}"
+    },
+    {
+      "name": "MYSQL_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "MYSQL_ROOT_PASSWORD",
+      "value": "${db_root_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "webapp",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

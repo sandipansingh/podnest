@@ -1,0 +1,35 @@
+{
+  "slug": "postgresus",
+  "name": "Postgresus",
+  "description": "Deprecated: the project was renamed to Databasus, use the Databasus template instead. Free, open source and self-hosted solution for automated PostgreSQL backups, frozen at its final release",
+  "category": "postgres",
+  "tags": [
+    "postgres",
+    "backup",
+    "s3"
+  ],
+  "docs": "https://databasus.com",
+  "version": "v2.15.3",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/postgresus",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "postgresus",
+      "port": 4005,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

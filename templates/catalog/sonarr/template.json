@@ -1,0 +1,52 @@
+{
+  "slug": "sonarr",
+  "name": "Sonarr",
+  "description": "Sonarr⁠ (formerly NZBdrone) is a PVR for usenet and bittorrent users. It can monitor multiple RSS feeds for new episodes of your favorite shows and will grab, sort and rename them. It can also be configured to automatically upgrade the quality of files already downloaded when a better quality format becomes available.",
+  "category": "media",
+  "tags": [
+    "media",
+    "server",
+    "tv"
+  ],
+  "docs": "https://hub.docker.com/r/linuxserver/sonarr",
+  "version": "4.0.20.3014-ls5",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/sonarr.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_SONARR",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_SONARR_8989",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_SONARR}"
+    },
+    {
+      "name": "SERVICE_URL_SONARR",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_SONARR}"
+    },
+    {
+      "name": "TZ",
+      "make": "input",
+      "value": "America/Toronto"
+    }
+  ],
+  "web": [
+    {
+      "service": "sonarr",
+      "port": 8989,
+      "domain": "SERVICE_FQDN_SONARR",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/sonarr"
+  }
+}

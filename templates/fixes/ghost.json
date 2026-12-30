@@ -1,0 +1,1 @@
+{ "compose": { "services": { "ghost": { "environment": { "server__host": "0.0.0.0" } } } } }

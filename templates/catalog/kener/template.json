@@ -1,0 +1,65 @@
+{
+  "slug": "kener",
+  "name": "Kener",
+  "description": "Kener is an open-source status page system for monitoring and alerting. It provides a modern interface for tracking service uptime and sending notifications.",
+  "category": "monitoring",
+  "tags": [
+    "monitoring",
+    "status-page",
+    "alerting",
+    "self-hosted"
+  ],
+  "docs": "https://kener.ing/docs/",
+  "version": "4.2.3",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/kener",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "KENER_SECRET_KEY",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "TZ",
+      "value": "Etc/UTC"
+    },
+    {
+      "name": "ORIGIN",
+      "value": "http://localhost:3000"
+    },
+    {
+      "name": "REDIS_URL",
+      "value": "redis://redis:6379"
+    },
+    {
+      "name": "DATABASE_URL",
+      "value": "sqlite://./database/kener.sqlite.db"
+    },
+    {
+      "name": "RESEND_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "RESEND_SENDER_EMAIL",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "kener",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -118,11 +118,15 @@ impl Http {
                 "/errors/0",
                 "/error_description",
                 "/message",
+                "/messages/0",
                 "/error",
             ]
             .iter()
             .find_map(|place| json.pointer(place)?.as_str().map(str::to_owned))?,
-            Err(_) => String::from_utf8_lossy(&body).into_owned(),
+            Err(_) => {
+                let text = String::from_utf8_lossy(&body);
+                xml_message(&text).unwrap_or_else(|| text.into_owned())
+            }
         };
         let text = self.without_settings(text.trim());
         (!text.is_empty() && !text.starts_with('<')).then(|| text.chars().take(300).collect())
@@ -132,6 +136,14 @@ impl Http {
         let values = self.settings.iter().map(Secret::expose).filter(|value| !value.is_empty());
         values.fold(text.to_owned(), |text, value| text.replace(value, "***"))
     }
+}
+
+/// The error text of S3, Route 53 and others that answer in XML.
+fn xml_message(xml: &str) -> Option<String> {
+    let text = xml.split_once("<Message>")?.1.split_once("</Message>")?.0;
+    // `&amp;` comes last, so that nothing is decoded twice.
+    let marks = [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&amp;", "&")];
+    Some(marks.iter().fold(text.to_owned(), |text, (from, to)| text.replace(from, to)))
 }
 
 /// Adds parts to the path of an address. Each stays one part, whatever it holds.
@@ -199,7 +211,13 @@ mod tests {
             (r#"{"errors":["disk is full"]}"#, "disk is full"),
             (r#"{"message":"wrong size"}"#, "wrong size"),
             (r#"{"error":"invalid_grant","error_description":"code expired"}"#, "code expired"),
+            (r#"{"messages":["no such project"],"success":false}"#, "no such project"),
             ("entry too far behind", "entry too far behind"),
+            (
+                "<?xml version=\"1.0\"?><Error><Code>X</Code>\
+                 <Message>The key &quot;hunter2&quot; &amp;lt; is wrong</Message></Error>",
+                "The key \"***\" &lt; is wrong",
+            ),
         ] {
             let error = answer(400, body).await;
             assert!(error.public_message().contains(expected), "{error}");

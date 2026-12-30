@@ -1,0 +1,16 @@
+# Changed by Podnest's converter from dokploy blueprints/opengist (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  opengist:
+    image: ghcr.io/thomiceli/opengist:1
+    restart: unless-stopped
+    expose:
+      - 6157
+      - 2222
+    volumes:
+      - opengist-data:/opengist
+    environment:
+      - UID=${UID}
+      - GID=${GID}
+      - OG_LOG_LEVEL=${OG_LOG_LEVEL}
+volumes:
+  opengist-data: {}

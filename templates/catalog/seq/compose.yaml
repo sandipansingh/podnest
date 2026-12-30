@@ -1,0 +1,15 @@
+# Changed by Podnest's converter from dokploy blueprints/seq (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  seq:
+    image: datalust/seq:2025.2
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: Y
+      SEQ_API_CANONICALURI: ${SEQ_API_CANONICALURI}
+      SEQ_FIRSTRUN_ADMINPASSWORD: ${SEQ_FIRSTRUN_ADMINPASSWORD}
+    expose:
+      - "80"
+    volumes:
+      - seq-data:/data
+volumes:
+  seq-data: {}

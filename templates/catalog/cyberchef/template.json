@@ -1,0 +1,46 @@
+{
+  "slug": "cyberchef",
+  "name": "Cyberchef",
+  "description": "The Cyber Swiss Army Knife - a web app for encryption, encoding, compression and data analysis",
+  "category": "security",
+  "tags": [
+    "encryption",
+    "encoding",
+    "compression",
+    "data analysis",
+    "tools",
+    "development"
+  ],
+  "docs": "https://github.com/gchq/CyberChef",
+  "version": "11.5.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/cyberchef.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_CYBERCHEF",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_CYBERCHEF_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_CYBERCHEF}"
+    }
+  ],
+  "web": [
+    {
+      "service": "cyberchef",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_CYBERCHEF",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/cyberchef"
+  }
+}

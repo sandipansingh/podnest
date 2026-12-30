@@ -1,0 +1,49 @@
+{
+  "slug": "marimo",
+  "name": "Marimo",
+  "description": "An open-source reactive notebook for Python — reproducible, git-friendly, SQL built-in, executable as a script, and shareable as an app.",
+  "category": "devtools",
+  "tags": [
+    "notebook",
+    "python",
+    "data",
+    "analysis"
+  ],
+  "docs": "https://marimo.io/",
+  "version": "0.25.2-sql",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/marimo.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_MARIMO",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_MARIMO_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_MARIMO}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_MARIMO",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "marimo",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_MARIMO",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/marimo"
+  }
+}

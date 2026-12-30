@@ -14,7 +14,7 @@ They win over your own assumptions. [docs/data-model.md](docs/data-model.md) and
 
 ## Commands
 
-`make dev` and `make api` say "not built yet" until the later tasks of the
+`make dev` says "not built yet" until the later tasks of the
 [foundation plan](docs/plans/foundation.md) are merged.
 
 | Command | Does |

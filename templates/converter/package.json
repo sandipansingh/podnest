@@ -1,0 +1,22 @@
+{
+  "name": "podnest-templates-converter",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --test 'test/*.test.ts'",
+    "convert": "node src/cli.ts convert",
+    "check": "node src/cli.ts check",
+    "types": "tsc -p ."
+  },
+  "dependencies": {
+    "smol-toml": "1.9.1",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^7.1.2"
+  }
+}

@@ -4,18 +4,19 @@
 //! takes. Each piece of a file is signed together with its checksum, so the server refuses one that
 //! was damaged on the way.
 
-use std::{io, sync::Arc, time::Duration};
+use std::{
+    io,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 
 use async_trait::async_trait;
 use bytes::{Bytes, BytesMut};
 use chrono::{DateTime, Utc};
 use futures_util::stream;
-use hmac::{Hmac, KeyInit, Mac};
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-use podnest_core::{Error, Result, Secret};
+use podnest_core::{Error, Result};
 use reqwest::{Method, RequestBuilder, Response};
 use serde::{Deserialize, de::DeserializeOwned};
-use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
 use tokio_util::io::StreamReader;
 use url::Url;
@@ -23,6 +24,7 @@ use url::Url;
 use super::{BackupStore, BoxRead, StoredFile, check_name};
 use crate::{
     Field, Label, Provider, Settings,
+    aws::{Signer, set_query},
     http::{Http, join},
     settings::Read,
 };
@@ -81,21 +83,16 @@ const PIECE_SIZE: u64 = 8 * MIB as u64;
 /// How often a request is sent before giving up.
 const TRIES: u32 = 5;
 
-/// All but the characters that a signed address leaves as they are.
-const ENCODE: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~');
-
 struct S3(Arc<Bucket>);
 
 struct Bucket {
     http: Http,
     /// Where the bucket's server is.
     url: Url,
-    region: String,
+    signer: Signer,
     name: String,
     /// Empty, or ends with `/`.
     folder: String,
-    access_key: Secret,
-    secret_key: Secret,
     part_size: usize,
     piece_size: u64,
     /// The wait before the second try. It doubles each time.
@@ -139,8 +136,12 @@ struct Upload {
 }
 
 impl Bucket {
-    fn new(settings: Settings) -> Result<Self> {
-        let text = |id| settings.optional(id).map(|value| value.expose().trim().to_owned());
+    fn new(mut settings: Settings) -> Result<Self> {
+        // As they are sent, so that `Http` finds them in errors.
+        for value in settings.values_mut() {
+            *value = value.expose().trim().into();
+        }
+        let text = |id| settings.optional(id).map(|value| value.expose().to_owned());
         let one_name = |id: &str, value: &str| {
             if check_name(value).is_err() || value.contains('/') {
                 let message = "Only letters, digits, dots, - and _ are allowed here.";
@@ -161,7 +162,7 @@ impl Bucket {
                 return Err(Error::invalid("region", "Amazon S3 needs the bucket's region."));
             }
         };
-        let name = settings.need("bucket")?.expose().trim().to_owned();
+        let name = settings.need("bucket")?.expose().to_owned();
         one_name("bucket", &name)?;
 
         let mut folder = text("folder").unwrap_or_default().trim_matches('/').to_owned();
@@ -184,11 +185,15 @@ impl Bucket {
         Ok(Self {
             http: Http::new("S3 storage", &settings)?,
             url,
-            region: region.unwrap_or_else(|| "us-east-1".into()),
+            signer: Signer {
+                access_key_id: settings.need("access_key")?,
+                secret_access_key: settings.need("secret_key")?,
+                session_token: None,
+                region: region.unwrap_or_else(|| "us-east-1".into()),
+                service: "s3",
+            },
             name,
             folder,
-            access_key: settings.need("access_key")?.expose().trim().into(),
-            secret_key: settings.need("secret_key")?.expose().trim().into(),
             part_size,
             piece_size: PIECE_SIZE,
             pause: Duration::from_secs(1),
@@ -201,31 +206,7 @@ impl Bucket {
         Ok(format!("{}{name}", self.folder))
     }
 
-    /// The value of the header `Authorization`, version 4 of Amazon's signature.
-    fn sign(&self, method: &Method, url: &Url, time: &str, checksum: &str) -> String {
-        const SIGNED: &str = "host;x-amz-content-sha256;x-amz-date";
-        let path = url.path();
-        let query = url.query().unwrap_or_default();
-        let host = host(url);
-        let request = format!(
-            "{method}\n{path}\n{query}\nhost:{host}\nx-amz-content-sha256:{checksum}\n\
-             x-amz-date:{time}\n\n{SIGNED}\n{checksum}"
-        );
-        let date = &time[..8];
-        let scope = format!("{date}/{}/s3/aws4_request", self.region);
-        let text = format!("AWS4-HMAC-SHA256\n{time}\n{scope}\n{}", sha256(request.as_bytes()));
-        let first = format!("AWS4{}", self.secret_key.expose()).into_bytes();
-        let key = [date, &self.region, "s3", "aws4_request"]
-            .iter()
-            .fold(first, |key, part| hmac(&key, part.as_bytes()));
-        format!(
-            "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={SIGNED}, Signature={}",
-            self.access_key.expose(),
-            hex::encode(hmac(&key, text.as_bytes()))
-        )
-    }
-
-    /// An empty `key` means the bucket itself. The query must be sorted by name.
+    /// An empty `key` means the bucket itself.
     fn request(
         &self,
         method: Method,
@@ -235,24 +216,12 @@ impl Bucket {
     ) -> Result<RequestBuilder> {
         let parts = key.split('/').filter(|part| !part.is_empty());
         let mut url = join(&self.url, [self.name.as_str()].into_iter().chain(parts))?;
-        let encode = |text| utf8_percent_encode(text, ENCODE);
-        let query: Vec<_> =
-            query.iter().map(|(name, value)| format!("{name}={}", encode(value))).collect();
-        url.set_query((!query.is_empty()).then(|| query.join("&")).as_deref());
-
-        let time = Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
-        let checksum = sha256(&body);
-        let signature = self.sign(&method, &url, &time, &checksum);
+        set_query(&mut url, query);
+        let headers = self.signer.sign(&method, &url, &[], &body, SystemTime::now());
         // A slow line still gets 50 KB a second through.
         let patience = Duration::from_secs(60 + body.len() as u64 / 50_000);
-        Ok(self
-            .http
-            .request(method, url)
-            .header("authorization", signature)
-            .header("x-amz-content-sha256", checksum)
-            .header("x-amz-date", time)
-            .timeout(patience)
-            .body(body))
+        let request = self.http.request(method, url).timeout(patience).body(body);
+        Ok(headers.into_iter().fold(request, |request, (name, value)| request.header(name, value)))
     }
 
     async fn ask(
@@ -396,21 +365,6 @@ impl Bucket {
     }
 }
 
-fn host(url: &Url) -> String {
-    let host = url.host_str().unwrap_or_default();
-    url.port().map_or_else(|| host.to_owned(), |port| format!("{host}:{port}"))
-}
-
-fn sha256(bytes: &[u8]) -> String {
-    hex::encode(Sha256::digest(bytes))
-}
-
-fn hmac(key: &[u8], text: &[u8]) -> Vec<u8> {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC takes a key of any length");
-    mac.update(text);
-    mac.finalize().into_bytes().to_vec()
-}
-
 /// Reads until the part is full. It is only shorter, or empty, at the end of the data.
 async fn read_part(data: &mut BoxRead, size: usize) -> io::Result<Bytes> {
     let mut part = BytesMut::with_capacity(size);
@@ -505,7 +459,7 @@ impl BackupStore for S3 {
         loop {
             let mut query = vec![("list-type", "2"), ("prefix", bucket.folder.as_str())];
             if let Some(token) = &next {
-                query.insert(0, ("continuation-token", token));
+                query.push(("continuation-token", token));
             }
             let answer = bucket.ask_xml(Method::GET, "", &query, Bytes::new()).await;
             let page: Page = bucket.parse(&answer.map_err(no_bucket)?)?;
@@ -536,6 +490,7 @@ mod tests {
         sync::atomic::{AtomicUsize, Ordering},
     };
 
+    use podnest_core::Secret;
     use tokio::io::AsyncReadExt;
     use wiremock::{Mock, MockServer, Request as Asked, ResponseTemplate, matchers::*};
 
@@ -716,21 +671,6 @@ mod tests {
         {
             assert!(matches!(&error, Error::Invalid { field, .. } if field == "bucket"), "{error}");
         }
-    }
-
-    /// The example "GET Bucket (List Objects)" in Amazon's documentation of the signature.
-    #[test]
-    fn a_request_is_signed_as_amazon_describes() {
-        let mut bucket = Bucket::new(settings("https://examplebucket.s3.amazonaws.com")).unwrap();
-        bucket.region = "us-east-1".into();
-        let url = Url::parse("https://examplebucket.s3.amazonaws.com/?max-keys=2&prefix=J");
-        let signature = bucket.sign(&Method::GET, &url.unwrap(), "20130524T000000Z", &sha256(b""));
-        assert_eq!(
-            signature,
-            "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, \
-             SignedHeaders=host;x-amz-content-sha256;x-amz-date, \
-             Signature=34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7"
-        );
     }
 
     const STARTED: &str = "<InitiateMultipartUploadResult xmlns=\"http://s3.amazonaws.com/doc/\">\

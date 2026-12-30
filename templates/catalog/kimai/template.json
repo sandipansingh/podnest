@@ -1,0 +1,91 @@
+{
+  "slug": "kimai",
+  "name": "Kimai",
+  "description": "Open source time-tracking app.",
+  "category": "productivity",
+  "tags": [
+    "time-tracking",
+    "open-source"
+  ],
+  "docs": "https://www.kimai.org/",
+  "version": "2.72.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/kimai.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_KIMAI",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_KIMAI_8001",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_KIMAI}"
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "make": "input",
+      "value": "kimai"
+    },
+    {
+      "name": "SERVICE_USER_MYSQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_ROOT",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_APPSECRET",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MAILER_FROM",
+      "make": "input",
+      "value": "kimai@example.com"
+    },
+    {
+      "name": "MAILER_URL",
+      "make": "input",
+      "value": "null://null"
+    },
+    {
+      "name": "ADMINMAIL",
+      "make": "input",
+      "value": "admin@kimai.local"
+    },
+    {
+      "name": "SERVICE_PASSWORD_ADMINPASS",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "TRUSTED_HOSTS",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "kimai",
+      "port": 8001,
+      "domain": "SERVICE_FQDN_KIMAI",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/kimai"
+  }
+}

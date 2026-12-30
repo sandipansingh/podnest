@@ -1,0 +1,44 @@
+{
+  "slug": "metube",
+  "name": "Metube",
+  "description": "A web GUI for youtube-dl with playlist support. It enables you to effortlessly download videos from YouTube and dozens of other sites.",
+  "category": "media",
+  "tags": [
+    "youtube",
+    "download",
+    "videos",
+    "playlist"
+  ],
+  "docs": "https://github.com/alexta69/metube",
+  "version": "2026.11.14",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/metube.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_METUBE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_METUBE_8081",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_METUBE}"
+    }
+  ],
+  "web": [
+    {
+      "service": "metube",
+      "port": 8081,
+      "domain": "SERVICE_FQDN_METUBE",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/metube"
+  }
+}

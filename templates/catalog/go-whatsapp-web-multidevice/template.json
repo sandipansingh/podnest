@@ -1,0 +1,53 @@
+{
+  "slug": "go-whatsapp-web-multidevice",
+  "name": "WhatsApp API Multi Device Version",
+  "description": "WhatsApp API Multi Device Version the open-source, self-hosted whatsapp api. Send a chat, image and voice note with your own server.",
+  "category": "whatsapp",
+  "tags": [
+    "whatsapp",
+    "self-hosted",
+    "open-source",
+    "api"
+  ],
+  "docs": "https://github.com/aldinokemal/go-whatsapp-web-multidevice",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/go-whatsapp-web-multidevice",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "wa_user",
+      "value": "admin"
+    },
+    {
+      "name": "wa_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "WA_USER",
+      "value": "${wa_user}"
+    },
+    {
+      "name": "WA_PASSWORD",
+      "value": "${wa_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "whatsapp",
+      "port": 3080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}
