@@ -1,0 +1,125 @@
+# Data model
+
+Every table for stages 1 to 5, so all areas can start on the same base. The Foundation thread
+creates them all in its first migration. After that, only the Integrator changes the structure.
+
+## Rules for every table
+
+- Works the same on SQLite and PostgreSQL: text, 64-bit integer, boolean, and JSON kept as text.
+- `id` is text with a short prefix and a ULID, such as `prj_01jgz…`. IDs sort by creation time.
+- Times are UTC, as whole milliseconds in an integer column ending in `_at`.
+- Columns ending in `_sealed` hold encrypted values. They never appear in logs, audit records or API
+  answers.
+- `deleted_at` marks an item in the 7-day bin. Tables that have it are marked **bin**.
+- Foreign keys are on in both databases.
+- Request logs and usage numbers do **not** live here. See the last section.
+
+## How things nest
+
+```mermaid
+erDiagram
+    teams ||--o{ projects : owns
+    teams ||--o{ members : has
+    users ||--o{ members : joins
+    roles ||--o{ members : grants
+    projects ||--o{ environments : has
+    environments ||--o{ services : has
+    servers ||--o{ services : runs
+    services ||--o{ deploys : has
+    services ||--o{ domains : answers
+    services ||--o{ volumes : keeps
+    services ||--o{ backup_plans : protects
+    backup_plans ||--o{ backups : makes
+    deploys ||--o{ build_logs : writes
+```
+
+A service is an app, a database, a Compose stack or a one-click service. `services.kind` says which.
+A service's `live_deploy_id` points to the deploy that visitors see.
+
+## People and access
+
+| Table | Main columns |
+|---|---|
+| `users` | email (unique), name, password_hash, totp_sealed, disabled_at |
+| `sessions` | user_id, token_hash, ip, user_agent, last_seen_at, expires_at |
+| `passkeys` | user_id, credential_id, public_key, name, last_used_at |
+| `linked_accounts` | user_id, provider, subject. Unique per provider and subject |
+| `teams` | name, slug (unique), require_sso, logo, colors |
+| `roles` | team_id (empty for built-in), name, permissions (JSON list), built_in |
+| `members` | team_id, user_id, role_id, project_id (empty means the whole team), environment_id (empty means all) |
+| `invites` | team_id, email, role_id, token_hash, expires_at, used_at |
+| `sso_connections` | team_id, kind (`oidc`, `saml`), name, settings_sealed, domains, enabled |
+| `scim_tokens` | team_id, token_hash, last_used_at |
+| `api_keys` | team_id, user_id, name, token_hash, permissions, project_id, expires_at, last_used_at |
+| `limits` | scope_type, scope_id, cpu_milli, memory_mb, disk_mb, services_max |
+
+## Projects and services
+
+| Table | Main columns |
+|---|---|
+| `projects` **bin** | team_id, name, slug (unique per team), icon |
+| `environments` **bin** | project_id, name, kind (`production`, `standard`, `preview`), locked, network_subnet (unique) |
+| `services` **bin** | environment_id, server_id, kind (`app`, `database`, `compose`, `template`), name, slug (unique on the install), settings (JSON), live_deploy_id, auto_deploy_paused_at, version |
+| `service_servers` | service_id, server_id, replicas. For apps on several servers |
+| `sources` | service_id, kind (`github`, `git`, `image`, `upload`, `inline`), connection_id, repo, branch, tag_pattern, root_dir, watch_paths |
+| `domains` | service_id, host (unique), path, port, redirect_to, certificate_id, headers, access_rules, status |
+| `certificates` | team_id, name, chain, key_sealed, expires_at |
+| `env_vars` | scope_type (`team`, `project`, `environment`, `service`), scope_id, name, value_sealed, secret, build_time. Unique per scope and name |
+| `volumes` **bin** | service_id, name, mount_path, kind (`volume`, `folder`, `file`), marker_id |
+| `tags`, `service_tags` | team_id, name, color; service_id, tag_id |
+| `crons` | service_id or server_id, name, schedule, time_zone, command, run_if_missed, enabled |
+
+## Deploys
+
+| Table | Main columns |
+|---|---|
+| `deploys` | service_id, number, state, reason, commit_sha, commit_message, branch, image, url_id (unique), env_sealed, trigger (`push`, `manual`, `rollback`, `api`, `schedule`), actor_id, tries, schema_before, schema_after, database_backup_id, started_at, ready_at, live_at |
+| `build_logs` | deploy_id, sequence, at, stream, line. Unique per deploy and sequence |
+| `previews` | service_id, environment_id, pull_request, branch, closed_at |
+| `deploy_hooks` | service_id, name, token_hash, last_used_at |
+
+`deploys.state` is one of `queued`, `building`, `starting`, `checking`, `ready`, `failed`,
+`canceled`. "Live" is not a state.
+
+## Data and backups
+
+| Table | Main columns |
+|---|---|
+| `databases` | service_id (unique), engine, version, username, password_sealed, database_name, public_port, tls |
+| `backup_stores` | team_id, kind (`s3`, `sftp`, `webdav`, `local`), name, settings_sealed |
+| `backup_plans` | service_id or `platform`, store_id, schedule, time_zone, keep_count, keep_days, enabled |
+| `backups` | plan_id, service_id, state, size_bytes, checksum, location, reason (`schedule`, `manual`, `before_deploy`, `before_update`, `before_restore`), verified_at, verify_result, expires_at |
+
+## Servers and connections
+
+| Table | Main columns |
+|---|---|
+| `servers` | team_id, name, kind (`local`, `ssh`), host, port, username, key_sealed, roles (`run`, `build`), builds_at_once, status, last_seen_at |
+| `connections` | team_id, kind (`git`, `dns`, `registry`, `secrets`, `logs`, `cloud`, `ai`), provider, name, settings_sealed, status |
+| `notification_targets` | team_id, provider, name, settings_sealed, events |
+| `alerts` | team_id, service_id or server_id, rule, state, opened_at, closed_at |
+| `templates` | slug (unique), name, version, source, license, definition, checked_at, check_result |
+
+## Shared base
+
+| Table | Main columns |
+|---|---|
+| `jobs` | kind, payload, server_id, group_key, state, tries, worker, run_at, claimed_at, heartbeat_at, finished_at, error |
+| `audit_events` | sequence (unique), team_id, actor_type, actor_id, action, target_type, target_id, before, after, ip, at, previous_fingerprint, fingerprint. Edits and deletes are refused by the database |
+| `undo_steps` | audit_event_id (unique), action, args_sealed, expects_sealed, undone_by_event_id, impossible_reason |
+| `plans` | team_id, actor_id, action, args_sealed, preview, state (`waiting`, `approved`, `rejected`, `expired`, `failed`), decided_by, decided_at, expires_at |
+| `settings` | key (unique), value, value_sealed |
+
+## Kept apart: usage and request logs
+
+These are written all the time, so they live in a second SQLite file, or in separate PostgreSQL
+tables, and are saved in batches. Losing the last few seconds in a crash is accepted here, and
+nowhere else.
+
+| Table | Main columns |
+|---|---|
+| `usage_samples` | service_id or server_id, at, cpu_milli, memory_bytes, disk_bytes, net_in, net_out |
+| `request_logs` | service_id, deploy_id, at, method, path, status, duration_ms, bytes, country |
+| `uptime_checks` | service_id, at, ok, duration_ms |
+
+`request_logs` does not store the visitor's full IP address.

@@ -1,0 +1,80 @@
+# API
+
+The dashboard, the CLI, the MCP server and users' own scripts all use this one API. The dashboard
+has no private back door.
+
+The Foundation thread writes every route below with its real request and answer types. A route that
+is not built yet answers `501` with the code `not_built_yet`, so screens can be built before the
+server side is ready.
+
+## Rules
+
+- Base path `/api/v1`. JSON only. Field names in `snake_case`.
+- Sign in with a session cookie (dashboard) or `Authorization: Bearer <key>` (CLI, MCP, scripts).
+- Lists take `?limit=` (up to 100) and `?after=<id>`, and answer `{ "items": [], "next": null }`.
+- Every change goes through the shared action function, which checks the permission and writes the
+  audit record. Its action name is in the API description as `x-podnest-action`.
+- Add `?plan=true` to any change to see what would happen without doing it.
+- Every change answers with `audit_event_id`, which is what "undo" needs.
+- Secrets are never returned. A secret value comes back as `{ "name": "KEY", "secret": true }`.
+- Live data (build logs, app logs, deploy state) uses server-sent events. The web terminal uses a
+  WebSocket.
+
+Errors always have one shape:
+
+```json
+{ "error": { "code": "forbidden", "message": "You need the permission deploys.create.", "field": null } }
+```
+
+| Code | Status | When |
+|---|---|---|
+| `invalid` | 400 | A field is missing or wrong. `field` names it |
+| `signed_out` | 401 | No valid session or key |
+| `forbidden` | 403 | The permission is missing. The message names it |
+| `not_found` | 404 | It does not exist, or the caller may not know that it does |
+| `conflict` | 409 | Something newer is in the way. The message says what |
+| `too_many` | 429 | Too many tries |
+| `not_built_yet` | 501 | Planned, not built |
+
+## Routes
+
+`CRUD` means list, create, read, change and delete.
+
+| Area | Routes |
+|---|---|
+| Setup and sign-in | `POST /setup` · `POST /sign-in` · `POST /sign-out` · `GET /me` · `/me/sessions` · `/me/passkeys` · `/me/two-factor` · `/sso/{connection}/start` and `/callback` |
+| Teams | CRUD `/teams` · `/members` · `/invites` · `/roles` · `/sso-connections` · `/scim-tokens` · `/api-keys` · `/limits` · `/scim/v2/*` |
+| Audit and undo | `GET /audit-events` · `GET /audit-events/export` · `POST /audit-events/{id}/undo` · `GET /bin` · `POST /bin/{id}/restore` |
+| Plans | `GET /plans` · `POST /plans/{id}/approve` · `POST /plans/{id}/reject` |
+| Projects | CRUD `/projects` · `POST /projects/{id}/duplicate` · `GET /projects/{id}/export?format=podnest or compose` · `POST /projects/import` · CRUD `/environments` · CRUD `/tags` |
+| Services | CRUD `/services` · `POST /services/{id}/restart`, `/stop`, `/start`, `/move` · `GET /services/{id}/logs` (live) · `GET /services/{id}/usage` · `/services/{id}/terminal` |
+| Settings of a service | CRUD `/services/{id}/env-vars` · `/domains` · `/volumes` · `/crons` · `/deploy-hooks` · `/files` |
+| Deploys | `GET /deploys` · `POST /services/{id}/deploys` · `GET /deploys/{id}` · `GET /deploys/{id}/logs` (live) · `POST /deploys/{id}/cancel` · `POST /deploys/{id}/rollback` · `POST /services/{id}/resume` · `POST /services/{id}/upload` |
+| Previews | `GET /services/{id}/previews` · `POST /previews/{id}/close` |
+| Databases | `POST /databases/{id}/password` · `POST /databases/{id}/public-access` · `GET /databases/{id}/connection` |
+| Backups | CRUD `/backup-stores` · CRUD `/backup-plans` · `GET /backups` · `POST /backups` · `POST /backups/{id}/restore` · `POST /backups/{id}/verify` |
+| Templates | `GET /templates` · `GET /templates/{slug}` · `POST /templates/{slug}/install` · `POST /services/{id}/update` |
+| Git and connections | CRUD `/connections` · `GET /connections/{id}/repos` · `GET /connections/{id}/branches` · `GET /providers` |
+| Servers | CRUD `/servers` · `POST /servers/{id}/check` · `POST /servers/create-in-cloud` · `GET /servers/{id}/usage` · `/containers` · `/images` · `/terminal` |
+| Notifications | CRUD `/notification-targets` · `POST /notification-targets/{id}/test` · `GET /alerts` |
+| Import | `POST /imports/dokploy` · `POST /imports/coolify` · `GET /imports/{id}` |
+| Podnest itself | `GET /settings` · `PATCH /settings` · `GET /system/health` · `GET /system/version` · `POST /system/update` · `GET /system/doctor` |
+
+`GET /providers` describes every integration and the fields it needs, so the dashboard builds each
+form by itself. Adding an integration needs no dashboard work.
+
+**From outside, checked by their own signature or token:** `POST /hooks/github`,
+`POST /hooks/git/{connection}`, `POST /hooks/deploy/{token}`, `POST /hooks/build/{deploy}`.
+
+## Permissions
+
+Named `<thing>.<verb>`, such as `deploys.create`. The built-in roles are lists of these:
+
+| Role | Permissions |
+|---|---|
+| Member | `*.read`, `logs.read`, `deploys.create`, `deploys.rollback`, `services.restart` |
+| Admin | Member, plus create, change and delete for projects, environments, services, env vars, domains, volumes, databases, backups, members and invites, and `plans.approve` |
+| Owner | Everything, including `settings.*`, `servers.*`, `roles.*`, `sso.*` and other owners |
+
+`*.read` never includes secret values, for any role. Approving a plan needs `plans.approve` and the
+permission for the change itself.
