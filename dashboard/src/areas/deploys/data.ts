@@ -3,7 +3,7 @@ import { isRunning } from './words'
 
 /** While something moves, and otherwise. The API has no live list of deploys. */
 const SOON = 2_000
-const LATER = 15_000
+const LATER = 5_000
 const PAGE = 30
 
 export const useDeploys = (serviceId?: string) =>

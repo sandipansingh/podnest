@@ -38,11 +38,12 @@ function useNow(every: number) {
 }
 
 /** Its commit, when it began and how long it took. */
-export function Facts({ deploy }: { deploy: Deploy }) {
+export function Facts({ deploy, number }: { deploy: Deploy; number?: boolean }) {
   const now = useNow(isRunning(deploy) ? 1_000 : 30_000)
   const took = lasted(deploy, now)
   return (
     <span className="flex flex-wrap gap-x-3 text-muted">
+      {number && <span>Deploy {deploy.number}</span>}
       {deploy.branch && <span>{deploy.branch}</span>}
       {deploy.commit_sha && <code className="font-mono">{deploy.commit_sha.slice(0, 7)}</code>}
       <time
@@ -83,7 +84,7 @@ export function DeployList({ serviceId }: { serviceId?: string }) {
                         )}
                         <span>{summaryOf(deploy)}</span>
                       </span>
-                      <Facts deploy={deploy} />
+                      <Facts deploy={deploy} number />
                     </span>
                     <Status deploy={deploy} />
                   </Link>
