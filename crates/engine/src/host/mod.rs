@@ -2,6 +2,7 @@
 //! servers reached over SSH.
 
 mod check;
+mod exec;
 mod local;
 mod logs;
 
@@ -57,8 +58,25 @@ pub trait Host: Send + Sync {
         since_ms: i64,
         follow: bool,
     ) -> Result<BoxStream<'static, Result<LogLine>>>;
-    /// Runs a command inside a running container and waits for it.
+    /// Runs a command inside a running container and waits for it. All output is kept in memory, so
+    /// use `exec_stream` for anything large.
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput>;
+    /// Runs a command inside a running container and returns what it writes while it runs, such as
+    /// a database dump. `input` is what the command reads, such as a dump to restore.
+    ///
+    /// **Read it to the end, even for a restore.** Only then is the command done, and only then is
+    /// it known whether it worked: if it did not, the last read fails with the reason, so half a
+    /// dump cannot pass for a whole one. If `input` breaks off, the last read fails too, but the
+    /// command only sees that its input ended. A restore should therefore go into a new database
+    /// that replaces the old one afterwards.
+    ///
+    /// Dropping it early does not stop the command for certain.
+    async fn exec_stream(
+        &self,
+        id: &str,
+        command: &[String],
+        input: Option<BoxRead>,
+    ) -> Result<BoxRead>;
     /// Loads one image from the output of `docker save` or BuildKit's `type=docker`, and returns
     /// its ID.
     async fn load_image(&self, tar: BoxRead) -> Result<String>;

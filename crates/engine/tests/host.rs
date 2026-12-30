@@ -554,6 +554,78 @@ async fn a_command_returns_its_output_and_code() {
     assert_eq!(error.code(), "conflict");
 }
 
+async fn pipe(host: &LocalHost, id: &str, script: &str, input: Option<BoxRead>) -> BoxRead {
+    host.exec_stream(id, &["sh".into(), "-c".into(), script.into()], input).await.unwrap()
+}
+
+/// How much memory this test program uses now, in MB.
+fn memory_mb() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let line = status.lines().find(|line| line.starts_with("VmRSS")).unwrap();
+    line.split_whitespace().nth(1).unwrap().parse::<u64>().unwrap() / 1024
+}
+
+#[tokio::test]
+async fn a_large_dump_and_restore_do_not_fill_the_memory() {
+    const SIZE: u64 = 300 * 1024 * 1024;
+    let host = local();
+    let env = Env::new(&host).await;
+    let id = host.start(&env.spec("db", "sleep 300")).await.unwrap();
+    let before = memory_mb();
+
+    let dump = pipe(&host, &id, &format!("head -c {SIZE} /dev/zero"), None).await;
+    // The dump of one goes straight into the restore of another, so both run at once.
+    let mut restore = pipe(&host, &id, "wc -c", Some(dump)).await;
+    let mut out = String::new();
+    restore.read_to_string(&mut out).await.unwrap();
+    assert_eq!(out.trim(), SIZE.to_string());
+    let used = memory_mb().saturating_sub(before);
+    assert!(used < 100, "{used} MB");
+}
+
+#[tokio::test]
+async fn streamed_bytes_arrive_unchanged_both_ways() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let id = host.start(&env.spec("db", "sleep 300")).await.unwrap();
+    let bytes: Vec<u8> = (0..1_000_000u32).map(|n| (n * 7 % 251) as u8).collect();
+    let input: BoxRead = Box::pin(std::io::Cursor::new(bytes.clone()));
+    let mut out = Vec::new();
+    // What it says on the other stream must not end up in the dump.
+    pipe(&host, &id, "echo note >&2; cat", Some(input)).await.read_to_end(&mut out).await.unwrap();
+    assert!(out == bytes, "{} bytes", out.len());
+}
+
+#[tokio::test]
+async fn a_failed_dump_cannot_look_complete() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let id = host.start(&env.spec("db", "sleep 300")).await.unwrap();
+    let mut out = Vec::new();
+    let mut dump = pipe(&host, &id, "echo half; echo no such table >&2; exit 3", None).await;
+    let error = dump.read_to_end(&mut out).await.unwrap_err().to_string();
+    assert_eq!(out, b"half\n");
+    assert!(error.contains("code 3") && error.contains("no such table"), "{error}");
+
+    // The command ended without reading its input, which never ends.
+    let endless: BoxRead = Box::pin(tokio::io::repeat(b'x'));
+    let error = pipe(&host, &id, "exit 4", Some(endless)).await.read_to_end(&mut out).await;
+    assert!(error.unwrap_err().to_string().contains("code 4"));
+
+    // A backup that breaks off while it is read. The command itself is content with half of it.
+    let broken = tokio_util::io::StreamReader::new(futures_util::stream::iter([
+        Ok(&b"half"[..]),
+        Err(std::io::Error::other("the connection broke")),
+    ]));
+    let mut restore = pipe(&host, &id, "cat > /dev/null", Some(Box::pin(broken))).await;
+    let error = restore.read_to_end(&mut out).await.unwrap_err().to_string();
+    assert!(error.contains("the connection broke"), "{error}");
+
+    host.stop(&id, Duration::ZERO).await.unwrap();
+    let Err(error) = host.exec_stream(&id, &["true".into()], None).await else { panic!() };
+    assert_eq!(error.code(), "conflict");
+}
+
 #[tokio::test]
 async fn an_image_can_be_loaded_started_and_removed() {
     let host = local();
@@ -696,6 +768,14 @@ impl Host for FullDisk {
     }
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
         self.0.exec(id, command).await
+    }
+    async fn exec_stream(
+        &self,
+        id: &str,
+        command: &[String],
+        input: Option<BoxRead>,
+    ) -> Result<BoxRead> {
+        self.0.exec_stream(id, command, input).await
     }
     async fn load_image(&self, tar: BoxRead) -> Result<String> {
         self.0.load_image(tar).await

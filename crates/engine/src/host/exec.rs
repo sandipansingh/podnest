@@ -1,0 +1,110 @@
+//! A command that runs inside a container.
+
+use std::{collections::VecDeque, io, pin::Pin};
+
+use anyhow::Context;
+use bollard::{Docker, container::LogOutput, errors::Error as DockerError};
+use bytes::Bytes;
+use futures_util::{TryStreamExt, stream, stream::BoxStream};
+use podnest_core::Result;
+use tokio::{
+    io::{AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    sync::oneshot,
+};
+use tokio_util::{io::StreamReader, task::AbortOnDropHandle};
+
+use super::{BoxRead, local::container_error};
+
+/// How much of the error output is kept for the reason of a failure. The end says the most.
+const KEPT_ERRORS: usize = 8 * 1024;
+
+pub struct Running {
+    pub docker: Docker,
+    pub id: String,
+    pub output: BoxStream<'static, Result<LogOutput, DockerError>>,
+    pub input: Pin<Box<dyn AsyncWrite + Send>>,
+}
+
+/// What reading the output needs to keep.
+struct Reading {
+    running: Running,
+    errors: VecDeque<u8>,
+    /// Ends the copying when nobody reads the output any more.
+    copying: Option<AbortOnDropHandle<()>>,
+    broken_input: oneshot::Receiver<io::Error>,
+}
+
+impl Running {
+    /// Only after the output has ended.
+    pub async fn exit_code(&mut self) -> Result<i64> {
+        let ended = self.docker.inspect_exec(&self.id).await.map_err(container_error)?;
+        Ok(ended.exit_code.context("the command was cut off")?)
+    }
+
+    pub fn into_read(mut self, input: Option<BoxRead>) -> BoxRead {
+        let (tell, broken_input) = oneshot::channel();
+        let copying = input.map(|input| {
+            // Beside the reading, because a command may answer before it has read everything.
+            let to = std::mem::replace(&mut self.input, Box::pin(tokio::io::sink()));
+            AbortOnDropHandle::new(tokio::spawn(copy(input, to, tell)))
+        });
+        let reading = Reading { running: self, errors: VecDeque::new(), copying, broken_input };
+        let output = stream::try_unfold(reading, async |mut reading| {
+            Ok::<_, io::Error>(reading.next().await?.map(|bytes| (bytes, reading)))
+        });
+        Box::pin(StreamReader::new(Box::pin(output)))
+    }
+}
+
+impl Reading {
+    async fn next(&mut self) -> io::Result<Option<Bytes>> {
+        while let Some(part) = self.running.output.try_next().await.map_err(io::Error::other)? {
+            match part {
+                LogOutput::StdErr { message } => {
+                    self.errors.extend(message);
+                    let extra = self.errors.len().saturating_sub(KEPT_ERRORS);
+                    self.errors.drain(..extra);
+                }
+                part => return Ok(Some(part.into_bytes())),
+            }
+        }
+        self.copying = None;
+        if let Ok(error) = self.broken_input.try_recv() {
+            return Err(io::Error::other(format!("the input broke off: {error}")));
+        }
+        match self.running.exit_code().await.map_err(io::Error::other)? {
+            0 => Ok(None),
+            code => {
+                let errors = String::from_utf8_lossy(self.errors.make_contiguous()).into_owned();
+                let reason = format!("the command ended with code {code}: {}", errors.trim());
+                Err(io::Error::other(reason))
+            }
+        }
+    }
+}
+
+/// Copies until either side ends. Only a failure to read is told: a command that stops reading
+/// tells why with its exit code.
+async fn copy(
+    mut from: BoxRead,
+    mut to: Pin<Box<dyn AsyncWrite + Send>>,
+    tell: oneshot::Sender<io::Error>,
+) {
+    let mut buffer = vec![0; 64 * 1024];
+    loop {
+        match from.read(&mut buffer).await {
+            Ok(0) => break,
+            Ok(count) => {
+                if to.write_all(&buffer[..count]).await.is_err() {
+                    break;
+                }
+            }
+            Err(error) => {
+                // Before the input is closed, because the command may end right after that.
+                tell.send(error).ok();
+                break;
+            }
+        }
+    }
+    to.shutdown().await.ok();
+}

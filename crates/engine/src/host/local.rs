@@ -29,7 +29,7 @@ use tokio_util::io::ReaderStream;
 
 use super::{
     BoxRead, ContainerState, DiskSpace, ENVIRONMENT, ExecOutput, Host, MANAGED, check::check,
-    logs::Lines,
+    exec::Running, logs::Lines,
 };
 use crate::network::network_name;
 
@@ -99,6 +99,28 @@ impl LocalHost {
             }
             Err(error) if status(&error) == Some(404) => Ok(None),
             Err(error) => Err(explain(error, "container")),
+        }
+    }
+
+    async fn run_command(&self, id: &str, command: &[String], input: bool) -> Result<Running> {
+        let (id, _) = self.find_id(id).await?;
+        let docker = self.docker().await?.clone();
+        let options = CreateExecOptions {
+            attach_stdin: Some(input),
+            attach_stdout: Some(true),
+            attach_stderr: Some(true),
+            cmd: Some(command.to_vec()),
+            ..Default::default()
+        };
+        let exec = docker.create_exec(&id, options).await.map_err(container_error)?;
+        let started = docker.start_exec(&exec.id, None::<StartExecOptions>).await;
+        match started.map_err(container_error)? {
+            StartExecResults::Attached { output, input } => {
+                Ok(Running { docker, id: exec.id, output, input })
+            }
+            StartExecResults::Detached => {
+                Err(anyhow!("Docker did not attach to the command").into())
+            }
         }
     }
 
@@ -296,30 +318,25 @@ impl Host for LocalHost {
     }
 
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
-        let (id, _) = self.find_id(id).await?;
-        let docker = self.docker().await?;
-        let explain = |error| explain(error, "container");
-        let options = CreateExecOptions {
-            attach_stdout: Some(true),
-            attach_stderr: Some(true),
-            cmd: Some(command.to_vec()),
-            ..Default::default()
-        };
-        let exec = docker.create_exec(&id, options).await.map_err(explain)?;
-        let started = docker.start_exec(&exec.id, None::<StartExecOptions>).await;
-        let StartExecResults::Attached { mut output, .. } = started.map_err(explain)? else {
-            return Err(anyhow!("Docker did not attach to the command").into());
-        };
+        let mut running = self.run_command(id, command, false).await?;
         let mut result = ExecOutput::default();
-        while let Some(part) = output.try_next().await.map_err(explain)? {
+        while let Some(part) = running.output.try_next().await.map_err(container_error)? {
             match part {
                 LogOutput::StdErr { message } => result.err.extend_from_slice(&message),
                 part => result.out.extend_from_slice(&part.into_bytes()),
             }
         }
-        let ended = docker.inspect_exec(&exec.id).await.map_err(explain)?;
-        result.exit_code = ended.exit_code.context("the command was cut off")?;
+        result.exit_code = running.exit_code().await?;
         Ok(result)
+    }
+
+    async fn exec_stream(
+        &self,
+        id: &str,
+        command: &[String],
+        input: Option<BoxRead>,
+    ) -> Result<BoxRead> {
+        Ok(self.run_command(id, command, input.is_some()).await?.into_read(input))
     }
 
     async fn load_image(&self, tar: BoxRead) -> Result<String> {
@@ -465,6 +482,10 @@ fn message(error: &DockerError) -> String {
         DockerError::DockerResponseServerError { message, .. } => message.trim().to_owned(),
         error => error.to_string(),
     }
+}
+
+pub(super) fn container_error(error: DockerError) -> Error {
+    explain(error, "container")
 }
 
 /// `what` is what the request was about, in plain words.
