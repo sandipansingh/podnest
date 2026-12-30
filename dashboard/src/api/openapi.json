@@ -4,19 +4,25 @@
       "AcceptInvite": {
         "properties": {
           "name": {
-            "type": "string"
+            "description": "Only for someone without an account.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "password": {
-            "type": "string"
+            "description": "Only for someone without an account.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "token": {
             "type": "string"
           }
         },
         "required": [
-          "token",
-          "name",
-          "password"
+          "token"
         ],
         "type": "object"
       },
@@ -558,6 +564,39 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_MadeInvite": {
+        "allOf": [
+          {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "url": {
+                "description": "Send it to the person. It is shown only this once and works for 7 days.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "url"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_Value": {
         "allOf": [
           {},
@@ -1077,6 +1116,7 @@
         "type": "object"
       },
       "EditLimit": {
+        "description": "`null` takes one limit away. What is missing stays as it is.",
         "properties": {
           "cpu_milli": {
             "format": "int64",
@@ -1086,6 +1126,7 @@
             ]
           },
           "disk_mb": {
+            "description": "Planned. It cannot be set yet.",
             "format": "int64",
             "type": [
               "integer",
@@ -1110,14 +1151,17 @@
         "type": "object"
       },
       "EditMember": {
+        "description": "What is missing stays as it is.",
         "properties": {
           "environment_id": {
+            "description": "`null` means every environment.",
             "type": [
               "string",
               "null"
             ]
           },
           "project_id": {
+            "description": "`null` means the whole team. Another project also takes the environment away.",
             "type": [
               "string",
               "null"
@@ -1173,6 +1217,7 @@
             ]
           },
           "permissions": {
+            "description": "Replaces the whole list.",
             "items": {
               "type": "string"
             },
@@ -1319,9 +1364,13 @@
         "type": "object"
       },
       "EditTeam": {
+        "description": "`null` removes the logo or the colors. What is missing stays as it is.",
         "properties": {
-          "colors": {},
+          "colors": {
+            "description": "Names with colors such as `#ff8800`."
+          },
           "logo": {
+            "description": "A PNG, JPEG or WebP picture as a `data:` address, up to 150 KB.",
             "type": [
               "string",
               "null"
@@ -1334,6 +1383,7 @@
             ]
           },
           "require_sso": {
+            "description": "Everyone must use the company login.",
             "type": [
               "boolean",
               "null"
@@ -1645,6 +1695,13 @@
           "email": {
             "type": "string"
           },
+          "environment_id": {
+            "description": "Empty means every environment.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "expires_at": {
             "format": "int64",
             "type": "integer"
@@ -1652,18 +1709,18 @@
           "id": {
             "type": "string"
           },
+          "project_id": {
+            "description": "Empty means the whole team.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "role_id": {
             "type": "string"
           },
           "team_id": {
             "type": "string"
-          },
-          "used_at": {
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
           }
         },
         "required": [
@@ -1675,9 +1732,62 @@
         ],
         "type": "object"
       },
+      "InviteDetails": {
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "has_account": {
+            "description": "Then the person signs in first. Otherwise they choose a name and a password.",
+            "type": "boolean"
+          },
+          "role": {
+            "type": "string"
+          },
+          "team": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "team",
+          "email",
+          "role",
+          "has_account"
+        ],
+        "type": "object"
+      },
+      "InviteToken": {
+        "properties": {
+          "token": {
+            "description": "The part of the link after `token=`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "type": "object"
+      },
+      "Joined": {
+        "properties": {
+          "team_id": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "team_id"
+        ],
+        "type": "object"
+      },
       "Limit": {
+        "description": "Empty means no limit.",
         "properties": {
           "cpu_milli": {
+            "description": "1000 is one processor core.",
             "format": "int64",
             "type": [
               "integer",
@@ -1685,6 +1795,7 @@
             ]
           },
           "disk_mb": {
+            "description": "Planned. It cannot be set yet.",
             "format": "int64",
             "type": [
               "integer",
@@ -1786,7 +1897,7 @@
             "type": "string"
           },
           "url": {
-            "description": "Shown only this once",
+            "description": "Send it to the person. It is shown only this once and works for 7 days.",
             "type": "string"
           }
         },
@@ -1843,12 +1954,13 @@
         "type": "object"
       },
       "Member": {
+        "description": "One role of one person. There can be several, each for another project.",
         "properties": {
           "email": {
             "type": "string"
           },
           "environment_id": {
-            "description": "Empty means every environment",
+            "description": "Empty means every environment.",
             "type": [
               "string",
               "null"
@@ -1861,7 +1973,7 @@
             "type": "string"
           },
           "project_id": {
-            "description": "Empty means the whole team",
+            "description": "Empty means the whole team.",
             "type": [
               "string",
               "null"
@@ -2302,6 +2414,20 @@
           "email": {
             "type": "string"
           },
+          "environment_id": {
+            "description": "Empty means every environment.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project_id": {
+            "description": "Empty means the whole team.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "role_id": {
             "type": "string"
           },
@@ -2313,6 +2439,51 @@
           "team_id",
           "email",
           "role_id"
+        ],
+        "type": "object"
+      },
+      "NewLimit": {
+        "properties": {
+          "cpu_milli": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "disk_mb": {
+            "description": "Planned. It cannot be set yet.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "memory_mb": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "scope_id": {
+            "type": "string"
+          },
+          "scope_type": {
+            "$ref": "#/components/schemas/ScopeType",
+            "description": "Only the owner of the install sets the limit of a whole team."
+          },
+          "services_max": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "scope_type",
+          "scope_id"
         ],
         "type": "object"
       },
@@ -2410,6 +2581,7 @@
             "type": "string"
           },
           "permissions": {
+            "description": "You can only give what you have yourself.",
             "items": {
               "type": "string"
             },
@@ -2934,6 +3106,198 @@
         ],
         "type": "object"
       },
+      "Page_Invite": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "email": {
+                  "type": "string"
+                },
+                "environment_id": {
+                  "description": "Empty means every environment.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "expires_at": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "project_id": {
+                  "description": "Empty means the whole team.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "role_id": {
+                  "type": "string"
+                },
+                "team_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "team_id",
+                "email",
+                "role_id",
+                "expires_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_Limit": {
+        "properties": {
+          "items": {
+            "items": {
+              "description": "Empty means no limit.",
+              "properties": {
+                "cpu_milli": {
+                  "description": "1000 is one processor core.",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "disk_mb": {
+                  "description": "Planned. It cannot be set yet.",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "memory_mb": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "scope_id": {
+                  "type": "string"
+                },
+                "scope_type": {
+                  "$ref": "#/components/schemas/ScopeType"
+                },
+                "services_max": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "scope_type",
+                "scope_id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_Member": {
+        "properties": {
+          "items": {
+            "items": {
+              "description": "One role of one person. There can be several, each for another project.",
+              "properties": {
+                "email": {
+                  "type": "string"
+                },
+                "environment_id": {
+                  "description": "Empty means every environment.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "project_id": {
+                  "description": "Empty means the whole team.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "role_id": {
+                  "type": "string"
+                },
+                "team_id": {
+                  "type": "string"
+                },
+                "user_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "team_id",
+                "user_id",
+                "email",
+                "name",
+                "role_id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_Plan": {
         "properties": {
           "items": {
@@ -3057,6 +3421,58 @@
         ],
         "type": "object"
       },
+      "Page_Role": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "built_in": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "permissions": {
+                  "description": "Such as `projects.read`, `projects.*` or `*.read`.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "team_id": {
+                  "description": "Empty for the built-in roles.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "permissions",
+                "built_in"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_Service": {
         "properties": {
           "items": {
@@ -3132,6 +3548,54 @@
                 "slug",
                 "settings",
                 "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_Team": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "colors": {},
+                "id": {
+                  "type": "string"
+                },
+                "logo": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "require_sso": {
+                  "type": "boolean"
+                },
+                "slug": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "slug",
+                "require_sso"
               ],
               "type": "object"
             },
@@ -3483,13 +3947,14 @@
             "type": "string"
           },
           "permissions": {
+            "description": "Such as `projects.read`, `projects.*` or `*.read`.",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "team_id": {
-            "description": "Empty for the built-in roles",
+            "description": "Empty for the built-in roles.",
             "type": [
               "string",
               "null"
@@ -8017,19 +8482,32 @@
     },
     "/invites": {
       "get": {
-        "operationId": "get_invites",
+        "operationId": "list_invites",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only what belongs to this team.",
+            "in": "query",
+            "name": "team_id",
             "required": false,
             "schema": {
               "type": "string"
@@ -8041,39 +8519,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Invite"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Invite"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Open invites",
-        "x-podnest-planned": true
+        "summary": "Open invites"
       },
       "post": {
-        "operationId": "post_invites",
+        "operationId": "create_invite",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -8100,26 +8555,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/MadeInvite"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_MadeInvite"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -8167,12 +8606,13 @@
           }
         },
         "summary": "Invite someone",
-        "x-podnest-planned": true
+        "x-podnest-action": "invites.create",
+        "x-podnest-permission": "invites.create"
       }
     },
     "/invites/{id}": {
       "delete": {
-        "operationId": "delete_invites_id",
+        "operationId": "delete_invite",
         "parameters": [
           {
             "in": "path",
@@ -8197,26 +8637,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -8264,22 +8688,27 @@
           }
         },
         "summary": "Take an invite back",
-        "x-podnest-planned": true
+        "x-podnest-action": "invites.delete",
+        "x-podnest-permission": "invites.delete"
       }
     },
     "/limits": {
       "get": {
-        "operationId": "get_limits",
+        "operationId": "list_limits",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -8293,39 +8722,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Limit"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Limit"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "List: limits",
-        "x-podnest-planned": true
+        "summary": "Limits you can see"
       },
       "post": {
-        "operationId": "post_limits",
+        "operationId": "create_limit",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -8341,7 +8747,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Limit"
+                "$ref": "#/components/schemas/NewLimit"
               }
             }
           },
@@ -8352,26 +8758,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -8418,13 +8808,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create: limits",
-        "x-podnest-planned": true
+        "summary": "Set a limit",
+        "x-podnest-action": "limits.create",
+        "x-podnest-permission": "limits.create"
       }
     },
     "/limits/{id}": {
       "delete": {
-        "operationId": "delete_limits_id",
+        "operationId": "delete_limit",
         "parameters": [
           {
             "in": "path",
@@ -8449,26 +8840,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -8515,11 +8890,12 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete: limits",
-        "x-podnest-planned": true
+        "summary": "Remove a limit",
+        "x-podnest-action": "limits.delete",
+        "x-podnest-permission": "limits.delete"
       },
       "get": {
-        "operationId": "get_limits_id",
+        "operationId": "read_limit",
         "parameters": [
           {
             "in": "path",
@@ -8538,15 +8914,13 @@
                   "$ref": "#/components/schemas/Limit"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Read: limits",
-        "x-podnest-planned": true
+        "summary": "One limit"
       },
       "patch": {
-        "operationId": "patch_limits_id",
+        "operationId": "change_limit",
         "parameters": [
           {
             "in": "path",
@@ -8581,26 +8955,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -8647,8 +9005,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change: limits",
-        "x-podnest-planned": true
+        "summary": "Change a limit. What runs already goes on",
+        "x-podnest-action": "limits.change",
+        "x-podnest-permission": "limits.update"
       }
     },
     "/me": {
@@ -9540,19 +9899,32 @@
     },
     "/members": {
       "get": {
-        "operationId": "get_members",
+        "operationId": "list_members",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only what belongs to this team.",
+            "in": "query",
+            "name": "team_id",
             "required": false,
             "schema": {
               "type": "string"
@@ -9564,39 +9936,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Member"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Member"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "List: members",
-        "x-podnest-planned": true
+        "summary": "Members you can see"
       },
       "post": {
-        "operationId": "post_members",
+        "operationId": "create_member",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -9623,26 +9972,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -9689,13 +10022,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create: members",
-        "x-podnest-planned": true
+        "summary": "Give someone in the team another role, such as for one project. Invite new people instead",
+        "x-podnest-action": "members.add",
+        "x-podnest-permission": "members.create"
       }
     },
     "/members/{id}": {
       "delete": {
-        "operationId": "delete_members_id",
+        "operationId": "delete_member",
         "parameters": [
           {
             "in": "path",
@@ -9720,26 +10054,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -9786,11 +10104,12 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete: members",
-        "x-podnest-planned": true
+        "summary": "Take a role away. With the last one the person leaves the team",
+        "x-podnest-action": "members.remove",
+        "x-podnest-permission": "members.delete"
       },
       "get": {
-        "operationId": "get_members_id",
+        "operationId": "read_member",
         "parameters": [
           {
             "in": "path",
@@ -9809,15 +10128,13 @@
                   "$ref": "#/components/schemas/Member"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Read: members",
-        "x-podnest-planned": true
+        "summary": "One member"
       },
       "patch": {
-        "operationId": "patch_members_id",
+        "operationId": "change_member",
         "parameters": [
           {
             "in": "path",
@@ -9852,26 +10169,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -9918,8 +10219,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change: members",
-        "x-podnest-planned": true
+        "summary": "Change someone's role, or where it counts",
+        "x-podnest-action": "members.change",
+        "x-podnest-permission": "members.update"
       }
     },
     "/notification-targets": {
@@ -11204,19 +11506,32 @@
     },
     "/roles": {
       "get": {
-        "operationId": "get_roles",
+        "operationId": "list_roles",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only what belongs to this team.",
+            "in": "query",
+            "name": "team_id",
             "required": false,
             "schema": {
               "type": "string"
@@ -11228,39 +11543,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Role"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Role"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "List: roles",
-        "x-podnest-planned": true
+        "summary": "The built-in roles and those of your teams"
       },
       "post": {
-        "operationId": "post_roles",
+        "operationId": "create_role",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -11287,26 +11579,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -11353,13 +11629,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create: roles",
-        "x-podnest-planned": true
+        "summary": "Create a role",
+        "x-podnest-action": "roles.create",
+        "x-podnest-permission": "roles.create"
       }
     },
     "/roles/{id}": {
       "delete": {
-        "operationId": "delete_roles_id",
+        "operationId": "delete_role",
         "parameters": [
           {
             "in": "path",
@@ -11384,26 +11661,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -11450,11 +11711,12 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete: roles",
-        "x-podnest-planned": true
+        "summary": "Delete a role that nobody has",
+        "x-podnest-action": "roles.delete",
+        "x-podnest-permission": "roles.delete"
       },
       "get": {
-        "operationId": "get_roles_id",
+        "operationId": "read_role",
         "parameters": [
           {
             "in": "path",
@@ -11473,15 +11735,13 @@
                   "$ref": "#/components/schemas/Role"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Read: roles",
-        "x-podnest-planned": true
+        "summary": "One role"
       },
       "patch": {
-        "operationId": "patch_roles_id",
+        "operationId": "change_role",
         "parameters": [
           {
             "in": "path",
@@ -11516,26 +11776,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -11582,8 +11826,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change: roles",
-        "x-podnest-planned": true
+        "summary": "Change a role for everyone who has it",
+        "x-podnest-action": "roles.change",
+        "x-podnest-permission": "roles.update"
       }
     },
     "/scim-tokens": {
@@ -17113,18 +17358,8 @@
     },
     "/sign-in/invite": {
       "post": {
-        "operationId": "post_sign_in_invite",
-        "parameters": [
-          {
-            "description": "Only show what would happen. The answer is then the one of 202.",
-            "in": "query",
-            "name": "plan",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
+        "description": "Someone who has an account signs in first, so an invite never replaces a password or a second\nfactor. Everyone else gets an account and is signed in.",
+        "operationId": "accept_invite",
         "requestBody": {
           "content": {
             "application/json": {
@@ -17140,74 +17375,40 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Joined"
                 }
               }
-            },
-            "description": "OK"
+            }
+          }
+        },
+        "summary": "Join with an invite"
+      }
+    },
+    "/sign-in/invite/check": {
+      "post": {
+        "operationId": "check_invite",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InviteToken"
+              }
+            }
           },
-          "202": {
+          "required": true
+        },
+        "responses": {
+          "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "change": {
-                      "description": "What a change does. Secret values are never in it.",
-                      "properties": {
-                        "after": {},
-                        "before": {},
-                        "warnings": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        }
-                      },
-                      "required": [
-                        "before",
-                        "after",
-                        "warnings"
-                      ],
-                      "type": "object"
-                    },
-                    "plan_id": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "change"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/InviteDetails"
                 }
               }
-            },
-            "description": "Nothing was done yet. A person has to approve it first."
+            }
           }
         },
-        "summary": "Join with an invite",
-        "x-podnest-planned": true
+        "summary": "What an invite is for. Changes nothing"
       }
     },
     "/sign-in/passkey": {
@@ -18402,17 +18603,21 @@
     },
     "/teams": {
       "get": {
-        "operationId": "get_teams",
+        "operationId": "list_teams",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -18426,39 +18631,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Team"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Team"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "List: teams",
-        "x-podnest-planned": true
+        "summary": "Teams you can see"
       },
       "post": {
-        "operationId": "post_teams",
+        "operationId": "create_team",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -18485,26 +18667,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -18551,13 +18717,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create: teams",
-        "x-podnest-planned": true
+        "summary": "Create a team. You become its Owner",
+        "x-podnest-action": "teams.create",
+        "x-podnest-permission": "teams.create"
       }
     },
     "/teams/{id}": {
       "delete": {
-        "operationId": "delete_teams_id",
+        "operationId": "delete_team",
         "parameters": [
           {
             "in": "path",
@@ -18582,26 +18749,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -18648,11 +18799,12 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete: teams",
-        "x-podnest-planned": true
+        "summary": "Delete an empty team for good",
+        "x-podnest-action": "teams.delete",
+        "x-podnest-permission": "teams.delete"
       },
       "get": {
-        "operationId": "get_teams_id",
+        "operationId": "read_team",
         "parameters": [
           {
             "in": "path",
@@ -18671,15 +18823,13 @@
                   "$ref": "#/components/schemas/Team"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Read: teams",
-        "x-podnest-planned": true
+        "summary": "One team"
       },
       "patch": {
-        "operationId": "patch_teams_id",
+        "operationId": "change_team",
         "parameters": [
           {
             "in": "path",
@@ -18714,26 +18864,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -18780,8 +18914,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change: teams",
-        "x-podnest-planned": true
+        "summary": "Change a team",
+        "x-podnest-action": "teams.change",
+        "x-podnest-permission": "teams.update"
       }
     },
     "/templates": {
