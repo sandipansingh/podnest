@@ -188,7 +188,7 @@ register_action!(CreateScimGroup);
 impl Action for CreateScimGroup {
     const NAME: &'static str = "scim.create_group";
     const PERMISSION: &'static str = "sso.update";
-    const RISK: Risk = Risk::Safe;
+    const RISK: Risk = Risk::Risky;
     type Output = ScimRef;
 
     async fn target(&self, _tx: &WriteTx) -> Result<Target> {

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    ScimRef, join_team, known_elsewhere, leave_team, memberships, role_from_groups,
+    ScimRef, has_owner_role, join_team, known_elsewhere, leave_team, memberships, role_from_groups,
     sent_by_the_company, target, text_or_none,
 };
 use crate::{Action, Change, Cx, Risk, Target, Undo, register_action};
@@ -167,7 +167,7 @@ register_action!(CreateScimUser);
 impl Action for CreateScimUser {
     const NAME: &'static str = "scim.create_user";
     const PERMISSION: &'static str = "sso.update";
-    const RISK: Risk = Risk::Safe;
+    const RISK: Risk = Risk::Risky;
     type Output = ScimRef;
 
     async fn target(&self, _tx: &WriteTx) -> Result<Target> {
@@ -227,11 +227,16 @@ impl UpdateScimUser {
         let mut new = old.clone();
         self.person.apply_to(&mut new)?;
         check_name_is_free(tx, &new).await?;
-        let was_active = !memberships(tx, &self.team_id, &old.user_id).await?.is_empty();
+        let rows = memberships(tx, &self.team_id, &old.user_id).await?;
+        let was_active = !rows.is_empty();
 
         let mut account = None;
         let changed = (&old.email, full_name(&old)) != (&new.email, full_name(&new));
-        let ours = old.created_account && !known_elsewhere(tx, &self.team_id, &old.user_id).await?;
+        // An Owner's account stays as it is. Otherwise a stolen token could change its email, and
+        // lead to an Owner by the next sign-in with that email.
+        let ours = old.created_account
+            && !has_owner_role(tx, &rows).await?
+            && !known_elsewhere(tx, &self.team_id, &old.user_id).await?;
         if changed && ours {
             let taken = account_of(tx, &new.email).await?;
             if taken.is_some_and(|taken| taken.id != old.user_id) {

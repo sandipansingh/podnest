@@ -623,13 +623,8 @@ async fn nobody_gives_more_than_they_have_through_scim() {
         let session = web.session(&team.member).await;
         let line = format!("PATCH /scim-groups/{group}");
         let admin = json!({ "role_id": ROLE_ADMIN });
-        web.call(&session, &line, admin.clone()).await.fails(403, "forbidden");
+        web.call(&session, &line, admin).await.fails(403, "forbidden");
         web.call(&session, &line, json!({ "role_id": ROLE_MEMBER })).await.is(200);
-        let new = json!({ "team_id": team.id });
-        web.call(&session, "POST /scim-tokens", new.clone()).await.is(200);
-        // With a token they could put themselves into a group that already makes Admins.
-        set_role(&web, &team, &group, admin["role_id"].clone()).await.is(200);
-        web.call(&session, "POST /scim-tokens", new).await.fails(403, "forbidden");
     })
     .await;
 }
@@ -733,6 +728,82 @@ async fn every_change_is_recorded_and_sending_the_same_again_is_not() {
         );
         assert!(event.actor_id.as_deref().unwrap().starts_with("scim:sct_"));
         assert!(!format!("{events:?}").contains("hunter2"));
+    })
+    .await;
+}
+
+/// Whoever holds a token has power over every person that SCIM made, also over an Owner.
+#[tokio::test]
+async fn a_token_needs_everything_an_owner_may_do() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let provider = Provider::new(&web, &team).await;
+        let boss = provider.add("boss").await;
+        let user_id = account(&db, &boss).await.id;
+        let tx = db.begin_write().await.unwrap();
+        members::Entity::update_many()
+            .col_expr(members::Column::RoleId, ROLE_OWNER.into())
+            .filter(members::Column::UserId.eq(&user_id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        // May do what a Member may, and look after the company login.
+        let member = podnest_db::entities::roles::Entity::find_by_id(ROLE_MEMBER);
+        let member = member.one(&*tx).await.unwrap().unwrap();
+        let mut can: Vec<String> = serde_json::from_value(member.permissions.0).unwrap();
+        can.push("sso.*".into());
+        podnest_db::entities::roles::Entity::insert(podnest_db::entities::roles::ActiveModel {
+            id: Set("role_help".into()),
+            team_id: Set(Some(team.id.clone())),
+            name: Set("Help".into()),
+            permissions: Set(Json(json!(can))),
+            built_in: Set(false),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        members::Entity::update_many()
+            .col_expr(members::Column::RoleId, "role_help".into())
+            .filter(members::Column::UserId.eq(&team.member.id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let help = web.session(&team.member).await;
+        let new = json!({ "team_id": team.id });
+        // With it they could change the Owner's email, or put the Owner out of the team.
+        web.call(&help, "POST /scim-tokens", new).await.fails(403, "forbidden");
+    })
+    .await;
+}
+
+/// Otherwise a stolen token could lead to an Owner's account, by its new email.
+#[tokio::test]
+async fn an_owner_keeps_the_email_of_their_account() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let provider = Provider::new(&web, &team).await;
+        let boss = provider.add("boss").await;
+        let user_id = account(&db, &boss).await.id;
+        let email = json!([{ "op": "replace", "path": "userName", "value": "new@corp.example" },
+            { "op": "replace", "path": "emails", "value": [{ "value": "new@corp.example" }] }]);
+        let back = json!([{ "op": "replace", "path": "emails",
+            "value": [{ "value": "boss@corp.example" }] }]);
+        let line = format!("/Users/{boss}");
+        provider.patch(&line, email.clone()).await.is(200);
+        assert_eq!(account(&db, &boss).await.email, "new@corp.example");
+        provider.patch(&line, back).await.is(200);
+
+        let tx = db.begin_write().await.unwrap();
+        members::Entity::update_many()
+            .col_expr(members::Column::RoleId, ROLE_OWNER.into())
+            .filter(members::Column::UserId.eq(&user_id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        provider.patch(&line, email).await.is(200);
+        assert_eq!(account(&db, &boss).await.email, "boss@corp.example");
     })
     .await;
 }

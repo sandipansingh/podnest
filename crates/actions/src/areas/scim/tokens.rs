@@ -2,16 +2,14 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, Secret, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{roles, scim_groups, scim_tokens},
-    sea_orm::{
-        ActiveValue::Set, ColumnTrait, Condition, EntityTrait, QueryFilter, QuerySelect, QueryTrait,
-    },
+    entities::scim_tokens,
+    sea_orm::{ActiveValue::Set, EntityTrait},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{ScimRef, needs_of, target};
-use crate::{Action, Change, Cx, ROLE_MEMBER, Risk, Target, Undo, register_action};
+use super::{ScimRef, target};
+use crate::{Action, Change, Cx, Risk, Target, Undo, register_action};
 
 /// Makes a token with which a company's login provider can send people to one team.
 #[derive(Serialize, Deserialize)]
@@ -49,23 +47,10 @@ impl Action for CreateScimToken {
         Ok(target(&self.team_id, "team", &self.id))
     }
 
-    /// Whoever holds the token can make people Members, and put them into any group.
+    /// Whoever holds the token has power over everyone in the team: it can put people into any
+    /// group, change the email of an account, and take the role of an Owner away.
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        let given = scim_groups::Entity::find()
-            .select_only()
-            .column(scim_groups::Column::RoleId)
-            .filter(scim_groups::Column::TeamId.eq(self.team_id.as_str()))
-            .filter(scim_groups::Column::RoleId.is_not_null())
-            .into_query();
-        let roles = roles::Entity::find()
-            .filter(
-                Condition::any()
-                    .add(roles::Column::Id.eq(ROLE_MEMBER))
-                    .add(roles::Column::Id.in_subquery(given)),
-            )
-            .all(&**tx)
-            .await?;
-        Ok(needs_of(&roles, &self.target(tx).await?))
+        Ok(vec![("*".to_owned(), self.target(tx).await?)])
     }
 
     async fn preview(&self, _tx: &WriteTx) -> Result<Change> {

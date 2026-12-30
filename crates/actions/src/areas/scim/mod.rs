@@ -183,6 +183,12 @@ fn is_like_owner(role: &roles::Model) -> bool {
     role.id == ROLE_OWNER || permissions(&role.permissions).iter().any(|name| everything(name))
 }
 
+async fn has_owner_role(tx: &WriteTx, rows: &[members::Model]) -> Result<bool> {
+    let ids = rows.iter().map(|row| row.role_id.as_str());
+    let roles = roles::Entity::find().filter(roles::Column::Id.is_in(ids)).all(&**tx).await?;
+    Ok(roles.iter().any(is_like_owner))
+}
+
 fn permissions(list: &Json) -> Vec<String> {
     serde_json::from_value(list.0.clone()).unwrap_or_default()
 }
