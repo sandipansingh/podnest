@@ -12,6 +12,10 @@ creates them all in its first migration. After that, only an Integrator changes 
   answers.
 - `deleted_at` marks an item in the 7-day bin. Tables that have it are marked **bin**.
 - Foreign keys are on in both databases.
+- There is no column for the creation time, because the ID holds it: `podnest_core::created_at_ms`.
+- Read through `Db::read()`, which refuses changes. Change things through `Db::begin_write()`. Only
+  one change runs at a time, so what it reads cannot change before it commits. Keep it short, and
+  never wait for Docker or the network while holding one.
 - Request logs and usage numbers do **not** live here. See the last section.
 
 ## How things nest
@@ -59,7 +63,7 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 |---|---|
 | `projects` **bin** | team_id, name, slug (unique per team), icon |
 | `environments` **bin** | project_id, name, kind (`production`, `standard`, `preview`), locked, network_subnet (unique) |
-| `services` **bin** | environment_id, server_id, kind (`app`, `database`, `compose`, `template`), name, slug (unique on the install), settings (JSON), live_deploy_id, auto_deploy_paused_at, version |
+| `services` **bin** | environment_id, server_id, kind (`app`, `database`, `compose`, `template`), name, slug (unique on the install), settings (JSON), live_deploy_id, auto_deploy_paused_at, version (of the installed one-click service) |
 | `service_servers` | service_id, server_id, replicas. For apps on several servers |
 | `sources` | service_id, kind (`github`, `git`, `image`, `upload`, `inline`), connection_id, repo, branch, tag_pattern, root_dir, watch_paths |
 | `domains` | service_id, host (unique), path, port, redirect_to, certificate_id, headers, access_rules, status |
@@ -88,13 +92,13 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 | `databases` | service_id (unique), engine, version, username, password_sealed, database_name, public_port, tls |
 | `backup_stores` | team_id, kind (`s3`, `sftp`, `webdav`, `local`), name, settings_sealed |
 | `backup_plans` | service_id or `platform`, store_id, schedule, time_zone, keep_count, keep_days, enabled |
-| `backups` | plan_id, service_id, state, size_bytes, checksum, location, reason (`schedule`, `manual`, `before_deploy`, `before_update`, `before_restore`), verified_at, verify_result, expires_at |
+| `backups` | plan_id, service_id, store_id, state (`queued`, `running`, `done`, `failed`), size_bytes, checksum, location, reason (`schedule`, `manual`, `before_deploy`, `before_update`, `before_restore`), verified_at, verify_result, expires_at |
 
 ## Servers and connections
 
 | Table | Main columns |
 |---|---|
-| `servers` | team_id, name, kind (`local`, `ssh`), host, port, username, key_sealed, roles (`run`, `build`), builds_at_once, status, last_seen_at |
+| `servers` | team_id (empty means every team can use it), name, kind (`local`, `ssh`), host, port, username, key_sealed, roles (`run`, `build`), builds_at_once, status, last_seen_at |
 | `connections` | team_id, kind (`git`, `dns`, `registry`, `secrets`, `logs`, `cloud`, `ai`), provider, name, settings_sealed, status |
 | `notification_targets` | team_id, provider, name, settings_sealed, events |
 | `alerts` | team_id, service_id or server_id, rule, state, opened_at, closed_at |
@@ -107,7 +111,7 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 | `jobs` | kind, payload, server_id, group_key, state, tries, worker, run_at, claimed_at, heartbeat_at, finished_at, error |
 | `audit_events` | sequence (unique), team_id, actor_type, actor_id, action, target_type, target_id, before, after, ip, at, previous_fingerprint, fingerprint. Edits and deletes are refused by the database |
 | `undo_steps` | audit_event_id (unique), action, args_sealed, expects_sealed, undone_by_event_id, impossible_reason |
-| `plans` | team_id, actor_id, action, args_sealed, preview, state (`waiting`, `approved`, `rejected`, `expired`, `failed`), decided_by, decided_at, expires_at |
+| `plans` | team_id, actor_type, actor_id, action, args_sealed, preview, state (`waiting`, `approved`, `rejected`, `expired`, `failed`), decided_by, decided_at, expires_at |
 | `settings` | key (unique), value, value_sealed |
 
 ## Kept apart: usage and request logs
