@@ -754,18 +754,23 @@ fn breaking_docker(folder: &Path, limit: u64) -> LocalHost {
 }
 
 #[tokio::test]
-async fn a_dump_whose_connection_broke_cannot_look_complete() {
+async fn output_whose_connection_broke_cannot_look_complete() {
     let host = local();
     let env = Env::new(&host).await;
     let id = host.start(&env.spec("db", "sleep 300")).await.unwrap();
     let folder = tempfile::tempdir().unwrap();
     let breaking = breaking_docker(folder.path(), 300_000);
-    let mut dump = pipe(&breaking, &id, "head -c 1000000 /dev/zero", None).await;
+    let command = "head -c 1000000 /dev/zero";
+    let mut dump = pipe(&breaking, &id, command, None).await;
     // The command itself ends well meanwhile, because Docker goes on reading its output.
     tokio::time::sleep(Duration::from_millis(500)).await;
     let mut out = Vec::new();
     let error = dump.read_to_end(&mut out).await.unwrap_err().to_string();
     assert!(out.len() < 1_000_000 && error.contains("broke off"), "{error}");
+
+    let command = ["sh", "-c", command].map(str::to_owned);
+    let error = format!("{:?}", breaking.exec(&id, &command).await.unwrap_err());
+    assert!(error.contains("broke off"), "{error}");
 }
 
 #[tokio::test]
