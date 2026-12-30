@@ -43,6 +43,10 @@ impl Caddy {
         Self { container: name.into(), ..self }
     }
 
+    pub(crate) fn container(&self) -> &str {
+        &self.container
+    }
+
     /// For a Caddy that runs in another Docker, such as the one of a second server.
     pub fn with_docker(self, socket: PathBuf) -> Self {
         Self { docker: Some(socket), ..self }

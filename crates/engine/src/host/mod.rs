@@ -15,6 +15,7 @@ use podnest_core::{ContainerSpec, Error, LogLine, Result};
 use tokio::io::AsyncRead;
 
 pub use local::LocalHost;
+pub(crate) use usage::of_server;
 
 /// On every container, network and volume Podnest makes, with the value `true`. The uninstaller
 /// finds them by it.
@@ -73,7 +74,8 @@ pub trait Host: Send + Sync {
     /// it known whether it worked: if it did not, the last read fails with the reason, so half a
     /// dump cannot pass for a whole one. If `input` breaks off, the last read fails too, but the
     /// command only sees that its input ended. A restore should therefore go into a new database
-    /// that replaces the old one afterwards.
+    /// that replaces the old one afterwards. A command that ends well without reading all of `input`
+    /// counts as a success.
     ///
     /// Dropping it early does not stop the command for certain.
     async fn exec_stream(
