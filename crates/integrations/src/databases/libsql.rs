@@ -274,7 +274,8 @@ mod tests {
             for (key, value) in &spec.env {
                 command.arg("-e").arg(format!("{key}={}", value.expose()));
             }
-            let out = command.arg(&spec.image).args(spec.command.iter().flatten()).output().unwrap();
+            let out =
+                command.arg(&spec.image).args(spec.command.iter().flatten()).output().unwrap();
             assert!(out.status.success(), "{}", text(&out.stderr));
             self.wait(db);
         }
@@ -356,7 +357,10 @@ mod tests {
         query("CREATE VIRTUAL TABLE search USING fts5(body)");
         query("INSERT INTO search VALUES ('hello world')");
         let odd = "a'; b\n\"é😀\r\t\\ COMMIT;";
-        let note = format!("INSERT INTO orders (note, raw) VALUES ('{}', x'0001ff')", odd.replace('\'', "''"));
+        let note = format!(
+            "INSERT INTO orders (note, raw) VALUES ('{}', x'0001ff')",
+            odd.replace('\'', "''")
+        );
         query(&note);
         // Enough rows that the copy does not fit in one request or buffer.
         query(
