@@ -693,3 +693,20 @@ async fn a_caddy_that_is_down_is_named() {
     let error = caddy.apply(&[], &Tls::Off).await.unwrap_err();
     assert!(error.to_string().contains("/nowhere/admin.sock"), "{error}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn joining_uses_the_docker_it_was_given() {
+    let world = World::new().await;
+    world.add_environment("env");
+    world.start_app("env", "one", &[]).await;
+
+    let elsewhere = world.caddy.clone().with_docker("/nowhere/docker.sock".into());
+    let error = elsewhere.join(&world.environment("env")).await.unwrap_err();
+    assert!(error.to_string().contains("/nowhere/docker.sock"), "{error}");
+
+    let link = world.dir.path().join("docker.sock");
+    std::os::unix::fs::symlink("/var/run/docker.sock", &link).unwrap();
+    world.caddy.clone().with_docker(link).join(&world.environment("env")).await.unwrap();
+    world.caddy.apply(&[world.app("one.test", "env", "one")], &Tls::Off).await.unwrap();
+    assert_eq!(world.get("one.test", "/").await.unwrap(), (StatusCode::OK, "one".into()));
+}

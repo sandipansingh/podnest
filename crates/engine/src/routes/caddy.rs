@@ -2,7 +2,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{Context, anyhow};
 use bollard::{
-    Docker,
+    API_DEFAULT_VERSION, Docker,
     models::{EndpointSettings, NetworkConnectRequest},
 };
 use http_body_util::{BodyExt, Full};
@@ -26,16 +26,26 @@ pub struct Caddy {
     container: String,
     /// Held while the sites change, so that two changes at once do not mix.
     changing: Arc<Mutex<()>>,
+    /// Empty means the Docker of this server.
+    docker: Option<PathBuf>,
 }
+
+/// In seconds.
+const DOCKER_TIMEOUT: u64 = 60;
 
 impl Caddy {
     pub fn new(socket: PathBuf) -> Self {
-        Self { socket, container: "podnest-caddy".into(), changing: Arc::default() }
+        Self { socket, container: "podnest-caddy".into(), changing: Arc::default(), docker: None }
     }
 
     /// For a Caddy whose container has another name.
     pub fn with_container(self, name: impl Into<String>) -> Self {
         Self { container: name.into(), ..self }
+    }
+
+    /// For a Caddy that runs in another Docker, such as the one of a second server.
+    pub fn with_docker(self, socket: PathBuf) -> Self {
+        Self { docker: Some(socket), ..self }
     }
 
     /// Makes these the only sites. If it fails, the sites from before stay as they were.
@@ -45,7 +55,7 @@ impl Caddy {
     /// the same millisecond.
     pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
         let (config, targets) = (config(sites, tls)?, config::targets(sites));
-        let docker = Docker::connect_with_local_defaults().internal()?;
+        let docker = self.docker()?;
         let _changing = self.changing.lock().await;
         // The new config needs its files. The ones in use change last, when nothing can fail.
         targets::add(&docker, &self.container, &targets).await?;
@@ -83,7 +93,7 @@ impl Caddy {
 
     /// Lets Caddy reach the apps of an environment. Doing it again changes nothing.
     pub async fn join(&self, environment_id: &str) -> Result<()> {
-        let docker = Docker::connect_with_local_defaults().internal()?;
+        let docker = self.docker()?;
         let network = network_name(environment_id);
         let request = NetworkConnectRequest {
             container: self.container.clone(),
@@ -104,6 +114,20 @@ impl Caddy {
             }
             error => Error::Internal(anyhow!(error).context(format!("joining {network}"))),
         })
+    }
+
+    fn docker(&self) -> Result<Docker> {
+        let Some(socket) = &self.docker else {
+            return Docker::connect_with_local_defaults().internal();
+        };
+        socket
+            .to_str()
+            .context("its path is not text")
+            .and_then(|path| {
+                Ok(Docker::connect_with_unix(path, DOCKER_TIMEOUT, API_DEFAULT_VERSION)?)
+            })
+            .with_context(|| format!("Docker at {}", socket.display()))
+            .internal()
     }
 
     async fn is_in(&self, docker: &Docker, network: &str) -> Result<bool> {
