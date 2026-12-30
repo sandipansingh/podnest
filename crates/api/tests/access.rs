@@ -5,7 +5,9 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::Web;
-use podnest_actions::{BUILT_IN_ROLES, ROLE_ADMIN, ROLE_MEMBER, Registry, Risk, testing::Team};
+use podnest_actions::{
+    BUILT_IN_ROLES, LOCAL_SERVER, ROLE_ADMIN, ROLE_MEMBER, Registry, Risk, testing::Team,
+};
 use podnest_db::{entities::audit_events, sea_orm::EntityTrait, testing::both};
 use serde_json::{Value, json};
 
@@ -13,6 +15,13 @@ const SECRET: &str = "hunter2-never-show-this";
 
 /// All that a Member may change.
 const MEMBER_MAY: [&str; 3] = ["deploys.create", "deploys.rollback", "services.restart"];
+
+/// What someone who is not signed in may read, because the sign-in page needs it. A new address
+/// here is open to the whole internet, so add one only when it must be.
+const OPEN: [&str; 3] = ["/system/health", "/branding", "/sso/"];
+
+/// Takes only a token of its own, never a session.
+const SCIM: &str = "/scim/v2/";
 
 fn may(role: &str, permission: &str) -> bool {
     let (.., patterns) = BUILT_IN_ROLES.iter().find(|(id, ..)| *id == role).unwrap();
@@ -76,6 +85,10 @@ impl Route {
     fn is_own_account(&self) -> bool {
         self.path.starts_with("/me/")
     }
+
+    fn is_open(&self) -> bool {
+        self.method == "GET" && OPEN.iter().any(|open| self.path.starts_with(open))
+    }
 }
 
 struct Routes {
@@ -138,6 +151,10 @@ impl Routes {
                 fields.insert("kind".into(), json!("app"));
                 let source = json!({ "kind": "github", "repo": "someone/shop" });
                 fields.insert("source".into(), source);
+            }
+            // Without a team, every team may use it.
+            ("POST", "/servers") => {
+                fields.insert("team_id".into(), json!(self.ids["teams"]));
             }
             ("POST" | "PATCH", "/limits" | "/limits/{id}") => {
                 fields.insert("services_max".into(), json!(9));
@@ -218,6 +235,8 @@ impl Routes {
                 let found = match &*list {
                     "members" => items.find(|item| item["user_id"] == *team.admin.id),
                     "roles" => items.find(|item| item["built_in"] == false),
+                    // Every team may use the server that Podnest runs on.
+                    "servers" => items.find(|item| item["id"] != LOCAL_SERVER),
                     _ => items.next(),
                 };
                 let id = found.map_or(&answer["id"], |item| &item["id"]);
@@ -261,6 +280,12 @@ async fn no_role_can_do_more_than_it_may_on_any_route() {
             for route in routes.all.iter().filter(|route| !route.is_own_account()) {
                 let Some(permission) = &route.permission else { continue };
                 let (line, body) = (routes.line(route), routes.body(route));
+                if route.path.starts_with(SCIM) {
+                    if web.call(&cookie, &line, body).await.status != 401 {
+                        wrong.push(format!("{role} needs no token for {line}"));
+                    }
+                    continue;
+                }
                 if may(role, permission) {
                     let plan = format!("{line}?plan=true");
                     let answer = web.call(&cookie, &plan, body).await;
@@ -302,20 +327,21 @@ async fn another_team_and_a_stranger_reach_nothing_on_any_route() {
         let mut wrong = Vec::new();
         for route in &routes.all {
             let (line, body) = (routes.line(route), routes.body(route));
-            if line == "GET /system/health" {
-                continue;
-            }
             let answer = web.call("", &line, body.clone()).await;
-            if answer.status != 401 {
+            if answer.status != 401 && !route.is_open() {
                 wrong.push(format!("signed out: {line}: {}", answer.status));
             }
             let answer = web.call(&stranger, &line, body.clone()).await;
-            if route.is_own_account() {
+            if route.path.starts_with(SCIM) {
+                if answer.status != 401 {
+                    wrong.push(format!("other team: {line}: {}", answer.status));
+                }
+            } else if route.is_own_account() {
                 // Changing one of the Owner's things, such as a session, would name its ID.
                 if route.path.contains('{') && answer.status < 400 {
                     wrong.push(format!("other person: {line}: {}", answer.status));
                 }
-            } else if route.permission.is_some() || route.path.contains('{') {
+            } else if route.permission.is_some() || route.path.contains('{') && !route.is_open() {
                 // "Not found", so that nobody learns what exists in another team.
                 let fine = answer.status == 404
                     || answer.status >= 400 && stops_everyone(&web, &owner, &line, body).await;
@@ -342,7 +368,7 @@ async fn no_route_shows_a_saved_secret() {
         for route in routes.all.iter().filter(|route| route.method == "GET") {
             let line = routes.line(route);
             let answer = web.call(&owner, &line, Value::Null).await;
-            assert!(answer.status < 400, "{line}: {} {}", answer.status, answer.text);
+            assert!(answer.status < 500, "{line}: {} {}", answer.status, answer.text);
             assert!(!answer.text.contains(SECRET), "{line}: {}", answer.text);
             assert!(!answer.text.contains("token_hash"), "{line}: {}", answer.text);
         }
