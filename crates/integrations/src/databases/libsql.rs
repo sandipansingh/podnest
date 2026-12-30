@@ -93,9 +93,10 @@ const DUMP: &str = r#"exec perl -e "$1" 127.0.0.1:8080 "$2" GET /dump"#;
 const CHECK: &str = r#"exec perl -e "$1" 127.0.0.1:8080 "$2" GET /dump > /dev/null"#;
 
 /// Loads the copy into a new database with a second server, which only this container can reach.
-/// That takes memory, about twice the size of the copy. The old data is not touched until that worked. Then it stops the server, Docker starts it again,
-/// and `START` puts the new database in place. The stop waits a moment, so that this command ends
-/// before the container does. The argument is the request's program.
+/// That takes memory, about twice the size of the copy. The old data is not touched until that
+/// worked. Then it stops the server, Docker starts it again, and `START` puts the new database in
+/// place. The stop waits a moment, so that this command ends before the container does. The
+/// argument is the request's program.
 const RESTORE: &str = r#"
 exec gosu sqld bash -c '
     set -e
@@ -343,6 +344,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs ghcr.io, which Podnest's older cloud machines block"]
     fn libsql_works() {
         let db = db();
         let container = Container::start("works", &db);
@@ -416,6 +418,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs ghcr.io, which Podnest's older cloud machines block"]
     fn libsql_explains_a_failure() {
         let db = db();
         let container = Container::start("fails", &db);
