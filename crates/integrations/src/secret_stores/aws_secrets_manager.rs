@@ -5,20 +5,20 @@
 //! object, `#` picks one value of it: `shop/production#DATABASE_URL`. Without `#`, the whole text is
 //! read.
 //!
-//! `Aws`, which signs and sends the requests, is also used by `aws_parameter_store.rs`.
+//! `Aws`, which sends the signed requests, is also used by `aws_parameter_store.rs`.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use async_trait::async_trait;
-use hmac::{Hmac, KeyInit, Mac};
+use http::HeaderValue;
 use podnest_core::{Error, OrInternal, Result, Secret};
+use reqwest::{Method, RequestBuilder};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 use url::Url;
 
 use super::SecretStore;
-use crate::{Field, Label, Provider, Settings, http::Http, settings::Read};
+use crate::{Field, Label, Provider, Settings, aws::Signer, http::Http, settings::Read};
 
 pub(super) const REGION: Field = Field::text(
     "region",
@@ -74,12 +74,9 @@ pub(super) struct Service {
 /// One service of AWS, with a person's keys.
 pub(super) struct Aws {
     pub(super) http: Http,
-    service: Service,
+    name: &'static str,
     pub(super) url: Url,
-    region: String,
-    access_key_id: Secret,
-    secret_access_key: Secret,
-    session_token: Option<Secret>,
+    signer: Signer,
 }
 
 impl Aws {
@@ -98,25 +95,25 @@ impl Aws {
         let url = Url::parse(&format!("https://{}.{region}.{end}/", service.id)).internal()?;
         Ok(Self {
             http: Http::new(service.name, &settings)?,
-            service,
+            name: service.name,
             url,
-            region,
-            access_key_id: settings.need("access_key_id")?,
-            secret_access_key: settings.need("secret_access_key")?,
-            session_token: settings.optional("session_token"),
+            signer: Signer {
+                access_key_id: settings.need("access_key_id")?,
+                secret_access_key: settings.need("secret_access_key")?,
+                session_token: settings.optional("session_token"),
+                region,
+                service: service.id,
+            },
         })
     }
 
     /// Calls one action of the JSON API.
     pub(super) async fn call<T: DeserializeOwned>(&self, target: &str, body: Value) -> Result<T> {
         let body = body.to_string().into_bytes();
-        let mut request = self.http.post(self.url.clone()).header("content-type", CONTENT_TYPE);
-        for (name, value) in self.sign(target, &body, SystemTime::now()) {
-            request = request.header(name, value);
-        }
+        let request = self.request(target, body)?;
         // Not `Http::send`, because AWS says what is wrong in the body of a 400, under names that
         // `Http` does not read.
-        let answer = request.body(body).send().await.map_err(|error| self.http.failed(error))?;
+        let answer = request.send().await.map_err(|error| self.http.failed(error))?;
         let status = answer.status();
         let bytes = answer.bytes().await.map_err(|error| self.http.failed(error))?;
         if !status.is_success() {
@@ -133,26 +130,27 @@ impl Aws {
         let kind = body.kind.rsplit('#').next().unwrap_or_default();
         let said = self.without_keys(body.message.or(body.capital_message).unwrap_or_default());
         match kind {
-            "ResourceNotFoundException" => {
-                Error::not_found(format!("secret in {}", self.service.name))
-            }
+            "ResourceNotFoundException" => Error::not_found(format!("secret in {}", self.name)),
             "ThrottlingException" => self.http.error("wants fewer requests. Try again later."),
             // Their text quotes the request back, so it is left out.
-            "InvalidSignatureException" | "IncompleteSignatureException" => self.sign_in(""),
-            "AccessDeniedException" | "UnrecognizedClientException" | "ExpiredTokenException" => {
-                self.sign_in(&said)
+            // AWS also says this when the request was signed at the wrong time.
+            "InvalidSignatureException" | "IncompleteSignatureException" => {
+                self.sign_in("", " Check too that the clock of this server is right.")
             }
-            _ if status == 401 || status == 403 => self.sign_in(&said),
+            "AccessDeniedException" | "UnrecognizedClientException" | "ExpiredTokenException" => {
+                self.sign_in(&said, "")
+            }
+            _ if status == 401 || status == 403 => self.sign_in(&said, ""),
             _ if said.is_empty() => self.http.error(&format!("answered with the error {status}.")),
             _ => self.http.error(&format!("answered: {said}")),
         }
     }
 
-    fn sign_in(&self, said: &str) -> Error {
+    fn sign_in(&self, said: &str, advice: &str) -> Error {
         let mut message = format!(
             "{} refused the sign-in details. Check that the keys are right, not expired, and may \
-             read this secret.",
-            self.service.name
+             read this secret.{advice}",
+            self.name
         );
         if !said.is_empty() {
             message = format!("{message} AWS says: {said}");
@@ -161,80 +159,29 @@ impl Aws {
     }
 
     fn without_keys(&self, text: String) -> String {
-        let keys =
-            [Some(&self.secret_access_key), self.session_token.as_ref(), Some(&self.access_key_id)];
+        let Signer { access_key_id, secret_access_key, session_token, .. } = &self.signer;
+        let keys = [Some(secret_access_key), session_token.as_ref(), Some(access_key_id)];
         let text =
             keys.into_iter().flatten().fold(text, |text, key| text.replace(key.expose(), "***"));
         text.trim().chars().take(300).collect()
     }
 
-    /// Signature Version 4:
-    /// <https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv-create-signed-request.html>
-    /// Returns the headers to add to a `POST /`.
-    fn sign(&self, target: &str, body: &[u8], now: SystemTime) -> Vec<(&'static str, String)> {
-        let time = amz_date(now);
-        let date = &time[..8];
-        let mut headers = vec![("x-amz-date", time.clone())];
-        if let Some(token) = &self.session_token {
-            headers.push(("x-amz-security-token", token.expose().to_owned()));
+    /// The signed `POST /` for one action.
+    fn request(&self, target: &str, body: Vec<u8>) -> Result<RequestBuilder> {
+        let mut request = self.http.post(self.url.clone());
+        for (name, value) in self.headers(target, &body, SystemTime::now()) {
+            // Nobody can use keys that HTTP cannot carry, so they are wrong.
+            let mut value = HeaderValue::try_from(value).map_err(|_| self.sign_in("", ""))?;
+            value.set_sensitive(matches!(name, "authorization" | "x-amz-security-token"));
+            request = request.header(name, value);
         }
-        headers.push(("x-amz-target", target.to_owned()));
-
-        // Signed with the two headers that the request has anyway, all sorted by name.
-        let host = self.url.host_str().unwrap_or_default();
-        let host = match self.url.port() {
-            Some(port) => format!("{host}:{port}"),
-            None => host.to_owned(),
-        };
-        let mut signed = vec![("content-type", CONTENT_TYPE.to_owned()), ("host", host)];
-        signed.extend(headers.iter().cloned());
-        let names: Vec<_> = signed.iter().map(|(name, _)| *name).collect();
-        let names = names.join(";");
-        let lines: String =
-            signed.iter().map(|(name, value)| format!("{name}:{value}\n")).collect();
-        let request = format!("POST\n/\n\n{lines}\n{names}\n{}", hex::encode(Sha256::digest(body)));
-
-        let scope = format!("{date}/{}/{}/aws4_request", self.region, self.service.id);
-        let to_sign =
-            format!("AWS4-HMAC-SHA256\n{time}\n{scope}\n{}", hex::encode(Sha256::digest(request)));
-        let start = format!("AWS4{}", self.secret_access_key.expose()).into_bytes();
-        let key = [date, &self.region, self.service.id, "aws4_request"]
-            .into_iter()
-            .fold(start, |key, part| hmac(&key, part));
-        let signature = hex::encode(hmac(&key, &to_sign));
-
-        let id = self.access_key_id.expose();
-        let authorization = format!(
-            "AWS4-HMAC-SHA256 Credential={id}/{scope}, SignedHeaders={names}, Signature={signature}"
-        );
-        headers.push(("authorization", authorization));
-        headers
+        Ok(request.body(body))
     }
-}
 
-fn hmac(key: &[u8], text: &str) -> Vec<u8> {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC takes a key of any length");
-    mac.update(text.as_bytes());
-    mac.finalize().into_bytes().to_vec()
-}
-
-/// The time in UTC as AWS writes it, such as `20261231T123456Z`.
-fn amz_date(time: SystemTime) -> String {
-    let seconds = time.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-    let (days, rest) = (seconds / 86_400, seconds % 86_400);
-    // Days since 1 March of the year 0, so that a leap day is the last day of its year. From
-    // Howard Hinnant, <https://howardhinnant.github.io/date_algorithms.html#civil_from_days>.
-    let days = days + 719_468;
-    let (era, day_of_era) = (days / 146_097, days % 146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted_month = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
-    let month = if shifted_month < 10 { shifted_month + 3 } else { shifted_month - 9 };
-    let year = year_of_era + era * 400 + u64::from(month <= 2);
-    let (hour, minute, second) = (rest / 3600, rest / 60 % 60, rest % 60);
-    format!("{year:04}{month:02}{day:02}T{hour:02}{minute:02}{second:02}Z")
+    fn headers(&self, target: &str, body: &[u8], now: SystemTime) -> Vec<(&'static str, String)> {
+        let given = [("content-type", CONTENT_TYPE), ("x-amz-target", target)];
+        self.signer.sign(&Method::POST, &self.url, &given, body, now)
+    }
 }
 
 /// What AWS answers when it says no.
@@ -260,20 +207,32 @@ pub(super) fn split(path: &str) -> Result<(&str, Option<&str>)> {
     Ok((name, value))
 }
 
+/// An empty value is never handed out as a secret.
+fn not_empty(text: String) -> Result<Secret> {
+    if text.is_empty() {
+        return Err(missing());
+    }
+    Ok(Secret::from(text))
+}
+
+fn missing() -> Error {
+    Error::not_found("value in this secret")
+}
+
 /// Picks `#name` out of a text that holds a JSON object. Without a name, the text is the secret.
 pub(super) fn pick(text: String, name: Option<&str>) -> Result<Secret> {
     let Some(name) = name else {
-        return Ok(Secret::from(text));
+        return not_empty(text);
     };
     // The error of serde can quote the secret, so it is left out.
     let mut values: Map<String, Value> = serde_json::from_str(&text).map_err(|_| {
         Error::invalid("path", "This secret is not a JSON object. Remove the # and what follows.")
     })?;
-    let value = values.remove(name).ok_or_else(|| Error::not_found("value in this secret"))?;
-    Ok(match value {
-        Value::String(text) => Secret::from(text),
-        other => Secret::from(other.to_string()),
-    })
+    match values.remove(name) {
+        None | Some(Value::Null) => Err(missing()),
+        Some(Value::String(text)) => not_empty(text),
+        Some(other) => not_empty(other.to_string()),
+    }
 }
 
 struct SecretsManager(Aws);
@@ -299,7 +258,7 @@ impl SecretStore for SecretsManager {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use std::time::Duration;
+    use std::time::{Duration, UNIX_EPOCH};
 
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::*};
 
@@ -396,6 +355,26 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn an_empty_or_null_value_is_never_handed_out() {
+        for (text, path) in [
+            (r#"{"A":""}"#, "shop/production#A"),
+            (r#"{"A":null}"#, "shop/production#A"),
+            ("", "shop/production"),
+        ] {
+            let server = holding(text).await;
+            let error = store(&server).read(path).await.unwrap_err();
+            assert_eq!(error.code(), "not_found", "{text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bad_signature_also_points_at_the_clock() {
+        let server = answering(400, json!({ "__type": "InvalidSignatureException" })).await;
+        let error = store(&server).read("shop").await.unwrap_err();
+        assert!(error.public_message().contains("clock"), "{error}");
+    }
+
+    #[tokio::test]
     async fn a_name_needs_a_json_object() {
         let server = holding("hunter2").await;
         let error = store(&server).read("shop/production#A").await.unwrap_err();
@@ -444,9 +423,20 @@ pub(super) mod tests {
         pasted.insert("secret_access_key".into(), Secret::from(format!(" {KEY}\n")));
         let mut aws = Aws::new(SERVICE, pasted).unwrap();
         aws.url = Url::parse(&server.uri()).unwrap();
-        assert_eq!(aws.secret_access_key.expose(), KEY);
+        assert_eq!(aws.signer.secret_access_key.expose(), KEY);
         let error = SecretsManager(aws).read("shop").await.unwrap_err();
         assert_holds_no_key(&error);
+    }
+
+    #[test]
+    fn the_keys_are_marked_so_that_no_debug_print_shows_them() {
+        let aws = Aws::new(SERVICE, settings("eu-west-1")).unwrap();
+        let request = aws.request("secretsmanager.GetSecretValue", Vec::new()).unwrap();
+        let request = request.build().unwrap();
+        let shown = format!("{request:?}");
+        assert!(!shown.contains(KEY_ID) && !shown.contains(TOKEN), "{shown}");
+        assert!(request.headers()["authorization"].is_sensitive());
+        assert!(request.headers()["x-amz-security-token"].is_sensitive());
     }
 
     // The expected signatures were made with AWS's own library, botocore 1.45.11.
@@ -460,7 +450,7 @@ pub(super) mod tests {
         long_lived.remove("session_token");
         let aws = Aws::new(SERVICE, long_lived).unwrap();
         let body = br#"{"SecretId":"shop/production"}"#;
-        let headers = aws.sign("secretsmanager.GetSecretValue", body, at());
+        let headers = aws.headers("secretsmanager.GetSecretValue", body, at());
         assert!(headers.contains(&("x-amz-date", "20261231T123456Z".into())));
         assert!(headers.contains(&(
             "authorization",
@@ -473,7 +463,7 @@ pub(super) mod tests {
         let ssm = Service { name: "AWS Parameter Store", id: "ssm" };
         let aws = Aws::new(ssm, settings("us-east-1")).unwrap();
         let body = br#"{"Names":["/shop/URL"],"WithDecryption":true}"#;
-        let headers = aws.sign("AmazonSSM.GetParameters", body, at());
+        let headers = aws.headers("AmazonSSM.GetParameters", body, at());
         assert!(
             headers.contains(&(
                 "authorization",
@@ -483,19 +473,6 @@ pub(super) mod tests {
                     .into()
             ))
         );
-    }
-
-    #[test]
-    fn dates_are_right_around_leap_days() {
-        for (seconds, expected) in [
-            (0, "19700101T000000Z"),
-            (951_782_400, "20000229T000000Z"),
-            (1_709_251_199, "20240229T235959Z"),
-            (1_735_689_600, "20250101T000000Z"),
-            (4_107_542_400, "21000301T000000Z"),
-        ] {
-            assert_eq!(amz_date(UNIX_EPOCH + Duration::from_secs(seconds)), expected);
-        }
     }
 
     #[test]
