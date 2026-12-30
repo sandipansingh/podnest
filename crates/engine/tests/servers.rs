@@ -23,9 +23,16 @@ use podnest_actions::{
     testing::Team,
 };
 use podnest_core::{Config, ContainerSpec, Error, Mount, Secret, new_id};
-use podnest_db::{Db, entities::servers, sea_orm::EntityTrait, testing::both};
+use podnest_db::{
+    Db,
+    entities::{alerts, servers},
+    kinds::AlertState,
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    testing::both,
+};
 use podnest_engine::{
     host::{ENVIRONMENT, Host, LocalHost},
+    monitoring::{self, Watch},
     network::next_subnet,
     routes::{Caddy, Site, SiteTarget, Tls},
     servers::{Login, Places, Servers, SshHost, first_contact},
@@ -395,6 +402,23 @@ impl Install {
         self.team.clock.advance(Duration::from_secs(30));
         self.row().await.status
     }
+
+    /// What monitoring says about the server being lost.
+    async fn alerts(&self) -> Vec<AlertState> {
+        let watch = Watch {
+            db: &self.cx.db,
+            clock: &*self.cx.clock,
+            hosts: &self.servers,
+            tls: Tls::Internal,
+            apps_domain: None,
+        };
+        monitoring::check(&watch).await.unwrap();
+        let rows = alerts::Entity::find()
+            .filter(alerts::Column::ServerId.eq(&self.id))
+            .filter(alerts::Column::Rule.eq("server.lost"));
+        let rows = rows.all(self.cx.db.read()).await.unwrap();
+        rows.into_iter().map(|alert| alert.state).collect()
+    }
 }
 
 impl Drop for Install {
@@ -486,12 +510,14 @@ async fn a_lost_server_is_reported() {
         assert_eq!(install.look().await, ONLINE);
         assert_eq!(install.look().await, OFFLINE);
         assert_eq!(install.look().await, OFFLINE);
+        assert_eq!(install.alerts().await, [AlertState::Open]);
         let seen = install.row().await.last_seen_at;
 
         docker(&["start", &install.machine.name]);
         install.machine.wait().await;
         assert_eq!(install.look().await, ONLINE);
         assert!(install.row().await.last_seen_at > seen);
+        assert_eq!(install.alerts().await, [AlertState::Closed]);
 
         // After an answer, counting starts again.
         docker(&["stop", "-t", "1", &install.machine.name]);

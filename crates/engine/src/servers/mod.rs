@@ -15,6 +15,7 @@ use std::{
 };
 
 use anyhow::{Context, anyhow};
+use async_trait::async_trait;
 use futures_util::future::join_all;
 use podnest_actions::{
     Actor, Cx,
@@ -34,7 +35,7 @@ pub use link::{Login, first_contact};
 #[doc(hidden)]
 pub use set_up::Places;
 
-use crate::{host::Host, routes::Caddy};
+use crate::{host::Host, monitoring::Hosts, routes::Caddy};
 
 /// How often to call `Servers::look`.
 pub const LOOK_EVERY: Duration = Duration::from_secs(30);
@@ -62,6 +63,13 @@ pub struct Servers {
 struct Missing {
     times: u32,
     since_ms: i64,
+}
+
+#[async_trait]
+impl Hosts for Servers {
+    async fn host(&self, server_id: &str) -> Result<Arc<dyn Host>> {
+        Self::host(self, server_id).await
+    }
 }
 
 impl Servers {
