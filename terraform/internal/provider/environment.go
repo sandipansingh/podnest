@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"net/url"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
@@ -15,7 +16,10 @@ type environmentModel struct {
 	ProjectID types.String `tfsdk:"project_id"`
 	Name      types.String `tfsdk:"name"`
 	Kind      types.String `tfsdk:"kind"`
-	Locked    types.Bool   `tfsdk:"locked"`
+}
+
+func environmentsOf(projectID string) string {
+	return "/environments?project_id=" + url.QueryEscape(projectID)
 }
 
 func newEnvironmentData() datasource.DataSource { return &environmentData{} }
@@ -32,13 +36,12 @@ func (d *environmentData) Configure(_ context.Context, req datasource.ConfigureR
 
 func (d *environmentData) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "An environment of a project, such as the \"production\" one every project has.",
+		Description: "An environment of a project, for projects that this file does not change.",
 		Attributes: map[string]schema.Attribute{
 			"project_id": schema.StringAttribute{Required: true},
 			"name":       schema.StringAttribute{Required: true},
 			"id":         schema.StringAttribute{Computed: true},
 			"kind":       schema.StringAttribute{Computed: true},
-			"locked":     schema.BoolAttribute{Computed: true},
 		},
 	}
 }
@@ -49,7 +52,7 @@ func (d *environmentData) Read(ctx context.Context, req datasource.ReadRequest, 
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	found, err := find(ctx, d.client, "/environments", func(e environment) bool {
+	found, err := find(ctx, d.client, environmentsOf(model.ProjectID.ValueString()), func(e environment) bool {
 		return e.ProjectID == model.ProjectID.ValueString() && e.Name == model.Name.ValueString()
 	})
 	if err != nil || found == nil {
@@ -58,6 +61,5 @@ func (d *environmentData) Read(ctx context.Context, req datasource.ReadRequest, 
 	}
 	model.ID = types.StringValue(found.ID)
 	model.Kind = types.StringValue(found.Kind)
-	model.Locked = types.BoolValue(found.Locked)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &model)...)
 }
