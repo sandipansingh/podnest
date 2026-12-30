@@ -589,32 +589,77 @@
       },
       "Connection": {
         "properties": {
-          "id": {
+          "database_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "engine": {
             "type": "string"
           },
-          "kind": {
-            "$ref": "#/components/schemas/ConnectionKind"
-          },
-          "name": {
+          "host": {
             "type": "string"
           },
-          "provider": {
+          "port": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "public_host": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "public_port": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "url_without_password": {
             "type": "string"
           },
-          "status": {
-            "type": "string"
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
-          "team_id": {
+          "version": {
             "type": "string"
           }
         },
         "required": [
-          "id",
-          "team_id",
-          "kind",
-          "provider",
+          "engine",
+          "version",
+          "host",
+          "port",
+          "url_without_password"
+        ],
+        "type": "object"
+      },
+      "ConnectionField": {
+        "properties": {
+          "name": {
+            "description": "The `id` of the field in `GET /providers`.",
+            "type": "string"
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "value": {
+            "description": "Empty for a secret one, which is never shown again.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
           "name",
-          "status"
+          "secret"
         ],
         "type": "object"
       },
@@ -965,7 +1010,17 @@
               "null"
             ]
           },
-          "settings": {}
+          "settings": {
+            "additionalProperties": {},
+            "description": "Only the fields that change. The others keep their values, and `null` empties one. If a\nfield that is not secret changes, the secret ones must be filled in again.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          }
         },
         "type": "object"
       },
@@ -2090,7 +2145,12 @@
             "type": "string"
           },
           "settings": {
-            "description": "The fields that `GET /providers` names"
+            "additionalProperties": {},
+            "description": "The fields that `GET /providers` names.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
           },
           "team_id": {
             "type": "string"
@@ -2754,6 +2814,65 @@
         ],
         "type": "object"
       },
+      "Page_Connection": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/ConnectionKind"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "provider": {
+                  "description": "The `id` of its provider in `GET /providers`.",
+                  "type": "string"
+                },
+                "settings": {
+                  "description": "The fields that are filled in.",
+                  "items": {
+                    "$ref": "#/components/schemas/ConnectionField"
+                  },
+                  "type": "array"
+                },
+                "status": {
+                  "description": "`unchecked` until it was used.",
+                  "type": "string"
+                },
+                "team_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "team_id",
+                "kind",
+                "provider",
+                "name",
+                "status",
+                "settings"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_Deploy": {
         "properties": {
           "items": {
@@ -3064,6 +3183,56 @@
                 "name",
                 "slug",
                 "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_Provider": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "experimental": {
+                  "description": "Not tried with a real account yet.",
+                  "type": "boolean"
+                },
+                "fields": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProviderField"
+                  },
+                  "type": "array"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "The name of its folder, such as `dns` or `notifications`. For a connection, `secret_stores`\nis the kind `secrets`, `log_sinks` is `logs` and `clouds` is `cloud`.",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "id",
+                "name",
+                "experimental",
+                "fields"
               ],
               "type": "object"
             },
@@ -3446,7 +3615,7 @@
       "Provider": {
         "properties": {
           "experimental": {
-            "description": "Not tried with a real account yet",
+            "description": "Not tried with a real account yet.",
             "type": "boolean"
           },
           "fields": {
@@ -3459,7 +3628,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "Such as `dns` or `notifications`",
+            "description": "The name of its folder, such as `dns` or `notifications`. For a connection, `secret_stores`\nis the kind `secrets`, `log_sinks` is `logs` and `clouds` is `cloud`.",
             "type": "string"
           },
           "name": {
@@ -6273,17 +6442,21 @@
     },
     "/connections": {
       "get": {
-        "operationId": "get_connections",
+        "operationId": "list_connections",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -6297,39 +6470,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Connection"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Connection"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "List: connections",
-        "x-podnest-planned": true
+        "summary": "Connections of your teams"
       },
       "post": {
-        "operationId": "post_connections",
+        "operationId": "create_connection",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -6356,26 +6506,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -6422,13 +6556,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create: connections",
-        "x-podnest-planned": true
+        "summary": "Connect a provider. This only saves the settings",
+        "x-podnest-action": "connections.create",
+        "x-podnest-permission": "connections.create"
       }
     },
     "/connections/{id}": {
       "delete": {
-        "operationId": "delete_connections_id",
+        "operationId": "delete_connection",
         "parameters": [
           {
             "in": "path",
@@ -6453,26 +6588,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -6519,11 +6638,12 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete: connections",
-        "x-podnest-planned": true
+        "summary": "Forget a connection. At the provider nothing changes",
+        "x-podnest-action": "connections.delete",
+        "x-podnest-permission": "connections.delete"
       },
       "get": {
-        "operationId": "get_connections_id",
+        "operationId": "read_connection",
         "parameters": [
           {
             "in": "path",
@@ -6542,15 +6662,13 @@
                   "$ref": "#/components/schemas/Connection"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Read: connections",
-        "x-podnest-planned": true
+        "summary": "One connection"
       },
       "patch": {
-        "operationId": "patch_connections_id",
+        "operationId": "change_connection",
         "parameters": [
           {
             "in": "path",
@@ -6585,26 +6703,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -6651,8 +6753,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change: connections",
-        "x-podnest-planned": true
+        "summary": "Change a connection",
+        "x-podnest-action": "connections.change",
+        "x-podnest-permission": "connections.update"
       }
     },
     "/connections/{id}/branches": {
@@ -11371,60 +11474,20 @@
     },
     "/providers": {
       "get": {
-        "operationId": "get_providers",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "after",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
+        "description": "It always gives all of them at once.",
+        "operationId": "list_providers",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Provider"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Provider"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Every integration and the fields it needs",
-        "x-podnest-planned": true
+        "summary": "Every integration and the fields it needs"
       }
     },
     "/roles": {
