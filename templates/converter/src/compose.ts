@@ -84,7 +84,7 @@ export function clean(doc: any, web: Route[], oneTime: Set<string> = new Set()):
       service.volumes = service.volumes.map((volume: any) => {
         const from = typeof volume === "string" ? (volume.includes(":") ? volume.split(":")[0] : "") : volume.source ?? "";
         if (from.includes("docker.sock")) needs.add("docker_socket");
-        else if (from.startsWith("/") && !["/etc/localtime", "/etc/timezone"].includes(from)) needs.add("host_path");
+        else if (from.startsWith("/") && !["/etc/localtime", "/etc/timezone", "/dev/urandom", "/dev/random"].includes(from)) needs.add("host_path");
         if (!from) return volume;
         // Coolify creates named volumes by itself; compose wants them declared.
         const named = typeof volume === "string" ? /^[\w-][\w.-]*$/.test(from) : volume.type !== "bind" && /^[\w-][\w.-]*$/.test(from);

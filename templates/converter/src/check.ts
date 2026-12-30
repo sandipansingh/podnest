@@ -29,6 +29,14 @@ function get(port: number, host: string, path: string): Promise<number> {
   });
 }
 
+/** Why an image did not download. A host the network refuses says nothing about the template. */
+export function pullFailure(stderr: string): string {
+  const last = stderr.trim().split("\n").pop()!;
+  const host = /https?:\/\/([^/"]+)/.exec(last)?.[1];
+  if (host && /Forbidden/.test(last)) return `not tested: this machine's network blocks ${host}`;
+  return `an image could not be pulled: ${last.replace(/\?[^\s"]+/g, "")}`;
+}
+
 export async function check(template: Template, options: { timeoutSeconds?: number; settleSeconds?: number } = {}): Promise<Result> {
   const started = Date.now();
   const timeout = (template.test?.timeoutSeconds ?? options.timeoutSeconds ?? 300) * 1000;
@@ -103,7 +111,7 @@ export async function check(template: Template, options: { timeoutSeconds?: numb
     try {
       await compose(["pull", "--quiet"], 900_000);
     } catch (error) {
-      return result(`an image could not be pulled: ${String((error as any).stderr).trim().split("\n").pop()}`);
+      return result(pullFailure(String((error as any).stderr)));
     }
     const deadline = Date.now() + timeout;
     try {
