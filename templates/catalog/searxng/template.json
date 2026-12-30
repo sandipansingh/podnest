@@ -1,0 +1,72 @@
+{
+  "slug": "searxng",
+  "name": "Searxng",
+  "description": "SearXNG is a free internet metasearch engine which aggregates results from more than 70 search services.",
+  "category": "search",
+  "tags": [
+    "search",
+    "google",
+    "engine",
+    "images",
+    "documents",
+    "rss",
+    "proxy",
+    "news",
+    "web",
+    "api"
+  ],
+  "docs": "https://docs.searxng.org",
+  "version": "2026.11.15-2d500cb6b",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/searxng.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_SEARXNG",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_SEARXNG_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_SEARXNG}"
+    },
+    {
+      "name": "INSTANCE_NAME",
+      "make": "input"
+    },
+    {
+      "name": "SEARXNG_BIND_ADDRESS",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_SEARXNGSECRET",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "searxng",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_SEARXNG",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "settings.yml",
+      "content": "# see https://docs.searxng.org/admin/settings/settings.html#settings-use-default-settings\nuse_default_settings: true\nserver:\n  limiter: false\n  image_proxy: true\nsearch:\n  formats:\n    - html\n    - csv\n    - json\n    - rss\nui:\n  static_use_hash: true\n"
+    },
+    {
+      "path": "limiter.toml",
+      "content": "# This configuration file updates the default configuration file\n# See https://github.com/searxng/searxng/blob/master/searx/botdetection/limiter.toml\n\n[botdetection.ip_limit]\n# activate link_token method in the ip_limit method\nlink_token = true\n"
+    }
+  ],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/searxng"
+  }
+}

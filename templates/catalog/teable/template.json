@@ -1,0 +1,111 @@
+{
+  "slug": "teable",
+  "name": "Teable",
+  "description": "Teable is a powerful visual interface built on relational databases (PostgreSQL).",
+  "category": "productivity",
+  "tags": [
+    "airtable",
+    "teable",
+    "database",
+    "visual",
+    "interface",
+    "relational",
+    "postgresql"
+  ],
+  "docs": "https://help.teable.io/",
+  "version": "release.2026-11-13T02-21-01Z.3890",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/teable.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_TEABLE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_TEABLE_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_TEABLE}"
+    },
+    {
+      "name": "SERVICE_URL_TEABLE",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_TEABLE}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_SECRET",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "TIMEZONE",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "POSTGRES_PORT",
+      "make": "input"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_REDIS",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "BACKEND_MAIL_HOST",
+      "make": "input"
+    },
+    {
+      "name": "BACKEND_MAIL_PORT",
+      "make": "input"
+    },
+    {
+      "name": "BACKEND_MAIL_SECURE",
+      "make": "input"
+    },
+    {
+      "name": "BACKEND_MAIL_SENDER",
+      "make": "input"
+    },
+    {
+      "name": "BACKEND_MAIL_SENDER_NAME",
+      "make": "input"
+    },
+    {
+      "name": "BACKEND_MAIL_AUTH_USER",
+      "make": "input"
+    },
+    {
+      "name": "BACKEND_MAIL_AUTH_PASS",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "teable",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_TEABLE",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/teable"
+  }
+}

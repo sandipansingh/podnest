@@ -1,0 +1,67 @@
+{
+  "slug": "gowa",
+  "name": "Gowa",
+  "description": "Golang WhatsApp - Built with Go for efficient memory use",
+  "category": "messaging",
+  "tags": [
+    "whatsapp",
+    "golang",
+    "multidevice",
+    "api",
+    "go-whatsapp"
+  ],
+  "docs": "https://github.com/aldinokemal/go-whatsapp-web-multidevice",
+  "version": "v9.9.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/gowa.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_GOWA",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_GOWA_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_GOWA}"
+    },
+    {
+      "name": "SERVICE_USER_GOWA",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_GOWA",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "APP_DEBUG",
+      "make": "input"
+    },
+    {
+      "name": "APP_ACCOUNT_VALIDATION",
+      "make": "input"
+    },
+    {
+      "name": "WHATSAPP_WEBHOOK",
+      "make": "input"
+    },
+    {
+      "name": "WHATSAPP_WEBHOOK_SECRET",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "gowa",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_GOWA",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

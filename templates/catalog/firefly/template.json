@@ -1,0 +1,74 @@
+{
+  "slug": "firefly",
+  "name": "Firefly",
+  "description": "A personal finances manager that can help you save money.",
+  "category": "finance",
+  "tags": [
+    "finance",
+    "money",
+    "personal",
+    "manager"
+  ],
+  "docs": "https://firefly-iii.org",
+  "version": "version-6.7.9",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/firefly.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_FIREFLY",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_FIREFLY_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_FIREFLY}"
+    },
+    {
+      "name": "SERVICE_BASE64_APPKEY",
+      "make": "string",
+      "length": 32
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_MYSQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_BASE64_CRONTOKEN",
+      "make": "string",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQLROOT",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "firefly",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_FIREFLY",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "entrypoint.sh",
+      "content": "#!/bin/sh\n# Substitute the environment variable into the cron command\nCRON_COMMAND=\"0 3 * * * wget -qO- http://firefly:8080/api/v1/cron/${STATIC_CRON_TOKEN}\"\n# Add the cron command to the crontab\necho \"$CRON_COMMAND\" | crontab -\n# Start the cron daemon in the foreground with logging to stdout\ncrond -f -L /dev/stdout\n"
+    }
+  ]
+}

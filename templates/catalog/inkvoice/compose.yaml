@@ -1,0 +1,23 @@
+# Changed by Podnest's converter from dokploy blueprints/inkvoice (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  inkvoice:
+    image: ghcr.io/pigontech/inkvoice:0.3.0
+    restart: unless-stopped
+    environment:
+      - ADMIN_USER=${ADMIN_USER}
+      - ADMIN_PASS=${ADMIN_PASS}
+      - JWT_SECRET=${JWT_SECRET}
+      - DATABASE_PATH=/app/data/invoice.db
+      - PORT=3000
+      - HOST=0.0.0.0
+      - COOKIE_SECURE=false
+    volumes:
+      - inkvoice-data:/app/data
+    expose:
+      - 3000
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+volumes:
+  inkvoice-data: null

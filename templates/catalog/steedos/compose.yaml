@@ -1,0 +1,11 @@
+# Changed by Podnest's converter from dokploy blueprints/steedos (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  steedos:
+    image: steedos/steedos-community:3.0.14
+    restart: always
+    environment:
+      - ROOT_URL=http://${STEEDOS_HOST}
+    volumes:
+      - steedos-data:/steedos-storage
+volumes:
+  steedos-data: null

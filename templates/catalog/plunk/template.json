@@ -1,0 +1,133 @@
+{
+  "slug": "plunk",
+  "name": "Plunk",
+  "description": "Plunk, The Open-Source Email Platform for AWS",
+  "category": "email",
+  "tags": [
+    "plunk",
+    "email",
+    "automation",
+    "aws",
+    "ses"
+  ],
+  "docs": "https://docs.useplunk.com/self-hosting/introduction",
+  "version": "0.18.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/plunk.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_PLUNK",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_PLUNK_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_PLUNK}"
+    },
+    {
+      "name": "SERVICE_FQDN_API",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_API_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_API}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_JWTSECRET",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_URL_API",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_API}"
+    },
+    {
+      "name": "SERVICE_URL_PLUNK",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_PLUNK}"
+    },
+    {
+      "name": "AWS_SES_REGION",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "AWS_SES_ACCESS_KEY_ID",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "AWS_SES_SECRET_ACCESS_KEY",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "SES_CONFIGURATION_SET",
+      "make": "input"
+    },
+    {
+      "name": "DISABLE_SIGNUPS",
+      "make": "input"
+    },
+    {
+      "name": "AUTO_PROJECT_DISABLE",
+      "make": "input"
+    },
+    {
+      "name": "S3_ENDPOINT",
+      "make": "input"
+    },
+    {
+      "name": "S3_ACCESS_KEY_ID",
+      "make": "input"
+    },
+    {
+      "name": "S3_ACCESS_KEY_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "S3_BUCKET",
+      "make": "input"
+    },
+    {
+      "name": "S3_PUBLIC_URL",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "plunk",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_PLUNK",
+      "path": "/"
+    },
+    {
+      "service": "plunk-api",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_API",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/plunk"
+  }
+}

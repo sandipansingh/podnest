@@ -1,0 +1,44 @@
+{
+  "slug": "dokuwiki",
+  "name": "Dokuwiki",
+  "description": "A lightweight and easy-to-use wiki platform for creating and managing documentation and knowledge bases.",
+  "category": "cms",
+  "tags": [
+    "wiki",
+    "documentation",
+    "knowledge",
+    "base"
+  ],
+  "docs": "https://www.dokuwiki.org/",
+  "version": "version-2026-07-14c",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/dokuwiki.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_DOKUWIKI",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_DOKUWIKI",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_DOKUWIKI}"
+    }
+  ],
+  "web": [
+    {
+      "service": "dokuwiki",
+      "port": 80,
+      "domain": "SERVICE_FQDN_DOKUWIKI",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/dokuwiki"
+  }
+}

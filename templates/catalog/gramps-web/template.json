@@ -1,0 +1,55 @@
+{
+  "slug": "gramps-web",
+  "name": "Gramps Web",
+  "description": "Open Source Online Genealogy System.",
+  "category": "family",
+  "tags": [
+    "family",
+    "genealogy",
+    "personal"
+  ],
+  "docs": "https://www.grampsweb.org/install_setup/setup/",
+  "version": "26.11.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/gramps-web.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_GRAMPSWEB",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_GRAMPSWEB_5000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_GRAMPSWEB}"
+    },
+    {
+      "name": "SERVICE_URL_GRAMPSWEB",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_GRAMPSWEB}"
+    },
+    {
+      "name": "GRAMPSWEB_TREE",
+      "make": "input"
+    },
+    {
+      "name": "GUNICORN_NUM_WORKERS",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "grampsweb",
+      "port": 5000,
+      "domain": "SERVICE_FQDN_GRAMPSWEB",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/gramps-web"
+  }
+}

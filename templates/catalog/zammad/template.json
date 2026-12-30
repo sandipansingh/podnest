@@ -1,0 +1,107 @@
+{
+  "slug": "zammad",
+  "name": "Zammad",
+  "description": "A web-based, open-source helpdesk and customer support platform.",
+  "category": "helpdesk",
+  "tags": [
+    "zammad",
+    "helpdesk",
+    "ticketing",
+    "customer-support",
+    "customer-service",
+    "support"
+  ],
+  "docs": "https://docs.zammad.org/en/latest/install/docker-compose.html",
+  "version": "7.1.3-0006",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/zammad.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "S3_URL",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_FQDN_ZAMMAD",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_ZAMMAD_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ZAMMAD}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "ELASTICSEARCH_ENABLED",
+      "make": "input"
+    },
+    {
+      "name": "ELASTICSEARCH_NAMESPACE",
+      "make": "input"
+    },
+    {
+      "name": "ELASTICSEARCH_REINDEX",
+      "make": "input"
+    },
+    {
+      "name": "BACKUP_TIME",
+      "make": "input"
+    },
+    {
+      "name": "BACKUP_ON_START",
+      "make": "input"
+    },
+    {
+      "name": "HOLD_DAYS",
+      "make": "input"
+    },
+    {
+      "name": "TZ",
+      "make": "input"
+    },
+    {
+      "name": "NGINX_CLIENT_MAX_BODY_SIZE",
+      "make": "input"
+    },
+    {
+      "name": "NGINX_SERVER_SCHEME",
+      "make": "input"
+    },
+    {
+      "name": "RAILS_TRUSTED_PROXIES",
+      "make": "input"
+    },
+    {
+      "name": "ZAMMAD_HTTP_TYPE",
+      "make": "input"
+    },
+    {
+      "name": "ELASTICSEARCH_JAVA_OPTS",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "zammad",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_ZAMMAD",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

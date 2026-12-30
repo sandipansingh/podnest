@@ -1,0 +1,76 @@
+{
+  "slug": "kuzzle",
+  "name": "Kuzzle",
+  "description": "Kuzzle is a generic backend offering the basic building blocks common to every application.",
+  "category": "backend",
+  "tags": [
+    "backend",
+    "api",
+    "realtime",
+    "websocket",
+    "mqtt",
+    "rest",
+    "sdk",
+    "iot",
+    "geofencing",
+    "low-code"
+  ],
+  "docs": "https://kuzzle.io",
+  "version": "2.61.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/kuzzle.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "cap_add"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_KUZZLE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_KUZZLE_7512",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_KUZZLE}"
+    },
+    {
+      "name": "DEBUG",
+      "make": "input"
+    },
+    {
+      "name": "DEBUG_DEPTH",
+      "make": "input"
+    },
+    {
+      "name": "DEBUG_MAX_ARRAY",
+      "make": "input"
+    },
+    {
+      "name": "DEBUG_EXPAND",
+      "make": "input"
+    },
+    {
+      "name": "DEBUG_SHOW_HIDDEN",
+      "make": "input"
+    },
+    {
+      "name": "DEBUG_COLORS",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "kuzzle",
+      "port": 7512,
+      "domain": "SERVICE_FQDN_KUZZLE",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/kuzzle"
+  }
+}

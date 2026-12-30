@@ -1,0 +1,103 @@
+{
+  "slug": "forgejo-with-runner-with-mysql",
+  "name": "Forgejo With Runner With Mysql",
+  "description": "Forgejo is a self-hosted lightweight software forge. Easy to install and low maintenance, it just does the job.",
+  "category": "git",
+  "tags": [
+    "version control",
+    "collaboration",
+    "code",
+    "hosting",
+    "lightweight",
+    "runner",
+    "mysql",
+    "actions",
+    "cicd",
+    "ci"
+  ],
+  "docs": "https://forgejo.org/docs",
+  "version": "17",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/forgejo-with-runner-with-mysql.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "ports",
+    "privileged"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_FORGEJO",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_FORGEJO_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_FORGEJO}"
+    },
+    {
+      "name": "SERVICE_URL_FORGEJO",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_FORGEJO}"
+    },
+    {
+      "name": "FORGEJO__migrations__ALLOWED_DOMAINS",
+      "make": "input"
+    },
+    {
+      "name": "FORGEJO__migrations__ALLOW_LOCALNETWORKS",
+      "make": "input"
+    },
+    {
+      "name": "FORGEJO_SSH_PORT",
+      "make": "input"
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_MYSQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_HEX_64_RUNNER",
+      "make": "hex",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_USER_ADMIN",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_ADMIN",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "FORGEJO_ADMIN_EMAIL",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQLROOT",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "forgejo",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_FORGEJO",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

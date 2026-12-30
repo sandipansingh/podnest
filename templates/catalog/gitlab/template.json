@@ -1,0 +1,116 @@
+{
+  "slug": "gitlab",
+  "name": "Gitlab",
+  "description": "The all-in-one DevOps platform for seamless collaboration and continuous delivery.",
+  "category": "git",
+  "tags": [
+    "gitlab",
+    "devops",
+    "continuousintegration",
+    "continuousdelivery",
+    "versioncontrol",
+    "collaboration",
+    "ci/cd",
+    "sourcecodemanagement",
+    "automation",
+    "codereview",
+    "agiledevelopment",
+    "projectmanagement",
+    "opensource",
+    "repositoryhosting",
+    "pipelineautomation",
+    "git",
+    "softwaredevelopment",
+    "issuetracking",
+    "teamcollaboration",
+    "deploymentautomation",
+    "securityintegration"
+  ],
+  "docs": "https://docs.gitlab.com/ee/install/docker.html",
+  "version": "19.5.5-ce.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/gitlab.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_GITLAB",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_GITLAB_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_GITLAB}"
+    },
+    {
+      "name": "TZ",
+      "make": "input"
+    },
+    {
+      "name": "GITLAB_TIMEZONE",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_GITLAB",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_URL_GITLAB",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_GITLAB}"
+    },
+    {
+      "name": "GITLAB_SMTP_ENABLE",
+      "make": "input"
+    },
+    {
+      "name": "GITLAB_SMTP_ADDRESS",
+      "make": "input"
+    },
+    {
+      "name": "GITLAB_SMTP_PORT",
+      "make": "input"
+    },
+    {
+      "name": "GITLAB_SMTP_USER_NAME",
+      "make": "input"
+    },
+    {
+      "name": "GITLAB_SMTP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "GITLAB_SMTP_DOMAIN",
+      "make": "input"
+    },
+    {
+      "name": "GITLAB_STARTTLS_AUTO",
+      "make": "input"
+    },
+    {
+      "name": "GITLAB_SMTP_TLS",
+      "make": "input"
+    },
+    {
+      "name": "GITLAB_EMAIL_FROM",
+      "make": "input"
+    },
+    {
+      "name": "GITLAB_EMAIL_REPLY_TO",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "gitlab",
+      "port": 80,
+      "domain": "SERVICE_FQDN_GITLAB",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

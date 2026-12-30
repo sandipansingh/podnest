@@ -1,0 +1,94 @@
+{
+  "slug": "affine",
+  "name": "Affine",
+  "description": "Affine is an open-source, all-in-one workspace and OS for knowledge management, a Notion/Miro alternative.",
+  "category": "productivity",
+  "tags": [
+    "knowledge-management",
+    "notion",
+    "miro",
+    "workspace"
+  ],
+  "docs": "https://docs.affine.pro/docs/self-host-affine",
+  "version": "0.27.4",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/affine.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_AFFINE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_AFFINE_3010",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_AFFINE}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_URL_AFFINE",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_AFFINE}"
+    },
+    {
+      "name": "MAILER_HOST",
+      "make": "input"
+    },
+    {
+      "name": "MAILER_PORT",
+      "make": "input"
+    },
+    {
+      "name": "MAILER_USER",
+      "make": "input"
+    },
+    {
+      "name": "MAILER_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "MAILER_SENDER",
+      "make": "input"
+    },
+    {
+      "name": "COPILOT_FAL_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "COPILOT_PERPLEXITY_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "COPILOT_OPENAI_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "AFFINE_REVISION",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "affine",
+      "port": 3010,
+      "domain": "SERVICE_FQDN_AFFINE",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

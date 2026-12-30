@@ -1,0 +1,64 @@
+{
+  "slug": "confluence",
+  "name": "Confluence",
+  "description": "Confluence is a powerful team collaboration and knowledge-sharing tool. It allows you to create, organize, and collaborate on content in a centralized space. Designed for project management, documentation, and team communication, Confluence helps streamline workflows and enhances productivity.",
+  "category": "collaboration",
+  "tags": [
+    "collaboration",
+    "documentation",
+    "productivity",
+    "project-management"
+  ],
+  "docs": "https://confluence.atlassian.com/doc/confluence-documentation-135922.html",
+  "version": "8.6",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/confluence",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "DOMAIN",
+      "make": "domain"
+    },
+    {
+      "name": "JVM_MIN_MEM",
+      "value": "2048m"
+    },
+    {
+      "name": "JVM_MAX_MEM",
+      "value": "4096m"
+    },
+    {
+      "name": "JVM_MINIMUM_MEMORY",
+      "value": "${JVM_MIN_MEM}"
+    },
+    {
+      "name": "JVM_MAXIMUM_MEMORY",
+      "value": "${JVM_MAX_MEM}"
+    },
+    {
+      "name": "CATALINA_CONNECTOR_PROXYNAME",
+      "value": "${DOMAIN}"
+    },
+    {
+      "name": "CATALINA_CONNECTOR_SCHEME",
+      "value": "http"
+    },
+    {
+      "name": "CATALINA_CONNECTOR_SECURE",
+      "value": "true"
+    }
+  ],
+  "web": [
+    {
+      "service": "confluence",
+      "port": 8090,
+      "domain": "DOMAIN",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

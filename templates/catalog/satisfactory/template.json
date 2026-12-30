@@ -1,0 +1,101 @@
+{
+  "slug": "satisfactory",
+  "name": "Satisfactory",
+  "description": "Satisfactory Dedicated Server for hosting your own Satisfactory game sessions.",
+  "category": "games",
+  "tags": [
+    "satisfactory",
+    "game-server",
+    "dedicated-server",
+    "steam",
+    "self-hosted",
+    "gaming"
+  ],
+  "docs": "https://github.com/wolveix/satisfactory-server",
+  "version": "v1.9.11",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/satisfactory.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "SERVER_GAME_PORT",
+      "make": "input"
+    },
+    {
+      "name": "SERVER_MESSAGING_PORT",
+      "make": "input"
+    },
+    {
+      "name": "AUTOSAVE_NUM",
+      "make": "input"
+    },
+    {
+      "name": "DEBUG",
+      "make": "input"
+    },
+    {
+      "name": "DISABLE_SEASONAL_EVENTS",
+      "make": "input"
+    },
+    {
+      "name": "LOG",
+      "make": "input"
+    },
+    {
+      "name": "MAX_OBJECTS",
+      "make": "input",
+      "required": true,
+      "value": "2162688"
+    },
+    {
+      "name": "MAX_PLAYERS",
+      "make": "input",
+      "required": true,
+      "value": "4"
+    },
+    {
+      "name": "MAX_TICK_RATE",
+      "make": "input"
+    },
+    {
+      "name": "MULTI_HOME",
+      "make": "input"
+    },
+    {
+      "name": "PGID",
+      "make": "input",
+      "required": true,
+      "value": "1000"
+    },
+    {
+      "name": "PUID",
+      "make": "input",
+      "required": true,
+      "value": "1000"
+    },
+    {
+      "name": "SERVER_STREAMING",
+      "make": "input"
+    },
+    {
+      "name": "SKIP_UPDATE",
+      "make": "input"
+    },
+    {
+      "name": "STEAM_BETA",
+      "make": "input"
+    },
+    {
+      "name": "TIMEOUT",
+      "make": "input"
+    }
+  ],
+  "web": [],
+  "files": []
+}

@@ -1,0 +1,137 @@
+{
+  "slug": "classroomio",
+  "name": "Classroomio",
+  "description": "Open-source LMS to build and teach courses with lessons, quizzes, certificates, student management, and an AI tutor.",
+  "category": "lms",
+  "tags": [
+    "lms",
+    "education",
+    "courses",
+    "teaching",
+    "e-learning"
+  ],
+  "docs": "https://classroomio.com/docs/self-hosted/coolify",
+  "version": "4.48",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/classroomio.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_STORAGE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_FQDN_STORAGE_9000",
+      "value": "${SERVICE_FQDN_STORAGE}"
+    },
+    {
+      "name": "SERVICE_FQDN_DASHBOARD",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_FQDN_DASHBOARD_3082",
+      "value": "${SERVICE_FQDN_DASHBOARD}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_STORAGE",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_STORAGE",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "CIO_VERSION",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_HEX_64_BETTERAUTH",
+      "make": "hex",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_HEX_64_PRIVATESERVER",
+      "make": "hex",
+      "length": 64
+    },
+    {
+      "name": "WEBHOOK_ALLOW_PRIVATE_NETWORKS",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_URL_DASHBOARD",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_DASHBOARD}"
+    },
+    {
+      "name": "SERVICE_URL_STORAGE",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_STORAGE}"
+    },
+    {
+      "name": "SMTP_HOST",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_PORT",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_USER",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_SENDER",
+      "make": "input"
+    },
+    {
+      "name": "OPENAI_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "CIO_TELEMETRY_DISABLED",
+      "make": "input"
+    },
+    {
+      "name": "LICENSE_KEY",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "storage",
+      "port": 9000,
+      "domain": "SERVICE_FQDN_STORAGE",
+      "path": "/"
+    },
+    {
+      "service": "dashboard",
+      "port": 3082,
+      "domain": "SERVICE_FQDN_DASHBOARD",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

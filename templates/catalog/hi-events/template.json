@@ -1,0 +1,153 @@
+{
+  "slug": "hi-events",
+  "name": "Hi Events",
+  "description": "Open-source event management and ticketing platform.",
+  "category": "productivity",
+  "tags": [
+    "events",
+    "ticketing",
+    "tickets",
+    "booking",
+    "conferences",
+    "concerts",
+    "event-management",
+    "eventbrite"
+  ],
+  "docs": "https://hi.events/docs",
+  "version": "v2.2.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/hi-events.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_HIEVENTS",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_HIEVENTS_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_HIEVENTS}"
+    },
+    {
+      "name": "VITE_APP_NAME",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_URL_HIEVENTS",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_HIEVENTS}"
+    },
+    {
+      "name": "STRIPE_PUBLIC_KEY",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_REALBASE64_APPKEY",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_REALBASE64_JWTSECRET",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "APP_DISABLE_REGISTRATION",
+      "make": "input"
+    },
+    {
+      "name": "APP_SAAS_MODE_ENABLED",
+      "make": "input"
+    },
+    {
+      "name": "APP_SAAS_STRIPE_APPLICATION_FEE_PERCENT",
+      "make": "input"
+    },
+    {
+      "name": "APP_SAAS_STRIPE_APPLICATION_FEE_FIXED",
+      "make": "input"
+    },
+    {
+      "name": "APP_EMAIL_LOGO_URL",
+      "make": "input"
+    },
+    {
+      "name": "APP_EMAIL_LOGO_LINK_URL",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_REDIS",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MAIL_MAILER",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_HOST",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_PORT",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_ENCRYPTION",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_FROM_ADDRESS",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_FROM_NAME",
+      "make": "input"
+    },
+    {
+      "name": "STRIPE_SECRET_KEY",
+      "make": "input"
+    },
+    {
+      "name": "STRIPE_WEBHOOK_SECRET",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "hi-events",
+      "port": 80,
+      "domain": "SERVICE_FQDN_HIEVENTS",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/hi-events"
+  }
+}

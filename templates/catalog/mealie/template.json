@@ -1,0 +1,68 @@
+{
+  "slug": "mealie",
+  "name": "Mealie",
+  "description": "A recipe manager and meal planner.",
+  "category": "productivity",
+  "tags": [
+    "recipe manager",
+    "meal planner",
+    "cooking",
+    "food"
+  ],
+  "docs": "https://docs.mealie.io/",
+  "version": "v3.31.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/mealie.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_MEALIE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_MEALIE_9000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_MEALIE}"
+    },
+    {
+      "name": "ALLOW_SIGNUP",
+      "make": "input"
+    },
+    {
+      "name": "PUID",
+      "make": "input"
+    },
+    {
+      "name": "PGID",
+      "make": "input"
+    },
+    {
+      "name": "TZ",
+      "make": "input"
+    },
+    {
+      "name": "MAX_WORKERS",
+      "make": "input"
+    },
+    {
+      "name": "WEB_CONCURRENCY",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "mealie",
+      "port": 9000,
+      "domain": "SERVICE_FQDN_MEALIE",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/mealie"
+  }
+}

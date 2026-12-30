@@ -1,0 +1,27 @@
+# Changed by Podnest's converter from dokploy blueprints/odoo_18 (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  web:
+    image: odoo:18.0
+    depends_on:
+      - db
+    environment:
+      - HOST=db
+      - USER=odoo
+      - PASSWORD=odoo
+    volumes:
+      - odoo-web-data:/var/lib/odoo
+      - ./files/config:/etc/odoo
+      - ./files/addons:/mnt/extra-addons
+    restart: unless-stopped
+  db:
+    image: postgres:17
+    environment:
+      - POSTGRES_DB=postgres
+      - POSTGRES_USER=odoo
+      - POSTGRES_PASSWORD=odoo
+    volumes:
+      - odoo-db-data:/var/lib/postgresql/data
+    restart: unless-stopped
+volumes:
+  odoo-web-data: null
+  odoo-db-data: null

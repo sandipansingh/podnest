@@ -1,0 +1,57 @@
+{
+  "slug": "faraday",
+  "name": "Faraday",
+  "description": "Faraday is a powerful, open-source, web-based vulnerability management tool.",
+  "category": "security",
+  "tags": [
+    "vulnerability",
+    "management",
+    "tool"
+  ],
+  "docs": "https://faradaysec.com/",
+  "version": "5.25.4",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/faraday.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_FARADAY",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_FARADAY_5985",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_FARADAY}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRESQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_POSTGRESQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "faraday",
+      "port": 5985,
+      "domain": "SERVICE_FQDN_FARADAY",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/faraday"
+  }
+}

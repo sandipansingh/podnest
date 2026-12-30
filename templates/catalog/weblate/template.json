@@ -1,0 +1,111 @@
+{
+  "slug": "weblate",
+  "name": "Weblate",
+  "description": "Weblate is a libre software web-based continuous localization system.",
+  "category": "productivity",
+  "tags": [
+    "localization",
+    "translation",
+    "web",
+    "web-based",
+    "continuous",
+    "libre",
+    "software"
+  ],
+  "docs": "https://weblate.org",
+  "version": "2026.11.2.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/weblate.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_WEBLATE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_WEBLATE_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_WEBLATE}"
+    },
+    {
+      "name": "WEBLATE_ADMIN_NAME",
+      "make": "input"
+    },
+    {
+      "name": "WEBLATE_ADMIN_EMAIL",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_WEBLATE",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "WEBLATE_SERVER_EMAIL",
+      "make": "input"
+    },
+    {
+      "name": "WEBLATE_DEFAULT_FROM_EMAIL",
+      "make": "input"
+    },
+    {
+      "name": "WEBLATE_EMAIL_HOST",
+      "make": "input"
+    },
+    {
+      "name": "WEBLATE_EMAIL_PORT",
+      "make": "input"
+    },
+    {
+      "name": "WEBLATE_EMAIL_HOST_USER",
+      "make": "input"
+    },
+    {
+      "name": "WEBLATE_EMAIL_HOST_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "WEBLATE_EMAIL_USE_TLS",
+      "make": "input"
+    },
+    {
+      "name": "WEBLATE_EMAIL_USE_SSL",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_REDIS",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "weblate",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_WEBLATE",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/weblate"
+  }
+}

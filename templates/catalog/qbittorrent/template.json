@@ -1,0 +1,55 @@
+{
+  "slug": "qbittorrent",
+  "name": "Qbittorrent",
+  "description": "The qBittorrent project aims to provide an open-source software alternative to μTorrent.",
+  "category": "media",
+  "tags": [
+    "torrent",
+    "streaming",
+    "webui"
+  ],
+  "docs": "https://docs.linuxserver.io/images/docker-qbittorrent/",
+  "version": "2.7.4",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/qbittorrent.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_QBITORRENT",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_QBITORRENT_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_QBITORRENT}"
+    },
+    {
+      "name": "WEBUI_PORT",
+      "make": "input"
+    },
+    {
+      "name": "RELEASE_TYPE",
+      "make": "input"
+    },
+    {
+      "name": "UPDATE_VT_CRON",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "vuetorrent-backend",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_QBITORRENT",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/qbittorrent"
+  }
+}

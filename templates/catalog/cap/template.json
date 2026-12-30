@@ -1,0 +1,118 @@
+{
+  "slug": "cap",
+  "name": "Cap",
+  "description": "Cap is the open source alternative to Loom. Lightweight, powerful, and cross-platform. Record and share in seconds.",
+  "category": "media",
+  "tags": [
+    "cap",
+    "loom",
+    "open",
+    "source",
+    "low",
+    "code"
+  ],
+  "docs": "https://cap.so",
+  "version": "latest",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/cap.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_CAP",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_CAP_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_CAP}"
+    },
+    {
+      "name": "SERVICE_USER_MYSQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_URL_CAP",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_CAP}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_DATABASEENCRYPTIONKEY",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_NEXTAUTHSECRET",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "CAP_AWS_ACCESS_KEY",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "CAP_AWS_SECRET_KEY",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "CAP_AWS_BUCKET",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "CAP_AWS_REGION",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "S3_PUBLIC_ENDPOINT",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "S3_INTERNAL_ENDPOINT",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "S3_PATH_STYLE",
+      "make": "input"
+    },
+    {
+      "name": "CAP_AWS_ENDPOINT",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQLROOT",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MYSQL_ALLOW_EMPTY_PASSWORD",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "cap-web",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_CAP",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

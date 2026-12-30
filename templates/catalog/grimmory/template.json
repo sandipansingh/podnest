@@ -1,0 +1,74 @@
+{
+  "slug": "grimmory",
+  "name": "Grimmory",
+  "description": "Grimmory is a self-hosted application for managing your entire book collection in one place. Organize, read, annotate, sync across devices, and share without relying on third-party services.",
+  "tags": [
+    "books",
+    "ebooks",
+    "library",
+    "reader"
+  ],
+  "docs": "https://github.com/grimmory-tools/grimmory",
+  "version": "v3.5.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/grimmory.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_GRIMMORY",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_GRIMMORY_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_GRIMMORY}"
+    },
+    {
+      "name": "GRIMMORY_USER_ID",
+      "make": "input"
+    },
+    {
+      "name": "GRIMMORY_GROUP_ID",
+      "make": "input"
+    },
+    {
+      "name": "TZ",
+      "make": "input"
+    },
+    {
+      "name": "MARIADB_DATABASE",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_MARIADB",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MARIADB",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_MARIADBROOT",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "grimmory",
+      "port": 80,
+      "domain": "SERVICE_FQDN_GRIMMORY",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/grimmory"
+  }
+}

@@ -1,0 +1,81 @@
+{
+  "slug": "miniflux",
+  "name": "Miniflux",
+  "description": "Miniflux is a minimalist and opinionated feed reader.",
+  "category": "RSS",
+  "tags": [
+    "miniflux",
+    "rss",
+    "feed",
+    "self",
+    "hosted"
+  ],
+  "docs": "https://miniflux.app/docs/index.html",
+  "version": "2.3.5",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/miniflux.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_MINIFLUX",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_MINIFLUX",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_MINIFLUX}"
+    },
+    {
+      "name": "PORT",
+      "make": "input"
+    },
+    {
+      "name": "RUN_MIGRATIONS",
+      "make": "input"
+    },
+    {
+      "name": "CREATE_ADMIN",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_ADMIN",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_ADMIN",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "miniflux",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_MINIFLUX",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/miniflux"
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "slug": "electricsql",
+  "name": "Electricsql",
+  "description": "Sync shape-based subsets of your Postgres data over HTTP.",
+  "category": "backend",
+  "tags": [
+    "electric",
+    "electricsql",
+    "realtime",
+    "sync",
+    "postgresql"
+  ],
+  "docs": "https://electric-sql.com/docs/guides/deployment",
+  "version": "1.8.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/electricsql.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_ELECTRIC",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_ELECTRIC_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ELECTRIC}"
+    },
+    {
+      "name": "DATABASE_URL",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_ELECTRIC",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "ELECTRIC_USAGE_REPORTING",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "electric",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_ELECTRIC",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/electricsql"
+  }
+}

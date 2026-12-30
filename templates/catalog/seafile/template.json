@@ -1,0 +1,130 @@
+{
+  "slug": "seafile",
+  "name": "Seafile",
+  "description": "Open source cloud storage system for file sync, share and document collaboration",
+  "category": "storage",
+  "tags": [
+    "file-manager",
+    "file-sharing",
+    "storage"
+  ],
+  "docs": "https://manual.seafile.com",
+  "version": "12.0-latest",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/seafile.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_SEAFILE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_SEAFILE_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_SEAFILE}"
+    },
+    {
+      "name": "SERVICE_FQDN_SEADOC",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_SEADOC_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_SEADOC}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQLROOT",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_MYSQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SEAFILE_MYSQL_DB_CCNET_DB_NAME",
+      "make": "input"
+    },
+    {
+      "name": "SEAFILE_MYSQL_DB_SEAFILE_DB_NAME",
+      "make": "input"
+    },
+    {
+      "name": "SEAFILE_MYSQL_DB_SEAHUB_DB_NAME",
+      "make": "input"
+    },
+    {
+      "name": "TIME_ZONE",
+      "make": "input"
+    },
+    {
+      "name": "INIT_SEAFILE_ADMIN_EMAIL",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_ADMIN",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SITE_ROOT",
+      "make": "input"
+    },
+    {
+      "name": "NON_ROOT",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_JWT",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SEAFILE_LOG_TO_STDOUT",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_URL_SEAFILE",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_SEAFILE}"
+    },
+    {
+      "name": "ENABLE_SEADOC",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_URL_SEADOC",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_SEADOC}"
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "seafile",
+      "port": 80,
+      "domain": "SERVICE_FQDN_SEAFILE",
+      "path": "/"
+    },
+    {
+      "service": "seadoc",
+      "port": 80,
+      "domain": "SERVICE_FQDN_SEADOC",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/seafile"
+  }
+}

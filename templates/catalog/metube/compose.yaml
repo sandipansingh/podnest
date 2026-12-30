@@ -1,0 +1,22 @@
+# Changed by Podnest's converter from coolify templates/compose/metube.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  metube:
+    image: ghcr.io/alexta69/metube:2026.11.14
+    environment:
+      SERVICE_URL_METUBE_8081: ${SERVICE_URL_METUBE_8081}
+      UID: "1000"
+      GID: "1000"
+    volumes:
+      - metube-downloads:/downloads
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://127.0.0.1:8081
+      interval: 2s
+      timeout: 10s
+      retries: 15
+    restart: unless-stopped
+volumes:
+  metube-downloads: null

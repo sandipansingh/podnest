@@ -1,0 +1,72 @@
+{
+  "slug": "paymenter",
+  "name": "Paymenter",
+  "description": "Open-Source Billing, Built for Hosting",
+  "category": "finance",
+  "tags": [
+    "automation",
+    "billing",
+    "open source"
+  ],
+  "docs": "https://paymenter.org/docs/installation/docker",
+  "version": "v1.5.9",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/paymenter.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_PAYMENTER",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_PAYMENTER_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_PAYMENTER}"
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_MYSQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_REDIS",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_BASE64_KEY",
+      "make": "string",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQLROOT",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "paymenter",
+      "port": 80,
+      "domain": "SERVICE_FQDN_PAYMENTER",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/paymenter"
+  }
+}

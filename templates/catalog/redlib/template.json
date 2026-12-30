@@ -1,0 +1,122 @@
+{
+  "slug": "redlib",
+  "name": "Redlib",
+  "description": "An alternative private front-end to Reddit, with its origins in Libreddit.",
+  "category": "productivity",
+  "tags": [
+    "frontend",
+    "feed"
+  ],
+  "docs": "https://github.com/redlib-org/redlib",
+  "version": "latest",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/redlib.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_REDLIB",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_REDLIB_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_REDLIB}"
+    },
+    {
+      "name": "REDLIB_SFW_ONLY",
+      "make": "input"
+    },
+    {
+      "name": "REDLIB_BANNER",
+      "make": "input"
+    },
+    {
+      "name": "REDLIB_ROBOTS_DISABLE_INDEXING",
+      "make": "input"
+    },
+    {
+      "name": "REDLIB_DEFAULT_FRONT_PAGE",
+      "make": "input"
+    },
+    {
+      "name": "REDLIB_PUSHSHIFT_FRONTEND",
+      "make": "input"
+    },
+    {
+      "name": "REDLIB_DEFAULT_LAYOUT",
+      "make": "input"
+    },
+    {
+      "name": "REDLIB_DEFAULT_WIDE",
+      "make": "input"
+    },
+    {
+      "name": "REDLIB_DEFAULT_POST_SORT",
+      "make": "input"
+    },
+    {
+      "name": "REDLIB_DEFAULT_COMMENT_SORT",
+      "make": "input"
+    },
+    {
+      "name": "REDLIB_DEFAULT_BLUR_SPOILER",
+      "make": "input"
+    },
+    {
+      "name": "REDLIB_DEFAULT_SHOW_NSFW",
+      "make": "input"
+    },
+    {
+      "name": "REDLIB_DEFAULT_BLUR_NSFW",
+      "make": "input"
+    },
+    {
+      "name": "REDLIB_DEFAULT_USE_HLS",
+      "make": "input"
+    },
+    {
+      "name": "REDLIB_DEFAULT_HIDE_HLS_NOTIFICATION",
+      "make": "input"
+    },
+    {
+      "name": "REDLIB_DEFAULT_AUTOPLAY_VIDEOS",
+      "make": "input"
+    },
+    {
+      "name": "REDLIB_DEFAULT_SUBSCRIPTIONS",
+      "make": "input"
+    },
+    {
+      "name": "REDLIB_DEFAULT_HIDE_AWARDS",
+      "make": "input"
+    },
+    {
+      "name": "REDLIB_DEFAULT_HIDE_SIDEBAR_AND_SUMMARY",
+      "make": "input"
+    },
+    {
+      "name": "REDLIB_DEFAULT_DISABLE_VISIT_REDDIT_CONFIRMATION",
+      "make": "input"
+    },
+    {
+      "name": "REDLIB_DEFAULT_HIDE_SCORE",
+      "make": "input"
+    },
+    {
+      "name": "REDLIB_DEFAULT_FIXED_NAVBAR",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "redlib",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_REDLIB",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

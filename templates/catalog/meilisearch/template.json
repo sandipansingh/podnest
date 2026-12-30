@@ -1,0 +1,59 @@
+{
+  "slug": "meilisearch",
+  "name": "Meilisearch",
+  "description": "MeiliSearch is a powerful, fast, easy to use and deploy search engine.",
+  "category": "search",
+  "tags": [
+    "search",
+    "engine",
+    "fulltext",
+    "full",
+    "text",
+    "meilisearch"
+  ],
+  "docs": "https://www.meilisearch.com",
+  "version": "v1.57.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/meilisearch.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_MEILISEARCH",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_MEILISEARCH_7700",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_MEILISEARCH}"
+    },
+    {
+      "name": "MEILI_NO_ANALYTICS",
+      "make": "input"
+    },
+    {
+      "name": "MEILI_ENV",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_MEILISEARCH",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "meilisearch",
+      "port": 7700,
+      "domain": "SERVICE_FQDN_MEILISEARCH",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/meilisearch"
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "slug": "castopod",
+  "name": "Castopod",
+  "description": "Castopod is a free & open-source hosting platform made for podcasters who want engage and interact with their audience.",
+  "category": "media",
+  "tags": [
+    "podcast",
+    "media",
+    "audio",
+    "video",
+    "streaming",
+    "hosting",
+    "platform",
+    "castopod"
+  ],
+  "docs": "https://docs.castopod.org/main/en/",
+  "version": "1.15.6",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/castopod.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_CASTOPOD",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_CASTOPOD_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_CASTOPOD}"
+    },
+    {
+      "name": "SERVICE_USER_MYSQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "CP_DISABLE_HTTPS",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_URL_CASTOPOD",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_CASTOPOD}"
+    },
+    {
+      "name": "SERVICE_REALBASE64_64_SALT",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_PASSWORD_REDIS",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "castopod",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_CASTOPOD",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/castopod"
+  }
+}

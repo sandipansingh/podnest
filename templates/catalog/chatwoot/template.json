@@ -1,0 +1,153 @@
+{
+  "slug": "chatwoot",
+  "name": "Chatwoot",
+  "description": "Delightful customer relationships at scale.",
+  "category": "helpdesk",
+  "tags": [
+    "chatwoot",
+    "chat",
+    "api",
+    "open",
+    "source",
+    "rails",
+    "redis",
+    "postgresql",
+    "sidekiq"
+  ],
+  "docs": "https://www.chatwoot.com/docs/self-hosted/",
+  "version": "v4.19.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/chatwoot.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_CHATWOOT",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_CHATWOOT_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_CHATWOOT}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_CHATWOOT",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_URL_CHATWOOT",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_CHATWOOT}"
+    },
+    {
+      "name": "CHATWOOT_DEFAULT_LOCALE",
+      "make": "input"
+    },
+    {
+      "name": "FORCE_SSL",
+      "make": "input"
+    },
+    {
+      "name": "ENABLE_ACCOUNT_SIGNUP",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_REDIS",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "REDIS_OPENSSL_VERIFY_MODE",
+      "make": "input"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "POSTGRES_HOST",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "RAILS_MAX_THREADS",
+      "make": "input"
+    },
+    {
+      "name": "NODE_ENV",
+      "make": "input"
+    },
+    {
+      "name": "RAILS_ENV",
+      "make": "input"
+    },
+    {
+      "name": "INSTALLATION_ENV",
+      "make": "input"
+    },
+    {
+      "name": "CHATWOOT_MAILER_SENDER_EMAIL",
+      "make": "input"
+    },
+    {
+      "name": "CHATWOOT_SMTP_ADDRESS",
+      "make": "input"
+    },
+    {
+      "name": "CHATWOOT_SMTP_AUTHENTICATION",
+      "make": "input"
+    },
+    {
+      "name": "CHATWOOT_SMTP_DOMAIN",
+      "make": "input"
+    },
+    {
+      "name": "CHATWOOT_SMTP_ENABLE_STARTTLS_AUTO",
+      "make": "input"
+    },
+    {
+      "name": "CHATWOOT_SMTP_PORT",
+      "make": "input"
+    },
+    {
+      "name": "CHATWOOT_SMTP_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "CHATWOOT_SMTP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "ACTIVE_STORAGE_SERVICE",
+      "make": "input"
+    },
+    {
+      "name": "SAFE_FETCH_ALLOW_PRIVATE_NETWORK",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "chatwoot",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_CHATWOOT",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/chatwoot"
+  }
+}

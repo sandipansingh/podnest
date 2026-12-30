@@ -1,0 +1,171 @@
+{
+  "slug": "grist",
+  "name": "Grist",
+  "description": "Grist is a modern relational spreadsheet. It combines the flexibility of a spreadsheet with the robustness of a database.",
+  "category": "productivity",
+  "tags": [
+    "lowcode",
+    "nocode",
+    "spreadsheet",
+    "database",
+    "relational"
+  ],
+  "docs": "https://support.getgrist.com/",
+  "version": "1.7.22",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/grist.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_GRIST",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_GRIST_8484",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_GRIST}"
+    },
+    {
+      "name": "SERVICE_URL_GRIST",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_GRIST}"
+    },
+    {
+      "name": "TZ",
+      "make": "input"
+    },
+    {
+      "name": "SUPPORT_ANON",
+      "make": "input"
+    },
+    {
+      "name": "FORCE_LOGIN",
+      "make": "input"
+    },
+    {
+      "name": "COOKIE_MAX_AGE",
+      "make": "input"
+    },
+    {
+      "name": "PAGE_TITLE_SUFFIX",
+      "make": "input"
+    },
+    {
+      "name": "HIDE_UI_ELEMENTS",
+      "make": "input"
+    },
+    {
+      "name": "UI_FEATURES",
+      "make": "input"
+    },
+    {
+      "name": "DEFAULT_EMAIL",
+      "make": "input"
+    },
+    {
+      "name": "ORG_IN_PATH",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_IDP_SCOPES",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_IDP_SKIP_END_SESSION_ENDPOINT",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_IDP_ISSUER",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "OIDC_IDP_CLIENT_ID",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "OIDC_IDP_CLIENT_SECRET",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "SERVICE_REALBASE64_128",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "HOME_INCLUDE_STATIC",
+      "make": "input"
+    },
+    {
+      "name": "SANDBOX_FLAVOR",
+      "make": "input"
+    },
+    {
+      "name": "ALLOWED_WEBHOOK_DOMAINS",
+      "make": "input"
+    },
+    {
+      "name": "COMMENTS",
+      "make": "input"
+    },
+    {
+      "name": "TYPEORM_TYPE",
+      "make": "input"
+    },
+    {
+      "name": "POSTGRES_DATABASE",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "TYPEORM_HOST",
+      "make": "input"
+    },
+    {
+      "name": "TYPEORM_PORT",
+      "make": "input"
+    },
+    {
+      "name": "TYPEORM_LOGGING",
+      "make": "input"
+    },
+    {
+      "name": "REDIS_URL",
+      "make": "input"
+    },
+    {
+      "name": "FREE_COACHING_CALL_URL",
+      "make": "input"
+    },
+    {
+      "name": "CONTACT_SUPPORT_URL",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "grist",
+      "port": 8484,
+      "domain": "SERVICE_FQDN_GRIST",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/grist"
+  }
+}

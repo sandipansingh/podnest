@@ -1,0 +1,57 @@
+{
+  "slug": "libreoffice",
+  "name": "Libreoffice",
+  "description": "LibreOffice is a free and powerful office suite.",
+  "category": "productivity",
+  "tags": [
+    "office",
+    "document",
+    "spreadsheet",
+    "presentation",
+    "open-source"
+  ],
+  "docs": "https://docs.linuxserver.io/images/docker-libreoffice/",
+  "version": "25.8.7",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/libreoffice.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_LIBREOFFICE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_LIBREOFFICE_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_LIBREOFFICE}"
+    },
+    {
+      "name": "PUID",
+      "make": "input"
+    },
+    {
+      "name": "PGID",
+      "make": "input"
+    },
+    {
+      "name": "TZ",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "libreoffice",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_LIBREOFFICE",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/libreoffice"
+  }
+}

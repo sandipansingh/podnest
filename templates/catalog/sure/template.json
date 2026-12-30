@@ -1,0 +1,68 @@
+{
+  "slug": "sure",
+  "name": "Sure",
+  "description": "An all-in-one personal finance platform.",
+  "category": "finance",
+  "tags": [
+    "budgeting",
+    "budget",
+    "money",
+    "expenses",
+    "income"
+  ],
+  "docs": "https://github.com/we-promise/sure",
+  "version": "0.7.6-hotfix.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/sure.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_SURE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_SURE_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_SURE}"
+    },
+    {
+      "name": "SERVICE_BASE64_BASE",
+      "make": "string",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_POSTGRESQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRESQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRESQL_DATABASE",
+      "make": "input"
+    },
+    {
+      "name": "ONBOARDING_STATE",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "web",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_SURE",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/sure"
+  }
+}

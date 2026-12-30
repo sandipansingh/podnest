@@ -1,0 +1,121 @@
+{
+  "slug": "rybbit",
+  "name": "Rybbit",
+  "description": "Open-source, privacy-first web analytics.",
+  "category": "analytics",
+  "tags": [
+    "analytics",
+    "web",
+    "privacy",
+    "self-hosted",
+    "clickhouse",
+    "postgres"
+  ],
+  "docs": "https://rybbit.io/docs",
+  "version": "v2.9.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/rybbit.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_RYBBIT",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_RYBBIT_3001",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_RYBBIT}"
+    },
+    {
+      "name": "SERVICE_URL_RYBBIT_3002",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_RYBBIT}"
+    },
+    {
+      "name": "SERVICE_URL_RYBBIT",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_RYBBIT}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_CLICKHOUSE",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_BASE64_64_BACKEND",
+      "make": "string",
+      "length": 64
+    },
+    {
+      "name": "DISABLE_SIGNUP",
+      "make": "input"
+    },
+    {
+      "name": "DISABLE_TELEMETRY",
+      "make": "input"
+    },
+    {
+      "name": "CLICKHOUSE_USER",
+      "make": "input"
+    },
+    {
+      "name": "CLICKHOUSE_DB",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_REDIS",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "rybbit_backend",
+      "port": 3001,
+      "domain": "SERVICE_FQDN_RYBBIT",
+      "path": "/api"
+    },
+    {
+      "service": "rybbit",
+      "port": 3002,
+      "domain": "SERVICE_FQDN_RYBBIT",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "clickhouse_config/logging_rules.xml",
+      "content": "<clickhouse>\n    <logger>\n        <level>warning</level>\n        <console>true</console>\n    </logger>\n    <query_thread_log remove=\"remove\"/>\n    <query_log remove=\"remove\"/>\n    <query_views_log remove=\"remove\"/>\n    <query_metric_log remove=\"remove\"/>\n    <error_log remove=\"remove\"/>\n    <opentelemetry_span_log remove=\"remove\"/>\n    <text_log remove=\"remove\"/>\n    <trace_log remove=\"remove\"/>\n    <metric_log remove=\"remove\"/>\n    <asynchronous_metric_log remove=\"remove\"/>\n    <session_log remove=\"remove\"/>\n    <part_log remove=\"remove\"/>\n    <latency_log remove=\"remove\"/>\n    <processors_profile_log remove=\"remove\"/>\n</clickhouse>\n"
+    },
+    {
+      "path": "clickhouse_config/network.xml",
+      "content": "<clickhouse>\n    <listen_host>0.0.0.0</listen_host>\n</clickhouse>\n"
+    },
+    {
+      "path": "clickhouse_config/resource_limits.xml",
+      "content": "<clickhouse>\n    <max_server_memory_usage_to_ram_ratio>0.80</max_server_memory_usage_to_ram_ratio>\n    <concurrent_threads_soft_limit_ratio_to_cores>1</concurrent_threads_soft_limit_ratio_to_cores>\n    <merges_mutations_memory_usage_to_ram_ratio>0.25</merges_mutations_memory_usage_to_ram_ratio>\n</clickhouse>\n"
+    },
+    {
+      "path": "clickhouse_config/user_settings.xml",
+      "content": "<clickhouse>\n    <profiles>\n        <default>\n            <enable_json_type>1</enable_json_type>\n            <async_insert>1</async_insert>\n            <wait_for_async_insert>1</wait_for_async_insert>\n            <log_queries>0</log_queries>\n            <log_query_threads>0</log_query_threads>\n            <log_processors_profiles>0</log_processors_profiles>\n            <max_memory_usage>32000000000</max_memory_usage>\n            <max_threads>16</max_threads>\n        </default>\n    </profiles>\n</clickhouse>\n"
+    }
+  ],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/rybbit"
+  }
+}

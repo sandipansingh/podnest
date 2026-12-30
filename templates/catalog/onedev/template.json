@@ -1,0 +1,87 @@
+{
+  "slug": "onedev",
+  "name": "Onedev",
+  "description": "Git server with CI/CD, kanban, and packages. Seamless integration. Unparalleled experience.",
+  "category": "git",
+  "tags": [
+    "git",
+    "scm",
+    "ci",
+    "cd",
+    "kanban",
+    "packages",
+    "devops",
+    "collaboration",
+    "code",
+    "repository",
+    "management"
+  ],
+  "docs": "https://docs.onedev.io/",
+  "version": "17.2.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/onedev.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_ONEDEV",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_ONEDEV_6610",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ONEDEV}"
+    },
+    {
+      "name": "POSTGRESQL_DATABASE",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_DATABASE",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_DATABASE",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_USER_ONEDEV",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_ONEDEV",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "ONEDEV_EMAIL",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_URL_ONEDEV",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ONEDEV}"
+    },
+    {
+      "name": "SSH_ROOT_URL",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "onedev",
+      "port": 6610,
+      "domain": "SERVICE_FQDN_ONEDEV",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/onedev"
+  }
+}

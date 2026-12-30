@@ -1,0 +1,138 @@
+{
+  "slug": "portabase",
+  "name": "Portabase",
+  "description": "Self-hosted database backup & monitoring platform",
+  "tags": [
+    "backup",
+    "database",
+    "monitoring",
+    "open-source"
+  ],
+  "docs": "https://portabase.io/docs",
+  "version": "1.36.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/portabase.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_PORTABASE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_PORTABASE_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_PORTABASE}"
+    },
+    {
+      "name": "SERVICE_URL_PORTABASE",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_PORTABASE}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_PORTABASE",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "PROJECT_NAME",
+      "make": "input"
+    },
+    {
+      "name": "TZ",
+      "make": "input"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "make": "input"
+    },
+    {
+      "name": "RETENTION_CRON",
+      "make": "input"
+    },
+    {
+      "name": "STALE_BACKUP_THRESHOLD_HOURS",
+      "make": "input"
+    },
+    {
+      "name": "BACKUP_FOLDER_NAME",
+      "make": "input"
+    },
+    {
+      "name": "TELEMETRY",
+      "make": "input"
+    },
+    {
+      "name": "SKIP_ONBOARDING",
+      "make": "input"
+    },
+    {
+      "name": "API_ENABLED",
+      "make": "input"
+    },
+    {
+      "name": "OPENAPI_ENABLED",
+      "make": "input"
+    },
+    {
+      "name": "MCP_ENABLED",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_HOST",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_PORT",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_USER",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_FROM",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_SECURE",
+      "make": "input"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "portabase",
+      "port": 80,
+      "domain": "SERVICE_FQDN_PORTABASE",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/portabase"
+  }
+}

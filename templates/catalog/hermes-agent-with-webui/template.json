@@ -1,0 +1,83 @@
+{
+  "slug": "hermes-agent-with-webui",
+  "name": "Hermes Agent With Webui",
+  "tags": [],
+  "version": "0.52.695",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/hermes-agent-with-webui.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_HERMESWEBUI",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_HERMESWEBUI_8787",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_HERMESWEBUI}"
+    },
+    {
+      "name": "SERVICE_USER_HERMESWEBUI",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_HERMESWEBUI",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "HERMES_ENABLE_PROJECT_PLUGINS",
+      "make": "input"
+    },
+    {
+      "name": "HERMES_OPTIONAL_SKILLS",
+      "make": "input"
+    },
+    {
+      "name": "HERMES_ALLOW_PRIVATE_URLS",
+      "make": "input"
+    },
+    {
+      "name": "FIRECRAWL_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "FIRECRAWL_API_URL",
+      "make": "input"
+    },
+    {
+      "name": "OPENROUTER_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "ANTHROPIC_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "OPENAI_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "GOOGLE_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_HERMESAPI",
+      "make": "password",
+      "length": 64
+    }
+  ],
+  "web": [
+    {
+      "service": "hermes-webui",
+      "port": 8787,
+      "domain": "SERVICE_FQDN_HERMESWEBUI",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,90 @@
+{
+  "slug": "sim",
+  "name": "Sim",
+  "description": "Open-source visual workflow builder for building and deploying AI agent workflows.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "automation",
+    "workflow"
+  ],
+  "docs": "https://docs.sim.ai",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/sim",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "better_auth_secret",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "encryption_key",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "api_encryption_key",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "internal_api_secret",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SIM_APP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "BETTER_AUTH_SECRET",
+      "value": "${better_auth_secret}"
+    },
+    {
+      "name": "ENCRYPTION_KEY",
+      "value": "${encryption_key}"
+    },
+    {
+      "name": "API_ENCRYPTION_KEY",
+      "value": "${api_encryption_key}"
+    },
+    {
+      "name": "INTERNAL_API_SECRET",
+      "value": "${internal_api_secret}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "simstudio",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    },
+    {
+      "service": "realtime",
+      "port": 3002,
+      "domain": "main_domain",
+      "path": "/socket.io"
+    }
+  ],
+  "files": []
+}

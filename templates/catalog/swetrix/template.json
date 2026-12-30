@@ -1,0 +1,164 @@
+{
+  "slug": "swetrix",
+  "name": "Swetrix",
+  "description": "Privacy-friendly and cookieless European web analytics alternative to Google Analytics.",
+  "category": "analytics",
+  "tags": [
+    "analytics",
+    "privacy",
+    "monitoring",
+    "open-source",
+    "clickhouse",
+    "redis"
+  ],
+  "docs": "https://docs.swetrix.com/selfhosting/how-to",
+  "version": "1.31.8-alpine",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/swetrix.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "cap_add"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_SWETRIX",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_SWETRIX_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_SWETRIX}"
+    },
+    {
+      "name": "SERVICE_URL_SWETRIX",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_SWETRIX}"
+    },
+    {
+      "name": "SERVICE_BASE64_64_SECRETKEYBASE",
+      "make": "string",
+      "length": 64
+    },
+    {
+      "name": "DISABLE_REGISTRATION",
+      "make": "input"
+    },
+    {
+      "name": "IP_GEOLOCATION_DB_PATH",
+      "make": "input"
+    },
+    {
+      "name": "DEBUG_MODE",
+      "make": "input"
+    },
+    {
+      "name": "CLIENT_IP_HEADER",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_HOST",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_PORT",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_USER",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "FROM_EMAIL",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_MOCK",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_ENABLED",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_ONLY_AUTH",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_DISCOVERY_URL",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "CLICKHOUSE_USER",
+      "make": "input"
+    },
+    {
+      "name": "CLICKHOUSE_DATABASE",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_CLICKHOUSE",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_REDIS",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "REDIS_PORT",
+      "make": "input"
+    },
+    {
+      "name": "REDIS_USER",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "nginx-proxy",
+      "port": 80,
+      "domain": "SERVICE_FQDN_SWETRIX",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "nginx/default.conf",
+      "content": "map $http_upgrade $connection_upgrade {\n  default upgrade;\n  \"\"      close;\n}\n\nserver {\n  listen 80;\n  listen [::]:80;\n  server_name _;\n\n  # Keep the /backend/ prefix; it routes requests to the Swetrix API.\n  location /backend/ {\n    client_max_body_size 15m;\n    proxy_pass http://swetrix-api:5005/;\n    proxy_http_version 1.1;\n    proxy_set_header Host $host;\n    proxy_set_header Upgrade $http_upgrade;\n    proxy_set_header Connection $connection_upgrade;\n    proxy_set_header X-Real-IP $remote_addr;\n    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n    proxy_set_header X-Forwarded-Proto $scheme;\n    proxy_set_header X-Forwarded-Host $host;\n    proxy_set_header X-Forwarded-Port $server_port;\n    proxy_buffer_size 256k;\n    proxy_buffers 64 512k;\n    proxy_busy_buffers_size 16m;\n  }\n\n  location / {\n    proxy_pass http://swetrix:3000;\n    proxy_http_version 1.1;\n    proxy_set_header Host $host;\n    proxy_set_header Upgrade $http_upgrade;\n    proxy_set_header Connection $connection_upgrade;\n    proxy_set_header X-Real-IP $remote_addr;\n    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n    proxy_set_header X-Forwarded-Proto $scheme;\n    proxy_set_header X-Forwarded-Host $host;\n    proxy_set_header X-Forwarded-Port $server_port;\n    proxy_buffer_size 256k;\n    proxy_buffers 64 512k;\n    proxy_busy_buffers_size 16m;\n  }\n\n  gzip on;\n  gzip_vary on;\n  gzip_proxied any;\n  gzip_comp_level 6;\n  gzip_types text/plain text/css text/xml application/json application/javascript application/rss+xml application/atom+xml image/svg+xml;\n}\n"
+    },
+    {
+      "path": "disable-user-logging.xml",
+      "content": "<clickhouse>\n  <profiles>\n    <default>\n      <log_queries>0</log_queries>\n      <log_query_threads>0</log_query_threads>\n    </default>\n  </profiles>\n</clickhouse>\n"
+    },
+    {
+      "path": "reduce-logs.xml",
+      "content": "<clickhouse>\n  <logger>\n    <level>warning</level>\n    <console>true</console>\n  </logger>\n  <query_thread_log remove=\"remove\"/>\n  <query_log remove=\"remove\"/>\n  <text_log remove=\"remove\"/>\n  <trace_log remove=\"remove\"/>\n  <metric_log remove=\"remove\"/>\n  <asynchronous_metric_log remove=\"remove\"/>\n  <session_log remove=\"remove\"/>\n  <part_log remove=\"remove\"/>\n</clickhouse>\n"
+    },
+    {
+      "path": "preserve-ram-config.xml",
+      "content": "<clickhouse>\n  <mark_cache_size>536870912</mark_cache_size>\n  <concurrent_threads_soft_limit_num>1</concurrent_threads_soft_limit_num>\n</clickhouse>\n"
+    },
+    {
+      "path": "preserve-ram-user.xml",
+      "content": "<clickhouse>\n  <profiles>\n    <default>\n      <max_block_size>2048</max_block_size>\n      <max_download_threads>1</max_download_threads>\n      <input_format_parallel_parsing>0</input_format_parallel_parsing>\n      <output_format_parallel_formatting>0</output_format_parallel_formatting>\n    </default>\n  </profiles>\n</clickhouse>\n"
+    }
+  ],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/swetrix"
+  }
+}

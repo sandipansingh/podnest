@@ -1,0 +1,124 @@
+{
+  "slug": "simstudio",
+  "name": "Simstudio",
+  "description": "Open source platform for building and running AI agents.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "agents",
+    "automation",
+    "workflows",
+    "postgresql"
+  ],
+  "docs": "https://docs.sim.ai",
+  "version": "2.11.9-alpine",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/simstudio.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_SIMSTUDIO",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_SIMSTUDIO_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_SIMSTUDIO}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_URL_SIMSTUDIO",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_SIMSTUDIO}"
+    },
+    {
+      "name": "TRUSTED_ORIGINS",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_HEX_64_BETTERAUTHSECRET",
+      "make": "hex",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_HEX_64_ENCRYPTIONKEY",
+      "make": "hex",
+      "length": 64
+    },
+    {
+      "name": "API_ENCRYPTION_KEY",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_HEX_64_INTERNALAPISECRET",
+      "make": "hex",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_HEX_64_CRONSECRET",
+      "make": "hex",
+      "length": 64
+    },
+    {
+      "name": "REDIS_URL",
+      "make": "input"
+    },
+    {
+      "name": "COPILOT_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "SIM_AGENT_API_URL",
+      "make": "input"
+    },
+    {
+      "name": "OLLAMA_URL",
+      "make": "input"
+    },
+    {
+      "name": "SOCKET_SERVER_URL",
+      "make": "input"
+    },
+    {
+      "name": "NEXT_PUBLIC_SOCKET_URL",
+      "make": "input"
+    },
+    {
+      "name": "ADMISSION_GATE_MAX_INFLIGHT",
+      "make": "input"
+    },
+    {
+      "name": "TZ",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "gateway",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_SIMSTUDIO",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "Caddyfile",
+      "content": ":3000 {\n  @socket path /socket.io*\n  reverse_proxy @socket http://realtime:3002\n  reverse_proxy http://simstudio:3000\n}\n"
+    }
+  ]
+}

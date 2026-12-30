@@ -1,0 +1,57 @@
+{
+  "slug": "vikunja-with-postgresql",
+  "name": "Vikunja With Postgresql",
+  "description": "The open-source, self-hostable to-do app. Organize everything, on all platforms.",
+  "category": "productivity",
+  "tags": [
+    "productivity",
+    "todo"
+  ],
+  "docs": "https://vikunja.io",
+  "version": "2.8.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/vikunja-with-postgresql.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_VIKUNJA",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_VIKUNJA",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_VIKUNJA}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_JWTSECRET",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRESQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_POSTGRESQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "POSTGRESQL_DATABASE",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "vikunja",
+      "port": 3456,
+      "domain": "SERVICE_FQDN_VIKUNJA",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

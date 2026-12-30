@@ -1,0 +1,158 @@
+{
+  "slug": "pterodactyl-with-wings",
+  "name": "Pterodactyl With Wings",
+  "description": "Pterodactyl is a free, open-source game server management panel",
+  "category": "media",
+  "tags": [
+    "game",
+    "game server",
+    "management",
+    "panel",
+    "minecraft"
+  ],
+  "docs": "https://pterodactyl.io/",
+  "version": "v1.15.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/pterodactyl-with-wings.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "docker_socket",
+    "host_path",
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_PTERODACTYL",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_PTERODACTYL_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_PTERODACTYL}"
+    },
+    {
+      "name": "SERVICE_FQDN_WINGS",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_WINGS_8443",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_WINGS}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQLROOT",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_MYSQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_HASHIDS",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "ADMIN_EMAIL",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_ADMIN",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "ADMIN_FIRSTNAME",
+      "make": "input"
+    },
+    {
+      "name": "ADMIN_LASTNAME",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_ADMIN",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "PTERODACTYL_HTTPS",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_URL_PTERODACTYL",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_PTERODACTYL}"
+    },
+    {
+      "name": "TIMEZONE",
+      "make": "input"
+    },
+    {
+      "name": "APP_SERVICE_AUTHOR",
+      "make": "input"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_FROM",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_DRIVER",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_HOST",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_PORT",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_ENCRYPTION",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "pterodactyl",
+      "port": 80,
+      "domain": "SERVICE_FQDN_PTERODACTYL",
+      "path": "/"
+    },
+    {
+      "service": "wings",
+      "port": 8443,
+      "domain": "SERVICE_FQDN_WINGS",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "etc/entrypoint.sh",
+      "content": "#!/bin/sh\nset -e\n\n echo \"Setting logs permissions...\"\n chown -R nginx: /app/storage/logs/\n\n USER_EXISTS=$(php artisan tinker --no-ansi --execute='echo \\Pterodactyl\\Models\\User::where(\"email\", \"'\"$ADMIN_EMAIL\"'\")->exists() ? \"1\" : \"0\";')\n\n if [ \"$USER_EXISTS\" = \"0\" ]; then\n   echo \"Admin User does not exist, creating user now.\"\n   php artisan p:user:make --no-interaction \\\n     --admin=1 \\\n     --email=\"$ADMIN_EMAIL\" \\\n     --username=\"$ADMIN_USERNAME\" \\\n     --name-first=\"$ADMIN_FIRSTNAME\" \\\n     --name-last=\"$ADMIN_LASTNAME\" \\\n     --password=\"$ADMIN_PASSWORD\"\n   echo \"Admin user created successfully!\"\n else\n   echo \"Admin User already exists, skipping creation.\"\n fi\n\n exec supervisord --nodaemon\n"
+    },
+    {
+      "path": "etc/config.yml",
+      "content": "debug: false\nuuid: REPLACE FROM CONFIG #example: abc9abc8-abc7-abc6-abc5-abc4abc3abc2\ntoken_id: REPLACE FROM CONFIG #example: abc1abc2abc3abc4\ntoken: REPLACE FROM CONFIG  #example: abc1abc2abc3abc4abc5abc6abc7abc8abc9abc10abc11abc12abc13abc14abc15abc16\napi:\n  host: 0.0.0.0\n  port: 8443 # use port 443 IN THE PANEL during node setup\n  ssl:\n    enabled: false\n    cert: REPLACE FROM CONFIG #example: /etc/letsencrypt/live/wings-abcabcabcabcabc.example.com/fullchain.pem\n    key: REPLACE FROM CONFIG #example: /etc/letsencrypt/live/wings-abcabcabcabcabc.example.com/privkey.pem\n  disable_remote_download: false\n  upload_limit: 100\n  trusted_proxies: []\nsystem:\n  root_directory: /var/lib/pterodactyl\n  log_directory: /var/log/pterodactyl\n  data: /var/lib/pterodactyl/volumes\n  archive_directory: /var/lib/pterodactyl/archives\n  backup_directory: /var/lib/pterodactyl/backups\n  tmp_directory: /tmp/pterodactyl\n  username: pterodactyl\n  timezone: UTC\n  user:\n    rootless:\n      enabled: false\n      container_uid: 0\n      container_gid: 0\n    uid: 988\n    gid: 988\n  disk_check_interval: 150\n  activity_send_interval: 60\n  activity_send_count: 100\n  check_permissions_on_boot: true\n  enable_log_rotate: true\n  websocket_log_count: 150\n  sftp:\n    bind_address: 0.0.0.0\n    bind_port: 2022\n    read_only: false\n  crash_detection:\n    enabled: true\n    detect_clean_exit_as_crash: true\n    timeout: 60\n  backups:\n    write_limit: 0\n    compression_level: best_speed\n  transfers:\n    download_limit: 0\n  openat_mode: auto\ndocker:\n  network:\n    interface: 172.28.0.1\n    dns:\n      - 1.1.1.1\n      - 1.0.0.1\n    name: pterodactyl_nw\n    ispn: false\n    driver: bridge\n    network_mode: pterodactyl_nw\n    is_internal: false\n    enable_icc: true\n    network_mtu: 1500\n    interfaces:\n      v4:\n        subnet: 172.28.0.0/16\n        gateway: 172.28.0.1\n      v6:\n        subnet: fdba:17c8:6c94::/64\n        gateway: fdba:17c8:6c94::1011\n  domainname: \"\"\n  registries: {}\n  tmpfs_size: 100\n  container_pid_limit: 512\n  installer_limits:\n    memory: 1024\n    cpu: 100\n  overhead:\n    override: false\n    default_multiplier: 1.05\n    multipliers: {}\n  use_performant_inspect: true\n  userns_mode: \"\"\n  log_config:\n    type: local\n    config:\n      compress: \"false\"\n      max-file: \"1\"\n      max-size: 5m\n      mode: non-blocking\nthrottles:\n  enabled: true\n  lines: 2000\n  line_reset_interval: 100\nremote: http://pterodactyl:80\nremote_query:\n  timeout: 30\n  boot_servers_per_page: 50\nallowed_mounts: []\nallowed_origins:\n  - http://pterodactyl:80\n  - PANEL DOMAIN # example: https://pterodactyl-abcabcabcabcavc.example.com\nallow_cors_private_network: false\nignore_panel_config_updates: false"
+    }
+  ]
+}

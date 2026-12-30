@@ -1,0 +1,72 @@
+{
+  "slug": "tolgee",
+  "name": "Tolgee",
+  "description": "Tolgee is a localization management platform for developers and translators.",
+  "category": "productivity",
+  "tags": [
+    "localization",
+    "translation",
+    "management",
+    "platform"
+  ],
+  "docs": "https://tolgee.io/",
+  "version": "v3.243.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/tolgee.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_TOLGEE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_TOLGEE_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_TOLGEE}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_TOLGEE",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_JWT",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRESQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRESQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRESQL_DATABASE",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "tolgee",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_TOLGEE",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/tolgee"
+  }
+}

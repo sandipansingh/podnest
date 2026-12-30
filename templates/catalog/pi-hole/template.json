@@ -1,0 +1,61 @@
+{
+  "slug": "pi-hole",
+  "name": "Pi Hole",
+  "description": "Network-wide Ad Blocking",
+  "category": "proxy",
+  "tags": [
+    "ad-block",
+    "dns",
+    "sinkhole",
+    "ntp",
+    "dhcp"
+  ],
+  "docs": "https://pi-hole.net/",
+  "version": "2026.11.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/pi-hole.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "cap_add",
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_PIHOLE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_PIHOLE_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_PIHOLE}"
+    },
+    {
+      "name": "PIHOLE_DNS_BIND_ADDRESS",
+      "make": "input"
+    },
+    {
+      "name": "TZ",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_PIHOLE",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "FTLCONF_dns_listeningMode",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "pihole",
+      "port": 80,
+      "domain": "SERVICE_FQDN_PIHOLE",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,66 @@
+{
+  "slug": "uptime-kuma-with-mysql",
+  "name": "Uptime Kuma With Mysql",
+  "description": "Uptime Kuma is a monitoring tool for tracking the status and performance of your applications in real-time.",
+  "category": "monitoring",
+  "tags": [
+    "monitoring",
+    "status",
+    "performance",
+    "web",
+    "services",
+    "applications",
+    "real-time"
+  ],
+  "docs": "https://github.com/louislam/uptime-kuma?tab=readme-ov-file",
+  "version": "2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/uptime-kuma-with-mysql.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_UPTIMEKUMA",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_UPTIMEKUMA_3001",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_UPTIMEKUMA}"
+    },
+    {
+      "name": "TZ",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_MYSQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_ROOT",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "uptime-kuma",
+      "port": 3001,
+      "domain": "SERVICE_FQDN_UPTIMEKUMA",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

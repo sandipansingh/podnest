@@ -1,0 +1,47 @@
+{
+  "slug": "soketi",
+  "name": "Soketi",
+  "description": "Soketi is your simple, fast, and resilient open-source WebSockets server.",
+  "category": "chat",
+  "tags": [
+    "chat"
+  ],
+  "docs": "https://docs.soketi.app/",
+  "version": "v1.6.1-16",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/soketi",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "metrics_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "soketi",
+      "port": 6001,
+      "domain": "main_domain",
+      "path": "/"
+    },
+    {
+      "service": "soketi",
+      "port": 9601,
+      "domain": "metrics_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/soketi.yaml"
+  }
+}

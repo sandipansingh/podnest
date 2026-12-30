@@ -1,0 +1,56 @@
+{
+  "slug": "duplicati",
+  "name": "Duplicati",
+  "description": "Duplicati is a backup solution, allowing you to make scheduled backups with encryption.",
+  "category": "storage",
+  "tags": [
+    "backup",
+    "encryption"
+  ],
+  "docs": "https://duplicati.readthedocs.io",
+  "version": "v2.4.1.0_stable_2026-10-29-ls318",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/duplicati.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_DUPLICATI",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_DUPLICATI_8200",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_DUPLICATI}"
+    },
+    {
+      "name": "TZ",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_ENCRYPT",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_WEB",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "duplicati",
+      "port": 8200,
+      "domain": "SERVICE_FQDN_DUPLICATI",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/duplicati"
+  }
+}

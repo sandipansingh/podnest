@@ -1,0 +1,67 @@
+{
+  "slug": "vaultwarden",
+  "name": "Vaultwarden",
+  "description": "Vaultwarden is a password manager that allows you to securely store and manage your passwords.",
+  "category": "auth",
+  "tags": [
+    "password manager",
+    "security"
+  ],
+  "docs": "https://github.com/dani-garcia/vaultwarden",
+  "version": "1.37.5",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/vaultwarden.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_VAULTWARDEN",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_VAULTWARDEN",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_VAULTWARDEN}"
+    },
+    {
+      "name": "VAULTWARDEN_DB_URL",
+      "make": "input"
+    },
+    {
+      "name": "SIGNUP_ALLOWED",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_ADMIN",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "PUSH_ENABLED",
+      "make": "input"
+    },
+    {
+      "name": "PUSH_SERVICE_ID",
+      "make": "input"
+    },
+    {
+      "name": "PUSH_SERVICE_KEY",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "vaultwarden",
+      "port": 80,
+      "domain": "SERVICE_FQDN_VAULTWARDEN",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/vaultwarden"
+  }
+}

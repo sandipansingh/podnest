@@ -1,0 +1,72 @@
+{
+  "slug": "newapi",
+  "name": "Newapi",
+  "description": "The next-generation LLM gateway and AI asset management system supports multiple languages.",
+  "category": "api",
+  "tags": [
+    "api",
+    "openai",
+    "llm",
+    "api-gateway",
+    "api-management"
+  ],
+  "docs": "https://docs.newapi.pro/en/getting-started/",
+  "version": "v0.9.3.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/newapi.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_NEW_API",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_NEW_API_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_NEW_API}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DATABASE",
+      "make": "input"
+    },
+    {
+      "name": "TZ",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_BASE64_64_SESSIONSECRET",
+      "make": "string",
+      "length": 64
+    },
+    {
+      "name": "ERROR_LOG_ENABLED",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "new-api",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_NEW_API",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/newapi"
+  }
+}

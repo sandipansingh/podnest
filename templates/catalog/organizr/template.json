@@ -1,0 +1,45 @@
+{
+  "slug": "organizr",
+  "name": "Organizr",
+  "description": "Homelab Services Organizer",
+  "category": "productivity",
+  "tags": [
+    "tool"
+  ],
+  "docs": "https://docs.organizr.app/",
+  "version": "latest",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/organizr.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_ORGANIZR",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_ORGANIZR_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ORGANIZR}"
+    },
+    {
+      "name": "branch",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "organizr",
+      "port": 80,
+      "domain": "SERVICE_FQDN_ORGANIZR",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/organizr"
+  }
+}

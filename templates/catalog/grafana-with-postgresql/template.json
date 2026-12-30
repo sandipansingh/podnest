@@ -1,0 +1,63 @@
+{
+  "slug": "grafana-with-postgresql",
+  "name": "Grafana With Postgresql",
+  "description": "Grafana is the open source analytics & monitoring solution for every database.",
+  "category": "monitoring",
+  "tags": [
+    "grafana",
+    "analytics",
+    "monitoring",
+    "dashboard"
+  ],
+  "docs": "https://grafana.com",
+  "version": "13.3.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/grafana-with-postgresql.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_GRAFANA",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_GRAFANA_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_GRAFANA}"
+    },
+    {
+      "name": "SERVICE_URL_GRAFANA",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_GRAFANA}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_GRAFANA",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "grafana",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_GRAFANA",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

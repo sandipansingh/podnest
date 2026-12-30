@@ -1,0 +1,24 @@
+# Changed by Podnest's converter from dokploy blueprints/commentoplusplus (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  commentoplusplus:
+    image: caroga/commentoplusplus:v1.8.7
+    expose:
+      - "8080"
+    environment:
+      - COMMENTO_ORIGIN=${COMMENTO_ORIGIN}
+      - COMMENTO_POSTGRES=${COMMENTO_POSTGRES}
+      - COMMENTO_ENABLE_WILDCARDS=true
+    depends_on:
+      - postgres
+    restart: unless-stopped
+  postgres:
+    image: postgres:11
+    environment:
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB}
+      - POSTGRES_USER=${POSTGRES_USER}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    restart: unless-stopped
+volumes:
+  postgres-data: null

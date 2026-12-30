@@ -1,0 +1,64 @@
+{
+  "slug": "datalens",
+  "name": "DataLens",
+  "description": "A modern, scalable business intelligence and data visualization system.",
+  "category": "analytics",
+  "tags": [
+    "analytics",
+    "self-hosted",
+    "bi",
+    "monitoring"
+  ],
+  "docs": "https://datalens.tech/docs/",
+  "version": "1.23.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/datalens",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "HC",
+      "value": "1"
+    },
+    {
+      "name": "VOLUME_US",
+      "make": "input"
+    },
+    {
+      "name": "METADATA_POSTGRES_DSN_LIST",
+      "make": "input"
+    },
+    {
+      "name": "METADATA_SKIP_INSTALL_DB_EXTENSIONS",
+      "make": "input"
+    },
+    {
+      "name": "USE_DEMO_DATA",
+      "make": "input"
+    },
+    {
+      "name": "YANDEX_MAP_ENABLED",
+      "make": "input"
+    },
+    {
+      "name": "YANDEX_MAP_TOKEN",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "datalens",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

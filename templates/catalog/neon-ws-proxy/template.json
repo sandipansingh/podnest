@@ -1,0 +1,61 @@
+{
+  "slug": "neon-ws-proxy",
+  "name": "Neon Ws Proxy",
+  "description": "The database you love, on a serverless platform designed to help you build reliable and scalable applications faster.",
+  "category": "proxy",
+  "tags": [
+    "proxy",
+    "neon",
+    "postgresql"
+  ],
+  "docs": "https://neon.tech",
+  "version": "latest",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/neon-ws-proxy.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_NEONPROXY",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_NEONPROXY",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_NEONPROXY}"
+    },
+    {
+      "name": "SERVICE_FQDN_NEONPROMETHEUS",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_NEONPROMETHEUS_2112",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_NEONPROMETHEUS}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRESQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRESQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRESQL_DATABASE",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "neon-proxy",
+      "port": 2112,
+      "domain": "SERVICE_FQDN_NEONPROMETHEUS",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

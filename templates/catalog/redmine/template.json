@@ -1,0 +1,57 @@
+{
+  "slug": "redmine",
+  "name": "Redmine",
+  "description": "Redmine is a flexible project management web application.",
+  "category": "productivity",
+  "tags": [
+    "redmine",
+    "project management"
+  ],
+  "docs": "https://www.redmine.org/",
+  "version": "7-alpine",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/redmine.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_REDMINE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_FQDN_REDMINE_3000",
+      "value": "${SERVICE_FQDN_REDMINE}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_REDMINE",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_POSTGRES",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "POSTGRES_DATABASE",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "redmine",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_REDMINE",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

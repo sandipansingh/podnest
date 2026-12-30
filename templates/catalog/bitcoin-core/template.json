@@ -1,0 +1,46 @@
+{
+  "slug": "bitcoin-core",
+  "name": "Bitcoin Core",
+  "description": "A self-hosted Bitcoin Core full node.",
+  "category": "backend",
+  "tags": [
+    "cryptocurrency",
+    "node",
+    "blockchain",
+    "bitcoin"
+  ],
+  "docs": "https://hub.docker.com/r/ruimarinho/bitcoin-core/",
+  "version": "32",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/bitcoin-core.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "BITCOIN_RPCUSER",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_PASSWORD64",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "BITCOIN_PRINTTOCONSOLE",
+      "make": "input"
+    },
+    {
+      "name": "BITCOIN_TXINDEX",
+      "make": "input"
+    },
+    {
+      "name": "BITCOIN_SERVER",
+      "make": "input"
+    }
+  ],
+  "web": [],
+  "files": []
+}

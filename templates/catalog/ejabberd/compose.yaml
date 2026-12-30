@@ -1,0 +1,20 @@
+# Changed by Podnest's converter from dokploy blueprints/ejabberd (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  ejabberd:
+    image: ghcr.io/processone/ejabberd:26.09
+    restart: unless-stopped
+    expose:
+      - "1880"
+      - "5222"
+      - "5280"
+    environment:
+      EJABBERD_MACRO_HOST: ${main_domain}
+      REGISTER_ADMIN_PASSWORD: ${admin_password}
+    volumes:
+      - ejabberd-database:/opt/ejabberd/database
+      - ejabberd-logs:/opt/ejabberd/logs
+      - ejabberd-upload:/opt/ejabberd/upload
+volumes:
+  ejabberd-database: null
+  ejabberd-logs: null
+  ejabberd-upload: null

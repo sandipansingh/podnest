@@ -1,0 +1,79 @@
+{
+  "slug": "homebox",
+  "name": "Homebox",
+  "description": "Homebox is the inventory and organization system built for the Home User.",
+  "category": "productivity",
+  "tags": [
+    "inventory",
+    "home",
+    "organize"
+  ],
+  "docs": "https://github.com/sysadminsmedia/homebox",
+  "version": "0.27.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/homebox.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_HOMEBOX",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_HOMEBOX_7745",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_HOMEBOX}"
+    },
+    {
+      "name": "HBOX_OPTIONS_ALLOW_REGISTRATION",
+      "make": "input"
+    },
+    {
+      "name": "HBOX_LOG_LEVEL",
+      "make": "input"
+    },
+    {
+      "name": "HBOX_LOG_FORMAT",
+      "make": "input"
+    },
+    {
+      "name": "HBOX_WEB_MAX_UPLOAD_SIZE",
+      "make": "input"
+    },
+    {
+      "name": "HBOX_MAILER_HOST",
+      "make": "input"
+    },
+    {
+      "name": "HBOX_MAILER_PORT",
+      "make": "input"
+    },
+    {
+      "name": "HBOX_MAILER_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "HBOX_MAILER_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "HBOX_MAILER_FROM",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "homebox",
+      "port": 7745,
+      "domain": "SERVICE_FQDN_HOMEBOX",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/homebox"
+  }
+}

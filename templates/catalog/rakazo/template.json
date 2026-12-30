@@ -1,0 +1,386 @@
+{
+  "slug": "rakazo",
+  "name": "Rakazo",
+  "description": "Rakazo runs a team of persistent AI teammates, each with its own memory, routines, apps and computer. Self-host it with the model of your choice.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "agents",
+    "productivity"
+  ],
+  "docs": "https://github.com/elie222/rakazo/blob/main/docs/self-host.md",
+  "version": "v0.15.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/rakazo",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "cap_add",
+    "docker_socket"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "RAKAZO_PUBLIC_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "POSTGRES_IMAGE",
+      "make": "input"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "make": "input"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "RAKAZO_COMPUTER_IMAGE",
+      "make": "input"
+    },
+    {
+      "name": "RAKAZO_COMPUTER_IMAGE_TAG",
+      "make": "input"
+    },
+    {
+      "name": "BUSYBOX_IMAGE",
+      "make": "input"
+    },
+    {
+      "name": "RAKAZO_IMAGE",
+      "make": "input"
+    },
+    {
+      "name": "RAKAZO_IMAGE_TAG",
+      "make": "input"
+    },
+    {
+      "name": "MAX_UPLOAD_SIZE_MB",
+      "make": "input"
+    },
+    {
+      "name": "RAKAZO_COMPUTER_MEMORY",
+      "make": "input"
+    },
+    {
+      "name": "RAKAZO_COMPUTER_CPUS",
+      "make": "input"
+    },
+    {
+      "name": "RAKAZO_COMPUTER_PIDS_LIMIT",
+      "make": "input"
+    },
+    {
+      "name": "SANDBOX_COMMAND_TIMEOUT_MS",
+      "make": "input"
+    },
+    {
+      "name": "SANDBOX_TEAM_SCREEN_LIMIT",
+      "make": "input"
+    },
+    {
+      "name": "SANDBOX_MAX_COMPUTERS_PER_SPACE",
+      "make": "input"
+    },
+    {
+      "name": "SANDBOX_SUPERVISOR_TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "SANDBOX_COMPUTER_EGRESS",
+      "make": "input"
+    },
+    {
+      "name": "SANDBOX_COMPUTER_DNS",
+      "make": "input"
+    },
+    {
+      "name": "SANDBOX_COMPUTER_MOUNTS",
+      "make": "input"
+    },
+    {
+      "name": "SANDBOX_COMPUTER_COMPUTE_GPUS",
+      "make": "input"
+    },
+    {
+      "name": "SANDBOX_COMPUTER_BROWSER_PROXY_PAC_URL",
+      "make": "input"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "make": "input"
+    },
+    {
+      "name": "LOG_FORMAT",
+      "make": "input"
+    },
+    {
+      "name": "AXIOM_TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "AXIOM_DATASET",
+      "make": "input"
+    },
+    {
+      "name": "AXIOM_EDGE",
+      "make": "input"
+    },
+    {
+      "name": "AXIOM_EDGE_URL",
+      "make": "input"
+    },
+    {
+      "name": "SENTRY_DSN",
+      "make": "input"
+    },
+    {
+      "name": "SENTRY_ENVIRONMENT",
+      "make": "input"
+    },
+    {
+      "name": "SENTRY_RELEASE",
+      "make": "input"
+    },
+    {
+      "name": "POSTGRES_APP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "CONTENT_ENCRYPTION",
+      "make": "input"
+    },
+    {
+      "name": "API_URL",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_COPY_DIR",
+      "make": "input"
+    },
+    {
+      "name": "SECRET_STORE",
+      "make": "input"
+    },
+    {
+      "name": "INFISICAL_URL",
+      "make": "input"
+    },
+    {
+      "name": "INFISICAL_ALLOW_INSECURE_HTTP",
+      "make": "input"
+    },
+    {
+      "name": "INFISICAL_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "INFISICAL_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "INFISICAL_PROJECT_ID",
+      "make": "input"
+    },
+    {
+      "name": "INFISICAL_ENVIRONMENT",
+      "make": "input"
+    },
+    {
+      "name": "INFISICAL_FOLDER",
+      "make": "input"
+    },
+    {
+      "name": "SANDBOX_PROVIDER",
+      "make": "input"
+    },
+    {
+      "name": "SANDBOX_HOST_URL",
+      "make": "input"
+    },
+    {
+      "name": "SANDBOX_HOST_TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "CLOUD_AGENT_PROVIDER",
+      "make": "input"
+    },
+    {
+      "name": "CLOUD_AGENT_SPACE_ID",
+      "make": "input"
+    },
+    {
+      "name": "PAYMENT_WALLET_PROVIDER",
+      "make": "input"
+    },
+    {
+      "name": "PAYMENT_WALLET_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "CURSOR_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "HTTP_PROXY",
+      "make": "input"
+    },
+    {
+      "name": "HTTPS_PROXY",
+      "make": "input"
+    },
+    {
+      "name": "NO_PROXY",
+      "make": "input"
+    },
+    {
+      "name": "http_proxy",
+      "make": "input"
+    },
+    {
+      "name": "https_proxy",
+      "make": "input"
+    },
+    {
+      "name": "no_proxy",
+      "make": "input"
+    },
+    {
+      "name": "INGRESS_PORT",
+      "make": "input"
+    },
+    {
+      "name": "BETTER_AUTH_URL",
+      "make": "input"
+    },
+    {
+      "name": "WEB_ORIGIN",
+      "make": "input"
+    },
+    {
+      "name": "AUTH_PASSWORD_ENABLED",
+      "make": "input"
+    },
+    {
+      "name": "AUTH_BREACHED_PASSWORD_CHECK_ENABLED",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_ISSUER",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_NAME",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_SCOPES",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_ALLOW_SIGNUP_BYPASS",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_EMAIL_VERIFIED_CLAIM",
+      "make": "input"
+    },
+    {
+      "name": "OIDC_AUTHORIZATION_PARAMS",
+      "make": "input"
+    },
+    {
+      "name": "GOOGLE_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "GOOGLE_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "APPLE_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "APPLE_TEAM_ID",
+      "make": "input"
+    },
+    {
+      "name": "APPLE_KEY_ID",
+      "make": "input"
+    },
+    {
+      "name": "APPLE_PRIVATE_KEY",
+      "make": "input"
+    },
+    {
+      "name": "APPLE_PRIVATE_KEY_FILE",
+      "make": "input"
+    },
+    {
+      "name": "SCIM_BEARER_TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "SCREEN_PROXY_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "RAKAZO_DESKTOP_STACK_TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "SENTRY_BROWSER_DSN",
+      "make": "input"
+    },
+    {
+      "name": "RAKAZO_HOST",
+      "make": "input"
+    },
+    {
+      "name": "RAKAZO_ALLOWED_HOSTS",
+      "make": "input"
+    },
+    {
+      "name": "RAKAZO_CSP_SCRIPT_SRC",
+      "make": "input"
+    },
+    {
+      "name": "RAKAZO_CSP_CONNECT_SRC",
+      "make": "input"
+    },
+    {
+      "name": "RAKAZO_THEME",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "web",
+      "port": 5173,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

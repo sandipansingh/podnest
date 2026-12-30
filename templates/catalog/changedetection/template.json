@@ -1,0 +1,105 @@
+{
+  "slug": "changedetection",
+  "name": "Changedetection",
+  "description": "Website change detection monitor and notifications.",
+  "category": "monitoring",
+  "tags": [
+    "web",
+    "alert",
+    "monitor"
+  ],
+  "docs": "https://github.com/dgtlmoon/changedetection.io/",
+  "version": "0.70.3",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/changedetection.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "cap_add"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_CHANGEDETECTION",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_CHANGEDETECTION_5000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_CHANGEDETECTION}"
+    },
+    {
+      "name": "SERVICE_URL_CHANGEDETECTION",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_CHANGEDETECTION}"
+    },
+    {
+      "name": "PUID",
+      "make": "input"
+    },
+    {
+      "name": "PGID",
+      "make": "input"
+    },
+    {
+      "name": "PLAYWRIGHT_DRIVER_URL",
+      "make": "input"
+    },
+    {
+      "name": "HIDE_REFERER",
+      "make": "input"
+    },
+    {
+      "name": "FETCH_WORKERS",
+      "make": "input"
+    },
+    {
+      "name": "MINIMUM_SECONDS_RECHECK_TIME",
+      "make": "input"
+    },
+    {
+      "name": "DISABLE_VERSION_CHECK",
+      "make": "input"
+    },
+    {
+      "name": "SCREENSHOT_MAX_HEIGHT",
+      "make": "input"
+    },
+    {
+      "name": "TZ",
+      "make": "input"
+    },
+    {
+      "name": "LOGGER_LEVEL",
+      "make": "input"
+    },
+    {
+      "name": "SCREEN_WIDTH",
+      "make": "input"
+    },
+    {
+      "name": "SCREEN_HEIGHT",
+      "make": "input"
+    },
+    {
+      "name": "SCREEN_DEPTH",
+      "make": "input"
+    },
+    {
+      "name": "MAX_CONCURRENT_CHROME_PROCESSES",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "changedetection",
+      "port": 5000,
+      "domain": "SERVICE_FQDN_CHANGEDETECTION",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/changedetection"
+  }
+}

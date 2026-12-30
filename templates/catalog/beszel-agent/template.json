@@ -1,0 +1,61 @@
+{
+  "slug": "beszel-agent",
+  "name": "Beszel Agent",
+  "description": "Monitoring agent for Beszel",
+  "category": "monitoring",
+  "tags": [
+    "beszel",
+    "monitoring",
+    "server",
+    "stats",
+    "alerts"
+  ],
+  "docs": "https://www.beszel.dev/guide/agent-installation",
+  "version": "0.21.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/beszel-agent.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "docker_socket",
+    "host_network"
+  ],
+  "variables": [
+    {
+      "name": "LISTEN",
+      "make": "input"
+    },
+    {
+      "name": "HUB_URL",
+      "make": "input"
+    },
+    {
+      "name": "TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "KEY",
+      "make": "input"
+    },
+    {
+      "name": "DISABLE_SSH",
+      "make": "input"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "make": "input"
+    },
+    {
+      "name": "SKIP_GPU",
+      "make": "input"
+    },
+    {
+      "name": "SYSTEM_NAME",
+      "make": "input"
+    }
+  ],
+  "web": [],
+  "files": []
+}

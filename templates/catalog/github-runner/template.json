@@ -1,0 +1,55 @@
+{
+  "slug": "github-runner",
+  "name": "Github Runner",
+  "description": "A GitHub Actions runner for Docker",
+  "category": "devtools",
+  "tags": [
+    "github",
+    "actions",
+    "runner",
+    "docker"
+  ],
+  "docs": "https://github.com/myoung34/docker-github-actions-runner/wiki/Usage",
+  "version": "latest",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/github-runner.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "docker_socket"
+  ],
+  "variables": [
+    {
+      "name": "REPO_URL",
+      "make": "input"
+    },
+    {
+      "name": "RUNNER_NAME_PREFIX",
+      "make": "input"
+    },
+    {
+      "name": "RUNNER_NAME_SUFFIX",
+      "make": "input"
+    },
+    {
+      "name": "ACCESS_TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "RUNNER_SCOPE",
+      "make": "input"
+    },
+    {
+      "name": "LABELS",
+      "make": "input"
+    },
+    {
+      "name": "ORG_NAME",
+      "make": "input"
+    }
+  ],
+  "web": [],
+  "files": []
+}

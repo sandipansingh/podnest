@@ -1,0 +1,110 @@
+{
+  "slug": "rallly",
+  "name": "Rallly",
+  "description": "Rallly is an open-source scheduling and collaboration tool designed to make organizing events and meetings easier.",
+  "category": "productivity",
+  "tags": [
+    "scheduling",
+    "rallly",
+    "events",
+    "meeting",
+    "doodle"
+  ],
+  "docs": "https://support.rallly.co/self-hosting/introduction",
+  "version": "4.17.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/rallly.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_RALLLY",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_RALLLY_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_RALLLY}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_RALLLY",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_URL_RALLLY",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_RALLLY}"
+    },
+    {
+      "name": "REGISTRATION_ENABLED",
+      "make": "input"
+    },
+    {
+      "name": "INITIAL_ADMIN_EMAIL",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "ALLOWED_EMAILS",
+      "make": "input"
+    },
+    {
+      "name": "SUPPORT_EMAIL",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "SMTP_HOST",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_PORT",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_SECURE",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_USER",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_PWD",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_TLS_ENABLED",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "rallly",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_RALLLY",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/rallly"
+  }
+}

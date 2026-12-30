@@ -1,0 +1,66 @@
+{
+  "slug": "honcho",
+  "name": "Honcho",
+  "description": "Honcho is a developer tool to build personalized AI agents with production-ready memory, dialectic reasoning, and stateful dialogue.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "memory",
+    "llm",
+    "agents",
+    "rag",
+    "postgres",
+    "pgvector",
+    "redis"
+  ],
+  "docs": "https://honcho.dev/docs/v3/contributing/self-hosting",
+  "version": "v3.6.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/honcho.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_API",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_API_8000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_API}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "LOG_LEVEL",
+      "make": "input"
+    },
+    {
+      "name": "LLM_OPENAI_API_KEY",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "api",
+      "port": 8000,
+      "domain": "SERVICE_FQDN_API",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/honcho"
+  }
+}

@@ -1,0 +1,15 @@
+# Changed by Podnest's converter from dokploy blueprints/lanraragi (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  lanraragi:
+    image: difegue/lanraragi:v.0.9.82
+    restart: unless-stopped
+    expose:
+      - "3000"
+    volumes:
+      - content:/home/koyomi/lanraragi/content
+      - thumb:/home/koyomi/lanraragi/thumb
+      - database:/home/koyomi/lanraragi/database
+volumes:
+  content: null
+  thumb: null
+  database: null

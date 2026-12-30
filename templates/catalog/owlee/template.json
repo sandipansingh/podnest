@@ -1,0 +1,76 @@
+{
+  "slug": "owlee",
+  "name": "Owlee",
+  "description": "Self-hosted monitoring with uptime checks, status pages, incidents, error tracking, and web analytics in one app.",
+  "category": "monitoring",
+  "tags": [
+    "monitoring",
+    "uptime",
+    "status page",
+    "incidents",
+    "error tracking",
+    "analytics",
+    "opentelemetry"
+  ],
+  "docs": "https://github.com/coollabsio/owlee/blob/main/docs/install.md",
+  "version": "0.1.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/owlee.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_OWLEE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_OWLEE_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_OWLEE}"
+    },
+    {
+      "name": "SERVICE_URL_OWLEE",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_OWLEE}"
+    },
+    {
+      "name": "SERVICE_REALBASE64_32_OWLEE",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "OWLEE_PROXY_HOPS",
+      "make": "input"
+    },
+    {
+      "name": "OWLEE_SMTP_HOST",
+      "make": "input"
+    },
+    {
+      "name": "OWLEE_SMTP_PORT",
+      "make": "input"
+    },
+    {
+      "name": "OWLEE_SMTP_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "OWLEE_SMTP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "OWLEE_SMTP_FROM",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "owlee",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_OWLEE",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,137 @@
+{
+  "slug": "ntfy",
+  "name": "Ntfy",
+  "description": "ntfy is a simple HTTP-based pub-sub notification service. It allows you to send notifications to your phone or desktop via scripts from any computer, and/or using a REST API.",
+  "category": "messaging",
+  "tags": [
+    "ntfy",
+    "notification",
+    "push notification",
+    "pub-sub",
+    "notify"
+  ],
+  "docs": "https://docs.ntfy.sh/",
+  "version": "v2.38.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/ntfy.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_NTFY",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_NTFY_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_NTFY}"
+    },
+    {
+      "name": "SERVICE_URL_NTFY",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_NTFY}"
+    },
+    {
+      "name": "TZ",
+      "make": "input"
+    },
+    {
+      "name": "NTFY_BEHIND_PROXY",
+      "make": "input"
+    },
+    {
+      "name": "UPSTREAM_BASE_URL",
+      "make": "input"
+    },
+    {
+      "name": "NTFY_ENABLE_SIGNUP",
+      "make": "input"
+    },
+    {
+      "name": "NTFY_ENABLE_LOGIN",
+      "make": "input"
+    },
+    {
+      "name": "NTFY_CACHE_DURATION",
+      "make": "input"
+    },
+    {
+      "name": "NTFY_ATTACHMENT_TOTAL_SIZE_LIMIT",
+      "make": "input"
+    },
+    {
+      "name": "NTFY_ATTACHMENT_FILE_SIZE_LIMIT",
+      "make": "input"
+    },
+    {
+      "name": "NTFY_ATTACHMENT_EXPIRY_DURATION",
+      "make": "input"
+    },
+    {
+      "name": "NTFY_SMTP_SENDER_ADDR",
+      "make": "input"
+    },
+    {
+      "name": "NTFY_SMTP_SENDER_USER",
+      "make": "input"
+    },
+    {
+      "name": "NTFY_SMTP_SENDER_PASS",
+      "make": "input"
+    },
+    {
+      "name": "NTFY_SMTP_SENDER_FROM",
+      "make": "input"
+    },
+    {
+      "name": "NTFY_KEEPALIVE_INTERVAL",
+      "make": "input"
+    },
+    {
+      "name": "NTFY_MANAGER_INTERVAL",
+      "make": "input"
+    },
+    {
+      "name": "NTFY_VISITOR_MESSAGE_DAILY_LIMIT",
+      "make": "input"
+    },
+    {
+      "name": "NTFY_VISITOR_ATTACHMENT_DAILY_BANDWIDTH_LIMIT",
+      "make": "input"
+    },
+    {
+      "name": "UPSTREAM_ACCESS_TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "NTFY_AUTH_DEFAULT_ACCESS",
+      "make": "input"
+    },
+    {
+      "name": "NTFY_WEB_PUSH_PUBLIC_KEY",
+      "make": "input"
+    },
+    {
+      "name": "NTFY_WEB_PUSH_PRIVATE_KEY",
+      "make": "input"
+    },
+    {
+      "name": "NTFY_WEB_PUSH_EMAIL_ADDRESS",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "ntfy",
+      "port": 80,
+      "domain": "SERVICE_FQDN_NTFY",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/ntfy"
+  }
+}

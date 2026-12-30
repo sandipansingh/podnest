@@ -1,0 +1,67 @@
+{
+  "slug": "cryptgeon",
+  "name": "Cryptgeon",
+  "description": "Secure note / file sharing service inspired by PrivNote.",
+  "category": "security",
+  "tags": [
+    "cryptgeon",
+    "secure",
+    "note",
+    "sharing",
+    "privnote",
+    "file",
+    "sharing"
+  ],
+  "docs": "https://github.com/cupcakearmy/cryptgeon",
+  "version": "2.9.3",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/cryptgeon.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_CRYPTGEON",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_CRYPTGEON_8000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_CRYPTGEON}"
+    },
+    {
+      "name": "SIZE_LIMIT",
+      "make": "input"
+    },
+    {
+      "name": "MAX_VIEWS",
+      "make": "input"
+    },
+    {
+      "name": "MAX_EXPIRATION",
+      "make": "input"
+    },
+    {
+      "name": "ALLOW_ADVANCED",
+      "make": "input"
+    },
+    {
+      "name": "ALLOW_FILES",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "app",
+      "port": 8000,
+      "domain": "SERVICE_FQDN_CRYPTGEON",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/cryptgeon"
+  }
+}

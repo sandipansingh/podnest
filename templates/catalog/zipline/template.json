@@ -1,0 +1,71 @@
+{
+  "slug": "zipline",
+  "name": "Zipline",
+  "description": "A ShareX/file upload server that is easy to use, packed with features, and with an easy setup!",
+  "category": "media",
+  "tags": [
+    "zipline",
+    "file-sharing",
+    "upload",
+    "sharing"
+  ],
+  "docs": "https://zipline.diced.sh/docs/config",
+  "version": "4.8.3",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/zipline.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_ZIPLINE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_ZIPLINE_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ZIPLINE}"
+    },
+    {
+      "name": "CORE_RETURN_HTTPS",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_ZIPLINE",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "CORE_LOGGER",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "zipline",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_ZIPLINE",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/zipline"
+  }
+}

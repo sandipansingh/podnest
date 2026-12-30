@@ -1,0 +1,47 @@
+{
+  "slug": "dashy",
+  "name": "Dashy",
+  "description": "A self-hostable personal dashboard built for you. Includes status-checking, widgets, themes, icon packs, a UI editor and tons more!",
+  "category": "productivity",
+  "tags": [
+    "dashboard",
+    "personal",
+    "self-hostable"
+  ],
+  "docs": "https://dashy.to/docs",
+  "version": "4.9.18",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/dashy.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_DASHY",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_DASHY_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_DASHY}"
+    },
+    {
+      "name": "TIMEZONE",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "dashy",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_DASHY",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/dashy"
+  }
+}

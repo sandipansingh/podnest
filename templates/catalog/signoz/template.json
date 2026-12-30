@@ -1,0 +1,141 @@
+{
+  "slug": "signoz",
+  "name": "Signoz",
+  "description": "An observability platform native to OpenTelemetry with logs, traces and metrics.",
+  "category": "monitoring",
+  "tags": [
+    "telemetry",
+    "server",
+    "applications",
+    "interface",
+    "logs",
+    "monitoring",
+    "traces",
+    "metrics"
+  ],
+  "docs": "https://signoz.io/docs/introduction/",
+  "version": "v0.150.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/signoz.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_SIGNOZ",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_SIGNOZ_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_SIGNOZ}"
+    },
+    {
+      "name": "SERVICE_FQDN_OTELCOLLECTORHTTP",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_OTELCOLLECTORHTTP_4318",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_OTELCOLLECTORHTTP}"
+    },
+    {
+      "name": "ZOO_ALLOW_ANONYMOUS_LOGIN",
+      "make": "input"
+    },
+    {
+      "name": "ZOO_AUTOPURGE_INTERVAL",
+      "make": "input"
+    },
+    {
+      "name": "ZOO_ENABLE_PROMETHEUS_METRICS",
+      "make": "input"
+    },
+    {
+      "name": "ZOO_PROMETHEUS_METRICS_PORT_NUMBER",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_REALBASE64_JWTSECRET",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "SIGNOZ_STATSREPORTER_ENABLED",
+      "make": "input"
+    },
+    {
+      "name": "SIGNOZ_EMAILING_ENABLED",
+      "make": "input"
+    },
+    {
+      "name": "SIGNOZ_EMAILING_SMTP_ADDRESS",
+      "make": "input"
+    },
+    {
+      "name": "SIGNOZ_EMAILING_SMTP_FROM",
+      "make": "input"
+    },
+    {
+      "name": "SIGNOZ_EMAILING_SMTP_AUTH_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "SIGNOZ_EMAILING_SMTP_AUTH_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "SIGNOZ_ALERTMANAGER_SIGNOZ_GLOBAL_SMTP__AUTH__PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "SIGNOZ_ALERTMANAGER_SIGNOZ_GLOBAL_SMTP__AUTH__USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "SIGNOZ_ALERTMANAGER_SIGNOZ_GLOBAL_SMTP__FROM",
+      "make": "input"
+    },
+    {
+      "name": "SIGNOZ_ALERTMANAGER_SIGNOZ_GLOBAL_SMTP__SMARTHOST",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_OTELAUTH",
+      "make": "password",
+      "length": 64
+    }
+  ],
+  "web": [
+    {
+      "service": "signoz",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_SIGNOZ",
+      "path": "/"
+    },
+    {
+      "service": "otel-collector",
+      "port": 4318,
+      "domain": "SERVICE_FQDN_OTELCOLLECTORHTTP",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "clickhouse/custom-function.xml",
+      "content": "<functions>\n    <function>\n        <type>executable</type>\n        <name>histogramQuantile</name>\n        <return_type>Float64</return_type>\n        <argument>\n            <type>Array(Float64)</type>\n            <name>buckets</name>\n        </argument>\n        <argument>\n            <type>Array(Float64)</type>\n            <name>counts</name>\n        </argument>\n        <argument>\n            <type>Float64</type>\n            <name>quantile</name>\n        </argument>\n        <format>CSV</format>\n        <command>./histogramQuantile</command>\n    </function>\n</functions>\n"
+    },
+    {
+      "path": "clickhouse/cluster.xml",
+      "content": "<?xml version=\"1.0\"?>\n<clickhouse>\n    <zookeeper>\n        <node index=\"1\">\n            <host>zookeeper</host>\n            <port>2181</port>\n        </node>\n    </zookeeper>\n    <remote_servers>\n        <cluster>\n            <shard>\n                <replica>\n                    <host>clickhouse</host>\n                    <port>9000</port>\n                </replica>\n            </shard>\n        </cluster>\n    </remote_servers>\n    <macros>\n        <shard>01</shard>\n        <replica>replica01</replica>\n    </macros>\n    <user_scripts_path>/var/lib/clickhouse/user_scripts/</user_scripts_path>\n    <user_defined_executable_functions_config>*function.xml</user_defined_executable_functions_config>\n</clickhouse>\n"
+    },
+    {
+      "path": "clickhouse/system-logs.xml",
+      "content": "<?xml version=\"1.0\"?>\n<clickhouse>\n    <query_log>\n        <ttl>event_date + INTERVAL 1 DAY DELETE</ttl>\n        <flush_interval_milliseconds>30000</flush_interval_milliseconds>\n    </query_log>\n    <query_thread_log>\n        <ttl>event_date + INTERVAL 1 DAY DELETE</ttl>\n    </query_thread_log>\n    <query_metric_log>\n        <ttl>event_date + INTERVAL 1 DAY DELETE</ttl>\n    </query_metric_log>\n    <query_views_log>\n        <ttl>event_date + INTERVAL 1 DAY DELETE</ttl>\n    </query_views_log>\n    <part_log>\n        <ttl>event_date + INTERVAL 1 DAY DELETE</ttl>\n    </part_log>\n    <metric_log>\n        <ttl>event_date + INTERVAL 1 DAY DELETE</ttl>\n        <flush_interval_milliseconds>30000</flush_interval_milliseconds>\n    </metric_log>\n    <asynchronous_metric_log>\n        <ttl>event_date + INTERVAL 1 DAY DELETE</ttl>\n    </asynchronous_metric_log>\n    <trace_log>\n        <ttl>event_date + INTERVAL 1 DAY DELETE</ttl>\n        <flush_interval_milliseconds>30000</flush_interval_milliseconds>\n    </trace_log>\n    <error_log>\n        <ttl>event_date + INTERVAL 1 DAY DELETE</ttl>\n    </error_log>\n    <processors_profile_log>\n        <ttl>event_date + INTERVAL 1 DAY DELETE</ttl>\n        <flush_interval_milliseconds>30000</flush_interval_milliseconds>\n    </processors_profile_log>\n    <text_log>\n        <ttl>event_date + INTERVAL 1 DAY DELETE</ttl>\n        <flush_interval_milliseconds>30000</flush_interval_milliseconds>\n    </text_log>\n</clickhouse>\n"
+    }
+  ],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/signoz"
+  }
+}

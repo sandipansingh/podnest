@@ -1,0 +1,66 @@
+{
+  "slug": "wikijs",
+  "name": "Wikijs",
+  "description": "The most powerful and extensible open source Wiki software.",
+  "category": "cms",
+  "tags": [
+    "wiki",
+    "collaboration",
+    "documentation"
+  ],
+  "docs": "https://docs.js.wiki",
+  "version": "3",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/wikijs.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_WIKIJS",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_WIKIJS_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_WIKIJS}"
+    },
+    {
+      "name": "ADMIN_EMAIL",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_ADMIN",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRESQL_DATABASE",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "wikijs",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_WIKIJS",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/wikijs"
+  }
+}

@@ -1,0 +1,105 @@
+{
+  "slug": "flowise-with-databases",
+  "name": "Flowise With Databases",
+  "description": "Flowise is an open source low-code tool for developers to build customized LLM orchestration flows & AI agents. Also deploys Redis, Postgres and other services.",
+  "category": "ai",
+  "tags": [
+    "lowcode",
+    "nocode",
+    "ai",
+    "llm",
+    "openai",
+    "anthropic",
+    "machine-learning",
+    "rag",
+    "agents",
+    "chatbot",
+    "api",
+    "team",
+    "bot",
+    "flows"
+  ],
+  "docs": "https://github.com/FlowiseAI/Flowise",
+  "version": "3.1.3",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/flowise-with-databases.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_FLOWISE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_FLOWISE_3001",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_FLOWISE}"
+    },
+    {
+      "name": "SERVICE_FQDN_QDRANT",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_QDRANT_6333",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_QDRANT}"
+    },
+    {
+      "name": "DEBUG",
+      "make": "input"
+    },
+    {
+      "name": "DISABLE_FLOWISE_TELEMETRY",
+      "make": "input"
+    },
+    {
+      "name": "PORT",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_FLOWISE",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_FLOWISE",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_QDRANTAPIKEY",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "flowise",
+      "port": 3001,
+      "domain": "SERVICE_FQDN_FLOWISE",
+      "path": "/"
+    },
+    {
+      "service": "qdrant",
+      "port": 6333,
+      "domain": "SERVICE_FQDN_QDRANT",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

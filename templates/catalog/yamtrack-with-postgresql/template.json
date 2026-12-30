@@ -1,0 +1,78 @@
+{
+  "slug": "yamtrack-with-postgresql",
+  "name": "Yamtrack With Postgresql",
+  "description": "Yamtrack is a self hosted media tracker for movies, tv shows, anime, manga, video games and books.",
+  "category": "productivity",
+  "tags": [
+    "self-hosted",
+    "automation",
+    "tracker",
+    "media",
+    "movies",
+    "shows",
+    "anime",
+    "manga",
+    "games",
+    "books",
+    "comics"
+  ],
+  "docs": "https://github.com/FuzzyGrim/Yamtrack/wiki",
+  "version": "0.26.3",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/yamtrack-with-postgresql.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_YAMTRACK",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_YAMTRACK_8000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_YAMTRACK}"
+    },
+    {
+      "name": "SERVICE_URL_YAMTRACK",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_YAMTRACK}"
+    },
+    {
+      "name": "TZ",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_SECRET",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "REGISTRATION_ENABLED",
+      "make": "input"
+    },
+    {
+      "name": "POSTGRESQL_DATABASE",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRESQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRESQL",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "yamtrack",
+      "port": 8000,
+      "domain": "SERVICE_FQDN_YAMTRACK",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

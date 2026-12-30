@@ -1,0 +1,113 @@
+{
+  "slug": "fider",
+  "name": "Fider",
+  "description": "Fider is a feedback platform for collecting and managing user feedback.",
+  "category": "productivity",
+  "tags": [
+    "feedback",
+    "user-feedback"
+  ],
+  "docs": "https://fider.io",
+  "version": "v0.40.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/fider.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_FIDER",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_FIDER_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_FIDER}"
+    },
+    {
+      "name": "SERVICE_URL_FIDER",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_FIDER}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_FIDER",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "EMAIL_NOREPLY",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_MAILGUN_API",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_MAILGUN_DOMAIN",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_MAILGUN_REGION",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_SMTP_HOST",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_SMTP_PORT",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_SMTP_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_SMTP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_SMTP_ENABLE_STARTTLS",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_AWSSES_REGION",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_AWSSES_ACCESS_KEY_ID",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_AWSSES_SECRET_ACCESS_KEY",
+      "make": "input"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "fider",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_FIDER",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/fider"
+  }
+}

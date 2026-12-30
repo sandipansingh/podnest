@@ -1,0 +1,151 @@
+{
+  "slug": "documenso",
+  "name": "Documenso",
+  "description": "Document signing, finally open source",
+  "category": "productivity",
+  "tags": [
+    "signing",
+    "opensource",
+    "document",
+    "pdf",
+    "e-signature",
+    "digital-signature",
+    "document-signing",
+    "pdf-signing",
+    "docusign"
+  ],
+  "docs": "https://docs.documenso.com/",
+  "version": "v2.22.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/documenso.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_DOCUMENSO",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_DOCUMENSO_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_DOCUMENSO}"
+    },
+    {
+      "name": "SERVICE_URL_DOCUMENSO",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_DOCUMENSO}"
+    },
+    {
+      "name": "SERVICE_BASE64_AUTHSECRET",
+      "make": "string",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_BASE64_ENCRYPTIONKEY",
+      "make": "string",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_BASE64_SECONDARYENCRYPTIONKEY",
+      "make": "string",
+      "length": 32
+    },
+    {
+      "name": "NEXT_PRIVATE_RESEND_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "NEXT_PRIVATE_SMTP_TRANSPORT",
+      "make": "input"
+    },
+    {
+      "name": "NEXT_PRIVATE_SMTP_HOST",
+      "make": "input"
+    },
+    {
+      "name": "NEXT_PRIVATE_SMTP_PORT",
+      "make": "input"
+    },
+    {
+      "name": "NEXT_PRIVATE_SMTP_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "NEXT_PRIVATE_SMTP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "NEXT_PRIVATE_SMTP_FROM_NAME",
+      "make": "input"
+    },
+    {
+      "name": "NEXT_PRIVATE_SMTP_FROM_ADDRESS",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_DOCUMENSO",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "CERT_VALID_DAYS",
+      "make": "input"
+    },
+    {
+      "name": "CERT_INFO_COUNTRY_NAME",
+      "make": "input"
+    },
+    {
+      "name": "CERT_INFO_STATE_OR_PROVIDENCE",
+      "make": "input"
+    },
+    {
+      "name": "CERT_INFO_LOCALITY_NAME",
+      "make": "input"
+    },
+    {
+      "name": "CERT_INFO_ORGANIZATION_NAME",
+      "make": "input"
+    },
+    {
+      "name": "CERT_INFO_ORGANIZATIONAL_UNIT",
+      "make": "input"
+    },
+    {
+      "name": "CERT_INFO_EMAIL",
+      "make": "input"
+    },
+    {
+      "name": "DISABLE_LOGIN",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "documenso",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_DOCUMENSO",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/documenso"
+  }
+}

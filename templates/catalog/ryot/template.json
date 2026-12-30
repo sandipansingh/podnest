@@ -1,0 +1,70 @@
+{
+  "slug": "ryot",
+  "name": "Ryot",
+  "description": "Roll your own tracker! Ryot is a self-hosted platform for tracking various aspects of life such as media consumption, fitness activities, and more.",
+  "category": "productivity",
+  "tags": [
+    "rss",
+    "reader",
+    "self-hosted",
+    "automation",
+    "tracker",
+    "media",
+    "fitness"
+  ],
+  "docs": "https://github.com/ignisda/ryot",
+  "version": "v10.5.8",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/ryot.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_RYOT",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_RYOT_8000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_RYOT}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_RYOT",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "TZ",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "ryot",
+      "port": 8000,
+      "domain": "SERVICE_FQDN_RYOT",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/ryot"
+  }
+}

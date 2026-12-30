@@ -1,0 +1,294 @@
+{
+  "slug": "postiz",
+  "name": "Postiz",
+  "description": "Open source social media scheduling tool.",
+  "category": "analytics",
+  "tags": [
+    "post everywhere",
+    "social media",
+    "planning"
+  ],
+  "docs": "https://docs.postiz.com",
+  "version": "v2.26.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/postiz.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_POSTIZ",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_POSTIZ_5000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_POSTIZ}"
+    },
+    {
+      "name": "SERVICE_URL_POSTIZ",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_POSTIZ}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_JWTSECRET",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRESQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRESQL_DATABASE",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_REDIS",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "DISABLE_REGISTRATION",
+      "make": "input"
+    },
+    {
+      "name": "CLOUDFLARE_ACCOUNT_ID",
+      "make": "input"
+    },
+    {
+      "name": "CLOUDFLARE_ACCESS_KEY",
+      "make": "input"
+    },
+    {
+      "name": "CLOUDFLARE_SECRET_ACCESS_KEY",
+      "make": "input"
+    },
+    {
+      "name": "CLOUDFLARE_BUCKETNAME",
+      "make": "input"
+    },
+    {
+      "name": "CLOUDFLARE_BUCKET_URL",
+      "make": "input"
+    },
+    {
+      "name": "CLOUDFLARE_REGION",
+      "make": "input"
+    },
+    {
+      "name": "STORAGE_PROVIDER",
+      "make": "input"
+    },
+    {
+      "name": "UPLOAD_DIRECTORY",
+      "make": "input"
+    },
+    {
+      "name": "NEXT_PUBLIC_UPLOAD_DIRECTORY",
+      "make": "input"
+    },
+    {
+      "name": "NEXT_PUBLIC_UPLOAD_STATIC_DIRECTORY",
+      "make": "input"
+    },
+    {
+      "name": "RESEND_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_FROM_ADDRESS",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_FROM_NAME",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_PROVIDER",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_X_API",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_X_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_LINKEDIN_ID",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_LINKEDIN_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_REDDIT_API",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_REDDIT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_GITHUB_ID",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_GITHUB_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_THREADS_ID",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_THREADS_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_FACEBOOK_ID",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_FACEBOOK_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_YOUTUBE_ID",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_YOUTUBE_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_TIKTOK_ID",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_TIKTOK_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PINTEREST_ID",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PINTEREST_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_DRIBBLE_ID",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_DRIBBLE_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_DISCORD_ID",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_DISCORD_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_DISCORD_TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_SLACK_ID",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_SLACK_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "SLACK_SIGNING_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_MASTODON_ID",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_MASTODON_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "INSTAGRAM_APP_ID",
+      "make": "input"
+    },
+    {
+      "name": "INSTAGRAM_APP_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_BEEHIIVE_KEY",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_BEEHIIVE_PUBID",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_OPENAI_KEY",
+      "make": "input"
+    },
+    {
+      "name": "NEXT_PUBLIC_DISCORD_SUPPORT",
+      "make": "input"
+    },
+    {
+      "name": "NEXT_PUBLIC_POLOTNO",
+      "make": "input"
+    },
+    {
+      "name": "NX_ADD_PLUGINS",
+      "make": "input"
+    },
+    {
+      "name": "NOT_SECURED",
+      "make": "input"
+    },
+    {
+      "name": "FEE_AMOUNT",
+      "make": "input"
+    },
+    {
+      "name": "STRIPE_PUBLISHABLE_KEY",
+      "make": "input"
+    },
+    {
+      "name": "STRIPE_SECRET_KEY",
+      "make": "input"
+    },
+    {
+      "name": "STRIPE_SIGNING_KEY",
+      "make": "input"
+    },
+    {
+      "name": "STRIPE_SIGNING_KEY_CONNECT",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "postiz",
+      "port": 5000,
+      "domain": "SERVICE_FQDN_POSTIZ",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/postiz"
+  }
+}

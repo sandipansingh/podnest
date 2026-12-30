@@ -1,0 +1,49 @@
+{
+  "slug": "gitea-runner",
+  "name": "Gitea Runner",
+  "description": "Gitea Actions runner for docker",
+  "category": "devtools",
+  "tags": [
+    "gitea",
+    "actions",
+    "runner",
+    "docker"
+  ],
+  "docs": "https://github.com/go-gitea/gitea",
+  "version": "6.0.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/gitea-runner.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "docker_socket"
+  ],
+  "variables": [
+    {
+      "name": "GITEA_INSTANCE_URL",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "GITEA_RUNNER_REGISTRATION_TOKEN",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "GITEA_RUNNER_NAME",
+      "make": "input"
+    },
+    {
+      "name": "GITEA_RUNNER_LABELS",
+      "make": "input"
+    },
+    {
+      "name": "GITEA_TOKEN",
+      "make": "input"
+    }
+  ],
+  "web": [],
+  "files": []
+}

@@ -1,0 +1,54 @@
+{
+  "slug": "code-server",
+  "name": "Code Server",
+  "description": "Code-Server is a web-based code editor that enables remote coding and collaboration from any device, anywhere.",
+  "category": "devtools",
+  "tags": [
+    "code",
+    "editor",
+    "remote",
+    "collaboration"
+  ],
+  "docs": "https://coder.com/docs/code-server/latest",
+  "version": "4.145.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/code-server.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_CODESERVER",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_CODESERVER_8443",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_CODESERVER}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_PASSWORDCODESERVER",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_PASSWORD_SUDOCODESERVER",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "code-server",
+      "port": 8443,
+      "domain": "SERVICE_FQDN_CODESERVER",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/code-server"
+  }
+}

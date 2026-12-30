@@ -1,0 +1,171 @@
+{
+  "slug": "ente-photos-with-s3",
+  "name": "Ente Photos With S3",
+  "description": "Ente Photos is a fully open source, End to End Encrypted alternative to Google Photos and Apple Photos.",
+  "category": "media",
+  "tags": [
+    "photos",
+    "gallery",
+    "backup",
+    "encryption",
+    "privacy",
+    "self-hosted",
+    "google-photos",
+    "alternative"
+  ],
+  "docs": "https://help.ente.io/self-hosting/installation/compose",
+  "version": "613c6a96390d7a624cf30b946955705d632423cc",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/ente-photos-with-s3.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_MUSEUM",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_MUSEUM_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_MUSEUM}"
+    },
+    {
+      "name": "SERVICE_FQDN_WEB",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_WEB_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_WEB}"
+    },
+    {
+      "name": "SERVICE_FQDN_ALBUMS",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_ALBUMS_3002",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ALBUMS}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "ENTE_HTTP_USE_TLS",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_URL_ALBUMS",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ALBUMS}"
+    },
+    {
+      "name": "SERVICE_USER_MINIO",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MINIO",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MINIO_SERVER_URL",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_REALBASE64_ENCRYPTION",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_REALBASE64_64_HASH",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_JWT",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "ENTE_INTERNAL_ADMIN",
+      "make": "input"
+    },
+    {
+      "name": "ENTE_INTERNAL_DISABLE_REGISTRATION",
+      "make": "input"
+    },
+    {
+      "name": "ENTE_SMTP_HOST",
+      "make": "input"
+    },
+    {
+      "name": "ENTE_SMTP_PORT",
+      "make": "input"
+    },
+    {
+      "name": "ENTE_SMTP_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "ENTE_SMTP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "ENTE_SMTP_EMAIL",
+      "make": "input"
+    },
+    {
+      "name": "ENTE_SMTP_SENDER_NAME",
+      "make": "input"
+    },
+    {
+      "name": "ENTE_SMTP_ENCRYPTION",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_URL_MUSEUM",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_MUSEUM}"
+    },
+    {
+      "name": "SERVICE_URL_WEB",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_WEB}"
+    },
+    {
+      "name": "MINIO_BROWSER_REDIRECT_URL",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "museum",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_MUSEUM",
+      "path": "/"
+    },
+    {
+      "service": "web",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_WEB",
+      "path": "/"
+    },
+    {
+      "service": "albums",
+      "port": 3002,
+      "domain": "SERVICE_FQDN_ALBUMS",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

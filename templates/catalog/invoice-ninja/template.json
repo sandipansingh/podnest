@@ -1,0 +1,216 @@
+{
+  "slug": "invoice-ninja",
+  "name": "Invoice Ninja",
+  "description": "The leading open-source invoicing platform",
+  "category": "finance",
+  "tags": [
+    "invoicing",
+    "billing",
+    "accounting",
+    "finance",
+    "self-hosted"
+  ],
+  "docs": "https://invoiceninja.github.io/selfhost.html",
+  "version": "5",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/invoice-ninja.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_INVOICENINJA",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_INVOICENINJA",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_INVOICENINJA}"
+    },
+    {
+      "name": "APP_NAME",
+      "make": "input"
+    },
+    {
+      "name": "APP_ENV",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_REALBASE64_INVOICENINJA",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "APP_DEBUG",
+      "make": "input"
+    },
+    {
+      "name": "REQUIRE_HTTPS",
+      "make": "input"
+    },
+    {
+      "name": "PHANTOMJS_PDF_GENERATION",
+      "make": "input"
+    },
+    {
+      "name": "PDF_GENERATOR",
+      "make": "input"
+    },
+    {
+      "name": "TRUSTED_PROXIES",
+      "make": "input"
+    },
+    {
+      "name": "QUEUE_CONNECTION",
+      "make": "input"
+    },
+    {
+      "name": "REDIS_HOST",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_REDIS",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "REDIS_PORT",
+      "make": "input"
+    },
+    {
+      "name": "DB_HOST",
+      "make": "input"
+    },
+    {
+      "name": "DB_PORT",
+      "make": "input"
+    },
+    {
+      "name": "DB_DATABASE",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_MARIADB",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MARIADB",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "IN_USER_EMAIL",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_INVOICENINJAUSER",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MAIL_MAILER",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_HOST",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_PORT",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_ENCRYPTION",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_FROM_ADDRESS",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_FROM_NAME",
+      "make": "input"
+    },
+    {
+      "name": "AWS_ACCESS_KEY_ID",
+      "make": "input"
+    },
+    {
+      "name": "AWS_SECRET_ACCESS_KEY",
+      "make": "input"
+    },
+    {
+      "name": "AWS_DEFAULT_REGION",
+      "make": "input"
+    },
+    {
+      "name": "AWS_BUCKET",
+      "make": "input"
+    },
+    {
+      "name": "AWS_URL",
+      "make": "input"
+    },
+    {
+      "name": "AWS_ENDPOINT",
+      "make": "input"
+    },
+    {
+      "name": "NORDIGEN_SECRET_ID",
+      "make": "input"
+    },
+    {
+      "name": "NORDIGEN_SECRET_KEY",
+      "make": "input"
+    },
+    {
+      "name": "SCOUT_DRIVER",
+      "make": "input"
+    },
+    {
+      "name": "LICENSE_KEY",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_MARIADBROOT",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "invoice-ninja",
+      "port": 9000,
+      "domain": "SERVICE_FQDN_INVOICENINJA",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "supervisord.conf",
+      "content": "[supervisord]\nnodaemon=true\npidfile=/tmp/supervisord.pid\nlogfile=/dev/null ; nodaemon will cause logs to go to stdout\nlogfile_maxbytes=0\nloglevel=info\n\n[program:php-fpm]\nredirect_stderr=true\nstdout_logfile=/dev/stdout\nstdout_logfile_maxbytes=0\nstderr_logfile=/dev/stderr\nstderr_logfile_maxbytes=0\ncommand=php artisan serve --host 0.0.0.0 --port 9000\n\n[program:scheduler]\nautorestart=true\nredirect_stderr=true\nstdout_logfile=/dev/stdout\nstdout_logfile_maxbytes=0\nstderr_logfile=/dev/stderr\nstderr_logfile_maxbytes=0\ncommand=php artisan schedule:work\n\n[program:queue-worker]\nprocess_name=%(program_name)s_%(process_num)02d\nautorestart=true\nredirect_stderr=true\nstdout_logfile=/dev/stdout\nstdout_logfile_maxbytes=0\nstderr_logfile=/dev/stderr\nstderr_logfile_maxbytes=0\nnumprocs=2\ncommand=php artisan queue:work --sleep=3 --tries=1 --memory=256 --timeout=3600\n\n[eventlistener:shutdown]\ncommand=shutdown.sh\nevents=PROCESS_STATE_STOPPED, PROCESS_STATE_EXITED, PROCESS_STATE_FATAL\nstdout_logfile=/dev/stdout\nstdout_logfile_maxbytes=0\nstderr_logfile=/dev/stderr\nstderr_logfile_maxbytes=0\n"
+    },
+    {
+      "path": "php.ini",
+      "content": "session.auto_start = Off\nshort_open_tag = Off\n\nerror_reporting = E_ALL & ~E_NOTICE & ~E_WARNING & ~E_STRICT & ~E_DEPRECATED\n\n; opcache.enable=1\n; opcache.preload=/srv/www/invoiceninja/current/preload.php\n; opcache.preload_user=www-data\n\n; ; The OPcache shared memory storage size.\n; opcache.max_accelerated_files=300000\n; opcache.validate_timestamps=1\n; opcache.revalidate_freq=30\n; opcache.jit_buffer_size=256M\n; opcache.jit=1205\n; opcache.memory_consumption=1024M\n\npost_max_size = 60M\nupload_max_filesize = 50M\nmemory_limit=512M\n"
+    },
+    {
+      "path": "php-cli.ini",
+      "content": "session.auto_start = Off\nshort_open_tag = Off\n\nerror_reporting = E_ALL & ~E_NOTICE & ~E_WARNING & ~E_STRICT & ~E_DEPRECATED\n\n; opcache.enable_cli=1\n; opcache.fast_shutdown=1\n; opcache.memory_consumption=256\n; opcache.interned_strings_buffer=8\n; opcache.max_accelerated_files=4000\n; opcache.revalidate_freq=60\n; # http://symfony.com/doc/current/performance.html\n; realpath_cache_size = 4096K\n; realpath_cache_ttl = 600\n\nmemory_limit = 2G\npost_max_size = 60M\nupload_max_filesize = 50M\n"
+    }
+  ],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/invoice-ninja"
+  }
+}

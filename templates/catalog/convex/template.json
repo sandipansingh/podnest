@@ -1,0 +1,193 @@
+{
+  "slug": "convex",
+  "name": "Convex",
+  "description": "Convex is the open-source reactive database for app developers.",
+  "category": "backend",
+  "tags": [
+    "database",
+    "reactive",
+    "database",
+    "ai",
+    "agents",
+    "chatbot",
+    "api",
+    "team",
+    "bot",
+    "flows"
+  ],
+  "docs": "https://github.com/convex/convex-backend/blob/main/self-hosted/README.md",
+  "version": "a9a760ca10399ed42e1b4bb87c78539a235488c7",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/convex.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_BACKEND",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_BACKEND_3210",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_BACKEND}"
+    },
+    {
+      "name": "SERVICE_FQDN_SITE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_SITE_3211",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_SITE}"
+    },
+    {
+      "name": "SERVICE_FQDN_DASHBOARD",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_DASHBOARD_6791",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_DASHBOARD}"
+    },
+    {
+      "name": "INSTANCE_NAME",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_HEX_64_SECRET",
+      "make": "hex",
+      "length": 64
+    },
+    {
+      "name": "CONVEX_RELEASE_VERSION_DEV",
+      "make": "input"
+    },
+    {
+      "name": "ACTIONS_USER_TIMEOUT_SECS",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_URL_BACKEND",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_BACKEND}"
+    },
+    {
+      "name": "SERVICE_URL_SITE",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_SITE}"
+    },
+    {
+      "name": "DATABASE_URL",
+      "make": "input"
+    },
+    {
+      "name": "DISABLE_BEACON",
+      "make": "input",
+      "required": true,
+      "value": "false"
+    },
+    {
+      "name": "REDACT_LOGS_TO_CLIENT",
+      "make": "input",
+      "required": true,
+      "value": "false"
+    },
+    {
+      "name": "DO_NOT_REQUIRE_SSL",
+      "make": "input",
+      "required": true,
+      "value": "true"
+    },
+    {
+      "name": "POSTGRES_URL",
+      "make": "input"
+    },
+    {
+      "name": "MYSQL_URL",
+      "make": "input"
+    },
+    {
+      "name": "RUST_LOG",
+      "make": "input"
+    },
+    {
+      "name": "RUST_BACKTRACE",
+      "make": "input"
+    },
+    {
+      "name": "AWS_REGION",
+      "make": "input"
+    },
+    {
+      "name": "AWS_ACCESS_KEY_ID",
+      "make": "input"
+    },
+    {
+      "name": "AWS_SECRET_ACCESS_KEY",
+      "make": "input"
+    },
+    {
+      "name": "AWS_SESSION_TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "AWS_S3_FORCE_PATH_STYLE",
+      "make": "input"
+    },
+    {
+      "name": "AWS_S3_DISABLE_SSE",
+      "make": "input"
+    },
+    {
+      "name": "AWS_S3_DISABLE_CHECKSUMS",
+      "make": "input"
+    },
+    {
+      "name": "S3_STORAGE_EXPORTS_BUCKET",
+      "make": "input"
+    },
+    {
+      "name": "S3_STORAGE_SNAPSHOT_IMPORTS_BUCKET",
+      "make": "input"
+    },
+    {
+      "name": "S3_STORAGE_MODULES_BUCKET",
+      "make": "input"
+    },
+    {
+      "name": "S3_STORAGE_FILES_BUCKET",
+      "make": "input"
+    },
+    {
+      "name": "S3_STORAGE_SEARCH_BUCKET",
+      "make": "input"
+    },
+    {
+      "name": "S3_ENDPOINT_URL",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "backend",
+      "port": 3210,
+      "domain": "SERVICE_FQDN_BACKEND",
+      "path": "/"
+    },
+    {
+      "service": "backend",
+      "port": 3211,
+      "domain": "SERVICE_FQDN_SITE",
+      "path": "/"
+    },
+    {
+      "service": "dashboard",
+      "port": 6791,
+      "domain": "SERVICE_FQDN_DASHBOARD",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/convex"
+  }
+}

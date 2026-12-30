@@ -1,0 +1,49 @@
+{
+  "slug": "backrest",
+  "name": "Backrest",
+  "description": "Backrest is a web UI and orchestrator for restic backup.",
+  "category": "storage",
+  "tags": [
+    "backup",
+    "restic",
+    "backrest",
+    "storage",
+    "recovery"
+  ],
+  "docs": "https://garethgeorge.github.io/backrest/",
+  "version": "v1.14.1-alpine",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/backrest.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_BACKREST",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_BACKREST_9898",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_BACKREST}"
+    },
+    {
+      "name": "TZ",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "backrest",
+      "port": 9898,
+      "domain": "SERVICE_FQDN_BACKREST",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/backrest"
+  }
+}

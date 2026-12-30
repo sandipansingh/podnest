@@ -1,0 +1,40 @@
+{
+  "slug": "lidarr",
+  "name": "Lidarr",
+  "tags": [],
+  "version": "3.1.0.4875-ls40",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/lidarr.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_LIDARR",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_LIDARR_8686",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_LIDARR}"
+    },
+    {
+      "name": "TZ",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "lidarr",
+      "port": 8686,
+      "domain": "SERVICE_FQDN_LIDARR",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/lidarr"
+  }
+}

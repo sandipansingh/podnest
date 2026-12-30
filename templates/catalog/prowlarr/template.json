@@ -1,0 +1,52 @@
+{
+  "slug": "prowlarr",
+  "name": "Prowlarr",
+  "description": "Prowlarr⁠ is a indexer manager/proxy built on the popular arr .net/reactjs base stack to integrate with your various PVR apps.",
+  "category": "media",
+  "tags": [
+    "media",
+    "server",
+    "movies",
+    "tv",
+    "indexer",
+    "torrent",
+    "nzb",
+    "usenet"
+  ],
+  "docs": "https://hub.docker.com/r/linuxserver/prowlarr",
+  "version": "2.7.0.5723-ls168",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/prowlarr.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_PROWLARR",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_PROWLARR_9696",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_PROWLARR}"
+    },
+    {
+      "name": "SERVICE_URL_PROWLARR",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_PROWLARR}"
+    },
+    {
+      "name": "TZ",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "prowlarr",
+      "port": 9696,
+      "domain": "SERVICE_FQDN_PROWLARR",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

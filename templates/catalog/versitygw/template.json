@@ -1,0 +1,46 @@
+{
+  "slug": "versitygw",
+  "name": "VersityGW",
+  "description": "VersityGW is a high-performance S3-compatible gateway that exposes POSIX filesystems, ScoutFS, Azure Blob, or other S3 servers over the S3 API, with a built-in WebUI for bucket and user management.",
+  "category": "s3",
+  "tags": [
+    "s3",
+    "storage",
+    "gateway",
+    "object-storage"
+  ],
+  "docs": "https://github.com/versity/versitygw/wiki",
+  "version": "1.8.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/versitygw",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "ROOT_ACCESS_KEY",
+      "make": "lowercase",
+      "length": 16
+    },
+    {
+      "name": "ROOT_SECRET_KEY",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "versitygw",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

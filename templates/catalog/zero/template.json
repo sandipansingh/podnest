@@ -1,0 +1,106 @@
+{
+  "slug": "zero",
+  "name": "Zero",
+  "description": "Query-driven sync engine for TypeScript apps backed by Postgres.",
+  "category": "backend",
+  "tags": [
+    "sync",
+    "realtime",
+    "postgres",
+    "typescript",
+    "local-first"
+  ],
+  "docs": "https://zero.rocicorp.dev/docs/deployment",
+  "version": "1.12.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/zero.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_ZERO",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_ZERO_4848",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ZERO}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_POSTGRES",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_ADMIN",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "ZERO_QUERY_URL",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "ZERO_MUTATE_URL",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "ZERO_ENABLE_CRUD_MUTATIONS",
+      "make": "input"
+    },
+    {
+      "name": "ZERO_NUM_SYNC_WORKERS",
+      "make": "input"
+    },
+    {
+      "name": "ZERO_APP_ID",
+      "make": "input"
+    },
+    {
+      "name": "ZERO_LOG_LEVEL",
+      "make": "input"
+    },
+    {
+      "name": "ZERO_ENABLE_TELEMETRY",
+      "make": "input"
+    },
+    {
+      "name": "ZERO_LAZY_STARTUP",
+      "make": "input"
+    },
+    {
+      "name": "ZERO_QUERY_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "ZERO_MUTATE_API_KEY",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "zero",
+      "port": 4848,
+      "domain": "SERVICE_FQDN_ZERO",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/zero"
+  }
+}

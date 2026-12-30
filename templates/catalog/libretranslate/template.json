@@ -1,0 +1,54 @@
+{
+  "slug": "libretranslate",
+  "name": "Libretranslate",
+  "description": "Free and open-source machine translation API, entirely self-hosted.",
+  "category": "ai",
+  "tags": [
+    "translate",
+    "api"
+  ],
+  "docs": "https://libretranslate.com/docs/",
+  "version": "v1.9.6",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/libretranslate.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_LIBRETRANSLATE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_LIBRETRANSLATE_5000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_LIBRETRANSLATE}"
+    },
+    {
+      "name": "LT_SSL",
+      "make": "input"
+    },
+    {
+      "name": "LT_UPDATE_MODELS",
+      "make": "input"
+    },
+    {
+      "name": "LT_LOAD_ONLY",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "libretranslate",
+      "port": 5000,
+      "domain": "SERVICE_FQDN_LIBRETRANSLATE",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/libretranslate"
+  }
+}

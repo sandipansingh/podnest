@@ -1,0 +1,37 @@
+{
+  "slug": "trilium",
+  "name": "Trilium",
+  "description": "Trilium Notes is a hierarchical note taking application with focus on building large personal knowledge bases.",
+  "category": "self-hosted",
+  "tags": [
+    "self-hosted",
+    "productivity",
+    "personal-use"
+  ],
+  "docs": "https://github.com/zadam/trilium/wiki/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/trilium",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "host_path"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "trilium",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

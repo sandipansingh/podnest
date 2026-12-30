@@ -1,0 +1,133 @@
+{
+  "slug": "penpot",
+  "name": "Penpot",
+  "description": "Penpot is the first Open Source design and prototyping platform for product teams.",
+  "category": "productivity",
+  "tags": [
+    "penpot",
+    "design",
+    "prototyping",
+    "figma",
+    "open",
+    "source"
+  ],
+  "docs": "https://help.penpot.app/technical-guide/getting-started/#install-with-docker",
+  "version": "2.19.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/penpot.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_FRONTEND",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_FRONTEND_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_FRONTEND}"
+    },
+    {
+      "name": "SERVICE_FQDN_MAILPIT",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_MAILPIT_8025",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_MAILPIT}"
+    },
+    {
+      "name": "PENPOT_FRONTEND_FLAGS",
+      "make": "input"
+    },
+    {
+      "name": "PENPOT_BACKEND_FLAGS",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_REALBASE64_64_PENPOT",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "PENPOT_TELEMETRY_ENABLED",
+      "make": "input"
+    },
+    {
+      "name": "PENPOT_SMTP_DEFAULT_FROM",
+      "make": "input"
+    },
+    {
+      "name": "PENPOT_SMTP_DEFAULT_REPLY_TO",
+      "make": "input"
+    },
+    {
+      "name": "PENPOT_SMTP_HOST",
+      "make": "input"
+    },
+    {
+      "name": "PENPOT_SMTP_PORT",
+      "make": "input"
+    },
+    {
+      "name": "PENPOT_SMTP_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "PENPOT_SMTP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "PENPOT_SMTP_TLS",
+      "make": "input"
+    },
+    {
+      "name": "PENPOT_SMTP_SSL",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_MAILPIT",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MAILPIT",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "frontend",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_FRONTEND",
+      "path": "/"
+    },
+    {
+      "service": "mailpit",
+      "port": 8025,
+      "domain": "SERVICE_FQDN_MAILPIT",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/penpot"
+  }
+}

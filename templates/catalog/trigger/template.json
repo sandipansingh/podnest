@@ -1,0 +1,246 @@
+{
+  "slug": "trigger",
+  "name": "Trigger",
+  "description": "The open source background jobs platform for developers",
+  "category": "automation",
+  "tags": [
+    "background-jobs",
+    "typescript",
+    "javascript",
+    "scheduling",
+    "workflows",
+    "automation",
+    "tasks",
+    "queues"
+  ],
+  "docs": "https://trigger.dev/docs/self-hosting/overview",
+  "version": "v4.8.5",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/trigger.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "docker_socket"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_TRIGGER",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_TRIGGER_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_TRIGGER}"
+    },
+    {
+      "name": "SERVICE_URL_TRIGGER",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_TRIGGER}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_SESSION",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_MAGICLINK",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_PASSWORD_ENCRYPTIONKEY",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_WORKERSECRET",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "TRIGGER_WORKER_TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "DEV_OTEL_EXPORTER_OTLP_ENDPOINT",
+      "make": "input"
+    },
+    {
+      "name": "DEPLOY_REGISTRY_HOST",
+      "make": "input"
+    },
+    {
+      "name": "DEPLOY_REGISTRY_PROTOCOL",
+      "make": "input"
+    },
+    {
+      "name": "DEPLOY_REGISTRY_NAMESPACE",
+      "make": "input"
+    },
+    {
+      "name": "OBJECT_STORE_BASE_URL",
+      "make": "input"
+    },
+    {
+      "name": "OBJECT_STORE_ACCESS_KEY_ID",
+      "make": "input"
+    },
+    {
+      "name": "OBJECT_STORE_SECRET_ACCESS_KEY",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_CLICKHOUSE",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_CLICKHOUSE",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "DEFAULT_ORG_EXECUTION_CONCURRENCY_LIMIT",
+      "make": "input"
+    },
+    {
+      "name": "DEFAULT_ENV_EXECUTION_CONCURRENCY_LIMIT",
+      "make": "input"
+    },
+    {
+      "name": "AUTH_GITHUB_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "AUTH_GITHUB_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "EMAIL_TRANSPORT",
+      "make": "input"
+    },
+    {
+      "name": "RESEND_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_HOST",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_PORT",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_USER",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "SMTP_SECURE",
+      "make": "input"
+    },
+    {
+      "name": "FROM_EMAIL",
+      "make": "input"
+    },
+    {
+      "name": "REPLY_TO_EMAIL",
+      "make": "input"
+    },
+    {
+      "name": "WHITELISTED_EMAILS",
+      "make": "input"
+    },
+    {
+      "name": "ADMIN_EMAILS",
+      "make": "input"
+    },
+    {
+      "name": "INTERNAL_OTEL_TRACE_LOGGING_ENABLED",
+      "make": "input"
+    },
+    {
+      "name": "TRIGGER_TELEMETRY_DISABLED",
+      "make": "input"
+    },
+    {
+      "name": "TRIGGER_WORKLOAD_API_DOMAIN",
+      "make": "input"
+    },
+    {
+      "name": "DOCKER_RUNNER_NETWORKS",
+      "make": "input"
+    },
+    {
+      "name": "DOCKER_AUTOREMOVE_EXITED_CONTAINERS",
+      "make": "input"
+    },
+    {
+      "name": "DEPLOY_REGISTRY_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "DEPLOY_REGISTRY_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "SUPERVISOR_DEBUG",
+      "make": "input"
+    },
+    {
+      "name": "POST",
+      "make": "input"
+    },
+    {
+      "name": "CONTAINERS",
+      "make": "input"
+    },
+    {
+      "name": "IMAGES",
+      "make": "input"
+    },
+    {
+      "name": "INFO",
+      "make": "input"
+    },
+    {
+      "name": "NETWORKS",
+      "make": "input"
+    },
+    {
+      "name": "AUTH",
+      "make": "input"
+    },
+    {
+      "name": "DISTRIBUTION",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "trigger",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_TRIGGER",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

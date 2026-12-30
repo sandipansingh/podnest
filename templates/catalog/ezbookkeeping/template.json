@@ -1,0 +1,113 @@
+{
+  "slug": "ezbookkeeping",
+  "name": "EZBookkeeping",
+  "description": "EZBookkeeping is a self-hosted bookkeeping application that helps you manage your personal and business finances. It provides features for tracking income, expenses, accounts, and generating financial reports.",
+  "category": "bookkeeping",
+  "tags": [
+    "bookkeeping",
+    "finance",
+    "accounting",
+    "self-hosted",
+    "personal-finance",
+    "business-finance"
+  ],
+  "docs": "https://github.com/mayswind/ezbookkeeping",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/ezbookkeeping",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_name",
+      "value": "ezbookkeeping"
+    },
+    {
+      "name": "db_user",
+      "value": "ezbookkeeping"
+    },
+    {
+      "name": "db_pass",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "root_pass",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "secret_key",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "MYSQL_ROOT_PASSWORD",
+      "value": "${root_pass}"
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "value": "${db_name}"
+    },
+    {
+      "name": "MYSQL_USER",
+      "value": "${db_user}"
+    },
+    {
+      "name": "MYSQL_PASSWORD",
+      "value": "${db_pass}"
+    },
+    {
+      "name": "EBK_SERVER_DOMAIN",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "EBK_SERVER_ENABLE_GZIP",
+      "value": "true"
+    },
+    {
+      "name": "EBK_DATABASE_TYPE",
+      "value": "mysql"
+    },
+    {
+      "name": "EBK_DATABASE_HOST",
+      "value": "mysql:3306"
+    },
+    {
+      "name": "EBK_DATABASE_NAME",
+      "value": "${db_name}"
+    },
+    {
+      "name": "EBK_DATABASE_USER",
+      "value": "${db_user}"
+    },
+    {
+      "name": "EBK_DATABASE_PASSWD",
+      "value": "${db_pass}"
+    },
+    {
+      "name": "EBK_LOG_MODE",
+      "value": "file"
+    },
+    {
+      "name": "EBK_SECURITY_SECRET_KEY",
+      "value": "${secret_key}"
+    }
+  ],
+  "web": [
+    {
+      "service": "ezbookkeeping",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

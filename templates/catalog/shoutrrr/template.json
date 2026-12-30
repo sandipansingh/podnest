@@ -1,0 +1,140 @@
+{
+  "slug": "shoutrrr",
+  "name": "Shoutrrr",
+  "description": "Self-hosted social media scheduler. Write once and publish to X, Bluesky, LinkedIn, Facebook, Instagram, Threads, and Discord.",
+  "category": "marketing",
+  "tags": [
+    "shoutrrr",
+    "social-media",
+    "scheduler",
+    "buffer",
+    "typefully",
+    "hootsuite",
+    "x",
+    "twitter",
+    "bluesky",
+    "linkedin",
+    "coollabs"
+  ],
+  "docs": "https://github.com/coollabsio/shoutrrr",
+  "version": "1.6.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/shoutrrr.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_SHOUTRRR",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_SHOUTRRR_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_SHOUTRRR}"
+    },
+    {
+      "name": "APP_NAME",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_URL_SHOUTRRR",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_SHOUTRRR}"
+    },
+    {
+      "name": "SERVICE_REALBASE64_32_APPKEY",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "TRUSTED_PROXIES",
+      "make": "input"
+    },
+    {
+      "name": "OCTANE_HTTPS",
+      "make": "input"
+    },
+    {
+      "name": "SESSION_SECURE_COOKIE",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_MAILER",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_HOST",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_PORT",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_FROM_ADDRESS",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_FROM_NAME",
+      "make": "input"
+    },
+    {
+      "name": "SOCIALITE_ENABLED",
+      "make": "input"
+    },
+    {
+      "name": "X_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "X_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "LINKEDIN_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "LINKEDIN_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "FACEBOOK_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "FACEBOOK_CLIENT_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "THREADS_CLIENT_ID",
+      "make": "input"
+    },
+    {
+      "name": "THREADS_CLIENT_SECRET",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "shoutrrr",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_SHOUTRRR",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/shoutrrr"
+  }
+}

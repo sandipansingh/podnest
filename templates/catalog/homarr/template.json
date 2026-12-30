@@ -1,0 +1,54 @@
+{
+  "slug": "homarr",
+  "name": "Homarr",
+  "description": "Homarr is a self-hosted homepage for your services.",
+  "category": "productivity",
+  "tags": [
+    "homarr",
+    "self-hosted",
+    "homepage"
+  ],
+  "docs": "https://homarr.dev",
+  "version": "v2.13.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/homarr.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "docker_socket"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_HOMARR",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_HOMARR_7575",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_HOMARR}"
+    },
+    {
+      "name": "SERVICE_URL_HOMARR",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_HOMARR}"
+    },
+    {
+      "name": "SERVICE_HEX_64_HOMARR",
+      "make": "hex",
+      "length": 64
+    }
+  ],
+  "web": [
+    {
+      "service": "homarr",
+      "port": 7575,
+      "domain": "SERVICE_FQDN_HOMARR",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/homarr"
+  }
+}

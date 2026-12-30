@@ -1,0 +1,98 @@
+{
+  "slug": "cachkey",
+  "name": "Cachkey",
+  "description": "Cachkey is an open-source, self-hosted manager for secrets and environment variables: encrypted values, per-environment access for your team, a CLI and a read-only API for servers and CI.",
+  "category": "security",
+  "tags": [
+    "security",
+    "secrets",
+    "self-hosted"
+  ],
+  "docs": "https://github.com/Joyboy-dy/cachkey/tree/main/docs",
+  "version": "0.2.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/cachkey",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "better_auth_secret",
+      "make": "base64",
+      "length": 48
+    },
+    {
+      "name": "encryption_key",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "APP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "BETTER_AUTH_SECRET",
+      "value": "${better_auth_secret}"
+    },
+    {
+      "name": "ENCRYPTION_KEY",
+      "value": "${encryption_key}"
+    },
+    {
+      "name": "EMAIL_PROVIDER",
+      "value": "smtp"
+    },
+    {
+      "name": "EMAIL_FROM",
+      "value": "Cachkey <no-reply@example.com>"
+    },
+    {
+      "name": "SMTP_HOST",
+      "value": ""
+    },
+    {
+      "name": "SMTP_PORT",
+      "value": "587"
+    },
+    {
+      "name": "SMTP_SECURE",
+      "value": "false"
+    },
+    {
+      "name": "SMTP_USER",
+      "value": ""
+    },
+    {
+      "name": "SMTP_PASSWORD",
+      "value": ""
+    },
+    {
+      "name": "RESEND_API_KEY",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "cachkey",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

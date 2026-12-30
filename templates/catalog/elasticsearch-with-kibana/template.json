@@ -1,0 +1,84 @@
+{
+  "slug": "elasticsearch-with-kibana",
+  "name": "Elasticsearch With Kibana",
+  "description": "Elastic + Kibana is a Free and Open Source Search, Monitoring, and Visualization Stack",
+  "category": "monitoring",
+  "tags": [
+    "elastic",
+    "kibana",
+    "elasticsearch",
+    "search",
+    "visualization",
+    "logging",
+    "monitoring",
+    "observability",
+    "analytics",
+    "stack",
+    "devops"
+  ],
+  "docs": "https://www.elastic.co/docs/deploy-manage/deploy/self-managed/install-kibana-with-docker",
+  "version": "9.5.5",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/elasticsearch-with-kibana.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_KIBANA",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_KIBANA_5601",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_KIBANA}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_ELASTICSEARCH",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_KIBANA",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "ELASTICSEARCH_SERVICEACCOUNTTOKEN",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_URL_KIBANA",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_KIBANA}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_XPACKSECURITY",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_XPACKREPORTING",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_XPACKENCRYPTEDSAVEDOBJECTS",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "TELEMETRY_OPTIN",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "kibana",
+      "port": 5601,
+      "domain": "SERVICE_FQDN_KIBANA",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

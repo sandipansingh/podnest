@@ -1,0 +1,82 @@
+{
+  "slug": "traccar",
+  "name": "Traccar",
+  "description": "Traccar is a free and open source modern GPS tracking system.",
+  "category": "monitoring",
+  "tags": [
+    "traccar",
+    "gps",
+    "tracking",
+    "open",
+    "source"
+  ],
+  "docs": "https://www.traccar.org/documentation/",
+  "version": "6.17.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/traccar.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_TRACCAR",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_TRACCAR_8082",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_TRACCAR}"
+    },
+    {
+      "name": "SERVICE_FQDN_TRACCARAPI",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_TRACCARAPI_5159",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_TRACCARAPI}"
+    },
+    {
+      "name": "CONFIG_USE_ENVIRONMENT_VARIABLES",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRESQL_DATABASE",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "traccar",
+      "port": 8082,
+      "domain": "SERVICE_FQDN_TRACCAR",
+      "path": "/"
+    },
+    {
+      "service": "traccar",
+      "port": 5159,
+      "domain": "SERVICE_FQDN_TRACCARAPI",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "srv/traccar/conf/traccar.xml",
+      "content": "<?xml version='1.0' encoding='UTF-8'?>\n<!DOCTYPE properties SYSTEM 'http://java.sun.com/dtd/properties.dtd'>\n<properties>\n    <entry key='config.default'>./conf/default.xml</entry>\n    <entry key='database.driver'>org.postgresql.Driver</entry>\n    <entry key='database.url'>jdbc:postgresql://postgres:5432/traccar</entry>\n</properties>\n"
+    }
+  ],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/traccar"
+  }
+}

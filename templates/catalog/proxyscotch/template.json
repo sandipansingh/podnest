@@ -1,0 +1,56 @@
+{
+  "slug": "proxyscotch",
+  "name": "Proxyscotch",
+  "description": "A simple proxy server created for https://hoppscotch.io - CORS proxy",
+  "category": "proxy",
+  "tags": [
+    "proxy",
+    "hoppscotch",
+    "cors"
+  ],
+  "docs": "https://github.com/hoppscotch/proxyscotch",
+  "version": "v0.1.4",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/proxyscotch.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_PROXYSCOTCH",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_PROXYSCOTCH_9159",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_PROXYSCOTCH}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_TOKEN",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "ALLOWED_ORIGINS",
+      "make": "input"
+    },
+    {
+      "name": "BANNED_OUTPUTS",
+      "make": "input"
+    },
+    {
+      "name": "BANNED_DESTS",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "proxyscotch",
+      "port": 9159,
+      "domain": "SERVICE_FQDN_PROXYSCOTCH",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

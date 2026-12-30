@@ -1,0 +1,84 @@
+{
+  "slug": "beszel",
+  "name": "Beszel",
+  "description": "A lightweight server resource monitoring hub with historical data, docker stats, and alerts.",
+  "category": "monitoring",
+  "tags": [
+    "beszel",
+    "monitoring",
+    "server",
+    "stats",
+    "alerts"
+  ],
+  "docs": "https://github.com/henrygd/beszel?tab=readme-ov-file#getting-started",
+  "version": "0.21.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/beszel.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "docker_socket",
+    "host_network"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_BESZEL",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_BESZEL_8090",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_BESZEL}"
+    },
+    {
+      "name": "CONTAINER_DETAILS",
+      "make": "input"
+    },
+    {
+      "name": "SHARE_ALL_SYSTEMS",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_URL_BESZEL",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_BESZEL}"
+    },
+    {
+      "name": "TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "KEY",
+      "make": "input"
+    },
+    {
+      "name": "DISABLE_SSH",
+      "make": "input"
+    },
+    {
+      "name": "LOG_LEVEL",
+      "make": "input"
+    },
+    {
+      "name": "SKIP_GPU",
+      "make": "input"
+    },
+    {
+      "name": "SYSTEM_NAME",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "beszel",
+      "port": 8090,
+      "domain": "SERVICE_FQDN_BESZEL",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/beszel"
+  }
+}

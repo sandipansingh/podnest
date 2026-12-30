@@ -1,0 +1,60 @@
+{
+  "slug": "joomla-with-mariadb",
+  "name": "Joomla With Mariadb",
+  "description": "Joomla! is the mobile-ready and user-friendly way to build your website. Choose from thousands of features and designs. Joomla! is free and open source.",
+  "category": "cms",
+  "tags": [
+    "cms",
+    "blog",
+    "content",
+    "management",
+    "mariadb"
+  ],
+  "docs": "https://joomla.org",
+  "version": "6.2.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/joomla-with-mariadb.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_JOOMLA",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_JOOMLA",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_JOOMLA}"
+    },
+    {
+      "name": "SERVICE_USER_JOOMLA",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_JOOMLA",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_PASSWORD_ROOT",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "joomla",
+      "port": 80,
+      "domain": "SERVICE_FQDN_JOOMLA",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

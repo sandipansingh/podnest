@@ -1,0 +1,230 @@
+{
+  "slug": "openclaw",
+  "name": "Openclaw",
+  "description": "AI-powered coding assistant with multi-provider support and browser automation.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "coding",
+    "assistant",
+    "llm",
+    "anthropic",
+    "openai",
+    "automation"
+  ],
+  "docs": "https://docs.openclaw.ai",
+  "version": "2026.11.3",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/openclaw.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_OPENCLAW",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_FQDN_OPENCLAW_8080",
+      "value": "${SERVICE_FQDN_OPENCLAW}"
+    },
+    {
+      "name": "SERVICE_USER_OPENCLAW",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_OPENCLAW",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_GATEWAYTOKEN",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "ANTHROPIC_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "OPENAI_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "OPENROUTER_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "GEMINI_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "XAI_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "GROQ_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "MISTRAL_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "CEREBRAS_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "VENICE_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "MOONSHOT_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "KIMI_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "MINIMAX_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "ZAI_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "AI_GATEWAY_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "OPENCODE_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "SYNTHETIC_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "COPILOT_GITHUB_TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "XIAOMI_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "OPENCLAW_PRIMARY_MODEL",
+      "make": "input"
+    },
+    {
+      "name": "DEEPGRAM_API_KEY",
+      "make": "input"
+    },
+    {
+      "name": "AWS_ACCESS_KEY_ID",
+      "make": "input"
+    },
+    {
+      "name": "AWS_SECRET_ACCESS_KEY",
+      "make": "input"
+    },
+    {
+      "name": "AWS_REGION",
+      "make": "input"
+    },
+    {
+      "name": "AWS_SESSION_TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "BEDROCK_PROVIDER_FILTER",
+      "make": "input"
+    },
+    {
+      "name": "OLLAMA_BASE_URL",
+      "make": "input"
+    },
+    {
+      "name": "OPENCLAW_GATEWAY_BIND",
+      "make": "input"
+    },
+    {
+      "name": "BROWSER_DEFAULT_PROFILE",
+      "make": "input"
+    },
+    {
+      "name": "BROWSER_EVALUATE_ENABLED",
+      "make": "input"
+    },
+    {
+      "name": "BROWSER_SNAPSHOT_MODE",
+      "make": "input"
+    },
+    {
+      "name": "BROWSER_REMOTE_TIMEOUT_MS",
+      "make": "input"
+    },
+    {
+      "name": "BROWSER_REMOTE_HANDSHAKE_TIMEOUT_MS",
+      "make": "input"
+    },
+    {
+      "name": "HOOKS_ENABLED",
+      "make": "input"
+    },
+    {
+      "name": "HOOKS_PATH",
+      "make": "input"
+    },
+    {
+      "name": "MOONSHOT_BASE_URL",
+      "make": "input"
+    },
+    {
+      "name": "KIMI_BASE_URL",
+      "make": "input"
+    },
+    {
+      "name": "TELEGRAM_BOT_TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "DISCORD_BOT_TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "SLACK_BOT_TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "SLACK_APP_TOKEN",
+      "make": "input"
+    },
+    {
+      "name": "WHATSAPP_ENABLED",
+      "make": "input"
+    },
+    {
+      "name": "OPENCLAW_DOCKER_APT_PACKAGES",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "openclaw",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_OPENCLAW",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/openclaw"
+  }
+}

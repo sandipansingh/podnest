@@ -1,0 +1,69 @@
+{
+  "slug": "domain-locker",
+  "name": "Domain Locker",
+  "description": "Domain Locker is an open-source tool for tracking domain expirations and sending renewal reminders.",
+  "category": "domains",
+  "tags": [
+    "domains",
+    "monitoring",
+    "utilities",
+    "postgres"
+  ],
+  "docs": "https://github.com/Lissy93/domain-locker#readme",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/domain-locker",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "pg_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "NODE_ENV",
+      "value": "production"
+    },
+    {
+      "name": "DL_ENV_TYPE",
+      "value": "selfHosted"
+    },
+    {
+      "name": "DL_PG_HOST",
+      "value": "postgres"
+    },
+    {
+      "name": "DL_PG_PORT",
+      "value": "5432"
+    },
+    {
+      "name": "DL_PG_USER",
+      "value": "postgres"
+    },
+    {
+      "name": "DL_PG_PASSWORD",
+      "value": "${pg_password}"
+    },
+    {
+      "name": "DL_PG_NAME",
+      "value": "domain_locker"
+    }
+  ],
+  "web": [
+    {
+      "service": "app",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,78 @@
+{
+  "slug": "thingsboard",
+  "name": "ThingsBoard",
+  "description": "ThingsBoard is an open-source IoT platform for device management, data collection, processing, visualization, and automation.",
+  "category": "iot",
+  "tags": [
+    "iot",
+    "device-management",
+    "monitoring",
+    "visualization"
+  ],
+  "docs": "https://thingsboard.io/docs/",
+  "version": "4.3.1.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/thingsboard",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "load_demo",
+      "value": "false"
+    },
+    {
+      "name": "java_opts",
+      "value": "-Xms512m -Xmx2048m"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "thingsboard"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "postgres"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "LOAD_DEMO",
+      "value": "${load_demo}"
+    },
+    {
+      "name": "JAVA_OPTS",
+      "value": "${java_opts}"
+    },
+    {
+      "name": "SECURITY_CORS_ALLOWED_ORIGINS",
+      "value": "${PODNEST_SCHEME}://${main_domain},${PODNEST_SCHEME}://${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "thingsboard",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "README.md",
+      "content": "# ThingsBoard\n\nThis template deploys ThingsBoard Community Edition with PostgreSQL using the official `thingsboard/tb-node` Docker image.\n\n## First start\n\nThe `thingsboard-init` service initializes the database once before the main service starts. By default it performs a clean install. Set `load_demo` to `true` before deploying if you want ThingsBoard's sample tenant, dashboards, and demo devices.\n\n## Login\n\nOpen `https://${main_domain}` and sign in with the default system administrator account:\n\n- Email: `sysadmin@thingsboard.org`\n- Password: `sysadmin`\n\nChange the default password before exposing the instance to production users.\n\n## Device connectivity\n\nThe web UI and HTTP device API are available through the configured domain. MQTT, CoAP, and additional transport ports are not publicly exposed by this template; expose them separately in Dokploy if your deployment requires direct device connections over those protocols.\n"
+    }
+  ]
+}

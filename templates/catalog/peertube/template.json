@@ -1,0 +1,78 @@
+{
+  "slug": "peertube",
+  "name": "Peertube",
+  "description": "Free, open-source and decentralized video platform.",
+  "category": "media",
+  "tags": [
+    "video",
+    "fediverse",
+    "activitypub",
+    "youtube",
+    "streaming",
+    "self-hosted"
+  ],
+  "docs": "https://docs.joinpeertube.org/install/docker",
+  "version": "v8.3.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/peertube.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_PEERTUBE",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_PEERTUBE_9000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_PEERTUBE}"
+    },
+    {
+      "name": "PEERTUBE_WEBSERVER_PORT",
+      "make": "input"
+    },
+    {
+      "name": "PEERTUBE_WEBSERVER_HTTPS",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_HEX_32_PEERTUBESECRET",
+      "make": "hex",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_USER_POSTGRESQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRESQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    },
+    {
+      "name": "PEERTUBE_ADMIN_EMAIL",
+      "make": "input",
+      "required": true
+    }
+  ],
+  "web": [
+    {
+      "service": "peertube",
+      "port": 9000,
+      "domain": "SERVICE_FQDN_PEERTUBE",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/peertube"
+  }
+}

@@ -1,0 +1,213 @@
+{
+  "slug": "ente-photos",
+  "name": "Ente Photos",
+  "description": "Ente Photos is a fully open source, End to End Encrypted alternative to Google Photos and Apple Photos.",
+  "category": "media",
+  "tags": [
+    "photos",
+    "gallery",
+    "backup",
+    "encryption",
+    "privacy",
+    "self-hosted",
+    "google-photos",
+    "alternative"
+  ],
+  "docs": "https://help.ente.io/self-hosting/installation/compose",
+  "version": "latest",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/ente-photos.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_MUSEUM",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_MUSEUM_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_MUSEUM}"
+    },
+    {
+      "name": "SERVICE_FQDN_WEB",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_WEB_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_WEB}"
+    },
+    {
+      "name": "SERVICE_FQDN_ALBUMS",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_ALBUMS_3002",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ALBUMS}"
+    },
+    {
+      "name": "ENTE_HTTP_USE_TLS",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_URL_ALBUMS",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ALBUMS}"
+    },
+    {
+      "name": "SERVICE_URL_WEB_3004",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_WEB}"
+    },
+    {
+      "name": "SERVICE_URL_WEB_3001",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_WEB}"
+    },
+    {
+      "name": "SERVICE_URL_WEB",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_WEB}"
+    },
+    {
+      "name": "ENTE_DB_HOST",
+      "make": "input"
+    },
+    {
+      "name": "ENTE_DB_PORT",
+      "make": "input"
+    },
+    {
+      "name": "ENTE_DB_NAME",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_REALBASE64_ENCRYPTION",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_REALBASE64_64_HASH",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "SERVICE_PASSWORD_64_JWT",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "ENTE_INTERNAL_ADMIN",
+      "make": "input"
+    },
+    {
+      "name": "ENTE_INTERNAL_DISABLE_REGISTRATION",
+      "make": "input"
+    },
+    {
+      "name": "PRIMARY_STORAGE_ARE_LOCAL_BUCKETS",
+      "make": "input"
+    },
+    {
+      "name": "PRIMARY_STORAGE_USE_PATH_STYLE_URLS",
+      "make": "input"
+    },
+    {
+      "name": "S3_STORAGE_KEY",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "S3_STORAGE_SECRET",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "S3_STORAGE_ENDPOINT",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "S3_STORAGE_REGION",
+      "make": "input"
+    },
+    {
+      "name": "S3_STORAGE_BUCKET",
+      "make": "input",
+      "required": true
+    },
+    {
+      "name": "ENTE_SMTP_HOST",
+      "make": "input"
+    },
+    {
+      "name": "ENTE_SMTP_PORT",
+      "make": "input"
+    },
+    {
+      "name": "ENTE_SMTP_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "ENTE_SMTP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "ENTE_SMTP_EMAIL",
+      "make": "input"
+    },
+    {
+      "name": "ENTE_SMTP_SENDER_NAME",
+      "make": "input"
+    },
+    {
+      "name": "ENTE_SMTP_ENCRYPTION",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_URL_MUSEUM",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_MUSEUM}"
+    },
+    {
+      "name": "SERVICE_DB_NAME",
+      "make": "input"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "make": "input"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "museum",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_MUSEUM",
+      "path": "/"
+    },
+    {
+      "service": "web",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_WEB",
+      "path": "/"
+    },
+    {
+      "service": "albums",
+      "port": 3002,
+      "domain": "SERVICE_FQDN_ALBUMS",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

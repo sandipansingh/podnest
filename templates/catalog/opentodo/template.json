@@ -1,0 +1,57 @@
+{
+  "slug": "opentodo",
+  "name": "OpenTodo",
+  "description": "Open-source, local-first task manager. Works offline and syncs every device from one small container.",
+  "category": "productivity",
+  "tags": [
+    "productivity",
+    "tasks",
+    "todo",
+    "self-hosted"
+  ],
+  "docs": "https://open-todo.app/docs/self-hosting/dokploy/",
+  "version": "1.20.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/opentodo",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "setup_token",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "OPENTODO_BASE_URL",
+      "value": ""
+    },
+    {
+      "name": "OPENTODO_SETUP_TOKEN",
+      "value": "${setup_token}"
+    },
+    {
+      "name": "OPENTODO_ALLOW_SIGNUP",
+      "value": "false"
+    },
+    {
+      "name": "OPENTODO_TRUSTED_PROXIES",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "opentodo",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}
