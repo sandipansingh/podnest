@@ -10096,6 +10096,22 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Only plans in this state, such as `waiting`.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": [
+                "waiting",
+                "approved",
+                "rejected",
+                "expired",
+                "failed"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -10110,6 +10126,33 @@
           }
         },
         "summary": "Plans, newest first"
+      }
+    },
+    "/plans/{id}": {
+      "get": {
+        "operationId": "read_plan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Plan"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One plan, such as to see whether it was approved"
       }
     },
     "/plans/{id}/approve": {
