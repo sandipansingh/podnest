@@ -76,6 +76,7 @@ pub(crate) trait AnyAction: Send + Sync {
     fn entry(&self) -> Entry;
     fn args(&self) -> Result<Value>;
     async fn find_target(&self, tx: &WriteTx) -> Result<Target>;
+    async fn find_needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>>;
     async fn show(&self, tx: &WriteTx) -> Result<Change>;
     async fn make(&self, cx: &Cx, tx: &WriteTx) -> Result<(Value, Undo)>;
 }
@@ -92,6 +93,10 @@ impl<A: Action> AnyAction for A {
 
     async fn find_target(&self, tx: &WriteTx) -> Result<Target> {
         self.target(tx).await
+    }
+
+    async fn find_needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        self.needs(tx).await
     }
 
     async fn show(&self, tx: &WriteTx) -> Result<Change> {

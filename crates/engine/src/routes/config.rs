@@ -1,6 +1,6 @@
 //! Turns sites into Caddy's own config, described at <https://caddyserver.com/docs/json/>.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, net::Ipv4Addr};
 
 use hyper::{
     StatusCode,
@@ -9,12 +9,18 @@ use hyper::{
 use podnest_core::{Error, Result};
 use serde_json::{Value, json};
 
-use super::{Site, SiteTarget, StaticPage, Tls};
+use super::{
+    Site, SiteTarget, StaticPage, Tls,
+    targets::{Targets, file_name, placeholder},
+};
 use crate::network::network_name;
 
 /// The dashboard's container in Podnest's own network. The network is named so that no app can
 /// take its place by using the same name in another network.
 const DASHBOARD: &str = "podnest-web.podnest:3000";
+
+/// Cloudflare always writes the visitor's address here, whatever the visitor sent.
+const VISITOR_ADDRESS: &str = "Cf-Connecting-Ip";
 
 pub(super) fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
     let mut sites: Vec<&Site> = sites.iter().collect();
@@ -22,6 +28,9 @@ pub(super) fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
     sites.sort_by_key(|site| site.host.starts_with("*."));
     let mut routes = sites.into_iter().map(|site| route(site, tls)).collect::<Result<Vec<_>>>()?;
     routes.push(nothing_here());
+    if let Tls::Tunnel { from } = tls {
+        routes.insert(0, only_https_through(*from));
+    }
 
     let mut servers = json!({});
     let mut config = json!({
@@ -29,16 +38,25 @@ pub(super) fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
         "admin": { "listen": "unix//run/caddy/admin.sock" },
         "apps": {}
     });
-    if let Tls::Off = tls {
-        servers["main"] =
-            json!({ "listen": [":80"], "automatic_https": { "disable": true }, "routes": routes });
-    } else {
-        servers["main"] = json!({ "listen": [":443"], "routes": routes });
-        // Caddy adds the way to HTTPS for each site by itself, before this route.
-        servers["plain"] = json!({ "listen": [":80"], "routes": [nothing_here()] });
+    match tls {
+        Tls::Off | Tls::Tunnel { .. } => {
+            servers["main"] = json!({
+                "listen": [":80"], "automatic_https": { "disable": true }, "routes": routes
+            });
+        }
+        Tls::Public { .. } | Tls::Internal => {
+            servers["main"] = json!({ "listen": [":443"], "routes": routes });
+            // Caddy adds the way to HTTPS for each site by itself, before this route.
+            servers["plain"] = json!({ "listen": [":80"], "routes": [nothing_here()] });
+        }
     }
     match tls {
         Tls::Off | Tls::Public { email: None } => {}
+        Tls::Tunnel { from } => {
+            let main = &mut servers["main"];
+            main["trusted_proxies"] = json!({ "source": "static", "ranges": [from] });
+            main["client_ip_headers"] = json!([VISITOR_ADDRESS]);
+        }
         Tls::Public { email: Some(email) } => {
             config["apps"]["tls"] = issuers(json!([
                 { "module": "acme", "email": email },
@@ -55,8 +73,37 @@ pub(super) fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
     Ok(config)
 }
 
+/// Where each app answers. The config itself does not hold it, see `targets.rs`.
+pub(super) fn targets(sites: &[Site]) -> Targets {
+    let mut targets = Targets::new();
+    for site in sites {
+        if let SiteTarget::App { environment_id, container, port } = &site.to {
+            let address = format!("{container}.{}:{port}", network_name(environment_id));
+            targets.entry(file_name(&site.host)).or_insert(address);
+        }
+    }
+    targets
+}
+
 fn issuers(issuers: Value) -> Value {
     json!({ "automation": { "policies": [{ "issuers": issuers }] } })
+}
+
+/// Leads everybody to HTTPS who did not come through the tunnel with it. So no app ever sees a
+/// request whose headers somebody else made up.
+fn only_https_through(from: Ipv4Addr) -> Value {
+    json!({
+        "match": [{ "not": [{
+            "remote_ip": { "ranges": [from] },
+            "header": { "X-Forwarded-Proto": ["https"] }
+        }]}],
+        "handle": [{
+            "handler": "static_response",
+            "status_code": 308,
+            "headers": { "Location": ["https://{http.request.host}{http.request.uri}"] }
+        }],
+        "terminal": true
+    })
 }
 
 fn nothing_here() -> Value {
@@ -82,9 +129,12 @@ fn route(site: &Site, tls: &Tls) -> Result<Value> {
         SiteTarget::App { environment_id, container, port } => {
             check_name(container)?;
             check_name(environment_id)?;
-            proxy(&format!("{container}.{}:{port}", network_name(environment_id)))
+            if *port == 0 {
+                return Err(Error::invalid("port", "The port cannot be 0."));
+            }
+            proxy(&placeholder(&site.host), tls)
         }
-        SiteTarget::Dashboard => proxy(DASHBOARD),
+        SiteTarget::Dashboard => proxy(DASHBOARD, tls),
         SiteTarget::Redirect(to) => {
             check_host(to)?;
             let scheme = if matches!(tls, Tls::Off) { "http" } else { "https" };
@@ -99,14 +149,24 @@ fn route(site: &Site, tls: &Tls) -> Result<Value> {
     Ok(json!({ "match": [{ "host": [site.host] }], "handle": handle, "terminal": true }))
 }
 
-fn proxy(dial: &str) -> Value {
-    json!({
+fn proxy(dial: &str, tls: &Tls) -> Value {
+    let mut proxy = json!({
         "handler": "reverse_proxy",
         "upstreams": [{ "dial": dial }],
         // Every change replaces the whole config. Without this, a change to one site would close
         // the WebSockets of all sites.
         "stream_close_delay": "1h"
-    })
+    });
+    if let Tls::Tunnel { .. } = tls {
+        // Cloudflare passes on what a visitor wrote into some of these, so all are set here.
+        proxy["headers"]["request"]["set"] = json!({
+            VISITOR_ADDRESS: ["{http.vars.client_ip}"],
+            "X-Forwarded-For": ["{http.vars.client_ip}"],
+            "X-Forwarded-Host": ["{http.request.host}"],
+            "X-Forwarded-Proto": ["https"]
+        });
+    }
+    proxy
 }
 
 fn static_page(page: &StaticPage) -> Result<Value> {
@@ -203,8 +263,22 @@ mod tests {
     }
 
     #[test]
+    fn a_switch_does_not_change_the_config() {
+        let app = |container: &str| {
+            let (environment_id, container) = ("env_1".into(), container.into());
+            [site("*.shop.test", SiteTarget::App { environment_id, container, port: 8080 })]
+        };
+        let made = |container| config(&app(container), &Tls::Off).unwrap();
+        assert_eq!(made("one"), made("two"));
+        let address = "two.podnest-env_1:8080".to_owned();
+        assert_eq!(targets(&app("two")), Targets::from([("_.shop.test".into(), address)]));
+    }
+
+    #[test]
     fn the_admin_api_never_gets_a_port() {
-        for tls in [Tls::Off, Tls::Internal, Tls::Public { email: Some("a@b.test".into()) }] {
+        let tunnel = Tls::Tunnel { from: Ipv4Addr::LOCALHOST };
+        let public = Tls::Public { email: Some("a@b.test".into()) };
+        for tls in [Tls::Off, Tls::Internal, public, tunnel] {
             let config = config(&[], &tls).unwrap();
             assert_eq!(config["admin"]["listen"], "unix//run/caddy/admin.sock");
         }

@@ -1,10 +1,10 @@
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     Db, WriteTx,
-    entities::{api_keys, members, roles, servers, settings, users},
+    entities::{api_keys, members, roles, servers, settings, teams, users},
     kinds::ServerKind,
     sea_orm::{
-        ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
+        ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
         sea_query::OnConflict,
     },
     values::Json,
@@ -72,8 +72,8 @@ pub async fn set_instance_team(tx: &WriteTx, team_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Writes the built-in roles and the local server. `web` and `engine` call this on start, so an
-/// update can change the roles.
+/// Writes the built-in roles, the local server and, once, the team of the install. `web` and
+/// `engine` call this on start, so an update can change the roles.
 pub async fn seed(db: &Db) -> Result<()> {
     let tx = db.begin_write().await?;
     let rows = BUILT_IN_ROLES.map(|(id, name, permissions)| roles::ActiveModel {
@@ -91,6 +91,13 @@ pub async fn seed(db: &Db) -> Result<()> {
         )
         .exec_without_returning(&*tx)
         .await?;
+    // An install that was set up before the team was saved. Only the first team existed then.
+    if matches!(instance_team(&*tx).await, Err(Error::Conflict { .. })) {
+        let first = teams::Entity::find().order_by_asc(teams::Column::Id).one(&*tx).await?;
+        if let Some(first) = first {
+            set_instance_team(&tx, &first.id).await?;
+        }
+    }
     if servers::Entity::find_by_id(LOCAL_SERVER).one(&*tx).await?.is_none() {
         servers::Entity::insert(servers::ActiveModel {
             id: Set(LOCAL_SERVER.to_owned()),
@@ -271,6 +278,7 @@ mod tests {
             ("plans.approve", false, true),
             ("settings.update", false, false),
             ("servers.create", false, false),
+            ("servers.mount", false, false),
             ("roles.update", false, false),
             ("sso.update", false, false),
         ];
