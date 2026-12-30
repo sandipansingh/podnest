@@ -1,0 +1,130 @@
+{
+  "slug": "bookstack",
+  "name": "Bookstack",
+  "description": "BookStack is a simple, self-hosted, easy-to-use platform for organising and storing information",
+  "category": "cms",
+  "tags": [
+    "free-and-open-source",
+    "mfa",
+    "dark-light-themes",
+    "searchable",
+    "connected",
+    "simple-interface",
+    "diagramms",
+    "notes"
+  ],
+  "docs": "https://www.bookstackapp.com/docs/",
+  "version": "26.09.3",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/bookstack.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_BOOKSTACK",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_BOOKSTACK_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_BOOKSTACK}"
+    },
+    {
+      "name": "SERVICE_URL_BOOKSTACK",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_BOOKSTACK}"
+    },
+    {
+      "name": "SERVICE_PASSWORD_APPKEY",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "TZ",
+      "make": "input",
+      "value": "Europe/Berlin"
+    },
+    {
+      "name": "SERVICE_USER_MYSQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "make": "input",
+      "value": "bookstack"
+    },
+    {
+      "name": "QUEUE_CONNECTION",
+      "make": "input"
+    },
+    {
+      "name": "GITHUB_APP_ID",
+      "make": "input"
+    },
+    {
+      "name": "GITHUB_APP_SECRET",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_DRIVER",
+      "make": "input",
+      "value": "smtp"
+    },
+    {
+      "name": "MAIL_HOST",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_PORT",
+      "make": "input",
+      "value": "587"
+    },
+    {
+      "name": "MAIL_ENCRYPTION",
+      "make": "input",
+      "value": "tls"
+    },
+    {
+      "name": "MAIL_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_FROM",
+      "make": "input"
+    },
+    {
+      "name": "MAIL_FROM_NAME",
+      "make": "input",
+      "value": "BookStack"
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQLROOT",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "bookstack",
+      "port": 80,
+      "domain": "SERVICE_FQDN_BOOKSTACK",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/bookstack"
+  }
+}

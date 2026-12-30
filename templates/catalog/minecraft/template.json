@@ -1,0 +1,174 @@
+{
+  "slug": "minecraft",
+  "name": "Minecraft",
+  "description": "Minecraft Server that will automatically download selected version at startup.",
+  "category": "games",
+  "tags": [
+    "minecraft"
+  ],
+  "docs": "https://github.com/itzg/docker-minecraft-server",
+  "version": "2026.11.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/minecraft.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "PORT",
+      "make": "input",
+      "value": "25565"
+    },
+    {
+      "name": "MINECRAFT_VERSION",
+      "make": "input",
+      "value": "latest"
+    },
+    {
+      "name": "MINECRAFT_TYPE",
+      "make": "input",
+      "value": "VANILLA"
+    },
+    {
+      "name": "MINECRAFT_SERVER_NAME",
+      "make": "input",
+      "value": "Minecraft Server"
+    },
+    {
+      "name": "MINECRAFT_MOTD",
+      "make": "input",
+      "value": "Minecraft Server powered by §aCoolify§r"
+    },
+    {
+      "name": "MINECRAFT_DIFFICULTY",
+      "make": "input",
+      "value": "normal"
+    },
+    {
+      "name": "MINECRAFT_MAX_PLAYERS",
+      "make": "input",
+      "value": "10"
+    },
+    {
+      "name": "MINECRAFT_MAX_WORLD_SIZE",
+      "make": "input",
+      "value": "10000"
+    },
+    {
+      "name": "MINECRAFT_VIEW_DISTANCE",
+      "make": "input",
+      "value": "10"
+    },
+    {
+      "name": "MINECRAFT_MAX_BUILD_HEIGHT",
+      "make": "input",
+      "value": "256"
+    },
+    {
+      "name": "MINECRAFT_MAX_TICK_TIME",
+      "make": "input",
+      "value": "60000"
+    },
+    {
+      "name": "MINECRAFT_ALLOW_NETHER",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "MINECRAFT_ANNOUNCE_PLAYER_ACHIEVEMENTS",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "MINECRAFT_GENERATE_STRUCTURES",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "MINECRAFT_PVP",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "MINECRAFT_GAME_MODE",
+      "make": "input",
+      "value": "survival"
+    },
+    {
+      "name": "MINECRAFT_FORCE_GAMEMODE",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "MINECRAFT_HARDCORE",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "MINECRAFT_ENABLE_COMMAND_BLOCK",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "MINECRAFT_SPAWN_ANIMALS",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "MINECRAFT_SPAWN_MONSTERS",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "MINECRAFT_SPAWN_NPCS",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "MINECRAFT_SNOOPER_ENABLED",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "MINECRAFT_ONLINE_MODE",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "MINECRAFT_PLAYER_IDLE_TIMEOUT",
+      "make": "input",
+      "value": "0"
+    },
+    {
+      "name": "MINECRAFT_INIT_MEMORY",
+      "make": "input",
+      "value": "256M"
+    },
+    {
+      "name": "MINECRAFT_MAX_MEMORY",
+      "make": "input",
+      "value": "1G"
+    },
+    {
+      "name": "MINECRAFT_GUI",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "MINECRAFT_ENABLE_AUTOPAUSE",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "SERVICE_PASSWORD_RCON",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [],
+  "files": []
+}

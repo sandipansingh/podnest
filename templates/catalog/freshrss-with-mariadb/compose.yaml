@@ -1,0 +1,47 @@
+# Changed by Podnest's converter from coolify templates/compose/freshrss-with-mariadb.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  freshrss:
+    image: freshrss/freshrss:1.30.4
+    environment:
+      SERVICE_URL_FRESHRSS_80: ${SERVICE_URL_FRESHRSS_80}
+      CRON_MIN: ${CRON_MIN:-1,31}
+      MARIADB_DB: ${MARIADB_DATABASE:-freshrss}
+      MARIADB_USER: ${SERVICE_USER_MARIADB}
+      MARIADB_PASSWORD: ${SERVICE_PASSWORD_MARIADB}
+    volumes:
+      - freshrss-data:/var/www/FreshRSS/data
+      - freshrss-extensions:/var/www/FreshRSS/extensions
+    depends_on:
+      freshrss-db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - bash -c ':> /dev/tcp/127.0.0.1/80' || exit 1
+      interval: 5s
+      timeout: 20s
+      retries: 3
+    restart: unless-stopped
+  freshrss-db:
+    image: mariadb:11
+    volumes:
+      - mariadb-data:/var/lib/mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: $SERVICE_PASSWORD_ROOT
+      MYSQL_DATABASE: ${MARIADB_DATABASE:-freshrss}
+      MYSQL_USER: ${SERVICE_USER_MARIADB}
+      MYSQL_PASSWORD: ${SERVICE_PASSWORD_MARIADB}
+    healthcheck:
+      test:
+        - CMD
+        - healthcheck.sh
+        - --connect
+        - --innodb_initialized
+      interval: 5s
+      timeout: 20s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  freshrss-data: null
+  freshrss-extensions: null
+  mariadb-data: null

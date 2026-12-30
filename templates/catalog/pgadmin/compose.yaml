@@ -1,0 +1,22 @@
+# Changed by Podnest's converter from coolify templates/compose/pgadmin.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  pgadmin:
+    image: dpage/pgadmin4:9.19.0
+    environment:
+      SERVICE_URL_PGADMIN: ${SERVICE_URL_PGADMIN}
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:?}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:?}
+    volumes:
+      - pgadmin-data:/var/lib/pgadmin
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -qO-
+        - http://localhost:80/login
+      interval: 5s
+      timeout: 10s
+      retries: 5
+    restart: unless-stopped
+volumes:
+  pgadmin-data: null

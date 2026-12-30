@@ -1,0 +1,46 @@
+{
+  "slug": "soju",
+  "name": "Soju",
+  "description": "A user-friendly IRC bouncer with a modern web interface",
+  "category": "communication",
+  "tags": [
+    "irc",
+    "bouncer",
+    "chat",
+    "messaging",
+    "relay"
+  ],
+  "docs": "https://soju.im/",
+  "version": "latest",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/soju.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_GAMJA",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_FQDN_GAMJA_80",
+      "value": "${SERVICE_FQDN_GAMJA}"
+    }
+  ],
+  "web": [
+    {
+      "service": "gamja",
+      "port": 80,
+      "domain": "SERVICE_FQDN_GAMJA",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "soju/config",
+      "content": "db sqlite3 /db/main.db\nmessage-store db\nfile-upload fs /uploads/\nlisten irc+insecure://0.0.0.0:6667\nlisten ws+insecure://0.0.0.0:80\nlisten unix+admin:///run/soju/admin\n"
+    }
+  ]
+}

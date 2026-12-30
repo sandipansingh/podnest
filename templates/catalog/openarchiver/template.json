@@ -1,0 +1,89 @@
+{
+  "slug": "openarchiver",
+  "name": "Open Archiver",
+  "description": "Open Archiver is an open-source email archiving platform with full-text search, compliance and eDiscovery. Archive inboxes from Google Workspace, Microsoft 365 and generic IMAP servers, and search across every message and attachment.",
+  "category": "email",
+  "tags": [
+    "email",
+    "archiving",
+    "compliance",
+    "search"
+  ],
+  "docs": "https://docs.openarchiver.com",
+  "version": "0.6.2",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/openarchiver",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "redis_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "meili_master_key",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "jwt_secret",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "encryption_key",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "APP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "REDIS_PASSWORD",
+      "value": "${redis_password}"
+    },
+    {
+      "name": "MEILI_MASTER_KEY",
+      "value": "${meili_master_key}"
+    },
+    {
+      "name": "JWT_SECRET",
+      "value": "${jwt_secret}"
+    },
+    {
+      "name": "ENCRYPTION_KEY",
+      "value": "${encryption_key}"
+    }
+  ],
+  "web": [
+    {
+      "service": "open-archiver",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/open-archiver.yaml"
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "slug": "mediafetch",
+  "name": "MediaFetch",
+  "description": "A tiny, self-hosted web wrapper for yt-dlp to download video and audio. Optional basic auth.",
+  "category": "utilities",
+  "tags": [
+    "utilities",
+    "media",
+    "downloader"
+  ],
+  "docs": "https://docs.lukedunsmore.com/docs/self-hosted/mediafetch/",
+  "version": "1.1.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/mediafetch",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "PORT",
+      "value": "3002"
+    },
+    {
+      "name": "PUBLIC_BASE_URL",
+      "value": "https://${main_domain}"
+    },
+    {
+      "name": "OUTPUT_DIR",
+      "value": "/data/downloads"
+    },
+    {
+      "name": "BASIC_AUTH_USER",
+      "value": "admin"
+    },
+    {
+      "name": "BASIC_AUTH_PASS",
+      "value": "changeme"
+    },
+    {
+      "name": "MAX_CONCURRENT_JOBS",
+      "value": "2"
+    },
+    {
+      "name": "JOB_TIMEOUT_MS",
+      "value": "600000"
+    },
+    {
+      "name": "VERSION_CHECK_TTL_MS",
+      "value": "21600000"
+    }
+  ],
+  "web": [
+    {
+      "service": "mediafetch",
+      "port": 3002,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "data/downloads",
+      "content": "mediafetch"
+    }
+  ]
+}

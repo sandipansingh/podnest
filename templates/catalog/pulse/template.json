@@ -1,0 +1,55 @@
+{
+  "slug": "pulse",
+  "name": "Pulse",
+  "description": "A responsive monitoring platform for Proxmox VE, PBS, and Docker with real-time metrics across nodes and containers.",
+  "category": "monitoring",
+  "tags": [
+    "monitoring",
+    "proxmox",
+    "docker",
+    "metrics"
+  ],
+  "docs": "https://github.com/rcourtman/Pulse/blob/main/docs/README.md",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/pulse",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "docker_socket"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "pulse_auth_user",
+      "make": "username"
+    },
+    {
+      "name": "pulse_auth_pass",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "PULSE_AUTH_USER",
+      "value": "${pulse_auth_user}"
+    },
+    {
+      "name": "PULSE_AUTH_PASS",
+      "value": "${pulse_auth_pass}"
+    }
+  ],
+  "web": [
+    {
+      "service": "pulse",
+      "port": 7655,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

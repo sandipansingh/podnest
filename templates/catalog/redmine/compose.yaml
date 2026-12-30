@@ -1,0 +1,50 @@
+# Changed by Podnest's converter from coolify templates/compose/redmine.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  redmine:
+    image: redmine:7-alpine
+    environment:
+      SERVICE_FQDN_REDMINE_3000: ${SERVICE_FQDN_REDMINE_3000}
+      SECRET_KEY_BASE: ${SERVICE_PASSWORD_64_REDMINE}
+      REDMINE_DB_POSTGRES: postgresql
+      REDMINE_DB_PORT: "5432"
+      REDMINE_DB_USERNAME: ${SERVICE_USER_POSTGRES}
+      REDMINE_DB_PASSWORD: ${SERVICE_PASSWORD_64_POSTGRES}
+      REDMINE_DB_DATABASE: ${POSTGRES_DATABASE:-redmine-db}
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - wget -qO- http://127.0.0.1:3000/
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - redmine-config:/usr/src/redmine/config
+      - redmine-files:/usr/src/redmine/files
+      - redmine-themes:/usr/src/redmine/themes
+      - redmine-plugins:/usr/src/redmine/plugins
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    restart: unless-stopped
+  postgresql:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${SERVICE_USER_POSTGRES}
+      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_64_POSTGRES}
+      POSTGRES_DB: ${POSTGRES_DATABASE:-redmine-db}
+    volumes:
+      - postgresql-data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+volumes:
+  redmine-config: null
+  redmine-files: null
+  redmine-themes: null
+  redmine-plugins: null
+  postgresql-data: null

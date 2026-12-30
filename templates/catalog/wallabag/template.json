@@ -1,0 +1,79 @@
+{
+  "slug": "wallabag",
+  "name": "wallabag",
+  "description": "wallabag is a self-hosted read-it-later application for saving, classifying, and reading web articles.",
+  "category": "read-it-later",
+  "tags": [
+    "read-it-later",
+    "bookmarks",
+    "articles",
+    "self-hosted"
+  ],
+  "docs": "https://doc.wallabag.org/",
+  "version": "2.6.14",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/wallabag",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_root_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "app_secret",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "from_email",
+      "value": "wallabag@example.com"
+    },
+    {
+      "name": "MYSQL_ROOT_PASSWORD",
+      "value": "${db_root_password}"
+    },
+    {
+      "name": "SYMFONY__ENV__DATABASE_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "SYMFONY__ENV__DOMAIN_NAME",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "SYMFONY__ENV__FROM_EMAIL",
+      "value": "${from_email}"
+    },
+    {
+      "name": "SYMFONY__ENV__SERVER_NAME",
+      "value": "wallabag"
+    },
+    {
+      "name": "SYMFONY__ENV__SECRET",
+      "value": "${app_secret}"
+    }
+  ],
+  "web": [
+    {
+      "service": "wallabag",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

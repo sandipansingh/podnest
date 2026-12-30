@@ -1,4 +1,73 @@
-/* Placeholder look. The logo and colors are still being chosen; put them here when they are. */
+/* The look: black and white, dark only. Every color comes from dashboard/design/tokens.css. */
+@import '../../../dashboard/design/tokens.css';
+
+:root {
+  --sl-font: 'Inter Tight Variable', var(--font);
+  --sl-font-mono: 'JetBrains Mono Variable', var(--font-mono);
+
+  --sl-color-white: var(--text);
+  --sl-color-gray-1: var(--text);
+  --sl-color-gray-2: var(--text);
+  --sl-color-gray-3: var(--text-muted);
+  --sl-color-gray-4: var(--line-strong);
+  --sl-color-gray-5: var(--line);
+  --sl-color-gray-6: var(--panel);
+  --sl-color-black: var(--page);
+
+  --sl-color-accent-low: var(--selected);
+  --sl-color-accent: var(--button);
+  --sl-color-accent-high: var(--text);
+  --sl-color-text-accent: var(--text);
+  --sl-color-text-invert: var(--button-text);
+  --sl-color-bg-nav: var(--page);
+  --sl-color-bg-sidebar: var(--page);
+  --sl-color-bg-inline-code: var(--selected);
+  --sl-color-hairline-light: var(--line);
+  --sl-color-hairline: var(--line);
+
+  /* Color is for status only, so Starlight's other hues are neutral. */
+  --sl-color-orange-low: var(--panel);
+  --sl-color-orange: var(--text-muted);
+  --sl-color-orange-high: var(--text);
+  --sl-color-green-low: var(--panel);
+  --sl-color-green: var(--text-muted);
+  --sl-color-green-high: var(--text);
+  --sl-color-blue-low: var(--panel);
+  --sl-color-blue: var(--text-muted);
+  --sl-color-blue-high: var(--text);
+  --sl-color-purple-low: var(--panel);
+  --sl-color-purple: var(--text-muted);
+  --sl-color-purple-high: var(--text);
+  --sl-color-red-low: var(--panel);
+  --sl-color-red: var(--text-muted);
+  --sl-color-red-high: var(--text);
+}
+
+.sl-link-button {
+  border-radius: var(--radius);
+}
+
+.sl-badge.status-planned {
+  background: var(--asleep-bg);
+  border-color: var(--asleep-bg);
+  color: var(--asleep);
+}
+.sl-badge.status-experimental {
+  background: var(--building-bg);
+  border-color: var(--building-bg);
+  color: var(--building);
+}
+.sl-badge.status-stable {
+  background: var(--live-bg);
+  border-color: var(--live-bg);
+  color: var(--live);
+}
+
 .feature-list td:last-child {
   width: 8rem;
+}
+
+/* The divider after the header icons separates them from the theme choice, which is gone. */
+.social-icons::after {
+  display: none;
 }

@@ -1,0 +1,70 @@
+{
+  "slug": "focalboard",
+  "name": "Focalboard",
+  "description": "Open source project management for technical teams",
+  "category": "kanban",
+  "tags": [
+    "kanban"
+  ],
+  "docs": "https://www.focalboard.com/docs/",
+  "version": "8.0.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/focalboard",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "VIRTUAL_HOST",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "VIRTUAL_PORT",
+      "value": "8000 # Do Not Alter"
+    },
+    {
+      "name": "DB_TYPE",
+      "value": "postgres"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "focalboard"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${PODNEST_1}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "focalboard"
+    },
+    {
+      "name": "POSTGRES_password",
+      "make": "input"
+    },
+    {
+      "name": "postgres_db",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "focalboard",
+      "port": 8000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

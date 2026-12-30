@@ -1,0 +1,223 @@
+{
+  "slug": "imgproxy",
+  "name": "imgproxy",
+  "description": "imgproxy is a fast and secure image processing server, fronted by nginx with built-in response caching for repeated transformations.",
+  "category": "images",
+  "tags": [
+    "images",
+    "media",
+    "proxy",
+    "cdn",
+    "caching"
+  ],
+  "docs": "https://docs.imgproxy.net/",
+  "version": "v3.31.4",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/imgproxy",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "imgproxy_key",
+      "make": "lowercase",
+      "length": 128
+    },
+    {
+      "name": "imgproxy_salt",
+      "make": "lowercase",
+      "length": 128
+    },
+    {
+      "name": "imgproxy_allowed_sources",
+      "value": "http://${main_domain},https://${main_domain}"
+    },
+    {
+      "name": "imgproxy_quality",
+      "value": "80"
+    },
+    {
+      "name": "imgproxy_ttl",
+      "value": "30600"
+    },
+    {
+      "name": "imgproxy_max_src_file_size",
+      "value": "20971520"
+    },
+    {
+      "name": "imgproxy_max_src_resolution",
+      "value": "50"
+    },
+    {
+      "name": "imgproxy_log_level",
+      "value": "error"
+    },
+    {
+      "name": "imgproxy_max_clients",
+      "value": "10"
+    },
+    {
+      "name": "imgproxy_allow_origin",
+      "value": "*"
+    },
+    {
+      "name": "imgproxy_enable_webp_detection",
+      "value": "true"
+    },
+    {
+      "name": "imgproxy_enforce_webp",
+      "value": "true"
+    },
+    {
+      "name": "imgproxy_use_etag",
+      "value": "true"
+    },
+    {
+      "name": "nginx_cache_levels",
+      "value": "1:2"
+    },
+    {
+      "name": "nginx_cache_keys_zone_size",
+      "value": "32m"
+    },
+    {
+      "name": "nginx_cache_max_size",
+      "value": "500m"
+    },
+    {
+      "name": "nginx_cache_inactive",
+      "value": "30d"
+    },
+    {
+      "name": "nginx_cache_use_temp_path",
+      "value": "off"
+    },
+    {
+      "name": "nginx_cache_expires",
+      "value": "30d"
+    },
+    {
+      "name": "IMGPROXY_KEY",
+      "value": "${imgproxy_key}"
+    },
+    {
+      "name": "IMGPROXY_SALT",
+      "value": "${imgproxy_salt}"
+    },
+    {
+      "name": "IMGPROXY_ENABLE_WEBP_DETECTION",
+      "value": "${imgproxy_enable_webp_detection}"
+    },
+    {
+      "name": "IMGPROXY_ENFORCE_WEBP",
+      "value": "${imgproxy_enforce_webp}"
+    },
+    {
+      "name": "IMGPROXY_TTL",
+      "value": "${imgproxy_ttl}"
+    },
+    {
+      "name": "IMGPROXY_DEVELOPMENT_ERRORS_MODE",
+      "value": "false"
+    },
+    {
+      "name": "IMGPROXY_READ_TIMEOUT",
+      "value": "10"
+    },
+    {
+      "name": "IMGPROXY_WRITE_TIMEOUT",
+      "value": "10"
+    },
+    {
+      "name": "IMGPROXY_KEEP_ALIVE_TIMEOUT",
+      "value": "10"
+    },
+    {
+      "name": "IMGPROXY_DOWNLOAD_TIMEOUT",
+      "value": "5"
+    },
+    {
+      "name": "IMGPROXY_CONCURRENCY",
+      "value": ""
+    },
+    {
+      "name": "IMGPROXY_MAX_CLIENTS",
+      "value": "${imgproxy_max_clients}"
+    },
+    {
+      "name": "IMGPROXY_SO_REUSEPORT",
+      "value": ""
+    },
+    {
+      "name": "IMGPROXY_USER_AGENT",
+      "value": ""
+    },
+    {
+      "name": "IMGPROXY_USE_ETAG",
+      "value": "${imgproxy_use_etag}"
+    },
+    {
+      "name": "IMGPROXY_QUALITY",
+      "value": "${imgproxy_quality}"
+    },
+    {
+      "name": "IMGPROXY_ALLOWED_SOURCES",
+      "value": "${imgproxy_allowed_sources}"
+    },
+    {
+      "name": "IMGPROXY_ALLOW_ORIGIN",
+      "value": "${imgproxy_allow_origin}"
+    },
+    {
+      "name": "IMGPROXY_MAX_SRC_FILE_SIZE",
+      "value": "${imgproxy_max_src_file_size}"
+    },
+    {
+      "name": "IMGPROXY_MAX_SRC_RESOLUTION",
+      "value": "${imgproxy_max_src_resolution}"
+    },
+    {
+      "name": "IMGPROXY_LOG_LEVEL",
+      "value": "${imgproxy_log_level}"
+    },
+    {
+      "name": "NGINX_CACHE_LEVELS",
+      "value": "${nginx_cache_levels}"
+    },
+    {
+      "name": "NGINX_CACHE_KEYS_ZONE_SIZE",
+      "value": "${nginx_cache_keys_zone_size}"
+    },
+    {
+      "name": "NGINX_CACHE_MAX_SIZE",
+      "value": "${nginx_cache_max_size}"
+    },
+    {
+      "name": "NGINX_CACHE_INACTIVE",
+      "value": "${nginx_cache_inactive}"
+    },
+    {
+      "name": "NGINX_CACHE_USE_TEMP_PATH",
+      "value": "${nginx_cache_use_temp_path}"
+    },
+    {
+      "name": "NGINX_CACHE_EXPIRES",
+      "value": "${nginx_cache_expires}"
+    }
+  ],
+  "web": [
+    {
+      "service": "nginx",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

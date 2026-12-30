@@ -1,0 +1,107 @@
+{
+  "slug": "joomla",
+  "name": "Joomla",
+  "description": "Joomla is a flexible open-source content management system for building websites, portals, and online applications.",
+  "category": "cms",
+  "tags": [
+    "cms",
+    "website",
+    "php",
+    "mariadb"
+  ],
+  "docs": "https://manual.joomla.org/",
+  "version": "6.1.0-apache",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/joomla",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "site_name",
+      "value": "Joomla"
+    },
+    {
+      "name": "admin_name",
+      "value": "Joomla Administrator"
+    },
+    {
+      "name": "admin_username",
+      "make": "username"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "admin_email",
+      "make": "email"
+    },
+    {
+      "name": "db_user",
+      "value": "joomla"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "db_name",
+      "value": "joomla"
+    },
+    {
+      "name": "JOOMLA_SITE_NAME",
+      "value": "${site_name}"
+    },
+    {
+      "name": "JOOMLA_ADMIN_USER",
+      "value": "${admin_name}"
+    },
+    {
+      "name": "JOOMLA_ADMIN_USERNAME",
+      "value": "${admin_username}"
+    },
+    {
+      "name": "JOOMLA_ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    },
+    {
+      "name": "JOOMLA_ADMIN_EMAIL",
+      "value": "${admin_email}"
+    },
+    {
+      "name": "JOOMLA_DB_USER",
+      "value": "${db_user}"
+    },
+    {
+      "name": "JOOMLA_DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "JOOMLA_DB_NAME",
+      "value": "${db_name}"
+    }
+  ],
+  "web": [
+    {
+      "service": "joomla",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "README.md",
+      "content": "# Joomla\n\nThis template deploys Joomla CMS with MariaDB using the official Joomla Apache image.\n\n## Access\n\n- URL: `http://${main_domain}`\n- Administrator username: the configured `admin_username` value\n- Administrator password: the generated `admin_password` value\n- Administrator email: the configured `admin_email` value\n\nThe template uses Joomla's auto-deployment environment variables so the site and administrator account are initialized on first start.\n\n## Storage\n\nThe template creates persistent volumes for:\n\n- Joomla application files at `/var/www/html`\n- MariaDB data at `/var/lib/mysql`\n\nBack up both volumes together before upgrades or migrations.\n"
+    }
+  ]
+}

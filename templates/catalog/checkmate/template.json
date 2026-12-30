@@ -1,0 +1,73 @@
+{
+  "slug": "checkmate",
+  "name": "Checkmate",
+  "description": "Checkmate is an open-source, self-hosted tool designed to track and monitor server hardware, uptime, response times, and incidents in real-time with beautiful visualizations.",
+  "category": "self-hosted",
+  "tags": [
+    "self-hosted",
+    "monitoring",
+    "uptime"
+  ],
+  "docs": "https://checkmate.so/docs",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/checkmate",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "jwt_secret",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "UPTIME_APP_API_BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}:52345/api/v1"
+    },
+    {
+      "name": "UPTIME_APP_CLIENT_HOST",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "DB_CONNECTION_STRING",
+      "value": "mongodb://mongodb:27017/uptime_db?replicaSet=rs0"
+    },
+    {
+      "name": "REDIS_URL",
+      "value": "redis://redis:6379"
+    },
+    {
+      "name": "CLIENT_HOST",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "JWT_SECRET",
+      "value": "${jwt_secret}"
+    }
+  ],
+  "web": [
+    {
+      "service": "server",
+      "port": 52345,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "files/mongo-data",
+      "content": ""
+    }
+  ],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/checkmate.yaml"
+  }
+}

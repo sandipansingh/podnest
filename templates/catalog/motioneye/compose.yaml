@@ -1,0 +1,15 @@
+# Changed by Podnest's converter from dokploy blueprints/motioneye (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  motioneye:
+    image: ghcr.io/motioneye-project/motioneye:0.44.0
+    restart: unless-stopped
+    expose:
+      - "8765"
+    environment:
+      TZ: Etc/UTC
+    volumes:
+      - motioneye-config:/etc/motioneye
+      - motioneye-media:/var/lib/motioneye
+volumes:
+  motioneye-config: null
+  motioneye-media: null

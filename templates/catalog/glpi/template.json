@@ -1,0 +1,64 @@
+{
+  "slug": "glpi",
+  "name": "Glpi",
+  "description": "GLPI (Gestionnaire Libre de Parc Informatique) is a free, open-source IT Service Management (ITSM) platform used for IT asset management, helpdesk, and service desk operations.",
+  "category": "helpdesk",
+  "tags": [
+    "helpdesk",
+    "ticketing",
+    "support",
+    "open-source"
+  ],
+  "docs": "https://help.glpi-project.org/documentation",
+  "version": "12",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/glpi.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_GLPI",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_GLPI_80",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_GLPI}"
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "make": "input",
+      "value": "glpi-db"
+    },
+    {
+      "name": "SERVICE_USER_MYSQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_ROOT",
+      "make": "password",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "glpi",
+      "port": 80,
+      "domain": "SERVICE_FQDN_GLPI",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/glpi"
+  }
+}

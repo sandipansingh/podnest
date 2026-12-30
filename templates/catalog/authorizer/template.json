@@ -1,0 +1,62 @@
+{
+  "slug": "authorizer",
+  "name": "Authorizer",
+  "description": "Authorizer is a powerful tool designed to simplify the process of user authentication and authorization in your applications. It allows you to build secure apps 10x faster with its low code tool and low-cost deployment.",
+  "category": "authentication",
+  "tags": [
+    "authentication",
+    "authorization",
+    "security"
+  ],
+  "docs": "https://docs.authorizer.dev/",
+  "version": "1.4.4",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/authorizer",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "admin_secret",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "jwt_secret",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "ADMIN_SECRET",
+      "value": "${admin_secret}"
+    },
+    {
+      "name": "JWT_SECRET",
+      "value": "${jwt_secret}"
+    }
+  ],
+  "web": [
+    {
+      "service": "authorizer",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

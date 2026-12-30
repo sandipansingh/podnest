@@ -1,0 +1,106 @@
+{
+  "slug": "flarepanel",
+  "name": "FlarePanel",
+  "description": "Open-source web and product analytics, a privacy-friendly Google Analytics and Mixpanel alternative: realtime, funnels, retention, session replay, AI crawler tracking and an MCP server. No cookies. The same project also runs serverless on Cloudflare Workers.",
+  "category": "analytics",
+  "tags": [
+    "analytics",
+    "self-hosted",
+    "privacy",
+    "open-source",
+    "mcp"
+  ],
+  "docs": "https://docs.flarepanel.dev/self-hosting/server",
+  "version": "1.0.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/flarepanel",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "cookie_secret",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "encryption_key",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "DASHBOARD_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "API_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}/api"
+    },
+    {
+      "name": "COOKIE_SECRET",
+      "value": "${cookie_secret}"
+    },
+    {
+      "name": "ENCRYPTION_KEY",
+      "value": "${encryption_key}"
+    },
+    {
+      "name": "ALLOW_REGISTRATION",
+      "value": "false"
+    },
+    {
+      "name": "SMTP_HOST",
+      "value": ""
+    },
+    {
+      "name": "SMTP_PORT",
+      "value": ""
+    },
+    {
+      "name": "SMTP_USER",
+      "value": ""
+    },
+    {
+      "name": "SMTP_PASS",
+      "value": ""
+    },
+    {
+      "name": "EMAIL_SENDER",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "dashboard",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    },
+    {
+      "service": "app",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/api"
+    }
+  ],
+  "files": [
+    {
+      "path": "clickhouse_config/flarepanel.xml",
+      "content": "<clickhouse>\n    <logger>\n        <level>warning</level>\n        <console>true</console>\n        <!-- Disable file logging entirely; rely on docker's json-file driver for stdout capture + rotation.\n             See https://github.com/ClickHouse/clickhouse-docs/issues/4255 — <console>true</console> alone\n             does NOT disable the inherited <log>/<errorlog> file paths, which can spin-loop on inode loss. -->\n        <log remove=\"remove\" />\n        <errorlog remove=\"remove\" />\n    </logger>\n    \n    <keep_alive_timeout>10</keep_alive_timeout>\n    \n    <!-- Stop all the unnecessary logging -->\n    <query_thread_log remove=\"remove\"/>\n    <query_log remove=\"remove\"/>\n    <text_log remove=\"remove\"/>\n    <trace_log remove=\"remove\"/>\n    <metric_log remove=\"remove\"/>\n    <asynchronous_metric_log remove=\"remove\"/>\n    <session_log remove=\"remove\"/>\n    <part_log remove=\"remove\"/>\n\n    <listen_host>0.0.0.0</listen_host>\n    <interserver_listen_host>0.0.0.0</interserver_listen_host>\n    <interserver_http_host>clickhouse</interserver_http_host>\n\n    <!-- Not used anymore, but kept for backwards compatibility -->\n    <macros>\n        <shard>1</shard>\n        <replica>replica1</replica>\n        <cluster>flarepanel_cluster</cluster>\n    </macros>\n</clickhouse>\n"
+    },
+    {
+      "path": "clickhouse_users/flarepanel.xml",
+      "content": "<clickhouse>\n    <profiles>\n        <default>\n            <log_queries>0</log_queries>\n            <log_query_threads>0</log_query_threads>\n        </default>\n    </profiles>\n\n    <users>\n        <default>\n            <password></password>\n            <networks>\n                <ip>::/0</ip>\n            </networks>\n            <profile>default</profile>\n            <quota>default</quota>\n        </default>\n    </users>\n</clickhouse>\n"
+    },
+    {
+      "path": "redpanda/bootstrap.yaml",
+      "content": "default_topic_partitions: 24\ndefault_topic_replications: 1\nauto_create_topics_enabled: true\nlog_compression_type: lz4\nlog_retention_ms: 172800000\n"
+    }
+  ]
+}

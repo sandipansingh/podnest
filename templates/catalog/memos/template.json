@@ -1,0 +1,47 @@
+{
+  "slug": "memos",
+  "name": "Memos",
+  "description": "Memos is a self-hosted, open-source note-taking application that allows you to create, organize, and share notes with ease. It provides a simple and effective solution for managing your notes from anywhere.",
+  "category": "productivity",
+  "tags": [
+    "productivity",
+    "notes",
+    "bookmarks"
+  ],
+  "docs": "https://www.usememos.com/docs",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/memos",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "MEMOS_MODE",
+      "value": "prod"
+    },
+    {
+      "name": "MEMOS_PORT",
+      "value": "5230"
+    }
+  ],
+  "web": [
+    {
+      "service": "memos",
+      "port": 5230,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/memos.yaml"
+  }
+}

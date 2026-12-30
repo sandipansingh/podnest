@@ -1,0 +1,79 @@
+{
+  "slug": "alarik",
+  "name": "Alarik",
+  "description": "Alarik is a high-performance, S3-compatible object storage.",
+  "category": "storage",
+  "tags": [
+    "storage",
+    "s3",
+    "object-storage"
+  ],
+  "docs": "https://alarik.io/docs",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/alarik",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "console_domain",
+      "make": "domain"
+    },
+    {
+      "name": "api_domain",
+      "make": "domain"
+    },
+    {
+      "name": "API_BASE_URL",
+      "value": "${PODNEST_SCHEME}://${api_domain}"
+    },
+    {
+      "name": "CONSOLE_BASE_URL",
+      "value": "${PODNEST_SCHEME}://${console_domain}"
+    },
+    {
+      "name": "ADMIN_USERNAME",
+      "value": "alarik"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "ADMIN_PASSWORD",
+      "value": "${PODNEST_1}"
+    },
+    {
+      "name": "PODNEST_2",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "JWT",
+      "value": "${PODNEST_2}"
+    },
+    {
+      "name": "ALLOW_ACCOUNT_CREATION",
+      "value": "false"
+    }
+  ],
+  "web": [
+    {
+      "service": "alarik",
+      "port": 8080,
+      "domain": "api_domain",
+      "path": "/"
+    },
+    {
+      "service": "console",
+      "port": 3000,
+      "domain": "console_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

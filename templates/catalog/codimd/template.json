@@ -1,0 +1,83 @@
+{
+  "slug": "codimd",
+  "name": "Codimd",
+  "description": "Realtime collaborative markdown notes on all platforms",
+  "category": "productivity",
+  "tags": [
+    "markdown",
+    "md",
+    "editor",
+    "opensource",
+    "collaborative",
+    "realtime-collaboration",
+    "notes"
+  ],
+  "docs": "https://hackmd.io/c/codimd-documentation",
+  "version": "2.6.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/codimd.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_CODIMD",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_CODIMD_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_CODIMD}"
+    },
+    {
+      "name": "CMD_PROTOCOL_USESSL",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "SERVICE_PASSWORD_SESSIONSECRET",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "CMD_USECDN",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input",
+      "value": "codimd-db"
+    },
+    {
+      "name": "CMD_EMAIL",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "CMD_ALLOW_EMAIL_REGISTER",
+      "make": "input",
+      "value": "true"
+    }
+  ],
+  "web": [
+    {
+      "service": "codimd",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_CODIMD",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

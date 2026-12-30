@@ -1,0 +1,17 @@
+# Changed by Podnest's converter from dokploy blueprints/gopeed (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  gopeed:
+    image: liwei2633/gopeed:v2.0.0
+    restart: unless-stopped
+    environment:
+      - GOPEED_USERNAME=${GOPEED_USERNAME}
+      - GOPEED_PASSWORD=${GOPEED_PASSWORD}
+      - GOPEED_WHITEDOWNLOADDIRS=/app/Downloads,/app/Downloads/*
+    expose:
+      - "9999"
+    volumes:
+      - gopeed-downloads:/app/Downloads
+      - gopeed-storage:/app/storage
+volumes:
+  gopeed-downloads: null
+  gopeed-storage: null

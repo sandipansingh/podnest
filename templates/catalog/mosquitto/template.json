@@ -1,0 +1,65 @@
+{
+  "slug": "mosquitto",
+  "name": "Mosquitto",
+  "description": "Mosquitto is lightweight and suitable for use on all devices, from low-power single-board computers to full servers.",
+  "category": "messaging",
+  "tags": [
+    "mosquitto",
+    "mqtt",
+    "open-source"
+  ],
+  "docs": "https://mosquitto.org/documentation/",
+  "version": "2.1.2-alpine",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/mosquitto.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_MOSQUITTO",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_MOSQUITTO_1883",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_MOSQUITTO}"
+    },
+    {
+      "name": "SERVICE_USER_MOSQUITTO",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MOSQUITTO",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "REQUIRE_CERTIFICATE",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "ALLOW_ANONYMOUS",
+      "make": "input",
+      "value": "true"
+    }
+  ],
+  "web": [
+    {
+      "service": "mosquitto",
+      "port": 1883,
+      "domain": "SERVICE_FQDN_MOSQUITTO",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/mosquitto"
+  }
+}

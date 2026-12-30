@@ -1,0 +1,66 @@
+{
+  "slug": "kanbn",
+  "name": "Kanbn",
+  "description": "The open-source project management alternative to Trello.",
+  "category": "collaboration",
+  "tags": [
+    "collaboration",
+    "project-management",
+    "kanban-board",
+    "task-management"
+  ],
+  "docs": "https://docs.kan.bn/",
+  "version": "0.6.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/kanbn",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "better_auth_secret",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "NEXT_PUBLIC_BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "BETTER_AUTH_SECRET",
+      "value": "${better_auth_secret}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "POSTGRES_URL",
+      "value": "postgresql://kan:${postgres_password}@postgres:5432/kan_db"
+    },
+    {
+      "name": "NEXT_PUBLIC_ALLOW_CREDENTIALS",
+      "value": "true"
+    }
+  ],
+  "web": [
+    {
+      "service": "kanbn",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

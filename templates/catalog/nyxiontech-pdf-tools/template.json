@@ -1,0 +1,37 @@
+{
+  "slug": "nyxiontech-pdf-tools",
+  "name": "Nyxiontech PDF Tools",
+  "description": "25 PDF and image tools that run entirely in the browser. No backend, so documents are never uploaded to the server.",
+  "category": "pdf",
+  "tags": [
+    "pdf",
+    "ocr",
+    "privacy",
+    "productivity",
+    "utility"
+  ],
+  "docs": "https://tools.nyxiontech.com/guides",
+  "version": "1.2.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/nyxiontech-pdf-tools",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "nyxiontech-pdf-tools",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,105 @@
+{
+  "slug": "ollama-chat-tone",
+  "name": "Ollama Chat Tone",
+  "description": "Self-contained Ollama chat client with local auth, streaming responses, and per-user conversations.",
+  "category": "chatbot",
+  "tags": [
+    "chatbot",
+    "ai",
+    "ollama",
+    "docker"
+  ],
+  "docs": "https://hub.docker.com/r/billnice250/chattone",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/ollama-chat-tone",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "session_secret",
+      "value": "change-me......32charsOrMore"
+    },
+    {
+      "name": "ollama_url",
+      "value": "http://your-ollama-host:11434"
+    },
+    {
+      "name": "ollama_timeout",
+      "value": "5"
+    },
+    {
+      "name": "default_model",
+      "value": "llama3.2"
+    },
+    {
+      "name": "basic_auth_user",
+      "value": "admin"
+    },
+    {
+      "name": "basic_auth_password",
+      "value": "change-me"
+    },
+    {
+      "name": "APP_NAME",
+      "value": "Ollama Chat Tone"
+    },
+    {
+      "name": "ADDR",
+      "value": ":8080"
+    },
+    {
+      "name": "SESSION_SECRET",
+      "value": "${session_secret}"
+    },
+    {
+      "name": "DB_PATH",
+      "value": "/data/app.db"
+    },
+    {
+      "name": "OLLAMA_URL",
+      "value": "${ollama_url}"
+    },
+    {
+      "name": "OLLAMA_TIMEOUT",
+      "value": "${ollama_timeout}"
+    },
+    {
+      "name": "DEFAULT_MODEL",
+      "value": "${default_model}"
+    },
+    {
+      "name": "OPEN_BROWSER",
+      "value": "false"
+    },
+    {
+      "name": "BASIC_AUTH_USER",
+      "value": "${basic_auth_user}"
+    },
+    {
+      "name": "BASIC_AUTH_PASSWORD",
+      "value": "${basic_auth_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "ollama-chat-tone",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "data/app.db",
+      "content": ""
+    }
+  ]
+}

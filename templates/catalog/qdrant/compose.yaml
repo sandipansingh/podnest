@@ -1,0 +1,19 @@
+# Changed by Podnest's converter from coolify templates/compose/qdrant.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.20.1
+    environment:
+      SERVICE_URL_QDRANT_6333: ${SERVICE_URL_QDRANT_6333}
+      QDRANT__SERVICE__API_KEY: ${SERVICE_PASSWORD_QDRANTAPIKEY}
+    volumes:
+      - qdrant-storage:/qdrant/storage
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1
+      interval: 5s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+volumes:
+  qdrant-storage: null

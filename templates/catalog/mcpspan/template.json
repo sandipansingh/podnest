@@ -1,0 +1,71 @@
+{
+  "slug": "mcpspan",
+  "name": "mcpspan",
+  "description": "mcpspan is open-source analytics for MCP servers: which tools agents call, how often they fail and why, which clients call them, and how fast they answer. Add one line with an SDK in any of eight languages, or none at all behind its proxy, and see it in the dashboard. Parameter values never leave your server.",
+  "category": "analytics",
+  "tags": [
+    "analytics",
+    "monitoring",
+    "mcp"
+  ],
+  "docs": "https://mcpspan.com/docs/self-hosting/",
+  "version": "0.17.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/mcpspan",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "api_domain",
+      "make": "domain"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${PODNEST_1}"
+    },
+    {
+      "name": "PODNEST_2",
+      "make": "base64",
+      "length": 48
+    },
+    {
+      "name": "API_KEY_SECRET",
+      "value": "${PODNEST_2}"
+    },
+    {
+      "name": "MCPSPAN_INGEST_URL",
+      "value": "${PODNEST_SCHEME}://${api_domain}"
+    },
+    {
+      "name": "MCPSPAN_DASHBOARD_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "dashboard",
+      "port": 6270,
+      "domain": "main_domain",
+      "path": "/"
+    },
+    {
+      "service": "api",
+      "port": 6271,
+      "domain": "api_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

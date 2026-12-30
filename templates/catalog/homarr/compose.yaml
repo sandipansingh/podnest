@@ -1,0 +1,22 @@
+# Changed by Podnest's converter from coolify templates/compose/homarr.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  homarr:
+    image: ghcr.io/homarr-labs/homarr:v2.13.1
+    environment:
+      SERVICE_URL_HOMARR_7575: ${SERVICE_URL_HOMARR_7575}
+      BASE_URL: ${SERVICE_URL_HOMARR}
+      SECRET_ENCRYPTION_KEY: ${SERVICE_HEX_64_HOMARR}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./files/homarr/appdata:/appdata
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - --spider
+        - http://127.0.0.1:7575
+      interval: 5s
+      timeout: 20s
+      retries: 10
+    restart: unless-stopped

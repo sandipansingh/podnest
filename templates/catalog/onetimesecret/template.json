@@ -1,0 +1,79 @@
+{
+  "slug": "onetimesecret",
+  "name": "Onetimesecret",
+  "description": "Share sensitive information securely with self-destructing links that are only viewable once.",
+  "category": "security",
+  "tags": [
+    "auth",
+    "password",
+    "secret",
+    "secure"
+  ],
+  "docs": "https://docs.onetimesecret.com",
+  "version": "v0.26.19",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/onetimesecret.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_ONETIMESECRET",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_ONETIMESECRET_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ONETIMESECRET}"
+    },
+    {
+      "name": "AUTH_AUTOVERIFY",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "AUTH_SIGNUP",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "COLONEL",
+      "make": "input",
+      "value": "admin@example.com"
+    },
+    {
+      "name": "HOST",
+      "make": "input",
+      "value": "localhost"
+    },
+    {
+      "name": "SERVICE_PASSWORD_REDIS",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SERVICE_PASSWORD_ONETIMESECRET",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "SSL",
+      "make": "input",
+      "value": "false"
+    }
+  ],
+  "web": [
+    {
+      "service": "onetimesecret",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_ONETIMESECRET",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/onetimesecret"
+  }
+}

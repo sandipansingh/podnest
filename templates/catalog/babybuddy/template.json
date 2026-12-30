@@ -1,0 +1,45 @@
+{
+  "slug": "babybuddy",
+  "name": "Babybuddy",
+  "description": "It helps parents track their baby's daily activities, growth, and health with ease.",
+  "category": "productivity",
+  "tags": [
+    "baby",
+    "parents",
+    "health",
+    "growth",
+    "activities"
+  ],
+  "docs": "https://docs.baby-buddy.net",
+  "version": "2.11.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/babybuddy.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_BABYBUDDY",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_BABYBUDDY",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_BABYBUDDY}"
+    }
+  ],
+  "web": [
+    {
+      "service": "babybuddy",
+      "port": 8000,
+      "domain": "SERVICE_FQDN_BABYBUDDY",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/babybuddy"
+  }
+}

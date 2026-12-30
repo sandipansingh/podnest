@@ -1,0 +1,117 @@
+{
+  "slug": "n8n-runner-postgres-ollama",
+  "name": "n8n + Worker + Runner with Redis/Postgres and Ollama",
+  "description": "n8n is an open source low-code platform for automating workflows and integrations with PostgreSQL database and Ollama AI model.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "automation",
+    "workflow",
+    "low-code",
+    "postgres",
+    "ollama"
+  ],
+  "docs": "https://docs.n8n.io/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/n8n-runner-postgres-ollama",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_user",
+      "make": "username"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "postgres_db",
+      "value": "n8n"
+    },
+    {
+      "name": "n8n_encryption_key",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "n8n_runner_secret",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "N8N_HOST",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "N8N_PORT",
+      "value": "5678"
+    },
+    {
+      "name": "N8N_RUNNERS_SECRET",
+      "value": "${n8n_runner_secret}"
+    },
+    {
+      "name": "PROXY_HOPS",
+      "value": "0"
+    },
+    {
+      "name": "ENCRYPTION_KEY",
+      "value": "${n8n_encryption_key}"
+    },
+    {
+      "name": "GENERIC_TIMEZONE",
+      "value": "Europe/Berlin"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "${postgres_db}"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "${postgres_user}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "OLLAMA_HOST",
+      "value": "http://ollama:11434"
+    },
+    {
+      "name": "SMTP_HOST",
+      "value": ""
+    },
+    {
+      "name": "SMTP_PORT",
+      "value": "587"
+    },
+    {
+      "name": "SMTP_USER",
+      "value": ""
+    },
+    {
+      "name": "SMTP_PASS",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "n8n",
+      "port": 5678,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

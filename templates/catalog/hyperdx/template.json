@@ -1,0 +1,62 @@
+{
+  "slug": "hyperdx",
+  "name": "HyperDX",
+  "description": "HyperDX searches and visualizes logs, traces, metrics, and session replays. Includes ClickHouse, MongoDB, and the ClickStack OpenTelemetry collector.",
+  "category": "monitoring",
+  "tags": [
+    "monitoring",
+    "logging",
+    "observability"
+  ],
+  "docs": "https://clickhouse.com/docs/use-cases/observability/clickstack",
+  "version": "2.38.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/hyperdx",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "session_secret",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "clickhouse_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "HYPERDX_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "SESSION_SECRET",
+      "value": "${session_secret}"
+    },
+    {
+      "name": "CLICKHOUSE_PASSWORD",
+      "value": "${clickhouse_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "hyperdx",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "clickhouse-config.xml",
+      "content": "<clickhouse>\n  <logger>\n    <level>warning</level>\n  </logger>\n  <custom_settings_prefixes>hyperdx</custom_settings_prefixes>\n  <max_server_memory_usage>2147483648</max_server_memory_usage>\n  <mark_cache_size>134217728</mark_cache_size>\n  <uncompressed_cache_size>67108864</uncompressed_cache_size>\n</clickhouse>\n"
+    }
+  ]
+}

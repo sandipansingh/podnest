@@ -1,0 +1,26 @@
+# Changed by Podnest's converter from dokploy blueprints/mikrotik (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  mikrotik:
+    image: ghcr.io/ramezhany/mikrotik-chr-containerized:7.20.4
+    privileged: true
+    restart: unless-stopped
+    mem_limit: 4g
+    cpus: 4
+    environment:
+      - QEMU_RAM=4096
+      - QEMU_CPUS=4
+      - DISK_SIZE=1G
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun
+    volumes:
+      - mikrotik_data:/routeros/data
+    ports:
+      - 8291:8291
+      - 8728:8728
+      - 808:80
+      - 322:22
+      - 1010:443
+volumes:
+  mikrotik_data: null
