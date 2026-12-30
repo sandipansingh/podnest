@@ -5,6 +5,7 @@
 //! shares with nobody but Caddy. Caddy needs `Tunnel::tls` for its sites then.
 
 mod cloudflare;
+mod follow;
 
 use std::{collections::HashMap, net::Ipv4Addr, sync::Arc, time::Duration};
 
@@ -22,10 +23,11 @@ use bollard::{
     },
 };
 use futures_util::TryStreamExt;
-use podnest_actions::areas::tunnel::find_token;
+use podnest_actions::areas::tunnel::{TunnelState, find_token};
 use podnest_core::{Error, OrInternal, Result, Secret};
 
 pub use cloudflare::{Cloudflare, NewTunnel, Pointed};
+pub use follow::Follower;
 
 use crate::{
     host::{Host, MANAGED},
@@ -43,14 +45,7 @@ const STATUS_ADDRESS: &str = "127.0.0.1:20241";
 /// Visitors may finish their requests before it stops.
 const GRACE: Duration = Duration::from_secs(10);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TunnelState {
-    Off,
-    /// It runs, but Cloudflare has not accepted it, or cannot be reached.
-    Connecting,
-    Connected,
-}
-
+#[derive(Clone)]
 pub struct Tunnel {
     host: Arc<dyn Host>,
     caddy: Caddy,
@@ -75,6 +70,11 @@ impl Tunnel {
     /// What Caddy needs to know while the tunnel is on, for `Caddy::apply`.
     pub fn tls(&self) -> Tls {
         Tls::Tunnel { from: self.address(6) }
+    }
+
+    /// Where the tunnel sends all visitors.
+    fn origin(&self) -> String {
+        format!("http://{}:80", self.caddy.container())
     }
 
     /// Makes sure the tunnel runs with this token, and that it reaches Caddy. Doing it again

@@ -32,6 +32,10 @@ impl Caddy {
         Self { container: name.into(), ..self }
     }
 
+    pub(crate) fn container(&self) -> &str {
+        &self.container
+    }
+
     /// Makes these the only sites. If it fails, the sites from before stay as they were.
     pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
         self.load(&config(sites, tls)?).await

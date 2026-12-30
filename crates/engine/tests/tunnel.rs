@@ -12,16 +12,25 @@ use std::{
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use podnest_actions::{
+    Cx, LOCAL_SERVER,
+    areas::tunnel::{self, Login, Status, SwitchTunnelOff, SwitchTunnelOn, TunnelState},
+    run,
+    testing::Team,
+};
 use podnest_core::{Config, Secret};
+use podnest_db::testing::both;
 use podnest_engine::{
     host::LocalHost,
     routes::{Caddy, Site, SiteTarget},
-    tunnel::{Tunnel, TunnelState},
+    tunnel::{Follower, Tunnel},
 };
 use tokio::time::sleep;
 
+mod account;
 mod edge;
 
+use account::Account;
 use edge::Edge;
 
 const CADDY: &str = "caddy:2.11.9-alpine";
@@ -318,4 +327,107 @@ async fn a_wrong_token_is_refused_before_anything_starts() {
     let command = format!("sudo cloudflared service install {}", token("one").expose());
     world.tunnel.switch_on(&command.into()).await.unwrap();
     world.wait_until_connected().await;
+}
+
+async fn switch_on(cx: &Cx, team: &Team, api_token: &str) {
+    let login = Login::Account { api_token: api_token.into() };
+    run(cx, &team.owner, SwitchTunnelOn { server_id: LOCAL_SERVER.into(), login }).await.unwrap();
+}
+
+async fn switch_off(cx: &Cx, team: &Team) {
+    run(cx, &team.owner, SwitchTunnelOff { server_id: LOCAL_SERVER.into() }).await.unwrap();
+}
+
+/// Looks again and again, as engine does, until the tunnel is connected.
+async fn follow_until_connected(follower: &Follower, cx: &Cx) -> Status {
+    for _ in 0..100 {
+        let status = follower.look(cx).await.unwrap();
+        if status.state == TunnelState::Connected {
+            return status;
+        }
+        sleep(Duration::from_millis(200)).await;
+    }
+    panic!("the tunnel does not connect");
+}
+
+/// From the switch in the dashboard to a visited site, and back to nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn engine_follows_the_switch() {
+    both(|db| async move {
+        let world = World::new().await;
+        let (cx, team) = Team::new(db).await;
+        let account = Account::start(token("open sesame").expose()).await;
+        let config = Config {
+            dashboard_domain: Some("panel.shop.test".into()),
+            apps_domain: Some("shop.test".into()),
+            ..Config::default()
+        };
+        let follower = Follower::new(world.tunnel.clone(), &config).with_api(&account.address());
+
+        // Never switched on: nothing is asked, made or started.
+        assert_eq!(follower.look(&cx).await.unwrap(), Status::default());
+        assert_eq!((account.requests().await, world.left()), (0, String::new()));
+
+        switch_on(&cx, &team, "hunter2").await;
+        let status = follow_until_connected(&follower, &cx).await;
+        assert_eq!(status.problems, []);
+        assert_eq!(account.hosts(), ["*.shop.test", "panel.shop.test"]);
+        assert_eq!(account.origin().unwrap(), format!("http://{}-caddy:80", world.id));
+        assert_eq!(world.edge.visit("shop.test", "/", &[]).await.status, 200);
+        assert_eq!(tunnel::status(cx.db.read()).await.unwrap(), status);
+
+        // When all is well, Cloudflare is left alone.
+        let before = account.requests().await;
+        follower.look(&cx).await.unwrap();
+        assert_eq!(account.requests().await, before);
+
+        switch_off(&cx, &team).await;
+        assert_eq!(follower.look(&cx).await.unwrap(), Status::default());
+        assert_eq!(world.left(), "");
+        assert!(account.hosts().is_empty() && account.origin().is_none());
+        let before = account.requests().await;
+        follower.look(&cx).await.unwrap();
+        assert_eq!(account.requests().await, before);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn problems_at_cloudflare_are_shown_and_solved() {
+    both(|db| async move {
+        let world = World::new().await;
+        let (cx, team) = Team::new(db).await;
+        let account = Account::start(token("one").expose()).await;
+        let config = Config {
+            dashboard_domain: Some("panel.shop.test".into()),
+            apps_domain: Some("apps.shop.test".into()),
+            ..Config::default()
+        };
+        let follower = Follower::new(world.tunnel.clone(), &config).with_api(&account.address());
+
+        switch_on(&cx, &team, "wrong").await;
+        let status = follower.look(&cx).await.unwrap();
+        assert_eq!(status.problems.len(), 1);
+        assert!(status.problems[0].message.contains("refused this token"), "{status:?}");
+        assert_eq!(world.left(), "");
+
+        // The right token, but one address is in use elsewhere, and one has no certificate.
+        switch_on(&cx, &team, "hunter2").await;
+        account.add_foreign_record("panel.shop.test");
+        let status = follow_until_connected(&follower, &cx).await;
+        let hosts: Vec<_> = status.problems.iter().map(|problem| problem.host.as_deref()).collect();
+        assert_eq!(hosts, [Some("panel.shop.test"), Some("*.apps.shop.test")]);
+        assert!(status.problems[1].message.contains("certificate"), "{status:?}");
+
+        account.remove_foreign_record("panel.shop.test");
+        let status = follower.look(&cx).await.unwrap();
+        assert_eq!(status.problems.len(), 1, "{status:?}");
+
+        // The token was deleted at Cloudflare. Switching off still works here.
+        account.forget_token();
+        switch_off(&cx, &team).await;
+        assert_eq!(follower.look(&cx).await.unwrap(), Status::default());
+        assert_eq!(world.left(), "");
+    })
+    .await;
 }

@@ -26,6 +26,40 @@ pub use token::find as find_token;
 /// Its row in `settings`. The value says whether it is on, the sealed value holds the `Login`.
 pub const SETTING: &str = "tunnel";
 
+/// The row that `engine` writes the `Status` to, for `web`, which cannot ask Docker.
+pub const STATUS: &str = "tunnel.status";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TunnelState {
+    #[default]
+    Off,
+    /// It runs, but Cloudflare has not accepted it, or cannot be reached.
+    Connecting,
+    Connected,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Status {
+    pub state: TunnelState,
+    pub problems: Vec<Problem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Problem {
+    /// Empty if it is about the whole tunnel.
+    pub host: Option<String>,
+    pub message: String,
+}
+
+/// What the last look found.
+pub async fn status(db: &impl ConnectionTrait) -> Result<Status> {
+    match row(db, STATUS).await?.and_then(|row| row.value) {
+        Some(value) => serde_json::from_value(value.0).internal(),
+        None => Ok(Status::default()),
+    }
+}
+
 /// How to use a person's Cloudflare account.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -64,13 +98,13 @@ impl Login {
 
 /// What the tunnel should use, or nothing if it should be off.
 pub async fn wanted(cx: &Cx) -> Result<Option<Login>> {
-    let row = row(cx.db.read()).await?;
+    let row = row(cx.db.read(), SETTING).await?;
     if is_on(row.as_ref()) { login(cx, row.as_ref()) } else { Ok(None) }
 }
 
 /// Whether it should be on, and how: `{"on": true, "through": "account"}`. It holds no secret.
 pub async fn describe(db: &impl ConnectionTrait) -> Result<Value> {
-    let row = row(db).await?;
+    let row = row(db, SETTING).await?;
     Ok(shown(row.and_then(|row| row.value).as_ref()))
 }
 
@@ -82,8 +116,8 @@ fn described(login: Option<&Login>) -> Value {
     json!({ "on": login.is_some(), "through": login.map(Login::kind) })
 }
 
-async fn row(db: &impl ConnectionTrait) -> Result<Option<settings::Model>> {
-    Ok(settings::Entity::find().filter(settings::Column::Key.eq(SETTING)).one(db).await?)
+async fn row(db: &impl ConnectionTrait, key: &str) -> Result<Option<settings::Model>> {
+    Ok(settings::Entity::find().filter(settings::Column::Key.eq(key)).one(db).await?)
 }
 
 fn is_on(row: Option<&settings::Model>) -> bool {
@@ -149,7 +183,7 @@ fn check_server(server_id: &str) -> Result<()> {
 
 /// How to get back to what is saved now. `new` is what the change leaves behind.
 async fn undo_to_now(cx: &Cx, tx: &WriteTx, server_id: &str, new: Option<&Login>) -> Result<Undo> {
-    let row = row(&**tx).await?;
+    let row = row(&**tx, SETTING).await?;
     let old = if is_on(row.as_ref()) { login(cx, row.as_ref())? } else { None };
     let (action, args) = match old {
         Some(login) => (SwitchTunnelOn::NAME, json!({ "server_id": server_id, "login": login })),

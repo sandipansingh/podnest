@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use podnest_core::{Error, OrInternal, Result, Secret};
 use reqwest::{Client, Method, RequestBuilder, StatusCode, Url, redirect::Policy};
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 const API: &str = "https://api.cloudflare.com/client/v4";
@@ -18,11 +18,12 @@ pub struct Cloudflare {
 }
 
 /// What Podnest keeps about a tunnel it made.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NewTunnel {
     pub account_id: String,
     pub id: String,
     /// For `Tunnel::switch_on`.
+    #[serde(with = "podnest_core::secret::for_sealing")]
     pub token: Secret,
 }
 
@@ -85,7 +86,7 @@ impl Cloudflare {
         Self::at(API, token)
     }
 
-    fn at(api: &str, token: Secret) -> Result<Self> {
+    pub(super) fn at(api: &str, token: Secret) -> Result<Self> {
         let client = Client::builder()
             .user_agent(concat!("Podnest/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(30))
