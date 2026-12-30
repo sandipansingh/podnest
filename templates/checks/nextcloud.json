@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "35.0.3",
+  "checked_at": "2026-12-30T22:30:04.625Z",
+  "seconds": 0,
+  "reason": "not tested: this machine's network blocks lscr.io"
+}
