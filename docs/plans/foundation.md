@@ -342,7 +342,7 @@ pub fn all() -> Vec<ProviderInfo>;                         // what GET /provider
 | `dns` | `DnsProvider` | `zones() -> Vec<Zone>`, `put(&Zone, &Record)`, `remove(&Zone, &Record)` | `cloudflare` |
 | `secret_stores` | `SecretStore` | `read(path: &str) -> Secret` | `vault` |
 | `log_sinks` | `LogSink` | `send(&[LogLine])` | `loki` |
-| `databases` | `DatabaseEngine` | not async: `container(&DbSpec) -> ContainerSpec`, `ready() / dump() / restore() / check() / set_password() -> Vec<String>`, `url(&DbSpec) -> Secret` | `postgres` |
+| `databases` | `DatabaseEngine` | not async: `supports_tls() -> bool`, `container(&DbSpec) -> Result<ContainerSpec>`, `ready() / dump() / restore() / check() / set_password() -> Vec<String>`, `url(&DbSpec) -> Secret` | `postgres` |
 | `git` | `GitHost` | `repos()`, `branches(repo)`, `clone_url(repo) -> Secret`, `read_hook(headers, body) -> Option<Push>`, `report(&CommitStatus)` | `plain` (any Git address) |
 | `backup_stores` | `BackupStore` | `put(name, stream) -> u64`, `get(name) -> stream`, `remove(name)`, `list() -> Vec<StoredFile>` | `local` |
 | `clouds` | `CloudProvider` | `options() -> CloudOptions`, `create(&NewServer) -> CloudServer`, `state(id) -> CloudServer`, `remove(id)` | `hetzner` |

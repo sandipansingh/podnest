@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use podnest_core::{ContainerSpec, Mount, Secret};
+use podnest_core::{ContainerSpec, Mount, Result, Secret};
 use url::Url;
 
 use super::{DatabaseEngine, DbSpec};
@@ -44,6 +44,23 @@ SQL
 /// Reads every row, and throws the result away.
 const CHECK: &str = r#"exec pg_dump -U "$1" -d "$2" > /dev/null"#;
 
+/// Runs as root before the image's own start, which then changes to the user `postgres`. The files
+/// are not in the volume, so they are never copied with the data.
+const START_WITH_TLS: &str = r#"
+set -e
+folder=/etc/podnest-tls
+mkdir -p "$folder"
+(
+    umask 077
+    printf '%s\n' "$PODNEST_TLS_CERT" > "$folder/cert.pem"
+    printf '%s\n' "$PODNEST_TLS_KEY" > "$folder/key.pem"
+)
+chown -R postgres "$folder"
+unset PODNEST_TLS_CERT PODNEST_TLS_KEY
+exec docker-entrypoint.sh postgres -c ssl=on \
+    -c ssl_cert_file="$folder/cert.pem" -c ssl_key_file="$folder/key.pem"
+"#;
+
 impl Postgres {
     fn script(script: &str, name: &str, db: &DbSpec) -> Vec<String> {
         ["sh", "-c", script, name, &db.username, &db.database].map(String::from).into()
@@ -68,15 +85,26 @@ impl DatabaseEngine for Postgres {
         5432
     }
 
-    fn container(&self, db: &DbSpec) -> ContainerSpec {
-        ContainerSpec {
+    fn supports_tls(&self) -> bool {
+        true
+    }
+
+    fn container(&self, db: &DbSpec) -> Result<ContainerSpec> {
+        let mut env = BTreeMap::from([
+            ("POSTGRES_USER".into(), Secret::from(&*db.username)),
+            ("POSTGRES_PASSWORD".into(), db.password.clone()),
+            ("POSTGRES_DB".into(), Secret::from(&*db.database)),
+        ]);
+        let command = db.tls.as_ref().map(|tls| {
+            env.insert("PODNEST_TLS_CERT".into(), Secret::from(&*tls.cert));
+            env.insert("PODNEST_TLS_KEY".into(), tls.key.clone());
+            ["sh", "-c", START_WITH_TLS].map(String::from).into()
+        });
+        Ok(ContainerSpec {
             name: db.name.clone(),
             image: format!("postgres:{}", db.version),
-            env: BTreeMap::from([
-                ("POSTGRES_USER".into(), Secret::from(&*db.username)),
-                ("POSTGRES_PASSWORD".into(), db.password.clone()),
-                ("POSTGRES_DB".into(), Secret::from(&*db.database)),
-            ]),
+            env,
+            command,
             environment_id: db.environment_id.clone(),
             mounts: vec![Mount {
                 source: db.volume.clone(),
@@ -87,7 +115,7 @@ impl DatabaseEngine for Postgres {
             cpu_milli: db.cpu_milli,
             restart: true,
             ..Default::default()
-        }
+        })
     }
 
     fn ready(&self, db: &DbSpec) -> Vec<String> {
@@ -140,7 +168,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::databases::sample;
+    use crate::databases::{Tls, sample};
 
     #[test]
     fn the_data_is_kept_where_each_version_puts_it() {
@@ -150,7 +178,7 @@ mod tests {
             ("18", "/var/lib/postgresql"),
             ("19-alpine", "/var/lib/postgresql"),
         ] {
-            let spec = Postgres.container(&sample(version));
+            let spec = Postgres.container(&sample(version)).unwrap();
             assert_eq!(spec.image, format!("postgres:{version}"));
             assert_eq!(spec.mounts[0].source, "vol_1");
             assert_eq!(spec.mounts[0].target, target, "{version}");
@@ -170,13 +198,13 @@ mod tests {
 
     impl Container {
         fn start(db: &DbSpec) -> Self {
-            let spec = Postgres.container(db);
+            let spec = Postgres.container(db).unwrap();
             let mut docker = Command::new("docker");
             docker.args(["run", "-d", "--rm", "--tmpfs", &spec.mounts[0].target]);
             for (name, value) in &spec.env {
                 docker.arg("-e").arg(format!("{name}={}", value.expose()));
             }
-            let out = docker.arg(&spec.image).output().unwrap();
+            let out = docker.arg(&spec.image).args(spec.command.iter().flatten()).output().unwrap();
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             let container = Self(String::from_utf8(out.stdout).unwrap().trim().to_owned());
             for _ in 0..120 {
@@ -271,6 +299,61 @@ mod tests {
             let text = String::from_utf8_lossy(&out.stderr);
             assert!(text.contains("missing"), "{text}");
             assert!(!text.contains(missing.password.expose()));
+        }
+    }
+
+    #[test]
+    fn a_database_without_tls_starts_as_the_image_does() {
+        let spec = Postgres.container(&sample("17")).unwrap();
+        assert_eq!(spec.command, None);
+        assert!(!spec.env.keys().any(|name| name.contains("TLS")));
+    }
+
+    /// A certificate that signs itself, only for this test.
+    fn certificate(image: &str) -> Tls {
+        let out = Command::new("docker")
+            .args(["run", "--rm", "--entrypoint", "sh", image, "-c"])
+            .arg(
+                "openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=shop-db \\
+                 -keyout /tmp/key -out /tmp/cert 2>/dev/null && cat /tmp/cert /tmp/key",
+            )
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8(out.stdout).unwrap();
+        let (cert, key) = text.split_at(text.rfind("-----BEGIN").unwrap());
+        Tls { cert: cert.into(), key: Secret::from(key) }
+    }
+
+    #[test]
+    fn postgres_answers_with_tls_and_without() {
+        for version in ["17-alpine", "17"] {
+            let tls = certificate("postgres:17");
+            let db = DbSpec { tls: Some(tls.clone()), ..sample(version) };
+            let container = Container::start(&db);
+            let asks = |mode: &str| {
+                let sql = "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()";
+                let out = Command::new("docker")
+                    .args(["exec", "-e", &format!("PGSSLMODE={mode}"), "-e"])
+                    .arg(format!("PGPASSWORD={}", db.password.expose()))
+                    .args([&container.0, "sh", "-c"])
+                    .arg(r#"psql -XAt -h "$(hostname -i)" -U shop -d shop -c "$1""#)
+                    .args(["query", sql])
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+                String::from_utf8(out.stdout).unwrap().trim().to_owned()
+            };
+            assert_eq!(asks("require"), "t", "{version}");
+            assert_eq!(asks("disable"), "f", "{version}");
+
+            // Only the database's user can read the key, and the database does not keep it around.
+            let show = |script: &str| {
+                let command = ["sh", "-c", script].map(String::from);
+                String::from_utf8(container.ok(&command, b"")).unwrap().trim().to_owned()
+            };
+            assert_eq!(show("stat -c '%U %a' /etc/podnest-tls/key.pem"), "postgres 600");
+            assert_eq!(show("su postgres -c 'grep -c PODNEST_TLS /proc/1/environ || true'"), "0");
         }
     }
 }
