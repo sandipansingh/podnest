@@ -1,0 +1,39 @@
+# Changed by Podnest's converter from dokploy blueprints/planka (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  planka:
+    image: ghcr.io/plankanban/planka:2.3.1
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - BASE_URL=${APP_URL}
+      - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/planka
+      - SECRET_KEY=${SECRET_KEY}
+      - TRUST_PROXY=true
+      - DEFAULT_ADMIN_EMAIL=admin@planka.local
+      - DEFAULT_ADMIN_PASSWORD=${DEFAULT_ADMIN_PASSWORD}
+      - DEFAULT_ADMIN_NAME=Admin
+      - DEFAULT_ADMIN_USERNAME=admin
+    volumes:
+      - planka_data:/app/data
+    expose:
+      - "1337"
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      - POSTGRES_DB=planka
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U postgres -d planka
+      interval: 10s
+      timeout: 5s
+      retries: 5
+volumes:
+  planka_data: null
+  pgdata: null

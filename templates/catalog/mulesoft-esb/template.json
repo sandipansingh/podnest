@@ -1,0 +1,73 @@
+{
+  "slug": "mulesoft-esb",
+  "name": "MuleSoft ESB Runtime Community Edition",
+  "description": "MuleSoft ESB Runtime  is a lightweight, Java-based integration platform that allows you to easily integrate applications, data sources, and APIs. It provides powerful connectors and data transformation capabilities for building robust integration solutions.",
+  "category": "integration",
+  "tags": [
+    "integration",
+    "api",
+    "esb",
+    "enterprise",
+    "java"
+  ],
+  "docs": "https://docs.mulesoft.com/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/mulesoft-esb",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "timezone",
+      "value": "UTC"
+    },
+    {
+      "name": "mule_version",
+      "value": "4.9.0"
+    },
+    {
+      "name": "http_port",
+      "value": "8081"
+    },
+    {
+      "name": "MULE_VERSION",
+      "value": "${mule_version}"
+    },
+    {
+      "name": "HTTP_PORT",
+      "value": "${http_port}"
+    },
+    {
+      "name": "MULE_HOME",
+      "value": "/opt/mule-standalone"
+    },
+    {
+      "name": "MULE_BASE",
+      "value": "/opt/mule-standalone"
+    },
+    {
+      "name": "TZ",
+      "value": "${timezone}"
+    },
+    {
+      "name": "MULE_VERBOSE_EXCEPTIONS",
+      "value": "true"
+    }
+  ],
+  "web": [
+    {
+      "service": "mule",
+      "port": 8081,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

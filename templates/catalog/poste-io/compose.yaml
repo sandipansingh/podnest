@@ -1,0 +1,24 @@
+# Changed by Podnest's converter from dokploy blueprints/poste.io (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  mailserver:
+    image: analogic/poste.io
+    restart: unless-stopped
+    hostname: mail.${DOMAIN}
+    ports:
+      - 25:25
+      - 110:110
+      - 143:143
+      - 465:465
+      - 587:587
+      - 993:993
+      - 995:995
+      - 4190:4190
+    environment:
+      - TZ=${TZ}
+      - HTTPS=OFF
+      - HTTP_PORT=8080
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - poste-data:/data
+volumes:
+  poste-data: {}

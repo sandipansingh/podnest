@@ -1,0 +1,144 @@
+{
+  "slug": "akaunting",
+  "name": "Akaunting",
+  "description": "Akaunting is a self-hosted, open-source accounting app for small businesses.",
+  "category": "finance",
+  "tags": [
+    "finance",
+    "accounting",
+    "php",
+    "mariadb",
+    "self-hosted"
+  ],
+  "docs": "https://akaunting.com/docs",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/akaunting",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "locale",
+      "value": "en-US"
+    },
+    {
+      "name": "db_name",
+      "value": "akaunting"
+    },
+    {
+      "name": "db_user",
+      "value": "admin"
+    },
+    {
+      "name": "mysql_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "company_name",
+      "value": "My Company"
+    },
+    {
+      "name": "company_email",
+      "make": "email"
+    },
+    {
+      "name": "admin_email",
+      "make": "email"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "lowercase",
+      "length": 3
+    },
+    {
+      "name": "db_prefix",
+      "value": "${PODNEST_1}_"
+    },
+    {
+      "name": "APP_URL",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "LOCALE",
+      "value": "${locale}"
+    },
+    {
+      "name": "DB_HOST",
+      "value": "akaunting-db"
+    },
+    {
+      "name": "DB_PORT",
+      "value": "3306"
+    },
+    {
+      "name": "DB_NAME",
+      "value": "${db_name}"
+    },
+    {
+      "name": "DB_USERNAME",
+      "value": "${db_user}"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${mysql_password}"
+    },
+    {
+      "name": "DB_PREFIX",
+      "value": "${db_prefix}"
+    },
+    {
+      "name": "COMPANY_NAME",
+      "value": "${company_name}"
+    },
+    {
+      "name": "COMPANY_EMAIL",
+      "value": "${company_email}"
+    },
+    {
+      "name": "ADMIN_EMAIL",
+      "value": "${admin_email}"
+    },
+    {
+      "name": "ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "value": "${db_name}"
+    },
+    {
+      "name": "MYSQL_USER",
+      "value": "${db_user}"
+    },
+    {
+      "name": "MYSQL_PASSWORD",
+      "value": "${mysql_password}"
+    },
+    {
+      "name": "MYSQL_RANDOM_ROOT_PASSWORD",
+      "value": "yes"
+    }
+  ],
+  "web": [
+    {
+      "service": "akaunting",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

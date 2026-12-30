@@ -1,0 +1,66 @@
+{
+  "slug": "anubis",
+  "name": "Anubis",
+  "description": "Anubis is a bot protector, It will block bots from accessing your website.",
+  "category": "self-hosted",
+  "tags": [
+    "self-hosted",
+    "bot-protection"
+  ],
+  "docs": "https://anubis.techaro.lol/docs/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/anubis",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "COOKIE_DOMAIN",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "TARGET",
+      "value": "YOURLOCALHOST:PORT"
+    },
+    {
+      "name": "DIFFICULTY",
+      "value": "5"
+    },
+    {
+      "name": "OG_PASSTHROUGH",
+      "value": "true"
+    },
+    {
+      "name": "OG_EXPIRY_TIME",
+      "value": "1h"
+    },
+    {
+      "name": "OG_CACHE_CONSIDER_HOST",
+      "value": "true"
+    },
+    {
+      "name": "SERVE_ROBOTS_TXT",
+      "value": "false"
+    },
+    {
+      "name": "mounts",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "anubis",
+      "port": 8923,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

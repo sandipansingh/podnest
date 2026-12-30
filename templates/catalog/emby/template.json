@@ -1,0 +1,45 @@
+{
+  "slug": "emby",
+  "name": "Emby",
+  "description": "A media server software that allows you to organize, stream, and access your multimedia content effortlessly.",
+  "category": "media",
+  "tags": [
+    "media",
+    "server",
+    "movies",
+    "tv",
+    "music"
+  ],
+  "docs": "https://emby.media/support/articles/Home.html",
+  "version": "4.10.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/emby.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_EMBY",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_EMBY_8096",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_EMBY}"
+    }
+  ],
+  "web": [
+    {
+      "service": "emby",
+      "port": 8096,
+      "domain": "SERVICE_FQDN_EMBY",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/emby"
+  }
+}

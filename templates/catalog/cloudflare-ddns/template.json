@@ -1,0 +1,38 @@
+{
+  "slug": "cloudflare-ddns",
+  "name": "Cloudflare DDNS",
+  "description": "A small, feature-rich, and robust Cloudflare DDNS updater.",
+  "category": "cloud",
+  "tags": [
+    "cloud",
+    "networking",
+    "ddns"
+  ],
+  "docs": "https://github.com/favonia/cloudflare-ddns",
+  "version": "1.15.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/cloudflare-ddns",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "host_network"
+  ],
+  "variables": [
+    {
+      "name": "CLOUDFLARE_API_TOKEN",
+      "value": "<INSERT YOUR TOKEN>"
+    },
+    {
+      "name": "DOMAINS",
+      "value": "example.org,www.example.org,example.io"
+    }
+  ],
+  "web": [],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/cloudflare-ddns.yaml"
+  }
+}

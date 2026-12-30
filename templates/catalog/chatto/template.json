@@ -1,0 +1,103 @@
+{
+  "slug": "chatto",
+  "name": "Chatto (single binary)",
+  "description": "A fully-featured real-time chat application for teams and communities. This template deploys the single Chatto binary with embedded NATS. Note: email/password registration requires SMTP to be configured after deployment; voice/video calls are not included in the single-binary setup.",
+  "category": "chat",
+  "tags": [
+    "chat",
+    "communication",
+    "messaging",
+    "self-hosted"
+  ],
+  "docs": "https://docs.chatto.run",
+  "version": "0.4.x",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/chatto",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "cookie_secret",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "core_secret",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "assets_secret",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "owner_email",
+      "make": "email"
+    },
+    {
+      "name": "CHATTO_HOST",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "CHATTO_COOKIE_SECRET",
+      "value": "${cookie_secret}"
+    },
+    {
+      "name": "CHATTO_CORE_SECRET",
+      "value": "${core_secret}"
+    },
+    {
+      "name": "CHATTO_ASSETS_SECRET",
+      "value": "${assets_secret}"
+    },
+    {
+      "name": "CHATTO_OWNER_EMAIL",
+      "value": "${owner_email}"
+    },
+    {
+      "name": "CHATTO_SMTP_ENABLED",
+      "make": "input"
+    },
+    {
+      "name": "CHATTO_SMTP_HOST",
+      "make": "input"
+    },
+    {
+      "name": "CHATTO_SMTP_PORT",
+      "make": "input"
+    },
+    {
+      "name": "CHATTO_SMTP_TLS",
+      "make": "input"
+    },
+    {
+      "name": "CHATTO_SMTP_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "CHATTO_SMTP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "CHATTO_SMTP_FROM",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "chatto",
+      "port": 4000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

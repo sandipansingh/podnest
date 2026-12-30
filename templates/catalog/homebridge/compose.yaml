@@ -1,0 +1,19 @@
+# Changed by Podnest's converter from dokploy blueprints/homebridge (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  homebridge:
+    image: homebridge/homebridge:latest
+    restart: always
+    expose:
+      - 8581
+    volumes:
+      - ./files/volumes/homebridge:/homebridge
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://homebridge:8581/
+      interval: 60s
+      retries: 5
+      start_period: 300s
+      timeout: 2s

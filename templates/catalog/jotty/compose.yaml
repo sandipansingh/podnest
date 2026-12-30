@@ -1,0 +1,32 @@
+# Changed by Podnest's converter from dokploy blueprints/jotty (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  jotty-init:
+    image: busybox:1.37
+    command:
+      - sh
+      - -c
+      - mkdir -p /data/users /data/checklists /data/notes /data/sharing /data/encryption /config /cache && chown -R 1000:1000 /data /config /cache
+    volumes:
+      - jotty-data:/data
+      - jotty-config:/config
+      - jotty-cache:/cache
+    restart: unless-stopped
+  jotty:
+    image: ghcr.io/fccview/jotty:1.31.0
+    restart: unless-stopped
+    user: 1000:1000
+    expose:
+      - "3000"
+    environment:
+      - NODE_ENV=production
+    volumes:
+      - jotty-data:/app/data
+      - jotty-config:/app/config
+      - jotty-cache:/app/.next/cache
+    depends_on:
+      jotty-init:
+        condition: service_completed_successfully
+volumes:
+  jotty-data: null
+  jotty-config: null
+  jotty-cache: null

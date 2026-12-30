@@ -1,0 +1,68 @@
+{
+  "slug": "appsmith",
+  "name": "Appsmith",
+  "description": "A low-code application platform for building internal tools.",
+  "category": "productivity",
+  "tags": [
+    "lowcode",
+    "nocode",
+    "no",
+    "low",
+    "platform"
+  ],
+  "docs": "https://appsmith.com",
+  "version": "v2.7.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/appsmith.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_APPSMITH",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_APPSMITH",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_APPSMITH}"
+    },
+    {
+      "name": "APPSMITH_MAIL_ENABLED",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "APPSMITH_DISABLE_TELEMETRY",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "APPSMITH_DISABLE_INTERCOM",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "APPSMITH_SENTRY_DSN",
+      "make": "input"
+    },
+    {
+      "name": "APPSMITH_SMART_LOOK_ID",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "appsmith",
+      "port": 80,
+      "domain": "SERVICE_FQDN_APPSMITH",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/appsmith"
+  }
+}

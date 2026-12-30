@@ -1,0 +1,90 @@
+{
+  "slug": "typebot",
+  "name": "Typebot",
+  "description": "Typebot is an open-source chatbot builder platform.",
+  "category": "chatbot",
+  "tags": [
+    "chatbot",
+    "builder",
+    "open-source"
+  ],
+  "docs": "https://docs.typebot.io/get-started/introduction",
+  "version": "2.27.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/typebot",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "builder_domain",
+      "make": "domain"
+    },
+    {
+      "name": "viewer_domain",
+      "make": "domain"
+    },
+    {
+      "name": "encryption_secret",
+      "make": "base64",
+      "length": 24
+    },
+    {
+      "name": "ENCRYPTION_SECRET",
+      "value": "${encryption_secret}"
+    },
+    {
+      "name": "NEXTAUTH_URL",
+      "value": "${PODNEST_SCHEME}://${builder_domain}"
+    },
+    {
+      "name": "NEXT_PUBLIC_VIEWER_URL",
+      "value": "${PODNEST_SCHEME}://${viewer_domain}"
+    },
+    {
+      "name": "ADMIN_EMAIL",
+      "value": "typebot@example.com"
+    },
+    {
+      "name": "SMTP_HOST",
+      "value": "'Fill'"
+    },
+    {
+      "name": "SMTP_PORT",
+      "value": "25"
+    },
+    {
+      "name": "SMTP_USERNAME",
+      "value": "'Fill'"
+    },
+    {
+      "name": "SMTP_PASSWORD",
+      "value": "'Fill'"
+    },
+    {
+      "name": "NEXT_PUBLIC_SMTP_FROM",
+      "value": "typebot@example.com"
+    },
+    {
+      "name": "DEFAULT_WORKSPACE_PLAN",
+      "value": "UNLIMITED"
+    }
+  ],
+  "web": [
+    {
+      "service": "typebot-builder",
+      "port": 3000,
+      "domain": "builder_domain",
+      "path": "/"
+    },
+    {
+      "service": "typebot-viewer",
+      "port": 3000,
+      "domain": "viewer_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

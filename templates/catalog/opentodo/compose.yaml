@@ -1,0 +1,25 @@
+# Changed by Podnest's converter from dokploy blueprints/opentodo (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  opentodo:
+    image: ghcr.io/opentodoapp/opentodo:1.20.0
+    restart: unless-stopped
+    expose:
+      - 8080
+    environment:
+      - OPENTODO_BASE_URL=${OPENTODO_BASE_URL:-}
+      - OPENTODO_SETUP_TOKEN=${OPENTODO_SETUP_TOKEN:-}
+      - OPENTODO_ALLOW_SIGNUP=${OPENTODO_ALLOW_SIGNUP:-false}
+      - OPENTODO_TRUSTED_PROXIES=${OPENTODO_TRUSTED_PROXIES:-}
+    volumes:
+      - opentodo-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - /opentodo
+        - healthcheck
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+volumes:
+  opentodo-data: null

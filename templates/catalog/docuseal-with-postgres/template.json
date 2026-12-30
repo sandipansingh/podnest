@@ -1,0 +1,56 @@
+{
+  "slug": "docuseal-with-postgres",
+  "name": "Docuseal With Postgres",
+  "description": "Document Signing for Everyone free forever for individuals, extensible for businesses and developers. Open Source Alternative to DocuSign, PandaDoc and more.",
+  "category": "productivity",
+  "tags": [
+    "documentation"
+  ],
+  "docs": "https://www.docuseal.co/",
+  "version": "3.3.6",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/docuseal-with-postgres.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_DOCUSEAL",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_DOCUSEAL_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_DOCUSEAL}"
+    },
+    {
+      "name": "SERVICE_URL_DOCUSEAL",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_DOCUSEAL}"
+    },
+    {
+      "name": "SERVICE_USER_POSTGRES",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_POSTGRES",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "POSTGRES_DB",
+      "make": "input",
+      "value": "docuseal"
+    }
+  ],
+  "web": [
+    {
+      "service": "docuseal",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_DOCUSEAL",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

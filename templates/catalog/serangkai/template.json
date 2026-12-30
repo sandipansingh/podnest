@@ -1,0 +1,75 @@
+{
+  "slug": "serangkai",
+  "name": "Serangkai",
+  "description": "Serangkai is a self-hosted workspace where you and your AI agents publish reports, dashboards, diagrams, charts, and small HTML apps. Agents write through MCP with scoped, revocable permissions while you organize, version, and share the results.",
+  "category": "self-hosted",
+  "tags": [
+    "self-hosted",
+    "ai",
+    "mcp",
+    "productivity"
+  ],
+  "docs": "https://github.com/sewadahapp/serangkai#readme",
+  "version": "0.9.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/serangkai",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "admin_username",
+      "make": "username"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "jwt_secret",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "share_secret",
+      "make": "lowercase",
+      "length": 32
+    },
+    {
+      "name": "ADMIN_USERNAME",
+      "value": "${admin_username}"
+    },
+    {
+      "name": "ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    },
+    {
+      "name": "JWT_SECRET",
+      "value": "${jwt_secret}"
+    },
+    {
+      "name": "SHARE_SECRET",
+      "value": "${share_secret}"
+    },
+    {
+      "name": "PUBLIC_BASE_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    }
+  ],
+  "web": [
+    {
+      "service": "serangkai",
+      "port": 3000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

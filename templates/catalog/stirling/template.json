@@ -1,0 +1,34 @@
+{
+  "slug": "stirling",
+  "name": "Stirling PDF",
+  "description": "A locally hosted one-stop shop for all your PDF needs",
+  "category": "pdf",
+  "tags": [
+    "pdf",
+    "tools"
+  ],
+  "docs": "https://docs.stirlingpdf.com/",
+  "version": "0.30.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/stirling",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "stirling-pdf",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

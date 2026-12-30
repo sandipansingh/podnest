@@ -1,0 +1,62 @@
+{
+  "slug": "coder",
+  "name": "Coder",
+  "description": "Coder is an open-source cloud development environment (CDE) that you host in your cloud or on-premises.",
+  "category": "self-hosted",
+  "tags": [
+    "self-hosted",
+    "open-source",
+    "builder"
+  ],
+  "docs": "https://coder.com/docs",
+  "version": "2.15.3",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/coder",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "docker_socket"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "CODER_ACCESS_URL",
+      "value": ""
+    },
+    {
+      "name": "CODER_HTTP_ADDRESS",
+      "value": "0.0.0.0:7080"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "coder"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "coder"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "coder",
+      "port": 7080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

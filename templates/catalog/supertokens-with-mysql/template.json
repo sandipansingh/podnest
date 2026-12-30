@@ -1,0 +1,66 @@
+{
+  "slug": "supertokens-with-mysql",
+  "name": "Supertokens With Mysql",
+  "description": "An open-source authentication solution that simplifies the implementation of secure user authentication and session management for web and mobile applications.",
+  "category": "auth",
+  "tags": [
+    "supertokens",
+    "login",
+    "authentication",
+    "authorization",
+    "oauth",
+    "user-management",
+    "session-management",
+    "access-control",
+    "otp",
+    "magic-link",
+    "passwordless"
+  ],
+  "docs": "https://supertokens.com/docs/guides",
+  "version": "10.1.4",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/supertokens-with-mysql.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_SUPERTOKENS",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_SUPERTOKENS_3567",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_SUPERTOKENS}"
+    },
+    {
+      "name": "API_KEYS",
+      "make": "input"
+    },
+    {
+      "name": "SERVICE_USER_MYSQL",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_MYSQL",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MYSQL_DATABASE",
+      "make": "input",
+      "value": "supertokens"
+    }
+  ],
+  "web": [
+    {
+      "service": "supertokens",
+      "port": 3567,
+      "domain": "SERVICE_FQDN_SUPERTOKENS",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

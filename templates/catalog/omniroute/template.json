@@ -1,0 +1,150 @@
+{
+  "slug": "omniroute",
+  "name": "OmniRoute",
+  "description": "The Free AI Gateway - Never stop coding. Connect every AI tool to 177 providers — 50+ free — through one endpoint.  Auto-fallback. RTK + Caveman compression saves 15–95% tokens. Never hit limits. ~1.9B+ documented free tokens/month — up to ~2.5B in your first month with signup credits.",
+  "category": "artificial-intelligence",
+  "tags": [
+    "artificial-intelligence",
+    "gateway",
+    "generative-ai",
+    "llm",
+    "monitoring",
+    "routing"
+  ],
+  "docs": "https://github.com/diegosouzapw/OmniRoute/wiki",
+  "version": "3.8.17",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/omniroute",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "PODNEST_1",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "JWT_SECRET",
+      "value": "${PODNEST_1}"
+    },
+    {
+      "name": "PODNEST_2",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "API_KEY_SECRET",
+      "value": "${PODNEST_2}"
+    },
+    {
+      "name": "PODNEST_3",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "INITIAL_PASSWORD",
+      "value": "${PODNEST_3}"
+    },
+    {
+      "name": "PODNEST_4",
+      "make": "base64",
+      "length": 64
+    },
+    {
+      "name": "STORAGE_ENCRYPTION_KEY",
+      "value": "${PODNEST_4}"
+    },
+    {
+      "name": "STORAGE_ENCRYPTION_KEY_VERSION",
+      "value": "v1"
+    },
+    {
+      "name": "DISABLE_SQLITE_AUTO_BACKUP",
+      "value": "false"
+    },
+    {
+      "name": "PORT",
+      "value": "20128"
+    },
+    {
+      "name": "API_PORT",
+      "value": "20129"
+    },
+    {
+      "name": "OMNIROUTE_USE_TURBOPACK",
+      "value": "1"
+    },
+    {
+      "name": "NODE_ENV",
+      "value": "production"
+    },
+    {
+      "name": "MACHINE_ID_SALT",
+      "value": "endpoint-proxy-salt"
+    },
+    {
+      "name": "AUTH_COOKIE_SECURE",
+      "value": "false"
+    },
+    {
+      "name": "REQUIRE_API_KEY",
+      "value": "false"
+    },
+    {
+      "name": "ALLOW_API_KEY_REVEAL",
+      "value": "false"
+    },
+    {
+      "name": "BASE_URL",
+      "value": "http://localhost:20128"
+    },
+    {
+      "name": "CLOUD_URL",
+      "value": ""
+    },
+    {
+      "name": "NEXT_PUBLIC_BASE_URL",
+      "value": "http://localhost:20128"
+    },
+    {
+      "name": "ENABLE_SOCKS5_PROXY",
+      "value": "true"
+    },
+    {
+      "name": "NEXT_PUBLIC_ENABLE_SOCKS5_PROXY",
+      "value": "true"
+    },
+    {
+      "name": "PROVIDER_LIMITS_SYNC_INTERVAL_MINUTES",
+      "value": "70"
+    },
+    {
+      "name": "APP_LOG_TO_FILE",
+      "value": "true"
+    },
+    {
+      "name": "DASHBOARD_PORT",
+      "make": "input"
+    },
+    {
+      "name": "API_HOST",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "omniroute",
+      "port": 20128,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

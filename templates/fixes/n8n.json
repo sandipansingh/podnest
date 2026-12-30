@@ -1,0 +1,1 @@
+{ "compose": { "services": { "n8n": { "environment": { "N8N_LISTEN_ADDRESS": "0.0.0.0" } } } } }

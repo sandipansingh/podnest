@@ -1,0 +1,61 @@
+{
+  "slug": "unleash",
+  "name": "Unleash",
+  "description": "Open-source feature management platform",
+  "category": "feature-flag",
+  "tags": [
+    "feature-flag",
+    "feature-management",
+    "feature-toggle",
+    "remote-configuration"
+  ],
+  "docs": "https://docs.getunleash.io/",
+  "version": "7.4.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/unleash",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_name",
+      "value": "unleash"
+    },
+    {
+      "name": "db_user",
+      "value": "unleash"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "DB_NAME",
+      "value": "${db_name}"
+    },
+    {
+      "name": "DB_USER",
+      "value": "${db_user}"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "unleash",
+      "port": 4242,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,64 @@
+{
+  "slug": "orbit",
+  "name": "Orbit",
+  "description": "Self-hosted workspace for teams with tasks, docs, chat, and an MCP server for AI clients.",
+  "category": "productivity",
+  "tags": [
+    "orbit",
+    "tasks",
+    "docs",
+    "wiki",
+    "chat",
+    "project-management",
+    "kanban",
+    "mcp",
+    "ai",
+    "coollabs"
+  ],
+  "docs": "https://github.com/coollabsio/orbit/blob/main/docs/operations.md",
+  "version": "0.3.0",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/orbit.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_ORBIT",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_ORBIT_8080",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ORBIT}"
+    },
+    {
+      "name": "SERVICE_URL_ORBIT",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_ORBIT}"
+    },
+    {
+      "name": "ORBIT_TRUSTED_PROXIES",
+      "make": "input",
+      "value": "127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+    },
+    {
+      "name": "SERVICE_REALBASE64_32_APPKEY",
+      "make": "base64",
+      "length": 32
+    }
+  ],
+  "web": [
+    {
+      "service": "orbit",
+      "port": 8080,
+      "domain": "SERVICE_FQDN_ORBIT",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/orbit"
+  }
+}

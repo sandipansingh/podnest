@@ -1,0 +1,18 @@
+# Changed by Podnest's converter from dokploy blueprints/podfetch (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  podfetch:
+    image: samuel19982/podfetch:v5.2.2
+    restart: unless-stopped
+    environment:
+      - DATABASE_URL=sqlite:///app/db/podcast.db
+      - POLLING_INTERVAL=300
+      - BASIC_AUTH=true
+      - USERNAME=${USERNAME}
+      - PASSWORD=${PASSWORD}
+      - GPODDER_INTEGRATION_ENABLED=true
+    volumes:
+      - podfetch-podcasts:/app/podcasts
+      - podfetch-db:/app/db
+volumes:
+  podfetch-podcasts: {}
+  podfetch-db: {}

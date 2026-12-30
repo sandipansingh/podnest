@@ -1,0 +1,161 @@
+{
+  "slug": "taiga",
+  "name": "Taiga",
+  "description": "Taiga is a free and open-source project management platform for agile developers, designers and project managers.",
+  "category": "project-management",
+  "tags": [
+    "project-management",
+    "agile",
+    "scrum",
+    "kanban"
+  ],
+  "docs": "https://docs.taiga.io/",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/taiga",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_user",
+      "value": "taiga"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "secret_key",
+      "make": "password",
+      "length": 64
+    },
+    {
+      "name": "rabbitmq_user",
+      "value": "taiga"
+    },
+    {
+      "name": "rabbitmq_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "rabbitmq_erlang_cookie",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "TAIGA_SCHEME",
+      "value": "https"
+    },
+    {
+      "name": "TAIGA_DOMAIN",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "WEBSOCKETS_SCHEME",
+      "value": "wss"
+    },
+    {
+      "name": "SUBPATH",
+      "value": ""
+    },
+    {
+      "name": "SECRET_KEY",
+      "value": "${secret_key}"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "${postgres_user}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "EMAIL_BACKEND",
+      "value": "console"
+    },
+    {
+      "name": "EMAIL_HOST",
+      "value": "smtp.example.com"
+    },
+    {
+      "name": "EMAIL_PORT",
+      "value": "587"
+    },
+    {
+      "name": "EMAIL_HOST_USER",
+      "value": "user"
+    },
+    {
+      "name": "EMAIL_HOST_PASSWORD",
+      "value": "password"
+    },
+    {
+      "name": "EMAIL_DEFAULT_FROM",
+      "value": "changeme@example.com"
+    },
+    {
+      "name": "EMAIL_USE_TLS",
+      "value": "False"
+    },
+    {
+      "name": "EMAIL_USE_SSL",
+      "value": "False"
+    },
+    {
+      "name": "RABBITMQ_USER",
+      "value": "${rabbitmq_user}"
+    },
+    {
+      "name": "RABBITMQ_PASS",
+      "value": "${rabbitmq_password}"
+    },
+    {
+      "name": "RABBITMQ_VHOST",
+      "value": "taiga"
+    },
+    {
+      "name": "RABBITMQ_ERLANG_COOKIE",
+      "value": "${rabbitmq_erlang_cookie}"
+    },
+    {
+      "name": "ATTACHMENTS_MAX_AGE",
+      "value": "360"
+    },
+    {
+      "name": "ENABLE_TELEMETRY",
+      "value": "False"
+    },
+    {
+      "name": "PUBLIC_REGISTER_ENABLED",
+      "value": "False"
+    },
+    {
+      "name": "PUBLIC_REGISTER_ENABLED_FRONT",
+      "value": "false"
+    }
+  ],
+  "web": [
+    {
+      "service": "taiga-gateway",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [
+    {
+      "path": "volumes/nginx/taiga.conf",
+      "content": "server {\n    listen 80 default_server;\n\n    client_max_body_size 100M;\n    charset utf-8;\n\n    location / {\n        proxy_pass http://taiga-front/;\n        proxy_pass_header Server;\n        proxy_set_header Host $http_host;\n        proxy_redirect off;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Scheme $scheme;\n    }\n\n    location /api/ {\n        proxy_pass http://taiga-back:8000/api/;\n        proxy_pass_header Server;\n        proxy_set_header Host $http_host;\n        proxy_redirect off;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Scheme $scheme;\n    }\n\n    location /admin/ {\n        proxy_pass http://taiga-back:8000/admin/;\n        proxy_pass_header Server;\n        proxy_set_header Host $http_host;\n        proxy_redirect off;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Scheme $scheme;\n    }\n\n    location /static/ {\n        alias /taiga/static/;\n    }\n\n    location /_protected/ {\n        internal;\n        alias /taiga/media/;\n        add_header Content-disposition \"attachment\";\n    }\n\n    location /media/exports/ {\n        alias /taiga/media/exports/;\n        add_header Content-disposition \"attachment\";\n    }\n\n    location /media/ {\n        proxy_set_header Host $http_host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Scheme $scheme;\n        proxy_set_header X-Forwarded-Proto $scheme;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        proxy_pass http://taiga-protected:8003/;\n        proxy_redirect off;\n    }\n\n    location /events {\n        proxy_pass http://taiga-events:8888/events;\n        proxy_http_version 1.1;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection \"upgrade\";\n        proxy_connect_timeout 7d;\n        proxy_send_timeout 7d;\n        proxy_read_timeout 7d;\n    }\n}\n"
+    }
+  ]
+}

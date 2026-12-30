@@ -1,0 +1,14 @@
+# Changed by Podnest's converter from dokploy blueprints/clickhouse (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:latest
+    restart: unless-stopped
+    environment:
+      - CLICKHOUSE_USER=${CLICKHOUSE_USER}
+      - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD}
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - clickhouse-logs:/var/log/clickhouse-server
+volumes:
+  clickhouse-data: null
+  clickhouse-logs: null

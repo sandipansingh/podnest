@@ -1,0 +1,40 @@
+{
+  "slug": "coinio",
+  "name": "Coinio",
+  "description": "Self-hosted subscription and bill tracker: reminders before every charge, totals in your own currency, shared family plans, two-way Firefly III sync, passkeys, eight languages and a built-in MCP server for AI assistants.",
+  "category": "finance",
+  "tags": [
+    "finance",
+    "subscription",
+    "budgeting",
+    "self-hosted"
+  ],
+  "docs": "https://docs.getcoinio.me/docs/installation/dokploy",
+  "version": "0.4.1",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/coinio",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "COINIO_PUBLIC_URL",
+      "value": ""
+    }
+  ],
+  "web": [
+    {
+      "service": "coinio",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,70 @@
+{
+  "slug": "mailu",
+  "name": "Mailu",
+  "description": "Full-featured open-source mail server as a set of Docker containers: SMTP (Postfix), IMAP (Dovecot), Rspamd antispam, admin UI with DKIM management and Roundcube webmail.",
+  "category": "email",
+  "tags": [
+    "email",
+    "mail-server",
+    "smtp",
+    "imap",
+    "antispam",
+    "webmail"
+  ],
+  "docs": "https://mailu.io/2024.06/",
+  "version": "2024.06",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/mailu",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [
+    "ports"
+  ],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "secret_key",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "DOMAIN",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "SECRET_KEY",
+      "value": "${secret_key}"
+    },
+    {
+      "name": "INITIAL_ADMIN_ACCOUNT",
+      "value": "admin"
+    },
+    {
+      "name": "INITIAL_ADMIN_PW",
+      "value": "${admin_password}"
+    },
+    {
+      "name": "SUBNET",
+      "value": "172.16.0.0/12"
+    }
+  ],
+  "web": [
+    {
+      "service": "front",
+      "port": 80,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

@@ -1,0 +1,78 @@
+{
+  "slug": "nocobase",
+  "name": "NocoBase",
+  "description": "NocoBase is an open-source no-code / low-code development platform — model your data, then build admin panels, workflows and plugins on top of it, all from the browser.",
+  "category": "no-code",
+  "tags": [
+    "no-code",
+    "low-code",
+    "admin"
+  ],
+  "docs": "https://docs.nocobase.com",
+  "version": "2.2.53",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/nocobase",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "app_key",
+      "make": "lowercase",
+      "length": 64
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "admin_email",
+      "make": "email"
+    },
+    {
+      "name": "admin_password",
+      "make": "password",
+      "length": 20
+    },
+    {
+      "name": "APP_KEY",
+      "value": "${app_key}"
+    },
+    {
+      "name": "APP_URL",
+      "value": "${PODNEST_SCHEME}://${main_domain}"
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    },
+    {
+      "name": "ADMIN_EMAIL",
+      "value": "${admin_email}"
+    },
+    {
+      "name": "ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "nocobase",
+      "port": 13000,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "coolify",
+    "path": "templates/compose/nocobase.yaml"
+  }
+}

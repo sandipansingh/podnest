@@ -1,0 +1,49 @@
+# Changed by Podnest's converter from coolify templates/compose/glpi.yaml (Apache-2.0), commit 077debbb7ba728a12332f3243424d8cc425e1121.
+services:
+  glpi:
+    image: glpi/glpi:12
+    environment:
+      SERVICE_URL_GLPI_80: ${SERVICE_URL_GLPI_80}
+      GLPI_DB_HOST: glpi-db
+      GLPI_DB_PORT: "3306"
+      GLPI_DB_NAME: ${MYSQL_DATABASE:-glpi-db}
+      GLPI_DB_USER: ${SERVICE_USER_MYSQL}
+      GLPI_DB_PASSWORD: ${SERVICE_PASSWORD_MYSQL}
+    volumes:
+      - glpi-data:/var/glpi:rw
+    depends_on:
+      glpi-db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://localhost/
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+  glpi-db:
+    image: mysql:8
+    volumes:
+      - mysql-data:/var/lib/mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ${SERVICE_PASSWORD_ROOT}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-glpi-db}
+      MYSQL_USER: ${SERVICE_USER_MYSQL}
+      MYSQL_PASSWORD: ${SERVICE_PASSWORD_MYSQL}
+    healthcheck:
+      test:
+        - CMD
+        - mysqladmin
+        - ping
+        - -h
+        - 127.0.0.1
+      interval: 5s
+      timeout: 20s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  glpi-data: null
+  mysql-data: null

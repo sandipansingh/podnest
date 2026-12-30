@@ -1,0 +1,13 @@
+# Changed by Podnest's converter from dokploy blueprints/homer (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  homer:
+    image: b4bz/homer:v26.12.1
+    restart: unless-stopped
+    environment:
+      - INIT_ASSETS=1
+    expose:
+      - "8080"
+    volumes:
+      - homer-assets:/www/assets
+volumes:
+  homer-assets: null

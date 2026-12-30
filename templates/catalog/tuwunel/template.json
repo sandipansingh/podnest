@@ -1,0 +1,61 @@
+{
+  "slug": "tuwunel",
+  "name": "Tuwunel",
+  "description": "High performance Matrix homeserver written in Rust. Official successor to conduwuit - a scalable, low-cost, enterprise-ready alternative to Synapse.",
+  "category": "matrix",
+  "tags": [
+    "matrix",
+    "chat",
+    "messaging",
+    "rust"
+  ],
+  "docs": "https://matrix-construct.github.io/tuwunel/",
+  "version": "v1.5.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/tuwunel",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "registration_token",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "TUWUNEL_SERVER_NAME",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "TUWUNEL_REGISTRATION_TOKEN",
+      "value": "${registration_token}"
+    },
+    {
+      "name": "TUWUNEL_ALLOW_REGISTRATION",
+      "make": "input"
+    },
+    {
+      "name": "TUWUNEL_ADDRESS",
+      "make": "input"
+    },
+    {
+      "name": "TUWUNEL_PORT",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "tuwunel",
+      "port": 6167,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

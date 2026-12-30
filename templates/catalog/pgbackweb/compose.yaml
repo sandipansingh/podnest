@@ -1,0 +1,34 @@
+# Changed by Podnest's converter from dokploy blueprints/pgbackweb (MIT), commit 9e71cec2cc25d4144104d494992edcd5c63852b3.
+services:
+  pgbackweb:
+    image: eduardolat/pgbackweb:0.5.2
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - PBW_ENCRYPTION_KEY=${PBW_ENCRYPTION_KEY}
+      - PBW_POSTGRES_CONN_STRING=postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/pgbackweb?sslmode=disable
+    volumes:
+      - backups:/backups
+    expose:
+      - "8085"
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_DB=pgbackweb
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U postgres
+      interval: 5s
+      timeout: 5s
+      retries: 5
+volumes:
+  backups: null
+  pgdata: null

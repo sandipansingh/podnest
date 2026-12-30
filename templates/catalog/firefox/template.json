@@ -1,0 +1,43 @@
+{
+  "slug": "firefox",
+  "name": "Firefox",
+  "description": "Fast, private, and self-hosted secure browser for browsing without limits.",
+  "category": "productivity",
+  "tags": [
+    "browser",
+    "web",
+    "privacy"
+  ],
+  "docs": "https://github.com/jlesage/docker-firefox",
+  "version": "v26.09.1",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/firefox.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_FIREFOX",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_FIREFOX_5800",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_FIREFOX}"
+    }
+  ],
+  "web": [
+    {
+      "service": "firefox",
+      "port": 5800,
+      "domain": "SERVICE_FQDN_FIREFOX",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/firefox"
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "slug": "node-red",
+  "name": "Node-RED",
+  "description": "Node-RED is a flow-based programming tool for wiring together hardware devices, APIs and online services — drag nodes onto a canvas, connect them, and deploy automations for your smart home, MQTT devices and webhooks.",
+  "category": "automation",
+  "tags": [
+    "automation",
+    "iot",
+    "flows"
+  ],
+  "docs": "https://nodered.org/docs/",
+  "version": "5.0.10",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/node-red",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    }
+  ],
+  "web": [
+    {
+      "service": "node-red",
+      "port": 1880,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

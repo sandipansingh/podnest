@@ -1,0 +1,145 @@
+{
+  "slug": "wakapi",
+  "name": "Wakapi",
+  "description": "A minimalist, self-hosted WakaTime-compatible backend for coding statistics",
+  "category": "analytics",
+  "tags": [
+    "productivity",
+    "self-hosted",
+    "developer-tools",
+    "time-tracker",
+    "wakatime",
+    "wakatime-api",
+    "coding-statistics",
+    "statistics",
+    "timetracking",
+    "analytics"
+  ],
+  "docs": "https://wakapi.dev/",
+  "version": "2.18.2",
+  "source": {
+    "collection": "coolify",
+    "path": "templates/compose/wakapi.yaml",
+    "commit": "077debbb7ba728a12332f3243424d8cc425e1121",
+    "license": "Apache-2.0"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "SERVICE_FQDN_WAKAPI",
+      "make": "domain"
+    },
+    {
+      "name": "SERVICE_URL_WAKAPI_3000",
+      "value": "${PODNEST_SCHEME}://${SERVICE_FQDN_WAKAPI}"
+    },
+    {
+      "name": "TIMEZONE",
+      "make": "input",
+      "value": "Europe/Berlin"
+    },
+    {
+      "name": "WAKAPI_ENVIRONMENT",
+      "make": "input",
+      "value": "production"
+    },
+    {
+      "name": "SERVICE_BASE64_64_PASSWORDSALT",
+      "make": "string",
+      "length": 64
+    },
+    {
+      "name": "WAKAPI_SECURITY_EXPOSE_METRICS",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "WAKAPI_DB_NAME",
+      "make": "input",
+      "value": "wakapi"
+    },
+    {
+      "name": "SERVICE_USER_DATABASE",
+      "make": "string",
+      "length": 16
+    },
+    {
+      "name": "SERVICE_PASSWORD_DATABASE",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "WAKAPI_DB_HOST",
+      "make": "input",
+      "value": "postgres"
+    },
+    {
+      "name": "WAKAPI_DB_PORT",
+      "make": "input",
+      "value": "5432"
+    },
+    {
+      "name": "WAKAPI_MAIL_ENABLED",
+      "make": "input",
+      "value": "false"
+    },
+    {
+      "name": "WAKAPI_MAIL_SENDER",
+      "make": "input"
+    },
+    {
+      "name": "WAKAPI_MAIL_SMTP_HOST",
+      "make": "input"
+    },
+    {
+      "name": "WAKAPI_MAIL_SMTP_PORT",
+      "make": "input",
+      "value": "587"
+    },
+    {
+      "name": "WAKAPI_MAIL_SMTP_USERNAME",
+      "make": "input"
+    },
+    {
+      "name": "WAKAPI_MAIL_SMTP_PASSWORD",
+      "make": "input"
+    },
+    {
+      "name": "WAKAPI_MAIL_SMTP_TLS",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "WAKAPI_ALLOW_SIGNUP",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "WAKAPI_LEADERBOARD_ENABLED",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "WAKAPI_DISABLE_FRONTPAGE",
+      "make": "input",
+      "value": "true"
+    },
+    {
+      "name": "WAKAPI_PUBLIC_URL",
+      "make": "input"
+    }
+  ],
+  "web": [
+    {
+      "service": "wakapi",
+      "port": 3000,
+      "domain": "SERVICE_FQDN_WAKAPI",
+      "path": "/"
+    }
+  ],
+  "files": [],
+  "also": {
+    "collection": "dokploy",
+    "path": "blueprints/wakapi"
+  }
+}

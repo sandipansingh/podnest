@@ -1,0 +1,146 @@
+{
+  "slug": "montara-mail",
+  "name": "Montara Mail",
+  "description": "AI mail client for teams: connect Gmail, Outlook, Yahoo, iCloud, Lark, Zoho or any IMAP mailbox and get inbox triage, summaries and suggested replies, with send/reply/forward built in.",
+  "category": "email",
+  "tags": [
+    "email",
+    "ai",
+    "webmail"
+  ],
+  "docs": "https://docs.montaramail.web.id",
+  "version": "v1.8.0",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/montara-mail",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "postgres_user",
+      "value": "montara"
+    },
+    {
+      "name": "postgres_password",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "postgres_db",
+      "value": "montara_mail_agent"
+    },
+    {
+      "name": "app_secret",
+      "make": "base64",
+      "length": 32
+    },
+    {
+      "name": "super_user_email",
+      "make": "email"
+    },
+    {
+      "name": "super_user_password",
+      "make": "password",
+      "length": 24
+    },
+    {
+      "name": "BASE_URL",
+      "value": "${main_domain}"
+    },
+    {
+      "name": "POSTGRES_USER",
+      "value": "${postgres_user}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "value": "${postgres_password}"
+    },
+    {
+      "name": "POSTGRES_DB",
+      "value": "${postgres_db}"
+    },
+    {
+      "name": "APP_SECRET",
+      "value": "${app_secret}"
+    },
+    {
+      "name": "SUPER_USER",
+      "value": "${super_user_email}:${super_user_password}"
+    },
+    {
+      "name": "FROM_ADDRESS",
+      "value": ""
+    },
+    {
+      "name": "RESEND_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "GOOGLE_CLIENT_ID",
+      "value": ""
+    },
+    {
+      "name": "GOOGLE_CLIENT_SECRET",
+      "value": ""
+    },
+    {
+      "name": "OAUTH_GOOGLE_CLIENT_ID",
+      "value": ""
+    },
+    {
+      "name": "OAUTH_GOOGLE_CLIENT_SECRET",
+      "value": ""
+    },
+    {
+      "name": "OAUTH_MICROSOFT_CLIENT_ID",
+      "value": ""
+    },
+    {
+      "name": "OAUTH_MICROSOFT_CLIENT_SECRET",
+      "value": ""
+    },
+    {
+      "name": "OAUTH_YAHOO_CLIENT_ID",
+      "value": ""
+    },
+    {
+      "name": "OAUTH_YAHOO_CLIENT_SECRET",
+      "value": ""
+    },
+    {
+      "name": "OAUTH_ZOHO_CLIENT_ID",
+      "value": ""
+    },
+    {
+      "name": "OAUTH_ZOHO_CLIENT_SECRET",
+      "value": ""
+    },
+    {
+      "name": "ANTHROPIC_API_KEY",
+      "value": ""
+    },
+    {
+      "name": "SENTRY_DSN",
+      "value": ""
+    },
+    {
+      "name": "TRUSTED_PROXIES",
+      "value": "10.0.1.0/24,173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,141.101.64.0/18,108.162.192.0/18,190.93.240.0/20,188.114.96.0/20,197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22,2400:cb00::/32,2606:4700::/32,2803:f800::/32,2405:b500::/32,2405:8100::/32,2a06:98c0::/29,2c0f:f248::/32"
+    }
+  ],
+  "web": [
+    {
+      "service": "montara-mail",
+      "port": 8080,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}

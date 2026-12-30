@@ -1,0 +1,43 @@
+{
+  "slug": "botpress",
+  "name": "Botpress",
+  "description": "Botpress is a platform for building conversational AI agents. It provides a simple and effective solution for building conversational AI agents from anywhere.",
+  "category": "ai",
+  "tags": [
+    "ai",
+    "self-hosted"
+  ],
+  "docs": "https://botpress.com/docs",
+  "version": "latest",
+  "source": {
+    "collection": "dokploy",
+    "path": "blueprints/botpress",
+    "commit": "9e71cec2cc25d4144104d494992edcd5c63852b3",
+    "license": "MIT"
+  },
+  "needs": [],
+  "variables": [
+    {
+      "name": "main_domain",
+      "make": "domain"
+    },
+    {
+      "name": "db_password",
+      "make": "password",
+      "length": 16
+    },
+    {
+      "name": "DB_PASSWORD",
+      "value": "${db_password}"
+    }
+  ],
+  "web": [
+    {
+      "service": "botpress",
+      "port": 81,
+      "domain": "main_domain",
+      "path": "/"
+    }
+  ],
+  "files": []
+}
