@@ -19,6 +19,7 @@ services:
       mail__options__port: ${MAIL_OPTIONS_PORT:-465}
       mail__options__service: ${MAIL_OPTIONS_SERVICE:-Mailgun}
       mail__options__host: ${MAIL_OPTIONS_HOST}
+      server__host: 0.0.0.0
     depends_on:
       mysql:
         condition: service_healthy
