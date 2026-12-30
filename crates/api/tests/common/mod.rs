@@ -101,7 +101,7 @@ impl Web {
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        format!("podnest_session={token}")
+        format!("{}={token}", guard::SESSION_COOKIE)
     }
 
     pub async fn send(&self, request: Request<Body>) -> Reply {
