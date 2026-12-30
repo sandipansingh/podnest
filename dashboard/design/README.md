@@ -2,12 +2,11 @@
 
 Logo and color options, waiting for the owner's pick. Nothing here is final.
 
-The four logos in `logo/` were drawn by hand as SVG for Podnest:
+The owner wants a black, dark theme. The first round (soft shapes, blue-green, yellow and blue) was
+rejected on 31 December 2026.
 
-- `letter.svg`: a lowercase p that curls around an egg
-- `nest.svg`: an egg in a nest
-- `pod.svg`: versions in a pod, with the live one lit up
-- `arch.svg`: an n shaped like a nesting box
+The six logos in `logo/` were drawn by hand as SVG for Podnest: `corner` (Nested), `block` (Block P),
+`drop` (Drop), `dock` (Dock), `orbit` (Eclipse) and `split` (Split P). The ones that are not picked
+will be deleted.
 
-The files that are not picked will be deleted. Dashboard pages are not designed here: the owner
-chooses from reference designs first.
+Dashboard pages are not designed here: the owner chooses from reference designs first.
