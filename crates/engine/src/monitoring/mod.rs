@@ -13,6 +13,7 @@ mod servers;
 mod sites;
 mod trouble;
 mod usage;
+mod work;
 
 use std::sync::Arc;
 
@@ -24,7 +25,7 @@ use podnest_db::{
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 
-pub use usage::{Meter, SERVICE};
+pub use usage::Meter;
 
 use crate::{host::Host, routes::Tls};
 

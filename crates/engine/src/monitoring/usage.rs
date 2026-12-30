@@ -17,10 +17,10 @@ use podnest_db::{
 use tokio::time::timeout;
 
 use super::{Watch, is_on, servers::answers};
-use crate::host::{ContainerUsage, DiskSpace, ServerUsage};
-
-/// The label of a container that says which service it belongs to.
-pub const SERVICE: &str = "dev.podnest.service";
+use crate::{
+    deploy::SERVICE,
+    host::{ContainerUsage, DiskSpace, ServerUsage},
+};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 const SERVERS_AT_ONCE: usize = 8;
