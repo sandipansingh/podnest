@@ -1,16 +1,17 @@
 //! AWS CloudWatch Logs, through `PutLogEvents`:
 //! <https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_PutLogEvents.html>
 
+use std::time::SystemTime;
+
 use async_trait::async_trait;
-use hmac::{Hmac, KeyInit, Mac};
-use podnest_core::{Clock, Error, LogLine, Result, Secret, Stream, SystemClock};
+use podnest_core::{Error, LogLine, Result, Secret, Stream};
+use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
-use url::{Position, Url};
+use url::Url;
 
 use super::LogSink;
-use crate::{Field, Label, Provider, Settings, http::Http, settings::Read};
+use crate::{Field, Label, Provider, Settings, aws::Signer, http::Http, settings::Read};
 
 // The limits of one `PutLogEvents` request.
 const MAX_EVENTS: usize = 10_000;
@@ -57,9 +58,7 @@ inventory::submit! {
 struct CloudWatch {
     http: Http,
     endpoint: Url,
-    region: String,
-    access_key_id: Secret,
-    secret_access_key: Secret,
+    signer: Signer,
     group: String,
     stream: String,
 }
@@ -71,8 +70,12 @@ struct Answer {
 }
 
 impl CloudWatch {
-    fn new(settings: Settings) -> Result<Self> {
-        let text = |id| settings.need(id).map(|value| value.expose().trim().to_owned());
+    fn new(mut settings: Settings) -> Result<Self> {
+        // Copied keys often bring a space or a new line along.
+        for value in settings.values_mut() {
+            *value = Secret::from(value.expose().trim());
+        }
+        let text = |id| settings.need(id).map(|value| value.expose().to_owned());
         let region = text("region")?;
         // It becomes a part of the address.
         if !region.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
@@ -92,42 +95,30 @@ impl CloudWatch {
         Ok(Self {
             http: Http::new("AWS CloudWatch", &settings)?,
             endpoint,
-            access_key_id: settings.need("access_key_id")?,
-            secret_access_key: settings.need("secret_access_key")?,
+            signer: Signer {
+                access_key_id: settings.need("access_key_id")?,
+                secret_access_key: settings.need("secret_access_key")?,
+                session_token: None,
+                region,
+                service: "logs",
+            },
             group: text("log_group")?,
-            stream: stream.map_or("podnest".into(), |name| name.expose().trim().to_owned()),
-            region,
+            stream: stream.map_or("podnest".into(), |name| name.expose().to_owned()),
         })
     }
 
     /// Calls one action of the API, signed as AWS wants it.
     fn request(&self, action: &str, body: &Value) -> reqwest::RequestBuilder {
         let body = body.to_string();
-        let host = &self.endpoint[Position::BeforeHost..Position::AfterPort];
-        let date = amz_date(SystemClock.now_ms());
         let target = format!("Logs_20140328.{action}");
-        // Sorted by name, as the signature wants them.
-        let headers = [
-            ("content-type", CONTENT_TYPE),
-            ("host", host),
-            ("x-amz-date", &date),
-            ("x-amz-target", &target),
-        ];
-        let authorization = authorization(
-            "POST",
-            &headers,
-            body.as_bytes(),
-            self.access_key_id.expose(),
-            &self.secret_access_key,
-            &self.region,
-            "logs",
-        );
-        self.http
-            .post(self.endpoint.clone())
-            .header("content-type", CONTENT_TYPE)
-            .header("x-amz-date", date)
-            .header("x-amz-target", target)
-            .header("authorization", authorization)
+        let given = [("content-type", CONTENT_TYPE), ("x-amz-target", target.as_str())];
+        let now = SystemTime::now();
+        self.signer
+            .sign(&Method::POST, &self.endpoint, &given, body.as_bytes(), now)
+            .into_iter()
+            .fold(self.http.post(self.endpoint.clone()), |request, (name, value)| {
+                request.header(name, value)
+            })
             .body(body)
     }
 
@@ -200,63 +191,6 @@ fn message(line: &LogLine) -> String {
     json!({ "source": line.source, "stream": stream, "message": text }).to_string()
 }
 
-/// The time as Signature Version 4 writes it, such as `20150830T123600Z`.
-fn amz_date(at_ms: i64) -> String {
-    let (days, seconds) = (at_ms.div_euclid(MAX_SPAN_MS), at_ms.rem_euclid(MAX_SPAN_MS) / 1000);
-    // Howard Hinnant's "civil_from_days": years that start in March, in eras of 400 years.
-    let z = days + 719_468;
-    let (era, day_of_era) = (z.div_euclid(146_097), z.rem_euclid(146_097));
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let march_month = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * march_month + 2) / 5 + 1;
-    let month = if march_month < 10 { march_month + 3 } else { march_month - 9 };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    let (hour, minute, second) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    format!("{year:04}{month:02}{day:02}T{hour:02}{minute:02}{second:02}Z")
-}
-
-fn hmac(key: &[u8], data: &str) -> Vec<u8> {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC takes a key of any length");
-    mac.update(data.as_bytes());
-    mac.finalize().into_bytes().to_vec()
-}
-
-/// The `Authorization` header of AWS Signature Version 4, for the path `/` without a query.
-///
-/// `headers` are sorted by their lowercase names and include `x-amz-date`.
-fn authorization(
-    method: &str,
-    headers: &[(&str, &str)],
-    body: &[u8],
-    access_key_id: &str,
-    secret_access_key: &Secret,
-    region: &str,
-    service: &str,
-) -> String {
-    let date = headers.iter().find(|(name, _)| *name == "x-amz-date").map_or("", |(_, v)| v);
-    let day = date.get(..8).unwrap_or_default();
-    let names: Vec<_> = headers.iter().map(|(name, _)| *name).collect();
-    let names = names.join(";");
-    let lines: String = headers.iter().map(|(name, value)| format!("{name}:{value}\n")).collect();
-    let request = format!("{method}\n/\n\n{lines}\n{names}\n{}", hex::encode(Sha256::digest(body)));
-    let scope = format!("{day}/{region}/{service}/aws4_request");
-    let to_sign = format!(
-        "AWS4-HMAC-SHA256\n{date}\n{scope}\n{}",
-        hex::encode(Sha256::digest(request.as_bytes()))
-    );
-    let key = format!("AWS4{}", secret_access_key.expose());
-    let key = [day, region, service, "aws4_request"]
-        .iter()
-        .fold(key.into_bytes(), |key, part| hmac(&key, part));
-    let signature = hex::encode(hmac(&key, &to_sign));
-    format!(
-        "AWS4-HMAC-SHA256 Credential={access_key_id}/{scope}, SignedHeaders={names}, \
-         Signature={signature}"
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use podnest_core::Stream;
@@ -299,27 +233,6 @@ mod tests {
             .collect()
     }
 
-    // "get-vanilla" from AWS's test suite for Signature Version 4.
-    #[test]
-    fn signs_like_aws() {
-        let headers = [("host", "example.amazonaws.com"), ("x-amz-date", "20150830T123600Z")];
-        let secret = Secret::from("wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY");
-        let authorization =
-            authorization("GET", &headers, b"", "AKIDEXAMPLE", &secret, "us-east-1", "service");
-        assert_eq!(
-            authorization,
-            "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, \
-             SignedHeaders=host;x-amz-date, \
-             Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31"
-        );
-    }
-
-    #[test]
-    fn writes_the_time_as_aws_wants_it() {
-        assert_eq!(amz_date(1_440_938_160_000), "20150830T123600Z");
-        assert_eq!(amz_date(951_868_799_000), "20000229T235959Z");
-    }
-
     #[tokio::test]
     async fn cloudwatch_works_against_a_stand_in() {
         let server = MockServer::start().await;
@@ -344,22 +257,14 @@ mod tests {
         // Lines of different containers can arrive out of order, which AWS refuses.
         cloudwatch(&server).send(&[line(2, "b"), line(1, "a")]).await.unwrap();
 
-        // The signature is over what was really sent.
+        // The signature itself is tested in `aws.rs`.
         let request = &server.received_requests().await.unwrap()[0];
-        let sent = |name: &str| request.headers[name].to_str().unwrap();
-        let headers = ["content-type", "host", "x-amz-date", "x-amz-target"].map(|n| (n, sent(n)));
-        let secret = Secret::from("hunter2");
-        assert_eq!(
-            sent("authorization"),
-            authorization(
-                "POST",
-                &headers,
-                &request.body,
-                "AKIDEXAMPLE",
-                &secret,
-                "eu-west-1",
-                "logs"
-            )
+        let authorization = request.headers["authorization"].to_str().unwrap();
+        assert!(authorization.contains("Credential=AKIDEXAMPLE/"), "{authorization}");
+        assert!(authorization.contains("/eu-west-1/logs/aws4_request"), "{authorization}");
+        assert!(
+            authorization.contains("SignedHeaders=content-type;host;x-amz-date;x-amz-target,"),
+            "{authorization}"
         );
     }
 
