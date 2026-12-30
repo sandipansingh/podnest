@@ -104,9 +104,10 @@ ifneq ($(HAS_SAML),)
 	npm --prefix helpers/saml test
 endif
 
+# Go does not notice when openapi.json changes, so it must not use an old result.
 terraform-check:
 ifneq ($(shell command -v go),)
-	cd terraform && go vet ./... && go test ./...
+	cd terraform && go vet ./... && go test -count=1 ./...
 else
 	@echo "terraform: SKIPPED, its tests did not run because Go is not installed"
 endif
