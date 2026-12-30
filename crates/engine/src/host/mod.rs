@@ -5,6 +5,7 @@ mod check;
 mod exec;
 mod local;
 mod logs;
+mod usage;
 
 use std::{collections::BTreeMap, pin::Pin, time::Duration};
 
@@ -94,6 +95,10 @@ pub trait Host: Send + Sync {
     async fn remove_volume(&self, name: &str) -> Result<()>;
     /// The disk that holds Docker's images and volumes. Fails when Docker does not answer.
     async fn disk(&self) -> Result<DiskSpace>;
+    /// What each running container Podnest made uses now.
+    async fn usage(&self) -> Result<Vec<ContainerUsage>>;
+    /// What the whole server uses now, with everything that runs on it.
+    async fn server_usage(&self) -> Result<ServerUsage>;
 }
 
 pub type BoxRead = Pin<Box<dyn AsyncRead + Send>>;
@@ -115,6 +120,32 @@ pub struct ExecOutput {
     pub exit_code: i64,
     pub out: Vec<u8>,
     pub err: Vec<u8>,
+}
+
+/// The CPU and network numbers only grow while a container runs, and start at 0 again with it. Take
+/// the difference between two readings.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ContainerUsage {
+    pub id: String,
+    pub name: String,
+    pub labels: BTreeMap<String, String>,
+    /// One core that is busy for a second adds a billion.
+    pub cpu_total_ns: u64,
+    /// Without cached files, which the server takes back when it needs the memory.
+    pub memory_bytes: u64,
+    pub net_in: u64,
+    pub net_out: u64,
+}
+
+/// The CPU numbers count all cores together since the server started. The share in use between two
+/// readings is `busy / (busy + idle)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ServerUsage {
+    pub cpu_busy_ns: u64,
+    pub cpu_idle_ns: u64,
+    pub memory_total_bytes: u64,
+    /// Without cached files.
+    pub memory_used_bytes: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

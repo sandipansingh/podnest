@@ -12,15 +12,15 @@ use bollard::{
     errors::Error as DockerError,
     exec::{CreateExecOptions, StartExecOptions, StartExecResults},
     models::{
-        ContainerCreateBody, ContainerInspectResponse, EndpointSettings, HostConfig,
-        HostConfigLogConfig, Ipam, IpamConfig, Mount, MountType, NetworkCreateRequest,
+        ContainerCreateBody, ContainerInspectResponse, ContainerSummary, EndpointSettings,
+        HostConfig, HostConfigLogConfig, Ipam, IpamConfig, Mount, MountType, NetworkCreateRequest,
         NetworkingConfig, PortBinding, RestartPolicy, RestartPolicyNameEnum, VolumeCreateRequest,
     },
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ImportImageOptions,
         InspectImageOptions, InspectNetworkOptions, ListContainersOptionsBuilder,
         LogsOptionsBuilder, RemoveContainerOptionsBuilder, RemoveImageOptions, RemoveVolumeOptions,
-        StopContainerOptionsBuilder,
+        StatsOptionsBuilder, StopContainerOptionsBuilder,
     },
 };
 use futures_util::{StreamExt, TryStreamExt, stream, stream::BoxStream};
@@ -29,10 +29,12 @@ use tokio::sync::OnceCell;
 use tokio_util::io::ReaderStream;
 
 use super::{
-    BoxRead, ContainerState, DiskSpace, ENVIRONMENT, ExecOutput, Host, MANAGED,
+    BoxRead, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Host, MANAGED,
+    ServerUsage,
     check::{check, check_labels},
     exec::Running,
     logs::Lines,
+    usage::{of_container, of_server},
 };
 use crate::network::network_name;
 
@@ -125,6 +127,14 @@ impl LocalHost {
                 Err(anyhow!("Docker did not attach to the command").into())
             }
         }
+    }
+
+    /// Docker's short list of the containers Podnest made.
+    async fn summaries(&self, stopped_too: bool) -> Result<Vec<ContainerSummary>> {
+        let only_ours = HashMap::from([("label", vec![format!("{MANAGED}=true")])]);
+        let options =
+            ListContainersOptionsBuilder::default().all(stopped_too).filters(&only_ours).build();
+        self.docker().await?.list_containers(Some(options)).await.map_err(container_error)
     }
 
     /// The full ID and the name.
@@ -287,15 +297,8 @@ impl Host for LocalHost {
     }
 
     async fn list(&self) -> Result<Vec<ContainerState>> {
-        let only_ours = HashMap::from([("label", vec![format!("{MANAGED}=true")])]);
-        let options = ListContainersOptionsBuilder::default().all(true).filters(&only_ours).build();
-        let docker = self.docker().await?;
-        let found = docker
-            .list_containers(Some(options))
-            .await
-            .map_err(|error| explain(error, "container"))?;
         // The list lacks exit codes and restarts. Containers that vanish meanwhile are left out.
-        stream::iter(found.into_iter().filter_map(|container| container.id))
+        stream::iter(self.summaries(true).await?.into_iter().filter_map(|container| container.id))
             .map(async |id| self.state(&id).await)
             .buffered(8)
             .try_filter_map(async |state| Ok(state))
@@ -454,6 +457,41 @@ impl Host for LocalHost {
         });
         let disks = disks.collect::<Result<Vec<_>>>()?;
         Ok(disks.into_iter().min_by_key(|disk| disk.free_bytes).context("no disk was found")?)
+    }
+
+    async fn usage(&self) -> Result<Vec<ContainerUsage>> {
+        let docker = self.docker().await?;
+        // One reading each. Otherwise Docker waits a second to compare two.
+        let options = StatsOptionsBuilder::default().stream(false).one_shot(true).build();
+        let usage = async |container: ContainerSummary| {
+            let id = container.id.unwrap_or_default();
+            let stats = docker.stats(&id, Some(options.clone())).try_next().await;
+            let name = container.names.unwrap_or_default().into_iter().next().unwrap_or_default();
+            let container = ContainerUsage {
+                id,
+                name: name.trim_start_matches('/').to_owned(),
+                labels: container.labels.unwrap_or_default().into_iter().collect(),
+                ..Default::default()
+            };
+            match stats {
+                Ok(stats) => Ok(stats.and_then(|stats| of_container(container, stats))),
+                // It was removed meanwhile.
+                Err(error) if status(&error) == Some(404) => Ok(None),
+                Err(error) => Err(container_error(error)),
+            }
+        };
+        stream::iter(self.summaries(false).await?)
+            .map(usage)
+            .buffered(8)
+            .try_filter_map(async |usage| Ok(usage))
+            .try_collect()
+            .await
+    }
+
+    async fn server_usage(&self) -> Result<ServerUsage> {
+        let stat = tokio::fs::read_to_string("/proc/stat").await?;
+        let meminfo = tokio::fs::read_to_string("/proc/meminfo").await?;
+        Ok(of_server(&stat, &meminfo).context("/proc has an unknown format")?)
     }
 }
 

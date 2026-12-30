@@ -15,7 +15,7 @@ use futures_util::stream::BoxStream;
 use podnest_core::{ContainerSpec, Error, LogLine, Result, Secret, new_id};
 use podnest_engine::{
     build::{BuildRequest, Builder, Built, IDLE, Method, fetch},
-    host::{BoxRead, ContainerState, DiskSpace, ExecOutput, Host},
+    host::{BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, ServerUsage},
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -109,6 +109,12 @@ impl Host for TestHost {
         unimplemented!()
     }
     async fn remove_image(&self, _: &str) -> Result<()> {
+        unimplemented!()
+    }
+    async fn usage(&self) -> Result<Vec<ContainerUsage>> {
+        unimplemented!()
+    }
+    async fn server_usage(&self) -> Result<ServerUsage> {
         unimplemented!()
     }
     async fn remove_volume(&self, _: &str) -> Result<()> {

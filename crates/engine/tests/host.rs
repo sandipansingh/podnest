@@ -24,7 +24,10 @@ use podnest_db::{
     sea_orm::{ConnectionTrait, EntityTrait},
 };
 use podnest_engine::{
-    host::{BoxRead, ContainerState, DiskSpace, ENVIRONMENT, ExecOutput, Host, LocalHost, MANAGED},
+    host::{
+        BoxRead, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Host,
+        LocalHost, MANAGED, ServerUsage,
+    },
     network::{network_name, next_subnet},
     start::{self, Look},
 };
@@ -808,6 +811,48 @@ async fn only_podnests_unused_volumes_are_removed() {
     docker(&["volume", "inspect", &foreign]);
 }
 
+#[tokio::test]
+async fn usage_grows_with_the_work() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let busy = host.start(&env.spec("busy", "while true; do :; done")).await.unwrap();
+    let web_spec = env.web("web");
+    let web = host.start(&web_spec).await.unwrap();
+    // Holds about 20 MB in a variable, and reads a file that Linux then keeps in its cache.
+    let script = "x=$(head -c 20000000 /dev/zero | tr '\\0' x); head -c 30000000 /dev/zero > /f; \
+                  cat /f > /dev/null; echo ready; sleep 300 & wait";
+    let mut spec = env.spec("large", script);
+    spec.memory_mb = 256;
+    let large = host.start(&spec).await.unwrap();
+    let asleep = host.start(&env.spec("asleep", "true")).await.unwrap();
+    stopped(&host, &asleep).await;
+    host.logs(&large, 0, true).await.unwrap().next().await.unwrap().unwrap();
+
+    let read = async || -> BTreeMap<String, ContainerUsage> {
+        host.usage().await.unwrap().into_iter().map(|usage| (usage.id.clone(), usage)).collect()
+    };
+    let (first, server) = (read().await, host.server_usage().await.unwrap());
+    let start = Instant::now();
+    eventually("web answers", 10, async || fetch(&host, &web, "web:8080").await.is_ok()).await;
+    fetch(&host, &large, "web:8080").await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let (second, later) = (read().await, host.server_usage().await.unwrap());
+
+    assert!(!second.contains_key(&asleep));
+    assert_eq!(second[&web].name, web_spec.name);
+    assert_eq!(second[&web].labels[ENVIRONMENT], env.id);
+    let work = second[&busy].cpu_total_ns - first[&busy].cpu_total_ns;
+    assert!(work > 100_000_000 && work < 2 * start.elapsed().as_nanos() as u64, "{work}");
+    assert!(second[&web].net_in > first[&web].net_in);
+    assert!(second[&web].net_out > first[&web].net_out);
+    let memory = second[&large].memory_bytes / 1_000_000;
+    assert!((20..48).contains(&memory), "{memory} MB");
+
+    assert!(later.cpu_busy_ns - server.cpu_busy_ns >= work / 2);
+    assert!(later.cpu_idle_ns >= server.cpu_idle_ns);
+    assert!(later.memory_used_bytes > 0 && later.memory_used_bytes < later.memory_total_bytes);
+}
+
 // ---- The engine program ----
 
 struct Engine {
@@ -940,6 +985,12 @@ impl Host for FullDisk {
     }
     async fn remove_volume(&self, name: &str) -> Result<()> {
         self.0.remove_volume(name).await
+    }
+    async fn usage(&self) -> Result<Vec<ContainerUsage>> {
+        self.0.usage().await
+    }
+    async fn server_usage(&self) -> Result<ServerUsage> {
+        self.0.server_usage().await
     }
     async fn disk(&self) -> Result<DiskSpace> {
         Ok(DiskSpace { free_bytes: 1 << 30, ..self.0.disk().await? })
