@@ -18,7 +18,10 @@ pub struct Step {
     sql: fn(DbBackend) -> String,
 }
 
-pub const MAIN: &[Step] = &[Step { name: "m0001_base", sql: m0001_base::sql }];
+pub const MAIN: &[Step] = &[
+    Step { name: "m0001_base", sql: m0001_base::sql },
+    Step { name: "m0002_invite_scope", sql: |_| include_str!("m0002_invite_scope.sql").to_owned() },
+];
 
 /// The usage store: a second file with SQLite, and the same database with PostgreSQL.
 pub const USAGE: &[Step] =
