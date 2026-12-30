@@ -29,7 +29,7 @@ pub use permission::{
 pub use plan::{approve, reject};
 pub use registry::{Entry, Registry};
 pub use run::{Action, Cx, Outcome, Risk, preview, run};
-pub use undo::{Undo, undo};
+pub use undo::{Undo, preview_undo, undo};
 
 /// What most changes give back: the ID of what was made or changed.
 #[derive(Debug, serde::Serialize)]

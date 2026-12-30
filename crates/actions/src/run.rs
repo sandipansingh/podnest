@@ -103,12 +103,8 @@ pub async fn run<A: Action>(cx: &Cx, actor: &Actor, action: A) -> Result<Outcome
 /// Shows what a change would do. Checks the permission, but writes nothing.
 pub async fn preview<A: Action>(cx: &Cx, actor: &Actor, action: A) -> Result<Change> {
     let tx = cx.db.begin_write().await?;
-    match check(cx, &tx, actor, &action).await {
-        Ok((_, change)) => Ok(change),
-        Err(Stop::Refused { error, .. } | Stop::Plan { error, .. } | Stop::Failed(error)) => {
-            Err(error)
-        }
-    }
+    let (_, change) = check(cx, &tx, actor, &action).await.map_err(Stop::into_error)?;
+    Ok(change)
 }
 
 /// Why a change did not happen, and what is written down about it.
@@ -126,6 +122,15 @@ pub(crate) enum Stop {
         error: Error,
     },
     Failed(Error),
+}
+
+impl Stop {
+    /// For a preview, which writes nothing down.
+    pub(crate) fn into_error(self) -> Error {
+        match self {
+            Self::Refused { error, .. } | Self::Plan { error, .. } | Self::Failed(error) => error,
+        }
+    }
 }
 
 impl<E: Into<Error>> From<E> for Stop {

@@ -189,6 +189,47 @@ async fn another_site_cannot_send_changes() {
     .await;
 }
 
+/// A SAML provider sends the person back with a form on its own website.
+#[tokio::test]
+async fn only_the_sso_callback_takes_a_form_from_another_site() {
+    both(|db| async move {
+        let (web, _) = Web::with_team(db).await;
+        let from_outside = |line: &str| {
+            let mut request = request("", line, Value::Null);
+            request.headers_mut().insert("origin", "https://login.example".parse().unwrap());
+            web.send(request)
+        };
+        // It gets past the check. What it answers then is up to its route.
+        assert_ne!(from_outside("POST /sso/sso_01abc/callback").await.status, 403);
+        for line in [
+            "POST /sso/sso_01abc/callback/",
+            "POST /sso/sso_01abc/callback/x",
+            "POST /sso/sso_01abc//callback",
+            "POST /sso//callback",
+            "POST /sso/callback",
+            "POST /sso/a/b/callback",
+            "POST /sso/a%2Fb/callback",
+            "POST /sso/a%2fcallback",
+            "POST /sso/../callback",
+            "POST /sso/sso_01abc/Callback",
+            "POST /SSO/sso_01abc/callback",
+            "POST /sso/sso_01abc/link",
+            "POST /sso/sso_01abc/start",
+            "POST /x/sso/sso_01abc/callback",
+            "PUT /sso/sso_01abc/callback",
+            "PATCH /sso/sso_01abc/callback",
+            "DELETE /sso/sso_01abc/callback",
+            "POST /sso-connections",
+            "POST /sign-in",
+            "POST /projects",
+        ] {
+            let reply = from_outside(line).await;
+            assert_eq!(reply.status, 403, "{line}: {}", reply.text);
+        }
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn wrong_input_names_the_field() {
     both(|db| async move {
