@@ -1,0 +1,5 @@
+{
+  "name": "tiny",
+  "private": true,
+  "scripts": { "build": "node build.js", "start": "node server.js" }
+}
