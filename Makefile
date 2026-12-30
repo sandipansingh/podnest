@@ -1,5 +1,5 @@
 # What each command does is listed in CLAUDE.md.
-.PHONY: setup dev check quick format test e2e api dashboard-check dashboard-format site-check saml-install saml-check
+.PHONY: setup dev check quick format test e2e api dashboard-check dashboard-format site-check saml-install saml-check terraform-check
 
 HAS_DASHBOARD := $(wildcard dashboard/package.json)
 # `cargo fmt` misses the areas' files, because the compiler finds them by itself.
@@ -33,6 +33,7 @@ check: quick
 	$(MAKE) dashboard-check
 	$(MAKE) site-check
 	$(MAKE) saml-check
+	$(MAKE) terraform-check
 
 # Nothing here compiles. BASE and PR_TITLE are set for pull requests by .github/workflows/check.yml.
 quick: dashboard-format
@@ -85,4 +86,11 @@ saml-check: saml-install
 ifneq ($(HAS_SAML),)
 	npm --prefix helpers/saml run check
 	npm --prefix helpers/saml test
+endif
+
+terraform-check:
+ifneq ($(shell command -v go),)
+	cd terraform && go vet ./... && go test ./...
+else
+	@echo "terraform: SKIPPED, its tests did not run because Go is not installed"
 endif
