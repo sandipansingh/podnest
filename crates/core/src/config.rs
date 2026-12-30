@@ -11,6 +11,12 @@ pub struct Config {
     pub web_addr: SocketAddr,
     pub engine_socket: PathBuf,
     pub caddy_socket: PathBuf,
+    /// Such as `deploy.example.com`.
+    pub dashboard_domain: Option<String>,
+    /// Such as `apps.example.com`. Every app gets an address below it.
+    pub apps_domain: Option<String>,
+    /// Certificates from Caddy itself instead of a public authority, for tests and private networks.
+    pub tls_internal: bool,
 }
 
 impl Config {
@@ -33,13 +39,37 @@ impl Config {
             })?,
             engine_socket: or("PODNEST_ENGINE_SOCKET", "/run/podnest/engine.sock").into(),
             caddy_socket: or("PODNEST_CADDY_SOCKET", "/run/caddy/admin.sock").into(),
+            dashboard_domain: var("PODNEST_DASHBOARD_DOMAIN"),
+            apps_domain: var("PODNEST_APPS_DOMAIN"),
+            tls_internal: match or("PODNEST_TLS", "public").as_str() {
+                "public" => false,
+                "internal" => true,
+                _ => {
+                    return Err(Error::invalid(
+                        "PODNEST_TLS",
+                        "PODNEST_TLS must be public or internal.",
+                    ));
+                }
+            },
             data_dir,
         })
+    }
+
+    /// The one-time code in the setup link. The installer writes it, and setup deletes it.
+    pub fn setup_token_file(&self) -> PathBuf {
+        self.data_dir.join("setup-token")
     }
 
     /// Where the key for `SecretBox` is kept.
     pub fn key_file(&self) -> PathBuf {
         self.data_dir.join("secret.key")
+    }
+}
+
+/// The documented defaults. Tests change what they need, so that a new setting breaks none of them.
+impl Default for Config {
+    fn default() -> Self {
+        Self::from_vars(|_| None).expect("the defaults are valid")
     }
 }
 
@@ -51,6 +81,9 @@ impl fmt::Debug for Config {
             .field("web_addr", &self.web_addr)
             .field("engine_socket", &self.engine_socket)
             .field("caddy_socket", &self.caddy_socket)
+            .field("dashboard_domain", &self.dashboard_domain)
+            .field("apps_domain", &self.apps_domain)
+            .field("tls_internal", &self.tls_internal)
             .finish()
     }
 }
@@ -81,6 +114,16 @@ mod tests {
     fn a_wrong_address_names_the_setting() {
         let result = Config::from_vars(|name| (name == "PODNEST_WEB_ADDR").then(|| "3000".into()));
         assert!(result.unwrap_err().public_message().contains("PODNEST_WEB_ADDR"));
+    }
+
+    #[test]
+    fn a_wrong_kind_of_certificate_is_refused() {
+        let tls = |kind: &'static str| {
+            Config::from_vars(move |name| (name == "PODNEST_TLS").then(|| kind.into()))
+        };
+        assert!(tls("internal").unwrap().tls_internal);
+        assert!(!tls("public").unwrap().tls_internal);
+        assert!(tls("none").is_err());
     }
 
     #[test]

@@ -18,8 +18,14 @@ ifneq ($(HAS_SITE),)
 endif
 	$(MAKE) saml-install
 
-dev api:
+dev:
 	@echo "make $@: not built yet, see docs/plans/foundation.md" >&2; exit 1
+
+# A test fails if the saved description is out of date.
+api:
+	mkdir -p dashboard/src/api
+	cargo run -q -p podnest-server -- api-description > target/openapi.json
+	mv target/openapi.json dashboard/src/api/openapi.json
 
 check: quick
 	cargo clippy --workspace --all-targets -- -D warnings
