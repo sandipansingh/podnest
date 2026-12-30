@@ -8,6 +8,7 @@ use podnest_db::{
     kinds::PlanState,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        sea_query::Expr,
     },
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -149,17 +150,16 @@ pub(crate) fn require(
     if access.allows(permission, target) {
         return Ok(());
     }
-    // Someone from another team must not learn that it exists.
+    let mut target = target.clone();
     let error = if access.sees_team(&target.team_id) {
         Error::Forbidden { permission: permission.to_owned() }
     } else {
+        // Someone from another team must not learn that it exists. Nor may they fill that team's
+        // audit log, so the record belongs to no team.
+        target.team_id.clear();
         Error::not_found(target.kind)
     };
-    Err(Stop::Refused {
-        event: format!("{event}.refused"),
-        target: Box::new(target.clone()),
-        error,
-    })
+    Err(Stop::Refused { event: format!("{event}.refused"), target: Box::new(target), error })
 }
 
 pub(crate) async fn needs_approval(
@@ -251,8 +251,12 @@ pub(crate) async fn settle<T>(
         Err(Stop::Plan { plan_id, state, error }) => {
             drop(tx);
             let tx = cx.db.begin_write().await?;
-            plans::ActiveModel { id: Set(plan_id), state: Set(state), ..Default::default() }
-                .update(&*tx)
+            // Someone else may have decided it in the meantime. Then that stands.
+            plans::Entity::update_many()
+                .col_expr(plans::Column::State, Expr::value(state))
+                .filter(plans::Column::Id.eq(plan_id))
+                .filter(plans::Column::State.eq(PlanState::Waiting))
+                .exec(&*tx)
                 .await?;
             tx.commit().await?;
             Err(error)

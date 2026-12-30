@@ -22,7 +22,9 @@ mod undo;
 
 pub use actor::{Actor, ActorKind};
 pub use audit::{Change, Target, first_broken_record, mark, record};
-pub use permission::{Access, BUILT_IN_ROLES, ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER, seed};
+pub use permission::{
+    Access, BUILT_IN_ROLES, LOCAL_SERVER, ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER, instance_team, seed,
+};
 pub use plan::{approve, reject};
 pub use registry::{Entry, Registry};
 pub use run::{Action, Cx, Outcome, Risk, preview, run};
