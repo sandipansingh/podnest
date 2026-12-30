@@ -2430,6 +2430,7 @@ dependencies = [
  "ssh-key",
  "tempfile",
  "tokio",
+ "utoipa",
 ]
 
 [[package]]
@@ -2512,6 +2513,7 @@ dependencies = [
  "podnest-actions",
  "podnest-core",
  "podnest-db",
+ "podnest-integrations",
  "reqwest",
  "russh",
  "rustix",
@@ -2525,6 +2527,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "url",
+ "wiremock",
 ]
 
 [[package]]

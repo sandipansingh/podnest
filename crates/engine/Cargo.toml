@@ -22,6 +22,8 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 podnest-actions = { path = "../actions" }
 podnest-core = { path = "../core" }
 podnest-db = { path = "../db" }
+podnest-integrations = { path = "../integrations" }
+reqwest = "0.13"
 russh = { version = "0.67", default-features = false, features = ["cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "ring"] }
 rustix = { version = "1", features = ["fs", "process"] }
 serde = { version = "1", features = ["derive"] }
@@ -38,3 +40,4 @@ url = "2"
 [dev-dependencies]
 reqwest = { version = "0.13", features = ["stream"] }
 tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }
+wiremock = "0.6"
