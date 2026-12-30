@@ -124,6 +124,41 @@ CREATE TABLE scim_tokens (
 );
 CREATE INDEX scim_tokens_team_id ON scim_tokens (team_id);
 
+CREATE TABLE scim_users (
+    id TEXT NOT NULL PRIMARY KEY,
+    team_id TEXT NOT NULL REFERENCES teams (id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    -- Written in lower case, so both databases compare it the same way.
+    user_name TEXT NOT NULL CHECK (user_name = LOWER(user_name)),
+    email TEXT NOT NULL,
+    external_id TEXT,
+    display_name TEXT,
+    given_name TEXT,
+    family_name TEXT,
+    created_account BOOLEAN NOT NULL DEFAULT FALSE,
+    UNIQUE (team_id, user_id),
+    UNIQUE (team_id, user_name)
+);
+CREATE INDEX scim_users_user_id ON scim_users (user_id);
+
+CREATE TABLE scim_groups (
+    id TEXT NOT NULL PRIMARY KEY,
+    team_id TEXT NOT NULL REFERENCES teams (id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    external_id TEXT,
+    role_id TEXT REFERENCES roles (id) ON DELETE SET NULL,
+    UNIQUE (team_id, name)
+);
+CREATE INDEX scim_groups_role_id ON scim_groups (role_id);
+
+CREATE TABLE scim_group_members (
+    id TEXT NOT NULL PRIMARY KEY,
+    group_id TEXT NOT NULL REFERENCES scim_groups (id) ON DELETE CASCADE,
+    scim_user_id TEXT NOT NULL REFERENCES scim_users (id) ON DELETE CASCADE,
+    UNIQUE (group_id, scim_user_id)
+);
+CREATE INDEX scim_group_members_scim_user_id ON scim_group_members (scim_user_id);
+
 CREATE TABLE api_keys (
     id TEXT NOT NULL PRIMARY KEY,
     team_id TEXT NOT NULL REFERENCES teams (id) ON DELETE CASCADE,
@@ -133,7 +168,8 @@ CREATE TABLE api_keys (
     permissions TEXT NOT NULL,
     project_id TEXT REFERENCES projects (id) ON DELETE CASCADE,
     expires_at BIGINT,
-    last_used_at BIGINT
+    last_used_at BIGINT,
+    for_ai BOOLEAN NOT NULL DEFAULT FALSE
 );
 CREATE INDEX api_keys_team_id ON api_keys (team_id);
 CREATE INDEX api_keys_user_id ON api_keys (user_id);

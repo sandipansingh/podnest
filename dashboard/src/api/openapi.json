@@ -124,6 +124,64 @@
         ],
         "type": "object"
       },
+      "AppSettings": {
+        "additionalProperties": false,
+        "description": "The settings of an app. Only what differs from the default is saved.",
+        "properties": {
+          "build": {
+            "$ref": "#/components/schemas/BuildMethod",
+            "default": {
+              "method": "auto"
+            }
+          },
+          "cpu_milli": {
+            "default": null,
+            "description": "1000 is one processor core. Empty means no limit.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "health_path": {
+            "default": "/",
+            "description": "A deploy goes live when this address answers with anything below 500.",
+            "type": "string"
+          },
+          "health_timeout_seconds": {
+            "default": 60,
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "memory_mb": {
+            "default": 512,
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "port": {
+            "default": null,
+            "description": "The port the app listens on, also passed as `PORT`. Empty means the one of the image, or 8080.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "start_command": {
+            "default": null,
+            "description": "Replaces the command of the image. It runs in a shell.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "AuditEvent": {
         "properties": {
           "action": {
@@ -385,6 +443,77 @@
         ],
         "type": "object"
       },
+      "BuildMethod": {
+        "description": "How the code becomes an image.",
+        "oneOf": [
+          {
+            "description": "The repo's `Dockerfile` if there is one, otherwise Railpack.",
+            "properties": {
+              "method": {
+                "enum": [
+                  "auto"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "method"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "method": {
+                "enum": [
+                  "dockerfile"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "method"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Serves a folder of finished files.",
+            "properties": {
+              "dir": {
+                "type": "string"
+              },
+              "method": {
+                "enum": [
+                  "static"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "dir",
+              "method"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "method": {
+                "enum": [
+                  "railpack"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "method"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Challenge": {
         "properties": {
           "id": {
@@ -573,10 +702,6 @@
               "null"
             ]
           },
-          "awake": {
-            "description": "Whether its container runs",
-            "type": "boolean"
-          },
           "branch": {
             "type": [
               "string",
@@ -594,6 +719,10 @@
               "string",
               "null"
             ]
+          },
+          "created_at": {
+            "format": "int64",
+            "type": "integer"
           },
           "id": {
             "type": "string"
@@ -642,12 +771,6 @@
           },
           "trigger": {
             "$ref": "#/components/schemas/DeployTrigger"
-          },
-          "url": {
-            "type": [
-              "string",
-              "null"
-            ]
           }
         },
         "required": [
@@ -656,8 +779,8 @@
           "number",
           "state",
           "live",
-          "awake",
-          "trigger"
+          "trigger",
+          "created_at"
         ],
         "type": "object"
       },
@@ -944,19 +1067,13 @@
       },
       "EditEnvironment": {
         "properties": {
-          "locked": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
           "name": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           }
         },
+        "required": [
+          "name"
+        ],
         "type": "object"
       },
       "EditLimit": {
@@ -1121,11 +1238,17 @@
               "null"
             ]
           },
-          "settings": {},
+          "settings": {
+            "description": "Only the ones to change. `null` puts one back to its default.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "source": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/Source"
+                "$ref": "#/components/schemas/SourceSpec"
               },
               {
                 "type": "null"
@@ -1308,10 +1431,6 @@
           "kind": {
             "$ref": "#/components/schemas/EnvironmentKind"
           },
-          "locked": {
-            "description": "Only people who may change it can deploy to it.",
-            "type": "boolean"
-          },
           "name": {
             "type": "string"
           },
@@ -1323,8 +1442,7 @@
           "id",
           "project_id",
           "name",
-          "kind",
-          "locked"
+          "kind"
         ],
         "type": "object"
       },
@@ -1361,6 +1479,18 @@
           "folder",
           "size_bytes"
         ],
+        "type": "object"
+      },
+      "GoBack": {
+        "properties": {
+          "with_database": {
+            "description": "Not built yet",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "Health": {
@@ -2086,7 +2216,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ScopeType",
-                "description": "The service by default"
+                "description": "The service by default. Its project or team shares the env var with all services in it"
               },
               {
                 "type": "null"
@@ -2375,11 +2505,21 @@
               "null"
             ]
           },
-          "settings": {},
+          "settings": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AppSettings",
+                "description": "For an app: `AppSettings`. What is left out has its default."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/Source"
+                "$ref": "#/components/schemas/SourceSpec"
               },
               {
                 "type": "null"
@@ -2589,6 +2729,211 @@
         ],
         "type": "object"
       },
+      "Page_Deploy": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "actor_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "branch": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "commit_message": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "commit_sha": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created_at": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "live": {
+                  "description": "Whether visitors see this one",
+                  "type": "boolean"
+                },
+                "live_at": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "number": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "ready_at": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "reason": {
+                  "description": "Why it failed",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "service_id": {
+                  "type": "string"
+                },
+                "started_at": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "state": {
+                  "$ref": "#/components/schemas/DeployState"
+                },
+                "trigger": {
+                  "$ref": "#/components/schemas/DeployTrigger"
+                }
+              },
+              "required": [
+                "id",
+                "service_id",
+                "number",
+                "state",
+                "live",
+                "trigger",
+                "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_EnvVar": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "build_time": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "scope_id": {
+                  "type": "string"
+                },
+                "scope_type": {
+                  "$ref": "#/components/schemas/ScopeType"
+                },
+                "secret": {
+                  "type": "boolean"
+                },
+                "value": {
+                  "description": "Empty if it is secret",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "secret",
+                "build_time",
+                "scope_type",
+                "scope_id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_Environment": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/EnvironmentKind"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "project_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "project_id",
+                "name",
+                "kind"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_Plan": {
         "properties": {
           "items": {
@@ -2693,6 +3038,99 @@
                 "team_id",
                 "name",
                 "slug",
+                "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_Service": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "auto_deploy_paused_at": {
+                  "description": "Set after going back to an earlier deploy: new ones do not go live by themselves.",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "created_at": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "environment_id": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/ServiceKind"
+                },
+                "live_deploy_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "project_id": {
+                  "type": "string"
+                },
+                "server_id": {
+                  "type": "string"
+                },
+                "settings": {
+                  "description": "For an app: `AppSettings`, with the defaults filled in."
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "source": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SourceSpec"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "url": {
+                  "description": "The address that always shows the live deploy",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "environment_id",
+                "project_id",
+                "server_id",
+                "kind",
+                "name",
+                "slug",
+                "settings",
                 "created_at"
               ],
               "type": "object"
@@ -3066,17 +3504,6 @@
         ],
         "type": "object"
       },
-      "Rollback": {
-        "properties": {
-          "with_database": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          }
-        },
-        "type": "object"
-      },
       "ScimToken": {
         "properties": {
           "id": {
@@ -3224,18 +3651,16 @@
       "Service": {
         "properties": {
           "auto_deploy_paused_at": {
+            "description": "Set after going back to an earlier deploy: new ones do not go live by themselves.",
             "format": "int64",
             "type": [
               "integer",
               "null"
             ]
           },
-          "deleted_at": {
+          "created_at": {
             "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           },
           "environment_id": {
             "type": "string"
@@ -3261,14 +3686,16 @@
           "server_id": {
             "type": "string"
           },
-          "settings": {},
+          "settings": {
+            "description": "For an app: `AppSettings`, with the defaults filled in."
+          },
           "slug": {
             "type": "string"
           },
           "source": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/Source"
+                "$ref": "#/components/schemas/SourceSpec"
               },
               {
                 "type": "null"
@@ -3291,7 +3718,8 @@
           "kind",
           "name",
           "slug",
-          "settings"
+          "settings",
+          "created_at"
         ],
         "type": "object"
       },
@@ -3434,53 +3862,6 @@
         ],
         "type": "object"
       },
-      "Source": {
-        "properties": {
-          "branch": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "connection_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "kind": {
-            "$ref": "#/components/schemas/SourceKind"
-          },
-          "repo": {
-            "description": "The Git address, `owner/name` for GitHub, or the image name",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "root_dir": {
-            "type": "string"
-          },
-          "tag_pattern": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "watch_paths": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "kind",
-          "root_dir",
-          "watch_paths"
-        ],
-        "type": "object"
-      },
       "SourceKind": {
         "enum": [
           "github",
@@ -3490,6 +3871,56 @@
           "inline"
         ],
         "type": "string"
+      },
+      "SourceSpec": {
+        "description": "Where the code of a service comes from.",
+        "properties": {
+          "branch": {
+            "description": "Empty means the repo's own main branch.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "connection_id": {
+            "description": "The connection that may read it. Empty for what everyone can read.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SourceKind"
+          },
+          "repo": {
+            "description": "The Git address, `owner/name` for GitHub, or the name of the image.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "root_dir": {
+            "description": "The folder of the app, for repos that hold several.",
+            "type": "string"
+          },
+          "tag_pattern": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "watch_paths": {
+            "description": "Only pushes that change one of these deploy. Empty means every push.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
       },
       "SsoConnection": {
         "properties": {
@@ -6376,19 +6807,31 @@
     },
     "/deploys": {
       "get": {
-        "operationId": "get_deploys",
+        "operationId": "list_deploys",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "service_id",
             "required": false,
             "schema": {
               "type": "string"
@@ -6400,41 +6843,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Deploy"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Deploy"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Deploys, newest first",
-        "x-podnest-planned": true
+        "summary": "Deploys, newest first"
       }
     },
     "/deploys/{id}": {
       "get": {
-        "operationId": "get_deploys_id",
+        "operationId": "read_deploy",
         "parameters": [
           {
             "in": "path",
@@ -6453,17 +6873,15 @@
                   "$ref": "#/components/schemas/Deploy"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "One deploy",
-        "x-podnest-planned": true
+        "summary": "One deploy"
       }
     },
     "/deploys/{id}/cancel": {
       "post": {
-        "operationId": "post_deploys_id_cancel",
+        "operationId": "cancel_deploy",
         "parameters": [
           {
             "in": "path",
@@ -6488,26 +6906,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -6555,7 +6957,8 @@
           }
         },
         "summary": "Stop a deploy",
-        "x-podnest-planned": true
+        "x-podnest-action": "deploys.cancel",
+        "x-podnest-permission": "deploys.create"
       }
     },
     "/deploys/{id}/logs": {
@@ -6589,7 +6992,7 @@
     },
     "/deploys/{id}/rollback": {
       "post": {
-        "operationId": "post_deploys_id_rollback",
+        "operationId": "rollback",
         "parameters": [
           {
             "in": "path",
@@ -6613,7 +7016,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Rollback"
+                "$ref": "#/components/schemas/GoBack"
               }
             }
           },
@@ -6624,26 +7027,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -6691,24 +7078,37 @@
           }
         },
         "summary": "Go back to this deploy",
-        "x-podnest-planned": true
+        "x-podnest-action": "deploys.rollback",
+        "x-podnest-permission": "deploys.rollback"
       }
     },
     "/environments": {
       "get": {
-        "operationId": "get_environments",
+        "operationId": "list_environments",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
             "required": false,
             "schema": {
               "type": "string"
@@ -6720,39 +7120,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Environment"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Environment"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "List: environments",
-        "x-podnest-planned": true
+        "summary": "Environments you can see"
       },
       "post": {
-        "operationId": "post_environments",
+        "operationId": "create_environment",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -6779,26 +7156,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -6845,13 +7206,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create: environments",
-        "x-podnest-planned": true
+        "summary": "Create an environment",
+        "x-podnest-action": "environments.create",
+        "x-podnest-permission": "environments.create"
       }
     },
     "/environments/{id}": {
       "delete": {
-        "operationId": "delete_environments_id",
+        "operationId": "delete_environment",
         "parameters": [
           {
             "in": "path",
@@ -6876,26 +7238,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -6942,11 +7288,12 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete: environments",
-        "x-podnest-planned": true
+        "summary": "Move an environment to the bin",
+        "x-podnest-action": "environments.delete",
+        "x-podnest-permission": "environments.delete"
       },
       "get": {
-        "operationId": "get_environments_id",
+        "operationId": "read_environment",
         "parameters": [
           {
             "in": "path",
@@ -6965,15 +7312,13 @@
                   "$ref": "#/components/schemas/Environment"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Read: environments",
-        "x-podnest-planned": true
+        "summary": "One environment"
       },
       "patch": {
-        "operationId": "patch_environments_id",
+        "operationId": "change_environment",
         "parameters": [
           {
             "in": "path",
@@ -7008,26 +7353,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -7074,8 +7403,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change: environments",
-        "x-podnest-planned": true
+        "summary": "Rename an environment",
+        "x-podnest-action": "environments.rename",
+        "x-podnest-permission": "environments.update"
       }
     },
     "/hooks/build/{deploy}": {
@@ -13222,19 +13552,39 @@
     },
     "/services": {
       "get": {
-        "operationId": "get_services",
+        "operationId": "list_services",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "environment_id",
             "required": false,
             "schema": {
               "type": "string"
@@ -13246,39 +13596,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Service"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Service"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "List: services",
-        "x-podnest-planned": true
+        "summary": "Services you can see"
       },
       "post": {
-        "operationId": "post_services",
+        "operationId": "create_service",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -13305,26 +13632,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -13371,13 +13682,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create: services",
-        "x-podnest-planned": true
+        "summary": "Create a service. Only apps for now",
+        "x-podnest-action": "services.create",
+        "x-podnest-permission": "services.create"
       }
     },
     "/services/{id}": {
       "delete": {
-        "operationId": "delete_services_id",
+        "operationId": "delete_service",
         "parameters": [
           {
             "in": "path",
@@ -13402,26 +13714,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -13468,11 +13764,12 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete: services",
-        "x-podnest-planned": true
+        "summary": "Move a service to the bin",
+        "x-podnest-action": "services.delete",
+        "x-podnest-permission": "services.delete"
       },
       "get": {
-        "operationId": "get_services_id",
+        "operationId": "read_service",
         "parameters": [
           {
             "in": "path",
@@ -13491,15 +13788,13 @@
                   "$ref": "#/components/schemas/Service"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Read: services",
-        "x-podnest-planned": true
+        "summary": "One service"
       },
       "patch": {
-        "operationId": "patch_services_id",
+        "operationId": "change_service",
         "parameters": [
           {
             "in": "path",
@@ -13534,26 +13829,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -13600,8 +13879,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change: services",
-        "x-podnest-planned": true
+        "summary": "Change a service. The next deploy uses it",
+        "x-podnest-action": "services.change",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/crons": {
@@ -14306,7 +14586,7 @@
     },
     "/services/{id}/deploys": {
       "post": {
-        "operationId": "post_services_id_deploys",
+        "operationId": "create_deploy",
         "parameters": [
           {
             "in": "path",
@@ -14341,26 +14621,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -14407,8 +14671,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Deploy",
-        "x-podnest-planned": true
+        "summary": "Deploy a service",
+        "x-podnest-action": "deploys.create",
+        "x-podnest-permission": "deploys.create"
       }
     },
     "/services/{id}/domains": {
@@ -14837,28 +15102,13 @@
     },
     "/services/{id}/env-vars": {
       "get": {
-        "operationId": "get_services_id_env_vars",
+        "description": "If a name is there several times, the nearest one counts.",
+        "operationId": "list_env_vars",
         "parameters": [
           {
             "in": "path",
             "name": "id",
             "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "after",
-            "required": false,
             "schema": {
               "type": "string"
             }
@@ -14869,39 +15119,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/EnvVar"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_EnvVar"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "List: env vars",
-        "x-podnest-planned": true
+        "summary": "Env vars of a service, with the ones it gets from its environment, project and team"
       },
       "post": {
-        "operationId": "post_services_id_env_vars",
+        "operationId": "create_env_var",
         "parameters": [
           {
             "in": "path",
@@ -14936,26 +15163,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -15002,13 +15213,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create: env vars",
-        "x-podnest-planned": true
+        "summary": "Set a new env var. The next deploy uses it",
+        "x-podnest-action": "env_vars.create",
+        "x-podnest-permission": "env_vars.create"
       }
     },
     "/services/{id}/env-vars/{item}": {
       "delete": {
-        "operationId": "delete_services_id_env_vars_item",
+        "operationId": "delete_env_var",
         "parameters": [
           {
             "in": "path",
@@ -15041,26 +15253,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -15107,11 +15303,12 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete: env vars",
-        "x-podnest-planned": true
+        "summary": "Delete an env var",
+        "x-podnest-action": "env_vars.delete",
+        "x-podnest-permission": "env_vars.delete"
       },
       "get": {
-        "operationId": "get_services_id_env_vars_item",
+        "operationId": "read_env_var",
         "parameters": [
           {
             "in": "path",
@@ -15138,15 +15335,13 @@
                   "$ref": "#/components/schemas/EnvVar"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Read: env vars",
-        "x-podnest-planned": true
+        "summary": "One env var"
       },
       "patch": {
-        "operationId": "patch_services_id_env_vars_item",
+        "operationId": "change_env_var",
         "parameters": [
           {
             "in": "path",
@@ -15189,26 +15384,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -15255,8 +15434,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change: env vars",
-        "x-podnest-planned": true
+        "summary": "Change an env var",
+        "x-podnest-action": "env_vars.change",
+        "x-podnest-permission": "env_vars.update"
       }
     },
     "/services/{id}/files": {
@@ -15826,7 +16006,7 @@
     },
     "/services/{id}/resume": {
       "post": {
-        "operationId": "post_services_id_resume",
+        "operationId": "resume_deploys",
         "parameters": [
           {
             "in": "path",
@@ -15861,26 +16041,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -15927,8 +16091,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Let new pushes go live again after a rollback",
-        "x-podnest-planned": true
+        "summary": "Let new deploys go live by themselves again after going back",
+        "x-podnest-action": "deploys.resume",
+        "x-podnest-permission": "deploys.rollback"
       }
     },
     "/services/{id}/start": {

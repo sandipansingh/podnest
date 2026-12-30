@@ -46,7 +46,7 @@ saved and deleted with `?path=`.
 |---|---|
 | Setup and sign-in | `POST /setup` · `POST /sign-in` · `POST /sign-out` · `GET /me` · `/me/sessions` · `/me/passkeys` · `/me/two-factor` · `/sso/{connection}/start` and `/callback` |
 | Teams | CRUD `/teams` · `/members` · `/invites` · `/roles` · `/sso-connections` · `/scim-tokens` · `/api-keys` · `/limits` · `/scim/v2/*` |
-| Audit and undo | `GET /audit-events` · `GET /audit-events/export` · `POST /audit-events/{id}/undo` · `GET /bin` · `POST /bin/{id}/restore` |
+| Audit and undo | `GET /audit-events` · `GET /audit-events/export` · `GET /audit-events/check` · `POST /audit-events/{id}/undo` · `GET /bin` · `POST /bin/{id}/restore` |
 | Plans | `GET /plans` (`?state=waiting`) · `GET /plans/{id}` · `POST /plans/{id}/approve` · `POST /plans/{id}/reject` |
 | Projects | CRUD `/projects` · `POST /projects/{id}/duplicate` · `GET /projects/{id}/export?format=podnest or compose` · `POST /projects/import` · CRUD `/environments` · CRUD `/tags` |
 | Services | CRUD `/services` · `POST /services/{id}/restart`, `/stop`, `/start`, `/move` · `GET /services/{id}/logs` (live) · `GET /services/{id}/usage` · `/services/{id}/terminal` |
@@ -60,7 +60,7 @@ saved and deleted with `?path=`.
 | Servers | CRUD `/servers` · `POST /servers/{id}/check` · `POST /servers/create-in-cloud` · `GET /servers/{id}/usage` · `/containers` · `/images` · `/terminal` |
 | Notifications | CRUD `/notification-targets` · `POST /notification-targets/{id}/test` · `GET /alerts` |
 | Import | `POST /imports/dokploy` · `POST /imports/coolify` · `GET /imports/{id}` |
-| Podnest itself | `GET /settings` · `PATCH /settings` · `GET /system/health` · `GET /system/version` · `POST /system/update` · `GET /system/doctor` |
+| Podnest itself | `GET /settings` · `PATCH /settings` · `GET /branding` · `GET /branding/logo` · `GET /system/health` · `GET /system/version` · `POST /system/update` · `GET /system/doctor` |
 
 `GET /providers` describes every integration and the fields it needs, so the dashboard builds each
 form by itself. Adding an integration needs no dashboard work.
