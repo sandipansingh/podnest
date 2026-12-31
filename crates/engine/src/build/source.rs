@@ -41,8 +41,14 @@ pub async fn newest(url: &Secret, branch: Option<&str>) -> Result<Commit> {
     let mut config = tempfile::NamedTempFile::new()?;
     config.write_all(remote.config.expose().as_bytes())?;
     let folder = tempfile::tempdir()?;
-    let git = Git { config: config.path(), folder: folder.path(), remote: &remote };
-    let wanted = branch.map_or_else(|| "HEAD".to_owned(), |branch| format!("refs/heads/{branch}"));
+    let git =
+        Git { config: config.path(), protocols: PROTOCOLS, folder: folder.path(), remote: &remote };
+    let wanted = match branch {
+        None => "HEAD".to_owned(),
+        // The commits of a pull request from a fork are not on a branch. See `areas::previews`.
+        Some(whole) if whole.starts_with("refs/") => whole.to_owned(),
+        Some(branch) => format!("refs/heads/{branch}"),
+    };
     let args = ["ls-remote", "--symref", "--", &remote.address, &wanted];
     let listed = tokio::time::timeout(LONGEST_LIST, git.run(&args))
         .await
@@ -83,7 +89,8 @@ pub async fn is_on(url: &Secret, branch: Option<&str>, commit: &str) -> Result<b
     let mut config = tempfile::NamedTempFile::new()?;
     config.write_all(remote.config.expose().as_bytes())?;
     let folder = tempfile::tempdir()?;
-    let git = Git { config: config.path(), folder: folder.path(), remote: &remote };
+    let git =
+        Git { config: config.path(), protocols: PROTOCOLS, folder: folder.path(), remote: &remote };
     let steps = async {
         git.run(&["init", "-q", "--bare"]).await?;
         git.run(&["remote", "add", "origin", &remote.address]).await?;
@@ -100,6 +107,9 @@ pub async fn is_on(url: &Secret, branch: Option<&str>, commit: &str) -> Result<b
 
 /// Gets the files of one commit, without its history. `into` is an empty folder.
 ///
+/// Submodules are fetched without the token and without SSH keys. Whoever can push to this repository
+/// chooses their addresses, and could otherwise read everything else that the token can.
+///
 /// `url` is `https://`, `http://`, `git://`, `ssh://` or `user@host:path`, and may hold a token.
 /// `commit` is the full hash. Neither the token nor the address appears in an error.
 pub async fn fetch(url: &Secret, commit: &str, into: &Path) -> Result<Commit> {
@@ -107,11 +117,10 @@ pub async fn fetch(url: &Secret, commit: &str, into: &Path) -> Result<Commit> {
         return Err(Error::invalid("commit", "The commit must be a full commit hash."));
     }
     let remote = Remote::parse(url)?;
-    // A file instead of arguments, because every program on the server can read those. It is a
-    // global setting, so submodules on the same host use the token as well.
+    // A file instead of arguments, because every program on the server can read those.
     let mut config = tempfile::NamedTempFile::new()?;
     config.write_all(remote.config.expose().as_bytes())?;
-    let git = Git { config: config.path(), folder: into, remote: &remote };
+    let git = Git { config: config.path(), protocols: PROTOCOLS, folder: into, remote: &remote };
 
     let steps = async {
         git.run(&["init", "-q"]).await?;
@@ -121,7 +130,10 @@ pub async fn fetch(url: &Secret, commit: &str, into: &Path) -> Result<Commit> {
             .map_err(|failure| failure.explain(Some(commit)))?;
         git.run(&["checkout", "-q", "--detach", "FETCH_HEAD"]).await?;
         if into.join(".gitmodules").exists() {
-            git.run(&["submodule", "update", "-q", "--init", "--recursive", "--depth=1"]).await?;
+            let args = ["submodule", "update", "-q", "--init", "--recursive", "--depth=1"];
+            let nothing = tempfile::NamedTempFile::new()?;
+            let without = Git { config: nothing.path(), protocols: "https:http:git", ..git };
+            without.run(&args).await.map_err(GitFailure::explain_submodule)?;
         }
         Ok::<_, Error>(git.run(&["log", "-1", "--format=%s"]).await?)
     };
@@ -182,7 +194,7 @@ impl Remote {
             }
             parsed.set_username("").map_err(|_| wrong())?;
             parsed.set_password(None).map_err(|_| wrong())?;
-            // Only for this host, so that a submodule elsewhere never gets it.
+            // Only for this host, so that another one never gets it.
             remote.config = Secret::from(format!(
                 "[http \"{}/\"]\n\textraHeader = Authorization: Basic {header}\n",
                 parsed.origin().ascii_serialization()
@@ -197,8 +209,12 @@ impl Remote {
     }
 }
 
+/// What Git may connect with. Others, such as `ext`, can run commands.
+const PROTOCOLS: &str = "https:http:git:ssh";
+
 struct Git<'a> {
     config: &'a Path,
+    protocols: &'a str,
     folder: &'a Path,
     remote: &'a Remote,
 }
@@ -220,7 +236,7 @@ impl Git<'_> {
             .current_dir(self.folder)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", self.config)
-            .env("GIT_ALLOW_PROTOCOL", "https:http:git:ssh")
+            .env("GIT_ALLOW_PROTOCOL", self.protocols)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
             .env("LC_ALL", "C")
@@ -244,6 +260,17 @@ impl Git<'_> {
 struct GitFailure(String);
 
 impl GitFailure {
+    fn explain_submodule(self) -> Error {
+        let last = self.0.lines().last().unwrap_or_default();
+        Error::invalid(
+            "source",
+            format!(
+                "Could not get a submodule. Submodules must be public and use https, because \
+                 Podnest's access is only for the repository itself. Git says: {last}"
+            ),
+        )
+    }
+
     fn explain(self, commit: Option<&str>) -> Error {
         let text = self.0.to_lowercase();
         let any = |parts: &[&str]| parts.iter().any(|part| text.contains(part));
