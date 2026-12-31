@@ -5,6 +5,7 @@
 //! encryption, into the store: it is never written to this server's disk on the way.
 
 mod alert;
+mod feed;
 mod keep;
 mod make;
 mod own;
@@ -114,10 +115,14 @@ fn backup_id(job: &Job) -> Result<&str> {
 /// Then a backup of files fails, because an app that is offline for longer is worse.
 const LONGEST_REST: Duration = Duration::from_secs(60 * 60);
 
+/// How long nothing may move while a backup is loaded, before that is ended.
+const STILL_FOR: Duration = Duration::from_secs(15 * 60);
+
 /// Everything that is done with backups.
 pub struct Backups<'a> {
     engine: &'a Engine,
     longest_rest: Duration,
+    still_for: Duration,
 }
 
 /// A database that runs, with the server it is on.
@@ -128,12 +133,17 @@ pub struct Source {
 
 impl<'a> Backups<'a> {
     pub fn new(engine: &'a Engine) -> Self {
-        Self { engine, longest_rest: LONGEST_REST }
+        Self { engine, longest_rest: LONGEST_REST, still_for: STILL_FOR }
     }
 
     /// An app or project may be offline for this long while its files are copied.
     pub fn resting_at_most(self, longest_rest: Duration) -> Self {
         Self { longest_rest, ..self }
+    }
+
+    /// Loading a backup ends after nothing moved for this long.
+    pub fn still_at_most(self, still_for: Duration) -> Self {
+        Self { still_for, ..self }
     }
 
     /// The data of a finished backup, opened again. **Read it to the end:** if the file was cut off

@@ -24,7 +24,7 @@ use podnest_actions::areas::{
     databases::Settings,
     notifications,
 };
-use podnest_core::{Error, Result, created_at_ms};
+use podnest_core::{ContainerCommand, Error, Result, created_at_ms};
 use podnest_db::{
     entities::{backups, environments, jobs, servers, services},
     kinds::{BackupState, JobKind, JobState},
@@ -43,7 +43,13 @@ use tokio_util::{
     sync::CancellationToken,
 };
 
-use super::{Backups, BoxRead, Source, backup_id, project, seal};
+use super::{
+    Backups, BoxRead, Source, backup_id,
+    feed::{Fed, feed},
+    project,
+    restore::NotLoaded,
+    seal,
+};
 use crate::{
     databases::{Databases, download::Image},
     host::{CHECK, ENVIRONMENT, Host, RESERVED_BYTES},
@@ -378,11 +384,13 @@ impl Backups<'_> {
         until(stop, host.pull_image(&spec.image)).await?;
         host.start(&spec).await?;
         let unpack = ["sh", "-c", "tar x -O > /dev/null"].map(String::from);
-        let work = async {
-            let mut output = host.exec_stream(&spec.name, &unpack, Some(files)).await?;
-            Ok(copy(&mut output, &mut sink()).await)
+        let unpack = ContainerCommand::new(unpack);
+        let work = feed(&**host, &spec.name, &unpack, files, self.still_for);
+        let error = match until(stop, work).await? {
+            Fed::Done => return Ok(Verdict::Good),
+            Fed::Failed(error) => error,
+            Fed::Stuck(error) => return Err(error),
         };
-        let Err(error) = until(stop, work).await? else { return Ok(Verdict::Good) };
         // Whatever is the server's fault says nothing about the backup.
         let state = host.state(&spec.name).await?;
         if cut_off.load(Ordering::Relaxed) || !state.is_some_and(|state| state.running) {
@@ -410,15 +418,18 @@ impl Backups<'_> {
         let data = note_errors(self.read(&row.id).await?, cut_off.clone());
         let load = async {
             tokio::select! {
-                loaded = source.load(data) => Ok(loaded),
+                loaded = source.load(data, self.still_for) => Ok(loaded),
                 error = no_room(host) => Err(error),
             }
         };
-        let Err(error) = until(stop, load).await? else { return Ok(None) };
+        let Err(NotLoaded { error, stuck }) = until(stop, load).await? else { return Ok(None) };
         if cut_off.load(Ordering::Relaxed) {
             return Err(Error::conflict(
                 "The place that keeps the backup stopped answering during the check.",
             ));
+        }
+        if stuck {
+            return Err(error);
         }
         // Whatever is the server's fault says nothing about the backup.
         let state = host
