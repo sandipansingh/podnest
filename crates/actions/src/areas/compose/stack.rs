@@ -338,6 +338,26 @@ impl StackSettings {
         json!(self)
     }
 
+    /// What a copy of the project takes over. It gets nothing that only one can have, such as a port
+    /// of the server, nor what the owner agreed to only for the original. The sealed part can only
+    /// be opened for the original, so whoever copies it has to seal it again.
+    pub fn for_copy(mut self) -> Self {
+        self.open_ports = false;
+        self.server_folders = Vec::new();
+        self.swarm = false;
+        self.stopped = false;
+        self.restarted_at = None;
+        // Its pages get addresses of their own, each once.
+        let mut pages: Vec<Web> = Vec::new();
+        for web in std::mem::take(&mut self.web) {
+            if !pages.iter().any(|page| (&page.service, page.port) == (&web.service, web.port)) {
+                pages.push(Web { host: None, ..web });
+            }
+        }
+        self.web = pages;
+        self
+    }
+
     /// The settings without the sealed part, for the history and the API.
     pub fn shown(&self) -> Value {
         json!(Self { sealed: None, ..self.clone() })

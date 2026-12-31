@@ -12,6 +12,7 @@ use super::*;
 use crate::{
     Action, ActorKind, Outcome,
     areas::{
+        compose::{CreateCompose, Stack, StackSettings, Web},
         connections::CreateConnection,
         databases::{CreateDatabase, NewDatabase},
         deploys::{CreateDeploy, open_env},
@@ -26,6 +27,7 @@ use crate::{
     testing::Team,
 };
 
+mod compose;
 mod data;
 
 const ONE: &str = "1111111111111111111111111111111111111111";
@@ -46,6 +48,10 @@ impl Shop {
 
     /// An app with previews switched on, from a host of this kind.
     async fn at(db: podnest_db::Db, provider: &str) -> Self {
+        Self::of(db, provider, None).await
+    }
+
+    async fn of(db: podnest_db::Db, provider: &str, stack: Option<Stack>) -> Self {
         let (cx, team) = Team::new(db).await;
         let project = done(&cx, &team.owner, CreateProject::new(&team.id, "Shop")).await.id;
         let environment = environments::Entity::find()
@@ -69,16 +75,23 @@ impl Shop {
             .await
             .unwrap();
         tx.commit().await.unwrap();
-        let mut new = CreateService::new(&environment.id, ServiceKind::App, "Web");
         let kind = if provider == "github" { SourceKind::Github } else { SourceKind::Git };
-        new.source = Some(SourceSpec {
+        let source = Some(SourceSpec {
             connection_id: Some(connection.id.clone()),
             repo: Some("acme/shop".into()),
             branch: Some("main".into()),
             root_dir: "web".into(),
             ..SourceSpec::of(kind)
         });
-        let app = done(&cx, &team.owner, new).await.id;
+        let app = if let Some(stack) = stack {
+            let mut new = CreateCompose::new(&environment.id, "Web", stack);
+            new.source = source;
+            done(&cx, &team.owner, new).await.id
+        } else {
+            let mut new = CreateService::new(&environment.id, ServiceKind::App, "Web");
+            new.source = source;
+            done(&cx, &team.owner, new).await.id
+        };
         done(&cx, &team.owner, SetPreviews::of_pulls(app.clone(), true)).await;
         Self { cx, team, connection, project, app }
     }

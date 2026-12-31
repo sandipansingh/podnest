@@ -11292,6 +11292,13 @@
                   "description": "Nothing of this commit is built until a person approves it",
                   "type": "boolean"
                 },
+                "pages": {
+                  "description": "All pages of a Compose project, with `url` as the first. Empty for an app",
+                  "items": {
+                    "$ref": "#/components/schemas/PreviewPage"
+                  },
+                  "type": "array"
+                },
                 "pull_request": {
                   "description": "Empty for the preview of a branch",
                   "format": "int64",
@@ -11326,6 +11333,7 @@
                 "from_fork",
                 "commit_sha",
                 "needs_approval",
+                "pages",
                 "created_at"
               ],
               "type": "object"
@@ -13268,6 +13276,13 @@
             "description": "Nothing of this commit is built until a person approves it",
             "type": "boolean"
           },
+          "pages": {
+            "description": "All pages of a Compose project, with `url` as the first. Empty for an app",
+            "items": {
+              "$ref": "#/components/schemas/PreviewPage"
+            },
+            "type": "array"
+          },
           "pull_request": {
             "description": "Empty for the preview of a branch",
             "format": "int64",
@@ -13302,6 +13317,7 @@
           "from_fork",
           "commit_sha",
           "needs_approval",
+          "pages",
           "created_at"
         ],
         "type": "object"
@@ -13340,6 +13356,23 @@
           "failed"
         ],
         "type": "string"
+      },
+      "PreviewPage": {
+        "description": "A page of a Compose project that visitors can open",
+        "properties": {
+          "name": {
+            "description": "The service in the Compose file",
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url"
+        ],
+        "type": "object"
       },
       "PreviewSettings": {
         "properties": {

@@ -52,3 +52,16 @@ export function originOf({ author, from_fork, from_repo }: Preview): string {
   const text = [by, from].filter(Boolean).join(', ')
   return text && text[0]!.toUpperCase() + text.slice(1)
 }
+
+/** What a person calls the original of a preview. */
+export const thingOf = ({ kind }: Service) => (kind === 'compose' ? 'project' : 'app')
+
+/** Why previews can change live data although they are copies. */
+export const liveData = ({ kind }: Service) =>
+  kind === 'compose'
+    ? 'Databases in the file start empty. But if an env var holds the address of a database elsewhere, a preview can change its live data.'
+    : 'This can change live data, because a preview gets the same database address.'
+
+/** Where a preview answers. A Compose project can have several pages. */
+export const urlsOf = ({ url, pages }: Preview) =>
+  pages.length > 0 ? pages.map((page) => page.url) : url ? [url] : []

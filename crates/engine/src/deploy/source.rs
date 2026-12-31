@@ -6,6 +6,7 @@ use podnest_actions::{
     areas::{
         connections::{find_in_team, open},
         git::fits,
+        previews::is_fork,
         services::{BaseImage, Found, PrivateSubmodule, SourceSpec},
     },
     instance_team,
@@ -69,6 +70,10 @@ pub(crate) async fn login_among(
     connections: &[String],
     image: &str,
 ) -> Result<Option<Login>> {
+    // A stranger's file could name any private image.
+    if connections.is_empty() || is_fork(engine.cx.db.read(), &found.service.id).await? {
+        return Ok(None);
+    }
     let mut fits = None;
     for id in connections {
         let row = find_in_team(engine.cx.db.read(), &found.place.project.team_id, id).await?;
