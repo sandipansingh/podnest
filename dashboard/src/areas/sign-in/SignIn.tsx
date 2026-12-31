@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { SignedOutFrame } from '../../ui/SignedOutFrame'
+import { SignedOutFrame, welcome } from '../../ui/SignedOutFrame'
 import { Problem } from '../../ui'
 import { nextPage, takeNext } from './next'
 import { problemIn } from './problems'
@@ -18,7 +18,7 @@ export default function SignIn() {
     window.history.replaceState(window.history.state, '', pathname + search)
   }, [ticket])
   return (
-    <SignedOutFrame title="Sign in">
+    <SignedOutFrame title="Sign in" word="HELLO">
       {problem && (
         <>
           <Problem error={new Error(problem)} />
@@ -36,7 +36,11 @@ export default function SignIn() {
       <SignInForm
         search={window.location.search}
         ticket={ticket}
-        done={() => window.location.replace(ticket ? takeNext() : nextPage(window.location.search))}
+        done={() =>
+          welcome(() =>
+            window.location.replace(ticket ? takeNext() : nextPage(window.location.search)),
+          )
+        }
       />
     </SignedOutFrame>
   )

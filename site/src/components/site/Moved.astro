@@ -1,0 +1,11 @@
+---
+// A service that lives in the cabinet: a pod in the color of the product, with its mark (simple-icons, CC0).
+import Pod from './Pod.astro';
+import { dress } from '../../data/dress';
+const { service, n = 0 } = Astro.props;
+const { tone, ink, path } = dress(service, n);
+---
+<a class="bay moved" href={service ? `/templates/${service.slug}/` : '/templates/'} style={`--glow: ${tone}; --i: ${n}`}>
+  <span class="well"><span class="glow"></span><Pod tone={tone} w={62} h={path || !service ? 78 : [52, 66, 44, 58][n % 4]}><svg class="badge-mark" viewBox="0 0 24 24" fill={ink} aria-hidden="true"><path d={path} /></svg></Pod></span>
+  <span class="tag"><span data-tag>{service?.name}</span></span>
+</a>

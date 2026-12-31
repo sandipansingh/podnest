@@ -43,18 +43,26 @@ test('the pages exist', () => {
   }
 });
 
-test('the home and status pages say there is nothing to install', () => {
+const installer = join(root, 'public/install.sh');
+
+test('the pages say the truth about installing', () => {
+  const home = text(page(''));
+  if (existsSync(installer)) {
+    assert.ok(home.includes('curl -sSL https://podnest.dev/install.sh | sh'));
+    assert.match(home, /early preview/i);
+    assert.doesNotMatch(home, /nothing to install/i);
+    assert.equal(readFileSync(join(dist, 'install.sh'), 'utf8'), readFileSync(installer, 'utf8'));
+    assert.match(readFileSync(installer, 'utf8'), /^#!/);
+    return;
+  }
   for (const path of ['', 'docs/status']) assert.match(text(page(path)), /nothing to install yet/i, `/${path}`);
+  assert.doesNotMatch(home, /install\.sh|curl\s+-|\|\s*(sudo\s+)?(ba)?sh\b/i);
 });
 
 test('the features page shows every feature with its status', () => {
   const html = unescape(page('docs/features'));
   const rows = [...html.matchAll(/<tr data-status="(\w+)"><td>([\s\S]*?)<\/td>/g)].map((m) => [m[2].trim(), m[1]]);
   assert.deepEqual(rows, all.map((f) => [f.name, f.status]));
-});
-
-test('the home page does not tell people to run an installer before a release', () => {
-  assert.doesNotMatch(text(page('')), /install\.sh|curl\s+-|\|\s*(sudo\s+)?(ba)?sh\b/i);
 });
 
 test('pages load nothing from other servers', () => {

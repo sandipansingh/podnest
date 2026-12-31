@@ -4,11 +4,12 @@ import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { ServerDetails } from '../../api/schema'
 import { Button, Field, Panel, Problem } from '../../ui'
+import { Copy } from '../../ui/Copy'
 import { Section } from '../../ui/Card'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { formOf } from '../projects/settings'
 import { useCheck, useRefreshServers } from './data'
-import { Copy } from './parts'
+
 import { editOf } from './server'
 import { mayChange, mayRemove } from './tabs'
 
