@@ -104,7 +104,7 @@ register_action!(CreateEnvVar);
 impl Action for CreateEnvVar {
     const NAME: &'static str = "env_vars.create";
     const PERMISSION: &'static str = "env_vars.create";
-    const RISK: Risk = Risk::Safe;
+    const RISK: Risk = Risk::Risky;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -124,14 +124,18 @@ impl Action for CreateEnvVar {
         if there.is_some() {
             return Err(Error::conflict(format!("{} is already set here.", self.name)));
         }
-        let shown = (!self.secret).then(|| self.value.expose());
         let after = json!({
             "name": self.name,
-            "value": shown,
+            "scope_type": self.scope_type,
+            "scope_id": self.scope_id,
             "secret": self.secret,
             "build_time": self.build_time,
         });
         Ok(Change { after, ..Default::default() })
+    }
+
+    fn hidden(&self) -> Vec<(&'static str, Secret)> {
+        vec![("value", self.value.clone())]
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
@@ -176,7 +180,7 @@ register_action!(ChangeEnvVar);
 impl Action for ChangeEnvVar {
     const NAME: &'static str = "env_vars.change";
     const PERMISSION: &'static str = "env_vars.update";
-    const RISK: Risk = Risk::Safe;
+    const RISK: Risk = Risk::Risky;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -201,6 +205,10 @@ impl Action for ChangeEnvVar {
             after["version"] = json!("new");
         }
         Ok(Change { before: describe(&var), after, warnings: Vec::new() })
+    }
+
+    fn hidden(&self) -> Vec<(&'static str, Secret)> {
+        self.value.iter().map(|value| ("value", value.clone())).collect()
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
@@ -291,6 +299,8 @@ fn describe(var: &env_vars::Model) -> Value {
     let version: String = var.value_sealed.as_str().chars().skip(3).take(12).collect();
     json!({
         "name": var.name,
+        "scope_type": var.scope_type,
+        "scope_id": var.scope_id,
         "version": version,
         "secret": var.secret,
         "build_time": var.build_time,

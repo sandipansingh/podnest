@@ -12,6 +12,9 @@ use crate::{
     tunnel::{Follower, Tunnel},
 };
 
+/// The code of running builds, in the data folder.
+pub(crate) const BUILDS: &str = "builds";
+
 /// Everything the work of `engine` needs.
 pub struct Engine {
     pub cx: Cx,
@@ -35,6 +38,8 @@ impl Engine {
         builder: Arc<Builder>,
     ) -> Self {
         let worker = new_id("engine");
+        // Source code that a crash left behind.
+        std::fs::remove_dir_all(config.data_dir.join(BUILDS)).ok();
         let tunnel = Follower::new(Tunnel::new(host.clone(), caddy.clone()), &config);
         Self { cx, config, builder, worker, host, caddy, tunnel, routing: Mutex::default() }
     }

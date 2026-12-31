@@ -2,45 +2,254 @@
 
 mod tunnel;
 
-use axum::http::Method;
-use podnest_db::kinds::ServerKind;
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::Method,
+};
+use podnest_actions::{
+    Target,
+    areas::servers::{
+        AddServer, CheckServer, Credentials, DeleteServer, ServerRef, TrustNewKey, UpdateServer,
+        check_group, fingerprint,
+    },
+    instance_team,
+};
+use podnest_core::{Error, Result, Secret};
+use podnest_db::{
+    entities::{jobs, servers},
+    kinds::{JobState, ServerKind},
+    sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder},
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+use utoipa_axum::routes;
 
 use crate::{
-    Routes,
+    Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, PlanOnly, Query, Routes,
     later::{self, Id},
+    list::{Order, PageQuery},
 };
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub fn routes() -> Routes {
+    tunnel::add_to(Routes::new())
+        .read(routes!(list))
+        .read(routes!(read))
+        .change::<AddServer>(routes!(create))
+        .change::<UpdateServer>(routes!(change))
+        .change::<DeleteServer>(routes!(delete))
+        .change::<CheckServer>(routes!(check))
+        .change::<TrustNewKey>(routes!(trust_new_key))
+        .planned([
+            later::change::<NewCloudServer, Id>(
+                Method::POST,
+                "/servers/create-in-cloud",
+                "Rent a new server and add it",
+            ),
+            later::list::<ServerUsage>("/servers/{id}/usage", "Memory, CPU and disk over time"),
+            later::list::<Container>("/servers/{id}/containers", "Containers on it"),
+            later::list::<Image>("/servers/{id}/images", "Images on it"),
+            later::read::<serde_json::Value>(
+                "/servers/{id}/terminal",
+                "A terminal, as a WebSocket",
+            ),
+        ])
+}
+
+/// Other teams see a shared server too, but its address stays empty for them.
+#[derive(Debug, Serialize, ToSchema)]
 pub struct Server {
     pub id: String,
-    /// Empty means every team can use it
+    /// Empty means every team can use it.
     pub team_id: Option<String>,
     pub name: String,
     pub kind: ServerKind,
     pub host: Option<String>,
     pub port: Option<i64>,
     pub username: Option<String>,
+    /// `run`, `build` or both.
     pub roles: Vec<String>,
     pub builds_at_once: i64,
+    /// `waiting` until it was checked, then `online` or `offline`.
     pub status: String,
     pub last_seen_at: Option<i64>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct NewServer {
-    pub team_id: Option<String>,
-    pub name: String,
-    pub host: String,
-    pub port: Option<i64>,
-    pub username: Option<String>,
-    /// Empty makes a new key pair
-    pub private_key: Option<String>,
-    pub roles: Option<Vec<String>>,
+impl From<servers::Model> for Server {
+    fn from(row: servers::Model) -> Self {
+        Self {
+            id: row.id,
+            team_id: row.team_id,
+            name: row.name,
+            kind: row.kind,
+            host: row.host,
+            port: row.port,
+            username: row.username,
+            roles: serde_json::from_value(row.roles.0).unwrap_or_default(),
+            builds_at_once: row.builds_at_once,
+            status: row.status,
+            last_seen_at: row.last_seen_at,
+        }
+    }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ServerDetails {
+    #[serde(flatten)]
+    pub server: Server,
+    /// The line to add to `.ssh/authorized_keys` on the server.
+    pub public_key: Option<String>,
+    /// Of the server's own key, to compare with `ssh-keygen -l` there. Empty until the first
+    /// connection.
+    pub fingerprint: Option<String>,
+    /// A check was ordered and has not ended.
+    pub checking: bool,
+    /// Why the last check failed, for people.
+    pub problem: Option<String>,
+}
+
+fn target(server: &servers::Model, instance_team: &str) -> Target {
+    Target {
+        team_id: server.team_id.clone().unwrap_or_else(|| instance_team.to_owned()),
+        project_id: None,
+        environment_id: None,
+        kind: "server",
+        id: Some(server.id.clone()),
+    }
+}
+
+/// Whether someone may see that a shared server exists, because their team can use it.
+fn may_use(caller: &Caller, server: &servers::Model) -> bool {
+    let own = |team_id| {
+        let target = Target { team_id, ..target(server, "") };
+        caller.access.allows("servers.read", &target)
+    };
+    server.team_id.is_none() && caller.access.team_ids().into_iter().any(own)
+}
+
+fn without_address(server: Server) -> Server {
+    Server { host: None, port: None, username: None, ..server }
+}
+
+/// Servers you can use
+#[utoipa::path(get, path = "/servers", operation_id = "list_servers", params(PageQuery),
+    responses((status = 200, body = Page<Server>)))]
+async fn list(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(page): Query<PageQuery>,
+) -> Answer<Page<Server>> {
+    let db = state.cx.db.read();
+    let first = instance_team(db).await?;
+    let rows = servers::Entity::find().filter(
+        Condition::any()
+            .add(servers::Column::TeamId.is_null())
+            .add(servers::Column::TeamId.is_in(caller.access.team_ids())),
+    );
+    let show = |row: servers::Model| {
+        if caller.access.allows("servers.read", &target(&row, &first)) {
+            Some(row.into())
+        } else {
+            may_use(&caller, &row).then(|| without_address(row.into()))
+        }
+    };
+    let id_of = |row: &servers::Model| row.id.clone();
+    let page = page.read(db, rows, servers::Column::Id, Order::OldestFirst, id_of, show).await?;
+    Ok(Json(page))
+}
+
+/// One server
+#[utoipa::path(get, path = "/servers/{id}", operation_id = "read_server",
+    params(("id" = String, Path)), responses((status = 200, body = ServerDetails)))]
+async fn read(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Answer<ServerDetails> {
+    let db = state.cx.db.read();
+    let row = servers::Entity::find_by_id(id).one(db).await?;
+    let row = row.ok_or_else(|| Error::not_found("server"))?;
+    let allowed = caller.require("servers.read", &target(&row, &instance_team(db).await?));
+    if allowed.is_err() && may_use(&caller, &row) {
+        return Ok(Json(ServerDetails {
+            server: without_address(row.into()),
+            public_key: None,
+            fingerprint: None,
+            checking: false,
+            problem: None,
+        }));
+    }
+    allowed?;
+
+    let (public_key, host_key) = match row.kind {
+        ServerKind::Local => (None, None),
+        _ => {
+            let credentials = Credentials::open(&state.cx.secrets, &row)?;
+            (Some(credentials.public_key), credentials.host_key)
+        }
+    };
+    let last = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.eq(check_group(&row.id)))
+        .order_by_desc(jobs::Column::Id)
+        .one(db)
+        .await?;
+    let is = |state| last.as_ref().is_some_and(|job| job.state == state);
+    Ok(Json(ServerDetails {
+        public_key,
+        fingerprint: host_key.as_deref().map(fingerprint).transpose()?,
+        checking: is(JobState::Waiting) || is(JobState::Running),
+        problem: if is(JobState::Failed) { last.and_then(|job| job.error) } else { None },
+        server: row.into(),
+    }))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct NewServer {
+    /// Empty means every team can use it. Only the first team may add such a server.
+    pub team_id: Option<String>,
+    pub name: String,
+    /// Its IP address or name.
+    pub host: String,
+    /// Empty means 22.
+    pub port: Option<i64>,
+    /// Empty means `root`. Others need `sudo` without a password.
+    pub username: Option<String>,
+    /// In OpenSSH's format, without a password. Empty makes a new key pair.
+    #[schema(value_type = Option<String>)]
+    pub private_key: Option<Secret>,
+    /// `run`, `build` or both, which is also the default.
+    pub roles: Option<Vec<String>>,
+    /// Empty means 1.
+    pub builds_at_once: Option<i64>,
+}
+
+/// Add a server. Put its public key on the server, then check it
+#[utoipa::path(post, path = "/servers", operation_id = "create_server",
+    request_body = NewServer, responses((status = 200, body = Changed<Id>)))]
+async fn create(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<NewServer>,
+) -> Result<ChangeAnswer<ServerRef>, ApiError> {
+    let mut action = AddServer::new(
+        new.team_id,
+        new.name,
+        new.host,
+        new.port.unwrap_or(22),
+        new.username.unwrap_or_else(|| "root".to_owned()),
+        new.private_key,
+    )?;
+    if let Some(roles) = new.roles {
+        action.roles = roles;
+    }
+    if let Some(count) = new.builds_at_once {
+        action.builds_at_once = count;
+    }
+    caller.change(&state, plan, action).await
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct EditServer {
     pub name: Option<String>,
     pub host: Option<String>,
@@ -48,6 +257,77 @@ pub struct EditServer {
     pub username: Option<String>,
     pub roles: Option<Vec<String>>,
     pub builds_at_once: Option<i64>,
+}
+
+/// Change a server. After a new address, port or user it must be checked again
+#[utoipa::path(patch, path = "/servers/{id}", operation_id = "change_server",
+    params(("id" = String, Path)), request_body = EditServer,
+    responses((status = 200, body = Changed<Id>)))]
+async fn change(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(edit): Body<EditServer>,
+) -> Result<ChangeAnswer<ServerRef>, ApiError> {
+    let action = UpdateServer {
+        id,
+        name: edit.name,
+        host: edit.host,
+        port: edit.port,
+        username: edit.username,
+        roles: edit.roles,
+        builds_at_once: edit.builds_at_once,
+    };
+    caller.change(&state, plan, action).await
+}
+
+/// Forget a server. Nothing on it is touched
+#[utoipa::path(delete, path = "/servers/{id}", operation_id = "delete_server",
+    params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
+async fn delete(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<ServerRef>, ApiError> {
+    caller.change(&state, plan, DeleteServer { id }).await
+}
+
+/// Connect to a server and make it ready
+///
+/// It installs Docker if it is missing. Read the server to see how it went.
+#[utoipa::path(post, path = "/servers/{id}/check", operation_id = "check_server",
+    params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
+async fn check(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<ServerRef>, ApiError> {
+    caller.change(&state, plan, CheckServer { id }).await
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct NewKey {
+    /// Of the new key, as `ssh-keygen -l` shows it on the server, such as `SHA256:…`.
+    pub fingerprint: String,
+}
+
+/// Accept the new key of a server that was installed again
+///
+/// Only the key with this fingerprint is accepted. The failed check names it: compare it with
+/// what the server itself says.
+#[utoipa::path(post, path = "/servers/{id}/trust-new-key", operation_id = "trust_new_server_key",
+    params(("id" = String, Path)), request_body = NewKey, responses((status = 200, body = Changed<Id>)))]
+async fn trust_new_key(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<NewKey>,
+) -> Result<ChangeAnswer<ServerRef>, ApiError> {
+    caller.change(&state, plan, TrustNewKey { id, fingerprint: new.fingerprint }).await
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -83,24 +363,4 @@ pub struct Image {
     pub name: String,
     pub size_bytes: i64,
     pub in_use: bool,
-}
-
-pub fn routes() -> Routes {
-    tunnel::add_to(Routes::new())
-        .planned(later::crud::<Server, NewServer, EditServer>("/servers", "servers"))
-        .planned([
-            later::act::<Id>(Method::POST, "/servers/{id}/check", "Check that it can be used"),
-            later::change::<NewCloudServer, Id>(
-                Method::POST,
-                "/servers/create-in-cloud",
-                "Rent a new server and add it",
-            ),
-            later::list::<ServerUsage>("/servers/{id}/usage", "Memory, CPU and disk over time"),
-            later::list::<Container>("/servers/{id}/containers", "Containers on it"),
-            later::list::<Image>("/servers/{id}/images", "Images on it"),
-            later::read::<serde_json::Value>(
-                "/servers/{id}/terminal",
-                "A terminal, as a WebSocket",
-            ),
-        ])
 }

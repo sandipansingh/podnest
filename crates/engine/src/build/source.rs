@@ -322,23 +322,29 @@ fn inside(root: &Path, path: &str) -> Result<PathBuf> {
 pub fn pack(
     to: impl Write,
     prefix: &str,
+    app: &str,
     context: &Path,
     extra: &[(&str, Vec<u8>)],
 ) -> std::io::Result<()> {
     let mut tar = tar::Builder::new(to);
-    add_folder(&mut tar, context, Path::new(&format!("{prefix}/app")))?;
+    add_folder(&mut tar, app, context, Path::new(&format!("{prefix}/app")))?;
     let mut folder = header(tar::EntryType::Directory, 0o755);
     tar.append_data(&mut folder, format!("{prefix}/extra/"), std::io::empty())?;
     for (name, bytes) in extra {
         let mut file = header(tar::EntryType::Regular, 0o644);
         file.set_size(bytes.len() as u64);
-        file.set_mtime(date_of(&bytes[..])?);
+        file.set_mtime(date_of(app, &bytes[..])?);
         tar.append_data(&mut file, format!("{prefix}/extra/{name}"), &bytes[..])?;
     }
     tar.into_inner()?.flush()
 }
 
-fn add_folder<W: Write>(tar: &mut tar::Builder<W>, from: &Path, to: &Path) -> std::io::Result<()> {
+fn add_folder<W: Write>(
+    tar: &mut tar::Builder<W>,
+    app: &str,
+    from: &Path,
+    to: &Path,
+) -> std::io::Result<()> {
     let mut folder = header(tar::EntryType::Directory, 0o755);
     tar.append_data(&mut folder, to.join(""), std::io::empty())?;
     let mut entries = std::fs::read_dir(from)?.collect::<std::io::Result<Vec<_>>>()?;
@@ -348,7 +354,7 @@ fn add_folder<W: Write>(tar: &mut tar::Builder<W>, from: &Path, to: &Path) -> st
         // Not as text, because a name can have any bytes.
         let target = to.join(entry.file_name());
         if kind.is_dir() {
-            add_folder(tar, &path, &target)?;
+            add_folder(tar, app, &path, &target)?;
         } else if kind.is_symlink() {
             let mut link = header(tar::EntryType::Symlink, 0o777);
             tar.append_link(&mut link, target, std::fs::read_link(&path)?)?;
@@ -358,7 +364,7 @@ fn add_folder<W: Write>(tar: &mut tar::Builder<W>, from: &Path, to: &Path) -> st
             let runs = meta.permissions().mode() & 0o100 != 0;
             let mut file = header(tar::EntryType::Regular, if runs { 0o755 } else { 0o644 });
             file.set_size(meta.len());
-            file.set_mtime(date_of(&open)?);
+            file.set_mtime(date_of(app, &open)?);
             open.rewind()?;
             tar.append_data(&mut file, target, open)?;
         }
@@ -380,12 +386,15 @@ fn header(kind: tar::EntryType, mode: u32) -> tar::Header {
 ///
 /// BuildKit keeps the files of the last build, of any app, and takes a new one with the same path,
 /// size and date for the same file. With real dates or a fixed one, a build could get an old file,
-/// or one from another app. The salt keeps people from making a file that is mistaken for one of
-/// somebody else.
-fn date_of(mut content: impl Read) -> std::io::Result<u64> {
+/// or one from another app. An app keeps the dates, so people can read those of their own files. The
+/// salt and the app keep them from learning the date of a file in another app.
+fn date_of(app: &str, mut content: impl Read) -> std::io::Result<u64> {
     static SALT: LazyLock<String> = LazyLock::new(|| podnest_core::new_id("salt"));
     let mut hash = Sha256::new();
-    hash.update(&*SALT);
+    for part in [&SALT, app] {
+        hash.update(part.len().to_le_bytes());
+        hash.update(part);
+    }
     let mut part = vec![0; 64 * 1024];
     loop {
         match content.read(&mut part)? {
@@ -457,19 +466,25 @@ mod tests {
     #[test]
     fn a_date_changes_with_the_content() {
         let dir = tempfile::tempdir().unwrap();
-        let dates = |own: &str, extra: &str| -> Vec<u64> {
+        let dates_of = |app: &str, own: &str, extra: &str| -> Vec<u64> {
             std::fs::write(dir.path().join("page"), own).unwrap();
             let mut bytes = vec![];
-            pack(&mut bytes, "work/1", dir.path(), &[("Dockerfile", extra.into())]).unwrap();
+            let extra = [("Dockerfile", extra.into())];
+            pack(&mut bytes, "work/1", app, dir.path(), &extra).unwrap();
             let mut archive = tar::Archive::new(&bytes[..]);
             let entries = archive.entries().unwrap().map(|entry| entry.unwrap());
             let files = entries.filter(|e| e.header().entry_type().is_file());
             files.map(|entry| entry.header().mtime().unwrap()).collect()
         };
+        let dates = |own, extra| dates_of("shop", own, extra);
         let [first, second] = [dates("one", "FROM x"), dates("two", "FROM y")];
         assert_eq!(first.len(), 2);
         assert!(first[0] != second[0] && first[1] != second[1], "{first:?} {second:?}");
         assert_eq!(first, dates("one", "FROM x"));
+        // Otherwise a person could put a file in an own app to learn the date of the same file in
+        // another one.
+        let other = dates_of("blog", "one", "FROM x");
+        assert!(first[0] != other[0] && first[1] != other[1], "{first:?} {other:?}");
     }
 
     #[test]
@@ -477,7 +492,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink("/etc/passwd", dir.path().join("link")).unwrap();
         let mut bytes = vec![];
-        pack(&mut bytes, "work/1", dir.path(), &[("Dockerfile", b"FROM x".to_vec())]).unwrap();
+        pack(&mut bytes, "work/1", "shop", dir.path(), &[("Dockerfile", b"FROM x".to_vec())])
+            .unwrap();
         let mut archive = tar::Archive::new(&bytes[..]);
         let entries: Vec<(String, tar::EntryType)> = archive
             .entries()
