@@ -435,7 +435,7 @@ async fn every_copy_gets_visitors_and_learns_who_they_are() {
     sleep(Duration::from_secs(1)).await;
     let lines: Vec<_> = log(0).into_iter().filter(|line| line.contains("/headers")).collect();
     assert_eq!(lines.len(), 12, "{lines:?}");
-    assert!(lines.iter().all(|line| line.contains(r#""container":"dep_1."#)), "{lines:?}");
+    assert!(lines.iter().all(|line| line.contains(r#""shared":"dep_1."#)), "{lines:?}");
     assert_eq!((log(1).len(), log(2).len()), (0, 0));
 }
 

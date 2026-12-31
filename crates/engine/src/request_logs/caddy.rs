@@ -46,10 +46,10 @@ pub(crate) fn steps(service_id: &str, quiet: &str) -> Vec<Value> {
         ]
         .map(|(key, value)| add(key, value, true)),
     );
-    // Known only after the app answered. An app on several servers is reached through an address that
-    // says nothing, so its container comes first.
-    let container = format!("{{http.vars.{SHARED}}}{{http.reverse_proxy.upstream.host}}");
-    steps.push(add("container", &container, false));
+    // Known only after the app answered.
+    steps.push(add("container", "{http.reverse_proxy.upstream.host}", false));
+    // An app on several servers is reached through an address that says nothing about it.
+    steps.push(add("shared", &format!("{{http.vars.{SHARED}}}"), false));
     steps
 }
 
