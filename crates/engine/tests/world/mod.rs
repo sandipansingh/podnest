@@ -2,6 +2,7 @@
 //! makes in Docker is removed at the end.
 #![allow(dead_code)]
 
+pub mod registry;
 mod repository;
 
 use std::{
@@ -20,7 +21,7 @@ use std::{
 use podnest_actions::{
     Action, Cx, LOCAL_SERVER, Outcome,
     areas::{
-        deploys::CreateDeploy,
+        deploys::{CreateDeploy, UploadDeploy, upload_file},
         env_vars::{ChangeEnvVar, CreateEnvVar},
         projects::CreateProject,
         services::{ChangeService, CreateService, SourceSpec},
@@ -179,13 +180,34 @@ impl World {
         let folder = self.dir.path().join(name);
         fs::create_dir(&folder).unwrap();
         git(&folder, &["init", "-q", "-b", "main"]);
+        let repo = format!("http://{}/{name}/.git", self.git);
+        App { folder, ..self.app_from(server_id, name, SourceKind::Git, Some(&repo)).await }
+    }
+
+    /// An app from a ready-made image.
+    pub async fn image_app(&self, name: &str, image: &str) -> App<'_> {
+        self.app_from(LOCAL_SERVER, name, SourceKind::Image, Some(image)).await
+    }
+
+    /// An app that gets its files from a computer.
+    pub async fn upload_app(&self, name: &str) -> App<'_> {
+        self.app_from(LOCAL_SERVER, name, SourceKind::Upload, None).await
+    }
+
+    async fn app_from(
+        &self,
+        server_id: &str,
+        name: &str,
+        kind: SourceKind,
+        repo: Option<&str>,
+    ) -> App<'_> {
         let mut new = CreateService::new(&self.environment, ServiceKind::App, name);
-        let mut source = SourceSpec::of(SourceKind::Git);
-        source.repo = Some(format!("http://{}/{name}/.git", self.git));
+        let mut source = SourceSpec::of(kind);
+        source.repo = repo.map(Into::into);
         new.source = Some(source);
         new.server_id = server_id.to_owned();
         let id = self.act(new).await.id;
-        App { world: self, id, name: name.into(), folder }
+        App { world: self, id, name: name.into(), folder: PathBuf::new() }
     }
 
     /// Works until no job is left that is due.
@@ -290,6 +312,18 @@ impl App<'_> {
         // The images are removed with the world.
         fs::create_dir_all(self.world.dir.path().join("images").join(&self.id)).unwrap();
         self.world.act(CreateDeploy::new(&self.id, commit)).await.id
+    }
+
+    /// Deploys this archive, as `web` does after it has received one.
+    pub async fn upload(&self, archive: &[u8]) -> deploys::Model {
+        let action = UploadDeploy::new(&self.id);
+        let file = upload_file(&self.world.config.data_dir, &self.id, action.id());
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, archive).unwrap();
+        fs::create_dir_all(self.world.dir.path().join("images").join(&self.id)).unwrap();
+        let id = self.world.act(action).await.id;
+        self.world.finish().await;
+        self.world.deploy(&id).await
     }
 
     pub async fn deploy_commit(&self, commit: &str) -> deploys::Model {

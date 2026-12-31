@@ -1,16 +1,16 @@
 //! Deploys, their logs, and going back to an earlier one.
 
 mod logs;
+mod upload;
 
 use axum::{
     Json,
     extract::{Path, State},
-    http::Method,
 };
 use podnest_actions::{
     ActorKind, Ref,
     areas::{
-        deploys::{CancelDeploy, CreateDeploy, ResumeDeploys, Rollback},
+        deploys::{CancelDeploy, CreateDeploy, ResumeDeploys, Rollback, UploadDeploy},
         services::Found,
     },
 };
@@ -27,7 +27,7 @@ use utoipa_axum::routes;
 use crate::{
     Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, Places, PlanOnly, Query,
     Routes,
-    later::{self, Id},
+    later::Id,
     list::{Order, PageQuery},
 };
 
@@ -79,11 +79,7 @@ pub fn routes() -> Routes {
         .change::<CancelDeploy>(routes!(cancel))
         .change::<Rollback>(routes!(go_back))
         .change::<ResumeDeploys>(routes!(resume))
-        .planned([later::act::<Id>(
-            Method::POST,
-            "/services/{id}/upload",
-            "Deploy files from a computer",
-        )])
+        .change::<UploadDeploy>(routes!(upload::upload))
 }
 
 impl Deploy {

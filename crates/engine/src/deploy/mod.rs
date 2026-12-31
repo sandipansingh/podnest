@@ -9,6 +9,7 @@ mod rollback;
 mod sleep;
 mod source;
 mod switch;
+mod upload;
 
 use std::collections::BTreeMap;
 
@@ -19,7 +20,7 @@ use podnest_actions::areas::{
 use podnest_core::{ContainerSpec, Error, Result, Secret};
 use podnest_db::{
     entities::deploys,
-    kinds::DeployState,
+    kinds::{DeployState, SourceKind},
     queue::{Job, JobKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
@@ -31,8 +32,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Engine,
-    build::{BuildRequest, Method},
+    build::{BuildRequest, Commit, Method},
     engine::BUILDS,
+    host::Host,
     network,
     work::Handler,
 };
@@ -41,6 +43,7 @@ pub use rollback::rollback;
 pub(crate) use sleep::GRACE_MS;
 pub use sleep::sleep_later;
 pub use switch::switch_to;
+pub use upload::remove_old as remove_old_uploads;
 
 /// The label with a deploy's ID on its container.
 pub const DEPLOY: &str = "dev.podnest.deploy";
@@ -107,47 +110,23 @@ async fn steps(
     change.started_at = Set(Some(engine.cx.clock.now_ms()));
     advance(engine, id, DeployState::Building, change).await?;
 
-    // Kept next to the database, because `/tmp` is small in engine's container.
-    let folder = engine.config.data_dir.join(BUILDS);
-    tokio::fs::create_dir_all(&folder).await?;
-    let code = tempfile::tempdir_in(&folder)?;
     let source = SourceSpec::find(engine.cx.db.read(), &found.service.id).await?;
     let source = source.ok_or_else(|| Error::conflict("The service has no source any more."))?;
-    log.say("Getting the source code").await;
-    let known = ran_before(engine, &row).await?;
-    let get = source::get(&source, row.commit_sha.as_deref(), known, code.path());
-    let commit = until(stop, get).await?;
-    let mut change = row.clone().into_active_model();
-    if row.commit_message.is_none() {
-        change.commit_message = Set(Some(commit.message));
-    }
-    if !commit.branch.is_empty() {
-        change.branch = Set(Some(commit.branch));
-    }
-    change.commit_sha = Set(Some(commit.id));
-    advance(engine, id, DeployState::Building, change).await?;
+    let image = image_name(&row);
+    let host = engine.host(&found.service.server_id).await?;
+    let port = if source.kind == SourceKind::Image {
+        log.say("Downloading the image").await;
+        let commit = row.commit_sha.as_deref();
+        until(stop, source::take(&*host, &source, commit, &image)).await?
+    } else {
+        build(engine, &*host, &row, source, env, log, stop).await?
+    };
 
     let mut settings = AppSettings::read(&row.settings.0)?;
-    let request = BuildRequest {
-        source: code.path().to_owned(),
-        root_dir: source.root_dir,
-        method: method(&settings.build),
-        env: env
-            .iter()
-            .filter(|(_, value)| value.build_time)
-            .map(|(name, value)| (name.clone(), value.value.clone()))
-            .collect(),
-        image: format!("podnest-app/{}:{id}", found.service.id),
-        memory_mb: build_memory_mb(),
-    };
-    let host = engine.host(&found.service.server_id).await?;
-    let built = engine.builder.build(&*host, &request, log.sender(), stop.clone()).await?;
-    drop(code);
-
     let own = env.get("PORT").and_then(|value| value.value.expose().parse().ok());
-    settings.port = Some(settings.port.or(own).or(built.port).unwrap_or(PORT));
+    settings.port = Some(settings.port.or(own).or(port).unwrap_or(PORT));
     let mut change = row.clone().into_active_model();
-    change.image = Set(Some(request.image));
+    change.image = Set(Some(image));
     change.settings = Set(Json(json!(settings)));
     advance(engine, id, DeployState::Starting, change).await?;
 
@@ -164,6 +143,68 @@ async fn steps(
         log.say("This version is ready, but not live: automatic deploys are paused, or a newer version is live").await;
     }
     Ok(())
+}
+
+/// Makes the image of a deploy from its source code. Returns the port it says it listens on.
+async fn build(
+    engine: &Engine,
+    host: &dyn Host,
+    row: &deploys::Model,
+    source: SourceSpec,
+    env: &DeployEnv,
+    log: &log::Writer,
+    stop: &CancellationToken,
+) -> Result<Option<u16>> {
+    // Kept next to the database, because `/tmp` is small in engine's container.
+    let folder = engine.config.data_dir.join(BUILDS);
+    tokio::fs::create_dir_all(&folder).await?;
+    let code = tempfile::tempdir_in(&folder)?;
+    // A person may have changed the source since then, but these files were sent for this deploy.
+    let commit = if source.kind == SourceKind::Upload || upload::has_own(engine, row) {
+        if row.commit_sha.is_some() {
+            return Err(Error::invalid("commit_sha", "This app gets files, not commits."));
+        }
+        log.say("Unpacking the files").await;
+        host.disk().await?.check_room_for_build()?;
+        Commit { message: upload::get(engine, row, code.path()).await?, ..Default::default() }
+    } else {
+        log.say("Getting the source code").await;
+        let known = ran_before(engine, row).await?;
+        let get = source::get(&source, row.commit_sha.as_deref(), known, code.path());
+        until(stop, get).await?
+    };
+    let mut change = row.clone().into_active_model();
+    if row.commit_message.is_none() {
+        change.commit_message = Set(Some(commit.message));
+    }
+    if !commit.branch.is_empty() {
+        change.branch = Set(Some(commit.branch));
+    }
+    if !commit.id.is_empty() {
+        change.commit_sha = Set(Some(commit.id));
+    }
+    advance(engine, &row.id, DeployState::Building, change).await?;
+
+    let settings = AppSettings::read(&row.settings.0)?;
+    let request = BuildRequest {
+        source: code.path().to_owned(),
+        root_dir: source.root_dir,
+        method: method(&settings.build),
+        env: env
+            .iter()
+            .filter(|(_, value)| value.build_time)
+            .map(|(name, value)| (name.clone(), value.value.clone()))
+            .collect(),
+        image: image_name(row),
+        memory_mb: build_memory_mb(),
+    };
+    let built = engine.builder.build(host, &request, log.sender(), stop.clone()).await?;
+    Ok(built.port)
+}
+
+/// The own name of a deploy's image. Only this deploy uses it, so it can be removed with it.
+fn image_name(row: &deploys::Model) -> String {
+    format!("podnest-app/{}:{}", row.service_id, row.id)
 }
 
 /// Whether the service had a ready deploy of the same commit.
@@ -300,8 +341,7 @@ async fn failed(
 async fn clean_up(engine: &Engine, row: &deploys::Model) -> Result<()> {
     remove_container(engine, row).await?;
     let service = Found::find(engine.cx.db.read(), &row.service_id).await?.service;
-    let image = format!("podnest-app/{}:{}", row.service_id, row.id);
-    engine.host(&service.server_id).await?.remove_image(&image).await
+    engine.host(&service.server_id).await?.remove_image(&image_name(row)).await
 }
 
 async fn remove_container(engine: &Engine, row: &deploys::Model) -> Result<()> {
