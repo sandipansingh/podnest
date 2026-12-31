@@ -31,7 +31,8 @@ pub(super) fn config(sites: &[Site], tls: &Tls, web: &str, here: &str) -> Result
     // Caddy takes the first match, so exact names come before names with a star.
     sites.sort_by_key(|site| site.host.starts_with("*."));
     let hosts: Vec<&str> = sites.iter().map(|site| &*site.host).collect();
-    let mut routes = sites.into_iter().map(|site| route(site, tls, web)).collect::<Result<Vec<_>>>()?;
+    let mut routes =
+        sites.into_iter().map(|site| route(site, tls, web)).collect::<Result<Vec<_>>>()?;
     routes.push(nothing_here());
     if let Tls::Tunnel { from } = tls {
         routes.insert(0, only_https_through(*from));

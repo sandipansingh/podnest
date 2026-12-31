@@ -83,8 +83,7 @@ impl Caddy {
     /// the same millisecond.
     pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
         let web = self.web.as_deref().unwrap_or(WEB);
-        let (config, targets) =
-            (config(sites, tls, web, &self.here)?, config::targets(sites));
+        let (config, targets) = (config(sites, tls, web, &self.here)?, config::targets(sites));
         let docker = self.docker()?;
         let _changing = self.changing.lock().await;
         // The new config needs its files. The ones in use change last, when nothing can fail.

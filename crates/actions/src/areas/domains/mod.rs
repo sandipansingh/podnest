@@ -236,11 +236,7 @@ impl Action for DeleteDomain {
                 ));
             }
         }
-        Ok(Change {
-            before: Wanted::of(&row).describe(),
-            warnings,
-            ..Default::default()
-        })
+        Ok(Change { before: Wanted::of(&row).describe(), warnings, ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
@@ -311,6 +307,8 @@ impl Wanted {
             }
             let there = domains::Entity::find()
                 .filter(domains::Column::Host.eq(&*to))
+                // One that only waits says nothing about the name.
+                .filter(domains::Column::Status.eq(ACTIVE))
                 .filter(domains::Column::RedirectTo.is_not_null());
             if there.one(&**tx).await?.is_some() {
                 let message = format!("{to} leads to another domain itself. Enter the last one.");
@@ -324,7 +322,7 @@ impl Wanted {
 
 fn has_visitors(kind: ServiceKind) -> Result<()> {
     match kind {
-        ServiceKind::App => Ok(()),
+        ServiceKind::App | ServiceKind::Compose | ServiceKind::Template => Ok(()),
         ServiceKind::Database => {
             Err(Error::conflict("A database has no website, so it cannot have a domain."))
         }

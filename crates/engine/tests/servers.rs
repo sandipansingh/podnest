@@ -30,7 +30,7 @@ use podnest_db::{
 use podnest_engine::{
     host::{ENVIRONMENT, Host, LocalHost, ServerUsage},
     monitoring::{self, Watch},
-    network::{Reach, next_subnet},
+    network::{Reach, network_name, next_subnet},
     routes::{Caddy, Site, SiteTarget, Tls},
     servers::{Login, Places, Servers, SshHost, first_contact},
 };
@@ -427,9 +427,13 @@ async fn data_streams_in_and_out_of_a_container() {
     read.read_to_end(&mut back).await.unwrap();
     assert!(back == dump, "{} bytes came back", back.len());
 
+    assert_eq!(host.volumes(&env.0).await.unwrap(), std::slice::from_ref(&volume));
+    assert!(!host.images("busybox").await.unwrap().is_empty());
     host.remove(&id).await.unwrap();
     host.remove_volume(&volume).await.unwrap();
     assert!(there(&["volume", "inspect", &volume]).is_err());
+    host.remove_network(&env.0, "podnest-caddy").await.unwrap();
+    assert!(there(&["network", "inspect", &network_name(&env.0)]).is_err());
 }
 
 /// The rest of the dump is still on its way when SSH is lost, and the command itself ends well. Only
