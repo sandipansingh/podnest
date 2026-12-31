@@ -68,7 +68,7 @@ pub async fn look(state: &AppState, team_id: &str) -> Result<Vec<Finding>> {
     found.extend(dashboard);
     found.extend(apps);
     found.push(key_file(config));
-    found.push(update(config.engine_socket.parent().and_then(UpdateStatus::read)));
+    found.push(update(last_update(config)));
     found.push(waiting_jobs(state).await?);
     found.push(servers(state, team_id).await?);
     found.extend(fix::findings(state));
@@ -162,6 +162,10 @@ fn key_file(config: &Config) -> Finding {
             format!("Put your copy back at {path} before you restart Podnest."),
         ),
     }
+}
+
+fn last_update(config: &Config) -> Option<UpdateStatus> {
+    UpdateStatus::read(config.engine_socket.parent()?, "update", "update")
 }
 
 fn update(last: Option<UpdateStatus>) -> Finding {

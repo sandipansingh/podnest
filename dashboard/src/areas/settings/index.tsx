@@ -12,6 +12,7 @@ export const area: Area = {
   order: 6,
   Component: lazy(() => import('./General')),
   pages: [
+    { path: '/settings/domains', Component: lazy(() => import('./OwnDomains')) },
     { path: '/settings/sign-in', Component: lazy(() => import('./SignInProviders')) },
     { path: '/settings/updates', Component: lazy(() => import('./Updates')) },
   ],
