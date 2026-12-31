@@ -56,7 +56,13 @@ inventory::submit! {
     Handler {
         kind: JobKind::Update,
         name: "routes.apply",
-        run: |engine, job, _| Box::pin(async move { engine.apply_routes(&job.server_id).await }),
+        run: |engine, job, _| Box::pin(async move {
+            // The job itself always runs here, but the app's Caddy is on the app's server.
+            let service = job.payload["service_id"].as_str().unwrap_or_default();
+            let service = services::Entity::find_by_id(service).one(engine.cx.db.read()).await?;
+            let server = service.map_or(job.server_id, |service| service.server_id);
+            engine.apply_routes(&server).await
+        }),
     }
 }
 
