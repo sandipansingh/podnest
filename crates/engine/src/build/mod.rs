@@ -19,6 +19,9 @@ use buildkit::BuildKit;
 use output::BuildLog;
 pub(crate) use output::port_of;
 
+pub(crate) use access::hidden;
+
+mod access;
 mod buildkit;
 mod dockerfile;
 mod gate;
@@ -29,6 +32,7 @@ mod source;
 mod static_site;
 mod upload;
 
+pub use access::Access;
 pub(crate) use buildkit::IMAGE as BUILDKIT_IMAGE;
 pub use source::{Commit, commits, differ, fetch, is_on, newest, tags};
 pub(crate) use source::{file, folder};
@@ -64,6 +68,8 @@ pub struct BuildRequest {
     pub args: BTreeMap<String, String>,
     /// Reaches the build as secrets. A Dockerfile gets only those it asks for.
     pub env: BTreeMap<String, Secret>,
+    /// For downloading one private image. The steps of the build cannot see it.
+    pub login: Option<Access>,
     /// The name and tag of the new image.
     pub image: String,
     /// Builds that run at the same time share the sum of their limits.
@@ -163,7 +169,11 @@ impl Builder {
         check(req)?;
         let root = source::folder(&req.source, &req.root_dir)?;
         host.disk().await?.check_room_for_build()?;
-        let log = BuildLog::new(log, &req.env);
+        let mut hidden = req.env.clone();
+        let of_login = req.login.iter().flat_map(|access| access::secrets(&access.login));
+        // An env var cannot have such a name.
+        hidden.extend(of_login.enumerate().map(|(index, secret)| (format!("={index}"), secret)));
+        let log = BuildLog::new(log, &hidden);
         let work = self.kit.work();
         let result = tokio::select! {
             biased;

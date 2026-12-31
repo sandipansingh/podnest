@@ -17,6 +17,7 @@ use std::{collections::BTreeMap, pin::Pin, time::Duration};
 use async_trait::async_trait;
 use futures_util::stream::BoxStream;
 use podnest_core::{ContainerCommand, ContainerSpec, Error, LogLine, Result};
+use podnest_integrations::registries::Login;
 use tokio::io::AsyncRead;
 
 use crate::inspect::Inside;
@@ -145,7 +146,7 @@ pub trait Host: Send + Sync {
         Err(Error::NotBuiltYet)
     }
     /// Downloads an image such as `postgres:17`, unless it is already on the server. The error of a
-    /// missing one is written for the person who chose it. Only public images for now.
+    /// missing one is written for the person who chose it. Only public images.
     ///
     /// Not for a name that a user typed: use `take_image` for that. This one also accepts a copy
     /// that is already on the server, and that can be private to another team.
@@ -154,7 +155,15 @@ pub trait Host: Send + Sync {
     /// download can move, and returns the port it says it listens on.
     ///
     /// It never uses a copy that is only on the server, because that can be another team's app.
-    async fn take_image(&self, _image: &str, _name: &str) -> Result<Option<u16>> {
+    ///
+    /// The login goes to whatever registry the image names, so take it from
+    /// `podnest_integrations::registries::login_for`, which checks that.
+    async fn take_image(
+        &self,
+        _image: &str,
+        _login: Option<&Login>,
+        _name: &str,
+    ) -> Result<Option<u16>> {
         Err(Error::NotBuiltYet)
     }
     /// Changes when the image behind this name does. `None` if the server has none.

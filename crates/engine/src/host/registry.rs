@@ -103,7 +103,7 @@ pub fn without_answer(error: Error, image: &str) -> Error {
     match error {
         Error::Conflict { .. } => Error::conflict(format!(
             "The image {image} could not be downloaded. Check that its registry works and that \
-             the image is public."
+             the image is public, or that its connection may read it."
         )),
         error => error,
     }

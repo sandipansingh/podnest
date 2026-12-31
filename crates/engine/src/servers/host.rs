@@ -12,6 +12,7 @@ use anyhow::{Context, anyhow};
 use async_trait::async_trait;
 use futures_util::stream::BoxStream;
 use podnest_core::{Config, ContainerCommand, ContainerSpec, Error, LogLine, Result};
+use podnest_integrations::registries;
 use tokio::io::{AsyncRead, ReadBuf};
 
 use super::{
@@ -259,8 +260,13 @@ impl Host for SshHost {
         self.there(self.streams.pull_image(image)).await
     }
 
-    async fn take_image(&self, image: &str, name: &str) -> Result<Option<u16>> {
-        self.there(self.streams.take_image(image, name)).await
+    async fn take_image(
+        &self,
+        image: &str,
+        login: Option<&registries::Login>,
+        name: &str,
+    ) -> Result<Option<u16>> {
+        self.there(self.streams.take_image(image, login, name)).await
     }
 
     async fn image_id(&self, name: &str) -> Result<Option<String>> {
