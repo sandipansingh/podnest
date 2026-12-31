@@ -86,9 +86,11 @@ test('the way to build has its own path', () => {
   expect(editOf(app, { ...form, method: 'static', build: 'dist' })).toEqual({
     settings: { build: { method: 'static', dir: 'dist' } },
   })
-  expect(editOf(app, { ...form, method: 'railpack', build: 'left over' })).toEqual({
-    settings: { build: { method: 'railpack' } },
-  })
+  for (const method of ['railpack', 'nixpacks', 'heroku', 'paketo']) {
+    expect(editOf(app, { ...form, method, build: 'left over' })).toEqual({
+      settings: { build: { method } },
+    })
+  }
 })
 
 test('a changed source keeps what the form does not show', () => {

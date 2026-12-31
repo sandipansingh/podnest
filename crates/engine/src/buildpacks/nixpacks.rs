@@ -22,7 +22,7 @@ FROM scratch AS arm64
 ADD --checksum=sha256:912bd02dd2bb6f9c3a9ed965fe8a68b4aa318dc7a2546e2eca6f2806a894ba39 \
 https://github.com/railwayapp/nixpacks/releases/download/v1.41.0/nixpacks-v1.41.0-aarch64-unknown-linux-musl.tar.gz /nixpacks.tar.gz
 FROM ${TARGETARCH} AS program
-FROM busybox:1.37@sha256:d45c89d80e13d7ad0fd555b5130f22a866d9dd10e861f589932303ef2314c7de AS plan
+FROM busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028 AS plan
 COPY --from=program /nixpacks.tar.gz /
 RUN tar -xzf /nixpacks.tar.gz -C /bin nixpacks
 COPY . /app

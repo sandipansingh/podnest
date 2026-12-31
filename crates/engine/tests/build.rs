@@ -773,9 +773,30 @@ fn image_holds(image: &str, wanted: &str) -> bool {
     String::from_utf8(out.stdout).unwrap().trim() != "0"
 }
 
-/// The sample apps that each of them can build. None of them builds the Vite app, which has no
-/// server, and Paketo and Heroku want a lock file or a setting that some samples do not have.
-/// `PODNEST_TEST_SAMPLES="go node"` builds only some.
+/// What buildpacks want in an app and the samples do not have, because Railpack works without.
+fn prepare(name: &str, method: &Method, app: &Path, env: &mut BTreeMap<String, Secret>) {
+    let write = |file: &str, text: &str| fs::write(app.join(file), text).unwrap();
+    match (name, method) {
+        (_, Method::Nixpacks) => {}
+        ("python", _) => {
+            write("requirements.txt", "");
+            write("Procfile", "web: python main.py\n");
+        }
+        ("php", _) => {
+            let lock = r#"{"content-hash": "", "packages": [], "packages-dev": [], "aliases": [],
+                "minimum-stability": "stable", "stability-flags": {}, "prefer-stable": false,
+                "prefer-lowest": false, "platform": {"php": "^8.3"}, "platform-dev": {}}"#;
+            write("composer.lock", lock);
+            env.insert("BP_PHP_WEB_DIR".into(), Secret::from("."));
+        }
+        _ => {}
+    }
+}
+
+/// None of them builds the sample `vite`, because it names no command that starts it. Paketo keeps
+/// `node_modules` outside of the app, where Next.js does not find itself.
+/// `PODNEST_TEST_SAMPLES="go node"` builds only some. Behind a network with its own certificates,
+/// Heroku's Go, PHP and Python do not work, because their downloads trust only the public ones.
 async fn builds_samples(method: fn() -> Method, names: &[&str]) {
     let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples");
     let some = std::env::var("PODNEST_TEST_SAMPLES").ok();
@@ -785,7 +806,12 @@ async fn builds_samples(method: fn() -> Method, names: &[&str]) {
     let (bench, _registry) = buildpacks_bench().await;
     let mut failed = vec![];
     for name in names {
-        let mut request = bench.request(&samples.join(name), method());
+        let copy = tempfile::tempdir().unwrap();
+        let from = format!("{}/.", samples.join(name).display());
+        let done = Command::new("cp").args(["-r", &from]).arg(copy.path()).status().unwrap();
+        assert!(done.success());
+        let mut request = bench.request(copy.path(), method());
+        prepare(name, &request.method, copy.path(), &mut request.env);
         request.memory_mb = 4096;
         request.env.insert("KEY".into(), Secret::from("hunter2-hunter2"));
         if std::env::var_os("SSL_CERT_FILE").is_some_and(|path| !path.is_empty()) {
@@ -825,7 +851,7 @@ fn builds_the_sample_apps_with_heroku_buildpacks() {
 #[test]
 #[ignore = "downloads 2 GB from Docker Hub"]
 fn builds_the_sample_apps_with_paketo_buildpacks() {
-    run(builds_samples(|| Method::Paketo, &["go", "nextjs", "node", "php", "python"]));
+    run(builds_samples(|| Method::Paketo, &["go", "node", "php", "python"]));
 }
 
 /// Without a certificate of the network, the images are used as they are.

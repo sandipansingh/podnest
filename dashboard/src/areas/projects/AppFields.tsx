@@ -113,6 +113,9 @@ function Build({ build, error }: { build: AppSettings['build'] & object; error: 
         <option value="auto">Find out by itself</option>
         <option value="dockerfile">Dockerfile</option>
         <option value="railpack">Railpack</option>
+        <option value="nixpacks">Nixpacks</option>
+        <option value="heroku">Heroku buildpacks</option>
+        <option value="paketo">Paketo buildpacks</option>
         <option value="static">Finished files, without a build</option>
       </Select>
       {method === 'dockerfile' && (
