@@ -5,7 +5,7 @@ import { api } from '../../api/client'
 import { Button, Empty, Field, Panel, Problem } from '../../ui'
 import { Section } from '../../ui/Card'
 import { Confirm } from '../../ui/changes'
-import { type Database, type Place, targetOf, useChanged, useEngines } from './data'
+import { type Database, isFile, type Place, targetOf, useChanged, useEngines } from './data'
 import { editFrom, limitsOf } from './form'
 import { LimitFields, limitNames } from './LimitFields'
 import { Line, Waits } from './parts'
@@ -26,6 +26,7 @@ export function Settings({ database, place }: { database: Database; place: Place
 function Change({ database }: { database: Database }) {
   const { id, name } = database
   const [edit, setEdit] = useState<ReturnType<typeof editFrom>>()
+  const file = isFile(database.database.engine)
   const [same, setSame] = useState(false)
   const engine = useEngines().data?.find((one) => one.id === database.database.engine)
   const changed = useChanged()
@@ -37,7 +38,10 @@ function Change({ database }: { database: Database }) {
   })
   const send = (body: NonNullable<typeof edit>) => save.mutate({ params: { path: { id } }, body })
   return (
-    <Section title="Name and limits" about="New limits restart the database. A new name does not.">
+    <Section
+      title={file ? 'General' : 'Name and limits'}
+      about={file ? undefined : 'New limits restart the database. A new name does not.'}
+    >
       <Panel>
         <form
           // After a save or an undo, the fields show what is saved now.
@@ -62,13 +66,17 @@ function Change({ database }: { database: Database }) {
               hint="The address for apps stays the same."
               error={save.error}
             />
-            <LimitFields
-              now={limitsOf(database.settings)}
-              least={engine?.least_memory_mb}
-              error={save.error}
-            />
+            {!file && (
+              <LimitFields
+                now={limitsOf(database.settings)}
+                least={engine?.least_memory_mb}
+                error={save.error}
+              />
+            )}
           </div>
-          {!edit && <Problem error={save.error} fields={['name', ...limitNames]} />}
+          {!edit && (
+            <Problem error={save.error} fields={file ? ['name'] : ['name', ...limitNames]} />
+          )}
           <div className="flex items-center gap-4">
             <Button look="plain" type="submit" disabled={save.isPending}>
               Save

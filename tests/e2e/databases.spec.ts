@@ -36,6 +36,8 @@ test('a database is made, changed, stopped, deleted and restored', async ({ page
   await expect(page.getByRole('heading', { name: 'Shop DB' })).toBeVisible()
   await expect(page.getByText('postgres://app:PASSWORD@shop-db:5432/app')).toBeVisible()
   await expect(page.getByText(secret)).toHaveCount(0)
+  await expect(page.getByText(`podnest login ${podnest.url}`)).toBeVisible()
+  await expect(page.getByText('podnest dev', { exact: true })).toBeVisible()
 
   await parts(page).getByRole('link', { name: 'Settings' }).click()
   // A new name counts at once. A new limit restarts the database, so it asks first.
@@ -163,4 +165,41 @@ test('the list is searched, and a project opens the form with its place', async 
   await page.getByRole('link', { name: 'staging' }).click()
   await page.getByRole('link', { name: 'New database' }).click()
   await expect(page.getByLabel('Project').locator('option:checked')).toHaveText('Shop / staging')
+})
+
+test('SQLite is a file, so its page has no address, password or limits', async ({
+  page,
+  podnest,
+}) => {
+  await start(page, podnest)
+  await create(page)
+  await expect(page.getByRole('link', { name: 'Open the database' })).toBeVisible()
+  let asked = 0
+  await page.route(/\/connection$/, async (route) => {
+    asked += 1
+    await route.abort()
+  })
+  await page.route(/\/api\/v1\/services(\/svc_\w+)?(\?|$)/, async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    const json = await response.json()
+    for (const { database } of json.items ?? [json]) {
+      Object.assign(database, { engine: 'sqlite', engine_name: 'SQLite', version: '3' })
+    }
+    return route.fulfill({ response, json })
+  })
+  await page.goto(`${podnest.url}/databases`)
+  await page.getByRole('link', { name: 'Shop DB' }).click()
+  await expect(page.getByText('SQLite is a file, not a server.')).toBeVisible()
+  await expect(page.getByText('podnest dev')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Change password' })).toHaveCount(0)
+  await expect(parts(page).getByRole('link')).toHaveText(['Connect', 'Settings'])
+  await parts(page).getByRole('link', { name: 'Settings' }).click()
+  await expect(page.getByLabel('Memory limit in MB')).toHaveCount(0)
+  // Only the name goes to the server, and no limit.
+  await page.getByLabel('Name', { exact: true }).fill('Notes')
+  const sent = page.waitForRequest((request) => request.method() === 'PATCH')
+  await page.getByRole('button', { name: 'Save' }).click()
+  expect((await sent).postDataJSON()).toEqual({ name: 'Notes' })
+  expect(asked).toBe(0)
 })

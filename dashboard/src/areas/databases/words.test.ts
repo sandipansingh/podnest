@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
-import type { Database, Place } from './data'
-import { find, memoryText, processorText } from './words'
+import type { Database, Engine, Place } from './data'
+import { find, inOrder, memoryText, ownComputer, processorText, versionsText } from './words'
 
 test('memory reads as a person says it', () => {
   expect(memoryText(undefined)).toBe('1 GB')
@@ -37,4 +37,27 @@ test('a database is found by its name, its kind and its project', () => {
   expect(find(all, [place], 'redis 8')).toEqual([cache])
   expect(find(all, [place], 'shop / prod')).toEqual([orders])
   expect(find(all, [place], 'mysql')).toEqual([])
+})
+
+test('the sign-in command allows an open address only where it has to', () => {
+  const signIn = (url: string) => ownComputer(new URL(url)).signIn
+  expect(signIn('https://deploy.example.com/databases/svc_1')).toBe(
+    'podnest login https://deploy.example.com',
+  )
+  expect(signIn('http://203.0.113.7:3000/databases')).toBe(
+    'podnest login http://203.0.113.7:3000 --allow-http',
+  )
+  expect(signIn('http://localhost:3000/')).toBe('podnest login http://localhost:3000')
+})
+
+test('the kinds that most people look for come first', () => {
+  const all = ['clickhouse', 'redis', 'dragonfly', 'postgres'].map(
+    (id) => ({ id, name: id }) as Engine,
+  )
+  expect(inOrder(all).map(({ id }) => id)).toEqual(['postgres', 'redis', 'clickhouse', 'dragonfly'])
+})
+
+test('the version to take is named', () => {
+  expect(versionsText(['18', '19', '17'])).toBe('18 recommended, also 19, 17')
+  expect(versionsText(['latest'])).toBe('Version latest')
 })

@@ -9,6 +9,7 @@ import { Tile } from '../../ui/Tile'
 import { Trail } from '../../ui/Trail'
 import {
   type Engine,
+  isFile,
   nameOf,
   type Place,
   targetOf,
@@ -18,6 +19,7 @@ import {
 } from './data'
 import { newFrom } from './form'
 import { LimitFields, limitNames } from './LimitFields'
+import { inOrder, versionsText } from './words'
 import { hasSecret, OnlyOnce, Waits } from './parts'
 
 export default function NewDatabase() {
@@ -47,7 +49,9 @@ export default function NewDatabase() {
             }
             if (allowed.length === 0) return <Empty>Your role cannot create databases.</Empty>
             return (
-              <Load query={engines}>{(kinds) => <Form places={allowed} engines={kinds} />}</Load>
+              <Load query={engines}>
+                {(kinds) => <Form places={allowed} engines={inOrder(kinds)} />}
+              </Load>
             )
           }}
         </Load>
@@ -56,16 +60,12 @@ export default function NewDatabase() {
   )
 }
 
-/** What most apps want. It is chosen until a person takes another. */
-const USUAL = 'postgres'
-
 function Form({ places, engines }: { places: Place[]; engines: Engine[] }) {
   const wanted = new URLSearchParams(window.location.search).get('environment')
-  const [engineId, setEngineId] = useState(
-    engines.some(({ id }) => id === USUAL) ? USUAL : engines[0]?.id,
-  )
+  const [engineId, setEngineId] = useState(engines[0]?.id)
   const [more, setMore] = useState(false)
   const engine = engines.find((one) => one.id === engineId)
+  const file = engineId !== undefined && isFile(engineId)
   const changed = useChanged()
   // `gcTime` forgets the password when this page is closed.
   const create = api.useMutation('post', '/services', {
@@ -132,43 +132,45 @@ function Form({ places, engines }: { places: Place[]; engines: Engine[] }) {
             ))}
           </Select>
           {/* A field with a problem must not stay hidden. */}
-          <details
-            open={more}
-            onToggle={(event) => setMore(event.currentTarget.open)}
-            onInvalidCapture={() => setMore(true)}
-          >
-            <summary className="cursor-pointer text-muted transition-colors hover:text-text">
-              More choices
-            </summary>
-            <div className="mt-5 flex flex-col gap-5">
-              {engine?.has_username && (
+          {!file && (
+            <details
+              open={more}
+              onToggle={(event) => setMore(event.currentTarget.open)}
+              onInvalidCapture={() => setMore(true)}
+            >
+              <summary className="cursor-pointer text-muted transition-colors hover:text-text">
+                More choices
+              </summary>
+              <div className="mt-5 flex flex-col gap-5">
+                {engine?.has_username && (
+                  <Field
+                    label="Username"
+                    name="username"
+                    autoComplete="off"
+                    hint="Empty means app."
+                    error={create.error}
+                  />
+                )}
+                {engine?.has_database_name && (
+                  <Field
+                    label="Database name"
+                    name="database_name"
+                    hint="Empty means app."
+                    error={create.error}
+                  />
+                )}
                 <Field
-                  label="Username"
-                  name="username"
-                  autoComplete="off"
-                  hint="Empty means app."
+                  label="Password"
+                  name="password"
+                  type="password"
+                  autoComplete="new-password"
+                  hint="Empty makes a strong one, which you see once."
                   error={create.error}
                 />
-              )}
-              {engine?.has_database_name && (
-                <Field
-                  label="Database name"
-                  name="database_name"
-                  hint="Empty means app."
-                  error={create.error}
-                />
-              )}
-              <Field
-                label="Password"
-                name="password"
-                type="password"
-                autoComplete="new-password"
-                hint="Empty makes a strong one, which you see once."
-                error={create.error}
-              />
-              <LimitFields least={engine?.least_memory_mb} error={create.error} />
-            </div>
-          </details>
+                <LimitFields least={engine?.least_memory_mb} error={create.error} />
+              </div>
+            </details>
+          )}
           <Problem error={create.error} fields={shown(engine)} />
           <div className="flex justify-end gap-2 border-t border-line pt-5">
             <Link to="/databases" className={buttonLook('quiet')}>
@@ -213,7 +215,7 @@ function Kinds(props: {
             <span className="min-w-0">
               <span className="block text-base font-semibold">{name}</span>
               <span id={`${id}-versions`} className="block text-muted max-md:hidden">
-                {versions.length === 1 ? 'Version' : 'Versions'} {versions.join(', ')}
+                {versionsText(versions)}
                 {experimental && ' · Experimental'}
               </span>
             </span>
@@ -226,8 +228,7 @@ function Kinds(props: {
 
 const shown = (engine: Engine | undefined) => [
   'name',
-  'password',
-  ...limitNames,
+  ...(engine && isFile(engine.id) ? [] : ['password', ...limitNames]),
   ...(engine?.has_username ? ['username'] : []),
   ...(engine?.has_database_name ? ['database_name'] : []),
 ]

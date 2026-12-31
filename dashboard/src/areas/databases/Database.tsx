@@ -13,6 +13,7 @@ import { Trail } from '../../ui/Trail'
 import { ago } from '../deploys/words'
 import {
   type Database as Saved,
+  isFile,
   nameOf,
   type Place,
   targetOf,
@@ -23,7 +24,7 @@ import {
 } from './data'
 import { isStopped, limitsOf } from './form'
 import { StateLabel, Waits } from './parts'
-import { databaseTabs } from './tabs'
+import { tabsOf } from './tabs'
 import { kindOf, memoryText, processorText } from './words'
 
 export default function Database() {
@@ -70,7 +71,8 @@ function Page({ database, place }: { database: Saved; place: Place | undefined }
   const [waits, setWaits] = useState(false)
   const { state, problem, engine } = database.database
   const base = `/databases/${database.id}`
-  const [first, ...others] = databaseTabs
+  const tabs = tabsOf(database)
+  const [first, ...others] = tabs
   const tab = path === undefined ? first : others.find((one) => one.path === path)
   return (
     <div>
@@ -112,7 +114,7 @@ function Page({ database, place }: { database: Saved; place: Place | undefined }
         <DatabaseFacts database={database} />
         <Tabs
           label="Parts"
-          tabs={databaseTabs.map((one) => ({
+          tabs={tabs.map((one) => ({
             to: one === first ? base : `${base}/${one.path}`,
             title: one.title,
           }))}
@@ -130,23 +132,29 @@ function Page({ database, place }: { database: Saved; place: Place | undefined }
 }
 
 function DatabaseFacts({ database }: { database: Saved }) {
-  const connection = useConnection(database.id).data
+  const { engine, engine_name } = database.database
+  const file = isFile(engine)
+  const connection = useConnection(database.id, !file).data
   const now = useNow()
   const { memory_mb, cpu_milli } = limitsOf(database.settings)
   const { created_at } = database
   return (
     <Facts
       facts={[
-        { title: 'Memory limit', value: memoryText(memory_mb) },
-        { title: 'Processor limit', value: processorText(cpu_milli) },
-        {
-          title: 'From the internet',
-          value: connection
-            ? connection.public_port
-              ? `Open on port ${connection.public_port}`
-              : 'Closed'
-            : '–',
-        },
+        ...(file
+          ? [{ title: 'Kind', value: `${engine_name}, a file` }]
+          : [
+              { title: 'Memory limit', value: memoryText(memory_mb) },
+              { title: 'Processor limit', value: processorText(cpu_milli) },
+              {
+                title: 'From the internet',
+                value: connection
+                  ? connection.public_port
+                    ? `Open on port ${connection.public_port}`
+                    : 'Closed'
+                  : '–',
+              },
+            ]),
         {
           title: 'Created',
           value: (

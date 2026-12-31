@@ -3,13 +3,35 @@ import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import { Button, Field, Load, Panel } from '../../ui'
 import { Section } from '../../ui/Card'
-import { type Database, nameOf, type Place, targetOf, useChanged, useConnection } from './data'
+import {
+  type Database,
+  isFile,
+  nameOf,
+  type Place,
+  targetOf,
+  useChanged,
+  useConnection,
+} from './data'
+import { ownComputer } from './words'
 import { Ask, hasSecret, Line, OnlyOnce, Values, Waits } from './parts'
 
 /** What an app needs to use the database. */
 export function Connect({ database, place }: { database: Database; place: Place | undefined }) {
   const can = useCan()
-  const connection = useConnection(database.id)
+  const file = isFile(database.database.engine)
+  const connection = useConnection(database.id, !file)
+  if (file) {
+    return (
+      <Section title="Connect an app">
+        <Line>
+          <p>{database.database.engine_name} is a file, not a server.</p>
+          <p className="text-muted">
+            It has no address and no password, and nothing outside can reach it.
+          </p>
+        </Line>
+      </Section>
+    )
+  }
   return (
     <>
       <Section
@@ -38,9 +60,36 @@ export function Connect({ database, place }: { database: Database; place: Place 
         </Load>
       </Section>
       {place && can('databases.update', targetOf(place)) && (
-        <Password id={database.id} name={database.name} />
+        <>
+          <OwnComputer />
+          <Password id={database.id} name={database.name} />
+        </>
       )}
     </>
+  )
+}
+
+/** The way in for a person who writes an app, without opening the database to the internet. */
+function OwnComputer() {
+  const { signIn, run } = ownComputer(window.location)
+  return (
+    <Section
+      title="From your own computer"
+      about="Through a private tunnel, with the podnest program. The database stays closed to the internet."
+    >
+      <Panel>
+        <Values
+          of={[
+            ['Sign in, once', signIn],
+            ['Open the tunnel', run],
+          ]}
+        />
+        <p className="mt-5 border-t border-line pt-4 text-muted">
+          Run the second one in the folder of an app that uses this database. It starts the app on
+          your computer and shows the address of the database there, for as long as it runs.
+        </p>
+      </Panel>
+    </Section>
   )
 }
 
