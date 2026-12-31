@@ -12,8 +12,9 @@ use std::{
 };
 
 use podnest_actions::areas::{
-    deploys::{Rollback, Waking, wake},
+    deploys::{Rollback, UndoDeploy, Waking, wake},
     ports::{self, PortProtocol, SetPorts, WantedPort},
+    request_logs::SetRequestLogs,
     volumes::{AddServerFolder, CreateFile, DeleteVolume, WriteConfigFile},
 };
 use podnest_core::Secret;
@@ -115,6 +116,30 @@ fn only_the_live_version_has_the_ports() {
         world.finish().await;
         assert_eq!(ask(tcp), None);
         assert_eq!(app.visit("/").await, (200, "version one".into()));
+    }));
+}
+
+/// A version with many errors is replaced by the one before, without a person.
+#[test]
+fn the_ports_go_back_with_the_version() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("game").await;
+        app.set("undo_on_errors", json!(true)).await;
+        world.act(SetRequestLogs { service_id: app.id.clone(), on: true }).await;
+        let port = free_port();
+        world.act(open(&app.id, &[(port, 7000, PortProtocol::Tcp)])).await;
+        let push = |text: &str| app.push(&[("Dockerfile", GAME), ("www/index.html", text)]);
+        push("version one");
+        let one = app.deploy().await.id;
+        push("version two");
+        let two = app.deploy().await.id;
+        assert_eq!(ask(port).as_deref(), Some("version two"));
+
+        world.act(UndoDeploy { deploy_id: two, back_to: one.clone(), why: "Errors.".into() }).await;
+        world.finish().await;
+        assert_eq!(app.live().await, Some(one));
+        assert_eq!(ask(port).as_deref(), Some("version one"));
     }));
 }
 
