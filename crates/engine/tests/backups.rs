@@ -568,8 +568,7 @@ SQL"#;
 }
 
 /// Some databases have the whole copy in the container and load it from there, also without engine.
-#[tokio::test]
-async fn a_second_try_ends_what_the_first_one_left_running() {
+async fn crash_and_restore(given_up: bool) {
     both(|db| async move {
         let shop = Shop::new(db, &MYSQL).await;
         shop.write("first");
@@ -598,13 +597,43 @@ async fn a_second_try_ends_what_the_first_one_left_running() {
             () = shows("metadata lock") => {}
         }
         let old = docker(&["inspect", "-f", "{{.Id}}", &shop.name]).unwrap();
+        let before = if given_up {
+            let tx = shop.engine.cx.db.begin_write().await.unwrap();
+            let job = jobs::ActiveModel {
+                id: Set(new_id("job")),
+                kind: Set(JobKind::Restore),
+                payload: Set(Json(json!({ "handler": "backups.restore" }))),
+                state: Set(JobState::Failed),
+                server_id: Set(LOCAL_SERVER.into()),
+                group_key: Set(Some(shop.service.clone())),
+                run_at: Set(1),
+                error: Set(Some("It was interrupted 2 times, so it was stopped.".into())),
+                ..Default::default()
+            };
+            jobs::Entity::insert(job).exec_without_returning(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            shop.run(CreateBackup::new(&shop.service, &shop.store)).await.id
+        } else {
+            before
+        };
 
-        let second = backups.restore(&made.id, Some(&before), None, true, &stop);
+        let second = backups.restore(&made.id, Some(&before), None, !given_up, &stop);
         timeout(Duration::from_secs(120), second).await.unwrap().unwrap();
         shop.holds("first");
         assert_ne!(docker(&["inspect", "-f", "{{.Id}}", &shop.name]).unwrap(), old);
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_second_try_ends_what_the_first_one_left_running() {
+    crash_and_restore(false).await;
+}
+
+/// Then a person orders the next one, which is a new job.
+#[tokio::test]
+async fn a_restore_ends_what_one_that_was_given_up_left_running() {
+    crash_and_restore(true).await;
 }
 
 /// All teams share the places for backups on a server, so one that waits must not keep its place.
