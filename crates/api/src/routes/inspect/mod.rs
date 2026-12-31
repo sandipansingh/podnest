@@ -2,6 +2,7 @@
 
 pub(crate) mod engine;
 mod files;
+mod kept;
 mod on_server;
 mod terminal;
 
