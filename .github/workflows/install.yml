@@ -1,0 +1,48 @@
+name: install
+
+# Installs the newest published version the way people do: with one line, as an ordinary user, on a
+# server without Docker. Run it after publishing. It publishes nothing and has no rights here.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [install/install.sh, .github/workflows/install.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  one-line:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-22.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Make it a server without Docker
+        run: |
+          sudo systemctl stop docker.socket docker containerd
+          dpkg-query -W -f '${Package}\n' | grep -E '^(docker|containerd|moby)' | xargs sudo apt-get purge -y -qq >/dev/null
+          sudo rm -rf /var/lib/docker /var/lib/containerd /etc/docker /etc/apt/sources.list.d/docker* "$HOME/.docker"
+          hash -r
+          ! command -v docker
+      - name: Install with one line
+        run: |
+          [ "$(id -u)" != 0 ]
+          time (cat install/install.sh | sh) | tee said
+      - name: Make the first account
+        run: |
+          link=$(sed -n 's/^Ready: //p' said)
+          site=${link%%/setup*} host=${link#https://}; host=${host%%/*}
+          ask() { curl -ksS -m 20 --resolve "$host:443:127.0.0.1" "$@"; }
+          [ "$(ask "$site/api/v1/system/health")" = '{"status":"ok"}' ]
+          ask "$link" | grep '<div id=' >/dev/null
+          code=$(ask -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' "$site/api/v1/setup" \
+            -d "{\"token\":\"${link##*token=}\",\"email\":\"ada@example.com\",\"name\":\"Ada\",\"password\":\"correct horse battery\"}")
+          [ "$code" = 201 ]
+          sudo podnest-admin status
+      - name: Its helper for company login can be downloaded too
+        run: sudo docker pull -q "ghcr.io/${{ github.repository_owner }}/podnest-saml:latest"

@@ -358,8 +358,17 @@ impl World {
         loop {
             let mut seen = BTreeSet::new();
             for _ in 0..30 {
-                let (status, name) = self.visit("/").await;
-                seen.insert(if status == 200 { name } else { status.to_string() });
+                let (client, url) = self.client(0);
+                seen.insert(match ask(client.get(url + "/")).await {
+                    Ok((200, name)) => name,
+                    Ok((status, _)) => status.to_string(),
+                    // Caddy makes the certificate of a new site just after it has the site.
+                    Err(error) if error.is_connect() => {
+                        sleep(Duration::from_millis(100)).await;
+                        "no connection".to_owned()
+                    }
+                    Err(error) => panic!("{error:?}"),
+                });
             }
             if seen == wanted {
                 return;
