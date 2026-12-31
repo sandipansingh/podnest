@@ -24,8 +24,8 @@ export default function AppCrons({ app, project }: { app: Service; project: Proj
           <h2 className="font-medium">Commands on the server itself</h2>
           <p>
             <Link
-              to="/server-jobs/$serverId"
-              params={{ serverId: app.server_id }}
+              to="/servers/$serverId/$tab"
+              params={{ serverId: app.server_id, tab: 'scheduled-jobs' }}
               className="underline"
             >
               Scheduled jobs of the server
