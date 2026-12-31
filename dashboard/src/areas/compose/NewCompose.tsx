@@ -14,7 +14,15 @@ import { formOf } from '../projects/settings'
 import { connectedSource, gitSource } from '../projects/source'
 import { Trail } from '../projects/tabs'
 import { choicesOf, type FileRow, filesOf, type PageRow, textOf } from './form'
-import { Files, Pages, PathField, SETTINGS, StackFields, useShownSettings } from './StackFields'
+import {
+  Card,
+  Files,
+  Pages,
+  PathField,
+  SETTINGS,
+  StackFields,
+  useShownSettings,
+} from './StackFields'
 
 export default function NewCompose() {
   const { projectId = '' } = useParams({ strict: false })
@@ -160,114 +168,120 @@ function NewForm({ project, environments }: { project: Project; environments: En
   )
   const shown = ['name', kind === 'git' ? 'repo' : 'compose', 'branch', 'root_dir', 'path']
   return (
-    <form className="flex max-w-2xl flex-col gap-4" onSubmit={send}>
-      <Field label="Name" name="name" required error={error} />
-      {environments.length > 1 && (
-        <Select label="Environment" name="environment_id">
-          {environments.map((environment) => (
-            <option key={environment.id} value={environment.id}>
-              {environment.name}
-            </option>
-          ))}
-        </Select>
-      )}
-
-      <fieldset className="flex flex-col gap-2">
-        <legend className="mb-1">Where the Compose file comes from</legend>
-        <Check
-          type="radio"
-          name="kind"
-          label="I paste it in"
-          checked={kind === 'paste'}
-          onChange={() => setKind('paste')}
-        />
-        <Check
-          type="radio"
-          name="kind"
-          label="Git repository"
-          checked={kind === 'git'}
-          onChange={() => setKind('git')}
-        />
-      </fieldset>
-
-      {kind === 'paste' ? (
-        <>
-          <TextArea
-            label="Compose file"
-            name="compose"
-            required
-            rows={16}
-            placeholder={'services:\n  web:\n    image: nginx:1.29\n    ports: ["80"]'}
-            error={error}
-          />
-          <Files rows={files} change={setFiles} />
-        </>
-      ) : (
-        <>
-          <Account
-            project={project}
-            here={`/compose/new/${project.id}`}
-            connections={usable ?? []}
-            chosen={connection?.id ?? ''}
-            choose={setConnectionId}
-          />
-          <Field
-            label="Repository"
-            name="repo"
-            required
-            autoCapitalize="none"
-            list="repos"
-            placeholder="https://github.com/owner/name"
-            hint="An address, or owner/name for GitHub."
-            error={error}
-          />
-          <datalist id="repos">
-            {repos.data?.items.map((repo) => (
-              <option key={repo.name} value={repo.name}>
-                {repo.name}
+    <form className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_26rem]" onSubmit={send}>
+      <Card>
+        <Field label="Name" name="name" required error={error} />
+        {environments.length > 1 && (
+          <Select label="Environment" name="environment_id">
+            {environments.map((environment) => (
+              <option key={environment.id} value={environment.id}>
+                {environment.name}
               </option>
             ))}
-          </datalist>
-        </>
-      )}
-      <TextArea
-        label="Values"
-        name="env"
-        placeholder="DB_PASSWORD=value"
-        hint={'For each ${NAME} in the file, one on each line. They are saved as secret env vars.'}
-      />
-
-      <details
-        open={more}
-        onToggle={(event) => setMore(event.currentTarget.open)}
-        // A field that is wrong must not stay hidden.
-        onInvalidCapture={() => setMore(true)}
-      >
-        <summary className="cursor-pointer">More settings</summary>
-        <div className="mt-4 flex flex-col gap-4">
-          {kind === 'git' && (
-            <>
-              <GitFields error={error} />
-              <PathField error={error} />
-            </>
-          )}
-          <Pages rows={pages} change={setPages} />
-          <StackFields error={error} />
-        </div>
-      </details>
-
-      <Problem error={problem ? new Error(problem) : undefined} />
-      <Problem error={error} fields={[...shown, ...settings]} />
-      <div className="flex flex-wrap gap-2">
-        {mayDeploy && (
-          <Button type="submit" disabled={create.isPending}>
-            Create and deploy
-          </Button>
+          </Select>
         )}
-        <Button type="submit" look="plain" data-deploy="no" disabled={create.isPending}>
-          Create without deploying
-        </Button>
-      </div>
+
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-1">Where the Compose file comes from</legend>
+          <Check
+            type="radio"
+            name="kind"
+            label="I paste it in"
+            checked={kind === 'paste'}
+            onChange={() => setKind('paste')}
+          />
+          <Check
+            type="radio"
+            name="kind"
+            label="Git repository"
+            checked={kind === 'git'}
+            onChange={() => setKind('git')}
+          />
+        </fieldset>
+
+        {kind === 'paste' ? (
+          <>
+            <TextArea
+              label="Compose file"
+              name="compose"
+              required
+              rows={16}
+              placeholder={'services:\n  web:\n    image: nginx:1.29\n    ports: ["80"]'}
+              error={error}
+            />
+            <Files rows={files} change={setFiles} />
+          </>
+        ) : (
+          <>
+            <Account
+              project={project}
+              here={`/compose/new/${project.id}`}
+              connections={usable ?? []}
+              chosen={connection?.id ?? ''}
+              choose={setConnectionId}
+            />
+            <Field
+              label="Repository"
+              name="repo"
+              required
+              autoCapitalize="none"
+              list="repos"
+              placeholder="https://github.com/owner/name"
+              hint="An address, or owner/name for GitHub."
+              error={error}
+            />
+            <datalist id="repos">
+              {repos.data?.items.map((repo) => (
+                <option key={repo.name} value={repo.name}>
+                  {repo.name}
+                </option>
+              ))}
+            </datalist>
+          </>
+        )}
+      </Card>
+      <Card>
+        <TextArea
+          label="Values"
+          name="env"
+          placeholder="DB_PASSWORD=value"
+          hint={
+            'For each ${NAME} in the file, one on each line. They are saved as secret env vars.'
+          }
+        />
+
+        <details
+          open={more}
+          onToggle={(event) => setMore(event.currentTarget.open)}
+          // A field that is wrong must not stay hidden.
+          onInvalidCapture={() => setMore(true)}
+        >
+          <summary className="cursor-pointer">More settings</summary>
+          <div className="mt-4 flex flex-col gap-4">
+            {kind === 'git' && (
+              <>
+                <GitFields error={error} />
+                <PathField error={error} />
+              </>
+            )}
+            <Pages rows={pages} change={setPages} />
+            <StackFields error={error} />
+          </div>
+        </details>
+
+        <Problem error={problem ? new Error(problem) : undefined} />
+        <Problem error={error} fields={[...shown, ...settings]} />
+        <div className="flex flex-wrap gap-2">
+          {mayDeploy && (
+            <Button type="submit" disabled={create.isPending}>
+              Create and deploy
+            </Button>
+          )}
+          <Button type="submit" look="plain" data-deploy="no" disabled={create.isPending}>
+            Create without deploying
+          </Button>
+        </div>
+      </Card>
     </form>
   )
 }

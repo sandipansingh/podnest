@@ -37,7 +37,11 @@ async function paste(page: Page, name = 'Stack') {
 const tab = (page: Page, name: string) =>
   page.getByRole('navigation', { name: 'Parts' }).getByRole('link', { name, exact: true })
 
-const services = (page: Page) => page.getByRole('region', { name: 'Services' })
+const services = (page: Page) =>
+  page
+    .getByRole('table', { name: 'Services' })
+    .getByRole('row')
+    .filter({ has: page.getByRole('cell') })
 
 test('a pasted project is created, deployed, deleted and brought back', async ({
   page,
@@ -48,16 +52,16 @@ test('a pasted project is created, deployed, deleted and brought back', async ({
   await page.getByRole('button', { name: 'Create and deploy' }).click()
 
   await expect(page.getByRole('heading', { name: 'Stack', level: 1 })).toBeVisible()
-  await expect(page.getByText('Pasted in')).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Number 1' })).toBeVisible()
-  await expect(services(page).getByRole('listitem')).toHaveText([/^db/, /^web/])
+  await expect(page.getByText('Docker Compose · Pasted in')).toBeVisible()
+  await expect(page.getByText(/^Number 1/)).toBeVisible()
+  await expect(services(page)).toHaveText([/^db/, /^web/])
 
   await tab(page, 'Env vars').click()
   await expect(page.getByText('DB_PASSWORD')).toBeVisible()
   await expect(page.getByText('swordfish')).toHaveCount(0)
 
   await tab(page, 'Deploys').click()
-  await page.getByRole('link', { name: /deploy 1$/ }).click()
+  await page.getByRole('link', { name: 'View logs of deploy 1' }).click()
   // The way back from a deploy leads to this page too.
   await page.getByRole('link', { name: 'Stack', exact: true }).click()
   await expect(tab(page, 'Deploys')).toHaveAttribute('aria-current', 'page')
@@ -65,11 +69,13 @@ test('a pasted project is created, deployed, deleted and brought back', async ({
 
   await tab(page, 'Settings').click()
   await page.getByRole('button', { name: 'Delete Compose project' }).click()
-  const question = page.getByRole('dialog', { name: 'Delete the Compose project Stack?' })
+  const question = page.getByRole('dialog', {
+    name: 'Delete the Compose project Stack?',
+  })
   await question.getByRole('button', { name: 'Delete Compose project' }).click()
   await expect(page.getByText('Nothing runs here yet.')).toBeVisible()
   await page.getByRole('button', { name: 'Undo' }).click()
-  await page.getByRole('row').getByRole('link', { name: 'Stack', exact: true }).click()
+  await page.getByRole('table').getByRole('link', { name: 'Stack', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Stack', level: 1 })).toBeVisible()
 })
 
@@ -77,7 +83,7 @@ test('the file, its files and the pages are changed, and taken back', async ({ p
   await newProject(page, podnest)
   await paste(page)
   await page.getByRole('button', { name: 'Create without deploying' }).click()
-  await expect(page.getByText('Not deployed yet')).toBeVisible()
+  await expect(page.getByText('Not deployed yet.')).toBeVisible()
 
   await tab(page, 'Settings').click()
   await expect(page.getByLabel('Compose file', { exact: true })).toHaveCount(0)
@@ -133,7 +139,7 @@ test('a project from Git is created and its branch is changed', async ({ page, p
   await page.getByLabel('Git repository').check()
   await page.getByLabel('Repository', { exact: true }).fill('https://github.com/acme/shop')
   await page.getByRole('button', { name: 'Create without deploying' }).click()
-  await expect(page.getByText('acme/shop')).toBeVisible()
+  await expect(page.getByText(/acme\/shop/)).toBeVisible()
   await expect(page.getByText('They are known after the first deploy.')).toBeVisible()
 
   await tab(page, 'Settings').click()
@@ -143,7 +149,7 @@ test('a project from Git is created and its branch is changed', async ({ page, p
   await page.getByRole('button', { name: 'Save settings' }).click()
   await expect(page.getByText('Saved. The next deploy uses it.')).toBeVisible()
   await tab(page, 'Overview').click()
-  await expect(page.getByText('next', { exact: true })).toBeVisible()
+  await expect(page.getByText(/acme\/shop · next/)).toBeVisible()
 })
 
 test('each service has a state and a log, and the project is stopped and started', async ({
@@ -166,7 +172,12 @@ test('each service has a state and a log, and the project is stopped and started
         items: [
           { name: 'db', state: 'running', restarts: 0 },
           { name: 'setup', state: 'failed', exit_code: 3, restarts: 0 },
-          { name: 'web', state: 'running', restarts: 2, url: 'https://stack.apps.test' },
+          {
+            name: 'web',
+            state: 'running',
+            restarts: 2,
+            url: 'https://stack.apps.test',
+          },
         ],
         next: null,
       },
@@ -176,7 +187,12 @@ test('each service has a state and a log, and the project is stopped and started
   await page.route(/\/api\/v1\/services\/\w+\/logs\?/, (route) => {
     const name = new URL(route.request().url()).searchParams.get('service') ?? ''
     asked.push(name)
-    const line = { at_ms: Date.now(), source: name, stream: 'out', text: `hello from ${name}` }
+    const line = {
+      at_ms: Date.now(),
+      source: name,
+      stream: 'out',
+      text: `hello from ${name}`,
+    }
     return route.fulfill({
       contentType: 'text/event-stream',
       body: `id: 1\ndata: ${JSON.stringify(line)}\n\nevent: end\ndata: {}\n\n`,
@@ -184,7 +200,7 @@ test('each service has a state and a log, and the project is stopped and started
   })
   await page.getByRole('button', { name: 'Create without deploying' }).click()
 
-  const items = services(page).getByRole('listitem')
+  const items = services(page)
   await expect(items.nth(0)).toContainText('Running')
   await expect(items.nth(1)).toContainText('Ended with exit code 3')
   await expect(items.nth(2)).toContainText('crashed 2 times before')
