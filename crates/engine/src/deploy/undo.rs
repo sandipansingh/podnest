@@ -311,7 +311,10 @@ async fn go_back(engine: &Engine, job: &Job) -> Result<()> {
         return stays(engine, &bad, &found.place, why, reason).await;
     }
     if switch::change(engine, &old, Who::InsteadOf(bad_id)).await? {
-        switch::take_ports(engine, &old, None).await;
+        // Going back with the database may have begun meanwhile. It gives the ports to its version.
+        if !is_going_back(engine.cx.db.read(), &old.service_id).await? {
+            switch::take_ports(engine, &old, None).await;
+        }
         went_back(engine, &bad, &old, &found.place, why).await?;
     }
     Ok(())

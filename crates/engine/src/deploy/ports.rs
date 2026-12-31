@@ -5,6 +5,7 @@
 //! never takes them away from the one that does.
 
 use podnest_actions::areas::{
+    backups::is_going_back,
     deploys::{RUNNING, deploy_group, is_stopped, switch_group},
     ports::{self, AppPort, PortProtocol, save_problem},
     services::Found,
@@ -20,7 +21,9 @@ use tokio::sync::OwnedMutexGuard;
 
 use super::{SERVICE, check, start, stop_version};
 use crate::{
-    Engine, compose,
+    Engine,
+    backups::is_restoring,
+    compose,
     host::{ContainerState, HELPER_IMAGE, Host},
 };
 
@@ -149,6 +152,10 @@ pub(super) async fn follow(
             &own
         }
     };
+    // A restore holds the lock only in parts, so the files may be half. The repair does this later.
+    if is_restoring(engine.cx.db.read(), &found.service.id).await? {
+        return Ok(None);
+    }
     start(engine, found, row, held).await?;
     check::check(host, row).await?;
     ports::problem(engine.cx.db.read(), &found.service.id).await
@@ -174,6 +181,9 @@ pub(crate) async fn repair(
     }
     // Its files are copied now, or somebody starts it.
     let Some(held) = compose::try_lock(id) else { return Ok(()) };
+    if is_going_back(db, id).await? {
+        return Ok(());
+    }
     follow(engine, host, found, row, Some(&held)).await.map(drop)
 }
 
