@@ -6,8 +6,8 @@ description: Make backups by hand, on a schedule, and before a deploy.
 A backup is a full copy of a database, made while it stays in use. Podnest encrypts it before it
 leaves the server, so the place that keeps it cannot read it.
 
-An app's files are backed up separately: see [volumes](/docs/apps/volumes/). A database that runs
-inside a Compose project is only backed up with that project's volumes, not as a database.
+An app's files are backed up separately: see [volumes](/docs/apps/volumes/). For a database that runs
+inside a Compose project, see [below](#a-database-inside-a-compose-project).
 
 First [add a place](/docs/databases/backup-stores/) where backups are kept.
 
@@ -43,6 +43,25 @@ new version does not start. It needs a place for backups. If the app has a comma
 going live, a copy is made before it whenever there is a place for one.
 
 This lets you [go back together with the data](/docs/databases/restore/#go-back-with-the-database).
+
+## A database inside a Compose project
+
+Open the project's **Backups** tab. Under **What of it**, choose the files of all its volumes, or only
+one database. The files are copied while the project is offline. A single database is backed up while
+everything runs.
+
+This works for PostgreSQL, MySQL, MariaDB and MongoDB from their official images, also pgvector and
+PostGIS. It does not work for an image that the project builds from a Dockerfile.
+
+- A restore replaces that database only, and saves the data of now first.
+- Accounts and their passwords stay as they are now. PostgreSQL gets a missing account back without a
+  password. The others do not get it back.
+- MySQL, MariaDB and MongoDB are empty for a moment during a restore.
+- These backups cannot be downloaded.
+- A plan for only the database does not back up the project's other files.
+- After a [lost server](/docs/operate/lost-server/), restore them yourself once the project runs.
+
+This is **experimental**, newer than version 0.1.5-preview.3.
 
 ## Podnest's own data
 

@@ -82,6 +82,12 @@ impl Measured {
     pub fn total(&self) -> u64 {
         self.volumes.values().fold(self.container_bytes, |sum, bytes| sum.saturating_add(*bytes))
     }
+
+    /// Without what was found. It says when the next count may start, also after somebody switched
+    /// measuring off and on again.
+    pub fn only_pace(&self) -> Self {
+        Self { tried_at: self.tried_at, took_ms: self.took_ms, ..Self::default() }
+    }
 }
 
 pub async fn of(db: &impl ConnectionTrait, service_id: &str) -> Result<Option<Watched>> {
@@ -203,11 +209,13 @@ impl Action for WatchDisk {
                 put(tx, KEY, id, json!(saved)).await?;
             }
             None => {
-                let keys = [KEY, MEASURED].map(|place| format!("{place}{id}"));
                 settings::Entity::delete_many()
-                    .filter(settings::Column::Key.is_in(keys))
+                    .filter(settings::Column::Key.eq(format!("{KEY}{id}")))
                     .exec(&**tx)
                     .await?;
+                if let Some(last) = measured(&**tx, id).await? {
+                    save_measured(tx, id, &last.only_pace()).await?;
+                }
             }
         }
         let undo = Undo::Run {

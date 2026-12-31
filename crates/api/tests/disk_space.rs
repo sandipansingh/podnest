@@ -2,6 +2,7 @@
 
 mod common;
 
+use axum::{body::Body, http::Request};
 use common::Web;
 use podnest_actions::{
     areas::disk::{Measured, save_measured},
@@ -64,6 +65,16 @@ async fn a_team_chooses_a_size_and_sees_what_its_app_uses() {
             json!({ "at": 7, "total_bytes": 40, "container_bytes": 10, "volumes": uploads })
         );
         assert_eq!(seen["problem"], "Too many files.");
+
+        // Such as a program that only collects numbers.
+        let new = json!({ "team_id": team.id, "name": "Numbers", "permissions": ["usage.read"] });
+        let key = web.call(&owner, "POST /api-keys", new).await.is(200);
+        let request = Request::get(format!("/api/v1/services/{id}/disk"))
+            .header("authorization", format!("Bearer {}", key["token"].as_str().unwrap()));
+        let seen = web.send(request.body(Body::empty()).unwrap()).await.is(200);
+        let unnamed = json!([{ "id": volume, "name": null, "bytes": 30 }]);
+        assert_eq!(seen["measured"]["volumes"], unnamed);
+        assert_eq!(seen["measured"]["total_bytes"], 40);
     })
     .await;
 }

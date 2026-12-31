@@ -3,7 +3,11 @@ import type { Alert } from '../../api/schema'
 /** The groups of messages that Podnest sends. */
 export const GROUPS = [
   { event: 'site.*', label: 'A site is down, or back' },
-  { event: 'app.*', label: 'An app keeps crashing or takes too much disk space, or is fine again' },
+  {
+    event: 'app.*',
+    label:
+      'An app keeps crashing, takes too much disk space or has a new security hole, or is fine again',
+  },
   { event: 'backup.*', label: 'A backup failed or cannot be restored, or works again' },
   { event: 'deploy.*', label: 'A deploy failed, or went back by itself' },
   { event: 'server.*', label: 'A server does not answer, is back, or was restarted' },

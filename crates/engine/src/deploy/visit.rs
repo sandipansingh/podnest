@@ -6,12 +6,12 @@ use podnest_actions::areas::{
     backups::is_going_back,
     deploys::{RUNNING, WAKE, is_stopped, must_sleep, switch_group},
 };
-use podnest_core::Result;
+use podnest_core::{Error, Result};
 use podnest_db::{
     WriteTx,
     entities::{jobs, services},
     kinds::JobState,
-    queue::JobKind,
+    queue::{Job, JobKind, postpone},
     sea_orm::{
         ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, sea_query::Expr,
     },
@@ -31,13 +31,26 @@ const SHORT_OF_MEMORY: u64 = 512 * 1024 * 1024;
 inventory::submit! {
     Handler {
         // Visitors cause these, so they never take the place of what a person asked for.
-        kind: JobKind::Check,
+        kind: JobKind::Wake,
         name: WAKE,
-        run: |engine, job, _| Box::pin(async move { visit(&engine, deploy_id(&job)?).await }),
+        run: |engine, job, _| Box::pin(async move { visit(&engine, &job).await }),
     }
 }
 
-async fn visit(engine: &Engine, id: &str) -> Result<()> {
+/// The longest that a visit may wait for a version, whatever its settings say. The places for this
+/// are for all teams of a server.
+pub(crate) const LONGEST_WAKE: Duration = Duration::from_secs(90);
+const TRY_AGAIN_MS: i64 = 5_000;
+
+/// For a wake that cannot be done yet, such as while the files of the app are copied. The one job
+/// waits, or every question of a visitor would make a new one.
+pub(crate) async fn wake_again_later(engine: &Engine, job: &Job) -> Result<()> {
+    let at = engine.cx.clock.now_ms() + TRY_AGAIN_MS;
+    postpone(&engine.cx.db, job, &engine.worker, at).await.map(drop)
+}
+
+async fn visit(engine: &Engine, job: &Job) -> Result<()> {
+    let id = deploy_id(job)?;
     let row = find(engine, id).await?;
     let service = services::Entity::find_by_id(&row.service_id).one(engine.cx.db.read()).await?;
     // Meanwhile it may have become the live one, or be on its way there.
@@ -48,9 +61,8 @@ async fn visit(engine: &Engine, id: &str) -> Result<()> {
     if RUNNING.contains(&row.state) {
         return Ok(());
     }
-    // Such as while its files are copied. Whoever waits asks again in a moment, and others go first.
     if compose::try_lock(&service.id).is_none() {
-        return Ok(());
+        return wake_again_later(engine, job).await;
     }
     let host = engine.host(&service.server_id).await?;
     let usage = host.server_usage().await?;
@@ -78,6 +90,10 @@ async fn visit(engine: &Engine, id: &str) -> Result<()> {
     let woken = tokio::select! {
         woken = rollback::wake_one(engine, id, "wake up") => woken.map(drop),
         waits = person_waits(engine, &service.id) => waits,
+        () = sleep(LONGEST_WAKE) => {
+            let seconds = LONGEST_WAKE.as_secs();
+            Err(Error::conflict(format!("It did not answer within {seconds} seconds.")))
+        }
     };
     // The way back stops every version once, and this one may have started right after that.
     if is_going_back(db, &service.id).await? {
@@ -88,7 +104,7 @@ async fn visit(engine: &Engine, id: &str) -> Result<()> {
 
 /// Returns once a switch of this service is due, or it goes back with its database. An old version
 /// that hangs must not hold it up.
-async fn person_waits(engine: &Engine, service_id: &str) -> Result<()> {
+pub(crate) async fn person_waits(engine: &Engine, service_id: &str) -> Result<()> {
     loop {
         sleep(Duration::from_secs(1)).await;
         if is_going_back(engine.cx.db.read(), service_id).await? {
