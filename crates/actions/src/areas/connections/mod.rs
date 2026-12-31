@@ -18,8 +18,9 @@ use podnest_db::{
     },
 };
 use podnest_integrations::{
-    Field, Integration, Kind, Provider, ProviderInfo, Settings, all, clouds::CloudProvider,
-    dns::DnsProvider, git::GitHost, log_sinks::LogSink, open_with, secret_stores::SecretStore,
+    Field, Integration, Kind, Provider, ProviderInfo, Settings, ai::AiProvider, all,
+    clouds::CloudProvider, dns::DnsProvider, git::GitHost, log_sinks::LogSink, open_with,
+    registries::ImageRegistry, secret_stores::SecretStore,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
