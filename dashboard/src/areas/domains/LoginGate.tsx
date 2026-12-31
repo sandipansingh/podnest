@@ -2,9 +2,11 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api } from '../../api/client'
 import type { Service } from '../../api/schema'
-import { Button, Load, Panel } from '../../ui'
+import { Button, Load } from '../../ui'
+import { Section } from '../../ui/Card'
 import { Confirm, offerUndo } from '../../ui/changes'
-import { LOCAL_SERVER } from './tunnel'
+import { Status } from '../../ui/Status'
+import { List, Row } from '../../ui/Table'
 
 /** Whether visitors of an app have to sign in, and the switch for it. */
 export function LoginGate({ app, mayChange }: { app: Service; mayChange: boolean }) {
@@ -23,39 +25,33 @@ export function LoginGate({ app, mayChange }: { app: Service; mayChange: boolean
     setAsking(false)
     change.reset()
   }
-  // The gate cannot ask Podnest from another server yet, so nobody would get in.
-  const elsewhere = app.server_id !== LOCAL_SERVER
 
   return (
-    <section aria-labelledby="login-gate" className="flex flex-col gap-3">
-      <h2 id="login-gate" className="font-medium">
-        Login gate
-      </h2>
+    <Section title="Login gate">
       <Load query={gate}>
         {({ on }) => (
-          <Panel>
-            <div className="flex flex-col items-start gap-3">
-              <p>
-                <strong className="font-medium">{on ? 'On' : 'Off'}: </strong>
-                {on
-                  ? 'only people of your team who can see this app in Podnest can open it.'
-                  : 'everyone who knows an address of this app can open it.'}
-              </p>
-              <p className="text-muted">
-                The gate covers all addresses of the app: the one from Podnest and your own domains.
-              </p>
-              {elsewhere && (
-                <p className={on ? 'text-failed' : 'text-muted'}>
-                  This app runs on another server, where the gate does not work yet.{' '}
-                  {on && 'Nobody can open the app until you switch the gate off.'}
-                </p>
-              )}
-              {mayChange && (on || !elsewhere) && (
-                <Button look="plain" onClick={() => setAsking(true)}>
-                  {on ? 'Switch the gate off' : 'Switch the gate on'}
-                </Button>
-              )}
-            </div>
+          <>
+            <List>
+              <Row
+                title={
+                  <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    {on ? 'Only your team can open this app' : 'Everyone can open this app'}
+                    <Status look={on ? 'live' : 'asleep'}>{on ? 'On' : 'Off'}</Status>
+                  </span>
+                }
+                about={
+                  on
+                    ? 'At all its addresses, visitors first sign in to Podnest. People who can see the app there get in.'
+                    : 'Switch the gate on to let in only people who can see the app in Podnest. It covers all its addresses.'
+                }
+              >
+                {mayChange && (
+                  <Button look="plain" onClick={() => setAsking(true)}>
+                    {on ? 'Switch the gate off' : 'Switch the gate on'}
+                  </Button>
+                )}
+              </Row>
+            </List>
             {asking && (
               <Confirm
                 title={
@@ -83,9 +79,9 @@ export function LoginGate({ app, mayChange }: { app: Service; mayChange: boolean
                 )}
               </Confirm>
             )}
-          </Panel>
+          </>
         )}
       </Load>
-    </section>
+    </Section>
   )
 }
