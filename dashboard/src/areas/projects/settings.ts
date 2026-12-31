@@ -76,7 +76,9 @@ export function settingsOf(form: Form) {
     // People think in cores, the API in thousandths of one.
     cpu_milli: cores === null ? null : Math.round(cores * 1000),
   } satisfies {
-    [name in Exclude<keyof AppSettings, 'base_images' | 'submodules' | 'copies' | 'docker'>]: unknown
+    [
+      name in Exclude<keyof AppSettings, 'base_images' | 'submodules' | 'copies' | 'docker'>
+    ]: unknown
   }
 }
 
