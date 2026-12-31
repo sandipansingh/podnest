@@ -201,7 +201,7 @@ fn an_older_coolify_tells_less() {
         "git_repository": "a/b", "tasks": [], "custom_network_aliases": "shop-web, other",
         "storages": { "persistent_storages": [], "file_storages": [] },
     }));
-    assert_eq!(service.notes.len(), 1, "{:?}", service.notes);
+    assert_eq!(service.notes, [] as [&str; 0]);
     assert_eq!(service.old_address.as_deref(), Some("shop-web"));
 }
 
