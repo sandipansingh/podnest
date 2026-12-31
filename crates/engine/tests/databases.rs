@@ -475,6 +475,40 @@ async fn a_missing_image_is_downloaded() {
     .await;
 }
 
+/// The server can have an image that only another team may download.
+#[tokio::test]
+async fn an_image_that_is_only_on_the_server_is_not_used() {
+    let private = "podnest-test-private-database:17";
+    both(|db| async move {
+        docker(&["tag", POSTGRES.image, private]).unwrap();
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.settings(json!({ "memory_mb": 512, "image": private })).await;
+        let error = shop.apply().await.unwrap_err().to_string();
+        assert!(error.contains("was not found"), "{error}");
+        assert_eq!(shop.container().await, None);
+        docker(&["rmi", private]).unwrap();
+
+        // One that everybody may have gets a name that belongs to this database, and only the
+        // newest stays.
+        let own = async || {
+            let service = shop.row().await.service_id;
+            shop.host.images(&format!("podnest-app/{service}")).await.unwrap()
+        };
+        let mut before = Vec::new();
+        for image in ["postgres:17-alpine", "postgres:17"] {
+            shop.settings(json!({ "memory_mb": 512, "image": image })).await;
+            shop.apply().await.unwrap();
+            let now = own().await;
+            assert!(now.len() == 1 && now != before, "{now:?}");
+            before = now;
+        }
+        shop.settings(json!({ "memory_mb": 512 })).await;
+        shop.apply().await.unwrap();
+        assert!(own().await.is_empty());
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn closing_always_closes() {
     both(|db| async move {
