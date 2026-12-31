@@ -5,7 +5,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use podnest_core::{ContainerSpec, Error, Extras, Port, Result};
+use podnest_core::{ContainerSpec, Error, Extras, Port, Result, container::is_private_folder};
 
 use crate::gpu::look::is_card_id;
 
@@ -13,27 +13,6 @@ use crate::gpu::look::is_card_id;
 const LEAST_MEMORY_MB: u64 = 6;
 /// 4 TB. Docker counts in bytes, and a number that is too large would become no limit at all.
 const MOST_MEMORY_MB: u64 = 4_194_304;
-
-/// Folders of the server that lead to control of it, or to the data of other apps.
-const PRIVATE: &[&str] = &[
-    "/bin",
-    "/boot",
-    "/dev",
-    "/etc",
-    "/lib",
-    "/lib64",
-    "/opt/podnest",
-    "/proc",
-    "/root",
-    "/run",
-    "/sbin",
-    "/sys",
-    "/usr",
-    "/var/lib/containerd",
-    "/var/lib/docker",
-    "/var/lib/podnest",
-    "/var/spool/cron",
-];
 
 /// Harmless to read, and many ready-made services ask for them. They need no permission.
 const ALLOWED: &[&str] = &["/etc/localtime", "/etc/timezone"];
@@ -72,7 +51,10 @@ pub fn check(spec: &ContainerSpec, private: &[PathBuf]) -> Result<()> {
                 format!("The server's port {} is needed for all websites.", port.server),
             ));
         }
-        let twice = |other: &Port| other.server == port.server || other.container == port.container;
+        let twice = |other: &Port| {
+            other.udp == port.udp
+                && (other.server == port.server || other.container == port.container)
+        };
         if spec.ports[..i].iter().any(twice) {
             return Err(Error::invalid("ports", "A port can be opened only once."));
         }
@@ -213,38 +195,13 @@ fn check_volume(name: &str) -> Result<()> {
 }
 
 fn check_folder(source: &str, private: &[PathBuf]) -> Result<()> {
-    let refuse = || {
-        Err(Error::invalid(
+    if is_private_folder(source, private) {
+        return Err(Error::invalid(
             "mounts",
             format!("An app cannot use the server's folder {source}, because it is private."),
-        ))
-    };
-    let Some(folder) = plain_path(source) else { return refuse() };
-    let private = PRIVATE.iter().map(PathBuf::from).chain(private.iter().cloned());
-    for private in private.filter_map(|path| plain_path(path.to_str()?)) {
-        // A folder around a private one shows it too.
-        if folder.starts_with(&private) || private.starts_with(&folder) {
-            return refuse();
-        }
+        ));
     }
     Ok(())
-}
-
-/// The path without `.` and double slashes, or `None` if it goes upwards. The usual links are
-/// followed by hand, because the server's folders cannot be seen from inside engine's container.
-fn plain_path(path: &str) -> Option<PathBuf> {
-    let mut plain = PathBuf::new();
-    for part in Path::new(path).components() {
-        match part {
-            Component::ParentDir => return None,
-            Component::CurDir => {}
-            part => plain.push(part),
-        }
-    }
-    match plain.strip_prefix("/var/run") {
-        Ok(rest) => Some(Path::new("/run").join(rest)),
-        Err(_) => Some(plain),
-    }
 }
 
 #[cfg(test)]
@@ -263,7 +220,7 @@ mod tests {
         };
         check(&spec(), &[]).unwrap();
         check(&ContainerSpec { aliases: vec!["db".into()], ..spec() }, &[]).unwrap_err();
-        let ports = vec![Port { container: 5432, server: 5432 }];
+        let ports = vec![Port { container: 5432, server: 5432, udp: false }];
         check(&ContainerSpec { ports, ..spec() }, &[]).unwrap_err();
     }
 
@@ -373,7 +330,7 @@ mod tests {
     #[test]
     fn a_port_is_opened_once() {
         let opening = |ports: &[(u16, u16)]| {
-            let port = |&(container, server): &(u16, u16)| Port { container, server };
+            let port = |&(container, server): &(u16, u16)| Port { container, server, udp: false };
             let ports = ports.iter().map(port).collect();
             check(
                 &ContainerSpec { name: "db".into(), memory_mb: 64, ports, ..Default::default() },

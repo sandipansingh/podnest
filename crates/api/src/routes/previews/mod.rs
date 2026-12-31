@@ -1,4 +1,4 @@
-//! Previews of pull requests.
+//! Previews of pull requests and branches.
 
 use std::collections::HashMap;
 
@@ -10,7 +10,8 @@ use podnest_actions::{
     Ref,
     areas::{
         previews::{
-            ApprovePreview, ClosePreview, Details, PreviewsState, SetPreviews, all_details, is_on,
+            ApprovePreview, Branches, ClosePreview, Details, OF_BRANCH, PreviewsState, SetPreviews,
+            Wanted, all_details,
         },
         services::Found,
     },
@@ -33,21 +34,23 @@ use crate::{
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct Preview {
     pub id: String,
-    /// The app that the pull request is for
+    /// The app that the preview is of
     pub service_id: String,
     pub environment_id: String,
     /// The copy of the app, with its deploys and logs
     pub copy_id: String,
-    pub pull_request: i64,
+    /// Empty for the preview of a branch
+    pub pull_request: Option<i64>,
     pub branch: String,
-    /// Written by the author of the pull request, who may be a stranger
+    /// Written by the author of the pull request, who may be a stranger. For a branch, the message
+    /// of its newest commit, if the Git host told it
     pub title: String,
     pub author: Option<String>,
     /// The repository with the change
     pub from_repo: Option<String>,
     /// Whether the change comes from another repository
     pub from_fork: bool,
-    /// The newest commit of the pull request
+    /// The newest commit of the pull request or branch
     pub commit_sha: String,
     /// Nothing of this commit is built until a person approves it
     pub needs_approval: bool,
@@ -61,6 +64,39 @@ pub struct Preview {
 pub struct PreviewSettings {
     /// Whether each pull request gets a preview
     pub on: bool,
+    pub branches: BranchPreviews,
+}
+
+/// Previews of branches that have no pull request with a preview
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct BranchPreviews {
+    /// Whether the next push to a branch gives it a preview
+    pub on: bool,
+    /// Only branches that fit one of these, in which `*` is any text and `?` is one character.
+    /// Without one, every branch except the app's own. Always say them, so that nothing empties
+    /// the list by accident
+    pub names: Vec<String>,
+    /// How many may be open at once, from 1 to 10
+    pub most: usize,
+}
+
+/// What is left out stays as it is
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ChangePreviewSettings {
+    pub on: Option<bool>,
+    pub branches: Option<BranchPreviews>,
+}
+
+impl From<Branches> for BranchPreviews {
+    fn from(Branches { on, names, most }: Branches) -> Self {
+        Self { on, names, most }
+    }
+}
+
+impl From<BranchPreviews> for Branches {
+    fn from(BranchPreviews { on, names, most }: BranchPreviews) -> Self {
+        Self { on, names, most }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -134,7 +170,7 @@ impl Preview {
             service_id: row.service_id,
             environment_id: row.environment_id,
             copy_id: details.copy_id,
-            pull_request: row.pull_request,
+            pull_request: (row.pull_request != OF_BRANCH).then_some(row.pull_request),
             branch: row.branch,
             title: details.title,
             author: details.author,
@@ -146,7 +182,7 @@ impl Preview {
     }
 }
 
-/// Whether an app gets previews
+/// What of an app gets previews
 #[utoipa::path(get, path = "/services/{id}/previews/settings", operation_id = "read_preview_settings",
     params(("id" = String, Path)), responses((status = 200, body = PreviewSettings)))]
 async fn settings(
@@ -156,21 +192,28 @@ async fn settings(
 ) -> Answer<PreviewSettings> {
     let db = state.cx.db.read();
     caller.require("services.read", &Found::find_active(db, &id).await?.target())?;
-    Ok(Json(PreviewSettings { on: is_on(db, &id).await? }))
+    let Wanted { pulls, branches } = Wanted::read(db, &id).await?;
+    Ok(Json(PreviewSettings { on: pulls, branches: branches.into() }))
 }
 
-/// Switch previews on or off. Off removes the open ones
+/// Change what of an app gets previews. Open ones that no longer fit are removed
 #[utoipa::path(patch, path = "/services/{id}/previews/settings", operation_id = "change_preview_settings",
-    params(("id" = String, Path)), request_body = PreviewSettings,
+    params(("id" = String, Path)), request_body = ChangePreviewSettings,
     responses((status = 200, body = Changed<PreviewSettings>)))]
 async fn set(
     State(state): State<AppState>,
     caller: Caller,
     Path(id): Path<String>,
     Query(plan): Query<PlanOnly>,
-    Body(new): Body<PreviewSettings>,
+    Body(new): Body<ChangePreviewSettings>,
 ) -> Result<ChangeAnswer<PreviewsState>, ApiError> {
-    caller.change(&state, plan, SetPreviews { service_id: id, on: new.on }).await
+    caller
+        .change(
+            &state,
+            plan,
+            SetPreviews { service_id: id, on: new.on, branches: new.branches.map(Into::into) },
+        )
+        .await
 }
 
 /// Build a commit from another repository
@@ -189,7 +232,7 @@ async fn approve(
     caller.change(&state, plan, action).await
 }
 
-/// Close a preview. The next push to the pull request makes it again
+/// Close a preview. The next push to the pull request or branch makes it again
 #[utoipa::path(post, path = "/previews/{id}/close", operation_id = "close_preview",
     params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
 async fn close(

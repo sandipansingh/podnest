@@ -3,7 +3,12 @@
 mod monitoring_common;
 mod world;
 
-use std::{cell::Cell, sync::Arc, time::Duration};
+use std::{
+    cell::Cell,
+    net::TcpListener,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use axum::{
     body::{Body, to_bytes},
@@ -20,14 +25,14 @@ use podnest_actions::{
         copies::DuplicateService,
         deploys::{CreateDeploy, Rollback},
         gate,
-        services::SourceSpec,
+        services::{BaseImage, SourceSpec},
         site_rules::ChangeSiteRules,
     },
 };
 use podnest_core::{Result, Secret, new_id};
 use podnest_db::{
-    entities::{connections, deploys, domains, services, volumes},
-    kinds::{ConnectionKind, DeployState, ServiceKind, SourceKind},
+    entities::{deploys, domains, services, volumes},
+    kinds::{DeployState, ServiceKind, SourceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
@@ -44,10 +49,11 @@ use podnest_engine::{
     work::Work,
 };
 use serde_json::json;
+use tokio::time::sleep;
 use tower::ServiceExt;
 use world::{
     World, docker,
-    registry::{PASSWORD, Registry, USERNAME},
+    registry::{PASSWORD, Registry},
     run, runs,
 };
 
@@ -232,6 +238,27 @@ fn a_project_goes_live_changes_and_goes_back() {
 }
 
 #[test]
+fn the_first_version_of_a_person_goes_live_although_deploys_are_paused() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, "shop", shop("version one")).await;
+        world.pause(&shop.id).await;
+        let zero = world.pushed(&shop.id).await;
+        assert_eq!(zero.state, DeployState::Ready, "{:?}", zero.reason);
+        assert_eq!(shop.live().await, None, "nobody asked for it");
+        let first = shop.works().await;
+        assert_eq!(shop.live().await.as_ref(), Some(&first.id));
+        assert_eq!(shop.visit("/").await, ok("version one"));
+
+        let files = [("index.html".to_owned(), Secret::from("version two"))].into();
+        shop.change(|change| change.files = Some(files)).await;
+        assert_eq!(shop.deploy().await.state, DeployState::Ready);
+        assert_eq!(shop.live().await, Some(first.id));
+        assert_eq!(shop.visit("/").await, ok("version one"));
+    });
+}
+
+#[test]
 fn a_broken_version_changes_nothing() {
     run(async {
         let world = World::new().await;
@@ -243,9 +270,13 @@ fn a_broken_version_changes_nothing() {
         // Found out before the old version is touched.
         let missing = site("two").replace("busybox:1.37", "busybox:not-there");
         shop.change(|change| change.compose = Some(missing.into())).await;
+        world.wants_messages().await;
         let failed = shop.deploy().await;
         assert_eq!(failed.state, DeployState::Failed);
         assert!(failed.reason.unwrap().contains("busybox:not-there"));
+        let told = world.told_of_failures().await;
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0]["title"], "shop did not deploy");
         assert_eq!(shop.docker_id("web"), before);
 
         let cases = [
@@ -696,6 +727,29 @@ fn a_ready_made_image_is_downloaded_again_and_can_come_back() {
         assert_eq!(shop.visit("/").await, ok("two"));
         assert_eq!(shop.docker_id("still"), before);
 
+        // The owner of the install took it off a Docker Swarm. Going back must not bring it there.
+        let settings = |swarm: bool| {
+            let mut settings = first.settings.0.clone();
+            settings["swarm"] = json!(swarm);
+            deploys::ActiveModel {
+                id: Set(first.id.clone()),
+                settings: Set(Json(settings)),
+                ..Default::default()
+            }
+        };
+        let save = async |row: deploys::ActiveModel| {
+            let tx = world.cx.db.begin_write().await.unwrap();
+            row.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        save(settings(true)).await;
+        world.act(Rollback { deploy_id: first.id.clone() }).await;
+        world.finish().await;
+        assert_ne!(shop.live().await, Some(first.id.clone()));
+        assert!(world.log(&first.id).await.join("\n").contains("It was switched off"));
+        assert_eq!(shop.docker_id("still"), before);
+        save(settings(false)).await;
+
         // Going back does not ask the registry.
         drop(registry);
         world.act(Rollback { deploy_id: first.id.clone() }).await;
@@ -763,27 +817,7 @@ fn a_private_image_gets_the_login_of_its_own_registry() {
         let world = World::new().await;
         let registry = Registry::private().await;
         let image = registry.publish("acme/shop:1", "private");
-        // Not with the action, because that refuses the address of this machine.
-        let connection = async |address: &str| {
-            let id = new_id("con");
-            let settings =
-                json!({ "address": address, "username": USERNAME, "password": PASSWORD });
-            let settings = settings.to_string();
-            let sealed = world.cx.secrets.seal(settings.as_bytes(), &format!("connections:{id}"));
-            let row = connections::ActiveModel {
-                id: Set(id.clone()),
-                team_id: Set(world.team.id.clone()),
-                kind: Set(ConnectionKind::Registry),
-                provider: Set("plain".into()),
-                name: Set("A registry".into()),
-                settings_sealed: Set(sealed.unwrap().into()),
-                status: Set("unchecked".into()),
-            };
-            let tx = world.cx.db.begin_write().await.unwrap();
-            connections::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
-            tx.commit().await.unwrap();
-            id
-        };
+        let connection = async |address: &str| world.connect(address, PASSWORD).await;
         let (other, right) =
             (connection("registry.example.com").await, connection(&registry.address).await);
         let file = format!("{}  own:\n    image: {image}\n", site("both"));
@@ -808,6 +842,79 @@ fn a_private_image_gets_the_login_of_its_own_registry() {
         docker(&["rmi", "-f", &format!("podnest-app/{}:{}-own", app.id, deploy.id)]);
         compose::repair(&world.engine).await.unwrap();
         assert_eq!(runs(&app.container("own")), None);
+    });
+}
+
+#[test]
+fn a_dockerfile_gets_the_private_images_of_its_project_and_no_others() {
+    run(async {
+        let world = World::new().await;
+        let outside = Arc::new(Registry::private().await);
+        outside.publish("acme/base:1", "from the base");
+        outside.publish("acme/payroll:1", "secret numbers");
+        let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        // Each such build has a builder of its own, so the registry follows it there.
+        let (images, seen) = (outside.clone(), Arc::new(Mutex::new(Vec::new())));
+        let inside = seen.clone();
+        let follow = move |builder: &str| {
+            inside.lock().unwrap().push((builder.to_owned(), images.private_inside(builder, free)));
+        };
+        assert!(world.engine.builder.awake.set(Box::new(follow)).is_ok());
+
+        let address = format!("127.0.0.1:{free}");
+        let base = format!("{address}/acme/base");
+        let connection_id = world.connect(&address, PASSWORD).await;
+        let mut stack = Stack::new("services: { web: { build: ., expose: [3000] } }");
+        let start = format!("FROM {base}:1\nENV PORT=3000\n");
+        stack.files.insert("Dockerfile".into(), start.as_str().into());
+        let shop = Shop::new(&world, "shop", stack).await;
+        assert_eq!(shop.deploy().await.state, DeployState::Failed, "without a login");
+        // The login for images in the Compose file is not one for its Dockerfiles.
+        shop.change(|change| change.registries = Some(vec![connection_id.clone()])).await;
+        assert_eq!(shop.deploy().await.state, DeployState::Failed);
+
+        let image = BaseImage { image: base, connection_id };
+        shop.change(|change| change.base_images = Some(vec![image])).await;
+        let deploy = shop.works().await;
+        assert!(shop.visit("/").await.1.contains("from the base"));
+        let log = world.log(&deploy.id).await.join("\n");
+        let history = docker(&[
+            "history",
+            "--no-trunc",
+            &format!("podnest-app/{}:{}-web", shop.id, deploy.id),
+        ]);
+        assert!(!log.contains(PASSWORD) && !history.contains(PASSWORD), "{log}");
+
+        // Whoever writes the Dockerfile must not read what else the login may.
+        let other = format!("{start}COPY --from={address}/acme/payroll:1 /www/index.html /www/\n");
+        shop.change(|change| {
+            change.files = Some([("Dockerfile".to_owned(), other.as_str().into())].into());
+        })
+        .await;
+        let failed = shop.deploy().await;
+        let why = failed.reason.unwrap();
+        assert!(why.contains("not one of the private base images"), "{why}");
+        assert!(why.starts_with("web: ") && why.contains("acme/payroll:1"), "{why}");
+        assert!(shop.visit("/").await.1.contains("from the base"));
+
+        // One that waited while the image was taken away does not get it.
+        world.remember_images(&shop.id);
+        shop.change(|change| {
+            change.files = Some([("Dockerfile".to_owned(), start.as_str().into())].into());
+        })
+        .await;
+        let waited = world.act(CreateDeploy::new(&shop.id, None)).await.id;
+        shop.change(|change| change.base_images = Some(vec![])).await;
+        world.finish().await;
+        assert_eq!(world.deploy(&waited).await.state, DeployState::Failed);
+
+        // Nothing of these builders stays.
+        let used: Vec<_> = seen.lock().unwrap().drain(..).map(|(builder, _)| builder).collect();
+        assert_eq!(used.len(), 2);
+        sleep(Duration::from_secs(8)).await;
+        for name in used {
+            assert_eq!(runs(&name), None);
+        }
     });
 }
 

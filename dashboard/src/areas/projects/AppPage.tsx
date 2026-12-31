@@ -45,6 +45,8 @@ export default function AppPage() {
             // Lists of deploys and domains lead here for every kind.
             found.kind === 'compose' ? (
               <Navigate to={`/compose/${found.id}${tab ? `/${tab}` : ''}`} replace />
+            ) : found.kind === 'template' ? (
+              <Navigate to={`/templates/installed/${found.id}${tab ? `/${tab}` : ''}`} replace />
             ) : found.kind === 'app' && found.project_id === inside.id ? (
               <Page app={found} project={inside} />
             ) : (

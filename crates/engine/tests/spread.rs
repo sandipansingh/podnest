@@ -21,12 +21,15 @@ use machine::{CADDY, Elsewhere, IMAGE, Machine, more_dockers};
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
+        audit::{BinKind, KEPT_MS, PurgeItem},
         backups::GO_BACK,
         copies::ChangeEnvironment,
         deploys::{RestartApp, Rollback, StartApp, StopApp, WAKE},
         environments::CreateEnvironment,
         moves::MoveService,
+        ports::{PortProtocol, SetPorts, WantedPort},
         servers::{AddServer, CheckServer},
+        services::DeleteService,
         spread::{CopyState, Spread, State, ask, is_leaving, keys, states},
     },
 };
@@ -38,7 +41,7 @@ use podnest_db::{
     sea_orm::EntityTrait,
     testing::both,
 };
-use podnest_engine::{repair::repair, servers::Places, spread::look};
+use podnest_engine::{purge::try_again, repair::repair, servers::Places, spread::look};
 use serde_json::json;
 use tokio::time::sleep;
 use world::{App, SITE, World, docker, run, runs};
@@ -547,4 +550,74 @@ fn leaving_a_server_removes_nothing_that_a_move_needs() {
         assert!(!is_leaving().await);
         assert_eq!(c.runs(&one.id), Some(true));
     });
+}
+
+#[test]
+#[ignore = "needs PODNEST_TEST_MORE_DOCKERS"]
+fn emptying_the_bin_removes_an_app_from_all_of_its_servers() {
+    run(async {
+        let mut world = World::new().await;
+        let folder = tempfile::tempdir().unwrap();
+        let servers = Server::two(&mut world, folder.path()).await;
+        let [b, c] = &servers;
+        let (gone, stay) = (world.app("gone").await, world.app("stay").await);
+        let mut deploys = Vec::new();
+        for app in [&gone, &stay] {
+            app.push_text("version one");
+            deploys.push(app.deploy().await.id);
+            world.act(Spread::new(&app.id, [&b.id, &c.id])).await;
+        }
+        world.finish().await;
+        gone.push_text("version two");
+        assert_eq!(gone.deploy().await.state, DeployState::Ready);
+        world.act(DeleteService { id: gone.id.clone() }).await;
+        world.finish().await;
+        // In the bin it can still come back.
+        assert_eq!((b.images(&gone), c.images(&gone)), (2, 2));
+
+        // One of the servers is away when the bin is emptied.
+        b.go_away();
+        world.team.clock.advance(Duration::from_millis(KEPT_MS as u64));
+        let row = services::Entity::find_by_id(&gone.id).one(world.cx.db.read()).await;
+        let deleted_at = row.unwrap().unwrap().deleted_at.unwrap();
+        let bin = PurgeItem { kind: BinKind::Service, id: gone.id.clone(), deleted_at };
+        world.act(bin).await;
+        world.finish().await;
+        assert_eq!((b.images(&gone), c.images(&gone)), (2, 0));
+        assert_eq!(c.runs(&deploys[0]), None);
+
+        b.come_back().await;
+        world.team.clock.advance(Duration::from_secs(60 * 60));
+        try_again(&world.engine).await.unwrap();
+        world.finish().await;
+        assert_eq!((b.images(&gone), b.runs(&deploys[0])), (0, None));
+        for server in &servers {
+            assert_eq!((server.images(&stay), server.runs(&deploys[1])), (1, Some(true)));
+        }
+    });
+}
+
+/// Another program may have the same port there, and the page only names the app's own server.
+#[test]
+#[ignore = "needs PODNEST_TEST_MORE_DOCKERS"]
+fn only_the_own_server_opens_the_ports_of_an_app() {
+    run(both(|db| async move {
+        let mut world = World::on(db).await;
+        let folder = tempfile::tempdir().unwrap();
+        let servers = Server::two(&mut world, folder.path()).await;
+        let app = world.app("shop").await;
+        let port = TcpListener::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port();
+        let port = WantedPort { container: 8080, server: Some(port), protocol: PortProtocol::Tcp };
+        world.act(SetPorts { service_id: app.id.clone(), ports: vec![port] }).await;
+        world.act(Spread::new(&app.id, servers.each_ref().map(|server| &server.id))).await;
+        app.push_text("hello");
+        let row = app.deploy().await;
+        assert_eq!(row.state, DeployState::Ready, "{:?}", row.reason);
+        let ports = ["inspect", "-f", "{{len .HostConfig.PortBindings}}", &row.id];
+        assert_eq!(docker(&ports).trim(), "1");
+        for server in &servers {
+            assert_eq!(server.runs(&row.id), Some(true));
+            assert_eq!(server.elsewhere.docker(&ports).unwrap(), "0");
+        }
+    }));
 }

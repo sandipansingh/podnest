@@ -672,9 +672,9 @@ impl Inner {
             let image = error.split("docker-image://").nth(1).unwrap_or_default();
             let image = image.split(['@', '"', '\\']).next().unwrap_or_default();
             return failed(format!(
-                "The Dockerfile uses {}, which is not one of this app's private base images. \
+                "The Dockerfile uses {}, which is not one of the private base images in the settings. \
                  Because one of those is in the same registry, the build gets no others from \
-                 there. Add it to the list in the app's settings.",
+                 there. Add it to that list.",
                 if image.is_empty() { "an image" } else { image }
             ));
         }

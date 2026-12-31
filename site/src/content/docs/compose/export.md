@@ -6,8 +6,10 @@ description: Take a project out of Podnest as plain Docker Compose files.
 You can leave with your project. The export holds a folder for each environment with a
 `compose.yaml`, an `.env` file and a `README.md` that says how to run it with Docker Compose.
 
-The dashboard's export is for moving to another Podnest. The Compose export is in the
-[API](/docs/tools/api/) for now. Find the project's id with `podnest api GET /projects`.
+Open the project's **Settings**, choose **Export project**, then **Without Podnest, with Docker
+Compose** and **Download**. You get a zip file.
+
+You can also ask the [API](/docs/tools/api/). Find the project's id with `podnest api GET /projects`.
 
 | Route | Holds |
 |---|---|

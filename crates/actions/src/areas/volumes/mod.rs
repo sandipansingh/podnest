@@ -1,8 +1,11 @@
 //! Folders of an app that stay, whatever happens to its containers.
 //!
 //! Each is a Docker volume whose name is the ID of its row. Nobody can choose that name, so no app
-//! can get the volume of another one. Folders of the server itself are not possible here.
+//! can get the volume of another one. A row can also be a small file, a folder of the server itself, or
+//! the folder of a database that is a file.
 
+mod file;
+mod folder;
 #[cfg(test)]
 mod tests;
 
@@ -11,7 +14,7 @@ use podnest_core::{Error, Result, clean_name, new_id};
 use podnest_db::{
     WriteTx,
     entities::volumes,
-    kinds::VolumeKind,
+    kinds::{EnvironmentKind, VolumeKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
         IntoActiveModel, QueryFilter, QueryOrder,
@@ -22,8 +25,14 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::{databases, services::Found, spread::copies_of},
+    areas::{databases, deploys::restart_later, services::Found, spread::copies_of},
     register_action,
+};
+
+pub(super) use folder::{beside_folders, has_folders, needs_for_version};
+pub use {
+    file::{CreateFile, WriteConfigFile, content as file_content, save as save_file},
+    folder::{AddServerFolder, is_from_before_folders, server_folder_of},
 };
 
 const MOST: usize = 20;
@@ -123,7 +132,12 @@ fn target(found: &Found, id: &str) -> Target {
 }
 
 pub(super) fn describe(row: &volumes::Model) -> Value {
-    json!({ "name": row.name, "mount_path": row.mount_path, "in_bin": row.deleted_at.is_some() })
+    let mut shown = json!({ "name": row.name, "mount_path": row.mount_path, "in_bin": row.deleted_at.is_some() });
+    if let Some((path, read_only)) = server_folder_of(row) {
+        shown["server_path"] = json!(path);
+        shown["read_only"] = json!(read_only);
+    }
+    shown
 }
 
 /// Checks a place in the app, and writes it the way Docker does.
@@ -204,6 +218,10 @@ impl Action for CreateVolume {
         Ok(target(&Found::find_active(&**tx, &self.service_id).await?.app()?, &self.id))
     }
 
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        beside_folders(tx, &self.service_id).await
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let after = describe(&self.row(tx).await?);
         let lost = "What the running app saved in this folder until then is not kept.";
@@ -249,6 +267,10 @@ impl Action for ChangeVolume {
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         Ok(target(&find(tx, &self.service_id, &self.id).await?.0, &self.id))
+    }
+
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        beside_folders(tx, &self.service_id).await
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -306,6 +328,13 @@ impl Action for DeleteVolume {
             let stays = "The database and its data stay.".to_owned();
             return Ok(Change { before, after, warnings: vec![WHEN.to_owned(), stays] });
         }
+        if row.kind == VolumeKind::Folder {
+            let warnings = vec![
+                "A running app restarts now, and does not see this folder any more.".to_owned(),
+                "The files on the server stay.".to_owned(),
+            ];
+            return Ok(Change { before, after, warnings });
+        }
         let warnings = vec![
             WHEN.to_owned(),
             "Then it does not see these files any more. They are deleted for good after 7 days in \
@@ -316,7 +345,12 @@ impl Action for DeleteVolume {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        let (_, row) = find(tx, &self.service_id, &self.id).await?;
+        let (app, row) = find(tx, &self.service_id, &self.id).await?;
+        // Nobody asks for `servers.mount` any more once the row is gone, so its container must not
+        // have the folder then.
+        if row.kind == VolumeKind::Folder {
+            restart_later(cx, tx, &app.service).await?;
+        }
         let expects = move_to(tx, row, Some(cx.clock.now_ms())).await?;
         let args = json!({ "id": self.id });
         let undo = Undo::Run { action: RestoreVolume::NAME, args, expects };
@@ -340,7 +374,9 @@ impl Action for RestoreVolume {
     /// The folder of a database gives an app all its data again.
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let (_, row) = find_any(tx, &self.id).await?;
-        databases::needs_for(tx, &row).await
+        let mut needs = databases::needs_for(tx, &row).await?;
+        needs.extend(beside_folders(tx, &row.service_id).await?);
+        Ok(needs)
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -352,6 +388,10 @@ impl Action for RestoreVolume {
         check_free(tx, &row).await?;
         if row.kind == VolumeKind::Database {
             databases::volume_of(&**tx, &found.service, &row).await?;
+        }
+        if row.kind == VolumeKind::Folder {
+            folder::check_no_version_comes(tx, &row.service_id).await?;
+            folder::check_inside(tx, &row).await?;
         }
         let before = describe(&row);
         let mut after = before.clone();

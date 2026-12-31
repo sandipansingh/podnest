@@ -6,7 +6,7 @@ import { type Column, Table } from '../../ui/Table'
 import { Tile } from '../../ui/Tile'
 import { useDeploys, useService } from './data'
 import { Commit, Older, Took, When } from './parts'
-import { failedWhere, statusOf, summaryOf } from './words'
+import { statusOf, summaryOf, troubleOf } from './words'
 
 const columns: Column<Deploy>[] = [
   { title: 'App', cell: (deploy) => <App deploy={deploy} /> },
@@ -93,13 +93,13 @@ function App({ deploy }: { deploy: Deploy }) {
 }
 
 function Change({ deploy }: { deploy: Deploy }) {
-  const failed = failedWhere(deploy)
+  const trouble = troubleOf(deploy)
   return (
     <div className="grid leading-snug">
       <p className="truncate">{summaryOf(deploy)}</p>
       <p className="truncate text-[13px] text-muted">
-        {failed && <span className="text-failed">{failed}</span>}
-        {failed && (deploy.commit_sha || deploy.branch) && ' · '}
+        {trouble && <span className="text-failed">{trouble}</span>}
+        {trouble && (deploy.commit_sha || deploy.branch) && ' · '}
         <Commit deploy={deploy} />
       </p>
     </div>

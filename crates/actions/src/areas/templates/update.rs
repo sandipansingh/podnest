@@ -24,7 +24,7 @@ use super::{
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
-        compose::save_version,
+        compose::{StackSettings, save_version},
         deploys::open_env,
         env_vars::{CreateEnvVar, open, place},
         services::Found,
@@ -157,7 +157,13 @@ impl Action for UpdateTemplateService {
 
         let is_live = last.as_ref().is_some_and(|l| Some(&l.id) == service.live_deploy_id.as_ref());
         let newest = service.version.as_ref() == Some(&template.version);
-        if newest && is_live && changed.is_empty() {
+        // One that was taken away counts already.
+        let had = match &last {
+            Some(last) => StackSettings::read(&last.settings.0)?.registries,
+            None => Vec::new(),
+        };
+        let same_registries = settings.registries.iter().all(|id| had.contains(id));
+        if newest && is_live && changed.is_empty() && same_registries {
             return Err(Error::conflict("It already has the newest version."));
         }
 
@@ -182,6 +188,7 @@ impl Action for UpdateTemplateService {
                 kept: &kept,
             },
         )?;
+        stack.registries.clone_from(&settings.registries);
         // Env vars a person added. The Compose file may know them.
         for name in &settings.own {
             stack.env.entry(name.clone()).or_insert_with(|| now[name].clone());
