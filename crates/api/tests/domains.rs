@@ -259,7 +259,7 @@ async fn a_connected_dns_account_offers_to_make_the_record() {
         assert_eq!((&failed["state"], &failed["missing"]), (&json!("failed"), &json!([record])));
 
         records.problem = None;
-        records.made = vec![MadeRecord { record: record.into(), account }];
+        records.made = vec![MadeRecord { record: record.into(), account, sure: true }];
         says(&records).await;
         let there = shown().await;
         assert_eq!((&there["state"], &there["made"]), (&json!("made"), &json!([record])));

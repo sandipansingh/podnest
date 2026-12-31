@@ -15,6 +15,13 @@ pub trait DnsProvider: Send + Sync {
     /// the provider's own kinds, such as an alias. Empty if the name is free.
     async fn found_at(&self, zone: &Zone, name: &str) -> Result<Vec<String>>;
 
+    /// Whether exactly this record is there, also a TXT record.
+    async fn has(&self, zone: &Zone, record: &Record) -> Result<bool>;
+
+    /// Creates the record next to whatever is there, and changes none of the others, unlike `put`.
+    /// Doing it twice changes nothing.
+    async fn add(&self, zone: &Zone, record: &Record) -> Result<()>;
+
     /// Makes sure the record exists. Doing it twice changes nothing.
     ///
     /// An A, AAAA or CNAME record replaces all others with the same name and type. A TXT record is

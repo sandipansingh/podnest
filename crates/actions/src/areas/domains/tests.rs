@@ -1,6 +1,6 @@
 use podnest_db::{
     Db,
-    entities::{environments, jobs},
+    entities::{environments, jobs, members},
     sea_orm::QueryOrder,
     testing::both,
 };
@@ -11,6 +11,7 @@ use crate::{
     areas::{
         projects::CreateProject,
         services::{CreateService, DeleteService},
+        teams::{members::ChangeMember, roles::CreateRole},
     },
     run,
     testing::Team,
@@ -354,6 +355,38 @@ fn a_record_is_missing_until_the_name_leads_here() {
         zone: "shop.com".into(),
     };
     // It was made a moment ago, and the DNS does not say it yet.
-    records.made.push(MadeRecord { record: "A shop.com 203.0.113.8".into(), account });
+    records.made.push(MadeRecord { record: "A shop.com 203.0.113.8".into(), account, sure: true });
     assert!(records.missing(&check).is_empty());
+}
+
+/// The account holds a domain of the whole team.
+#[tokio::test]
+async fn whoever_may_only_change_projects_does_not_write_into_the_teams_dns() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let app = app(&cx, &team, "shop").await;
+        let id = act(&cx, &team.owner, CreateDomain::new(&app, "shop.com")).await.0.id;
+        offer(&db, &id).await;
+        let member = members::Entity::find().filter(members::Column::UserId.eq(&team.member.id));
+        let member = member.one(db.read()).await.unwrap().unwrap();
+        let give = async |name: &str, permissions: &[&str]| {
+            let permissions = permissions.iter().map(ToString::to_string).collect();
+            let role = CreateRole::new(&team.id, name, permissions);
+            let role_id = Some(act(&cx, &team.owner, role).await.0.id);
+            let change = ChangeMember { role_id, ..ChangeMember::new(&member.id) };
+            act(&cx, &team.owner, change).await;
+        };
+        let create = || CreateRecords { id: id.clone() };
+        let remove = || RemoveRecords { id: id.clone() };
+        let domains = ["projects.*", "services.*", "domains.*"];
+        give("Builders", &domains).await;
+        assert_eq!(run(&cx, &team.member, create()).await.unwrap_err().code(), "forbidden");
+        act(&cx, &team.owner, create()).await;
+        assert_eq!(run(&cx, &team.member, remove()).await.unwrap_err().code(), "forbidden");
+        give("Keepers", &[&domains[..], &["connections.read"]].concat()).await;
+        act(&cx, &team.member, remove()).await;
+        offer(&db, &id).await;
+        act(&cx, &team.member, create()).await;
+    })
+    .await;
 }
