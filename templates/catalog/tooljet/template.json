@@ -235,5 +235,9 @@
       "path": "/"
     }
   ],
-  "files": []
+  "files": [],
+  "test": {
+    "timeoutSeconds": 450
+  },
+  "fixed": true
 }

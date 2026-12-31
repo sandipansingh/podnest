@@ -25,17 +25,17 @@
     },
     {
       "name": "cookie_secret",
-      "make": "lowercase",
+      "make": "hex",
       "length": 64
     },
     {
       "name": "core_secret",
-      "make": "lowercase",
+      "make": "hex",
       "length": 64
     },
     {
       "name": "assets_secret",
-      "make": "lowercase",
+      "make": "hex",
       "length": 64
     },
     {
@@ -99,5 +99,6 @@
       "path": "/"
     }
   ],
-  "files": []
+  "files": [],
+  "fixed": true
 }
