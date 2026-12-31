@@ -25,7 +25,9 @@ use podnest_db::{
 };
 
 use crate::{
-    Engine, compose, deploy,
+    Engine,
+    backups::with_deploy,
+    compose, deploy,
     host::ENVIRONMENT,
     sites::live,
     work::{Every, Handler},
@@ -119,6 +121,7 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
     let mut report =
         RepairReport { failed: give_up(engine, server_id).await?, ..Default::default() };
 
+    with_deploy::end_given_up(engine).await?;
     // The containers first, so that one that goes live in the meantime is not taken for an old one.
     let all = host.list().await?;
     deploy::end_forgotten(engine, &*host, &all).await?;

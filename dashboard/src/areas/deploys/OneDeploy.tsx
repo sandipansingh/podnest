@@ -167,7 +167,7 @@ const SOON =
 const LATE =
   'It probably could not start. The reason is then at the end of the log below. Until it is live, visitors see what they saw before.'
 const WITH_DATABASE =
-  'The data that is there now is saved, and then the database goes back. The app is offline until that is done. If something fails, the newer version goes on with its own data, and the reason is at the end of the log below.'
+  'The data that is there now is saved, and then the database goes back. The app is offline until that is done. If something fails, the newer version goes on with its own data. The reason is at the end of the log below, and also what to do if the data could not be put back.'
 
 /** The API does not tell whether going back failed, so after a while it says where to look. */
 function GoingBack({ withDatabase }: { withDatabase: boolean }) {

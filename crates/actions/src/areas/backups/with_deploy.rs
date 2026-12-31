@@ -8,11 +8,11 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, created_at_ms, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{backup_plans, backups, deploys, jobs},
+    entities::{backup_plans, backups, deploys, jobs, services},
     kinds::{BackupReason, BackupState, DeployState, JobState},
     queue::{self, JobKind, NewJob},
     sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait,
         IntoActiveModel, QueryFilter, QueryOrder,
     },
 };
@@ -26,6 +26,7 @@ use super::{
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
+        copies::MOVED,
         deploys::{RUNNING, switch_group},
         services::Found,
     },
@@ -105,16 +106,77 @@ pub async fn save_before_deploy(
     enqueue(cx, tx, new).await.map(Some)
 }
 
+/// The start of a job's error after `queue::recover` gave it up, because nobody ended it.
+const GIVEN_UP: &str = "It was interrupted";
+
+/// The jobs that take an app back and are not over. That includes one that the queue gave up, until
+/// `engine` has decided what happens to the app and has written `ended` into its payload.
+pub async fn ways_back(db: &impl ConnectionTrait) -> Result<Vec<jobs::Model>> {
+    let open = jobs::Column::State.is_in([JobState::Waiting, JobState::Running]);
+    let given_up =
+        jobs::Column::State.eq(JobState::Failed).and(jobs::Column::Error.starts_with(GIVEN_UP));
+    let mut jobs = jobs::Entity::find()
+        .filter(jobs::Column::Kind.eq(JobKind::Restore))
+        .filter(open.or(given_up))
+        .all(db)
+        .await?;
+    jobs.retain(|job| {
+        let payload = &job.payload.0;
+        payload["handler"] == GO_BACK && (job.state != JobState::Failed || payload["ended"] != true)
+    });
+    Ok(jobs)
+}
+
 /// Whether an app is being taken back together with its database. Its container must not be started
 /// by anyone else meanwhile.
 pub async fn is_going_back(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
+    let jobs = ways_back(db).await?;
+    Ok(jobs.iter().any(|job| job.payload.0["service_id"] == *service_id))
+}
+
+/// For everything that would start a version of the app, or change which one is live.
+pub async fn refuse_while_going_back(db: &impl ConnectionTrait, service_id: &str) -> Result<()> {
+    if is_going_back(db, service_id).await? {
+        return Err(Error::conflict(
+            "This app is being taken back together with its database. Wait until that is done.",
+        ));
+    }
+    Ok(())
+}
+
+/// Whether automatic deploys are paused because the app went back with its database. A new version
+/// would not go live, but could change the structure of the database again when it starts.
+pub async fn is_held_back(db: &impl ConnectionTrait, service: &services::Model) -> Result<bool> {
+    let Some(paused) = service.auto_deploy_paused_at else { return Ok(false) };
     let jobs = jobs::Entity::find()
         .filter(jobs::Column::Kind.eq(JobKind::Restore))
-        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+        .filter(jobs::Column::State.eq(JobState::Done))
         .all(db)
         .await?;
-    let mut jobs = jobs.iter().map(|job| &job.payload.0);
-    Ok(jobs.any(|job| job["handler"] == GO_BACK && job["service_id"] == *service_id))
+    Ok(jobs.iter().map(|job| &job.payload.0).any(|job| {
+        job["handler"] == GO_BACK && job["service_id"] == *service.id && job["paused_at"] == paused
+    }))
+}
+
+/// The names of the other apps whose live version uses this database.
+async fn others_with(tx: &WriteTx, database: &Subject, app_id: &str) -> Result<Vec<String>> {
+    let apps = services::Entity::find()
+        .filter(services::Column::EnvironmentId.eq(&database.service.environment_id))
+        .filter(services::Column::Id.ne(app_id))
+        .filter(services::Column::DeletedAt.is_null())
+        .filter(services::Column::LiveDeployId.is_not_null())
+        .order_by_asc(services::Column::Id)
+        .all(&**tx)
+        .await?;
+    let live = apps.iter().filter_map(|app| app.live_deploy_id.as_deref());
+    let live = deploys::Entity::find().filter(deploys::Column::Id.is_in(live)).all(&**tx).await?;
+    let uses = |app: &services::Model| {
+        live.iter().any(|deploy| {
+            let mark = Mark::after(deploy).or_else(|| Mark::before(deploy));
+            deploy.service_id == app.id && mark.is_some_and(|m| m.database == database.service.id)
+        })
+    };
+    Ok(apps.iter().filter(|app| uses(app)).map(|app| app.name.clone()).collect())
 }
 
 /// Finished ones that did not fail their check, the newest first.
@@ -184,6 +246,25 @@ impl GoBackWithDatabase {
         Ok((deploy, app))
     }
 
+    /// One that runs starts a version at the same time. One that waits is canceled, but a move to
+    /// another environment must not be lost.
+    async fn check_switches(&self, tx: &WriteTx, app: &Found) -> Result<()> {
+        let jobs = jobs::Entity::find()
+            .filter(jobs::Column::GroupKey.eq(switch_group(&app.service.id)))
+            .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+            .all(&**tx)
+            .await?;
+        if jobs
+            .iter()
+            .any(|job| job.state == JobState::Running || job.payload.0["handler"] == MOVED)
+        {
+            return Err(Error::conflict(
+                "Another version of this app is starting or stopping. Try again in a moment.",
+            ));
+        }
+        Ok(())
+    }
+
     async fn find(&self, tx: &WriteTx) -> Result<Way> {
         let (deploy, app) = self.app(tx).await?;
         let mark = Mark::after(&deploy).or_else(|| Mark::before(&deploy)).ok_or_else(|| {
@@ -217,40 +298,95 @@ impl GoBackWithDatabase {
     }
 }
 
-/// The copy that a version should get: the last one from before a newer deploy changed the
-/// structure of the database. If none did, the last one from before the next deploy.
+/// Something after a version was last live that may have changed the database.
+struct Later {
+    at_ms: i64,
+    /// The version that started then.
+    deploy: deploys::Model,
+    /// The copy that was made right before.
+    copy: Option<String>,
+}
+
+/// What happened since `from`, the oldest first: new deploys, and versions that went live again.
+async fn later(tx: &WriteTx, deploy: &deploys::Model, from: i64) -> Result<Vec<Later>> {
+    let others = deploys::Entity::find()
+        .filter(deploys::Column::ServiceId.eq(&deploy.service_id))
+        .filter(deploys::Column::Id.ne(&deploy.id))
+        .order_by_asc(deploys::Column::Number)
+        .all(&**tx)
+        .await?;
+    let find = |id: &str| others.iter().find(|other| other.id == id).cloned();
+    let mut all = Vec::new();
+    for other in &others {
+        if let Some(at_ms) = other.started_at {
+            let copy = other.database_backup_id.clone();
+            all.push(Later { at_ms, deploy: other.clone(), copy });
+        }
+        // Its last time only. The jobs below know the times before that.
+        if let Some(at_ms) = other.live_at {
+            all.push(Later { at_ms, deploy: other.clone(), copy: None });
+        }
+    }
+    let jobs = jobs::Entity::find()
+        .filter(jobs::Column::Kind.is_in([JobKind::Switch, JobKind::Restore]))
+        .filter(jobs::Column::State.ne(JobState::Canceled))
+        .all(&**tx)
+        .await?;
+    for job in jobs {
+        let payload = &job.payload.0;
+        let with_database = payload["handler"] == GO_BACK;
+        // Then the database got its data back.
+        if with_database && job.state == JobState::Failed {
+            continue;
+        }
+        if !with_database && payload["handler"] != "rollback" && payload["handler"] != "switch" {
+            continue;
+        }
+        let Some(deploy) = payload["deploy_id"].as_str().and_then(find) else { continue };
+        let Some(at_ms) = created_at_ms(&job.id) else { continue };
+        let copy = payload["before_id"].as_str().map(str::to_owned);
+        all.push(Later { at_ms, deploy, copy });
+    }
+    // Two can have the same time, and then the number tells which one came first.
+    all.retain(|later| (later.at_ms, later.deploy.number) > (from, deploy.number));
+    // At the same moment, the one with a copy counts.
+    all.sort_by_key(|later| (later.at_ms, later.copy.is_none()));
+    Ok(all)
+}
+
+/// The copy that a version should get: the last one from before another version changed the
+/// structure of the database, counted from when this one was last live. If none did, the last one
+/// from before the next version.
 async fn copy_for(
     tx: &WriteTx,
     deploy: &deploys::Model,
     mark: &Mark,
 ) -> Result<Option<backups::Model>> {
-    let newer = deploys::Entity::find()
-        .filter(deploys::Column::ServiceId.eq(&deploy.service_id))
-        .filter(deploys::Column::Number.gt(deploy.number))
-        .filter(deploys::Column::StartedAt.is_not_null())
-        .order_by_asc(deploys::Column::Number)
-        .all(&**tx)
-        .await?;
-    let changes = |one: &&deploys::Model| {
-        let marks = [Mark::before(one), Mark::after(one)];
+    // Without it, no data was ever made with this version.
+    let Some(from) = deploy.live_at else { return Ok(None) };
+    let later = later(tx, deploy, from).await?;
+    let changes = |one: &&Later| {
+        let marks = [Mark::before(&one.deploy), Mark::after(&one.deploy)];
         marks.into_iter().flatten().any(|other| other.differs(mark))
     };
-    let next = newer.iter().find(changes).or(newer.first());
+    let next = later.iter().find(changes).or(later.first());
 
     let own = next.filter(|next| {
-        // If the structure was already another one, something else changed it before this copy.
-        Mark::before(next)
-            .is_some_and(|before| before.database == mark.database && !before.differs(mark))
+        // If the structure was already another one, something else changed it before this copy. The
+        // copy from before going back has the structure of this version, which was live.
+        let started = next.deploy.database_backup_id == next.copy;
+        !started
+            || Mark::before(&next.deploy)
+                .is_some_and(|before| before.database == mark.database && !before.differs(mark))
     });
-    if let Some(id) = own.and_then(|next| next.database_backup_id.as_ref()) {
+    if let Some(id) = own.and_then(|next| next.copy.as_ref()) {
         let copy =
             good_copies(&mark.database).filter(backups::Column::Id.eq(id)).one(&**tx).await?;
         if copy.is_some() {
             return Ok(copy);
         }
     }
-    let from = deploy.ready_at.unwrap_or(i64::MAX);
-    let until = next.and_then(|next| next.started_at).unwrap_or(i64::MAX);
+    let until = next.map_or(i64::MAX, |next| next.at_ms);
     let copies = good_copies(&mark.database).all(&**tx).await?;
     Ok(copies
         .into_iter()
@@ -258,7 +394,7 @@ async fn copy_for(
 }
 
 /// For people, such as `2027-01-04 09:30 UTC`.
-fn moment(at_ms: i64) -> String {
+pub fn moment(at_ms: i64) -> String {
     let at = chrono::DateTime::from_timestamp_millis(at_ms).unwrap_or_default();
     at.format("%Y-%m-%d %H:%M UTC").to_string()
 }
@@ -310,9 +446,8 @@ impl Action for GoBackWithDatabase {
                 "A deploy of this app is running. Wait for it, or stop it.",
             ));
         }
-        if is_going_back(&**tx, &app.service.id).await? {
-            return Err(Error::conflict("This app is already being taken back."));
-        }
+        refuse_while_going_back(&**tx, &app.service.id).await?;
+        self.check_switches(tx, &app).await?;
         let jobs = open_jobs(&**tx).await?;
         if jobs.iter().any(|job| job["handler"] == REMOVE && job["backup_id"] == *copy.id) {
             return Err(Error::conflict("The copy of the database is being deleted."));
@@ -330,8 +465,16 @@ impl Action for GoBackWithDatabase {
              can be undone."
                 .to_owned(),
             "The app is offline until the data is back.".to_owned(),
-            "New deploys wait until you resume automatic deploys.".to_owned(),
+            "New versions do not start until you resume automatic deploys.".to_owned(),
         ];
+        let others = others_with(tx, &database, &app.service.id).await?;
+        if !others.is_empty() {
+            warnings.push(format!(
+                "{name} is also used by {}, which is not stopped. What is saved there until this is \
+                 done can be lost for good: stop it first.",
+                others.join(", ")
+            ));
+        }
         if let Some(problem) = &copy.verify_result {
             warnings.push(format!("This backup failed its last check: {problem}"));
         }
@@ -369,6 +512,7 @@ impl Action for GoBackWithDatabase {
                 "deploy_id": deploy.id,
                 "backup_id": copy.id,
                 "before_id": self.before_id,
+                "paused_at": now,
             }),
             server_id: database.service.server_id.clone(),
             // The same as for every other change of this database.

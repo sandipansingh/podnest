@@ -1,12 +1,12 @@
 //! Which copy of the database goes back with an app, and who may do that.
 
 use podnest_core::created_at_ms;
-use podnest_db::kinds::{DeployState, ServiceKind, SourceKind};
+use podnest_db::kinds::{DeployState, DeployTrigger, ServiceKind, SourceKind};
 
 use super::*;
 use crate::{
     areas::{
-        deploys::{CreateDeploy, Rollback},
+        deploys::{CreateDeploy, ResumeDeploys, Rollback},
         services::{CreateService, SourceSpec},
     },
     preview,
@@ -45,6 +45,7 @@ impl<'a> Site<'a> {
             database_backup_id: Set(copy.map(str::to_owned)),
             started_at: Set(Some(now)),
             ready_at: Set(Some(now)),
+            live_at: Set(Some(now)),
             ..Default::default()
         }
         .update(&*tx)
@@ -60,6 +61,26 @@ impl<'a> Site<'a> {
         .unwrap();
         tx.commit().await.unwrap();
         id
+    }
+
+    /// Makes an earlier version live again, as engine does.
+    async fn live_again(&self, deploy: &str) {
+        let tx = self.shop.cx.db.begin_write().await.unwrap();
+        services::ActiveModel {
+            id: Set(self.id.clone()),
+            live_deploy_id: Set(Some(deploy.to_owned())),
+            ..Default::default()
+        }
+        .update(&*tx)
+        .await
+        .unwrap();
+        let live_at = Set(created_at_ms(&new_id("now")));
+        deploys::ActiveModel { id: Set(deploy.to_owned()), live_at, ..Default::default() }
+            .update(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(3)).await;
     }
 
     /// A finished backup, some time after everything before it.
@@ -143,11 +164,20 @@ async fn going_back_with_the_database_says_what_is_lost_and_can_be_undone() {
             job.payload.0,
             json!({
                 "handler": GO_BACK, "service_id": site.id, "deploy_id": one,
-                "backup_id": copy, "before_id": saved.id,
+                "backup_id": copy, "before_id": saved.id, "paused_at": job.payload.0["paused_at"],
             })
         );
         assert!(is_going_back(shop.cx.db.read(), &site.id).await.unwrap());
         assert_eq!(shop.fails(back()).await.code(), "conflict", "once at a time");
+        let refused = shop.fails(CreateDeploy::new(&site.id, None)).await;
+        assert!(refused.public_message().contains("being taken back"), "{refused}");
+        assert_eq!(shop.fails(Rollback { deploy_id: one.clone() }).await.code(), "conflict");
+        let resume = ResumeDeploys { service_id: site.id.clone(), publish_newest: true };
+        assert_eq!(shop.fails(resume).await.code(), "conflict");
+        // Nobody would repeat a push, so engine lets it wait.
+        let mut push = CreateDeploy::new(&site.id, None);
+        push.trigger = DeployTrigger::Push;
+        preview(&shop.cx, &shop.team.admin, push).await.unwrap();
 
         // Engine does it.
         shop.finish_jobs().await;
@@ -219,6 +249,56 @@ async fn a_copy_before_a_deploy_goes_where_the_backups_go() {
         assert_eq!((row.id, row.store_id), (id, shop.store.clone()));
         assert_eq!(row.reason, BackupReason::BeforeDeploy);
         assert!(row.expires_at.is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_copy_is_from_the_last_time_the_version_was_live() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let site = Site::new(&shop).await;
+        let one = site.version("a", "a", None).await;
+        let first = site.copy().await;
+        let two = site.version("a", "b", Some(&first)).await;
+        shop.run(GoBackWithDatabase::new(&one)).await;
+        let saved = shop.rows().await.pop().unwrap().id;
+        shop.finish_jobs().await;
+        shop.state(&saved, BackupState::Done).await;
+        site.live_again(&one).await;
+        // Version one runs for weeks, with its own backups.
+        let weeks_later = site.copy().await;
+        assert_eq!(site.chosen(&two).await.unwrap(), saved, "not one with the older structure");
+        site.version("a", "b", Some(&weeks_later)).await;
+        assert_eq!(site.chosen(&one).await.unwrap(), weeks_later);
+        assert_eq!(site.chosen(&two).await.unwrap(), saved);
+
+        // Without that copy there is none for version two, although there are later ones.
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        backups::Entity::delete_by_id(&saved).exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let error = site.chosen(&two).await.unwrap_err();
+        assert!(error.public_message().contains("no copy"), "{error}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn it_names_other_apps_that_use_the_database() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let site = Site::new(&shop).await;
+        let one = site.version("a", "a", None).await;
+        let copy = site.copy().await;
+        site.version("a", "b", Some(&copy)).await;
+        let warnings = async || {
+            let back = GoBackWithDatabase::new(&one);
+            preview(&shop.cx, &shop.team.admin, back).await.unwrap().warnings.join(" ")
+        };
+        assert!(!warnings().await.contains("also used by"));
+        let other = Site::new(&shop).await;
+        other.version("b", "b", None).await;
+        assert!(warnings().await.contains("Shop DB is also used by Site"));
     })
     .await;
 }

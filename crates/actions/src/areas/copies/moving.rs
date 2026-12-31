@@ -5,7 +5,10 @@ use podnest_db::{
 };
 
 use super::*;
-use crate::areas::deploys::{RUNNING, switch_group};
+use crate::areas::{
+    backups::refuse_while_going_back,
+    deploys::{RUNNING, switch_group},
+};
 
 /// The name of the job's handler in `engine`, which starts the app again in the network of its new
 /// environment. The payload also holds the `service_id`.
@@ -88,6 +91,7 @@ impl Action for ChangeEnvironment {
         if running.count(&**tx).await? > 0 {
             return Err(Error::conflict("Wait until its deploy is over, or stop it."));
         }
+        refuse_while_going_back(&**tx, &service.id).await?;
         let mut warnings = Vec::new();
         if service.live_deploy_id.is_some() {
             warnings.push("It does not answer for a moment, while it starts again.".to_owned());

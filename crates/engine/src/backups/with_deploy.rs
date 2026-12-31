@@ -8,26 +8,30 @@ use std::time::Duration;
 
 use futures_util::TryStreamExt;
 use podnest_actions::areas::{
-    backups::{GO_BACK, Mark, save_before_deploy},
+    backups::{GO_BACK, Mark, is_going_back, is_held_back, moment, save_before_deploy, ways_back},
     deploys::{DeployEnv, open_env},
     notifications,
     services::{AppSettings, Found},
 };
-use podnest_core::{Error, Result};
+use podnest_core::{Error, OrInternal, Result, created_at_ms};
 use podnest_db::{
-    entities::{backups, deploys, services},
-    kinds::{BackupState, ServiceKind},
-    queue::{Job, JobKind},
+    WriteTx,
+    entities::{backups, deploys, jobs, services},
+    kinds::{BackupState, JobState, ServiceKind},
+    queue::JobKind,
     sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder,
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        QueryOrder,
     },
 };
 use podnest_integrations::notifications::{Fact, Level, Notice};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::time::sleep;
 use tokio_util::{io::ReaderStream, sync::CancellationToken};
 
-use super::{Backups, Source};
+use super::{Backups, Source, restore::sentence};
 use crate::{
     Engine,
     databases::{self, Databases},
@@ -44,7 +48,7 @@ inventory::submit! {
         kind: JobKind::Restore,
         name: GO_BACK,
         run: |engine, job, stop| Box::pin(async move {
-            Way::read(&engine, &job)?.go(&stop).await
+            Way::read(&engine, &job.id, &job.payload, job.tries)?.go(&stop).await
         }),
     }
 }
@@ -244,26 +248,74 @@ async fn wait_for(engine: &Engine, backup_id: &str, stop: &CancellationToken) ->
     }
 }
 
+/// Waits while the app is taken back together with its database.
+pub async fn wait_while_going_back(engine: &Engine, service_id: &str) -> Result<()> {
+    while is_going_back(engine.cx.db.read(), service_id).await? {
+        sleep(ASK_EVERY).await;
+    }
+    Ok(())
+}
+
+/// Call this before anything of a new version runs. A push can come while the app is taken back.
+/// Afterwards a new version could change the database again, although it would not go live.
+pub async fn wait_for_database(
+    engine: &Engine,
+    row: &deploys::Model,
+    stop: &CancellationToken,
+) -> Result<Option<String>> {
+    let db = engine.cx.db.read();
+    let waited = is_going_back(db, &row.service_id).await?;
+    tokio::select! {
+        done = wait_while_going_back(engine, &row.service_id) => done?,
+        () = stop.cancelled() => return Err(Error::conflict("The deploy was stopped.")),
+    }
+    let service = Found::find_active(db, &row.service_id).await?.service;
+    if is_held_back(db, &service).await? {
+        return Err(Error::conflict(
+            "This app went back together with its database, and a new version could change the data \
+             again. Resume automatic deploys, then deploy again.",
+        ));
+    }
+    Ok(waited.then(|| "Waited until the app was taken back with its database".to_owned()))
+}
+
+/// How a way back failed. It is saved in the job before the app starts again: from then on visitors
+/// change the data, so no later try may touch it.
+#[derive(Clone, Serialize, Deserialize)]
+struct Failure {
+    reason: String,
+    /// Whether the database holds what it held before. If not, the app stays off, because only a
+    /// person can decide what to do.
+    kept: bool,
+}
+
 /// One way back, as the job says it.
 struct Way<'a> {
     engine: &'a Engine,
+    job_id: &'a str,
+    tries: i64,
     service_id: &'a str,
     deploy_id: &'a str,
     backup_id: &'a str,
     before_id: &'a str,
+    /// Of an earlier try.
+    failed: Option<Failure>,
 }
 
 impl<'a> Way<'a> {
-    fn read(engine: &'a Engine, job: &'a Job) -> Result<Self> {
+    fn read(engine: &'a Engine, job_id: &'a str, payload: &'a Value, tries: i64) -> Result<Self> {
         let get = |name: &str| {
-            job.payload[name].as_str().ok_or_else(|| Error::not_found(name.replace("_id", "")))
+            payload[name].as_str().ok_or_else(|| Error::not_found(name.replace("_id", "")))
         };
         Ok(Self {
             engine,
+            job_id,
+            tries,
             service_id: get("service_id")?,
             deploy_id: get("deploy_id")?,
             backup_id: get("backup_id")?,
             before_id: get("before_id")?,
+            failed: serde_json::from_value(payload["failed"].clone()).internal()?,
         })
     }
 
@@ -275,94 +327,283 @@ impl<'a> Way<'a> {
             // Interrupted right after the end.
             return Ok(());
         }
-        let host = self.engine.host(&found.service.server_id).await?;
-        let done = self.try_go(&*host, stop).await;
-        let Err(error) = done else { return Ok(()) };
-        if let Err(error) = self.start_live(&found).await {
+        let failure = match &self.failed {
+            Some(failure) => failure.clone(),
+            None => {
+                let host = self.engine.host(&found.service.server_id).await?;
+                let Err(mut failure) = self.try_go(&*host, stop).await else { return Ok(()) };
+                if !failure.kept {
+                    failure.reason = format!("{} {}", failure.reason, self.what_now(&found).await?);
+                }
+                if !self.save(&failure).await? {
+                    return Err(self.lost());
+                }
+                failure
+            }
+        };
+        if failure.kept
+            && let Err(error) = self.start_live(&found).await
+        {
             // Repair tries it again every minute.
             tracing::error!("{} does not start again: {error}", self.service_id);
         }
-        if let Err(error) = self.write_down(&error).await {
-            tracing::error!("the log does not say why {} failed: {error}", self.deploy_id);
-        }
-        if let Err(error) = self.tell(&found, &error).await {
+        self.write_down(&failure).await;
+        let cx = &self.engine.cx;
+        let told = async {
+            let tx = cx.db.begin_write().await?;
+            self.tell(&tx, &found, &failure).await?;
+            tx.commit().await
+        };
+        if let Err(error) = told.await {
             tracing::error!("the team was not told about {}: {error}", self.service_id);
         }
-        Err(error)
+        Err(Error::conflict(failure.reason))
     }
 
-    async fn try_go(&self, host: &dyn Host, stop: &CancellationToken) -> Result<()> {
+    async fn try_go(
+        &self,
+        host: &dyn Host,
+        stop: &CancellationToken,
+    ) -> std::result::Result<(), Failure> {
+        let again = self.tries > 1;
         // No version may write while the data changes. A newer one could even change the structure
-        // again when it starts, so repair leaves this app alone until the job is over.
+        // again when it starts, so everybody else leaves this app alone until the job is over.
+        if let Err(error) = self.stop_app(host).await {
+            return Err(self.put_back(sentence(&error), stop).await);
+        }
+        let backups = Backups::new(self.engine);
+        let restored = backups.try_restore(self.backup_id, Some(self.before_id), again, stop);
+        restored.await.map_err(|failed| Failure {
+            reason: failed.error.public_message(),
+            kept: failed.kept,
+        })?;
+        if !self.is_ours(stop).await {
+            return Err(Failure { reason: self.lost().public_message(), kept: false });
+        }
+        let started = deploy::rollback(self.engine, self.service_id, self.deploy_id).await;
+        let Err(error) = started else { return Ok(()) };
+        host.stop(self.deploy_id, STOP).await.ok();
+        let reason = format!("The earlier version does not start: {}", sentence(&error));
+        Err(self.put_back(reason, stop).await)
+    }
+
+    async fn stop_app(&self, host: &dyn Host) -> Result<()> {
         for state in host.list().await? {
             let own = state.labels.get(deploy::SERVICE).is_some_and(|id| id == self.service_id);
             if own && (state.running || state.restarting) {
                 host.stop(&state.id, STOP).await?;
             }
         }
-        let backups = Backups::new(self.engine);
-        backups.restore(self.backup_id, Some(self.before_id), false, stop).await?;
-        let Err(error) = deploy::rollback(self.engine, self.service_id, self.deploy_id).await
-        else {
-            return Ok(());
-        };
-        let reason = error.public_message();
-        host.stop(self.deploy_id, STOP).await.ok();
+        Ok(())
+    }
+
+    /// Gives the database the data from right before again, if it may have lost it.
+    async fn put_back(&self, reason: String, stop: &CancellationToken) -> Failure {
+        if !self.is_ours(stop).await {
+            return Failure { reason, kept: false };
+        }
         let back = async {
+            let backups = Backups::new(self.engine);
             let row = backups.find(self.before_id).await?;
+            if row.state != BackupState::Done {
+                // The data only changes after this copy is complete.
+                return Ok(());
+            }
             let database = row.service_id.as_deref().unwrap_or_default();
             let _held = databases::hold(database).await;
-            let source = backups.source(database).await?;
-            source.load(backups.read(self.before_id).await?).await
+            backups.load(database, self.before_id).await
         };
-        Err(Error::conflict(match back.await {
-            Ok(()) => format!(
-                "The earlier version does not start, so nothing was changed. The database has its \
-                 newest data again. {reason}"
-            ),
-            Err(error) => format!(
-                "The earlier version does not start, and the newest data could not be put back: {} \
-                 It is still saved as a backup, so restore that one. {reason}",
-                error.public_message()
-            ),
-        }))
+        match back.await {
+            Ok(()) => Failure {
+                reason: format!(
+                    "{reason} So nothing was changed. The database has its data from right before."
+                ),
+                kept: true,
+            },
+            Err(error) => Failure {
+                reason: format!(
+                    "{reason} The data from right before could not be put back: {}",
+                    sentence(&error)
+                ),
+                kept: false,
+            },
+        }
+    }
+
+    /// Another worker may do this job by now, such as after this machine slept. Then nothing may be
+    /// changed here any more.
+    async fn is_ours(&self, stop: &CancellationToken) -> bool {
+        if stop.is_cancelled() {
+            return false;
+        }
+        match self.own_job().one(self.engine.cx.db.read()).await {
+            Ok(job) => job.is_some(),
+            Err(error) => {
+                tracing::warn!("{} cannot be read: {error}", self.job_id);
+                false
+            }
+        }
+    }
+
+    fn own_job(&self) -> podnest_db::sea_orm::Select<jobs::Entity> {
+        jobs::Entity::find_by_id(self.job_id)
+            .filter(jobs::Column::State.eq(JobState::Running))
+            .filter(jobs::Column::Worker.eq(&self.engine.worker))
+            // The same worker can get it a second time.
+            .filter(jobs::Column::Tries.eq(self.tries))
+    }
+
+    fn lost(&self) -> Error {
+        Error::conflict("Another try goes on with this.")
+    }
+
+    /// Returns `false` and changes nothing if this is another worker's job by now.
+    async fn save(&self, failure: &Failure) -> Result<bool> {
+        let tx = self.engine.cx.db.begin_write().await?;
+        let Some(job) = self.own_job().one(&*tx).await? else { return Ok(false) };
+        let mut payload = job.payload.clone();
+        payload.0["failed"] = json!(failure);
+        let mut job = job.into_active_model();
+        job.payload = Set(payload);
+        job.update(&*tx).await?;
+        if !failure.kept {
+            self.turn_off(&tx).await?;
+        }
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    /// Repair starts whatever is live, so nothing is, until a person makes a version live again.
+    async fn turn_off(&self, tx: &WriteTx) -> Result<()> {
+        let id = Set(self.service_id.to_owned());
+        services::ActiveModel { id, live_deploy_id: Set(None), ..Default::default() }
+            .update(&**tx)
+            .await?;
+        Ok(())
+    }
+
+    /// For a person who finds the app off.
+    async fn what_now(&self, found: &Found) -> Result<String> {
+        let db = self.engine.cx.db.read();
+        let copy = backups::Entity::find_by_id(self.before_id).one(db).await?;
+        let database = copy.and_then(|copy| copy.service_id).unwrap_or_default();
+        let database = services::Entity::find_by_id(database).one(db).await?;
+        let database = database.map_or("the database".to_owned(), |service| service.name);
+        let live = match &found.service.live_deploy_id {
+            Some(live) => format!("deploy {}", deploy::find(self.engine, live).await?.number),
+            None => "the version you want".to_owned(),
+        };
+        Ok(format!(
+            "The app is off, because {database} may not hold the newest data. Restore its backup \
+             from {}, and then go back to {live}.",
+            moment(created_at_ms(self.before_id).unwrap_or_default())
+        ))
     }
 
     async fn start_live(&self, found: &Found) -> Result<()> {
         let Some(live) = &found.service.live_deploy_id else { return Ok(()) };
+        let host = self.engine.host(&found.service.server_id).await?;
+        if host.state(live).await?.is_some_and(|state| state.running) {
+            // Started by an earlier try.
+            return Ok(());
+        }
         let row = deploy::find(self.engine, live).await?;
         deploy::start(self.engine, found, &row).await
     }
 
     /// The page of the deploy sends people to its log for the reason.
-    async fn write_down(&self, error: &Error) -> Result<()> {
-        let row = deploy::find(self.engine, self.deploy_id).await?;
-        let hidden = deploy::values(&open_env(&self.engine.cx, &row)?);
-        let log = deploy::log::Writer::start(self.engine, self.deploy_id, &hidden).await?;
-        let reason = log.hide(&error.public_message());
-        log.say(&format!("Going back with the database failed: {reason}")).await;
-        log.finish().await;
-        Ok(())
+    async fn write_down(&self, failure: &Failure) {
+        let written = async {
+            let row = deploy::find(self.engine, self.deploy_id).await?;
+            let hidden = deploy::values(&open_env(&self.engine.cx, &row)?);
+            let log = deploy::log::Writer::start(self.engine, self.deploy_id, &hidden).await?;
+            let reason = log.hide(&failure.reason);
+            log.say(&format!("Going back with the database failed: {reason}")).await;
+            log.finish().await;
+            Ok::<_, Error>(())
+        };
+        if let Err(error) = written.await {
+            tracing::error!("the log does not say why {} failed: {error}", self.deploy_id);
+        }
     }
 
     /// Without the reason, because that can repeat what the app or the database printed.
-    async fn tell(&self, found: &Found, error: &Error) -> Result<()> {
-        tracing::warn!("{} could not go back: {error}", self.service_id);
+    async fn tell(&self, tx: &WriteTx, found: &Found, failure: &Failure) -> Result<()> {
         let cx = &self.engine.cx;
+        let text = if failure.kept {
+            "The version from before goes on with the data it had. The log of the earlier deploy \
+             says why."
+        } else {
+            "The app is off, because its database may not hold the newest data. That data is still \
+             saved as a backup. The log of the earlier deploy says which one to restore."
+        };
         let notice = Notice {
             event: "deploy.rollback_failed".to_owned(),
             level: Level::Error,
             title: format!("{} could not go back with its database", found.service.name),
-            text: "The version from before is live again. The log of the earlier deploy says why."
-                .to_owned(),
+            text: text.to_owned(),
             facts: vec![Fact { name: "Project".into(), value: found.place.project.name.clone() }],
             url: None,
             at_ms: cx.clock.now_ms(),
         };
-        let tx = cx.db.begin_write().await?;
-        notifications::send(&tx, &*cx.clock, &found.place.project.team_id, &notice).await?;
-        tx.commit().await
+        notifications::send(tx, &*cx.clock, &found.place.project.team_id, &notice).await
     }
+
+    /// The queue gave this job up after two crashes, so nobody works on it.
+    async fn end(&self) -> Result<()> {
+        let db = self.engine.cx.db.read();
+        let found = match Found::find_active(db, self.service_id).await {
+            Err(Error::NotFound { .. }) => None,
+            found => Some(found?),
+        };
+        let done = |found: &Found| found.service.live_deploy_id.as_deref() == Some(self.deploy_id);
+        let found = found.filter(|found| !done(found));
+        let failure = match (&found, &self.failed) {
+            (None, _) => None,
+            (_, Some(failure)) => Some(failure.clone()),
+            (Some(found), None) => {
+                // The data only changes after this copy is complete.
+                let kept =
+                    backup_state(self.engine, self.before_id).await? != Some(BackupState::Done);
+                let end = if kept {
+                    "Nothing was changed.".to_owned()
+                } else {
+                    self.what_now(found).await?
+                };
+                let reason = format!("Podnest was interrupted twice while it did this. {end}");
+                Some(Failure { reason, kept })
+            }
+        };
+        let tx = self.engine.cx.db.begin_write().await?;
+        let job = jobs::Entity::find_by_id(self.job_id).one(&*tx).await?;
+        let Some(job) = job.filter(|job| job.payload.0["ended"] != true) else { return Ok(()) };
+        let mut payload = job.payload.clone();
+        payload.0["ended"] = json!(true);
+        let mut job = job.into_active_model();
+        job.payload = Set(payload);
+        job.update(&*tx).await?;
+        if let (Some(found), Some(failure)) = (&found, &failure) {
+            if !failure.kept {
+                self.turn_off(&tx).await?;
+            }
+            self.tell(&tx, found, failure).await?;
+        }
+        tx.commit().await?;
+        if let Some(failure) = failure {
+            self.write_down(&failure).await;
+        }
+        Ok(())
+    }
+}
+
+/// Decides about the apps whose way back the queue gave up. Until then nobody starts them.
+pub async fn end_given_up(engine: &Engine) -> Result<()> {
+    for job in ways_back(engine.cx.db.read()).await? {
+        if job.state == JobState::Failed {
+            Way::read(engine, &job.id, &job.payload.0, job.tries)?.end().await?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

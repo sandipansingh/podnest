@@ -1,7 +1,7 @@
 //! Which deploy visitors see. The database is changed first, then Caddy. If something stops in
 //! between, `repair` brings Caddy to what the database says.
 
-use podnest_actions::areas::{deploys::RUNNING, services::Found};
+use podnest_actions::areas::{backups::refuse_while_going_back, deploys::RUNNING, services::Found};
 use podnest_core::{Error, Result};
 use podnest_db::{
     WriteTx,
@@ -28,6 +28,7 @@ inventory::submit! {
             if is_stack(&engine, &row.service_id).await? {
                 return crate::compose::switch_to(&engine, &row, Who::Newer).await;
             }
+            refuse_while_going_back(engine.cx.db.read(), &row.service_id).await?;
             let row = wake(&engine, &row.id).await?;
             change(&engine, &row, Who::Newer).await.map(drop)
         }),

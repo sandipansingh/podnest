@@ -140,6 +140,9 @@ async fn steps(
     advance(engine, id, DeployState::Starting, change).await?;
 
     let row = find(engine, id).await?;
+    if let Some(line) = with_deploy::wait_for_database(engine, &row, stop).await? {
+        log.say(&line).await;
+    }
     before::run(engine, &*host, found, &row, log, stop).await?;
     if let Some(line) = with_deploy::before(engine, id, false, stop).await? {
         log.say(&line).await;

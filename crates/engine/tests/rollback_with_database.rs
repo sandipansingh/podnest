@@ -12,7 +12,7 @@ use podnest_actions::{
     areas::{
         backups::{CreatePlan, CreateStore, Fields, GoBackWithDatabase, VERIFY},
         databases::{CreateDatabase, NewDatabase},
-        deploys::Rollback,
+        deploys::{CreateDeploy, Rollback},
     },
     preview, undo,
 };
@@ -21,7 +21,7 @@ use podnest_db::{
     entities::{
         audit_events, backups, build_logs, databases, deploys, jobs, notification_targets, services,
     },
-    kinds::{BackupReason, BackupState, DeployState, JobKind, StoreKind},
+    kinds::{BackupReason, BackupState, DeployState, DeployTrigger, JobKind, JobState, StoreKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder,
     },
@@ -126,12 +126,52 @@ impl<'a> Shop<'a> {
         rows.all(self.world.cx.db.read()).await.unwrap()
     }
 
-    /// Why the way back failed.
-    async fn error(&self) -> Option<String> {
+    async fn way_back(&self) -> jobs::Model {
         let jobs = jobs::Entity::find()
             .filter(jobs::Column::Kind.eq(JobKind::Restore))
             .order_by_desc(jobs::Column::Id);
-        jobs.one(self.world.cx.db.read()).await.unwrap().unwrap().error
+        jobs.one(self.world.cx.db.read()).await.unwrap().unwrap()
+    }
+
+    /// Why the way back failed.
+    async fn error(&self) -> Option<String> {
+        self.way_back().await.error
+    }
+
+    /// Leaves the job as a crash of engine does after so many tries.
+    async fn crashed(&self, tries: i64) {
+        let tx = self.world.cx.db.begin_write().await.unwrap();
+        jobs::ActiveModel {
+            id: Set(self.way_back().await.id),
+            state: Set(JobState::Running),
+            tries: Set(tries),
+            heartbeat_at: Set(Some(0)),
+            ..Default::default()
+        }
+        .update(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let server = podnest_actions::LOCAL_SERVER;
+        let cx = &self.world.cx;
+        podnest_db::queue::recover(&cx.db, &*cx.clock, server).await.unwrap();
+    }
+
+    /// What the team was told, without the tries to send it again.
+    async fn told(&self) -> Vec<String> {
+        let all = jobs::Entity::find().all(self.world.cx.db.read()).await.unwrap();
+        let all = all.iter().map(|job| &job.payload.0).filter(|job| {
+            job["notice"]["event"] == "deploy.rollback_failed" && job["failed_tries"] == 0
+        });
+        all.map(|job| job["notice"]["text"].as_str().unwrap().to_owned()).collect()
+    }
+
+    async fn log(&self, deploy: &str) -> String {
+        let rows = build_logs::Entity::find()
+            .filter(build_logs::Column::DeployId.eq(deploy))
+            .order_by_asc(build_logs::Column::Sequence);
+        let rows = rows.all(self.world.cx.db.read()).await.unwrap();
+        rows.iter().map(|row| &*row.line).collect::<Vec<_>>().join("\n")
     }
 
     async fn add_chat(&self) {
@@ -226,22 +266,21 @@ fn a_version_that_cannot_come_back_changes_nothing() {
         world.finish().await;
         let error = shop.error().await.unwrap();
         assert!(error.contains("nothing was changed"), "{error}");
-        let log = build_logs::Entity::find()
-            .filter(build_logs::Column::DeployId.eq(&one.id))
-            .all(world.cx.db.read())
-            .await
-            .unwrap();
-        let said: Vec<_> = log.iter().map(|line| &*line.line).collect();
-        assert!(said.join(" ").contains("Going back with the database failed"), "{said:?}");
+        assert!(shop.log(&one.id).await.contains("Going back with the database failed"));
         assert_eq!(shop.app.live().await.as_ref(), Some(&two.id));
         assert_eq!(runs(&one.id), None);
         shop.shows("old,new").await;
-        let all = jobs::Entity::find().all(world.cx.db.read()).await.unwrap();
-        // The address is made up, so sending is tried again. That is still one message.
-        let told = all.iter().map(|job| &job.payload.0).filter(|job| {
-            job["notice"]["event"] == "deploy.rollback_failed" && job["failed_tries"] == 0
-        });
-        assert_eq!(told.count(), 1);
+        assert_eq!(shop.told().await.len(), 1);
+
+        // Engine crashed before the job was over, but the app was live again.
+        shop.sql("INSERT INTO items VALUES ('later')");
+        shop.crashed(1).await;
+        world.finish().await;
+        shop.shows("old,new,later").await;
+        shop.crashed(2).await;
+        repair::repair(&world.engine).await.unwrap();
+        world.finish().await;
+        shop.shows("old,new,later").await;
 
         // The copy itself is damaged.
         let copy = &shop.backups(BackupReason::BeforeDeploy).await[1];
@@ -251,7 +290,7 @@ fn a_version_that_cannot_come_back_changes_nothing() {
         world.finish().await;
         let error = shop.error().await.unwrap();
         assert!(error.contains("nothing was changed"), "{error}");
-        shop.shows("old,new").await;
+        shop.shows("old,new,later").await;
     });
 }
 
@@ -355,5 +394,94 @@ fn no_copy_means_no_deploy_if_the_person_wants_one() {
         assert!(error.public_message().contains("no copy"), "{error}");
         let verify = jobs::Entity::find().all(world.cx.db.read()).await.unwrap();
         assert!(!verify.iter().any(|job| job.payload.0["handler"] == VERIFY));
+    });
+}
+
+#[test]
+fn nobody_else_starts_a_version_meanwhile() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world).await;
+        shop.keep_backups().await;
+        let one = shop.push(ONE, "name").await;
+        shop.sql("INSERT INTO items VALUES ('old')");
+        let two = shop.push(TWO, "title").await;
+        shop.push("SELECT 3", "title").await;
+        world.act(GoBackWithDatabase::new(&one.id)).await;
+        // One that was asked for a moment before, and a push.
+        docker(&["stop", "-t", "0", &two.id]);
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let job = podnest_db::queue::NewJob {
+            kind: JobKind::Switch,
+            payload: json!({ "handler": "rollback", "deploy_id": two.id }),
+            server_id: podnest_actions::LOCAL_SERVER.into(),
+            group_key: None,
+            run_at_ms: 0,
+        };
+        podnest_db::queue::enqueue(&tx, job).await.unwrap();
+        tx.commit().await.unwrap();
+        let mut push = CreateDeploy::new(&shop.app.id, None);
+        push.trigger = DeployTrigger::Push;
+        let four = world.act(push).await.id;
+        world.finish().await;
+
+        assert_eq!(shop.error().await, None);
+        assert_eq!(shop.app.live().await.as_ref(), Some(&one.id));
+        assert_eq!(runs(&two.id), Some(false));
+        shop.shows("old").await;
+        // It waited, and then did not touch the data of the version that is live.
+        let four = deploys::Entity::find_by_id(four).one(world.cx.db.read()).await.unwrap();
+        let reason = four.unwrap().reason.unwrap();
+        assert!(reason.contains("Resume automatic deploys"), "{reason}");
+    });
+}
+
+#[test]
+fn an_app_stays_off_if_nobody_knows_what_its_database_holds() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world).await;
+        shop.keep_backups().await;
+        shop.add_chat().await;
+        let one = shop.push(ONE, "name").await;
+        shop.sql("INSERT INTO items VALUES ('old')");
+        let two = shop.push(TWO, "title").await;
+        world.act(GoBackWithDatabase::new(&one.id)).await;
+
+        // Interrupted twice before the data was touched.
+        shop.crashed(2).await;
+        repair::repair(&world.engine).await.unwrap();
+        repair::repair(&world.engine).await.unwrap();
+        world.finish().await;
+        assert_eq!(shop.app.live().await.as_ref(), Some(&two.id));
+        assert!(shop.told().await[0].contains("goes on"));
+        shop.shows("old").await;
+
+        // And after the fresh copy was made.
+        world.act(GoBackWithDatabase::new(&one.id)).await;
+        let copy = shop.backups(BackupReason::BeforeRestore).await.pop().unwrap();
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let change = backups::ActiveModel {
+            id: Set(copy.id),
+            state: Set(BackupState::Done),
+            ..Default::default()
+        };
+        change.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        docker(&["stop", "-t", "0", &two.id]);
+        shop.crashed(2).await;
+        repair::repair(&world.engine).await.unwrap();
+        repair::repair(&world.engine).await.unwrap();
+        world.finish().await;
+        assert_eq!(shop.app.live().await, None);
+        assert_eq!(runs(&two.id), Some(false));
+        let told = shop.told().await;
+        assert!(told.len() == 2 && told[1].contains("The app is off"), "{told:?}");
+        let log = shop.log(&one.id).await;
+        assert!(log.contains("and then go back to deploy 2"), "{log}");
+        // A person decides.
+        world.act(Rollback { deploy_id: two.id.clone() }).await;
+        world.finish().await;
+        shop.shows("old").await;
     });
 }
