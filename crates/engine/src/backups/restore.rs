@@ -1,11 +1,11 @@
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 
-use podnest_actions::areas::backups::RESTORE;
+use podnest_actions::areas::backups::{NewBackup, PODNEST, RESTORE, enqueue, hold_data, is_own};
 use podnest_core::{Error, Result};
 use podnest_db::{
     WriteTx,
-    entities::{backups, jobs, services},
-    kinds::{BackupState, JobKind, JobState},
+    entities::{backup_plans, backups, jobs, services},
+    kinds::{BackupReason, BackupState, JobKind, JobState},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, EntityTrait,
         IntoActiveModel, QueryFilter,
@@ -25,6 +25,8 @@ use super::{
 };
 use crate::databases;
 
+/// How long a backup of Podnest itself stays that was only made because of a restore.
+const KEEP_NOTE_MS: i64 = 7 * 24 * 3_600_000;
 const PATIENCE: Duration = Duration::from_secs(180);
 const ASK_EVERY: Duration = Duration::from_millis(500);
 const STILL_SAVED: &str = "The data from right before is still saved as a backup, so restore that \
@@ -204,8 +206,54 @@ impl Backups<'_> {
         Err(Failed { error: Error::conflict(error), kept })
     }
 
-    /// The caller has `databases::hold`.
+    /// Gives a service the data of a backup, and remembers that. The caller has `databases::hold`.
     pub(super) async fn load(&self, service: &services::Model, backup_id: &str) -> Result<()> {
+        self.fill(service, backup_id).await?;
+        // The data is there, whatever happens to the note.
+        if let Err(error) = self.note(&service.id, backup_id).await {
+            tracing::error!(
+                "nobody knows after a lost server that {} was restored: {error}",
+                service.id
+            );
+        }
+        Ok(())
+    }
+
+    /// Podnest itself is backed up soon after it, because only its own backup holds the note.
+    async fn note(&self, service_id: &str, backup_id: &str) -> Result<()> {
+        let cx = &self.engine.cx;
+        let tx = cx.db.begin_write().await?;
+        hold_data(&tx, service_id, backup_id).await?;
+        let plans = backup_plans::Entity::find()
+            .filter(backup_plans::Column::ServiceId.is_null())
+            .filter(backup_plans::Column::Enabled.eq(true))
+            .all(&*tx)
+            .await?;
+        for store_id in plans.into_iter().map(|plan| plan.store_id).collect::<BTreeSet<_>>() {
+            // One that has not begun holds the note too.
+            let waits = backups::Entity::find()
+                .filter(backups::Column::ServiceId.is_null())
+                .filter(backups::Column::StoreId.eq(&store_id))
+                .filter(backups::Column::State.eq(BackupState::Queued))
+                .all(&*tx)
+                .await?;
+            if waits.iter().any(is_own) {
+                continue;
+            }
+            let new = NewBackup {
+                service_id: PODNEST.to_owned(),
+                store_id,
+                // It does not count for the plan, so it pushes out none of the older ones.
+                plan_id: None,
+                reason: BackupReason::Schedule,
+                expires_at: Some(cx.clock.now_ms() + KEEP_NOTE_MS),
+            };
+            enqueue(cx, &tx, new).await?;
+        }
+        tx.commit().await
+    }
+
+    async fn fill(&self, service: &services::Model, backup_id: &str) -> Result<()> {
         if has_files(service) {
             return self.load_project(&service.id, self.read(backup_id).await?).await;
         }

@@ -8,13 +8,15 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use podnest_actions::{
     Actor, Cx, LOCAL_SERVER, Outcome,
     areas::{
         backups::{
-            CreateBackup, CreatePlan, CreateStore, Fields, OWN_FOLDER, PODNEST, Recovery, recovery,
+            CreateBackup, CreatePlan, CreateStore, Fields, OWN_FOLDER, PODNEST, Recovery,
+            hold_data, recovery,
         },
         compose::{CreateCompose, Stack, StartCompose, StopCompose},
         databases::{CreateDatabase, NewDatabase},
@@ -46,6 +48,7 @@ use podnest_engine::{
     host::LocalHost,
     routes::Caddy,
 };
+use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 use world::{World, docker, run, runs};
 
@@ -352,6 +355,15 @@ async fn it_says_what_is_missing_for_a_recovery() {
         assert!(error.contains("outside this server"), "{error}");
 
         let store = plan_outside(cx, &install.team).await;
+        // A plan alone brings nothing back.
+        assert_eq!(state().await, Recovery::NoBackup);
+        let made = done(cx, &install.team.owner, CreateBackup::new(PODNEST, &store)).await.id;
+        assert_eq!(state().await, Recovery::NoBackup);
+        let tx = cx.db.begin_write().await.unwrap();
+        let mut row = install.row(&made).await.into_active_model();
+        row.state = Set(BackupState::Done);
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
         assert_eq!(state().await, Recovery::NoFile);
         let text = recovery_file(config, cx).await.unwrap();
         assert!(text.starts_with("# Podnest recovery file of this server, made on 20"), "{text}");
@@ -366,6 +378,101 @@ async fn it_says_what_is_missing_for_a_recovery() {
         row.update(&*tx).await.unwrap();
         tx.commit().await.unwrap();
         assert_eq!(state().await, Recovery::OldFile);
+    })
+    .await;
+}
+
+/// The newest backup is often the copy from right before a restore, with the data that somebody did
+/// not want any more.
+#[tokio::test]
+async fn a_lost_server_gets_the_data_that_was_restored_last() {
+    both(|db| async move {
+        let old = Install::new(db).await;
+        let cx = old.cx();
+        let project = CreateProject::new(&old.team.id, "Shop");
+        done(cx, &old.team.owner, project).await;
+        let place = environments::Entity::find().one(cx.db.read()).await.unwrap().unwrap().id;
+        let database = async |name: &str| {
+            let new = NewDatabase {
+                environment_id: place.clone(),
+                server_id: LOCAL_SERVER.into(),
+                name: name.into(),
+                engine: "postgres".into(),
+                password: Some(Secret::from(PASSWORD)),
+                ..Default::default()
+            };
+            done(cx, &old.team.owner, CreateDatabase::new(new).unwrap()).await.id
+        };
+        let made = async |service: &str, reason: BackupReason| {
+            sleep(Duration::from_millis(3)).await;
+            let id = new_id("bak");
+            let row = backups::ActiveModel {
+                id: Set(id.clone()),
+                service_id: Set(Some(service.to_owned())),
+                store_id: Set(old.store.clone()),
+                state: Set(BackupState::Done),
+                location: Set(Some(format!("none/{id}.backup"))),
+                reason: Set(reason),
+                ..Default::default()
+            };
+            let tx = cx.db.begin_write().await.unwrap();
+            backups::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            id
+        };
+        let restored = async |service: &str, backup: &str| {
+            sleep(Duration::from_millis(3)).await;
+            let tx = cx.db.begin_write().await.unwrap();
+            hold_data(&tx, service, backup).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        let mut wanted = Vec::new();
+
+        let one = database("restored").await;
+        let kept = made(&one, BackupReason::Manual).await;
+        made(&one, BackupReason::BeforeRestore).await;
+        restored(&one, &kept).await;
+        wanted.push((one, kept.clone(), false));
+
+        let two = database("backed up since").await;
+        let first = made(&two, BackupReason::Manual).await;
+        made(&two, BackupReason::BeforeRestore).await;
+        restored(&two, &first).await;
+        wanted.push((two.clone(), made(&two, BackupReason::Schedule).await, false));
+
+        // The restore did not work, so this is still the data.
+        let three = database("not restored").await;
+        made(&three, BackupReason::Manual).await;
+        wanted.push((three.clone(), made(&three, BackupReason::BeforeRestore).await, false));
+
+        let four = database("from another").await;
+        made(&four, BackupReason::BeforeRestore).await;
+        restored(&four, &kept).await;
+        wanted.push((four, kept, true));
+
+        let five = database("deleted since").await;
+        let older = made(&five, BackupReason::Manual).await;
+        made(&five, BackupReason::BeforeRestore).await;
+        restored(&five, "bak_gone").await;
+        wanted.push((five, older, false));
+
+        let file = old.recovery_file().await;
+        old.backup().await;
+        let folder = tempfile::tempdir().unwrap();
+        let new = new_install(folder.path());
+        restore_server(&new, &file).await.unwrap();
+        let db = Db::connect(&new.database_url).await.unwrap();
+        for (service, backup, into) in wanted {
+            let job = jobs::Entity::find()
+                .filter(jobs::Column::GroupKey.eq(&service))
+                .filter(jobs::Column::Kind.eq(JobKind::Restore))
+                .one(db.read())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(job.payload.0["backup_id"], *backup);
+            assert_eq!(job.payload.0["into"] == *service, into, "{:?}", job.payload.0);
+        }
     })
     .await;
 }
@@ -665,8 +772,10 @@ fn apps_and_databases_come_back_on_a_new_server() {
             }
             world.team.clock.advance(std::time::Duration::from_secs(5));
         }
+        // Podnest itself is backed up after a restore, but its place outside is only a name here.
         let failed: Vec<_> = jobs::Entity::find()
             .filter(jobs::Column::State.eq(JobState::Failed))
+            .filter(jobs::Column::Kind.eq(JobKind::Restore))
             .all(world.cx.db.read())
             .await
             .unwrap();

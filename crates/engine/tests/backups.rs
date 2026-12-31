@@ -8,7 +8,10 @@ use std::{fs, path::PathBuf, process::Command, sync::Arc, time::Duration};
 use podnest_actions::{
     Action, LOCAL_SERVER, Outcome,
     areas::{
-        backups::{CreateBackup, CreatePlan, CreateStore, DeleteBackup, Fields, RestoreData},
+        backups::{
+            CreateBackup, CreatePlan, CreateStore, DeleteBackup, Fields, PODNEST, RestoreData,
+            held_data, is_own,
+        },
         databases::{CreateDatabase, NewDatabase},
         projects::CreateProject,
     },
@@ -562,12 +565,26 @@ async fn a_restore_that_works_for_long_does_not_end() {
 SQL"#;
         shop.client(slow, "").unwrap();
         let made = shop.backup().await;
+        let plan = CreatePlan::new(
+            PODNEST.into(),
+            shop.store.clone(),
+            "0 3 * * *".into(),
+            None,
+            None,
+            None,
+        );
+        shop.run(plan).await;
         let backups = shop.backups().still_at_most(Duration::from_secs(2));
         let stop = CancellationToken::new();
         let start = Instant::now();
         backups.restore(&made.id, None, None, false, &stop).await.unwrap();
         assert!(start.elapsed() > Duration::from_secs(8), "{:?}", start.elapsed());
         shop.holds("first");
+        // Podnest remembers it, and saves that at once.
+        let held = held_data(shop.engine.cx.db.read(), &shop.service).await.unwrap().unwrap();
+        assert_eq!(held.backup_id, made.id);
+        let own = shop.rows().await.pop().unwrap();
+        assert!(own.state == BackupState::Queued && is_own(&own), "{own:?}");
     })
     .await;
 }
