@@ -1,6 +1,7 @@
 import type { ImportItem } from '../../api/schema'
-import { Panel } from '../../ui'
+import { Panel, Problem } from '../../ui'
 import { Section } from '../../ui/Card'
+import { focus } from '../../ui/fields'
 import { List, Row } from '../../ui/Table'
 import { Tile } from '../../ui/Tile'
 import { kindInWords, rulesInWords, sort } from './found'
@@ -58,6 +59,16 @@ function Item({ item }: { item: ImportItem }) {
         <Notes notes={item.notes} />
       </div>
     </li>
+  )
+}
+
+/** Why the import did not start. It scrolls up to it, as the button below a long list is far away. */
+export function Refused({ error }: { error: unknown }) {
+  if (!error) return null
+  return (
+    <div ref={focus} tabIndex={-1} className="outline-none">
+      <Problem error={error} />
+    </div>
   )
 }
 

@@ -9,7 +9,7 @@ import { useRefresh } from '../projects/data'
 import { useServers } from '../servers/data'
 import { countInWords, previewOf, readForm, type Source, startedOf, type Wish } from './found'
 import { Beside, Frame, LAST_STEPS, type Teams } from './Frame'
-import { Items } from './Items'
+import { Items, Refused } from './Items'
 
 const NAMES: Record<Source, string> = { coolify: 'Coolify', dokploy: 'Dokploy' }
 
@@ -282,8 +282,14 @@ function Preview({ wish, answer, back }: Shown & { back: () => void }) {
         <p className="text-muted">Nothing was created yet.</p>
         {pending && <output>Importing. Keep this page open.</output>}
       </Panel>
-      <Problem error={error} />
+      <Refused error={error} />
       <Items {...preview} />
+      {/* Again, because the list can be long. */}
+      {count && (
+        <Button className="self-start" disabled={pending} onClick={() => void start()}>
+          Import
+        </Button>
+      )}
     </>
   )
 }

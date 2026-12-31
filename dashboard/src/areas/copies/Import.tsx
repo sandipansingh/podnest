@@ -7,7 +7,7 @@ import { focus, Select } from '../../ui/fields'
 import { BarActions } from '../../ui/Trail'
 import { countInWords, previewOf } from '../import/found'
 import { Beside, Frame, LAST_STEPS, type Teams } from '../import/Frame'
-import { Items } from '../import/Items'
+import { Items, Refused } from '../import/Items'
 import { useRefresh } from '../projects/data'
 import { useLookFirst } from './data'
 import { readFile } from './plan'
@@ -70,8 +70,12 @@ function ImportFile({ teams }: { teams: Teams }) {
             </p>
             <p className="text-muted">Nothing was created yet.</p>
           </Panel>
-          <Problem error={run.changeProblem} />
+          <Refused error={run.changeProblem} />
           <Items {...seen} />
+          {/* Again, because the list can be long. */}
+          <Button className="self-start" disabled={run.changing} onClick={run.confirm}>
+            Import project
+          </Button>
         </>
       )}
       {/* It stays, so that nobody has to choose the file again after going back. */}

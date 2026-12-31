@@ -90,7 +90,11 @@ export function ExportForm({ project, close }: { project: Project; close: () => 
         {compose && secrets && (
           <Check
             label="Include passwords and other secret values"
-            hint="Without this, the files only name them, and you fill them in."
+            hint={
+              with_secrets
+                ? 'Everyone who has the file can read them.'
+                : 'Without this, the files only name them, and you fill them in.'
+            }
             checked={with_secrets}
             onChange={(event) => setSecrets(event.target.checked)}
           />
