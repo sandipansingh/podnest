@@ -1,4 +1,6 @@
-use podnest_core::Secret;
+use std::sync::atomic::{AtomicI64, Ordering};
+
+use podnest_core::{Secret, new_id};
 use podnest_db::{
     Db,
     entities::{limits, *},
@@ -9,7 +11,7 @@ use podnest_db::{
     queue::{self, NewJob},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
-        QueryOrder,
+        QueryOrder, sea_query::Expr,
     },
     testing::both,
     values::Json,
@@ -30,6 +32,9 @@ use crate::{
     testing::Team,
     undo,
 };
+
+/// For versions, which are never numbered twice.
+static NUMBER: AtomicI64 = AtomicI64::new(1);
 
 /// An agency with a project, and the team of its client. The boss is Owner in both.
 struct Agency {
@@ -221,7 +226,7 @@ impl Agency {
         self.insert(deploys::ActiveModel {
             id: Set(id.clone()),
             service_id: Set(service.into()),
-            number: Set(1 + i64::from(live)),
+            number: Set(NUMBER.fetch_add(1, Ordering::Relaxed)),
             state: Set(DeployState::Ready),
             url_id: Set(id[4..].to_lowercase()),
             env_sealed: Set(Some(seal_env(&self.cx, &id, &env).unwrap())),
@@ -436,7 +441,8 @@ async fn earlier_versions_with_a_shared_value_go_first() {
         assert_eq!(look.prepare.as_ref().map(|one| (one.versions, one.networks)), Some((1, 0)));
         assert!(all.refused(&all.boss).await.1.contains("Prepare"));
 
-        let prepare = || PrepareMove { project_id: all.project.clone(), team_id: all.client.id.clone() };
+        let prepare =
+            || PrepareMove { project_id: all.project.clone(), team_id: all.client.id.clone() };
         assert!(run(&all.cx, &all.team.owner, prepare()).await.is_err());
         all.go(prepare()).await;
         let jobs = jobs::Entity::find().all(db.read()).await.unwrap();
@@ -533,7 +539,8 @@ async fn nothing_may_be_going_on() {
                     run_at_ms: 0,
                 };
                 let id = queue::enqueue(tx, job).await.unwrap();
-                let row = jobs::ActiveModel { id: Set(id), state: Set(state), ..Default::default() };
+                let row =
+                    jobs::ActiveModel { id: Set(id), state: Set(state), ..Default::default() };
                 row.update(&**tx).await.unwrap();
             })
             .await;
@@ -842,9 +849,7 @@ async fn what_belongs_to_the_old_team_is_cut_and_named_first() {
         })
         .await;
         // Somebody who may only see this project, in two ways, and a key.
-        for (project, environment) in
-            [(Some(&all.project), None), (None, Some(&all.production))]
-        {
+        for (project, environment) in [(Some(&all.project), None), (None, Some(&all.production))] {
             all.insert(members::ActiveModel {
                 id: Set(new_id("mbr")),
                 team_id: Set(all.team.id.clone()),
@@ -891,8 +896,7 @@ async fn what_belongs_to_the_old_team_is_cut_and_named_first() {
         let look = all.look().await;
         assert!(look.blockers.is_empty(), "{look:?}");
         let said = look.stays.join("\n");
-        for text in
-            ["agency login", "backup", "agency bucket", "retainer", "people", "key", "hook"]
+        for text in ["agency login", "backup", "agency bucket", "retainer", "people", "key", "hook"]
         {
             assert!(said.contains(text), "{text} is missing in {said}");
         }
@@ -901,7 +905,14 @@ async fn what_belongs_to_the_old_team_is_cut_and_named_first() {
 
         all.go(all.away()).await;
         let read = db.read();
-        assert!(sources::Entity::find().all(read).await.unwrap().iter().all(|row| row.connection_id.is_none()));
+        assert!(
+            sources::Entity::find()
+                .all(read)
+                .await
+                .unwrap()
+                .iter()
+                .all(|row| row.connection_id.is_none())
+        );
         assert_eq!(all.service(&all.app).await.settings.0, json!({ "memory_mb": 300 }));
         assert!(!all.has_setting(&export).await);
         assert!(backup_plans::Entity::find().all(read).await.unwrap().is_empty());
@@ -980,6 +991,40 @@ async fn the_limits_of_the_new_team_hold() {
         let look = all.look().await;
         assert_eq!(look.blockers.len(), 1, "{look:?}");
         assert_eq!(all.refused(&all.boss).await.0, "conflict");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn it_does_not_go_back_with_a_value_of_the_new_team() {
+    both(|db| async move {
+        let all = Agency::new(db.clone()).await;
+        let (_, event) = all.go(all.away()).await;
+        all.var(ScopeType::Team, &all.client.id, "PAY_KEY", "client-pay-key").await;
+        all.version(&all.app, true, &[("PAY_KEY", "client-pay-key")]).await;
+        let error = undo(&all.cx, &all.boss, &event).await.err().unwrap();
+        assert!(error.public_message().contains("PAY_KEY"), "{error}");
+        assert_eq!(all.team_of_project().await, all.client.id);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_sealed_setting_that_nobody_knows_and_a_swarm_stop_the_move() {
+    both(|db| async move {
+        let all = Agency::new(db.clone()).await;
+        for (key, stops) in [("site_rules", false), ("file", false), ("new_secret", true)] {
+            all.insert(settings::ActiveModel {
+                id: Set(new_id("set")),
+                key: Set(format!("{key}:{}", all.app)),
+                value: Set(None),
+                value_sealed: Set(Some("x".to_owned().into())),
+            })
+            .await;
+            assert_eq!(!all.look().await.blockers.is_empty(), stops, "{key}");
+        }
+        all.setting(format!("swarm:{}", all.app), json!({})).await;
+        all.blocked("Swarm").await;
     })
     .await;
 }
