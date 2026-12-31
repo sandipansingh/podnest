@@ -430,7 +430,7 @@ test('a team saves, changes and deletes a template of its own', async ({ page, p
   await page.getByLabel('Compose file').fill(wiki.replace('1.0', '1.1'))
   await page.getByRole('button', { name: 'Save template' }).click()
   await expect(page.getByRole('heading', { name: 'Our wiki', level: 1 })).toBeVisible()
-  await expect(page.getByText('example/wiki:1.1')).toBeVisible()
+  await expect(page.getByText('example/wiki:1.1', { exact: true })).toBeVisible()
 
   await page.getByRole('button', { name: 'Delete' }).click()
   await page.getByRole('button', { name: 'Delete template' }).click()

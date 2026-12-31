@@ -3,7 +3,7 @@
 
 mod crashes;
 mod start;
-mod tell;
+pub(crate) mod tell;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -50,10 +50,19 @@ pub struct Memory {
     start: start::Start,
     /// By the name of the container.
     crashes: tokio::sync::Mutex<HashMap<String, crashes::Seen>>,
+    pub(crate) autoscale: crate::autoscale::Memory,
+    /// When `self_heal` asked an app last.
+    asked: std::sync::Mutex<HashMap<String, i64>>,
+}
+
+impl Memory {
+    pub(crate) fn asked(&self) -> std::sync::MutexGuard<'_, HashMap<String, i64>> {
+        self.asked.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 }
 
 /// Whether nobody can say how the apps of a server are: it does not answer, or never did.
-fn away(server: &servers::Model) -> bool {
+pub(crate) fn away(server: &servers::Model) -> bool {
     [WAITING, OFFLINE].contains(&&*server.status)
 }
 

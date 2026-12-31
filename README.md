@@ -57,7 +57,7 @@ there are guides for [updating](https://podnest.dev/docs/operate/update/) and
   would not have helped you.
 - **AI asks first.** Claude, Cursor and other AI apps can work with your server. Risky changes wait
   until a person says yes.
-- **It fits a small server.** Podnest's own parts used about 140 MB of memory together in our
+- **It fits a small server.** Podnest's own parts used about 120 MB of memory together in our
   measurement, not counting Docker.
 
 ## A look inside

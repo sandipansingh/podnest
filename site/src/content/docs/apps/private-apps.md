@@ -14,7 +14,7 @@ You can also choose it when you make the app.
 | **Only apps in the same environment** | An internal API, a queue, a cache | `http://<app>:<port>`, shown on the app's page |
 | **Nobody, it works in the background** | Workers and chat bots | None |
 
-**Experimental**, newer than version 0.1.5-preview.3. Not tried on a real server.
+**Experimental**, from version 0.1.5-preview.4. Not tried on a real server.
 
 ## Only apps in the same environment
 

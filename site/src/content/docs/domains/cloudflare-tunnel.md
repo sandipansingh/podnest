@@ -21,8 +21,9 @@ Podnest's own server only.
 2. Keep Cloudflare's DNS page for your domain open.
 3. In Podnest, choose **Domains**, then **Cloudflare Tunnel**, then **Set up tunnel**.
 
-**If visitors reached your server directly before, its old DNS records are in the way.** Podnest
-names them but never changes them. From the moment the tunnel connects, the dashboard and all sites
+**If visitors reached your server directly before, its old DNS records are in the way.** After version
+0.1.5-preview.4, the setup window names those addresses before you switch the tunnel on. Podnest never
+changes the records. From the moment the tunnel connects, the dashboard and all sites
 are away until you remove those records at Cloudflare. Podnest then adds its own, in our test within
 14 seconds. Some DNS servers can remember for up to 30 minutes that a name was gone.
 
