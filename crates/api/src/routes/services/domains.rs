@@ -44,6 +44,7 @@ pub struct Domain {
     pub port: Option<i64>,
     /// Another domain that visitors are led to
     pub redirect_to: Option<String>,
+    /// Empty means that Podnest gets one by itself
     pub certificate_id: Option<String>,
     /// Added to every answer
     #[schema(value_type = BTreeMap<String, String>)]
@@ -81,7 +82,10 @@ pub struct EditDomain {
     #[serde(default, deserialize_with = "or_null")]
     #[schema(value_type = Option<String>)]
     pub redirect_to: Option<Option<String>>,
-    pub certificate_id: Option<String>,
+    /// A certificate that somebody added. `null` lets Podnest get one by itself
+    #[serde(default, deserialize_with = "or_null")]
+    #[schema(value_type = Option<String>)]
+    pub certificate_id: Option<Option<String>>,
     /// Replaces all of them
     pub headers: Option<BTreeMap<String, String>>,
     pub access_rules: Option<Value>,
@@ -204,7 +208,7 @@ pub async fn change(
     Query(plan): Query<PlanOnly>,
     Body(edit): Body<EditDomain>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    if edit.certificate_id.is_some() || edit.access_rules.is_some() {
+    if edit.access_rules.is_some() {
         return Err(Error::NotBuiltYet.into());
     }
     let mut action = ChangeDomain::new(item);
@@ -212,6 +216,7 @@ pub async fn change(
     action.port = edit.port;
     action.redirect_to = edit.redirect_to;
     action.headers = edit.headers;
+    action.certificate_id = edit.certificate_id;
     caller.change(&state, plan, action).await
 }
 

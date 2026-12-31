@@ -33,6 +33,7 @@ pub const MAIN: &[Step] = &[
 pub const USAGE: &[Step] = &[
     Step { name: "u0001_usage", sql: |_| include_str!("u0001_usage.sql").to_owned() },
     Step { name: "u0002_visitors", sql: |_| include_str!("u0002_visitors.sql").to_owned() },
+    Step { name: "u0003_usage_totals", sql: |_| include_str!("u0003_usage_totals.sql").to_owned() },
 ];
 
 pub async fn run(tx: WriteTx, stores: &[&'static [Step]]) -> Result<WriteTx> {

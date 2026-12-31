@@ -119,6 +119,14 @@ impl Action for InstallTemplate {
         Ok(place.target("service", &self.id))
     }
 
+    /// Values that a person fills in become env vars, which have a permission of their own.
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        if self.variables.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(vec![("env_vars.create".to_owned(), self.target(tx).await?)])
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let team_id = Place::find(&**tx, &self.environment_id).await?.project.team_id;
         let server = servers::Entity::find_by_id(&self.server_id).one(&**tx).await?;

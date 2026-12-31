@@ -331,12 +331,7 @@ impl Host for LocalHost {
                 tracing::warn!("{} could not be removed after a failed start: {error}", spec.name);
             }
             let reason = message(&error);
-            let taken = ["already allocated", "already in use"].iter().any(|t| reason.contains(t));
-            let named = |port: &&Port| {
-                let port = format!(":{}", port.server);
-                reason.split([' ', '/']).any(|word| word.ends_with(&port))
-            };
-            if let (true, Some(port)) = (taken, spec.ports.iter().find(named)) {
+            if let Some(port) = taken_port(&reason, &spec.ports) {
                 return Err(Error::conflict(format!(
                     "The server's port {} is already in use. Please choose another one.",
                     port.server
@@ -886,6 +881,22 @@ fn message(error: &DockerError) -> String {
     }
 }
 
+/// The port that Docker could not open because something else has it.
+fn taken_port<'p>(reason: &str, ports: &'p [Port]) -> Option<&'p Port> {
+    if !["already allocated", "already in use"].iter().any(|taken| reason.contains(taken)) {
+        return None;
+    }
+    // Newer versions write the container's own address behind it, which can hold another's port.
+    let start = |rest: &str| {
+        let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+        rest[..end].parse().ok()
+    };
+    let every_address = ["0.0.0.0:", "[::]:", ":::"].into_iter();
+    let named: Vec<u16> =
+        every_address.flat_map(|any| reason.split(any).skip(1)).filter_map(start).collect();
+    ports.iter().find(|port| named.contains(&port.server))
+}
+
 pub(super) fn container_error(error: DockerError) -> Error {
     explain(error, "container")
 }
@@ -982,5 +993,29 @@ mod tests {
         assert_eq!(body.env.unwrap(), ["MODEL=small"]);
         let asked = body.host_config.unwrap().device_requests.unwrap();
         assert_eq!(asked[0].device_ids, Some(spec.extras.gpus));
+    }
+
+    #[test]
+    fn a_taken_port_is_found_in_what_docker_says() {
+        let ports = [80, 8080, 5432].map(|server| Port { container: 80, server });
+        for reason in [
+            "Bind for 0.0.0.0:5432 failed: port is already allocated",
+            "Bind for :::5432 failed: port is already allocated",
+            "Bind for [::]:5432 failed: port is already allocated",
+            "failed to listen on TCP socket: listen tcp4 0.0.0.0:5432: bind: address already in use",
+            "failed to bind host port 0.0.0.0:5432/tcp: address already in use",
+            "failed to bind host port for 0.0.0.0:5432:10.211.0.3:8080/tcp: address already in use",
+            "failed to bind host port for [::]:5432:[fd00::3]:8080/tcp: address already in use",
+        ] {
+            let found = taken_port(reason, &ports).map(|port| port.server);
+            assert_eq!(found, Some(5432), "{reason}");
+        }
+        for reason in [
+            "Bind for 0.0.0.0:15432 failed: port is already allocated",
+            "failed to bind host port for 0.0.0.0:1:10.211.0.3:8080/tcp: address already in use",
+            "0.0.0.0:5432 is not allowed",
+        ] {
+            assert!(taken_port(reason, &ports).is_none(), "{reason}");
+        }
     }
 }
