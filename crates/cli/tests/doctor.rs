@@ -84,3 +84,15 @@ async fn a_stopped_engine_is_a_problem() {
     // The real answer of today's server.
     assert!(ran.out.contains("not built yet"), "{}", ran.out);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fix_says_when_podnest_cannot_fix_anything() {
+    let finding = json!([{ "name": "dns", "ok": false, "message": "shop.example.com points elsewhere.",
+        "fix": "Point it to 203.0.113.5.", "can_fix": false }]);
+    let server = server(finding).await;
+    let folder = tempfile::tempdir().unwrap();
+    let ran = server.run(folder.path(), &["doctor", "--fix", "--yes"]).await;
+    assert_eq!(ran.code, 1);
+    assert!(ran.out.contains("cannot fix this by itself"), "{}", ran.out);
+    assert_eq!(server.changes(), Vec::<String>::new());
+}

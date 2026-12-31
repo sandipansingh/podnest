@@ -20,6 +20,7 @@ services:
       PAPERLESS_URL: ${PAPERLESS_URL}
       PAPERLESS_TIME_ZONE: ${PAPERLESS_TIME_ZONE}
       PAPERLESS_OCR_LANGUAGE: ${PAPERLESS_OCR_LANGUAGE}
+      PAPERLESS_BIND_ADDR: 0.0.0.0
     volumes:
       - paperless-data:/usr/src/paperless/data
       - paperless-media:/usr/src/paperless/media

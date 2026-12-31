@@ -1,7 +1,6 @@
 {
-  "ok": false,
+  "ok": true,
   "version": "3.5.0",
-  "checked_at": "2026-12-30T22:25:59.705Z",
-  "seconds": 1,
-  "reason": "not tested: this machine's network blocks pkg-containers.githubusercontent.com"
+  "checked_at": "2026-12-30T23:23:48.065Z",
+  "seconds": 48
 }
