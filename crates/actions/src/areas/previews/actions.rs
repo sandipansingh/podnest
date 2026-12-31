@@ -5,7 +5,9 @@ use podnest_core::{Error, Result, Secret, clean_name, new_id};
 use podnest_db::{
     WriteTx,
     entities::{deploys, env_vars as vars, environments, jobs, previews, services, sources},
-    kinds::{DeployState, DeployTrigger, EnvironmentKind, JobState, ScopeType, ServiceKind},
+    kinds::{
+        DeployState, DeployTrigger, EnvironmentKind, JobState, ScopeType, ServiceKind, SourceKind,
+    },
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, IntoActiveModel,
         QueryFilter, sea_query::Expr,
@@ -23,11 +25,12 @@ use super::{
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
+        compose::StackSettings,
         deploys::{CreateDeploy, RUNNING, deploy_group, switch_group},
         env_vars, gate,
         git::{PushJob, enqueue},
         projects::{move_services, services_in},
-        services::{Found, free_slug},
+        services::{Found, SourceSpec, free_slug},
         site_rules,
         teams::limits,
     },
@@ -108,9 +111,7 @@ impl Action for SetPreviews {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let found = Found::find_active(&**tx, &self.service_id).await?;
-        if found.service.kind != ServiceKind::App {
-            return Err(Error::conflict("Only apps can have previews."));
-        }
+        can_have(tx, &found.service).await?;
         if found.place.environment.kind == EnvironmentKind::Preview {
             return Err(Error::conflict("This is a preview itself."));
         }
@@ -291,9 +292,9 @@ impl Action for UpdatePreview {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let found = Found::find_active(&**tx, &self.service_id).await?;
-        let preview = found.place.environment.kind == EnvironmentKind::Preview;
-        if found.service.kind != ServiceKind::App || preview {
-            return Err(Error::conflict("Only apps can have previews."));
+        can_have(tx, &found.service).await?;
+        if found.place.environment.kind == EnvironmentKind::Preview {
+            return Err(Error::conflict("This is a preview itself."));
         }
         let wanted = Wanted::read(&**tx, &self.service_id).await?;
         let (number, branch) = (self.number()?, &self.pull.branch);
@@ -445,7 +446,7 @@ impl UpdatePreview {
             kind: Set(service.kind),
             name: Set(service.name.clone()),
             slug: Set(free_slug(tx, &format!("{}-{end}", service.slug)).await?),
-            settings: Set(one_copy(&service.settings)),
+            settings: Set(settings_of(service, None, self.pull.from_fork)?),
             ..Default::default()
         })
         .exec_without_returning(&**tx)
@@ -716,13 +717,51 @@ async fn bring_back(cx: &Cx, tx: &WriteTx, copy: &Found, row: &previews::Model) 
     Ok(())
 }
 
-/// A preview has few visitors, and strangers can open many of them.
-fn one_copy(settings: &Json) -> Json {
-    let mut settings = settings.clone();
-    if settings.0.get("copies").is_some() {
-        settings.0["copies"] = json!(1);
+/// Fails for what cannot have previews. A Compose project that was pasted in has no pull requests.
+async fn can_have(tx: &WriteTx, service: &services::Model) -> Result<()> {
+    match service.kind {
+        ServiceKind::App => Ok(()),
+        ServiceKind::Compose => {
+            let source = SourceSpec::find(&**tx, &service.id).await?;
+            if source.is_some_and(|source| source.kind != SourceKind::Inline) {
+                return Ok(());
+            }
+            Err(Error::conflict("Only Compose projects from a Git repository can have previews."))
+        }
+        _ => Err(Error::conflict("Only apps and Compose projects can have previews.")),
     }
-    settings
+}
+
+/// The settings of a preview. `copy` is what there is of it already.
+fn settings_of(
+    original: &services::Model,
+    copy: Option<&services::Model>,
+    from_fork: bool,
+) -> Result<Json> {
+    if original.kind != ServiceKind::Compose {
+        let mut settings = original.settings.clone();
+        // A preview has few visitors, and strangers can open many of them.
+        if settings.0.get("copies").is_some() {
+            settings.0["copies"] = json!(1);
+        }
+        return Ok(settings);
+    }
+    let mut settings = StackSettings::read(&original.settings.0)?.for_copy();
+    settings.sealed = None;
+    if from_fork {
+        // A stranger's file could name any private image that these can read.
+        settings.registries = Vec::new();
+        settings.base_images = Vec::new();
+    }
+    if let Some(copy) = copy {
+        let now = StackSettings::read(&copy.settings.0)?;
+        if copy.live_deploy_id.is_some() {
+            settings.count_at_least(&now);
+        }
+        settings.stopped = now.stopped;
+        settings.restarted_at = now.restarted_at;
+    }
+    Ok(Json(settings.to_json()))
 }
 
 /// Gives the copy what its original has now: source, settings, login gate, site rules and env vars. Says
@@ -736,7 +775,7 @@ async fn follow(
 ) -> Result<bool> {
     let from = &original.service;
     let copy = Found::find_active(&**tx, &details.copy_id).await?;
-    let settings = one_copy(&from.settings);
+    let settings = settings_of(from, Some(&copy.service), details.from_fork)?;
     let grows = limits::grows(&copy.service.settings.0, &settings.0);
     let mut service = copy.service.clone().into_active_model();
     service.settings = Set(settings);

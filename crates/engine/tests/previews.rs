@@ -223,7 +223,10 @@ fn a_preview_works_when_it_may_not_be_told_in_a_comment() {
         let bad = shop.app.push(&[("Dockerfile", "FROM scratch\nCOPY nothing /\n")]);
         tell(&shop, &bad, &shop.repo, true).await;
         let text = last_comment(&shop);
-        assert!(text.contains("The version before it is still at") && text.contains(&bad[..7]));
+        assert!(
+            text.contains("The version before it is still there: https://")
+                && text.contains(&bad[..7])
+        );
         assert!(!text.contains("nothing"), "{text}");
 
         // An app that visitors cannot open has no address to tell.

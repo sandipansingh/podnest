@@ -9,6 +9,7 @@ pub mod mask;
 use podnest_actions::{
     Actor,
     areas::{
+        compose::StackSettings,
         previews::{CLEAN, ClosePreview, Details, Wanted, all_details, clean_later, forget_lost},
         services::Found,
     },
@@ -16,16 +17,18 @@ use podnest_actions::{
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
-    entities::{deploys, environments, jobs, previews},
-    kinds::JobState,
+    entities::{deploys, environments, jobs, previews, services, volumes},
+    kinds::{JobState, ServiceKind, VolumeKind},
     queue::{Job, JobKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
+    values::Json,
 };
 
 use crate::{
     Engine,
+    compose::lock_soon,
     deploy::SERVICE,
     work::{Every, Handler},
 };
@@ -51,6 +54,15 @@ async fn clean(engine: &Engine, job: &Job) -> Result<()> {
     let db = engine.cx.db.read();
     let Some(row) = previews::Entity::find_by_id(id).one(db).await? else { return Ok(()) };
     let Some(details) = all_details(db, [id]).await?.remove(id) else { return Ok(()) };
+    let copy = services::Entity::find_by_id(&details.copy_id).one(db).await?;
+    // Nothing may work on a project meanwhile, or it would make its containers again.
+    let _lock = match &copy {
+        Some(copy) if copy.kind == ServiceKind::Compose => Some(lock_soon(&copy.id).await?),
+        _ => None,
+    };
+    // Read first, so that a version that comes after it is open again keeps its images.
+    let (versions, data) =
+        (with_image(engine, &details).await?, own_volumes(engine, copy.as_ref()).await?);
     // The pull request may be open again, or a person took the copy out of the bin.
     if row.closed_at.is_none() || !in_bin(engine, &row).await? {
         return Ok(());
@@ -63,12 +75,25 @@ async fn clean(engine: &Engine, job: &Job) -> Result<()> {
             host.remove(&container.id).await?;
         }
     }
-    for row in with_image(engine, &details).await? {
-        host.remove_image(row.image.as_deref().unwrap_or_default()).await?;
+    for row in versions {
+        let mut settings = row.settings.0.clone();
+        for image in row.image.iter().cloned().chain(images_of(&row)?) {
+            host.remove_image(&image).await?;
+        }
+        if let Some(settings) = settings.as_object_mut() {
+            settings.remove("images");
+        }
         let mut row = row.into_active_model();
         row.image = Set(None);
+        row.settings = Set(Json(settings));
         let tx = engine.cx.db.begin_write().await?;
         row.update(&*tx).await?;
+        tx.commit().await?;
+    }
+    for volume in data {
+        host.remove_volume(&volume.id).await?;
+        let tx = engine.cx.db.begin_write().await?;
+        volumes::Entity::delete_by_id(&volume.id).exec(&*tx).await?;
         tx.commit().await?;
     }
     // Its range of addresses is free for another environment only when the network is gone.
@@ -89,10 +114,34 @@ async fn in_bin(engine: &Engine, row: &previews::Model) -> Result<bool> {
     Ok(environment.is_none_or(|environment| environment.deleted_at.is_some()))
 }
 
+/// The versions of a preview that may still have images on its server.
 async fn with_image(engine: &Engine, details: &Details) -> Result<Vec<deploys::Model>> {
-    let rows = deploys::Entity::find()
-        .filter(deploys::Column::ServiceId.eq(&details.copy_id))
-        .filter(deploys::Column::Image.is_not_null());
+    let rows = deploys::Entity::find().filter(deploys::Column::ServiceId.eq(&details.copy_id));
+    let mut rows = rows.all(engine.cx.db.read()).await?;
+    rows.retain(|row| row.image.is_some() || images_of(row).is_ok_and(|all| !all.is_empty()));
+    Ok(rows)
+}
+
+/// What was made for a version of a Compose project. An app has only `image`.
+fn images_of(row: &deploys::Model) -> Result<Vec<String>> {
+    if row.settings.0.get("images").is_none() {
+        return Ok(Vec::new());
+    }
+    Ok(StackSettings::read(&row.settings.0)?.images.into_values().collect())
+}
+
+/// The volumes that a deploy of a Compose project made, which its next one makes again. They belong
+/// only to this copy. Those of an app were chosen by a person, and stay in the bin with it.
+async fn own_volumes(
+    engine: &Engine,
+    copy: Option<&services::Model>,
+) -> Result<Vec<volumes::Model>> {
+    let Some(copy) = copy.filter(|copy| copy.kind == ServiceKind::Compose) else {
+        return Ok(Vec::new());
+    };
+    let rows = volumes::Entity::find()
+        .filter(volumes::Column::ServiceId.eq(&copy.id))
+        .filter(volumes::Column::Kind.eq(VolumeKind::Volume));
     Ok(rows.all(engine.cx.db.read()).await?)
 }
 
@@ -116,7 +165,9 @@ async fn look(engine: &Engine) -> Result<()> {
         }
         let environment = environments::Entity::find_by_id(&row.environment_id).one(db).await?;
         let network = environment.is_some_and(|row| row.network_subnet.is_some());
-        if network || !with_image(engine, &details).await?.is_empty() {
+        let copy = services::Entity::find_by_id(&details.copy_id).one(db).await?;
+        let data = !own_volumes(engine, copy.as_ref()).await?.is_empty();
+        if network || data || !with_image(engine, &details).await?.is_empty() {
             let waits = jobs::Entity::find()
                 .filter(jobs::Column::Kind.eq(JobKind::Update))
                 .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));

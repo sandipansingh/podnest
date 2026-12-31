@@ -46,6 +46,7 @@ enum Way {
     Database,
     Preview,
     PreviewOfBranch,
+    PreviewOfCompose,
     Copy,
     CopyOfCompose,
     CopyOfEnvironment,
@@ -55,12 +56,13 @@ enum Way {
 }
 
 impl Way {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::App,
         Self::Compose,
         Self::Database,
         Self::Preview,
         Self::PreviewOfBranch,
+        Self::PreviewOfCompose,
         Self::Copy,
         Self::CopyOfCompose,
         Self::CopyOfEnvironment,
@@ -69,9 +71,10 @@ impl Way {
         Self::Template,
     ];
     /// What makes a service from another one.
-    const COPIES: [Self; 6] = [
+    const COPIES: [Self; 7] = [
         Self::Preview,
         Self::PreviewOfBranch,
+        Self::PreviewOfCompose,
         Self::Copy,
         Self::CopyOfCompose,
         Self::CopyOfEnvironment,
@@ -84,7 +87,7 @@ impl Way {
             Self::App => "services",
             Self::Compose => "compose",
             Self::Database => "databases",
-            Self::Preview | Self::PreviewOfBranch => "previews",
+            Self::Preview | Self::PreviewOfBranch | Self::PreviewOfCompose => "previews",
             Self::Copy | Self::CopyOfCompose | Self::CopyOfEnvironment | Self::CopyOfProject => {
                 "copies"
             }
@@ -104,7 +107,7 @@ struct Shop {
     cx: Cx,
     team: Team,
     environment: String,
-    /// An app with previews, from a private repository. For `CopyOfCompose` a Compose project.
+    /// An app with previews, from a private repository. For the ways of Compose a project.
     app: String,
 }
 
@@ -132,9 +135,15 @@ impl Shop {
             shop.app = made(run(&shop.cx, &shop.team.owner, new).await).id;
             return shop;
         }
-        let mut new = CreateService::new(&shop.environment, ServiceKind::App, "Site");
-        new.source = Some(private());
-        shop.app = made(run(&shop.cx, &shop.team.owner, new).await).id;
+        shop.app = if way == Way::PreviewOfCompose {
+            let mut new = CreateCompose::new(&shop.environment, "Site", Stack::new(""));
+            new.source = Some(private());
+            made(run(&shop.cx, &shop.team.owner, new).await).id
+        } else {
+            let mut new = CreateService::new(&shop.environment, ServiceKind::App, "Site");
+            new.source = Some(private());
+            made(run(&shop.cx, &shop.team.owner, new).await).id
+        };
         let mut on = SetPreviews::of_pulls(shop.app.clone(), true);
         on.branches = Some(Branches { on: true, ..Default::default() });
         run(&shop.cx, &shop.team.owner, on).await.unwrap();
@@ -205,7 +214,7 @@ impl Shop {
                 };
                 run(&self.cx, actor, CreateDatabase::new(new)?).await
             }
-            Way::Preview => {
+            Way::Preview | Way::PreviewOfCompose => {
                 let pull = Pull {
                     repo: "acme/shop".into(),
                     number: 1,
@@ -617,7 +626,7 @@ async fn no_way_reaches_another_team() {
             made(shop.make(way, &small, wish).await);
             assert_eq!(shop.count().await, 1);
         }
-        if [Way::Preview, Way::PreviewOfBranch].contains(&way) {
+        if [Way::Preview, Way::PreviewOfBranch, Way::PreviewOfCompose].contains(&way) {
             // It is always beside its app, so the app is what a stranger would name.
             let error = refused(shop.make(way, &other.owner, shop.wish()).await);
             assert_eq!(error.code(), "not_found", "{error}");

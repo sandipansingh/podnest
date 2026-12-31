@@ -9,7 +9,18 @@ import { Check, Select, TextArea } from '../../ui/fields'
 import { isRunning } from '../deploys/words'
 import { useEnvironments, useRefresh } from '../projects/data'
 import { PreviewData, Retry } from './PreviewData'
-import { canHear, isBranch, linesOf, MOST, nameOf, originOf, stateOf } from './preview'
+import {
+  canHear,
+  isBranch,
+  linesOf,
+  liveData,
+  MOST,
+  nameOf,
+  originOf,
+  stateOf,
+  thingOf,
+  urlsOf,
+} from './preview'
 
 const LOOKS = {
   live: 'bg-live-bg text-live',
@@ -27,14 +38,18 @@ export default function AppPreviews({ app, project }: { app: Service; project: P
       {(all) =>
         all.find(({ id }) => id === app.environment_id)?.kind === 'preview' ? (
           <Empty>
-            This app is a preview itself. What you set here, such as an env var, counts only for
-            this preview.
+            This {thingOf(app)} is a preview itself. What you set here, such as an env var, counts
+            only for this preview.
           </Empty>
         ) : (
           <div className="flex flex-col gap-8">
             <Switch app={app} project={project} />
             <OfBranches app={app} project={project} />
-            <PreviewData app={app} project={project} mayChange={mayChange} />
+            {app.kind === 'compose' ? (
+              <OwnVolumes />
+            ) : (
+              <PreviewData app={app} project={project} mayChange={mayChange} />
+            )}
             <List app={app} project={project} />
           </div>
         )
@@ -51,6 +66,24 @@ function useMay(app: Service, project: Project) {
     environment_id: app.environment_id,
   }
   return (permission: string) => can(permission, place)
+}
+
+/** What the previews of a Compose project start with. There is nothing to choose. */
+function OwnVolumes() {
+  return (
+    <section aria-labelledby="previews-data" className="flex flex-col gap-3">
+      <h2 id="previews-data" className="font-medium">
+        Data of previews
+      </h2>
+      <Panel>
+        <ul className="list-disc pl-5 text-muted">
+          <li>Each preview has empty volumes of its own. Those of this project stay untouched.</li>
+          <li>Removing a preview removes its volumes too.</li>
+          <li>It opens no ports of the server, and gets no folders of the server.</li>
+        </ul>
+      </Panel>
+    </section>
+  )
 }
 
 /** Whether pull requests get previews, what limits there are, and the switch for it. */
@@ -75,6 +108,7 @@ function Switch({ app, project }: { app: Service; project: Project }) {
   }
   const failed: unknown = change.error
   const hears = canHear(app.source)
+  const thing = thingOf(app)
 
   return (
     <section aria-labelledby="previews-switch" className="flex flex-col gap-3">
@@ -88,8 +122,8 @@ function Switch({ app, project }: { app: Service; project: Project }) {
               <p>
                 <strong className="font-medium">{on ? 'On' : 'Off'}: </strong>
                 {on
-                  ? 'each pull request gets its own copy of this app, at its own address.'
-                  : 'pull requests get no copy of this app.'}
+                  ? `each pull request gets its own copy of this ${thing}, at its own address.`
+                  : `pull requests get no copy of this ${thing}.`}
               </p>
               <ul className="list-disc pl-5 text-muted">
                 <li>A push updates the copy. Closing the pull request removes it.</li>
@@ -101,7 +135,8 @@ function Switch({ app, project }: { app: Service; project: Project }) {
               </ul>
               {!hears && (
                 <p className={on ? 'text-failed' : 'text-muted'}>
-                  Podnest does not hear about pull requests of this app. Its code has to come from a{' '}
+                  Podnest does not hear about pull requests of this {thing}. Its code has to come
+                  from a{' '}
                   <Link to="/connections" className="underline">
                     connected Git host
                   </Link>
@@ -147,12 +182,12 @@ function Switch({ app, project }: { app: Service; project: Project }) {
                   <>
                     <p>
                       Everyone who can push to the repository can then run code with the env vars of
-                      this app.
-                      {!data &&
-                        ' This can change live data, because a preview gets the same database address.'}
+                      this {thing}.{!data && ` ${liveData(app)}`}
                     </p>
                     <p className="text-muted">
-                      {!data && 'To prevent it, choose a copy of the database below first. '}
+                      {!data &&
+                        app.kind === 'app' &&
+                        'To prevent it, choose a copy of the database below first. '}
                       Pull requests from other repositories get no env vars, and wait for your
                       approval.
                     </p>
@@ -215,7 +250,8 @@ function OfBranches({ app, project }: { app: Service; project: Project }) {
               <div className="flex flex-col items-start gap-3">
                 <p className="wrap-anywhere">
                   <strong className="font-medium">{branches.on ? 'On' : 'Off'}: </strong>
-                  {!branches.on && 'a branch without a pull request gets no copy of this app.'}
+                  {!branches.on &&
+                    `a branch without a pull request gets no copy of this ${thingOf(app)}.`}
                   {branches.on && names.length === 0 && 'every branch gets its own copy, '}
                   {branches.on && names.length > 0 && (
                     <>
@@ -230,7 +266,7 @@ function OfBranches({ app, project }: { app: Service; project: Project }) {
                     The next push to a branch makes the copy. Deleting the branch at your Git host
                     removes it.
                   </li>
-                  <li>The branch that the app itself follows gets none.</li>
+                  <li>The branch that the {thingOf(app)} itself follows gets none.</li>
                   <li>When the branch gets a pull request, that one takes over the copy.</li>
                 </ul>
                 {mayChange && !open && (branches.on || canHear(app.source)) && (
@@ -264,9 +300,7 @@ function OfBranches({ app, project }: { app: Service; project: Project }) {
                     {!branches.on && (
                       <p className="text-muted">
                         Everyone who can push to the repository can then run code with the env vars
-                        of this app.
-                        {!data &&
-                          ' This can change live data, because a preview gets the same database address.'}
+                        of this {thingOf(app)}.{!data && ` ${liveData(app)}`}
                       </p>
                     )}
                     <Problem error={change.error} fields={['names']} />
@@ -331,6 +365,7 @@ function List({ app, project }: { app: Service; project: Project }) {
                 <Row
                   key={preview.id}
                   preview={preview}
+                  of={app.kind}
                   projectId={project.id}
                   mayApprove={may('services.update')}
                   mayRemove={may('services.delete')}
@@ -346,12 +381,14 @@ function List({ app, project }: { app: Service; project: Project }) {
 
 type RowProps = {
   preview: Preview
+  /** The kind of what it is a copy of. */
+  of: Service['kind']
   projectId: string
   mayApprove: boolean
   mayRemove: boolean
 }
 
-function Row({ preview, projectId, mayApprove, mayRemove }: RowProps) {
+function Row({ preview, of, projectId, mayApprove, mayRemove }: RowProps) {
   // Kept as it was when the question opened. The list is read again all the time, and a person
   // must not say yes to a commit that arrived after they looked.
   const [approving, setApproving] = useState<Preview>()
@@ -374,8 +411,11 @@ function Row({ preview, projectId, mayApprove, mayRemove }: RowProps) {
         <div className="flex min-w-0 flex-col gap-1">
           <h3 className="wrap-anywhere">
             <Link
-              to="/projects/$projectId/apps/$serviceId"
-              params={{ projectId, serviceId: preview.copy_id }}
+              to={
+                of === 'compose'
+                  ? `/compose/${preview.copy_id}`
+                  : `/projects/${projectId}/apps/${preview.copy_id}`
+              }
               className="font-medium hover:underline"
             >
               {isBranch(preview) ? preview.branch : `#${preview.pull_request} ${preview.title}`}
@@ -385,16 +425,17 @@ function Row({ preview, projectId, mayApprove, mayRemove }: RowProps) {
             {facts || preview.title || 'Branch'} ·{' '}
             <code className="font-mono">{preview.commit_sha.slice(0, 7)}</code>
           </p>
-          {preview.url && (
+          {urlsOf(preview).map((url) => (
             <a
-              href={preview.url}
+              key={url}
+              href={url}
               target="_blank"
               rel="noreferrer"
               className="self-start underline wrap-anywhere"
             >
-              {preview.url}
+              {url}
             </a>
-          )}
+          ))}
         </div>
         <span className="ml-auto flex flex-wrap items-center gap-2">
           <span className={`rounded-sm px-2 py-0.5 ${LOOKS[state.look]}`}>{state.word}</span>
@@ -440,7 +481,7 @@ function Row({ preview, projectId, mayApprove, mayRemove }: RowProps) {
       )}
       {!preview.url && newest?.live && (
         <p className="text-muted">
-          This install has no domain for apps, so the preview has no address.
+          It has no address, because it has no web page or this install has no domain for apps.
         </p>
       )}
       {approving && <Approve preview={approving} close={() => setApproving(undefined)} />}

@@ -1,4 +1,5 @@
-//! A copy of an app for each pull request or branch, in an environment of its own.
+//! A copy of an app or Compose project for each pull request or branch, in an environment of its
+//! own.
 //!
 //! A pull request from the same repository gets the app's env vars and is deployed on every push,
 //! like the app itself. One from another repository, a fork, may be anybody's code. Its copy gets
@@ -15,13 +16,20 @@ mod tests;
 
 use podnest_core::{Error, Result};
 use podnest_db::{
-    entities::{connections, previews, sources},
+    entities::{connections, deploys, previews, services, sources},
     kinds::{EnvironmentKind, ServiceKind, SourceKind},
     sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder},
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{Actor, Cx, areas::services::Found, run};
+use crate::{
+    Actor, Cx,
+    areas::{
+        compose::{StackSettings, Web, address},
+        services::{Found, Reach},
+    },
+    run,
+};
 
 pub use actions::{ApprovePreview, ClosePreview, PreviewsState, SetPreviews, UpdatePreview};
 pub use branches::{
@@ -108,7 +116,8 @@ pub async fn received(
     Ok(count)
 }
 
-/// The apps whose code comes from this repository of a connection, or from any of its repositories.
+/// The apps and Compose projects whose code comes from this repository of a connection, or from any
+/// of its repositories.
 async fn apps_of(
     cx: &Cx,
     connection: &connections::Model,
@@ -133,12 +142,43 @@ async fn apps_of(
         let Ok(found) = Found::find_active(db, &source.service_id).await else { continue };
         if found.place.project.team_id == connection.team_id
             && found.place.environment.kind != EnvironmentKind::Preview
-            && found.service.kind == ServiceKind::App
+            && matches!(found.service.kind, ServiceKind::App | ServiceKind::Compose)
         {
             apps.push((found, source));
         }
     }
     Ok(apps)
+}
+
+/// A page of a preview that visitors can open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Page {
+    /// The service in the Compose file. Empty for an app.
+    pub name: String,
+    pub address: String,
+}
+
+/// The pages of a preview's copy. `version` is the one that runs, or the newest one.
+pub fn pages(
+    copy: &services::Model,
+    version: Option<&deploys::Model>,
+    apps_domain: &str,
+) -> Result<Vec<Page>> {
+    if Reach::of(copy) != Reach::Public {
+        return Ok(Vec::new());
+    }
+    if copy.kind != ServiceKind::Compose {
+        let address = format!("{}.{apps_domain}", copy.slug);
+        return Ok(vec![Page { name: String::new(), address }]);
+    }
+    // Only a version knows them, if nobody chose them.
+    let settings = version.map_or(&copy.settings, |version| &version.settings);
+    let web = StackSettings::read(&settings.0)?.web;
+    let page = |(number, web): (usize, &Web)| {
+        let address = address(&copy.slug, apps_domain, web, number)?;
+        Some(Page { name: web.service.clone(), address })
+    };
+    Ok(web.iter().enumerate().filter_map(page).collect())
 }
 
 async fn newest(cx: &Cx, service_id: &str, number: u64) -> Result<Option<previews::Model>> {
