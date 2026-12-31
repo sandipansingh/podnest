@@ -1,0 +1,10 @@
+---
+// How far Podnest is, on the first page of the docs.
+import { Aside } from '@astrojs/starlight/components';
+import { BETA, INSTALLS, RELEASED } from '../../data/site';
+---
+{!RELEASED && (
+  <Aside type="caution" title={INSTALLS ? 'Early preview' : 'Nothing to install yet'}>
+    <p>{INSTALLS ? <>You can <a href="/docs/get-started/install/">install Podnest</a> on a fresh server now. Keep nothing important on it yet.</> : 'Podnest is being built.'} The public beta is planned for {BETA}. The <a href="/docs/features/">features page</a> says how far each part is.</p>
+  </Aside>
+)}
