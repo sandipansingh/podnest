@@ -29,8 +29,10 @@ use tokio::{
 
 pub const KEY: &str = "pn_test-key";
 
-/// Agreed with the threads that build them, but not in the API description yet.
-const ASKED_FOR: [&str; 2] = ["GET /databases/{id}/tunnel", "POST /system/doctor/{name}/fix"];
+/// Agreed with the threads that build them, but not in the API description yet. The description
+/// does not name its own address.
+const ASKED_FOR: [&str; 3] =
+    ["GET /databases/{id}/tunnel", "POST /system/doctor/{name}/fix", "GET /openapi.json"];
 
 #[derive(Clone, Debug)]
 pub struct Seen {

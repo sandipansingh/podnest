@@ -7,14 +7,19 @@ use std::{
 };
 
 use futures_util::{StreamExt, stream};
+use podnest_actions::instance_team;
 use podnest_core::{OrInternal, Result, new_id};
 use podnest_db::{
     entities::{domains, environments, projects, servers, services, settings, uptime_checks},
     kinds::ServiceKind,
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect},
 };
-use podnest_integrations::notifications::Level;
-use reqwest::{Client, redirect::Policy};
+use podnest_integrations::{
+    network::{Place, Reach, Unreachable},
+    notifications::Level,
+};
+use reqwest::{Client, Response, redirect::Policy};
+use url::Url;
 
 use super::{
     Watch,
@@ -35,6 +40,9 @@ struct Site {
     service: services::Model,
     team_id: String,
     url: String,
+    /// Podnest asks from inside the server, past its firewall. So an address that a person of
+    /// another team typed is not asked in a private network.
+    first_team: bool,
 }
 
 struct Answer {
@@ -59,9 +67,11 @@ pub async fn check(watch: &Watch<'_>, servers: &[servers::Model]) -> Result<()> 
     let lost: HashSet<_> =
         servers.iter().filter(|s| s.status == OFFLINE).map(|s| s.id.as_str()).collect();
     let sites = sites.into_iter().filter(|site| !lost.contains(site.service.server_id.as_str()));
-    let client = client(&watch.tls)?;
+    let clients = [true, false].map(|first_team| client(&watch.tls, Reach::new(first_team)));
+    let [ours, others] = clients;
+    let (ours, others) = (ours?, others?);
     let answers: Vec<_> = stream::iter(sites)
-        .map(|site| ask(&client, site))
+        .map(|site| ask(if site.first_team { &ours } else { &others }, site))
         .buffer_unordered(AT_ONCE)
         .collect()
         .await;
@@ -132,38 +142,48 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
         .await?
         .into_iter()
         .collect();
+    let owner = instance_team(db).await?;
     let scheme = if matches!(watch.tls, Tls::Off) { "http" } else { "https" };
     let site = |service: services::Model| {
         let team_id =
             environments.get(&service.environment_id).and_then(|project| teams.get(project))?;
         let own = addresses.remove(&service.id);
+        // The address below the apps domain was chosen by the install's owner.
+        let first_team = own.is_none() || *team_id == owner;
         let address = own.or_else(|| {
             let domain = watch.apps_domain.as_ref()?;
             (service.kind == ServiceKind::App).then(|| format!("{}.{domain}/", service.slug))
         })?;
-        Some(Site { team_id: team_id.clone(), url: format!("{scheme}://{address}"), service })
+        let url = format!("{scheme}://{address}");
+        Some(Site { team_id: team_id.clone(), url, first_team, service })
     };
     Ok(services.into_iter().filter_map(site).collect())
 }
 
 /// Made for one round only, so that it takes no memory in between. It also means a new connection
 /// each time, as for a new visitor.
-fn client(tls: &Tls) -> Result<Client> {
-    Client::builder()
+fn client(tls: &Tls, reach: Reach) -> Result<Client> {
+    let client = Client::builder()
         .user_agent(concat!("Podnest/", env!("CARGO_PKG_VERSION"), " (uptime check)"))
         .timeout(TIMEOUT)
         // The answer counts, wherever it leads.
         .redirect(Policy::none())
         // Caddy's own certificates are trusted by nobody.
-        .tls_danger_accept_invalid_certs(matches!(tls, Tls::Internal))
-        .build()
-        .internal()
+        .tls_danger_accept_invalid_certs(matches!(tls, Tls::Internal));
+    reach.guard(client).build().internal()
 }
 
 async fn ask(client: &Client, site: Site) -> Answer {
     let start = Instant::now();
-    let result = client.get(&site.url).send().await;
+    let result = send(client, &site).await;
     let duration_ms = start.elapsed().as_millis() as i64;
+    let result = match result {
+        Ok(result) => result,
+        Err(refused) => {
+            let problem = Some(refused.to_owned());
+            return Answer { site, duration_ms, problem };
+        }
+    };
     let problem = match result {
         Ok(answer) if answer.status().is_server_error() => {
             Some(format!("answers with the error {}", answer.status().as_u16()))
@@ -178,6 +198,30 @@ async fn ask(client: &Client, site: Site) -> Answer {
         }
     };
     Answer { site, duration_ms, problem }
+}
+
+/// The outer error says why Podnest did not even ask.
+async fn send(
+    client: &Client,
+    site: &Site,
+) -> std::result::Result<reqwest::Result<Response>, &'static str> {
+    let refused = |error| match error {
+        Unreachable::Refused(Place::Private) => Some(
+            "leads to a private network. Podnest asks those only for the team that owns this \
+             install",
+        ),
+        Unreachable::Refused(_) => Some("leads to this server itself"),
+        Unreachable::Failed => None,
+    };
+    let url = Url::parse(&site.url).map_err(|_| "is not a valid address")?;
+    if let Some(why) = Reach::new(site.first_team).check_url(&url).err().and_then(refused) {
+        return Err(why);
+    }
+    let result = client.get(url).send().await;
+    match result.as_ref().err().and_then(|error| Unreachable::within(error)).and_then(refused) {
+        Some(why) => Err(why),
+        None => Ok(result),
+    }
 }
 
 /// Whether the check before this one failed too.
