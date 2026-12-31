@@ -1,6 +1,7 @@
 //! The one way to a server's Docker. `LocalHost` is the server Podnest runs on. Stage 4 adds
 //! servers reached over SSH.
 
+mod apart;
 mod beside;
 mod check;
 mod exec;
@@ -17,6 +18,7 @@ use futures_util::stream::BoxStream;
 use podnest_core::{ContainerSpec, Error, LogLine, Result};
 use tokio::io::AsyncRead;
 
+pub use apart::{Apart, FILES, Files, KEPT};
 pub(crate) use beside::IMAGE as HELPER_IMAGE;
 pub use local::LocalHost;
 pub(crate) use usage::of_server;
@@ -88,6 +90,11 @@ pub trait Host: Send + Sync {
     async fn run_beside(&self, _id: &str, _command: &[String]) -> Result<ExecOutput> {
         Err(Error::NotBuiltYet)
     }
+    /// Runs a program in a container of its own, apart from all apps, and waits for it. It must end
+    /// by itself.
+    async fn run_apart(&self, _apart: &Apart) -> Result<ExecOutput> {
+        Err(Error::NotBuiltYet)
+    }
     /// Runs a command inside a running container and returns what it writes while it runs, such as
     /// a database dump. `input` is what the command reads, such as a dump to restore.
     ///
@@ -154,6 +161,10 @@ pub trait Host: Send + Sync {
     /// `Error::Conflict` while any other container is in it, even a stopped one.
     async fn remove_network(&self, _environment_id: &str, _caddy: &str) -> Result<()> {
         Err(Error::NotBuiltYet)
+    }
+    /// What images must be made for to run here, such as `linux/arm64`. `None` if Docker does not say.
+    async fn platform(&self) -> Result<Option<String>> {
+        Ok(None)
     }
     /// The disk that holds Docker's images and volumes. Fails when Docker does not answer.
     async fn disk(&self) -> Result<DiskSpace>;

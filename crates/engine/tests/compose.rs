@@ -1,7 +1,11 @@
 //! Compose projects from the file to a visitor's answer. They need Docker.
 
+mod monitoring_common;
 mod world;
 
+use std::sync::Arc;
+
+use monitoring_common::{FakeHost, GB};
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
@@ -25,7 +29,7 @@ use podnest_db::{
     testing::both,
     values::Json,
 };
-use podnest_engine::{compose, repair::repair, sites};
+use podnest_engine::{Engine, compose, repair::repair, routes::Caddy, sites, work::Work};
 use serde_json::json;
 use world::{World, docker, registry::Registry, run, runs};
 
@@ -578,6 +582,31 @@ fn an_image_cannot_name_an_address_that_only_the_server_reaches() {
         assert_eq!(deploy.state, DeployState::Failed);
         let reason = deploy.reason.unwrap();
         assert!(reason.contains("on this server itself"), "{reason}");
+    });
+}
+
+/// The last of the disk is for Podnest itself and for the apps that run.
+#[test]
+fn nothing_is_downloaded_onto_a_full_disk() {
+    run(async {
+        let mut world = World::new().await;
+        let host = FakeHost {
+            free_bytes: GB.into(),
+            usage: None.into(),
+            server_usage: Default::default(),
+            measured: 0.into(),
+            asked: 0.into(),
+        };
+        let caddy = Caddy::new("/nowhere/admin.sock".into());
+        let builder = world.engine.builder.clone();
+        let (cx, config) = (world.cx.clone(), world.config.clone());
+        world.engine = Arc::new(Engine::new(cx, config, Arc::new(host), caddy, builder));
+        world.work = Work::new(world.engine.clone());
+        let shop = Shop::new(&world, "shop", Stack::new(site("one"))).await;
+        let deploy = shop.deploy().await;
+        assert_eq!(deploy.state, DeployState::Failed);
+        let reason = deploy.reason.unwrap();
+        assert!(reason.contains("disk is almost full"), "{reason}");
     });
 }
 

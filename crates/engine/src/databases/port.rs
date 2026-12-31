@@ -19,7 +19,8 @@ pub async fn check(
         return Ok(());
     }
     let helper = ContainerSpec {
-        name: format!("port-{}", spec.name),
+        // No person can give a database a name with a "_".
+        name: format!("port_{}", spec.name),
         image: spec.image.clone(),
         command: Some(["sh", "-c", "exit 0"].map(String::from).into()),
         environment_id: spec.environment_id.clone(),

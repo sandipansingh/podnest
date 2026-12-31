@@ -1,6 +1,6 @@
 //! Gets the code of a service. New kinds of source are added here.
 
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use podnest_actions::{
     areas::services::{Found, SourceSpec},
@@ -9,13 +9,21 @@ use podnest_actions::{
 use podnest_core::{Error, Result, Secret};
 use podnest_db::kinds::SourceKind;
 use podnest_integrations::network::Reach;
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     Engine,
-    build::{Commit, fetch, is_on, newest},
+    build::{BuildRequest, Builder, Commit, Method, fetch, is_on, newest},
     git,
-    host::{Host, registry},
+    host::{
+        Host,
+        registry::{self, Way},
+    },
 };
+
+/// For the builder, while it only passes an image on.
+const DOWNLOAD_MEMORY_MB: u64 = 512;
 
 /// Downloads the ready-made image of a service under the deploy's own name, so that it can come back
 /// after the first name has moved on. Returns the port it says it listens on.
@@ -48,13 +56,57 @@ pub(crate) async fn take_image(
     name: &str,
 ) -> Result<Option<u16>> {
     let reach = reach(engine, found).await?;
-    registry::check(image, reach).await?;
-    let taken = host.take_image(image, name).await;
+    let taken = match registry::check(image, reach).await? {
+        Way::Docker => host.take_image(image, name).await,
+        Way::Builder => take_with_builder(&engine.builder, host, image, name).await,
+    };
     if reach.first_team {
         taken
     } else {
         taken.map_err(|error| registry::without_answer(error, image))
     }
+}
+
+/// Downloads an image without Docker: as a build that adds nothing to it. The builder reaches only
+/// the internet, so it does not matter where the registry sends it. If the image has ONBUILD lines,
+/// they run now, also behind the firewall.
+#[doc(hidden)]
+pub async fn take_with_builder(
+    builder: &Builder,
+    host: &dyn Host,
+    image: &str,
+    name: &str,
+) -> Result<Option<u16>> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._-/:@[]".contains(c);
+    if !image.chars().all(plain) {
+        let message = format!("\"{image}\" is not a valid name. It looks like postgres:17.");
+        return Err(Error::invalid("image", message));
+    }
+    // The builder is on Podnest's own server, and the app may run on another kind of server.
+    let platform = host.platform().await?.map(|platform| format!("--platform={platform} "));
+    let dockerfile = format!("FROM {}{image}\n", platform.unwrap_or_default());
+    let folder = tempfile::tempdir()?;
+    tokio::fs::write(folder.path().join("Dockerfile"), dockerfile).await?;
+    let request = BuildRequest {
+        source: folder.path().to_owned(),
+        root_dir: String::new(),
+        method: Method::Dockerfile { path: "Dockerfile".into() },
+        args: BTreeMap::new(),
+        env: BTreeMap::new(),
+        image: name.to_owned(),
+        memory_mb: DOWNLOAD_MEMORY_MB,
+    };
+    // Nobody reads its log. Dropping this future ends it.
+    let (log, _) = mpsc::channel(1);
+    let built = builder.build(host, &request, log, CancellationToken::new()).await;
+    let built = built.map_err(|error| match error {
+        Error::Invalid { message, .. } => {
+            let why = message.trim_start_matches("The build failed: ");
+            Error::conflict(format!("The image {image} could not be downloaded: {why}"))
+        }
+        error => error,
+    })?;
+    Ok(built.port)
 }
 
 /// Puts the files of a commit, or of the newest one, into an empty folder. A commit that is not

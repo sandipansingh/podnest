@@ -122,14 +122,13 @@ async fn a_template_is_installed_and_updated() {
         let install = "POST /templates/ghost/install";
         let new = json!({ "environment_id": environment, "name": "Blog" });
 
-        let answer = web.call(&admin, install, new.clone()).await;
-        assert!(answer.fails(409, "conflict").contains("no domain for its apps"));
-        let config = Config {
-            apps_domain: Some("apps.example.com".into()),
-            ..common::config(web.folder.path())
-        };
+        let with_domain = web.router.clone();
+        let config = Config { apps_domain: None, ..common::config(web.folder.path()) };
         let engine = EngineClient::new(&config.engine_socket);
         web.router = app(web.cx.clone(), engine, &config).0;
+        let answer = web.call(&admin, install, new.clone()).await;
+        assert!(answer.fails(409, "conflict").contains("no domain for its apps"));
+        web.router = with_domain;
 
         let answer = web.call(&admin, install, new.clone()).await;
         assert_eq!(answer.fails(400, "invalid"), "Please fill in: MAIL.");
