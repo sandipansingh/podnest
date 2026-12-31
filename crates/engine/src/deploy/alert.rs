@@ -85,5 +85,6 @@ pub(super) async fn say(
         url: dashboard.map(|domain| format!("https://{domain}/deploys/{}", row.id)),
         at_ms: cx.clock.now_ms(),
     };
-    notifications::send(tx, &*cx.clock, &place.project.team_id, &notice).await
+    let team_id = &place.project.team_id;
+    notifications::send_about(tx, &*cx.clock, team_id, Some(&row.service_id), &notice).await
 }

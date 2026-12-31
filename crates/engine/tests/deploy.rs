@@ -200,6 +200,7 @@ fn a_broken_app_never_goes_live() {
             ("FROM busybox:1.37\nRUN exit 7\n".into(), DeployState::Building, vec!["7"]),
         ];
         world.wants_messages().await;
+        world.hears_only_about(&app.id).await;
         app.env("API_KEY", "a-secret-value").await;
         let mut told_before = 0;
         let texts = [
