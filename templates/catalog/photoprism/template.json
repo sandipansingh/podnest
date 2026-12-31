@@ -1,7 +1,7 @@
 {
   "slug": "photoprism",
   "name": "Photoprism",
-  "description": "PhotoPrism is an AI-powered app for browsing, organizing, and sharing your photo library. Self-host it on your own server with Dokploy, which deploys PhotoPrism as a Docker Compose service in a few clicks.",
+  "description": "PhotoPrism is an AI-powered app for browsing, organizing, and sharing your photo library.",
   "category": "media",
   "tags": [
     "media",
@@ -34,6 +34,11 @@
     {
       "name": "ADMIN_PASSWORD",
       "value": "${admin_password}"
+    },
+    {
+      "name": "PHOTOPRISM_DATABASE_PASSWORD",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [

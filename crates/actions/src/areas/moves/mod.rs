@@ -1,0 +1,251 @@
+//! Moving an app to another server. The work itself is the job `move` in `engine`.
+
+use async_trait::async_trait;
+use podnest_core::{Error, Result, new_id};
+use podnest_db::{
+    WriteTx,
+    entities::{deploys, jobs, servers, service_servers, services, settings, volumes},
+    kinds::{JobState, ServiceKind},
+    queue::{self, JobKind, NewJob},
+    sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
+    values::Json,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::{
+    Action, Change, Cx, Ref, Risk, Target, Undo,
+    areas::{
+        backups::refuse_while_going_back,
+        deploys::{RUNNING, is_stopped, switch_group},
+        servers::{OFFLINE, WAITING},
+        services::Found,
+    },
+    register_action,
+};
+
+/// The name of the job's handler in `engine`. The payload also has `deploy_id`, the live version
+/// or null, and `server_id`, where the app goes.
+pub const HANDLER: &str = "move";
+
+/// A server that an app has left, and which still serves it for a while: visitors come there until
+/// everybody knows the new address.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Left {
+    pub server_id: String,
+    /// The version that runs there.
+    pub deploy_id: String,
+    pub until_ms: i64,
+    /// The earlier versions, whose images are only there.
+    pub earlier: Vec<String>,
+}
+
+/// The rows in `settings` end with the ID of the service, so emptying the bin removes them.
+const KEY: &str = "moved:";
+
+/// All servers that apps have left, each with the ID of its app.
+pub async fn all_left(db: &impl ConnectionTrait) -> Result<Vec<(String, Left)>> {
+    let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(KEY));
+    let mut all = Vec::new();
+    for row in rows.all(db).await? {
+        let Some(service_id) = row.key.strip_prefix(KEY) else { continue };
+        let left: Vec<Left> = read(&row)?;
+        all.extend(left.into_iter().map(|left| (service_id.to_owned(), left)));
+    }
+    Ok(all)
+}
+
+/// How many apps a server still serves although they moved away. It must not go before them.
+pub async fn left_on(db: &impl ConnectionTrait, server_id: &str) -> Result<usize> {
+    let all = all_left(db).await?;
+    Ok(all.iter().filter(|(_, left)| left.server_id == server_id).count())
+}
+
+/// The servers that one app has left.
+pub async fn left(db: &impl ConnectionTrait, service_id: &str) -> Result<Vec<Left>> {
+    let key = settings::Column::Key.eq(format!("{KEY}{service_id}"));
+    let row = settings::Entity::find().filter(key).one(db).await?;
+    row.as_ref().map_or(Ok(Vec::new()), read)
+}
+
+fn read(row: &settings::Model) -> Result<Vec<Left>> {
+    let value = row.value.as_ref().map(|value| value.0.clone()).unwrap_or_default();
+    serde_json::from_value(value).map_err(|error| Error::Internal(error.into()))
+}
+
+/// Only for `engine`.
+pub async fn save_left(tx: &WriteTx, service_id: &str, left: &[Left]) -> Result<()> {
+    let key = format!("{KEY}{service_id}");
+    settings::Entity::delete_many().filter(settings::Column::Key.eq(&key)).exec(&**tx).await?;
+    if !left.is_empty() {
+        settings::Entity::insert(settings::ActiveModel {
+            id: Set(new_id("set")),
+            key: Set(key),
+            value: Set(Some(Json(json!(left)))),
+            ..Default::default()
+        })
+        .exec_without_returning(&**tx)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Whether an app is on its way to another server.
+pub async fn is_moving(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
+    let open = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.eq(switch_group(service_id)))
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+        .all(db)
+        .await?;
+    Ok(open.iter().any(|job| job.payload.0["handler"] == HANDLER))
+}
+
+/// Moves an app to another server. It changes nothing until the app runs and answers there.
+#[derive(Serialize, Deserialize)]
+pub struct MoveService {
+    pub id: String,
+    pub server_id: String,
+    /// How long the old server goes on serving the app, because an address needs time to lead
+    /// somewhere else.
+    pub old_server_hours: u32,
+}
+
+impl MoveService {
+    /// Most answers of a name server are forgotten after an hour, and some after a day.
+    pub fn new(id: impl Into<String>, server_id: impl Into<String>) -> Self {
+        Self { id: id.into(), server_id: server_id.into(), old_server_hours: 24 }
+    }
+}
+
+register_action!(MoveService);
+
+#[async_trait]
+impl Action for MoveService {
+    const NAME: &'static str = "services.move";
+    const PERMISSION: &'static str = "services.update";
+    const RISK: Risk = Risk::Risky;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        Ok(Found::find_active(&**tx, &self.id).await?.target())
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let Found { service, place } = Found::find_active(&**tx, &self.id).await?;
+        if service.kind != ServiceKind::App {
+            return Err(Error::NotBuiltYet);
+        }
+        refuse_while_going_back(&**tx, &service.id).await?;
+        if self.old_server_hours > 168 {
+            return Err(Error::invalid("old_server_hours", "It may be at most 168, a week."));
+        }
+        let has_data = volumes::Entity::find().filter(volumes::Column::ServiceId.eq(&service.id));
+        if has_data.one(&**tx).await?.is_some() {
+            return Err(Error::conflict("This app keeps data in a volume, so it cannot move yet."));
+        }
+        let to = servers::Entity::find_by_id(&self.server_id).one(&**tx).await?;
+        let to = to
+            .filter(|to| to.team_id.as_ref().is_none_or(|team| *team == place.project.team_id))
+            .ok_or_else(|| Error::not_found("server"))?;
+        if to.id == service.server_id {
+            return Err(Error::conflict(format!("This app is already on {}.", to.name)));
+        }
+        let from = servers::Entity::find_by_id(&service.server_id).one(&**tx).await?;
+        let from = from.ok_or_else(|| Error::not_found("server"))?;
+        for server in [&from, &to] {
+            if [WAITING, OFFLINE].contains(&&*server.status) {
+                return Err(Error::conflict(format!("Podnest cannot reach {} now.", server.name)));
+            }
+        }
+        let spread = service_servers::Column::ServiceId.eq(&service.id);
+        if service_servers::Entity::find().filter(spread).one(&**tx).await?.is_some() {
+            return Err(Error::conflict(
+                "This app runs on several servers. Take it back to one server first.",
+            ));
+        }
+        let running = deploys::Entity::find()
+            .filter(deploys::Column::ServiceId.eq(&service.id))
+            .filter(deploys::Column::State.is_in(RUNNING));
+        if running.one(&**tx).await?.is_some() {
+            return Err(Error::conflict("Wait until the running deploy is over."));
+        }
+        if is_moving(&**tx, &service.id).await? {
+            return Err(Error::conflict("This app is already moving."));
+        }
+
+        let mut warnings = vec![
+            format!(
+                "Its addresses must lead to {}{}.",
+                to.name,
+                to.host.as_ref().map(|host| format!(" ({host})")).unwrap_or_default(),
+            ),
+            match self.old_server_hours {
+                0 => format!("Visitors who still come to {} find nothing.", from.name),
+                hours => format!(
+                    "For {hours} more hours it runs on both servers, because some visitors still \
+                     come to {}. There it keeps today's version. If it also does work in the \
+                     background, both do it.",
+                    from.name
+                ),
+            },
+            "Earlier versions stay behind, so you cannot go back to them after the move.".into(),
+        ];
+        if is_stopped(&**tx, &service.id).await? {
+            warnings.push(format!(
+                "It is stopped, so Podnest cannot try whether it works on {}. You see that once \
+                 someone starts it.",
+                to.name
+            ));
+        }
+        let neighbors: Vec<String> = services::Entity::find()
+            .filter(services::Column::EnvironmentId.eq(&service.environment_id))
+            .filter(services::Column::DeletedAt.is_null())
+            .filter(services::Column::ServerId.eq(&from.id))
+            .filter(services::Column::Id.ne(&service.id))
+            .all(&**tx)
+            .await?
+            .into_iter()
+            .map(|service| service.name)
+            .collect();
+        if !neighbors.is_empty() {
+            warnings.push(format!(
+                "These stay on {}, and the app can no longer reach them by their names: {}.",
+                from.name,
+                neighbors.join(", ")
+            ));
+        }
+        Ok(Change {
+            before: json!({ "server_id": from.id }),
+            after: json!({ "server_id": to.id }),
+            warnings,
+        })
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        let service = Found::find_active(&**tx, &self.id).await?.service;
+        let job = NewJob {
+            kind: JobKind::Switch,
+            payload: json!({
+                "handler": HANDLER,
+                "service_id": service.id,
+                "deploy_id": service.live_deploy_id,
+                "server_id": self.server_id,
+                "old_server_hours": self.old_server_hours,
+            }),
+            server_id: service.server_id.clone(),
+            group_key: Some(switch_group(&service.id)),
+            run_at_ms: cx.clock.now_ms(),
+        };
+        queue::enqueue(tx, job).await?;
+        let undo = Undo::Run {
+            action: Self::NAME,
+            args: json!(Self { server_id: service.server_id, ..Self::new(&service.id, "") }),
+            // If the move fails, there is nothing to undo.
+            expects: json!({ "server_id": self.server_id }),
+        };
+        Ok((Ref { id: service.id }, undo))
+    }
+}
+
+#[cfg(test)]
+mod tests;

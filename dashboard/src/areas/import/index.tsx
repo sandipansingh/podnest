@@ -7,5 +7,8 @@ export const area: Area = {
   title: 'Import',
   nav: 'none',
   Component: lazy(() => import('./Import')),
-  pages: [{ path: '/import/$importId', Component: lazy(() => import('./Result')) }],
+  pages: [
+    { path: '/import/podnest', Component: lazy(() => import('../copies/Import')) },
+    { path: '/import/$importId', Component: lazy(() => import('./Result')) },
+  ],
 }

@@ -6,7 +6,7 @@ use podnest_core::Result;
 
 use super::{Recipe, source};
 
-const DOCKERFILE: &str = "\
+pub const DOCKERFILE: &str = "\
 FROM caddy:2-alpine
 COPY --from=extra Caddyfile /etc/caddy/Caddyfile
 COPY . /site
@@ -14,7 +14,7 @@ ENV PORT=8080
 ";
 
 /// Files such as `.env` and `.git` are never shown, but `.well-known` is a public folder.
-const CADDYFILE: &str = r#"
+pub const CADDYFILE: &str = r#"
 {
 	admin off
 	auto_https off

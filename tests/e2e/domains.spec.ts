@@ -44,9 +44,10 @@ async function standIn(page: Page, serviceId: string, domains: Domain[] = []) {
     const body = request.postDataJSON()
     sent.push({ method, body })
     const index = domains.findIndex((domain) => domain.id === id)
+    const made = `dom_${domains.length}`
     if (method === 'POST') {
       domains.push({
-        id: `dom_${domains.length}`,
+        id: made,
         path: '/',
         headers: {},
         access_rules: {},
@@ -59,7 +60,7 @@ async function standIn(page: Page, serviceId: string, domains: Domain[] = []) {
     if (method === 'PATCH') Object.assign(domains[index] ?? {}, body)
     if (method === 'DELETE') domains.splice(index, 1)
     await route.fulfill({
-      json: { id: id ?? 'dom_new', audit_event_id: 'aud_1' },
+      json: { id: id ?? made, audit_event_id: 'aud_1' },
     })
   })
   return { domains, sent }
@@ -74,15 +75,15 @@ test('a domain is added, changed, removed and brought back through the real rout
   const saved = async () =>
     (await (await page.request.get(`${podnest.url}/api/v1/services/${app.id}/domains`)).json())
       .items
-  await page.getByRole('link', { name: 'Domains' }).first().click()
-  await page.getByRole('link', { name: 'Web' }).click()
-  await expect(page).toHaveURL(podnest.url + app.path)
+  await page.goto(podnest.url + app.path)
 
   await page.getByRole('button', { name: 'Add domain' }).click()
   await page.getByLabel('Domain', { exact: true }).fill('shop.example')
-  await page.getByRole('button', { name: 'Add domain' }).click()
-  await expect(page.getByText('Waiting for DNS')).toBeVisible()
-  await expect(page.getByText('must lead to this server')).toBeVisible()
+  await page.getByRole('dialog').getByRole('button', { name: 'Add domain' }).click()
+  const window = page.getByRole('dialog', { name: 'shop.example' })
+  await expect(window.getByText('Waiting for DNS')).toBeVisible()
+  await expect(window.getByText('must lead to this server')).toBeVisible()
+  await window.getByRole('button', { name: 'Close' }).click()
 
   await page.getByRole('button', { name: 'Change shop.example' }).click()
   await page.getByLabel('Port of the app').fill('8080')
@@ -109,6 +110,15 @@ test('a domain is added, changed, removed and brought back through the real rout
   await page.getByRole('button', { name: 'Undo' }).click()
   await expect(page.getByText('Leads visitors to shop.example')).toBeVisible()
   expect(await saved()).toHaveLength(2)
+
+  // All of them stand in one list, which leads to the app.
+  await page.getByRole('link', { name: 'Domains', exact: true }).first().click()
+  const table = page.getByRole('table', { name: 'Domains' })
+  await expect(table.getByRole('row')).toHaveCount(3)
+  await page.getByLabel('Find a domain or app').fill('www')
+  await expect(table.getByRole('row')).toHaveCount(2)
+  await table.getByRole('link', { name: 'Web' }).click()
+  await expect(page).toHaveURL(podnest.url + app.path)
 })
 
 test('a person adds a domain, sees what to set, and watches it go live', async ({
@@ -122,31 +132,35 @@ test('a person adds a domain, sees what to set, and watches it go live', async (
 
   await page.getByRole('button', { name: 'Add domain' }).click()
   await page.getByLabel('Domain', { exact: true }).fill('203.0.113.7')
-  await page.getByRole('button', { name: 'Add domain' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Add domain' }).click()
   await expect(page.getByText('This is an IP address')).toBeVisible()
   expect(sent).toEqual([])
 
   await page.getByLabel('Domain', { exact: true }).fill('https://Shop.example/cart')
-  await page.getByRole('button', { name: 'Add domain' }).click()
-  const row = page.getByRole('listitem').filter({ hasText: 'shop.example' }).first()
-  await expect(row.getByText('Waiting for DNS')).toBeVisible()
-  await expect(row.getByText('203.0.113.7', { exact: true })).toBeVisible()
+  await page.getByRole('dialog').getByRole('button', { name: 'Add domain' }).click()
+  const window = page.getByRole('dialog', { name: 'shop.example' })
+  await expect(window.getByText('Waiting for DNS')).toBeVisible()
+  await expect(window.getByText('203.0.113.7', { exact: true })).toBeVisible()
   expect(sent[0]?.body).toEqual({ host: 'shop.example', redirect_to: null })
-  await expect(row.getByText('podnest-team=1f0c', { exact: true })).toBeVisible()
-  await expect(row.getByText('_podnest', { exact: true })).toBeVisible()
-  await expect(row.getByRole('button', { name: 'Copy the value of the TXT record' })).toBeVisible()
+  await expect(window.getByText('podnest-team=1f0c', { exact: true })).toBeVisible()
+  await expect(window.getByText('_podnest', { exact: true })).toBeVisible()
+  await expect(window.getByLabel('Copy the value of the TXT record')).toBeVisible()
+  await window.getByText('It still does not work').click()
+  await expect(window.getByText('dig +short A shop.example')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(window).toHaveCount(0)
 
-  await row.getByText('It still does not work').click()
-  await expect(row.getByText('dig +short A shop.example')).toBeVisible()
-
-  await row.getByRole('button', { name: 'Lead www.shop.example to shop.example' }).click()
+  await page.getByRole('button', { name: 'Lead www.shop.example to shop.example' }).click()
   await expect(page.getByText('Leads visitors to shop.example')).toBeVisible()
+  await page.getByRole('button', { name: 'What to do for shop.example', exact: true }).click()
 
   for (const domain of domains) Object.assign(domain, { status: 'live', proof_record: null })
-  await expect(page.getByText('Live', { exact: true })).toHaveCount(2, {
-    timeout: 15_000,
-  })
-  await expect(page.getByText('Add this record')).toHaveCount(0)
+  await expect(window.getByText('Live', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await expect(window.getByText('Add this record')).toHaveCount(0)
+  await expect(window.getByRole('link', { name: 'Open' })).toBeVisible()
+  await window.getByRole('button', { name: 'Close' }).click()
+  // On a phone the state stands below the name, so here one of each two is hidden.
+  await expect(page.getByText('Live', { exact: true }).filter({ visible: true })).toHaveCount(2)
 })
 
 test('headers and redirects can be changed, and a domain removed', async ({ page, podnest }) => {
@@ -205,20 +219,20 @@ test('the Cloudflare Tunnel is switched on and off', async ({ page, podnest }) =
   await direct.click()
   await expect(direct).not.toBeChecked()
 
-  await page.getByLabel('I made a tunnel there myself.').check()
-  await page.getByLabel('Tunnel token').fill('not a token')
-  await page.getByRole('button', { name: 'Switch on' }).click()
-  await page.getByRole('button', { name: 'Switch on' }).last().click()
-  await expect(page.getByRole('alert')).toContainText('This is not the token of a tunnel.')
+  await page.getByRole('button', { name: 'Set up tunnel' }).click()
+  const window = page.getByRole('dialog', { name: 'Set up a Cloudflare Tunnel' })
+  await expect(window).toContainText('does not connect within 2 minutes')
+  await window.getByRole('button', { name: 'I made a tunnel myself' }).click()
+  await window.getByLabel('Tunnel token').fill('not a token')
+  await window.getByRole('button', { name: 'Switch on' }).click()
+  await expect(window.getByRole('alert')).toContainText('This is not the token of a tunnel.')
 
-  await page.getByLabel('Podnest, with an API token.').check()
-  await expect(page.getByRole('alert')).toHaveCount(0)
-  await page.getByLabel('API token', { exact: true }).fill('a-secret-token')
-  await page.getByRole('button', { name: 'Switch on' }).click()
-  await expect(page.getByRole('dialog')).toContainText('does not connect within 2 minutes')
-  await page.getByRole('button', { name: 'Switch on' }).last().click()
+  await window.getByRole('button', { name: 'Podnest sets it up' }).click()
+  await expect(window.getByRole('alert')).toHaveCount(0)
+  await window.getByLabel('API token', { exact: true }).fill('a-secret-token')
+  await window.getByRole('button', { name: 'Switch on' }).click()
   await expect(page.getByText('Connecting', { exact: true })).toBeVisible()
-  await expect(page.getByText('Podnest looks after the tunnel')).toBeVisible()
+  await expect(page.getByText('Podnest adds them')).toBeVisible()
   await expect(page.locator('body')).not.toContainText('a-secret-token')
 
   await page.getByRole('button', { name: 'Switch off' }).click()
@@ -237,7 +251,7 @@ test('the login gate of an app is switched on, undone and switched off', async (
       .on
   await page.goto(podnest.url + app.path)
   const gate = page.getByRole('region', { name: 'Login gate' })
-  await expect(gate.getByText('everyone who knows an address')).toBeVisible()
+  await expect(gate.getByText('Everyone can open this app')).toBeVisible()
 
   await gate.getByRole('button', { name: 'Switch the gate on' }).click()
   await expect(page.getByRole('dialog')).toContainText('up to an hour')
@@ -246,17 +260,17 @@ test('the login gate of an app is switched on, undone and switched off', async (
 
   await gate.getByRole('button', { name: 'Switch the gate on' }).click()
   await page.getByRole('button', { name: 'Switch on', exact: true }).click()
-  await expect(gate.getByText('only people of your team')).toBeVisible()
+  await expect(gate.getByText('Only your team can open this app')).toBeVisible()
   expect(await isOn()).toBe(true)
 
   await page.getByRole('button', { name: 'Undo' }).click()
-  await expect(gate.getByText('everyone who knows an address')).toBeVisible()
+  await expect(gate.getByText('Everyone can open this app')).toBeVisible()
   expect(await isOn()).toBe(false)
 
   await gate.getByRole('button', { name: 'Switch the gate on' }).click()
   await page.getByRole('button', { name: 'Switch on', exact: true }).click()
   await gate.getByRole('button', { name: 'Switch the gate off' }).click()
   await page.getByRole('button', { name: 'Switch off', exact: true }).click()
-  await expect(gate.getByText('everyone who knows an address')).toBeVisible()
+  await expect(gate.getByText('Everyone can open this app')).toBeVisible()
   expect(await isOn()).toBe(false)
 })

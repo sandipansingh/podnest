@@ -36,6 +36,16 @@
       "name": "webhook_verify_token",
       "make": "password",
       "length": 32
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "PASSWORD",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [
@@ -49,7 +59,7 @@
   "files": [
     {
       "path": "config.toml",
-      "content": "[app]\nname = \"Whatomate\"\nenvironment = \"staging\"\ndebug = false\nencryption_key = \"${encryption_key}\"\n\n[server]\nhost = \"0.0.0.0\"\nport = 8080\nread_timeout = 30\nwrite_timeout = 30\nbase_path = \"\"\nallowed_origins = \"\"\n\n[database]\nhost = \"db\"\nport = 5432\nuser = \"whatomate\"\npassword = \"whatomate\"\nname = \"whatomate\"\nssl_mode = \"disable\"\nmax_open_conns = 25\nmax_idle_conns = 5\nconn_max_lifetime = 300\n\n[redis]\nhost = \"redis\"\nport = 6379\nusername = \"\"\npassword = \"\"\ndb = 0\ntls = false\n\n[jwt]\nsecret = \"${jwt_secret}\"\naccess_expiry_mins = 15\nrefresh_expiry_days = 1\n\n[storage]\ntype = \"local\"\nlocal_path = \"./uploads\"\n\n[whatsapp]\nwebhook_verify_token = \"${webhook_verify_token}\"\napi_version = \"v24.0\"\nbase_url = \"https://graph.facebook.com\"\n\n[default_admin]\nemail = \"admin@admin.com\"\npassword = \"admin\"\nfull_name = \"Admin\"\n"
+      "content": "[app]\nname = \"Whatomate\"\nenvironment = \"staging\"\ndebug = false\nencryption_key = \"${encryption_key}\"\n\n[server]\nhost = \"0.0.0.0\"\nport = 8080\nread_timeout = 30\nwrite_timeout = 30\nbase_path = \"\"\nallowed_origins = \"\"\n\n[database]\nhost = \"db\"\nport = 5432\nuser = \"whatomate\"\npassword = \"${POSTGRES_PASSWORD}\"\nname = \"whatomate\"\nssl_mode = \"disable\"\nmax_open_conns = 25\nmax_idle_conns = 5\nconn_max_lifetime = 300\n\n[redis]\nhost = \"redis\"\nport = 6379\nusername = \"\"\npassword = \"\"\ndb = 0\ntls = false\n\n[jwt]\nsecret = \"${jwt_secret}\"\naccess_expiry_mins = 15\nrefresh_expiry_days = 1\n\n[storage]\ntype = \"local\"\nlocal_path = \"./uploads\"\n\n[whatsapp]\nwebhook_verify_token = \"${webhook_verify_token}\"\napi_version = \"v24.0\"\nbase_url = \"https://graph.facebook.com\"\n\n[default_admin]\nemail = \"admin@admin.com\"\npassword = \"${PASSWORD}\"\nfull_name = \"Admin\"\n"
     }
   ]
 }

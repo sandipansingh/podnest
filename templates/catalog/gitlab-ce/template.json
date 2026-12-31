@@ -1,7 +1,7 @@
 {
   "slug": "gitlab-ce",
   "name": "GitLab CE",
-  "description": "GitLab CE is a platform for Git repositories, CI/CD, and project management. Self-host it on your own server with Dokploy, which deploys GitLab CE as a Docker Compose service in a few clicks.",
+  "description": "GitLab CE is a platform for Git repositories, CI/CD, and project management.",
   "category": "git",
   "tags": [
     "git",

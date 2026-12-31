@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ImportItem } from '../../api/schema'
-import { countInWords, previewOf, readForm, sort, startedOf } from './found'
+import { countInWords, previewOf, readForm, rulesInWords, sort, startedOf } from './found'
 
 const item = (change: Partial<ImportItem>): ImportItem => ({
   kind: 'app',
@@ -95,4 +95,15 @@ describe('the form', () => {
       },
     })
   })
+})
+
+it('tells what a site had for its visitors', () => {
+  const none = { allow_ips: [], block_ips: [], headers: {}, pages: {} }
+  expect(rulesInWords(none)).toEqual([])
+  const rules = { ...none, allow_ips: ['10.0.0.0/8'], headers: { 'X-A': '1' }, pages: { 404: 9 } }
+  expect(rulesInWords(rules)).toEqual([
+    'Only visitors from these addresses get in: 10.0.0.0/8',
+    'Each answer has the header X-A: 1',
+    'It has own pages for: 404',
+  ])
 })

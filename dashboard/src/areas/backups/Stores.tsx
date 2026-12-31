@@ -1,13 +1,17 @@
+import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { BackupStore, Provider, ProviderField, StoreKind } from '../../api/schema'
-import { Button, Empty, Field, Load, Problem, Screen } from '../../ui'
+import { Button, Field, Load, Problem, Screen } from '../../ui'
 import { offerUndo } from '../../ui/changes'
 import { Check, Select, TextArea } from '../../ui/fields'
+import { Table } from '../../ui/Table'
+import { Tile } from '../../ui/Tile'
+import { FormWindow, IconButton, Named } from '../teams/parts'
 import { useRefresh, useStoreKinds, useStores } from './data'
+import { Tabs } from './parts'
 import { useTeams } from './teams'
-import { Form, Item, List, Tabs } from './parts'
 import {
   type Values,
   changedSettings,
@@ -26,100 +30,125 @@ export default function Stores() {
   return (
     <Screen
       title="Where backups are kept"
+      about="A place outside this server keeps them safe when the server is lost."
       actions={
         stores.data &&
-        !adding &&
-        teams.length > 0 && <Button onClick={() => setAdding(true)}>Add a place</Button>
+        kinds.data &&
+        teams.length > 0 && (
+          <Button onClick={() => setAdding(true)}>
+            <Plus size={16} />
+            Add a place
+          </Button>
+        )
       }
     >
       <Tabs />
-      {adding && (
-        <Load query={kinds}>
-          {(found) => (
-            <NewStore
-              // A folder of the server is only for those who control the server.
-              kinds={found.filter(({ id }) => id !== 'local' || can('servers.mount'))}
-              teams={teams}
-              close={() => setAdding(false)}
-            />
-          )}
-        </Load>
-      )}
+      <Problem error={kinds.error} />
       <Load query={stores}>
-        {(items) =>
-          items.length === 0 ? (
-            <Empty>There is no place for backups yet.</Empty>
-          ) : (
-            <List>
-              {items.map((store) => (
-                <Row key={store.id} store={store} kinds={kinds.data ?? []} />
-              ))}
-            </List>
-          )
-        }
+        {(items) => <StoreTable stores={items} kinds={kinds.data ?? []} />}
       </Load>
+      {adding && kinds.data && (
+        <NewStore
+          // A folder of the server is only for those who control the server.
+          kinds={kinds.data.filter(({ id }) => id !== 'local' || can('servers.mount'))}
+          teams={teams}
+          close={() => setAdding(false)}
+        />
+      )}
     </Screen>
   )
 }
 
-function Row({ store, kinds }: { store: BackupStore; kinds: Provider[] }) {
-  const [editing, setEditing] = useState(false)
+function StoreTable({ stores, kinds }: { stores: BackupStore[]; kinds: Provider[] }) {
+  const [editing, setEditing] = useState<BackupStore>()
   const can = useCan()
   const refresh = useRefresh()
-  const kind = kinds.find(({ id }) => id === store.kind)
+  const kindOf = (store: BackupStore) => kinds.find(({ id }) => id === store.kind)
   const remove = api.useMutation('delete', '/backup-stores/{id}', {
-    onSuccess: async (answer) => {
-      offerUndo(`${store.name} was deleted.`, answer)
+    onSuccess: async (answer, { params }) => {
+      const store = stores.find(({ id }) => id === params.path.id)
+      offerUndo(`${store?.name ?? 'The place'} was deleted.`, answer)
       await refresh('/backup-stores')
     },
   })
-  if (editing && kind) {
-    return (
-      <Item>
-        <EditStore store={store} kind={kind} close={() => setEditing(false)} />
-      </Item>
-    )
-  }
+  const kind = editing && kindOf(editing)
   return (
-    <Item
-      actions={
-        <>
-          {kind &&
-            can('backups.update', store) &&
-            (store.kind !== 'local' || can('servers.mount')) && (
-              <Button
-                look="plain"
-                aria-label={`Change ${store.name}`}
-                onClick={() => setEditing(true)}
-              >
-                Change
-              </Button>
-            )}
-          {can('backups.delete', store) && (
-            <Button
-              look="plain"
-              aria-label={`Delete ${store.name}`}
-              disabled={remove.isPending}
-              onClick={() => remove.mutate({ params: { path: { id: store.id } } })}
-            >
-              Delete
-            </Button>
-          )}
-        </>
-      }
-    >
-      <p className="font-medium">{store.name}</p>
-      <p className="text-muted">{kind?.name ?? store.kind}</p>
-      <dl className="text-muted">
-        {store.settings.map(({ name, secret, value }) => (
-          <div key={name} className="flex flex-wrap gap-x-2">
-            <dt>{kind?.fields.find(({ id }) => id === name)?.name ?? name}:</dt>
-            <dd>{secret ? 'saved' : value}</dd>
-          </div>
-        ))}
-      </dl>
+    <>
       <Problem error={remove.error} />
-    </Item>
+      <Table
+        label="Places for backups"
+        rows={stores}
+        id={({ id }) => id}
+        empty="There is no place for backups yet."
+        columns={[
+          {
+            title: 'Place',
+            cell: (store) => (
+              <Named
+                icon={<Tile name={store.name} size="small" />}
+                about={
+                  <>
+                    {kindOf(store)?.name ?? store.kind}
+                    <span className="block pt-1 md:hidden">
+                      <Saved store={store} kind={kindOf(store)} />
+                    </span>
+                  </>
+                }
+              >
+                {store.name}
+              </Named>
+            ),
+          },
+          {
+            title: 'Settings',
+            wideOnly: true,
+            cell: (store) => <Saved store={store} kind={kindOf(store)} />,
+          },
+        ]}
+        actions={(store) => (
+          <>
+            {kindOf(store) &&
+              can('backups.update', store) &&
+              (store.kind !== 'local' || can('servers.mount')) && (
+                <IconButton
+                  icon={Pencil}
+                  label={`Change ${store.name}`}
+                  onClick={() => setEditing(store)}
+                />
+              )}
+            {can('backups.delete', store) && (
+              <IconButton
+                icon={Trash2}
+                label={`Delete ${store.name}`}
+                disabled={remove.isPending}
+                onClick={() => remove.mutate({ params: { path: { id: store.id } } })}
+              />
+            )}
+          </>
+        )}
+      />
+      {editing && kind && (
+        <EditStore store={editing} kind={kind} close={() => setEditing(undefined)} />
+      )}
+    </>
+  )
+}
+
+/** What is filled in. A secret one only says that it is saved. */
+function Saved({ store, kind }: { store: BackupStore; kind: Provider | undefined }) {
+  return (
+    <span className="flex flex-wrap gap-x-5 gap-y-1">
+      {store.settings.map(({ name, secret, value }) => (
+        <span key={name} className="flex flex-wrap gap-x-2">
+          <span className="text-muted">
+            {kind?.fields.find(({ id }) => id === name)?.name ?? name}
+          </span>
+          <span className={secret ? '' : 'font-mono text-[13px] leading-[21px] wrap-anywhere'}>
+            {secret ? 'saved' : value}
+          </span>
+        </span>
+      ))}
+    </span>
   )
 }
 
@@ -144,9 +173,14 @@ function NewStore(props: {
   })
   if (!kind) return <Problem error={new Error('This server knows no places for backups.')} />
   return (
-    <Form
-      label="Add a place"
-      submit={() => {
+    <FormWindow
+      title="Add a place"
+      action="Add"
+      pending={create.isPending || !team}
+      error={create.error}
+      fields={shown(kind)}
+      close={close}
+      send={() => {
         if (!team) return
         const settings = newSettings(kind.fields, values)
         create.mutate({ body: { team_id: team, kind: kind.id as StoreKind, name, settings } })
@@ -207,9 +241,7 @@ function NewStore(props: {
           change={(value) => setValues({ ...values, [field.id]: value })}
         />
       ))}
-      <Problem error={create.error} fields={shown(kind)} />
-      <Buttons action="Add" disabled={create.isPending || !team} close={close} />
-    </Form>
+    </FormWindow>
   )
 }
 
@@ -237,7 +269,15 @@ function EditStore(props: { store: BackupStore; kind: Provider; close: () => voi
     })
   }
   return (
-    <Form label={`Change ${store.name}`} submit={submit}>
+    <FormWindow
+      title={`Change ${store.name}`}
+      action="Save"
+      pending={change.isPending}
+      error={change.error}
+      fields={shown(kind)}
+      send={submit}
+      close={close}
+    >
       <Field
         label="Name"
         name="name"
@@ -284,9 +324,7 @@ function EditStore(props: { store: BackupStore; kind: Provider; close: () => voi
           </div>
         )
       })}
-      <Problem error={change.error} fields={shown(kind)} />
-      <Buttons action="Save" disabled={change.isPending} close={close} />
-    </Form>
+    </FormWindow>
   )
 }
 
@@ -321,18 +359,5 @@ function Setting(props: {
       autoComplete={field.secret ? 'new-password' : 'off'}
       onChange={(event) => change(event.target.value)}
     />
-  )
-}
-
-function Buttons(props: { action: string; disabled: boolean; close: () => void }) {
-  return (
-    <div className="flex gap-2">
-      <Button type="submit" disabled={props.disabled}>
-        {props.action}
-      </Button>
-      <Button look="plain" onClick={props.close}>
-        Cancel
-      </Button>
-    </div>
   )
 }

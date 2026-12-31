@@ -60,6 +60,11 @@
     {
       "name": "BACKGROUND_NUM_WORKERS",
       "value": "2"
+    },
+    {
+      "name": "API_KEY",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [

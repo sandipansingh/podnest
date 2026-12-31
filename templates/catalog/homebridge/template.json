@@ -1,7 +1,7 @@
 {
   "slug": "homebridge",
   "name": "Homebridge",
-  "description": "Homebridge is a tool that brings Apple HomeKit support to smart home devices that don't support it natively. Self-host it on your own server with Dokploy, which deploys Homebridge as a Docker Compose service in a few clicks.",
+  "description": "Homebridge is a tool that brings Apple HomeKit support to smart home devices that don't support it natively.",
   "category": "iot",
   "tags": [
     "iot",

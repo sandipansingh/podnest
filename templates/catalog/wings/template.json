@@ -56,5 +56,6 @@
       "path": "etc/config.yml",
       "content": "debug: false\nuuid: ReplaceConfig\ntoken_id: ReplaceConfig\ntoken: ReplaceConfig\napi:\n  host: 0.0.0.0\n  port: 8443 # Warning, panel must have 443 as daemon port, while here it should should be 8443, FQDN in Coolify for this service should be https://*:8443\n  ssl:\n    enabled: false\n    cert: ReplaceConfig\n    key: ReplaceConfig\n  upload_limit: 100\nsystem:\n  data: /var/lib/pterodactyl/volumes\n  sftp:\n    bind_port: 2022\nallowed_mounts: []\nremote: ''\n"
     }
-  ]
+  ],
+  "fixed": true
 }
