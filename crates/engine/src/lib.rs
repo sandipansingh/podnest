@@ -7,6 +7,7 @@ mod engine;
 pub mod host;
 pub mod monitoring;
 pub mod network;
+pub mod purge;
 pub mod repair;
 pub mod routes;
 pub mod saml;
