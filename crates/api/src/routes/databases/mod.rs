@@ -144,6 +144,8 @@ pub enum DatabaseState {
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct DatabaseOverview {
     pub engine: String,
+    /// True if it is a file that apps open themselves, such as SQLite
+    pub is_file: bool,
     pub engine_name: String,
     pub version: String,
     pub state: DatabaseState,
@@ -162,6 +164,7 @@ impl From<databases::Overview> for DatabaseOverview {
         };
         Self {
             engine: found.engine,
+            is_file: found.is_file,
             engine_name: found.engine_name,
             version: found.version,
             state,

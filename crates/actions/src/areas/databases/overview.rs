@@ -104,6 +104,8 @@ pub enum State {
 #[derive(Clone, Debug)]
 pub struct Overview {
     pub engine: String,
+    /// Apps open a file, and there is no server to connect to.
+    pub is_file: bool,
     pub engine_name: String,
     pub version: String,
     pub state: State,
@@ -158,6 +160,7 @@ pub async fn overviews(
         found.insert(
             row.service_id,
             Overview {
+                is_file: input::engine(&row.engine).is_ok_and(|engine| engine.is_file()),
                 engine_name: name.map_or_else(|| row.engine.clone(), |kind| kind.name.to_owned()),
                 engine: row.engine,
                 version: row.version,

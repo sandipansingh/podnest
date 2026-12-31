@@ -1916,6 +1916,10 @@
           "engine_name": {
             "type": "string"
           },
+          "is_file": {
+            "description": "True if it is a file that apps open themselves, such as SQLite",
+            "type": "boolean"
+          },
           "problem": {
             "description": "Why the last change failed",
             "type": [
@@ -1932,6 +1936,7 @@
         },
         "required": [
           "engine",
+          "is_file",
           "engine_name",
           "version",
           "state"
