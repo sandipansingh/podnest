@@ -155,7 +155,9 @@ test('a person adds a domain, sees what to set, and watches it go live', async (
   await page.getByRole('button', { name: 'What to do for shop.example', exact: true }).click()
 
   for (const domain of domains) Object.assign(domain, { status: 'live', proof_record: null })
-  await expect(window.getByText('Live', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await expect(window.getByText('Live', { exact: true })).toBeVisible({
+    timeout: 15_000,
+  })
   await expect(window.getByText('Add this record')).toHaveCount(0)
   await expect(window.getByRole('link', { name: 'Open' })).toBeVisible()
   await window.getByRole('button', { name: 'Close' }).click()
@@ -222,7 +224,9 @@ test('the Cloudflare Tunnel is switched on and off', async ({ page, podnest }) =
   await expect(direct).not.toBeChecked()
 
   await page.getByRole('button', { name: 'Set up tunnel' }).click()
-  const window = page.getByRole('dialog', { name: 'Set up a Cloudflare Tunnel' })
+  const window = page.getByRole('dialog', {
+    name: 'Set up a Cloudflare Tunnel',
+  })
   await expect(window).toContainText('does not connect within 2 minutes')
   await window.getByRole('button', { name: 'I made a tunnel myself' }).click()
   await window.getByLabel('Tunnel token').fill('not a token')
@@ -295,12 +299,20 @@ test('the domains page says whether each deploy gets its own address', async ({
   await expect(part.getByText('Connect your DNS account to give every deploy')).toBeVisible()
   await expect(part.getByRole('link', { name: 'Connect DNS account' })).toBeVisible()
 
-  certificate = { ...certificate, state: 'failed', problem: 'The token may not change this zone.' }
+  certificate = {
+    ...certificate,
+    state: 'failed',
+    problem: 'The token may not change this zone.',
+  }
   await page.reload()
   await expect(part.getByText('The token may not change this zone.')).toBeVisible()
 
   // The old certificate still works while its renewal fails.
-  certificate = { ...certificate, state: 'ready', expires_at: Date.UTC(2027, 2, 30, 12) }
+  certificate = {
+    ...certificate,
+    state: 'ready',
+    expires_at: Date.UTC(2027, 2, 30, 12),
+  }
   await page.reload()
   await expect(part.getByText('On', { exact: true })).toBeVisible()
   await expect(part.getByText('2027')).toBeVisible()
@@ -392,4 +404,64 @@ test('Podnest creates the DNS records of a domain only after a click, and remove
   expect(sent).toEqual(['POST', 'POST', 'DELETE'])
   Object.assign(domains[0] ?? {}, { dns_account: null })
   await expect(account).toHaveCount(0)
+})
+
+test('a star gets its certificate only after a click, and can stop using the account', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  const app = await makeApp(page, podnest.url)
+  await page.goto(podnest.url + app.path)
+
+  // The real routes: it is added, and no DNS account holds it.
+  await page.getByRole('button', { name: 'Add domain' }).click()
+  await page.getByLabel('Domain', { exact: true }).fill('a.*.example')
+  await page.getByRole('dialog').getByRole('button', { name: 'Add domain' }).click()
+  await expect(page.getByText('Write one name here, without a *.')).toBeVisible()
+  await page.getByLabel('Domain', { exact: true }).fill('*.Shop.example')
+  await page.getByRole('dialog').getByRole('button', { name: 'Add domain' }).click()
+  const window = page.getByRole('dialog', { name: '*.shop.example' })
+  const part = window.getByRole('region', { name: 'Certificate' })
+  await expect(part.getByText('It needs the DNS account that holds shop.example')).toBeVisible()
+  await expect(part.getByRole('link', { name: 'Connect a DNS account' })).toBeVisible()
+  await expect(window.getByText('Podnest gets the certificate for HTTPS')).toHaveCount(0)
+  await window.getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByRole('link', { name: '*.shop.example' })).toHaveCount(0)
+  await expect(page.getByText('Needs a DNS account')).toBeVisible()
+
+  // The rest needs a real DNS account, so it is shown.
+  const star = {
+    account: 'Our DNS',
+    state: 'possible',
+    expires_at: null as number | null,
+  }
+  const one = {
+    id: 'dom_a',
+    host: '*.shop.example',
+    status: 'waiting_for_certificate',
+    star_certificate: star,
+  }
+  await standIn(page, app.id, [{ path: '/', headers: {}, access_rules: {}, ...one }])
+  const sent: string[] = []
+  await page.route(`**/api/v1/services/${app.id}/domains/dom_a/certificate`, async (route) => {
+    sent.push(route.request().method())
+    star.state = sent.length === 1 ? 'working' : 'possible'
+    await route.fulfill({ json: { id: 'dom_a', audit_event_id: 'aud_1' } })
+  })
+  await page.reload()
+  await page.getByRole('button', { name: /(Details|What to do) for \*\.shop\.example/ }).click()
+  await expect(part.getByText('TXT record at _acme-challenge.shop.example')).toBeVisible()
+  expect(sent).toEqual([])
+  await part.getByRole('button', { name: 'Get the certificate through Our DNS' }).click()
+  await expect(part.getByText('Podnest gets it through Our DNS')).toBeVisible()
+
+  Object.assign(star, { state: 'made', expires_at: Date.UTC(2027, 2, 30, 12) })
+  await expect(part.getByText('renews it before')).toContainText('2027', {
+    timeout: 15_000,
+  })
+  await part.getByRole('button', { name: 'Stop using Our DNS' }).click()
+  await page.getByRole('button', { name: 'Throw away' }).click()
+  await expect(part.getByRole('button', { name: 'Get the certificate' })).toBeVisible()
+  expect(sent).toEqual(['POST', 'DELETE'])
 })

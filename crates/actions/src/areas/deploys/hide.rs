@@ -82,7 +82,8 @@ fn add_forms(hidden: &mut Vec<String>, value: &str) {
     hidden.push(value.to_owned());
 }
 
-/// The secret env vars that a deploy was started with. They never change, so asking once is enough.
+/// The secret env vars that a deploy was started with. The address of a connected database can change
+/// when it starts again, so ask again for each new container.
 ///
 /// After an error of these two, the lines must not be shown.
 pub async fn hidden_of_deploy(cx: &Cx, id: &str) -> Result<Hidden> {

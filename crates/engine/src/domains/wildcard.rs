@@ -1,4 +1,5 @@
-//! Gets one certificate for all addresses of the apps domain and renews it.
+//! Gets one certificate for all names below a domain and renews it: for the apps domain, and in
+//! `star.rs` for the domains of people.
 //!
 //! Let's Encrypt gives such a certificate only to somebody who can change the DNS of the domain.
 //! So this needs a DNS account that the first team connected. Podnest does it by itself, because
@@ -81,29 +82,33 @@ impl Default for Acme {
 
 /// What only `engine` may read.
 #[derive(Default, Serialize, Deserialize)]
-struct Kept {
+pub(super) struct Kept {
+    /// Its row in `settings`.
+    #[serde(skip)]
+    row: String,
     /// The account at `directory`, with its private key.
-    account: Option<Value>,
-    directory: String,
-    certificate: Option<Made>,
+    pub account: Option<Value>,
+    pub directory: String,
+    pub certificate: Option<Made>,
     /// DNS records that must be removed. Saved before they are written, so that none stays if
     /// `engine` is stopped.
-    challenges: Vec<Challenge>,
+    pub challenges: Vec<Challenge>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-struct Made {
+pub(super) struct Made {
+    /// All names below this one, which is the apps domain or a person's.
     apps_domain: String,
-    chain: String,
+    pub chain: String,
     #[serde(with = "podnest_core::secret::for_sealing")]
-    key: Secret,
+    pub key: Secret,
     renew_at: i64,
     expires_at: i64,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Challenge {
-    connection_id: String,
+pub(super) struct Challenge {
+    pub connection_id: String,
     zone_id: String,
     zone: String,
     name: String,
@@ -112,7 +117,7 @@ struct Challenge {
 
 impl Made {
     /// Caddy needs some time to get single certificates before this one ends.
-    fn is_good(&self, domain: &str, now: i64) -> bool {
+    pub fn is_good(&self, domain: &str, now: i64) -> bool {
         self.apps_domain == domain && self.expires_at - BEFORE_IT_ENDS > now
     }
 }
@@ -125,7 +130,7 @@ fn needs_one(engine: &Engine) -> Option<&String> {
 
 /// Gets the certificate, or a new one when it gets old.
 pub async fn look_after_wildcard(engine: &Arc<Engine>) -> Result<()> {
-    let (cx, now) = (&engine.cx, engine.cx.clock.now_ms());
+    let cx = &engine.cx;
     let Some(domain) = needs_one(engine) else {
         return Ok(());
     };
@@ -134,8 +139,20 @@ pub async fn look_after_wildcard(engine: &Arc<Engine>) -> Result<()> {
     if accounts.is_empty() && before.is_none() {
         return Ok(());
     }
-    let mut state = before.unwrap_or_default();
-    let mut kept = load(cx).await?;
+    let kept = load(cx, WILDCARD).await?;
+    look_after(engine, domain, &accounts, before.unwrap_or_default(), kept, None).await
+}
+
+/// Without a server, all of them get to know what is new.
+pub(super) async fn look_after(
+    engine: &Engine,
+    domain: &str,
+    accounts: &[rows::Model],
+    mut state: Wildcard,
+    mut kept: Kept,
+    server_id: Option<&str>,
+) -> Result<()> {
+    let (cx, now) = (&engine.cx, engine.cx.clock.now_ms());
     let made = kept.certificate.clone().filter(|made| made.is_good(domain, now));
     if made.is_none() && state.expires_at.take().is_some() {
         if state.failed == 0 {
@@ -143,15 +160,15 @@ pub async fn look_after_wildcard(engine: &Arc<Engine>) -> Result<()> {
             state.next_try_at = now;
         }
         save(cx, &state, &kept).await?;
-        apply_everywhere(engine).await?;
+        apply_at(engine, server_id).await?;
     }
     if let Some(made) = made.as_ref().filter(|made| now < made.renew_at) {
         if !kept.challenges.is_empty() && now >= state.next_try_at {
-            remove_the_rest(cx, &accounts, made, &mut state, &mut kept).await?;
+            remove_the_rest(cx, accounts, made, &mut state, &mut kept).await?;
         }
         return Ok(());
     }
-    let tried = fingerprint(&accounts, domain);
+    let tried = fingerprint(accounts, domain);
     if state.tried == tried && now < state.next_try_at {
         return Ok(());
     }
@@ -163,7 +180,7 @@ pub async fn look_after_wildcard(engine: &Arc<Engine>) -> Result<()> {
     state.expires_at = made.map(|made| made.expires_at);
     save(cx, &state, &kept).await?;
 
-    match renew(engine, domain, &accounts, &state, &mut kept).await {
+    match renew(engine, domain, accounts, &state, &mut kept).await {
         Ok(made) => {
             let all_removed = kept.challenges.is_empty();
             state = Wildcard {
@@ -183,10 +200,13 @@ pub async fn look_after_wildcard(engine: &Arc<Engine>) -> Result<()> {
     }
     save(cx, &state, &kept).await?;
     // Also after a failure, because the old certificate may have ended.
-    apply_everywhere(engine).await
+    apply_at(engine, server_id).await
 }
 
-async fn apply_everywhere(engine: &Engine) -> Result<()> {
+async fn apply_at(engine: &Engine, server_id: Option<&str>) -> Result<()> {
+    if let Some(id) = server_id {
+        return engine.apply_routes(id).await;
+    }
     for server in servers::Entity::find().all(engine.cx.db.read()).await? {
         // The check of the server sends it again when it answers.
         if let Err(error) = engine.apply_routes(&server.id).await {
@@ -233,7 +253,8 @@ pub(crate) async fn certificate(engine: &Engine, server_id: &str) -> Result<Opti
     {
         return Ok(None);
     }
-    let made = load(&engine.cx).await?.certificate.filter(|made| made.is_good(domain, now));
+    let made =
+        load(&engine.cx, WILDCARD).await?.certificate.filter(|made| made.is_good(domain, now));
     let Some(made) = made else { return Ok(None) };
     match facts(&made.chain) {
         Ok(facts) => {
@@ -247,7 +268,7 @@ pub(crate) async fn certificate(engine: &Engine, server_id: &str) -> Result<Opti
 }
 
 /// 15 minutes, then twice as long each time, up to a day.
-fn pause(failed: u32) -> i64 {
+pub(super) fn pause(failed: u32) -> i64 {
     ((15 * MINUTE) << (failed - 1).min(7)).min(24 * HOUR)
 }
 
@@ -517,7 +538,7 @@ impl Challenge {
 
 /// Removes the DNS records of earlier tries. One that cannot be removed now stays in the list: an
 /// account that no longer works must not stop another one from getting the certificate.
-async fn clean_up(
+pub(super) async fn clean_up(
     cx: &Cx,
     accounts: &[rows::Model],
     state: &Wildcard,
@@ -543,31 +564,30 @@ async fn remove(cx: &Cx, row: &rows::Model, old: &Challenge) -> Result<()> {
     provider.remove(&zone, &old.record()).await
 }
 
-fn place() -> String {
-    format!("settings.value_sealed:{WILDCARD}")
+fn place(row: &str) -> String {
+    format!("settings.value_sealed:{row}")
 }
 
-async fn load(cx: &Cx) -> Result<Kept> {
-    let row = settings::Entity::find()
-        .filter(settings::Column::Key.eq(WILDCARD))
-        .one(cx.db.read())
-        .await?;
-    let Some(sealed) = row.and_then(|row| row.value_sealed) else { return Ok(Kept::default()) };
-    let opened = cx.secrets.open(sealed.as_str(), &place()).ok();
-    let kept = opened.and_then(|text| serde_json::from_slice(&text).ok());
+pub(super) async fn load(cx: &Cx, key: &str) -> Result<Kept> {
+    let nothing = || Kept { row: key.to_owned(), ..Kept::default() };
+    let row =
+        settings::Entity::find().filter(settings::Column::Key.eq(key)).one(cx.db.read()).await?;
+    let Some(sealed) = row.and_then(|row| row.value_sealed) else { return Ok(nothing()) };
+    let opened = cx.secrets.open(sealed.as_str(), &place(key)).ok();
+    let kept = opened.and_then(|text| serde_json::from_slice::<Kept>(&text).ok());
     // The sites must go on without it. The reason could quote the private key.
-    Ok(kept.unwrap_or_else(|| {
-        tracing::error!("the saved certificate of the apps domain cannot be read");
-        Kept::default()
+    Ok(kept.map(|kept| Kept { row: key.to_owned(), ..kept }).unwrap_or_else(|| {
+        tracing::error!("the saved certificate in {key} cannot be read");
+        nothing()
     }))
 }
 
-async fn save(cx: &Cx, state: &Wildcard, kept: &Kept) -> Result<()> {
-    let sealed = cx.secrets.seal(&serde_json::to_vec(kept).internal()?, &place())?;
+pub(super) async fn save(cx: &Cx, state: &Wildcard, kept: &Kept) -> Result<()> {
+    let sealed = cx.secrets.seal(&serde_json::to_vec(kept).internal()?, &place(&kept.row))?;
     let tx = cx.db.begin_write().await?;
     settings::Entity::insert(settings::ActiveModel {
         id: Set(new_id("set")),
-        key: Set(WILDCARD.to_owned()),
+        key: Set(kept.row.clone()),
         value: Set(Some(Json(json!(state)))),
         value_sealed: Set(Some(sealed.into())),
     })
