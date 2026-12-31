@@ -374,7 +374,7 @@ async fn data_that_two_services_use_stays_together() {
                 service_id: Set(service_id.into()),
                 name: Set("Orders".into()),
                 mount_path: Set("/orders".into()),
-                kind: Set(VolumeKind::Folder),
+                kind: Set(VolumeKind::Database),
                 marker_id: Set(Some(of.into())),
                 deleted_at: Set(None),
             })
@@ -384,9 +384,11 @@ async fn data_that_two_services_use_stays_together() {
             tx.commit().await.unwrap();
         };
         folder(&shop.app, "svc_database").await;
-        assert!(shop.refused("two").await.contains("another service"));
-        folder("svc_other", &shop.app).await;
-        assert!(shop.refused("two").await.contains("other apps use"));
+        assert!(shop.refused("two").await.contains("folder of a database"));
+        let all = services::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        let mail = all.iter().find(|one| one.name == "Mail").unwrap();
+        folder(&mail.id, &shop.app).await;
+        assert!(shop.refused("two").await.contains("Other apps have"));
     })
     .await;
 }

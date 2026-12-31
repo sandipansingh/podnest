@@ -151,20 +151,21 @@ pub async fn last_move(db: &impl ConnectionTrait, service_id: &str) -> Result<La
 pub async fn refuse_shared(db: &impl ConnectionTrait, service_id: &str) -> Result<()> {
     let folders = || {
         volumes::Entity::find()
-            .filter(volumes::Column::Kind.ne(VolumeKind::Volume))
+            .filter(volumes::Column::Kind.eq(VolumeKind::Database))
             .filter(volumes::Column::DeletedAt.is_null())
     };
     let its_own = folders().filter(volumes::Column::ServiceId.eq(service_id));
     if its_own.one(db).await?.is_some() {
         return Err(Error::conflict(
-            "It uses the folder of another service on this server. Take that folder away first.",
+            "It has the folder of a database, which is a file on this server. Take the folder away \
+             first, under Volumes.",
         ));
     }
     // In such a row, this is the ID of the service that has the data.
     let of_others = folders().filter(volumes::Column::MarkerId.eq(service_id));
     if of_others.one(db).await?.is_some() {
         return Err(Error::conflict(
-            "Its data is a folder that other apps use on this server. Take it away from them first.",
+            "Other apps have the folder of this database on this server. Take it away from them first.",
         ));
     }
     Ok(())
