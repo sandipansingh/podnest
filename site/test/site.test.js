@@ -38,7 +38,7 @@ test('a feature is called working only with proof', () => {
 });
 
 test('the pages exist', () => {
-  for (const path of ['', ...['status', 'features', 'requirements', 'how-it-works', 'security', 'contributing'].map((name) => `docs/${name}`)]) {
+  for (const path of ['', 'docs', ...['status', 'features', 'requirements', 'how-it-works', 'security', 'contributing'].map((name) => `docs/${name}`)]) {
     assert.ok(existsSync(join(dist, path, 'index.html')), `missing page /${path}`);
   }
 });
