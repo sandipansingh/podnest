@@ -16,7 +16,7 @@ test('a person chooses who can open an app', async ({ page, podnest }, info) => 
   await expect(page.getByRole('heading', { name: 'Queue', level: 1 })).toBeVisible()
 
   const choice = page.getByLabel('Who can open it')
-  const save = page.getByRole('button', { name: 'Save', exact: true })
+  const save = page.getByRole('button', { name: 'Save settings' })
   const details = page.getByRole('region', { name: 'Details' })
 
   await tab(page, 'Settings').click()
