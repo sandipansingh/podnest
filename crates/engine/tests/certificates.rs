@@ -1,0 +1,213 @@
+//! Certificates that people bring, up to the one that a visitor's browser sees. They need Docker.
+
+mod world;
+
+use std::time::Duration;
+
+use podnest_actions::areas::{
+    domains::ChangeDomain,
+    site_rules::certificates::{CreateCertificate, ReplaceCertificate, facts},
+};
+use podnest_actions::testing::Team;
+use podnest_core::Secret;
+use podnest_db::{
+    entities::{certificates, domains},
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+};
+use podnest_engine::routes::{Caddy, Certificate, Tls};
+use rcgen::{CertificateParams, CustomExtension, KeyPair};
+use tokio::{net::TcpListener, time::sleep};
+use world::{World, docker, run};
+
+const HOST: &str = "www.shop.test";
+
+struct Made {
+    chain: String,
+    key: Secret,
+    der: Vec<u8>,
+}
+
+fn made(names: &[&str], extension: Option<CustomExtension>) -> Made {
+    let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+    let mut params = CertificateParams::new(names).unwrap();
+    params.custom_extensions.extend(extension);
+    let key = KeyPair::generate().unwrap();
+    let signed = params.self_signed(&key).unwrap();
+    Made { chain: signed.pem(), key: key.serialize_pem().into(), der: signed.der().to_vec() }
+}
+
+/// The certificate that a visitor gets.
+async fn seen(world: &World, host: &str) -> Vec<u8> {
+    let port = world.caddy_at(443);
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .resolve(host, port)
+        .danger_accept_invalid_certs(true)
+        .tls_info(true)
+        .build()
+        .unwrap();
+    for _ in 0..60 {
+        if let Ok(answer) = client.get(format!("https://{host}:{}/", port.port())).send().await {
+            let info = answer.extensions().get::<reqwest::tls::TlsInfo>().unwrap();
+            return info.peer_certificate().unwrap().to_vec();
+        }
+        sleep(Duration::from_millis(250)).await;
+    }
+    panic!("{host} has no certificate");
+}
+
+async fn team_of(world: &World, id: &str, team_id: &str) {
+    let tx = world.cx.db.begin_write().await.unwrap();
+    let row = certificates::Entity::find_by_id(id).one(&*tx).await.unwrap().unwrap();
+    let mut row = row.into_active_model();
+    row.team_id = Set(team_id.to_owned());
+    row.update(&*tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// The names that Caddy got certificates for by itself.
+fn automatic(world: &World) -> String {
+    let find = "find /data/caddy/certificates -name '*.crt' 2>/dev/null || true";
+    docker(&["exec", &world.caddy(), "sh", "-c", find])
+}
+
+#[test]
+fn visitors_get_the_certificate_that_a_person_chose() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push_text("hello");
+        app.deploy().await;
+        app.domain(HOST).await;
+        world.engine.apply_routes("srv_local").await.unwrap();
+        let first = made(&["*.shop.test"], None);
+        let new = CreateCertificate::new(
+            world.team.id.clone(),
+            "Shop".into(),
+            first.chain.clone(),
+            first.key.clone(),
+        );
+        let id = world.act(new).await.id;
+        assert_ne!(seen(&world, HOST).await, first.der, "nobody chose it yet");
+
+        let rows = domains::Entity::find().all(world.cx.db.read()).await.unwrap();
+        let mut choose = ChangeDomain::new(&rows[0].id);
+        choose.certificate_id = Some(Some(id.clone()));
+        world.act(choose).await;
+        world.finish().await;
+        assert_eq!(seen(&world, HOST).await, first.der);
+        assert_ne!(seen(&world, "shop.apps.test").await, first.der);
+        assert_eq!(world.visit(HOST, "/").await.unwrap(), (200, "hello".into()));
+
+        // Caddy keeps its config for a restart, and the key with it. Only its own user may read it.
+        let key = first.key.expose().lines().nth(1).unwrap();
+        let files = "find /config /data /etc /tmp /run /var /home /root -type f";
+        let look =
+            format!("{files} -exec grep -qF -- '{key}' {{}} \\; -exec stat -c '%a %n' {{}} \\;");
+        let found = docker(&["exec", "-u", "0", &world.caddy(), "sh", "-c", &look]);
+        assert_eq!(found.trim(), "600 /config/caddy/autosave.json");
+        assert!(!docker(&["logs", &world.caddy()]).contains(key));
+
+        // A second name has it from the start, so Caddy asks nobody for one.
+        app.domain("new.shop.test").await;
+        let rows = domains::Entity::find().all(world.cx.db.read()).await.unwrap();
+        for row in &rows {
+            let mut choose = ChangeDomain::new(&row.id);
+            choose.certificate_id = Some(Some(id.clone()));
+            world.act(choose).await;
+        }
+        world.finish().await;
+
+        let newer = made(&["*.shop.test"], None);
+        world.act(ReplaceCertificate::new(id.clone(), newer.chain, newer.key)).await;
+        world.finish().await;
+        assert_eq!(seen(&world, HOST).await, newer.der);
+
+        // Another team's certificate must not be shown to the visitors of this team.
+        let mine = world.team.id.clone();
+        let other = Team::add(&world.cx, "other").await;
+        team_of(&world, &id, &other.id).await;
+        world.engine.apply_routes("srv_local").await.unwrap();
+        assert_ne!(seen(&world, HOST).await, newer.der);
+
+        team_of(&world, &id, &mine).await;
+        world.engine.apply_routes("srv_local").await.unwrap();
+        assert_eq!(seen(&world, HOST).await, newer.der);
+
+        // Once it ended, visitors get one that Podnest gets by itself.
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let row = certificates::Entity::find_by_id(&id).one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        row.expires_at = Set(world.cx.clock.now_ms());
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        world.engine.apply_routes("srv_local").await.unwrap();
+        assert_ne!(seen(&world, HOST).await, newer.der);
+    });
+}
+
+/// Where to ask about a certificate, as it is written inside one.
+fn asks(url: &str) -> CustomExtension {
+    let part = |tag: u8, content: &[u8]| {
+        let size = u8::try_from(content.len()).unwrap();
+        assert!(size < 128);
+        [&[tag, size], content].concat()
+    };
+    let way = |last: u8| {
+        let kind = part(6, &[0x2b, 6, 1, 5, 5, 7, 0x30, last]);
+        part(0x30, &[kind, part(0x86, url.as_bytes())].concat())
+    };
+    let all = part(0x30, &[way(1), way(2)].concat());
+    CustomExtension::from_oid_content(&[1, 3, 6, 1, 5, 5, 7, 1, 1], all)
+}
+
+#[test]
+fn caddy_leaves_out_what_it_cannot_read_and_asks_nobody_about_the_rest() {
+    run(async {
+        let world = World::new().await;
+        let listener = TcpListener::bind("0.0.0.0:0").await.unwrap();
+        let format = "{{range .NetworkSettings.Networks}}{{.Gateway}} {{end}}";
+        let gateways = docker(&["inspect", "-f", format, &world.caddy()]);
+        let gateway = gateways.split_whitespace().next().unwrap();
+        let url = format!("http://{gateway}:{}/", listener.local_addr().unwrap().port());
+
+        let good = made(&["good.test"], Some(asks(&url)));
+        let own = |id: &str, chain: &str| Certificate {
+            id: id.into(),
+            chain: chain.into(),
+            key: good.key.clone(),
+            facts: facts(&good.chain).unwrap(),
+        };
+        let all = vec![
+            own("crt_empty", ""),
+            own("crt_good", &good.chain),
+            own("crt_other", &made(&["good.test"], None).chain),
+        ];
+        let site = podnest_engine::routes::Site {
+            host: "good.test".into(),
+            path: None,
+            to: podnest_engine::routes::SiteTarget::Redirect("other.test".into()),
+            headers: Default::default(),
+            gate: None,
+            rules: Default::default(),
+        };
+        let caddy = Caddy::new(world.config.caddy_socket.clone()).with_container(world.caddy());
+        caddy.apply_with(&[site], &Tls::Internal, all).await.unwrap();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .resolve("good.test", world.caddy_at(443))
+            .danger_accept_invalid_certs(true)
+            .tls_info(true)
+            .build()
+            .unwrap();
+        let answer =
+            client.get(format!("https://good.test:{}/", world.caddy_at(443).port())).send().await;
+        let answer = answer.unwrap();
+        let info = answer.extensions().get::<reqwest::tls::TlsInfo>().unwrap();
+        assert_eq!(info.peer_certificate().unwrap(), good.der);
+        let asked = tokio::time::timeout(Duration::from_secs(3), listener.accept()).await;
+        assert!(asked.is_err(), "Caddy asked an address that is written in the certificate");
+        assert!(!automatic(&world).contains("good.test"), "it got another one");
+    });
+}

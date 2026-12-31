@@ -8,7 +8,8 @@ use std::{collections::BTreeMap, net::Ipv4Addr};
 
 pub use caddy::Caddy;
 pub(crate) use config::{HERE, literal, not_in_a_cdn, static_page};
-use podnest_actions::areas::site_rules::Rules;
+use podnest_actions::areas::site_rules::{Rules, certificates::Facts};
+use podnest_core::Secret;
 
 /// One address and what visitors get there.
 #[derive(Clone, Debug)]
@@ -54,7 +55,17 @@ pub struct StaticPage {
     pub refresh_seconds: Option<u32>,
 }
 
-/// Where certificates come from.
+/// One that a person brought. Caddy uses it for every site whose name is in it.
+#[derive(Clone, Debug)]
+pub struct Certificate {
+    pub id: String,
+    /// As PEM, like the key.
+    pub chain: String,
+    pub key: Secret,
+    pub facts: Facts,
+}
+
+/// Where the other certificates come from.
 #[derive(Clone, Debug)]
 pub enum Tls {
     /// Let's Encrypt. With an email address also ZeroSSL, if Let's Encrypt fails.

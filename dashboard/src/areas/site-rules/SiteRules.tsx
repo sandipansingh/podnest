@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useId, useState } from 'react'
+import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { EditSiteRules, Project, Service, SiteRules as Rules } from '../../api/schema'
@@ -6,6 +6,8 @@ import { Button, Field, Load, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { focus, Select, TextArea } from '../../ui/fields'
 import { useRefresh } from '../projects/data'
+import { Certificates } from './Certificates'
+import { read, Section } from './parts'
 import { headersOf, linesOf, textOf } from './rules'
 
 /** Who gets in at an app, and what visitors see instead of it. */
@@ -38,6 +40,7 @@ export default function SiteRules({ app, project }: { app: Service; project: Pro
           )
         }}
       </Load>
+      <Certificates app={app} project={project} />
     </div>
   )
 }
@@ -55,25 +58,6 @@ function useSave(app: Service, done?: () => void) {
   })
   const send = (body: EditSiteRules) => save.mutate({ params: { path: { id: app.id } }, body })
   return { send, error: save.error, pending: save.isPending, reset: save.reset }
-}
-
-function Section(props: { title: string; about: string; children: ReactNode }) {
-  const id = useId()
-  return (
-    <section aria-labelledby={id} className="flex max-w-lg flex-col items-stretch gap-3">
-      <h2 id={id} className="font-medium">
-        {props.title}
-      </h2>
-      <p className="text-muted">{props.about}</p>
-      {props.children}
-    </section>
-  )
-}
-
-const read = (event: FormEvent<HTMLFormElement>) => {
-  event.preventDefault()
-  const form = new FormData(event.currentTarget)
-  return (name: string) => String(form.get(name) ?? '')
 }
 
 function Maintenance({ app, rules, mayEdit }: Part) {

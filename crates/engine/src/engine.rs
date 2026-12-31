@@ -11,6 +11,7 @@ use crate::{
     repair::Memory,
     routes::{Caddy, Tls},
     servers::{Places, Servers},
+    site_rules::certificates,
     sites,
     tunnel::{Follower, Tunnel},
 };
@@ -91,7 +92,8 @@ impl Engine {
         let gated = sites.iter().filter_map(|site| site.gate.clone()).collect();
         self.servers.let_ask(server_id, gated).await?;
         let tls = self.tls(server_id).await?;
-        self.caddy(server_id).await?.apply(&sites, &tls).await
+        let certificates = certificates::of(self, &sites).await?;
+        self.caddy(server_id).await?.apply_with(&sites, &tls, certificates).await
     }
 
     pub(crate) async fn tls(&self, server_id: &str) -> Result<Tls> {

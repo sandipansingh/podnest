@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::{gate::APPLY, services::Found},
+    areas::{gate::APPLY, services::Found, site_rules::certificates},
     register_action,
 };
 
@@ -78,7 +78,19 @@ impl CreateDomain {
             port: self.port,
             redirect_to: self.redirect_to.clone(),
             headers: self.headers.clone(),
+            certificate_id: self.certificate_id.clone(),
         })
+    }
+
+    /// The certificate may be gone since the domain was removed. Then it gets one by itself.
+    async fn checked(&self, tx: &WriteTx, found: &Found) -> Result<Wanted> {
+        let mut wanted = self.wanted()?;
+        if let Some(id) = &wanted.certificate_id
+            && certificates::find(&**tx, id).await?.is_none()
+        {
+            wanted.certificate_id = None;
+        }
+        wanted.checked(tx, found).await
     }
 }
 
@@ -100,7 +112,7 @@ impl Action for CreateDomain {
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let found = Found::find_active(&**tx, &self.service_id).await?;
         has_visitors(found.service.kind)?;
-        let wanted = self.wanted()?.checked(tx).await?;
+        let wanted = self.checked(tx, &found).await?;
         let there = domains::Entity::find().filter(domains::Column::Host.eq(&*wanted.host));
         for there in there.all(&**tx).await? {
             if let Some(error) = taken(tx, &there, &found).await? {
@@ -112,7 +124,7 @@ impl Action for CreateDomain {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let found = Found::find_active(&**tx, &self.service_id).await?;
-        let wanted = self.wanted()?.checked(tx).await?;
+        let wanted = self.checked(tx, &found).await?;
         let expects = wanted.describe();
         domains::Entity::insert(domains::ActiveModel {
             id: Set(self.id.clone()),
@@ -121,7 +133,7 @@ impl Action for CreateDomain {
             path: Set(wanted.path),
             port: Set(wanted.port),
             redirect_to: Set(wanted.redirect_to),
-            certificate_id: Set(self.certificate_id.clone()),
+            certificate_id: Set(wanted.certificate_id),
             headers: Set(Json(json!(wanted.headers))),
             access_rules: Set(Json(self.access_rules.clone())),
             status: Set(WAITING.to_owned()),
@@ -148,11 +160,21 @@ pub struct ChangeDomain {
     pub redirect_to: Option<Option<String>>,
     /// Replaces all of them.
     pub headers: Option<BTreeMap<String, String>>,
+    /// `Some(None)` goes back to a certificate that Podnest gets by itself.
+    #[serde(default, deserialize_with = "or_null", skip_serializing_if = "Option::is_none")]
+    pub certificate_id: Option<Option<String>>,
 }
 
 impl ChangeDomain {
     pub fn new(id: impl Into<String>) -> Self {
-        Self { id: id.into(), path: None, port: None, redirect_to: None, headers: None }
+        Self {
+            id: id.into(),
+            path: None,
+            port: None,
+            redirect_to: None,
+            headers: None,
+            certificate_id: None,
+        }
     }
 
     fn wanted(&self, now: &domains::Model) -> Wanted {
@@ -163,6 +185,7 @@ impl ChangeDomain {
             port: self.port.unwrap_or(now.port),
             redirect_to: self.redirect_to.clone().unwrap_or(now.redirect_to),
             headers: self.headers.clone().unwrap_or(now.headers),
+            certificate_id: self.certificate_id.clone().unwrap_or(now.certificate_id),
         }
     }
 }
@@ -182,14 +205,15 @@ impl Action for ChangeDomain {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let row = find(tx, &self.id).await?;
-        let after = self.wanted(&row).checked(tx).await?.describe();
+        let found = Found::find_active(&**tx, &row.service_id).await?;
+        let after = self.wanted(&row).checked(tx, &found).await?.describe();
         Ok(Change { before: Wanted::of(&row).describe(), after, warnings: Vec::new() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let row = find(tx, &self.id).await?;
         let found = Found::find_active(&**tx, &row.service_id).await?;
-        let (before, wanted) = (Wanted::of(&row), self.wanted(&row).checked(tx).await?);
+        let (before, wanted) = (Wanted::of(&row), self.wanted(&row).checked(tx, &found).await?);
         let mut args = before.describe();
         args["id"] = json!(self.id);
         let expects = wanted.describe();
@@ -198,8 +222,13 @@ impl Action for ChangeDomain {
         row.port = Set(wanted.port);
         row.redirect_to = Set(wanted.redirect_to);
         row.headers = Set(Json(json!(wanted.headers)));
+        row.certificate_id = Set(wanted.certificate_id);
         row.update(&**tx).await?;
         tell_engine(cx, tx, APPLY, &found).await?;
+        if self.certificate_id.is_some() {
+            // The person sees soon whether it can be used.
+            tell_engine(cx, tx, LOOK, &found).await?;
+        }
         Ok((Ref { id: self.id.clone() }, Undo::Run { action: Self::NAME, args, expects }))
     }
 }
@@ -269,6 +298,7 @@ struct Wanted {
     port: Option<i64>,
     redirect_to: Option<String>,
     headers: BTreeMap<String, String>,
+    certificate_id: Option<String>,
 }
 
 impl Wanted {
@@ -279,6 +309,7 @@ impl Wanted {
             port: row.port,
             redirect_to: row.redirect_to.clone(),
             headers: serde_json::from_value(row.headers.0.clone()).unwrap_or_default(),
+            certificate_id: row.certificate_id.clone(),
         }
     }
 
@@ -289,12 +320,13 @@ impl Wanted {
             "port": self.port,
             "redirect_to": self.redirect_to,
             "headers": self.headers,
+            "certificate_id": self.certificate_id,
         })
     }
 
     /// `engine` sends all sites to Caddy at once, so one that Caddy refuses would hold up every
     /// change of every app. Whatever passes here has to be fine there.
-    async fn checked(mut self, tx: &WriteTx) -> Result<Self> {
+    async fn checked(mut self, tx: &WriteTx, found: &Found) -> Result<Self> {
         names::check_path(&self.path)?;
         names::check_headers(&self.headers)?;
         if self.port.is_some_and(|port| !(1..=65535).contains(&port)) {
@@ -315,6 +347,9 @@ impl Wanted {
                 return Err(Error::invalid("redirect_to", message));
             }
             self.redirect_to = Some(to);
+        }
+        if let Some(id) = &self.certificate_id {
+            certificates::check_for(&**tx, id, &found.place.project.team_id, &self.host).await?;
         }
         Ok(self)
     }
@@ -360,7 +395,7 @@ async fn target(tx: &WriteTx, id: &str) -> Result<Target> {
     Ok(Found::find_active(&**tx, &row.service_id).await?.place.target("domain", id))
 }
 
-async fn tell_engine(cx: &Cx, tx: &WriteTx, handler: &str, found: &Found) -> Result<()> {
+pub(super) async fn tell_engine(cx: &Cx, tx: &WriteTx, handler: &str, found: &Found) -> Result<()> {
     let job = NewJob {
         kind: if handler == LOOK { JobKind::Check } else { JobKind::Update },
         payload: json!({ "handler": handler, "service_id": found.service.id }),
