@@ -231,12 +231,13 @@ async fn look(engine: &Engine, row: &deploys::Model, now: i64) -> Result<()> {
         .await?;
     let tried = tried.iter().find(|job| job.payload.0["instead_of"] == *row.id);
     match tried.map(|job| job.state) {
-        None | Some(JobState::Canceled) => {}
+        // It ends without a word if the moment was bad, such as during a move. This one is good.
+        None | Some(JobState::Canceled | JobState::Done) => {}
         Some(JobState::Failed) => {
             return stays(engine, row, &found.place, &why, "going back failed").await;
         }
         // It is on its way.
-        Some(_) => return Ok(()),
+        Some(JobState::Waiting | JobState::Running) => return Ok(()),
     }
     if !can_open(&old) {
         let reason = "the version before is not on the server any more";

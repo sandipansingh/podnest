@@ -72,7 +72,8 @@ pub struct Service {
     /// A person stopped it
     #[serde(default)]
     pub stopped: bool,
-    /// If set, new deploys do not go live by themselves. Only the very first one does.
+    /// If set, new deploys do not go live by themselves. Only the very first one does, if it is not from
+    /// a push.
     pub auto_deploy_paused_at: Option<i64>,
     /// Only while they are paused
     #[serde(default, skip_serializing_if = "Option::is_none")]

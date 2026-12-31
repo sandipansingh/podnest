@@ -5,13 +5,16 @@ use std::collections::HashSet;
 use podnest_core::{Result, created_at_ms};
 use podnest_db::{
     entities::{deploys, services},
+    kinds::DeployTrigger,
     sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect},
 };
 
-/// Whether new versions wait for a person. The very first one does not: there is nothing else that
-/// visitors could see.
-pub fn holds_new_versions(service: &services::Model) -> bool {
-    service.auto_deploy_paused_at.is_some() && service.live_deploy_id.is_some()
+/// Whether this new version waits until a person lets automatic deploys go on. The very first one
+/// does not if somebody asked for it, because visitors have nothing else to see. A push asks for
+/// nothing: an imported app may still run in its old place, with the same database.
+pub fn holds(service: &services::Model, deploy: &deploys::Model) -> bool {
+    let asked = matches!(deploy.trigger, DeployTrigger::Manual | DeployTrigger::Api);
+    service.auto_deploy_paused_at.is_some() && (service.live_deploy_id.is_some() || !asked)
 }
 
 /// Those of these services that are paused because somebody went back to an earlier version. The

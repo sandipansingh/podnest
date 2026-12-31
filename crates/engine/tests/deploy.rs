@@ -582,12 +582,21 @@ fn an_app_gets_the_file_of_a_database() {
 
 /// An imported app can be paused from the start. Its visitors have nothing else to see.
 #[test]
-fn the_first_version_goes_live_although_deploys_are_paused() {
+fn the_first_version_of_a_person_goes_live_although_deploys_are_paused() {
     run(async {
         let world = World::new().await;
         let app = world.app("shop").await;
-        app.paused().await;
-        app.set("before_live_command", json!("true")).await;
+        world.pause(&app.id).await;
+        app.push_text("version zero");
+        let zero = world.pushed(&app.id).await;
+        assert_eq!(zero.state, DeployState::Ready, "{:?}", zero.reason);
+        assert_eq!(app.live().await, None, "nobody asked for it");
+        app.set("before_live_command", json!("echo looking")).await;
+        let zero = world.pushed(&app.id).await;
+        assert_eq!(zero.state, DeployState::Failed);
+        assert!(!world.log(&zero.id).await.contains(&"looking".to_owned()));
+        assert_eq!(app.live().await, None);
+
         app.push_text("version one");
         let one = app.deploy().await;
         assert_eq!(one.state, DeployState::Ready, "{:?}", one.reason);

@@ -38,7 +38,7 @@ use podnest_db::{
         build_logs, deploys, domains, env_vars, environments, jobs, notification_targets,
         request_logs, services,
     },
-    kinds::{JobState, ScopeType, ServiceKind, SourceKind},
+    kinds::{DeployTrigger, JobState, ScopeType, ServiceKind, SourceKind},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
     values::Json,
 };
@@ -404,6 +404,17 @@ impl World {
             .collect()
     }
 
+    /// Deploys the newest commit as a push does.
+    pub async fn pushed(&self, service_id: &str) -> deploys::Model {
+        self.remember_images(service_id);
+        let mut action = CreateDeploy::new(service_id, None);
+        action.trigger = DeployTrigger::Push;
+        let id = self.act(action).await.id;
+        self.finish().await;
+        self.deploy(&id).await
+    }
+
+    /// Automatic deploys are paused from now on. Before the first deploy it is like an import.
     pub async fn pause(&self, service_id: &str) {
         let tx = self.cx.db.begin_write().await.unwrap();
         services::Entity::update_many()
@@ -532,11 +543,6 @@ impl App<'_> {
     /// A site that shows this text.
     pub fn push_text(&self, text: &str) -> String {
         self.push(&[("Dockerfile", SITE), ("www/index.html", text)])
-    }
-
-    /// Automatic deploys are paused from the start, as after an import.
-    pub async fn paused(&self) {
-        self.world.pause(&self.id).await;
     }
 
     /// Asks for a deploy of the newest commit. It runs with the next `finish`.

@@ -43,7 +43,7 @@ use crate::{
 
 pub use address::{Addresses, WAKE, Waking, can_open, must_sleep, wake};
 pub use hide::{Hidden, hidden_of_deploy, hidden_of_service};
-pub use paused::{holds_new_versions, went_back};
+pub use paused::{holds, went_back};
 pub use power::{POWER, RestartApp, StartApp, StopApp, is_stopped, set_stopped, stopped_apps};
 pub use undo::{UNDO, UndoDeploy};
 

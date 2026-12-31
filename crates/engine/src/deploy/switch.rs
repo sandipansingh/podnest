@@ -3,7 +3,7 @@
 
 use podnest_actions::areas::{
     backups::refuse_while_going_back,
-    deploys::{RUNNING, holds_new_versions, is_stopped, set_stopped},
+    deploys::{RUNNING, holds, is_stopped, set_stopped},
     services::Found,
     spread::{ask, copies_of},
 };
@@ -47,7 +47,7 @@ pub(crate) enum Who<'a> {
     Chosen,
     /// Not if the live one is newer.
     Newer,
-    /// Also not while automatic deploys are paused, unless nothing is live yet.
+    /// Also not while automatic deploys are paused, see `holds`.
     Automatic,
     /// Only while this one is live, and the app is not stopped.
     InsteadOf(&'a str),
@@ -95,7 +95,7 @@ async fn save(engine: &Engine, tx: &WriteTx, id: &str, who: Who<'_>) -> Result<(
     let live = match who {
         Who::Chosen => true,
         Who::Newer => newer,
-        Who::Automatic => newer && !holds_new_versions(&service),
+        Who::Automatic => newer && !holds(&service, &row),
         Who::InsteadOf(other) => {
             service.live_deploy_id.as_deref() == Some(other)
                 && !is_stopped(&**tx, &service.id).await?

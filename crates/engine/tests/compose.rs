@@ -228,11 +228,14 @@ fn a_project_goes_live_changes_and_goes_back() {
 }
 
 #[test]
-fn the_first_version_goes_live_although_deploys_are_paused() {
+fn the_first_version_of_a_person_goes_live_although_deploys_are_paused() {
     run(async {
         let world = World::new().await;
         let shop = Shop::new(&world, "shop", shop("version one")).await;
         world.pause(&shop.id).await;
+        let zero = world.pushed(&shop.id).await;
+        assert_eq!(zero.state, DeployState::Ready, "{:?}", zero.reason);
+        assert_eq!(shop.live().await, None, "nobody asked for it");
         let first = shop.works().await;
         assert_eq!(shop.live().await.as_ref(), Some(&first.id));
         assert_eq!(shop.visit("/").await, ok("version one"));

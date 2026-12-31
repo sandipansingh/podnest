@@ -9008,7 +9008,7 @@
             "items": {
               "properties": {
                 "auto_deploy_paused_at": {
-                  "description": "If set, new deploys do not go live by themselves. Only the very first one does.",
+                  "description": "If set, new deploys do not go live by themselves. Only the very first one does, if it is not from\na push.",
                   "format": "int64",
                   "type": [
                     "integer",
@@ -11192,7 +11192,7 @@
       "Service": {
         "properties": {
           "auto_deploy_paused_at": {
-            "description": "If set, new deploys do not go live by themselves. Only the very first one does.",
+            "description": "If set, new deploys do not go live by themselves. Only the very first one does, if it is not from\na push.",
             "format": "int64",
             "type": [
               "integer",

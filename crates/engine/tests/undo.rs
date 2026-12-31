@@ -5,7 +5,7 @@ mod world;
 use std::time::{Duration, Instant};
 
 use podnest_actions::areas::{
-    deploys::{StopApp, UndoDeploy},
+    deploys::{StartApp, StopApp, UndoDeploy},
     request_logs::SetRequestLogs,
 };
 use podnest_db::{
@@ -171,5 +171,21 @@ fn the_new_version_stays_when_going_back_is_off_or_not_safe() {
         world.act(StopApp { id: app.id.clone() }).await;
         assert_eq!(look(&fifth).await, None);
         assert_eq!(world.told_of("deploy.undone").await.len(), 0);
+
+        // The first try came at a bad moment and did nothing, so there is a second one.
+        world.act(StartApp { id: app.id.clone() }).await;
+        let action = UndoDeploy {
+            deploy_id: fifth.id.clone(),
+            back_to: fourth.id.clone(),
+            why: "Errors.".into(),
+        };
+        world.act(action).await;
+        world.set_live(&app.id, &fourth.id).await;
+        world.finish().await;
+        world.set_live(&app.id, &fifth.id).await;
+        watch(&world.engine).await.unwrap();
+        world.finish().await;
+        assert_eq!(app.live().await.as_ref(), Some(&fourth.id));
+        assert_eq!(world.told_of("deploy.undone").await.len(), 1);
     }));
 }
