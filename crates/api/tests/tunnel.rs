@@ -19,7 +19,9 @@ async fn the_tunnel_is_switched_on_and_off() {
     both(|db| async move {
         let (web, team) = Web::with_team(db).await;
         let owner = web.session(&team.owner).await;
-        let off = json!({ "on": false, "through": null, "state": "off", "problems": [] });
+        let off = json!({
+            "on": false, "through": null, "state": "off", "problems": [], "open_when_away": false
+        });
         assert_eq!(web.call(&owner, &line("GET"), Value::Null).await.is(200), off);
 
         let login = json!({ "api_token": "cf-secret" });
@@ -30,9 +32,15 @@ async fn the_tunnel_is_switched_on_and_off() {
         assert!(!reply.text.contains("cf-secret"));
         // `engine` has not looked yet.
         let on = json!({
-            "on": true, "through": "account", "state": "connecting", "problems": []
+            "on": true, "through": "account", "state": "connecting", "problems": [],
+            "open_when_away": false
         });
         assert_eq!(reply.is(200), on);
+
+        web.call(&owner, &line("PATCH"), json!({ "open_when_away": true })).await.is(200);
+        let reply = web.call(&owner, &line("GET"), Value::Null).await.is(200);
+        assert_eq!(reply["open_when_away"], true);
+        web.call(&owner, &line("PATCH"), json!({ "open_when_away": false })).await.is(200);
 
         web.call(&owner, &line("DELETE"), Value::Null).await.is(200);
         assert_eq!(web.call(&owner, &line("GET"), Value::Null).await.is(200), off);
@@ -86,9 +94,12 @@ async fn only_the_first_teams_owner_may_use_it() {
         let other = Team::add(&web.cx, "other").await;
         let stranger = web.session(&other.owner).await;
         let member = web.session(&team.member).await;
-        for (method, body) in
-            [("GET", Value::Null), ("PUT", json!({ "api_token": "a" })), ("DELETE", Value::Null)]
-        {
+        for (method, body) in [
+            ("GET", Value::Null),
+            ("PUT", json!({ "api_token": "a" })),
+            ("PATCH", json!({ "open_when_away": true })),
+            ("DELETE", Value::Null),
+        ] {
             web.call(&stranger, &line(method), body.clone()).await.fails(404, "not_found");
             if method != "GET" {
                 web.call(&member, &line(method), body).await.fails(403, "forbidden");

@@ -169,9 +169,9 @@ impl<'a> Server<'a> {
                 Err(_) => engine.outside.dns.addresses(&host).await.unwrap_or_default(),
             },
         };
-        let certificates = match engine.tls() {
+        let certificates = match engine.tls(id).await? {
             Tls::Public { .. } | Tls::Internal => Some(caddy.certificates().await?),
-            Tls::Tunnel { .. } | Tls::Off => None,
+            Tls::Tunnel { .. } | Tls::TunnelAway(_) | Tls::Off => None,
         };
         Ok(Self {
             engine,

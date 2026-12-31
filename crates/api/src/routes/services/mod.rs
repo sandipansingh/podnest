@@ -1,6 +1,7 @@
 //! Services: apps, databases, Compose stacks and one-click services, with their settings.
 
 mod domains;
+mod logs;
 
 use std::collections::BTreeMap;
 
@@ -19,7 +20,7 @@ use podnest_actions::{
         services::{AppSettings, ChangeService, CreateService, DeleteService, Found, SourceSpec},
     },
 };
-use podnest_core::{Error, LogLine, Secret, created_at_ms};
+use podnest_core::{Error, Secret, created_at_ms};
 use podnest_db::{
     entities::{env_vars, services},
     kinds::{ScopeType, ServiceKind, VolumeKind},
@@ -225,6 +226,7 @@ pub fn routes() -> Routes {
     Routes::new()
         .read(routes!(list))
         .read(routes!(read))
+        .read(routes!(logs::logs))
         .change::<CreateService>(routes!(create))
         .change::<ChangeService>(routes!(change))
         .change::<DeleteService>(routes!(delete))
@@ -233,7 +235,6 @@ pub fn routes() -> Routes {
         .change::<StartDatabase>(routes!(start))
         .planned([
             later::change::<MoveService, Id>(Method::POST, &at("/move"), "Move to another server"),
-            later::live::<LogLine>(&at("/logs"), "Log lines as they come"),
             later::list::<Usage>(&at("/usage"), "Memory, CPU, disk and network over time"),
             later::read::<serde_json::Value>(&at("/terminal"), "A terminal, as a WebSocket"),
         ])

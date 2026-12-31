@@ -2,12 +2,13 @@
 //! makes in Docker is removed at the end.
 #![allow(dead_code)]
 
+pub mod registry;
 mod repository;
 
 use std::{
     collections::BTreeMap,
     fs,
-    net::SocketAddr,
+    net::{Ipv4Addr, SocketAddr},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
@@ -123,7 +124,8 @@ impl World {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let count = COUNT.fetch_add(1, Ordering::Relaxed);
         let id = format!("dw{}x{count}", std::process::id());
-        let git = serve_git(dir.path().to_owned()).await;
+        podnest_integrations::network::allow_this_machine();
+        let git = serve_git(dir.path().to_owned(), Ipv4Addr::LOCALHOST.into()).await;
         for name in ["run", "config", "data"] {
             fs::create_dir(dir.path().join(name)).unwrap();
         }
@@ -164,12 +166,14 @@ impl World {
 
     /// Another engine, which sees this internet.
     pub fn see(&mut self, outside: Outside) {
+        // The old one is gone, and its checks with it.
+        self.work.kill();
         let places = (Places::default(), outside);
         (self.engine, self.work) = engine(&self.id, &self.cx, &self.config, &self.bench, places);
     }
 
     /// Where Caddy listens on this computer, for its port 80 or 443.
-    pub fn caddy(&self, port: u16) -> SocketAddr {
+    pub fn caddy_at(&self, port: u16) -> SocketAddr {
         let there = docker(&["port", &format!("{}-caddy", self.id), &format!("{port}/tcp")]);
         there.lines().next().unwrap().parse().unwrap()
     }
@@ -177,6 +181,8 @@ impl World {
     /// As after a restart, with other places on other servers.
     pub fn restart_with(&mut self, places: Places) {
         let places = (places, self.engine.outside.clone());
+        // The old one is gone, and its checks with it.
+        self.work.kill();
         (self.engine, self.work) = engine(&self.id, &self.cx, &self.config, &self.bench, places);
     }
 
@@ -196,13 +202,23 @@ impl World {
         let folder = self.dir.path().join(name);
         fs::create_dir(&folder).unwrap();
         git(&folder, &["init", "-q", "-b", "main"]);
+        let repo = format!("http://{}/{name}/.git", self.git);
+        App { folder, ..self.app_from(server_id, name, SourceKind::Git, &repo).await }
+    }
+
+    /// An app from a ready-made image.
+    pub async fn image_app(&self, name: &str, image: &str) -> App<'_> {
+        self.app_from(LOCAL_SERVER, name, SourceKind::Image, image).await
+    }
+
+    async fn app_from(&self, server_id: &str, name: &str, kind: SourceKind, from: &str) -> App<'_> {
         let mut new = CreateService::new(&self.environment, ServiceKind::App, name);
-        let mut source = SourceSpec::of(SourceKind::Git);
-        source.repo = Some(format!("http://{}/{name}/.git", self.git));
+        let mut source = SourceSpec::of(kind);
+        source.repo = Some(from.into());
         new.source = Some(source);
         new.server_id = server_id.to_owned();
         let id = self.act(new).await.id;
-        App { world: self, id, name: name.into(), folder }
+        App { world: self, id, name: name.into(), folder: PathBuf::new() }
     }
 
     /// Works until no job is left that is due.
@@ -240,25 +256,34 @@ impl World {
             .collect()
     }
 
-    pub fn caddy_name(&self) -> String {
-        format!("{}-caddy", self.id)
-    }
-
     /// What a visitor gets, as the status and the text.
     pub async fn visit(&self, host: &str, path: &str) -> Result<(u16, String), reqwest::Error> {
         let answer = self.ask("GET", host, path).send().await?;
         Ok((answer.status().as_u16(), answer.text().await?))
     }
 
+    /// The certificate that a visitor sees. `None` while there is no answer.
+    pub async fn certificate(&self, host: &str) -> Option<Vec<u8>> {
+        let answer = self.ask("GET", host, "/").send().await.ok()?;
+        let info = answer.extensions().get::<reqwest::tls::TlsInfo>()?;
+        info.peer_certificate().map(<[u8]>::to_vec)
+    }
+
+    /// The name of Caddy's container.
+    pub fn caddy(&self) -> String {
+        format!("{}-caddy", self.id)
+    }
+
     /// A request that is not sent yet. It does not follow redirects.
     pub fn ask(&self, method: &str, host: &str, path: &str) -> reqwest::RequestBuilder {
-        let port = docker(&["port", &format!("{}-caddy", self.id), "443/tcp"]);
+        let port = docker(&["port", &self.caddy(), "443/tcp"]);
         let address = port.lines().next().unwrap().parse().unwrap();
         let client = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .resolve(host, address)
             .danger_accept_invalid_certs(true)
+            .tls_info(true)
             .timeout(Duration::from_secs(10))
             .build()
             .unwrap();
@@ -285,7 +310,7 @@ impl Drop for World {
         let folders = fs::read_dir(self.dir.path().join("images")).into_iter().flatten().flatten();
         for service in folders {
             let name = format!("podnest-app/{}", service.file_name().display());
-            for image in list(&["images", "-q", &name]) {
+            for image in list(&["images", "--format", "{{.Repository}}:{{.Tag}}", &name]) {
                 let _ = run(&["rmi", "-f", &image]);
             }
         }

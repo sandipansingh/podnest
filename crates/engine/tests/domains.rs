@@ -99,7 +99,7 @@ async fn world() -> (World, Names) {
     let (names, address) = Names::start().await;
     names.leads("deploy.test", &[SERVER]);
     world.config.dashboard_domain = Some("deploy.test".into());
-    let port = world.caddy(80).port();
+    let port = world.caddy_at(80).port();
     world.see(Outside { dns: Dns::only(address), port, anywhere: true });
     world.engine.apply_routes("srv_local").await.unwrap();
     (world, names)
@@ -182,7 +182,7 @@ fn a_redirect_and_headers_work_and_the_way_to_https_too() {
         world.act(change).await;
         world.finish().await;
 
-        let (secure, plain) = (world.caddy(443), world.caddy(80));
+        let (secure, plain) = (world.caddy_at(443), world.caddy_at(80));
         let client = reqwest::Client::builder()
             .no_proxy()
             .resolve("shop.test", secure)

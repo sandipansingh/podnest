@@ -1,0 +1,194 @@
+use axum::{
+    Json,
+    extract::{Path, State},
+};
+use podnest_actions::{
+    Ref,
+    areas::backups::{ChangePlan, CreatePlan, DeletePlan, PlanEdit, Schedule, Subject},
+};
+use podnest_core::{Error, Result};
+use podnest_db::{
+    entities::backup_plans,
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+};
+use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
+use utoipa_axum::routes;
+
+use crate::{
+    Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, Places, PlanOnly, Query,
+    Routes,
+    later::Id,
+    list::{Order, PageQuery},
+};
+
+pub fn add(routes: Routes) -> Routes {
+    routes
+        .read(routes!(list_plans))
+        .read(routes!(read_plan))
+        .change::<CreatePlan>(routes!(create_plan))
+        .change::<ChangePlan>(routes!(change_plan))
+        .change::<DeletePlan>(routes!(delete_plan))
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct BackupPlan {
+    pub id: String,
+    /// Empty means Podnest's own data
+    pub service_id: Option<String>,
+    pub store_id: String,
+    /// Five cron fields: minute, hour, day of the month, month, day of the week
+    pub schedule: String,
+    /// Such as `Asia/Kolkata`
+    pub time_zone: String,
+    /// Empty means that the number of backups has no limit
+    pub keep_count: Option<i64>,
+    /// Empty means that their age has no limit
+    pub keep_days: Option<i64>,
+    pub enabled: bool,
+    /// Empty while it is switched off
+    pub next_run_at: Option<i64>,
+}
+
+impl BackupPlan {
+    fn show(row: backup_plans::Model, now_ms: i64) -> Self {
+        let next = || Schedule::parse(&row.schedule, &row.time_zone).ok()?.after(now_ms);
+        Self {
+            next_run_at: row.enabled.then(next).flatten(),
+            id: row.id,
+            service_id: row.service_id,
+            store_id: row.store_id,
+            schedule: row.schedule,
+            time_zone: row.time_zone,
+            keep_count: row.keep_count,
+            keep_days: row.keep_days,
+            enabled: row.enabled,
+        }
+    }
+}
+
+/// Only those of one service.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct OfService {
+    service_id: Option<String>,
+}
+
+/// Backup plans
+#[utoipa::path(get, path = "/backup-plans", operation_id = "list_backup_plans",
+    params(PageQuery, OfService), responses((status = 200, body = Page<BackupPlan>)))]
+async fn list_plans(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(page): Query<PageQuery>,
+    Query(only): Query<OfService>,
+) -> Answer<Page<BackupPlan>> {
+    let db = state.cx.db.read();
+    let places = Places::load(db, &caller.access).await?;
+    let ids = places.with(&caller.access, "backups.read", "backup plan");
+    let mut rows = backup_plans::Entity::find()
+        .filter(backup_plans::Column::ServiceId.in_subquery(Places::services(ids)));
+    if let Some(id) = only.service_id {
+        rows = rows.filter(backup_plans::Column::ServiceId.eq(id));
+    }
+    let now = state.cx.clock.now_ms();
+    let id_of = |row: &backup_plans::Model| row.id.clone();
+    let show = |row: backup_plans::Model| Some(BackupPlan::show(row, now));
+    let id = backup_plans::Column::Id;
+    Ok(Json(page.read(db, rows, id, Order::OldestFirst, id_of, show).await?))
+}
+
+/// One backup plan
+#[utoipa::path(get, path = "/backup-plans/{id}", operation_id = "read_backup_plan",
+    params(("id" = String, Path)), responses((status = 200, body = BackupPlan)))]
+async fn read_plan(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Answer<BackupPlan> {
+    let missing = || Error::not_found("backup plan");
+    let db = state.cx.db.read();
+    let row = backup_plans::Entity::find_by_id(&id).one(db).await?.ok_or_else(missing)?;
+    let service_id = row.service_id.as_deref().ok_or_else(missing)?;
+    let subject = Subject::find(db, service_id).await?;
+    caller.require("backups.read", &subject.target("backup plan", &id))?;
+    Ok(Json(BackupPlan::show(row, state.cx.clock.now_ms())))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct NewBackupPlan {
+    pub service_id: String,
+    pub store_id: String,
+    /// Five cron fields, such as `0 3 * * *` for every day at 3
+    pub schedule: String,
+    /// Such as `Asia/Kolkata`. UTC if it is left out
+    pub time_zone: Option<String>,
+    pub keep_count: Option<i64>,
+    pub keep_days: Option<i64>,
+}
+
+/// Back up regularly
+#[utoipa::path(post, path = "/backup-plans", operation_id = "create_backup_plan",
+    request_body = NewBackupPlan, responses((status = 200, body = Changed<Id>)))]
+async fn create_plan(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<NewBackupPlan>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let action = CreatePlan::new(
+        new.service_id,
+        new.store_id,
+        new.schedule,
+        new.time_zone,
+        new.keep_count,
+        new.keep_days,
+    );
+    caller.change(&state, plan, action).await
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct EditBackupPlan {
+    pub store_id: Option<String>,
+    pub schedule: Option<String>,
+    pub time_zone: Option<String>,
+    /// `0` takes the limit away
+    pub keep_count: Option<i64>,
+    /// `0` takes the limit away
+    pub keep_days: Option<i64>,
+    pub enabled: Option<bool>,
+}
+
+/// Change a backup plan
+#[utoipa::path(patch, path = "/backup-plans/{id}", operation_id = "change_backup_plan",
+    params(("id" = String, Path)), request_body = EditBackupPlan,
+    responses((status = 200, body = Changed<Id>)))]
+async fn change_plan(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(edit): Body<EditBackupPlan>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let edit = PlanEdit {
+        store_id: edit.store_id,
+        schedule: edit.schedule,
+        time_zone: edit.time_zone,
+        keep_count: edit.keep_count,
+        keep_days: edit.keep_days,
+        enabled: edit.enabled,
+    };
+    caller.change(&state, plan, ChangePlan { id, edit }).await
+}
+
+/// Delete a backup plan. Its backups stay
+#[utoipa::path(delete, path = "/backup-plans/{id}", operation_id = "delete_backup_plan",
+    params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
+async fn delete_plan(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, DeletePlan { id }).await
+}

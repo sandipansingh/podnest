@@ -181,7 +181,7 @@ async fn only_some_addresses_get_in(shop: &Shop<'_>) {
         docker(&["inspect", "-f", &format, container])
     };
     let mine = address(&app);
-    let caddy = address(&shop.world.caddy_name());
+    let caddy = address(&shop.world.caddy());
     let ask = |host: &str, header: &str| -> u16 {
         docker(&["exec", &app, "python", "-c", VISITOR, &caddy, host, header]).parse().unwrap()
     };

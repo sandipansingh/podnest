@@ -51,13 +51,14 @@ if ! docker inspect "$CADDY" >/dev/null 2>&1; then
   done
   docker image inspect "$IMAGE" >/dev/null 2>&1 || docker pull -q "$IMAGE" >/dev/null || fail "This server could not download $IMAGE. Does it have access to the internet?"
   docker network inspect "$NETWORK" >/dev/null 2>&1 || docker network create --label dev.podnest.part=caddy "$NETWORK" >/dev/null
-  mkdir -p "$RUN" "$DATA/data" "$DATA/config"
+  mkdir -p "$RUN" "$GATE" "$DATA/data" "$DATA/config"
   chmod 700 "$RUN" "$DATA"
   # The same as the Caddy that the installer starts on the main server. PORTS is a list of options.
   # shellcheck disable=SC2086
   docker create --name "$CADDY" --label dev.podnest.part=caddy --restart unless-stopped \
     --stop-timeout 35 --network "name=$NETWORK,gw-priority=100" $PORTS \
     -v "$DATA/data:/data" -v "$DATA/config:/config" -v "$RUN:/run/caddy" \
+    -v "$GATE:$GATE_INSIDE:ro" \
     --cap-drop ALL --cap-add NET_BIND_SERVICE \
     --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 \
     -e "START=$START" "$IMAGE" \
