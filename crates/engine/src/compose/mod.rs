@@ -380,8 +380,8 @@ pub(crate) async fn start(engine: &Engine, found: &Found) -> Result<()> {
     let Some(live) = &found.service.live_deploy_id else { return Ok(()) };
     let version = Version::open(engine, found, &find(engine, live).await?)?;
     let end = version.end();
-    run::apply(engine, found, &version, Mode::Deploy, end, None).await?;
-    run::check(engine, found, &version, end).await
+    let beside = run::apply(engine, found, &version, Mode::Deploy, end, None).await?;
+    run::check(engine, found, &version, &beside, end).await
 }
 
 /// The images of a version that are on the server.
