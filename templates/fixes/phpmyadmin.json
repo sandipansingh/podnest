@@ -1,0 +1,1 @@
+{"compose": {"services": {"phpmyadmin": {"configs": [{"source": "ipv4-only", "target": "/custom-cont-init.d/ipv4-only", "mode": 493}]}}, "configs": {"ipv4-only": {"content": "#!/bin/sh\n# A server without IPv6 cannot open [::] ports, and nginx then does not start.\n[ -e /proc/net/if_inet6 ] || sed -i '/listen \\[::\\]/d' /config/nginx/site-confs/*.conf\n"}}}}

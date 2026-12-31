@@ -3,7 +3,10 @@
 
 use std::time::Duration;
 
-use podnest_actions::areas::notifications::{Payload, enqueue, notifier, read_settings};
+use podnest_actions::{
+    areas::notifications::{Payload, enqueue, notifier, read_settings},
+    instance_team,
+};
 use podnest_core::{Clock, Error, OrInternal, Result, SecretBox};
 use podnest_db::{Db, entities::notification_targets, queue::Job, sea_orm::EntityTrait};
 use podnest_integrations::notifications::{Fact, Level, Notice};
@@ -25,7 +28,7 @@ pub async fn deliver(db: &Db, secrets: &SecretBox, clock: &dyn Clock, job: &Job)
     // Deleted since.
     let Some(target) = target else { return Ok(()) };
     let notice = read(&payload.notice)?;
-    let Err(error) = hand_over(secrets, &target, &notice).await else { return Ok(()) };
+    let Err(error) = hand_over(db, secrets, &target, &notice).await else { return Ok(()) };
     match TRY_AGAIN_AFTER.get(payload.failed_tries) {
         _ if payload.once => {}
         Some(wait) => {
@@ -46,11 +49,15 @@ pub async fn deliver(db: &Db, secrets: &SecretBox, clock: &dyn Clock, job: &Job)
 }
 
 async fn hand_over(
+    db: &Db,
     secrets: &SecretBox,
     target: &notification_targets::Model,
     notice: &Notice,
 ) -> Result<()> {
-    notifier(&target.provider, read_settings(secrets, target)?)?.send(notice).await
+    let settings = read_settings(secrets, target)?;
+    // Only that team may have messages sent into the server's own network.
+    let first_team = instance_team(db.read()).await? == target.team_id;
+    notifier(&target.provider, settings, first_team)?.send(notice).await
 }
 
 /// `Notice` itself can only be written.
