@@ -13,7 +13,9 @@ use super::*;
 use crate::{
     Action, Outcome,
     areas::{
+        compose::{CreateCompose, Stack, Web},
         databases::{CreateDatabase, NewDatabase},
+        deploys::CreateDeploy,
         env_vars::CreateEnvVar,
         projects::CreateProject,
         services::CreateService,
@@ -96,6 +98,20 @@ impl Shop {
         id
     }
 
+    /// A Compose project with a live version.
+    pub async fn stack(&self, name: &str, stack: Stack) -> String {
+        let new = CreateCompose::new(&self.place.environment.id, name, stack);
+        let id = done(&self.cx, &self.team, new).await;
+        let deploy = done(&self.cx, &self.team, CreateDeploy::new(&id, None)).await;
+        let tx = self.cx.db.begin_write().await.unwrap();
+        let row = services::Entity::find_by_id(&id).one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        row.live_deploy_id = Set(Some(deploy));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        id
+    }
+
     pub async fn var(&self, scope: ScopeType, id: &str, name: &str, value: &str, secret: bool) {
         let mut new = CreateEnvVar::new(scope, id, name, Secret::from(value));
         new.secret = secret;
@@ -103,7 +119,11 @@ impl Shop {
     }
 
     pub async fn export(&self) -> Files {
-        export(&self.cx, std::slice::from_ref(&self.place)).await.unwrap()
+        self.export_including(Including::default()).await
+    }
+
+    pub async fn export_including(&self, including: Including) -> Files {
+        export(&self.cx, std::slice::from_ref(&self.place), including).await.unwrap()
     }
 }
 
@@ -235,7 +255,10 @@ async fn previews_and_empty_environments_have_no_folder() {
         assert!(files["README.md"].contains("Nothing in it can run"));
         shop.app("Web", Some("nginx:1"), json!({})).await;
         assert_eq!(shop.export().await.len(), 3);
-        let both = export(&shop.cx, &[shop.place.clone(), shop.place.clone()]).await.unwrap();
+        let both =
+            export(&shop.cx, &[shop.place.clone(), shop.place.clone()], Including::default())
+                .await
+                .unwrap();
         assert_eq!(both.len(), 5);
         assert!(both["production/compose.yaml"].contains("127.0.0.1:8080:"));
         assert!(both["production-2/compose.yaml"].contains("127.0.0.1:8081:"));
@@ -328,4 +351,146 @@ fn the_address_of_a_repo_has_no_password() {
     ] {
         assert_eq!(without_password(repo), shown);
     }
+}
+
+/// Two services with nearly everything a file can have.
+pub const STACK: &str = r#"
+services:
+  web:
+    image: busybox:${TAG:-1.37}
+    command: [sh, -c, "sh /start.sh $$PORT"]
+    ports: ["80:${PORT}"]
+    environment:
+      PORT: ${PORT}
+      GREETING: hello ${WORD}, 5$$
+      DB_PASSWORD: typed-by-hand
+    volumes: ["./start.sh:/start.sh:ro", "./page.conf:/page.conf:ro", "./plain:/plain", "data:/data"]
+    depends_on: { db: { condition: service_healthy } }
+  db:
+    image: busybox:1.37
+    container_name: main-db
+    command: [sh, -c, "mkdir -p /tmp/www && echo from-db > /tmp/www/index.html && exec httpd -f -p 80 -h /tmp/www"]
+    healthcheck: { test: "wget -qO- http://127.0.0.1", interval: 1s }
+volumes: { data: {} }
+"#;
+
+pub fn stack() -> Stack {
+    let mut stack = Stack::new(STACK);
+    stack.env.insert("PORT".into(), "3000".into());
+    stack.env.insert("WORD".into(), "hidden \"$1' \\".into());
+    let start = "#!/bin/sh\nmkdir -p /tmp/www\n{ echo \"$GREETING\"; cat /page.conf /plain/a.txt; \
+                 wget -qO- http://db; wget -qO- http://main-db; } > /tmp/www/index.html\n\
+                 exec httpd -f -p $1 -h /tmp/www\n";
+    for (path, text) in
+        [("start.sh", start), ("page.conf", "word=${WORD}\n"), ("plain/a.txt", "a\n")]
+    {
+        stack.files.insert(path.into(), text.into());
+    }
+    stack.web = vec![Web::new("web", 3000)];
+    stack
+}
+
+#[tokio::test]
+async fn compose_projects_are_only_there_if_asked_for() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.stack("Blog", stack()).await;
+        shop.app("DB", Some("nginx:1"), json!({})).await;
+        let files = shop.export().await;
+        assert!(files["README.md"].contains("`blog` is not in the export"), "{files:?}");
+        assert!(!files["production/compose.yaml"].contains("blog"));
+
+        let files = shop.export_including(Including { stacks: true, secrets: false }).await;
+        let everything = format!("{files:?}");
+        for secret in ["hidden", "typed-by-hand"] {
+            assert!(!everything.contains(secret), "{everything}");
+        }
+        assert!(!files.contains_key("production/.env"));
+        assert_eq!(files["production/blog/plain/a.txt"], "a\n");
+        assert!(!files.contains_key("production/blog/page.conf"));
+        let compose = &files["production/compose.yaml"];
+        for part in [
+            "  blog--web:\n    image: \"busybox:1.37\"\n",
+            "hello ${APP_BLOG_WORD?Fill in APP_BLOG_WORD in .env}, 5$$\"",
+            "DB_PASSWORD: \"${APP_BLOG_WEB_DB_PASSWORD?",
+            // The port was marked as secret, but no container starts without it.
+            "\"127.0.0.1:8080:3000\"",
+            "\"blog--data:/data\"",
+            "\"./blog/plain:/plain\"",
+            "blog--db:\n        condition: service_healthy",
+            "- \"main-db\"",
+            // An app is called `db` too.
+            "gw_priority: 1",
+            "- \"NET_RAW\"",
+        ] {
+            assert!(compose.contains(part), "{part} in {compose}");
+        }
+
+        let files = shop.export_including(Including { stacks: true, secrets: true }).await;
+        let env = &files["production/.env"];
+        assert!(env.contains("APP_BLOG_WORD=\"hidden \\\"\\$1' \\\\\"\n"), "{env}");
+        assert!(env.contains("APP_BLOG_WEB_DB_PASSWORD=\"typed-by-hand\"\n"), "{env}");
+        assert!(files["README.md"].contains("Keep it private"));
+        assert!(!files["production/compose.yaml"].contains("hidden"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_secret_that_would_be_written_out_stops_the_export_of_its_project() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let mut stack = Stack::new("services: { a: { image: 'x:1', env_file: '${WORD}.env' } }");
+        stack.env.insert("WORD".into(), "hidden".into());
+        shop.stack("Blog", stack).await;
+        let files = shop.export_including(Including { stacks: true, secrets: false }).await;
+        let about = &files["README.md"];
+        assert!(about.contains("uses the env var WORD") && !about.contains("hidden"), "{about}");
+    })
+    .await;
+}
+
+/// As the route does it.
+async fn export_all(cx: &Cx, who: &crate::Actor, project: &str, secrets: bool) -> Result<Files> {
+    let Outcome::Done { .. } = run(cx, who, ExportProject::new(who, project, secrets)?).await?
+    else {
+        panic!("it waits for approval");
+    };
+    everything(cx, project, secrets).await
+}
+
+#[tokio::test]
+async fn only_people_with_the_right_take_secrets_out_and_the_history_says_so() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.stack("Blog", stack()).await;
+        let (cx, team) = (&shop.cx, &shop.team);
+        let project = &shop.place.project.id;
+        let ai = crate::Actor { kind: crate::ActorKind::Mcp, ..team.key.clone() };
+        for (who, secrets) in [
+            (&team.member, false),
+            (&team.member, true),
+            (&ai, false),
+            (&ai, true),
+            (&team.key, true),
+        ] {
+            assert!(export_all(cx, who, project, secrets).await.is_err());
+        }
+        let exported = || async {
+            let events = audit_events::Entity::find().all(cx.db.read()).await.unwrap();
+            events.into_iter().filter(|event| event.action == "projects.export").collect::<Vec<_>>()
+        };
+        assert_eq!(exported().await.len(), 0);
+
+        let files = export_all(cx, &team.admin, project, false).await.unwrap();
+        assert!(files["production/compose.yaml"].contains("blog--web"));
+        assert!(!files.contains_key("production/.env"));
+        let files = export_all(cx, &team.admin, project, true).await.unwrap();
+        assert!(files["production/.env"].contains("hidden"));
+        let events = exported().await;
+        assert_eq!(events.len(), 2);
+        assert!(!format!("{events:?}").contains("hidden"));
+        assert!(export_all(cx, &team.admin, "prj_none", true).await.is_err());
+    })
+    .await;
 }
