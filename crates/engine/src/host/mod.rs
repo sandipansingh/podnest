@@ -5,7 +5,7 @@ mod beside;
 mod check;
 pub(crate) mod exec;
 mod local;
-mod logs;
+pub(crate) mod logs;
 mod on_server;
 mod usage;
 

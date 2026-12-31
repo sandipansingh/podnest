@@ -19,6 +19,7 @@ use tokio::sync::Semaphore;
 use utoipa::ToSchema;
 
 use self::bundle::Bundle;
+pub(super) use self::describe::without_login;
 use super::team_target;
 use crate::{ApiError, AppState, Body, Caller, ChangeAnswer, Changed, PlanOnly, Query, later::Id};
 
