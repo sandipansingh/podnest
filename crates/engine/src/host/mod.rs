@@ -96,6 +96,9 @@ pub trait Host: Send + Sync {
     async fn load_image(&self, tar: BoxRead) -> Result<String>;
     /// Downloads an image such as `postgres:17`, unless it is already on the server. The error of a
     /// missing one is written for the person who chose it. Only public images for now.
+    ///
+    /// Not for a name that a user typed: use `take_image` for that. This one also accepts a copy
+    /// that is already on the server, and that can be private to another team.
     async fn pull_image(&self, image: &str) -> Result<()>;
     /// Downloads what an image such as `nginx:latest` is now, gives it a second name that no later
     /// download can move, and returns the port it says it listens on.
