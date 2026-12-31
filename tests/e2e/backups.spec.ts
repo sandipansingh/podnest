@@ -299,6 +299,20 @@ test('someone who may only look sees no button that changes something', async ({
   }
 })
 
+test('who may change backups but not restore them sees no restore button', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  await standIn(page, {})
+  const me = await (await page.request.get(new URL('/api/v1/me', page.url()).href)).json()
+  me.teams[0].permissions = ['*.read', 'backups.update', 'backups.delete']
+  await page.route(/\/api\/v1\/me$/, (route) => route.fulfill({ json: me }))
+  await page.goto(`${podnest.url}/backups`)
+  await expect(page.getByRole('button', { name: /^Delete the backup/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Restore the backup/ })).toHaveCount(0)
+})
+
 test('the real server saves, changes, deletes and brings back a place', async ({
   page,
   podnest,

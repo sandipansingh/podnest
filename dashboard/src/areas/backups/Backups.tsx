@@ -111,7 +111,7 @@ function Row(props: {
     <Item
       actions={
         <>
-          {can('backups.update', place) && !problem && (
+          {can('backups.restore', place) && !problem && (
             <Button
               look="plain"
               aria-label={`Restore the backup of ${name} from ${time}`}

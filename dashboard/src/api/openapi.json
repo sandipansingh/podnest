@@ -6951,7 +6951,7 @@
         },
         "summary": "Restore a backup",
         "x-podnest-action": "backups.restore_data",
-        "x-podnest-permission": "backups.update"
+        "x-podnest-permission": "backups.restore"
       }
     },
     "/backups/{id}/verify": {
