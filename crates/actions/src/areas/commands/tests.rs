@@ -3,7 +3,7 @@
 use podnest_core::{Error, Result};
 use podnest_db::{
     Db,
-    entities::{command_runs, deploys, environments, jobs, services},
+    entities::{command_runs, deploys, environments, jobs, limits, services},
     kinds::{CommandState, DeployState, DeployTrigger, JobKind, JobState, ScopeType, ServiceKind},
     sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
     testing::both,
@@ -268,7 +268,26 @@ async fn the_copy_counts_in_the_limits_while_it_is_there() {
         let why = refused(shop.run(owner, &shop.app).await);
         assert!(why.contains("1024 MB of memory"), "{why}");
         shop.set(&id, CommandState::Failed).await;
+        let id = done(shop.run(owner, &shop.app).await).id;
+        shop.set(&id, CommandState::Failed).await;
+
+        // An app of two containers needs 1024, and a command as much as one of them.
+        let team = done(run(&shop.cx, owner, limit(ScopeType::Team, &shop.team.id, 1536)).await);
+        assert!(!team.id.is_empty());
+        let environments =
+            limits::Entity::delete_many().filter(limits::Column::ScopeId.eq(&shop.environment));
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        environments.exec(&*tx).await.unwrap();
+        let settings = Json(json!({ "memory_mb": 512, "copies": 2 }));
+        let row = services::ActiveModel {
+            id: Set(shop.app.clone()),
+            settings: Set(settings),
+            ..Default::default()
+        };
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
         done(shop.run(owner, &shop.app).await);
+        assert!(refused(shop.run(owner, &shop.app).await).contains("1536 MB of memory"));
     })
     .await;
 }

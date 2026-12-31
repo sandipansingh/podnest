@@ -1,13 +1,14 @@
-//! How Caddy shares the visitors of an app between its copies.
+//! How Caddy shares the visitors of an app between its copies, on its own server and on others.
 //!
 //! The Caddy of the app's own server has one listener on its loopback for each server with a copy,
-//! itself included. The site sends each request to one of these. The listener of another server
+//! itself included, and one more for each further copy that a server has. The site sends each request to one of these. The listener of another server
 //! passes it on over HTTPS to that server's Caddy, on its normal port 443. So no app opens a port
 //! to the internet, and one site can lead to copies here and elsewhere in the same way.
 //!
 //! Each request names the container it is for, in `TO`. So a switch to another version changes one
 //! file here and nothing on the other servers, and a server that missed a deploy has no such
-//! container, which counts as away. Nobody gets an old version.
+//! container, which counts as away. Nobody gets an old version. The listener of a second copy adds
+//! its number to that name.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -15,7 +16,10 @@ use std::{
     net::Ipv4Addr,
 };
 
-use podnest_actions::areas::spread::{Key, NAME};
+use podnest_actions::areas::{
+    services::MOST_COPIES,
+    spread::{Key, NAME},
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -32,7 +36,8 @@ const AWAY: &str = "X-Podnest-Copy";
 /// on to an app.
 const WORD: &str = "Proxy-Authorization";
 
-/// The listener for the app's own server. Those of the others follow, by their number.
+/// The listener for the first copy on the app's own server. Its further copies follow, and then
+/// those of the other servers, by their number.
 const FIRST_PORT: u16 = 20_000;
 /// A connection to another continent takes less.
 const CONNECT: &str = "2s";
@@ -45,7 +50,7 @@ const CHECK_LIMIT: &str = "3s";
 /// What the Caddy of one server has to know about copies.
 #[derive(Clone, Debug, Default)]
 pub struct Shares {
-    /// The apps of this server that have copies elsewhere, by the container of the live version.
+    /// The apps of this server that have copies, here or elsewhere, by the container of the live version.
     pub shared: BTreeMap<String, Shared>,
     /// The servers with these copies.
     pub ways: Vec<Way>,
@@ -68,6 +73,8 @@ pub struct Shared {
     pub address: Ipv4Addr,
     /// The servers, by the numbers of their keys.
     pub numbers: Vec<u16>,
+    /// How many run on each of its servers, its own included.
+    pub copies: u16,
     pub health_path: String,
 }
 
@@ -88,8 +95,9 @@ pub fn address_of(service_id: &str) -> Ipv4Addr {
     Ipv4Addr::new(127, hash[0].max(1), hash[1], hash[2].clamp(1, 254))
 }
 
-pub(super) fn port(number: u16) -> u16 {
-    FIRST_PORT + number
+/// Where the requests for one copy on one server go. There is room for 4,500 servers.
+pub(super) fn port(number: u16, copy: u16) -> u16 {
+    FIRST_PORT + number * MOST_COPIES + copy - 1
 }
 
 /// Holds the container that a shared app runs in, for the request log.
@@ -100,10 +108,14 @@ impl Shares {
     pub(crate) fn add_to(&self, config: &mut Value) {
         let servers = &mut config["apps"]["http"]["servers"];
         if !self.shared.is_empty() {
-            servers["copies-0"] = self.listener(0, receive(ANY, &hang_up()));
-            for way in &self.ways {
-                let number = way.key.number;
-                servers[format!("copies-{number}")] = self.listener(number, send(way));
+            let own = (0, receive(ANY, &hang_up()));
+            let others = self.ways.iter().map(|way| (way.key.number, send(way)));
+            for (number, handler) in once(own).chain(others) {
+                let most = self.of(number).map(|app| app.copies).max().unwrap_or(1);
+                for copy in 1..=most {
+                    servers[format!("copies-{number}-{copy}")] =
+                        self.listener(number, copy, for_copy(copy, &handler));
+                }
             }
         }
         if let Some(WayIn { key, environments }) = &self.own {
@@ -130,13 +142,17 @@ impl Shares {
         }
     }
 
-    fn listener(&self, number: u16, handler: Value) -> Value {
-        let apps = self.shared.values();
-        let apps = apps.filter(|app| number == 0 || app.numbers.contains(&number));
+    /// The apps with a copy on this server.
+    fn of(&self, number: u16) -> impl Iterator<Item = &Shared> {
+        self.shared.values().filter(move |app| number == 0 || app.numbers.contains(&number))
+    }
+
+    fn listener(&self, number: u16, copy: u16, handler: Value) -> Value {
+        let apps = self.of(number).filter(|app| app.copies >= copy);
         // Podnest itself asks at the first one. Nothing outside of Caddy's container reaches them.
         let addresses = once(Ipv4Addr::LOCALHOST).chain(apps.map(|app| app.address));
         let addresses: BTreeSet<_> = addresses.collect();
-        let listen = addresses.iter().map(|address| format!("{address}:{}", port(number)));
+        let listen = addresses.iter().map(|address| format!("{address}:{}", port(number, copy)));
         json!({
             "listen": listen.collect::<Vec<_>>(),
             "automatic_https": { "disable": true },
@@ -152,7 +168,8 @@ impl Shares {
         let mut proxy = own.clone();
         proxy["upstreams"] = once(&0)
             .chain(&shared.numbers)
-            .map(|number| json!({ "dial": format!("{}:{}", shared.address, port(*number)) }))
+            .flat_map(|number| (1..=shared.copies).map(|copy| port(*number, copy)))
+            .map(|port| json!({ "dial": format!("{}:{port}", shared.address) }))
             .collect();
         proxy["headers"]["request"]["set"][TO] = json!([to]);
         proxy["load_balancing"] = json!({
@@ -194,6 +211,24 @@ impl Shares {
             ]}
         })
     }
+}
+
+/// Makes the name of the first copy's container that of another one, see `deploy/copies.rs`.
+fn for_copy(copy: u16, handler: &Value) -> Value {
+    if copy == 1 {
+        return handler.clone();
+    }
+    let name = json!([format!("{{http.regexp.to.1}}-{copy}.{{http.regexp.to.2}}")]);
+    json!({
+        "handler": "subroute",
+        "routes": [
+            {
+                "match": [{ "header_regexp": { TO: { "name": "to", "pattern": r"^([^.]+)\.(.+)$" } } }],
+                "handle": [{ "handler": "headers", "request": { "set": { TO: name } } }]
+            },
+            { "handle": [handler] }
+        ]
+    })
 }
 
 fn word(key: &Key) -> String {

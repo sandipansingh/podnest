@@ -18,7 +18,7 @@ use std::{
 
 use anyhow::anyhow;
 use futures_util::future::BoxFuture;
-use podnest_core::Result;
+use podnest_core::{Error, Result};
 use podnest_db::{
     entities::servers,
     queue::{self, HEARTBEAT_EVERY, Job, JobKind},
@@ -144,7 +144,7 @@ impl Work {
     /// Runs a claimed job to its end.
     async fn finish(self, job: Job) {
         let engine = &self.0.engine;
-        let (cx, id, tries) = (&engine.cx, job.id.clone(), job.tries);
+        let (cx, id, tries, kind) = (&engine.cx, job.id.clone(), job.tries, job.kind);
         let stop = CancellationToken::new();
         let what = format!("{} ({:?} {})", job.id, job.kind, job.payload["handler"]);
         let mut running = JoinSet::new();
@@ -168,7 +168,14 @@ impl Work {
         let error = match result {
             None | Some(Ok(Ok(()))) => None,
             Some(Ok(Err(error))) => {
-                tracing::error!("{what} failed: {error}");
+                // A database repeats rows of its data in its errors.
+                let holds_data =
+                    matches!(kind, JobKind::Backup | JobKind::Restore | JobKind::Verify);
+                if holds_data && !matches!(error, Error::Internal(_)) {
+                    tracing::error!("{what} failed. The dashboard says why.");
+                } else {
+                    tracing::error!("{what} failed: {error}");
+                }
                 Some(error.public_message())
             }
             Some(Err(crash)) => {

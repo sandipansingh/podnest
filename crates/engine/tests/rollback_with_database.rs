@@ -436,6 +436,50 @@ fn a_version_that_cannot_come_back_changes_nothing() {
     });
 }
 
+/// The data is only put back once nothing can write to it.
+#[test]
+fn all_copies_stop_if_the_way_back_fails_late() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world).await;
+        shop.keep_backups().await;
+        shop.app.set("copies", json!(2)).await;
+        let slow = format!("{ONE}; SELECT pg_sleep(3)");
+        let one = shop.push(&slow, "name").await;
+        assert_eq!(one.state, DeployState::Ready, "{:?}", one.reason);
+        shop.sql("INSERT INTO items VALUES ('old')");
+        let two = shop.push(TWO, "title").await;
+        assert_eq!(two.state, DeployState::Ready, "{:?}", two.reason);
+        shop.sql("INSERT INTO items VALUES ('new')");
+        let all = |id: &str| [runs(id), runs(&format!("{id}-2"))];
+        world.team.clock.advance(Duration::from_secs(31));
+        world.finish().await;
+        assert_eq!(all(&one.id), [Some(false); 2]);
+
+        world.act(GoBackWithDatabase::new(&one.id)).await;
+        let too_late = async {
+            let start = Instant::now();
+            while all(&one.id) != [Some(true); 2] {
+                assert!(start.elapsed() < Duration::from_secs(60));
+                sleep(Duration::from_millis(20)).await;
+            }
+            // They still have to answer, and then the app is not there any more.
+            let tx = world.cx.db.begin_write().await.unwrap();
+            let id = Set(shop.app.id.clone());
+            services::ActiveModel { id, deleted_at: Set(Some(1)), ..Default::default() }
+                .update(&*tx)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        };
+        tokio::join!(world.finish(), too_late);
+        let error = shop.error().await.unwrap();
+        assert!(error.contains("does not start"), "{error}");
+        assert_eq!(all(&one.id), [Some(false); 2]);
+        assert_eq!(shop.sql("SELECT string_agg(title, ',') FROM items"), "old,new");
+    });
+}
+
 #[test]
 fn a_crash_on_the_way_back_is_finished_later() {
     run(async {

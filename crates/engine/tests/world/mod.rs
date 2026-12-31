@@ -381,6 +381,11 @@ impl World {
 
     /// From now on, the team has a place for messages. Nobody answers there.
     pub async fn wants_messages(&self) {
+        self.wants(json!(["*"])).await;
+    }
+
+    /// A place that gets the messages about these events.
+    pub async fn wants(&self, events: Value) {
         let id = new_id("ntt");
         let settings = json!({ "url": "http://127.0.0.1:9" }).to_string();
         let sealed =
@@ -392,7 +397,7 @@ impl World {
             provider: Set("webhook".into()),
             name: Set("Hook".into()),
             settings_sealed: Set(sealed.unwrap().into()),
-            events: Set(Json(json!(["*"]))),
+            events: Set(Json(events)),
         })
         .exec_without_returning(&*tx)
         .await

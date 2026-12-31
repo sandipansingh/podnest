@@ -287,7 +287,7 @@ impl Source {
     }
 
     /// Some databases restart to load a copy.
-    async fn wait(&self) -> Result<()> {
+    pub(super) async fn wait(&self) -> Result<()> {
         let (start, spec) = (Instant::now(), &self.database.spec);
         let ready = self.database.engine.ready(spec);
         loop {

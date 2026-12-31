@@ -1,5 +1,5 @@
-//! Rules for everything a service shows on the web: a password, IP addresses, own headers, and
-//! own pages for errors and maintenance.
+//! Rules for everything a service shows on the web: a password, IP addresses, own headers, where
+//! paths lead, and own pages for errors and maintenance.
 
 mod certificates;
 
@@ -14,7 +14,7 @@ use podnest_actions::{
     areas::{
         services::Found,
         site_rules::{
-            self, ChangeSiteRules, Login,
+            self, ChangeSiteRules, Login, Redirect,
             certificates::{CreateCertificate, DeleteCertificate, ReplaceCertificate},
         },
     },
@@ -53,8 +53,35 @@ pub struct SiteRules {
     pub block_ips: Vec<String>,
     /// Added to every answer. The same header of a domain wins
     pub headers: BTreeMap<String, String>,
+    /// Lead the visitors of a path to another place. The first that fits wins
+    pub redirects: Vec<SiteRedirect>,
     /// Empty if visitors need no password
     pub login: Option<SiteLogin>,
+}
+
+/// What visitors wrote after `?` goes along, unless `to` has its own
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct SiteRedirect {
+    /// Such as `/old`, or `/old/*` with everything below it
+    pub from: String,
+    /// Such as `/new` or `https://example.com/new`. With `/*` at the end of both, the rest of the
+    /// path goes along
+    pub to: String,
+    /// Browsers remember it (308), so it cannot be taken back for people who saw it. Otherwise 307
+    #[serde(default)]
+    pub permanent: bool,
+}
+
+impl From<Redirect> for SiteRedirect {
+    fn from(Redirect { from, to, permanent }: Redirect) -> Self {
+        Self { from, to, permanent }
+    }
+}
+
+impl From<SiteRedirect> for Redirect {
+    fn from(SiteRedirect { from, to, permanent }: SiteRedirect) -> Self {
+        Self { from, to, permanent }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -70,6 +97,7 @@ pub struct EditSiteRules {
     pub allow_ips: Option<Vec<String>>,
     pub block_ips: Option<Vec<String>>,
     pub headers: Option<BTreeMap<String, String>>,
+    pub redirects: Option<Vec<SiteRedirect>>,
     /// `null` lets people in without a password
     #[serde(default, deserialize_with = "or_null")]
     #[schema(value_type = Option<NewSiteLogin>)]
@@ -105,6 +133,7 @@ async fn read(
         allow_ips: rules.allow_ips,
         block_ips: rules.block_ips,
         headers: rules.headers,
+        redirects: rules.redirects.into_iter().map(Into::into).collect(),
         login: rules.login.map(|login| SiteLogin { username: login.username }),
     }))
 }
@@ -126,6 +155,7 @@ async fn change(
     action.allow_ips = edit.allow_ips;
     action.block_ips = edit.block_ips;
     action.headers = edit.headers;
+    action.redirects = edit.redirects.map(|all| all.into_iter().map(Into::into).collect());
     action.login = match edit.login {
         None => None,
         Some(None) => Some(None),

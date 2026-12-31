@@ -1,0 +1,90 @@
+use crate::Risk;
+
+use super::*;
+
+#[tokio::test]
+async fn a_download_needs_the_rights_to_the_data_and_is_written_down() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.backup().await;
+        let action = DownloadBackup { id: id.clone() };
+        let error = shop.fails(action.clone()).await.public_message();
+        assert!(error.contains("not complete"), "{error}");
+        shop.state(&id, BackupState::Done).await;
+
+        let project = shop.project(&shop.service).await;
+        let member = &shop.team.member;
+        shop.may(member, &[(&project, &["backups.read", "databases.update"])]).await;
+        shop.refuses(member, action.clone(), "backups.restore").await;
+        shop.may(member, &[(&project, &["backups.*", "databases.read"])]).await;
+        shop.refuses(member, action.clone(), "databases.update").await;
+        shop.may(member, &[(&project, &["backups.restore", "databases.update"])]).await;
+        let change = crate::preview(&shop.cx, member, action.clone()).await.unwrap();
+        assert!(change.after["file"].as_str().unwrap().ends_with(".dump"), "{change:?}");
+
+        let (_, event) = shop.run(action.clone()).await;
+        let row = audit_events::Entity::find_by_id(event).one(shop.cx.db.read()).await;
+        let row = row.unwrap().unwrap();
+        assert_eq!((&*row.action, row.target_id), ("backups.download", Some(id.clone())));
+
+        // Of a service that is gone, nobody knows what it was. So it takes both, in the whole team.
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let mut row = find_backup(&tx, &id).await.unwrap().into_active_model();
+        row.service_id = Set(None);
+        row.location = Set(Some("shop-db/2027-01-01T03-00Z-bak_1.backup".into()));
+        row.update(&*tx).await.unwrap();
+        let needs = action.needs(&tx).await.unwrap();
+        let needs: Vec<_> = needs.into_iter().map(|(name, at)| (name, at.project_id)).collect();
+        assert_eq!(needs, [("databases.update".into(), None), ("volumes.update".into(), None)]);
+        let change = action.preview(&tx).await.unwrap();
+        assert_eq!(change.after["file"], "shop-db-2027-01-01T03-00Z.backup");
+        drop(tx);
+
+        // Podnest's own data is that of all teams.
+        let own = shop.run(CreateBackup::new(PODNEST, &shop.store)).await.0.id;
+        shop.state(&own, BackupState::Done).await;
+        let error = shop.fails(DownloadBackup { id: own }).await.public_message();
+        assert!(error.contains("all teams"), "{error}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_file_becomes_a_backup_and_the_database_stays_as_it_is() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.finish_jobs().await;
+        let new = || BackupFromFile::new(&shop.service, &shop.store);
+        let project = shop.project(&shop.service).await;
+        let member = &shop.team.member;
+        shop.may(member, &[(&project, &["databases.update"])]).await;
+        shop.refuses(member, new(), "backups.create").await;
+        shop.may(member, &[(&project, &["backups.*"])]).await;
+        shop.refuses(member, new(), "databases.update").await;
+
+        let action = new();
+        assert_eq!(action.risk(), Risk::Risky);
+        let id = action.id().to_owned();
+        shop.run(action).await;
+        let row = shop.rows().await.remove(0);
+        assert_eq!((&row.id, row.reason), (&id, BackupReason::Upload));
+        let days = (row.expires_at.unwrap() - shop.cx.clock.now_ms()) / DAY_MS;
+        assert!((6..=7).contains(&days));
+        let job = shop.job().await;
+        assert_eq!(job.payload.0["handler"], FROM_FILE);
+        // Its container is not taken for one that was left behind, and nothing else waits for it.
+        let trial = job.payload.0["trial"].as_str().unwrap().to_owned();
+        assert!(is_tried(&[job.payload.0], &trial));
+        assert_ne!(job.group_key, Some(shop.service.clone()));
+
+        let error = shop.fails(new()).await.public_message();
+        assert!(error.contains("still being read"), "{error}");
+        shop.state(&id, BackupState::Done).await;
+        crate::preview(&shop.cx, &shop.team.admin, new()).await.unwrap();
+
+        // A place of another team is not known here.
+        let elsewhere = BackupFromFile::new(&shop.service, "bst_other");
+        assert_eq!(field(shop.fails(elsewhere).await), "store_id");
+    })
+    .await;
+}

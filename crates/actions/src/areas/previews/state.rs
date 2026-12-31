@@ -15,6 +15,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::data;
 use crate::{
     Cx,
     areas::{deploys::deploy_group, git::fits},
@@ -174,12 +175,14 @@ pub async fn is_fork(db: &impl ConnectionTrait, service_id: &str) -> Result<bool
     Ok(read(db, &format!("{FORK}{service_id}")).await?.is_some())
 }
 
-/// Refuses a commit of a fork that no person approved. Every deploy asks this, whoever starts it.
+/// Refuses a commit of a fork that no person approved, and a preview without its data. Every deploy
+/// asks this, whoever starts it.
 pub(crate) async fn check_commit(
     db: &impl ConnectionTrait,
     service_id: &str,
     commit: Option<&str>,
 ) -> Result<()> {
+    data::check_ready(db, service_id).await?;
     let Some(approved) = read(db, &format!("{FORK}{service_id}")).await? else { return Ok(()) };
     if commit.is_some() && approved.as_str() == commit {
         return Ok(());
@@ -225,7 +228,9 @@ pub async fn forget_lost(cx: &Cx) -> Result<()> {
         .await?
         .into_iter()
         .collect();
-    let known = [(ON, &services), (BRANCHES, &services), (FORK, &services), (DETAILS, &previews)];
+    let of_services = [ON, BRANCHES, FORK, data::FROM, data::COPIED];
+    let known = of_services.map(|start| (start, &services)).into_iter();
+    let known = known.chain([(DETAILS, &previews)]);
     for (start, there) in known {
         let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(start));
         for row in rows.all(&*tx).await? {
@@ -237,12 +242,12 @@ pub async fn forget_lost(cx: &Cx) -> Result<()> {
     tx.commit().await
 }
 
-async fn read(db: &impl ConnectionTrait, key: &str) -> Result<Option<Value>> {
+pub(super) async fn read(db: &impl ConnectionTrait, key: &str) -> Result<Option<Value>> {
     let row = settings::Entity::find().filter(settings::Column::Key.eq(key)).one(db).await?;
     Ok(row.map(|row| row.value.unwrap_or_default().0))
 }
 
-async fn write(tx: &WriteTx, key: &str, value: Option<Value>) -> Result<()> {
+pub(super) async fn write(tx: &WriteTx, key: &str, value: Option<Value>) -> Result<()> {
     settings::Entity::delete_many().filter(settings::Column::Key.eq(key)).exec(&**tx).await?;
     if let Some(value) = value {
         settings::Entity::insert(settings::ActiveModel {

@@ -1,6 +1,6 @@
 //! Containers, images, volumes, files and terminals.
 
-mod engine;
+pub(crate) mod engine;
 mod files;
 mod on_server;
 mod terminal;

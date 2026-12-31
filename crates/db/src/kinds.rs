@@ -34,7 +34,10 @@ kind!(
 );
 kind!(StoreKind: S3 Sftp Webdav Local);
 kind!(BackupState: Queued Running Done Failed);
-kind!(BackupReason: Schedule Manual BeforeDeploy BeforeUpdate BeforeRestore);
+kind!(
+    /// `Upload` is a file from elsewhere that somebody sent. Its data may never have been in the service.
+    BackupReason: Schedule Manual BeforeDeploy BeforeUpdate BeforeRestore Upload
+);
 kind!(
     /// "Live" is not a state. It is the deploy that `services.live_deploy_id` points to.
     DeployState: Queued Building Starting Checking Ready Failed Canceled

@@ -2,6 +2,8 @@
 //! requests need nothing else here: a preview is a service, deployed like every other one.
 
 mod branches;
+pub mod data;
+pub mod mask;
 
 use podnest_actions::{
     Actor,
