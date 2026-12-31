@@ -1,0 +1,1242 @@
+//! Reads a Compose file, and refuses what would give a project control over the server.
+//!
+//! Every key is either understood, known to be harmless to leave out, or refused. A key nobody
+//! thought of is refused too, so a new one in Docker Compose can never open a hole here.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use podnest_core::{Error, Result, Secret};
+use serde_json::{Map, Value};
+
+use super::{fill::fill, stack::Web};
+
+pub const MOST_BYTES: usize = 1024 * 1024;
+const MOST_SERVICES: usize = 100;
+
+/// Rights every container has anyway, so asking for them changes nothing.
+const USUAL_RIGHTS: &[&str] = &[
+    "AUDIT_WRITE",
+    "CHOWN",
+    "DAC_OVERRIDE",
+    "FOWNER",
+    "FSETID",
+    "KILL",
+    "NET_BIND_SERVICE",
+    "SETFCAP",
+    "SETGID",
+    "SETPCAP",
+    "SETUID",
+    "SYS_CHROOT",
+];
+
+/// Limits an app may set for itself. Others, such as `rtprio`, take from the whole server.
+/// `host::check` has the same list.
+const ULIMITS: &[&str] = &["core", "memlock", "nofile", "nproc", "stack"];
+/// 4 TB. More overflows on the way to Docker.
+const MOST_MEMORY: u64 = 1 << 42;
+
+/// Folders of the server that may be read without a permission. `host::check` has the same list.
+const HARMLESS: &[&str] = &["/etc/localtime", "/etc/timezone"];
+
+/// Ports of databases, which are never the website.
+const DATABASES: &[u16] = &[
+    1433, 3306, 5432, 5672, 6379, 6380, 7687, 8123, 9000, 9042, 9200, 9300, 11211, 26257, 27017,
+    33060,
+];
+
+/// Left out with a word about it, because Podnest decides these or they make no difference.
+const LEFT_OUT: &[&str] = &[
+    "annotations",
+    "attach",
+    "blkio_config",
+    "cpu_count",
+    "cpu_percent",
+    "cpu_period",
+    "cpu_quota",
+    "cpu_rt_period",
+    "cpu_rt_runtime",
+    "cpu_shares",
+    "cpuset",
+    "develop",
+    "dns",
+    "dns_opt",
+    "dns_search",
+    "domainname",
+    "group_add",
+    "isolation",
+    "label_file",
+    "labels",
+    "logging",
+    "mac_address",
+    "mem_reservation",
+    "mem_swappiness",
+    "memswap_limit",
+    "oom_kill_disable",
+    "oom_score_adj",
+    "pids_limit",
+    "platform",
+    "pull_policy",
+    "scale",
+    "storage_opt",
+];
+
+/// A whole Compose file with all variables filled in.
+#[derive(Debug, Default)]
+pub struct Project {
+    pub services: BTreeMap<String, Service>,
+    /// The named volumes that are used.
+    pub volumes: BTreeSet<String>,
+    /// Files whose content is in the Compose file or in a variable, by a path in the project.
+    pub files: BTreeMap<String, Secret>,
+    /// What was left out, in words for a person.
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct Service {
+    pub image: Option<String>,
+    pub build: Option<Build>,
+    pub entrypoint: Option<Vec<String>>,
+    pub command: Option<Vec<String>>,
+    pub env: BTreeMap<String, Secret>,
+    pub env_files: Vec<EnvFile>,
+    pub mounts: Vec<ServiceMount>,
+    /// Folders kept in memory, with Docker's options.
+    pub tmpfs: BTreeMap<String, String>,
+    pub ports: Vec<PublishedPort>,
+    pub expose: Vec<u16>,
+    pub after: BTreeMap<String, After>,
+    pub health: Option<Health>,
+    /// Other names of this service inside the project.
+    pub names: Vec<String>,
+    /// Names this service alone uses for others: `(service, name)`.
+    pub links: Vec<(String, String)>,
+    pub restart: Restart,
+    pub memory_mb: Option<u64>,
+    pub cpu_milli: Option<u64>,
+    pub hostname: Option<String>,
+    pub user: Option<String>,
+    pub working_dir: Option<String>,
+    pub shm_bytes: Option<u64>,
+    /// Name, soft and hard limit.
+    pub ulimits: Vec<(String, i64, i64)>,
+    pub sysctls: BTreeMap<String, String>,
+    pub hosts: Vec<String>,
+    pub drop_rights: Vec<String>,
+    /// Only `USUAL_RIGHTS`.
+    pub add_rights: Vec<String>,
+    pub init: bool,
+    pub tty: bool,
+    pub stdin: bool,
+    pub read_only: bool,
+    pub stop_signal: Option<String>,
+    pub stop_seconds: Option<u32>,
+}
+
+#[derive(Debug)]
+pub struct Build {
+    /// Inside the project. Empty is the project's own folder.
+    pub context: String,
+    /// Inside the context.
+    pub dockerfile: String,
+    pub args: BTreeMap<String, String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct EnvFile {
+    pub path: String,
+    pub required: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServiceMount {
+    pub from: From,
+    pub target: String,
+    pub read_only: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum From {
+    /// A volume, by its name in the file.
+    Volume(String),
+    /// A file or folder of the project, such as `files/nginx.conf`.
+    Project(String),
+    /// A folder of the server.
+    Server(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PublishedPort {
+    pub container: u16,
+    pub server: Option<u16>,
+    pub udp: bool,
+}
+
+/// What another service must have reached before this one starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum After {
+    Started,
+    Healthy,
+    Done,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Health {
+    /// Empty keeps the test of the image. `["NONE"]` switches it off.
+    pub test: Vec<String>,
+    pub interval_ms: u64,
+    pub timeout_ms: u64,
+    pub start_ms: u64,
+    pub retries: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Restart {
+    #[default]
+    Always,
+    OnFailure,
+    Never,
+}
+
+impl Project {
+    /// `env` has the values for `${NAME}`.
+    pub fn read(text: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<Self> {
+        let raw = parse(text)?;
+        let raw = raw.as_object().ok_or_else(|| wrong("This is not a Compose file."))?;
+        for name in raw.keys() {
+            let known =
+                ["services", "volumes", "networks", "secrets", "configs", "version", "name"];
+            if !known.contains(&name.as_str()) && !name.starts_with("x-") {
+                return Err(wrong(format!("\"{name}\" at the top of the file is not supported.")));
+            }
+        }
+        let mut project = Self::default();
+        let services = raw.get("services").and_then(Value::as_object);
+        let services = services.filter(|all| !all.is_empty());
+        let services = services.ok_or_else(|| wrong("The file has no services."))?;
+        if services.len() > MOST_SERVICES {
+            return Err(wrong(format!("The file has more than {MOST_SERVICES} services.")));
+        }
+        let known = Known::read(raw, env)?;
+        for (name, raw) in services {
+            check_name(name)?;
+            let mut reader = Reader { name, env, known: &known, project: &mut project };
+            // Not started by Docker Compose either, unless a person asks for its profile.
+            if raw.get("profiles").and_then(Value::as_array).is_some_and(|all| !all.is_empty()) {
+                reader.note("is left out, because it is in a profile");
+                continue;
+            }
+            if let Some(service) = reader.service(raw)? {
+                project.services.insert(name.clone(), service);
+            }
+        }
+        if project.services.is_empty() {
+            return Err(wrong("The file has no services that start by themselves."));
+        }
+        project.check_order(services)?;
+        project.mark_tasks();
+        Ok(project)
+    }
+
+    /// The folders of the server that it uses, apart from harmless ones. One that is only read ends
+    /// with `:ro`.
+    pub fn server_folders(&self) -> Vec<String> {
+        let mut found: Vec<_> = self
+            .services
+            .values()
+            .flat_map(|service| &service.mounts)
+            .filter_map(|mount| match &mount.from {
+                From::Server(path) if !(mount.read_only && HARMLESS.contains(&path.as_str())) => {
+                    Some(format!("{path}{}", if mount.read_only { READ_ONLY } else { "" }))
+                }
+                _ => None,
+            })
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
+    /// The ones that are missing in a list like that of `server_folders`.
+    pub fn folders_not_in(&self, allowed: &[String]) -> Vec<String> {
+        let allowed: Vec<_> = allowed.iter().filter_map(|folder| server_folder(folder)).collect();
+        let mut missing = self.server_folders();
+        missing.retain(|folder| {
+            let (path, read_only) = match folder.strip_suffix(READ_ONLY) {
+                Some(path) => (path, true),
+                None => (folder.as_str(), false),
+            };
+            // Who may write there may also read.
+            !allowed.iter().any(|(other, only_read)| other == path && (read_only || !only_read))
+        });
+        missing
+    }
+
+    /// The names of the services, each after the ones it waits for.
+    pub fn order(&self) -> Vec<&str> {
+        let mut order: Vec<&str> = Vec::new();
+        while order.len() < self.services.len() {
+            let ready = self.services.iter().find(|(name, service)| {
+                !order.contains(&name.as_str())
+                    && service.after.keys().all(|name| order.contains(&name.as_str()))
+            });
+            // `read` refused circles, so there is always one.
+            let Some((name, _)) = ready else { break };
+            order.push(name);
+        }
+        order
+    }
+
+    /// The service visitors should see, if only one can be meant.
+    pub fn guess_web(&self) -> Option<Web> {
+        let only = |ports: &dyn Fn(&Service) -> Vec<u16>| {
+            let mut found: Vec<Web> = self
+                .services
+                .iter()
+                .filter_map(|(name, service)| {
+                    let mut ports = ports(service);
+                    ports.retain(|port| !DATABASES.contains(port));
+                    Some(Web::new(name, *ports.first()?))
+                })
+                .collect();
+            (found.len(), found.pop())
+        };
+        let opened = |service: &Service| {
+            service.ports.iter().filter(|port| !port.udp).map(|port| port.container).collect()
+        };
+        match only(&opened) {
+            (0, _) => {}
+            (1, web) => return web,
+            _ => return None,
+        }
+        match only(&|service| service.expose.clone()) {
+            (1, web) => web,
+            _ => None,
+        }
+    }
+
+    fn check_order(&self, all: &Map<String, Value>) -> Result<()> {
+        for (name, service) in &self.services {
+            for other in service.after.keys().chain(service.links.iter().map(|(other, _)| other)) {
+                if other == name || !self.services.contains_key(other) {
+                    let left_out = if all.contains_key(other) { ", which is left out" } else { "" };
+                    return Err(wrong(format!(
+                        "The service {name} needs the service {other}{left_out}, but it does not \
+                         start with this file."
+                    )));
+                }
+            }
+        }
+        if self.order().len() < self.services.len() {
+            return Err(wrong("Some services wait for each other in a circle (depends_on)."));
+        }
+        Ok(())
+    }
+
+    /// A service whose end somebody waits for must not be started again after it.
+    fn mark_tasks(&mut self) {
+        let done = |service: &Service| {
+            let done = service.after.iter().filter(|(_, after)| **after == After::Done);
+            done.map(|(name, _)| name.clone()).collect::<Vec<_>>()
+        };
+        let tasks: Vec<String> = self.services.values().flat_map(done).collect();
+        for name in tasks {
+            if let Some(service) = self.services.get_mut(&name)
+                && service.restart == Restart::Always
+            {
+                service.restart = Restart::Never;
+            }
+        }
+    }
+}
+
+/// Names become part of container names. Caddy finds an app as `<container>.<network>`, so a dot
+/// could lead another project's visitors here.
+fn check_name(name: &str) -> Result<()> {
+    if name.contains('.') {
+        return Err(wrong(format!("The name \"{name}\" has a dot, which is not allowed.")));
+    }
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if name.len() > 63
+        || !name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        || !name.chars().all(plain)
+    {
+        return Err(wrong(format!(
+            "The name \"{name}\" is not allowed. Use up to 63 letters, digits, - and _."
+        )));
+    }
+    Ok(())
+}
+
+fn parse(text: &str) -> Result<Value> {
+    if text.len() > MOST_BYTES {
+        return Err(wrong("The file is larger than 1 MB."));
+    }
+    let options = serde_saphyr::options! { with_snippet: false };
+    serde_saphyr::from_str_with_options(text, options)
+        .map_err(|error| wrong(format!("The file cannot be read: {error}")))
+}
+
+/// The volumes, secrets and configs at the top of the file.
+struct Known {
+    volumes: BTreeSet<String>,
+    files: BTreeMap<(&'static str, String), Content>,
+}
+
+#[derive(Clone)]
+enum Content {
+    Path(String),
+    Text(Secret),
+    /// Refused only when it is used.
+    Not(String),
+}
+
+impl Known {
+    fn read(raw: &Map<String, Value>, env: &dyn Fn(&str) -> Option<String>) -> Result<Self> {
+        let mut volumes = BTreeSet::new();
+        for (name, options) in map(raw.get("volumes"), "volumes")? {
+            for (key, value) in options.as_object().into_iter().flatten() {
+                let empty = value.is_null() || value.as_object().is_some_and(Map::is_empty);
+                let fine = match key.as_str() {
+                    "name" | "labels" => true,
+                    "driver" => value == "local",
+                    "external" => value == false,
+                    _ => empty || key.starts_with("x-"),
+                };
+                if !fine {
+                    return Err(wrong(format!(
+                        "The volume {name} uses {key}, which is not supported."
+                    )));
+                }
+            }
+            volumes.insert(name.clone());
+        }
+        let mut files = BTreeMap::new();
+        for kind in ["secrets", "configs"] {
+            for (name, options) in map(raw.get(kind), kind)? {
+                let get = |key: &str| options.get(key).and_then(Value::as_str);
+                let content = if let Some(path) = get("file") {
+                    match project_path(&fill(path, env)?) {
+                        Some(path) => Content::Path(path),
+                        None => Content::Not("is outside the project's folder".into()),
+                    }
+                } else if let Some(text) = get("content") {
+                    Content::Text(fill(text, env)?.into())
+                } else if let Some(variable) = get("environment") {
+                    match env(variable) {
+                        Some(value) => Content::Text(value.into()),
+                        None => Content::Not(format!("needs the variable {variable}")),
+                    }
+                } else {
+                    Content::Not("is external, which is not supported".into())
+                };
+                files.insert((kind, name.clone()), content);
+            }
+        }
+        Ok(Self { volumes, files })
+    }
+}
+
+struct Reader<'a> {
+    name: &'a str,
+    env: &'a dyn Fn(&str) -> Option<String>,
+    known: &'a Known,
+    project: &'a mut Project,
+}
+
+impl Reader<'_> {
+    /// `None` if the file asks for no container of it.
+    fn service(&mut self, raw: &Value) -> Result<Option<Service>> {
+        let raw = raw.as_object().ok_or_else(|| self.wrong("has no settings"))?;
+        let mut service = Service::default();
+        let mut stopped = false;
+        for (key, value) in raw {
+            if value.is_null() || key.starts_with("x-") {
+                continue;
+            }
+            match key.as_str() {
+                "image" => service.image = Some(self.text(key, value)?),
+                "build" => service.build = Some(self.build(value)?),
+                "entrypoint" => service.entrypoint = Some(self.words(key, value)?),
+                "command" => service.command = Some(self.words(key, value)?),
+                "environment" => service.env = self.variables(value)?,
+                "env_file" => service.env_files = self.env_files(value)?,
+                "volumes" => {
+                    for value in self.list(key, value)? {
+                        self.mount(value, &mut service)?;
+                    }
+                }
+                "secrets" | "configs" => {
+                    for value in self.list(key, value)? {
+                        self.content(key, value, &mut service)?;
+                    }
+                }
+                "tmpfs" => {
+                    for text in self.texts(key, value)? {
+                        let (path, options) = text.split_once(':').unwrap_or((&text, ""));
+                        service.tmpfs.insert(path.to_owned(), options.to_owned());
+                    }
+                }
+                "ports" => {
+                    for value in self.list(key, value)? {
+                        self.port(value, &mut service.ports)?;
+                    }
+                }
+                "expose" => {
+                    for text in self.texts(key, value)? {
+                        let port = text.split(['/', '-']).next().and_then(|port| port.parse().ok());
+                        service.expose.push(port.ok_or_else(|| self.not_right(key))?);
+                    }
+                }
+                "depends_on" => service.after = self.after(value)?,
+                "healthcheck" => service.health = Some(self.health(value)?),
+                "container_name" => {
+                    let name = self.text(key, value)?;
+                    self.add_name(name, &mut service)?;
+                }
+                "networks" => self.networks(value, &mut service)?,
+                "links" => {
+                    for text in self.texts(key, value)? {
+                        let (other, name) = text.split_once(':').unwrap_or((&text, &text));
+                        self.name(name)?;
+                        service.links.push((other.to_owned(), name.to_owned()));
+                    }
+                }
+                "restart" => {
+                    service.restart = match &*self.text(key, value)? {
+                        "no" | "false" => Restart::Never,
+                        text if text.starts_with("on-failure") => Restart::OnFailure,
+                        "always" | "unless-stopped" => Restart::Always,
+                        _ => return Err(self.not_right(key)),
+                    }
+                }
+                "deploy" => stopped = self.deploy(value, &mut service)?,
+                "mem_limit" => service.memory_mb = Some(self.megabytes(key, value)?),
+                "cpus" => service.cpu_milli = self.cpus(key, value)?,
+                "hostname" => service.hostname = Some(self.text(key, value)?),
+                "user" => service.user = Some(self.text(key, value)?),
+                "working_dir" => service.working_dir = Some(self.text(key, value)?),
+                "shm_size" => service.shm_bytes = Some(self.bytes(key, value)?),
+                "ulimits" => service.ulimits = self.ulimits(value)?,
+                "sysctls" => service.sysctls = self.sysctls(value)?,
+                "extra_hosts" => {
+                    service.hosts = self.pairs(key, value)?.into_iter().map(joined).collect();
+                }
+                "cap_drop" => service.drop_rights = self.rights(key, value)?,
+                "cap_add" => {
+                    service.add_rights = self.rights(key, value)?;
+                    let extra = service.add_rights.iter().find(|r| !USUAL_RIGHTS.contains(&&***r));
+                    if let Some(right) = extra {
+                        let why = "which could give it control over the server";
+                        return Err(self.wrong(format!("asks for the right {right}, {why}")));
+                    }
+                }
+                "security_opt" => {
+                    // Every container has this one.
+                    let fine = |text: &String| {
+                        ["no-new-privileges", "no-new-privileges:true"].contains(&text.as_str())
+                    };
+                    if !self.texts(key, value)?.iter().all(fine) {
+                        return Err(self.power(key));
+                    }
+                }
+                "init" => service.init = self.yes(key, value)?,
+                "tty" => service.tty = self.yes(key, value)?,
+                "stdin_open" => service.stdin = self.yes(key, value)?,
+                "read_only" => service.read_only = self.yes(key, value)?,
+                "stop_signal" => service.stop_signal = Some(self.text(key, value)?),
+                "stop_grace_period" => {
+                    let seconds = self.milliseconds(key, value)? / 1000;
+                    service.stop_seconds = Some(seconds.clamp(1, 600) as u32);
+                }
+                "privileged" if !self.yes(key, value)? => {}
+                "network_mode" if value == "bridge" => {}
+                "profiles" => {}
+                key if LEFT_OUT.contains(&key) => {
+                    if key != "labels" {
+                        self.note(format!("does not use {key}"));
+                    }
+                }
+                "privileged"
+                | "network_mode"
+                | "pid"
+                | "ipc"
+                | "uts"
+                | "userns_mode"
+                | "cgroup"
+                | "cgroup_parent"
+                | "devices"
+                | "device_cgroup_rules" => {
+                    return Err(self.power(key));
+                }
+                key => return Err(self.wrong(format!("uses {key}, which is not supported"))),
+            }
+        }
+        if service.image.is_none() && service.build.is_none() {
+            return Err(self.wrong("has no image"));
+        }
+        if service.image.as_ref().is_some_and(|image| odd(image)) && service.build.is_none() {
+            return Err(self.not_right("image"));
+        }
+        // Two things in one place are a mistake that Docker explains badly.
+        let mut targets = BTreeSet::new();
+        for mount in &service.mounts {
+            if !targets.insert(mount.target.trim_end_matches('/')) {
+                let target = &mount.target;
+                return Err(self.wrong(format!("has two volumes in the same place, {target}")));
+            }
+        }
+        Ok((!stopped).then_some(service))
+    }
+
+    fn build(&self, value: &Value) -> Result<Build> {
+        let mut build = Build {
+            context: String::new(),
+            dockerfile: "Dockerfile".into(),
+            args: BTreeMap::new(),
+        };
+        let context = |text: String| {
+            let remote = text.contains("://") || text.starts_with("git@");
+            if remote {
+                return Err(self.wrong("has a build that is not in the project's folder"));
+            }
+            self.inside("build", &text)
+        };
+        let Some(options) = value.as_object() else {
+            build.context = context(self.text("build", value)?)?;
+            return Ok(build);
+        };
+        for (key, value) in options {
+            match key.as_str() {
+                "context" => build.context = context(self.text(key, value)?)?,
+                "dockerfile" => build.dockerfile = self.inside(key, &self.text(key, value)?)?,
+                "args" => {
+                    build.args = self.pairs(key, value)?.into_iter().collect();
+                    // They change how it is built. One opens the build cache of other projects.
+                    let own = |name: &&String| name.to_ascii_uppercase().starts_with("BUILDKIT_");
+                    if let Some(name) = build.args.keys().find(own) {
+                        let message =
+                            format!("has the build argument {name}, which is not allowed");
+                        return Err(self.wrong(message));
+                    }
+                }
+                "labels" | "cache_from" | "cache_to" | "pull" | "tags" | "platforms"
+                | "no_cache" => {}
+                _ if value.is_null() || key.starts_with("x-") => {}
+                key => {
+                    let message = format!("has a build with {key}, which is not supported");
+                    return Err(self.wrong(message));
+                }
+            }
+        }
+        Ok(build)
+    }
+
+    fn variables(&self, value: &Value) -> Result<BTreeMap<String, Secret>> {
+        let mut all = BTreeMap::new();
+        if let Some(values) = value.as_object() {
+            for (name, value) in values {
+                let value = match value {
+                    Value::Null => (self.env)(name),
+                    value => Some(self.text("environment", value)?),
+                };
+                all.extend(value.map(|value| (fill(name, self.env).ok(), value)));
+            }
+        } else {
+            for text in self.texts("environment", value)? {
+                match text.split_once('=') {
+                    Some((name, value)) => all.insert(Some(name.to_owned()), value.to_owned()),
+                    None => (self.env)(&text).and_then(|value| all.insert(Some(text), value)),
+                };
+            }
+        }
+        Ok(all.into_iter().filter_map(|(name, value)| Some((name?, value.into()))).collect())
+    }
+
+    fn env_files(&self, value: &Value) -> Result<Vec<EnvFile>> {
+        let one = std::slice::from_ref(value);
+        let all = value.as_array().map_or(one, |all| all);
+        all.iter()
+            .map(|value| {
+                let path = value.get("path").unwrap_or(value);
+                let required = value.get("required").and_then(Value::as_bool).unwrap_or(true);
+                let path = self.inside("env_file", &self.text("env_file", path)?)?;
+                Ok(EnvFile { path, required })
+            })
+            .collect()
+    }
+
+    fn mount(&mut self, value: &Value, service: &mut Service) -> Result<()> {
+        let key = "volumes";
+        let (kind, source, target, read_only) = if let Some(options) = value.as_object() {
+            for (key, value) in options {
+                let known = ["type", "source", "src", "target", "dst", "destination", "read_only"];
+                let harmless = ["bind", "volume", "tmpfs", "consistency"];
+                let sub = value.get("subpath").is_some() || value.get("propagation").is_some();
+                if sub || !known.contains(&key.as_str()) && !harmless.contains(&key.as_str()) {
+                    return Err(
+                        self.wrong(format!("has a volume with {key}, which is not supported"))
+                    );
+                }
+            }
+            let get = |names: &[&str]| names.iter().find_map(|name| options.get(*name));
+            let text = |names| get(names).map(|value| self.text(key, value)).transpose();
+            let kind = text(&["type"])?.unwrap_or_else(|| "volume".into());
+            let target = text(&["target", "dst", "destination"])?;
+            let read_only = match get(&["read_only"]) {
+                Some(value) => self.yes(key, value)?,
+                None => false,
+            };
+            (kind, text(&["source", "src"])?, target, read_only)
+        } else {
+            let raw = value.as_str().ok_or_else(|| self.not_right(key))?;
+            let text = fill(raw, self.env)?;
+            let mut parts = text.split(':');
+            let (first, second, options) = (parts.next(), parts.next(), parts.next());
+            if parts.next().is_some() {
+                return Err(self.not_right(key));
+            }
+            let read_only = options.is_some_and(|all| all.split(',').any(|one| one == "ro"));
+            match second {
+                Some(target) => {
+                    let source = first.unwrap_or_default().to_owned();
+                    let bind = source.starts_with(['/', '.', '~']);
+                    let kind = if bind { "bind" } else { "volume" };
+                    (kind.to_owned(), Some(source), Some(target.to_owned()), read_only)
+                }
+                None => ("volume".to_owned(), None, first.map(str::to_owned), read_only),
+            }
+        };
+        let target = target.filter(|target| target.starts_with('/') && !target.contains("/../"));
+        let target = target.ok_or_else(|| self.not_right(key))?;
+        let from = match (&*kind, source) {
+            ("tmpfs", _) => {
+                service.tmpfs.insert(target, String::new());
+                return Ok(());
+            }
+            ("bind", Some(source)) if source.starts_with('/') => {
+                let raw = value.as_str().or_else(|| {
+                    let source = value.get("source").or_else(|| value.get("src"));
+                    source.and_then(Value::as_str)
+                });
+                if raw.is_none_or(|raw| raw.split(':').next().unwrap_or_default().contains('$')) {
+                    return Err(self.wrong(
+                        "uses a folder of the server that comes from a variable. It must be \
+                         written out",
+                    ));
+                }
+                let source = server_path(&source).ok_or_else(|| self.not_right(key))?;
+                if source.ends_with("/docker.sock") {
+                    return Err(self.power("the Docker socket"));
+                }
+                From::Server(source)
+            }
+            ("bind", Some(source)) => {
+                if source.starts_with('~') {
+                    return Err(self.wrong("uses the folder ~, which does not exist here"));
+                }
+                From::Project(self.inside(key, &source)?)
+            }
+            ("volume", Some(name)) => {
+                if !self.known.volumes.contains(&name) {
+                    let end = "which is not in the file's list of volumes";
+                    return Err(self.wrong(format!("uses the volume {name}, {end}")));
+                }
+                self.project.volumes.insert(name.clone());
+                From::Volume(name)
+            }
+            ("volume", None) => {
+                // It has no name. With one, its data stays when the container is replaced.
+                let path = target.trim_matches('/').replace('/', "-");
+                let name = format!("{}-{path}", self.name);
+                self.project.volumes.insert(name.clone());
+                From::Volume(name)
+            }
+            _ => return Err(self.not_right(key)),
+        };
+        let mount = ServiceMount { from, target, read_only };
+        if !service.mounts.contains(&mount) {
+            service.mounts.push(mount);
+        }
+        Ok(())
+    }
+
+    fn content(&mut self, kind: &str, value: &Value, service: &mut Service) -> Result<()> {
+        let of = |name: &str| value.get(name).and_then(Value::as_str);
+        let name = value.as_str().or_else(|| of("source")).ok_or_else(|| self.not_right(kind))?;
+        let kind = if kind == "secrets" { "secrets" } else { "configs" };
+        let folder = if kind == "secrets" { "/run/secrets/" } else { "/" };
+        let target = of("target").unwrap_or(name);
+        let target =
+            if target.starts_with('/') { target.to_owned() } else { format!("{folder}{target}") };
+        let path = match self.known.files.get(&(kind, name.to_owned())) {
+            None => return Err(self.wrong(format!("uses {name}, which is not in {kind}"))),
+            Some(Content::Not(why)) => {
+                return Err(self.wrong(format!("uses {name} from {kind}, which {why}")));
+            }
+            Some(Content::Path(path)) => path.clone(),
+            Some(Content::Text(text)) => {
+                check_name(name)?;
+                let path = format!(".podnest/{kind}/{name}");
+                self.project.files.insert(path.clone(), text.clone());
+                path
+            }
+        };
+        service.mounts.push(ServiceMount { from: From::Project(path), target, read_only: true });
+        Ok(())
+    }
+
+    fn port(&self, value: &Value, ports: &mut Vec<PublishedPort>) -> Result<()> {
+        let wrong = || self.not_right("ports");
+        let (server, container, protocol) = if value.is_object() {
+            let get =
+                |name: &str| value.get(name).map(|value| self.text("ports", value)).transpose();
+            let container = get("target")?.ok_or_else(wrong)?;
+            (get("published")?, container, get("protocol")?)
+        } else {
+            let text = self.text("ports", value)?;
+            let (ports, protocol) = match text.split_once('/') {
+                Some((ports, protocol)) => (ports.to_owned(), Some(protocol.to_owned())),
+                None => (text, None),
+            };
+            // An address of the server in front, such as 127.0.0.1 or [::1], decides nothing here.
+            match ports.rsplit_once(':') {
+                Some((server, container)) => {
+                    let server = server.rsplit(':').next().unwrap_or_default();
+                    (Some(server.to_owned()), container.to_owned(), protocol)
+                }
+                None => (None, ports, protocol),
+            }
+        };
+        let range = |text: &str| -> Result<(u16, u16)> {
+            let (from, to) = text.split_once('-').unwrap_or((text, text));
+            let from = from.parse::<u16>().ok().filter(|port| *port > 0).ok_or_else(wrong)?;
+            let to = to.parse::<u16>().ok().filter(|to| *to >= from).ok_or_else(wrong)?;
+            Ok((from, to))
+        };
+        let udp = match protocol.as_deref() {
+            None | Some("tcp") => false,
+            Some("udp") => true,
+            _ => return Err(wrong()),
+        };
+        let (from, to) = range(&container)?;
+        let server = server.filter(|server| !server.is_empty());
+        let server = server.map(|server| range(&server)).transpose()?;
+        if to - from >= 100 {
+            return Err(self.wrong("opens more than 100 ports at once"));
+        }
+        if server.is_some_and(|(first, last)| last - first != to - from) {
+            return Err(wrong());
+        }
+        ports.extend((0..=to - from).map(|n| PublishedPort {
+            container: from + n,
+            server: server.map(|(first, _)| first + n),
+            udp,
+        }));
+        Ok(())
+    }
+
+    fn after(&self, value: &Value) -> Result<BTreeMap<String, After>> {
+        let Some(all) = value.as_object() else {
+            let all = self.texts("depends_on", value)?;
+            return Ok(all.into_iter().map(|name| (name, After::Started)).collect());
+        };
+        let mut after = BTreeMap::new();
+        for (name, options) in all {
+            let condition = options.get("condition").and_then(Value::as_str);
+            let condition = match condition {
+                None | Some("service_started") => After::Started,
+                Some("service_healthy") => After::Healthy,
+                Some("service_completed_successfully") => After::Done,
+                Some(_) => return Err(self.not_right("depends_on")),
+            };
+            after.insert(name.clone(), condition);
+        }
+        Ok(after)
+    }
+
+    fn health(&self, value: &Value) -> Result<Health> {
+        let key = "healthcheck";
+        let options = value.as_object().ok_or_else(|| self.not_right(key))?;
+        let time = |name: &str, usual: u64| match options.get(name) {
+            Some(value) => self.milliseconds(key, value),
+            None => Ok(usual),
+        };
+        let mut test = match options.get("test") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(value) if value.is_array() => self.texts(key, value)?,
+            Some(value) => vec!["CMD-SHELL".into(), self.text(key, value)?],
+        };
+        if options.get("disable").is_some_and(|value| value == true) {
+            test = vec!["NONE".into()];
+        }
+        if test.first().is_some_and(|kind| !["CMD", "CMD-SHELL", "NONE"].contains(&&**kind)) {
+            return Err(self.not_right(key));
+        }
+        let retries = match options.get("retries") {
+            Some(value) => self.text(key, value)?.parse().map_err(|_| self.not_right(key))?,
+            None => 3,
+        };
+        Ok(Health {
+            test,
+            interval_ms: time("interval", 30_000)?,
+            timeout_ms: time("timeout", 30_000)?,
+            start_ms: time("start_period", 0)?,
+            retries,
+        })
+    }
+
+    /// All services of a project share its environment's network, so only the extra names count.
+    fn networks(&self, value: &Value, service: &mut Service) -> Result<()> {
+        for (_, options) in value.as_object().into_iter().flatten() {
+            if let Some(names) = options.get("aliases") {
+                for name in self.texts("networks", names)? {
+                    self.add_name(name, service)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn name(&self, name: &str) -> Result<()> {
+        check_name(name).map_err(|error| self.wrong(format!("has a name problem. {error}")))
+    }
+
+    fn add_name(&self, name: String, service: &mut Service) -> Result<()> {
+        self.name(&name)?;
+        if !service.names.contains(&name) {
+            service.names.push(name);
+        }
+        Ok(())
+    }
+
+    /// Whether the file asks for no container at all.
+    fn deploy(&mut self, value: &Value, service: &mut Service) -> Result<bool> {
+        let options = value.as_object().ok_or_else(|| self.not_right("deploy"))?;
+        let mut stopped = false;
+        for (key, value) in options {
+            match key.as_str() {
+                "replicas" => match &*self.text("deploy", value)? {
+                    "0" => stopped = true,
+                    "1" => {}
+                    _ => self.note("runs once. Several copies are not supported"),
+                },
+                "resources" => {
+                    if let Some(limits) = value.get("limits") {
+                        if let Some(memory) = limits.get("memory") {
+                            service.memory_mb = Some(self.megabytes("deploy", memory)?);
+                        }
+                        if let Some(cpus) = limits.get("cpus") {
+                            service.cpu_milli = self.cpus("deploy", cpus)?;
+                        }
+                    }
+                    let kept = value.get("reservations");
+                    if kept.is_some_and(|kept| kept.get("devices").is_some()) {
+                        return Err(self.power("devices"));
+                    }
+                }
+                "restart_policy" => {
+                    service.restart = match value.get("condition").and_then(Value::as_str) {
+                        Some("none") => Restart::Never,
+                        Some("on-failure") => Restart::OnFailure,
+                        _ => Restart::Always,
+                    }
+                }
+                // For a cluster.
+                _ => {}
+            }
+        }
+        Ok(stopped)
+    }
+
+    fn ulimits(&self, value: &Value) -> Result<Vec<(String, i64, i64)>> {
+        let key = "ulimits";
+        let options = value.as_object().ok_or_else(|| self.not_right(key))?;
+        let number =
+            |value: &Value| self.text(key, value)?.parse::<i64>().map_err(|_| self.not_right(key));
+        let one = |(name, value): (&String, &Value)| match (value.get("soft"), value.get("hard")) {
+            (Some(soft), Some(hard)) => Ok((name.clone(), number(soft)?, number(hard)?)),
+            _ => number(value).map(|limit| (name.clone(), limit, limit)),
+        };
+        if let Some(name) = options.keys().find(|name| !ULIMITS.contains(&name.as_str())) {
+            return Err(self.wrong(format!("changes the limit {name}, which is not supported")));
+        }
+        options.iter().map(one).collect()
+    }
+
+    fn sysctls(&self, value: &Value) -> Result<BTreeMap<String, String>> {
+        let all = self.pairs("sysctls", value)?;
+        // These count only inside the container's own network.
+        if let Some((name, _)) = all.iter().find(|(name, _)| !name.starts_with("net.")) {
+            return Err(self.wrong(format!("changes {name}, a setting of the whole server")));
+        }
+        Ok(all.into_iter().collect())
+    }
+
+    fn rights(&self, key: &str, value: &Value) -> Result<Vec<String>> {
+        let plain = |right: String| {
+            let right = right.to_ascii_uppercase();
+            right.strip_prefix("CAP_").map(str::to_owned).unwrap_or(right)
+        };
+        Ok(self.texts(key, value)?.into_iter().map(plain).collect())
+    }
+
+    /// A command is a list, or one text with quotes as in a shell.
+    fn words(&self, key: &str, value: &Value) -> Result<Vec<String>> {
+        if value.is_array() {
+            return self.texts(key, value);
+        }
+        split_words(&self.text(key, value)?).ok_or_else(|| self.not_right(key))
+    }
+
+    /// `NAME: value` or `- NAME=value`. Extra hosts are also written as `name:address`.
+    fn pairs(&self, key: &str, value: &Value) -> Result<Vec<(String, String)>> {
+        if let Some(all) = value.as_object() {
+            let one = |(name, value): (&String, &Value)| {
+                let value = match value {
+                    Value::Null => (self.env)(name).unwrap_or_default(),
+                    value => self.text(key, value)?,
+                };
+                Ok((name.clone(), value))
+            };
+            return all.iter().map(one).collect();
+        }
+        let sign = if key == "extra_hosts" { ['=', ':'] } else { ['=', '='] };
+        let one = |text: String| match text.split_once(sign) {
+            Some((name, value)) => (name.to_owned(), value.to_owned()),
+            None => {
+                let value = (self.env)(&text).unwrap_or_default();
+                (text, value)
+            }
+        };
+        Ok(self.texts(key, value)?.into_iter().map(one).collect())
+    }
+
+    fn list<'v>(&self, key: &str, value: &'v Value) -> Result<&'v Vec<Value>> {
+        value.as_array().ok_or_else(|| self.not_right(key))
+    }
+
+    /// A list of texts, or one text alone.
+    fn texts(&self, key: &str, value: &Value) -> Result<Vec<String>> {
+        match value {
+            Value::Array(all) => all.iter().map(|value| self.text(key, value)).collect(),
+            value => Ok(vec![self.text(key, value)?]),
+        }
+    }
+
+    fn text(&self, key: &str, value: &Value) -> Result<String> {
+        match value {
+            Value::String(text) => fill(text, self.env),
+            Value::Number(number) => Ok(number.to_string()),
+            Value::Bool(value) => Ok(value.to_string()),
+            _ => Err(self.not_right(key)),
+        }
+    }
+
+    fn yes(&self, key: &str, value: &Value) -> Result<bool> {
+        match &*self.text(key, value)?.to_ascii_lowercase() {
+            "true" | "yes" | "on" | "1" => Ok(true),
+            "false" | "no" | "off" | "0" | "" => Ok(false),
+            _ => Err(self.not_right(key)),
+        }
+    }
+
+    fn cpus(&self, key: &str, value: &Value) -> Result<Option<u64>> {
+        let cpus: f64 = self.text(key, value)?.parse().map_err(|_| self.not_right(key))?;
+        if !(0.0..=1024.0).contains(&cpus) {
+            return Err(self.not_right(key));
+        }
+        // 0 means no limit.
+        Ok(Some((cpus * 1000.0) as u64).filter(|milli| *milli > 0))
+    }
+
+    fn megabytes(&self, key: &str, value: &Value) -> Result<u64> {
+        Ok(self.bytes(key, value)?.div_ceil(1024 * 1024))
+    }
+
+    /// Such as `512m`, `1.5gb` or a number of bytes.
+    fn bytes(&self, key: &str, value: &Value) -> Result<u64> {
+        let text = self.text(key, value)?.trim().to_ascii_lowercase();
+        let end = text.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(text.len());
+        let (number, unit) = text.split_at(end);
+        let number: f64 = number.parse().map_err(|_| self.not_right(key))?;
+        let shift = match unit.trim().trim_end_matches("ib").trim_end_matches('b') {
+            "" => 0,
+            "k" => 10,
+            "m" => 20,
+            "g" => 30,
+            "t" => 40,
+            _ => return Err(self.not_right(key)),
+        };
+        let bytes = number * f64::from(1u32 << (shift / 2)) * f64::from(1u32 << (shift / 2));
+        Some(bytes as u64).filter(|bytes| *bytes <= MOST_MEMORY).ok_or_else(|| self.not_right(key))
+    }
+
+    /// Such as `1m30s`.
+    fn milliseconds(&self, key: &str, value: &Value) -> Result<u64> {
+        let text = self.text(key, value)?;
+        let mut total = 0.0;
+        let mut rest = text.trim();
+        while !rest.is_empty() {
+            let end = rest.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(rest.len());
+            let number: f64 = rest[..end].parse().map_err(|_| self.not_right(key))?;
+            rest = &rest[end..];
+            let end = rest.find(|c: char| c.is_ascii_digit()).unwrap_or(rest.len());
+            let unit = match &rest[..end] {
+                "ms" => 1.0,
+                "s" => 1000.0,
+                "m" => 60_000.0,
+                "h" => 3_600_000.0,
+                "us" | "µs" => 0.001,
+                _ if number == 0.0 => 0.0,
+                _ => return Err(self.not_right(key)),
+            };
+            total += number * unit;
+            rest = &rest[end..];
+        }
+        Ok(total as u64)
+    }
+
+    fn inside(&self, key: &str, path: &str) -> Result<String> {
+        project_path(path)
+            .ok_or_else(|| self.wrong(format!("uses a path in {key} that is outside the project")))
+    }
+
+    fn note(&mut self, what: impl AsRef<str>) {
+        self.project.notes.push(format!("The service {} {}.", self.name, what.as_ref()));
+    }
+
+    fn wrong(&self, what: impl AsRef<str>) -> Error {
+        wrong(format!("The service {} {}.", self.name, what.as_ref().trim_end_matches('.')))
+    }
+
+    /// Without the value, because it may hold a secret.
+    fn not_right(&self, key: &str) -> Error {
+        self.wrong(format!("has a value in {key} that cannot be used"))
+    }
+
+    fn power(&self, key: &str) -> Error {
+        self.wrong(format!("uses {key}, which could give it control over the server"))
+    }
+}
+
+fn joined((name, value): (String, String)) -> String {
+    format!("{name}:{value}")
+}
+
+fn map<'v>(value: Option<&'v Value>, what: &str) -> Result<Vec<(&'v String, &'v Value)>> {
+    match value {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Object(all)) => Ok(all.iter().collect()),
+        Some(_) => Err(wrong(format!("\"{what}\" is not a list of names with settings."))),
+    }
+}
+
+const READ_ONLY: &str = ":ro";
+
+/// A folder of the server as the owner writes it, `/mnt/films` or `/mnt/films:ro`: its path, and
+/// whether it can only be read.
+pub fn server_folder(text: &str) -> Option<(String, bool)> {
+    let (path, read_only) = match text.strip_suffix(READ_ONLY) {
+        Some(path) => (path, true),
+        None => (text, false),
+    };
+    Some((server_path(path)?, read_only))
+}
+
+/// The one way to write a path, so that two can be compared.
+fn server_path(path: &str) -> Option<String> {
+    let parts = path.strip_prefix('/')?.split('/').filter(|part| !matches!(*part, "" | "."));
+    let parts: Vec<_> = parts.collect();
+    let odd = path.chars().any(|c| c.is_control() || c == ':') || parts.contains(&"..");
+    (!odd).then(|| format!("/{}", parts.join("/")))
+}
+
+/// A path without `.` that stays inside the project. Empty is the project's folder itself.
+pub fn project_path(path: &str) -> Option<String> {
+    if path.starts_with('/') || path.chars().any(|c| c.is_control() || c == '\\') {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// Docker gets this as an argument.
+fn odd(text: &str) -> bool {
+    text.is_empty()
+        || text.starts_with('-')
+        || text.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// Splits a command like a shell does, without running anything. `None` if a quote stays open.
+fn split_words(text: &str) -> Option<Vec<String>> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut chars = text.chars();
+    let mut quote = None;
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(open), c) if c == open => quote = None,
+            (Some('"'), '\\') => match chars.next()? {
+                c @ ('"' | '\\' | '$' | '`') => word.get_or_insert_default().push(c),
+                '\n' => {}
+                c => word.get_or_insert_default().extend(['\\', c]),
+            },
+            (Some(_), c) => word.get_or_insert_default().push(c),
+            (None, '\'' | '"') => {
+                quote = Some(c);
+                word.get_or_insert_default();
+            }
+            (None, '\\') => match chars.next()? {
+                '\n' => {}
+                c => word.get_or_insert_default().push(c),
+            },
+            (None, c) if c.is_whitespace() => words.extend(word.take()),
+            (None, c) => word.get_or_insert_default().push(c),
+        }
+    }
+    words.extend(word);
+    quote.is_none().then_some(words)
+}
+
+/// Reads the lines of an env file.
+pub fn read_env_file(text: &str) -> BTreeMap<String, Secret> {
+    let mut all = BTreeMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        let line = line.strip_prefix("export ").unwrap_or(line);
+        let Some((name, value)) = line.split_once('=').filter(|_| !line.starts_with('#')) else {
+            continue;
+        };
+        let value = value.trim();
+        let quoted = |quote: char| {
+            value.strip_prefix(quote).and_then(|rest| rest.rsplit_once(quote)).map(|(text, _)| text)
+        };
+        let value = if let Some(text) = quoted('\'') {
+            text.to_owned()
+        } else if let Some(text) = quoted('"') {
+            text.replace("\\n", "\n").replace("\\\"", "\"")
+        } else {
+            value.split(" #").next().unwrap_or_default().trim_end().to_owned()
+        };
+        all.insert(name.trim().to_owned(), value.into());
+    }
+    all
+}
+
+fn wrong(message: impl Into<String>) -> Error {
+    Error::invalid("compose", message)
+}
+
+#[cfg(test)]
+#[path = "file_tests.rs"]
+mod tests;

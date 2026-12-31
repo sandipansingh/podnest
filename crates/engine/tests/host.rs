@@ -14,7 +14,8 @@ use std::{
 use async_trait::async_trait;
 use futures_util::{StreamExt, TryStreamExt, stream::BoxStream};
 use podnest_core::{
-    Config, ContainerSpec, Error, LogLine, Mount, Port, Result, Secret, Stream, TestClock, new_id,
+    Config, ContainerSpec, Error, Extras, HealthTest, LogLine, Mount, Port, Result, Secret, Stream,
+    TestClock, VolumePart, new_id,
 };
 use podnest_db::{
     Db,
@@ -25,7 +26,7 @@ use podnest_db::{
 };
 use podnest_engine::{
     host::{
-        BoxRead, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Host,
+        BoxRead, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Health, Host,
         LocalHost, MANAGED, ServerUsage,
     },
     monitoring::Hosts,
@@ -1100,6 +1101,12 @@ impl Host for FullDisk {
     async fn remove_image(&self, image: &str) -> Result<()> {
         self.0.remove_image(image).await
     }
+    async fn take_image(&self, image: &str, name: &str) -> Result<Option<u16>> {
+        self.0.take_image(image, name).await
+    }
+    async fn image_id(&self, name: &str) -> Result<Option<String>> {
+        self.0.image_id(name).await
+    }
     async fn remove_volume(&self, name: &str) -> Result<()> {
         self.0.remove_volume(name).await
     }
@@ -1235,4 +1242,95 @@ async fn a_second_engine_does_not_take_over() {
     assert!(config.engine_socket.exists());
     let engine = Engine::start(folder.path(), Arc::new(local()), no_jobs()).await;
     engine.stop().await;
+}
+
+#[tokio::test]
+async fn two_projects_can_use_the_same_names() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let page = |name: &str, text: &str| {
+        let script = format!("mkdir /www; echo {text} > /www/index.html; httpd -f -p 80 -h /www");
+        env.spec(name, &script)
+    };
+    let (one, two) = (page("one", "one"), page("two", "two"));
+    // Another container calls itself "db" for everybody.
+    let loud = ContainerSpec { aliases: vec!["db".into()], ..page("loud", "loud") };
+    host.start(&loud).await.unwrap();
+    let asks = |name: &str, db: &ContainerSpec| {
+        let mut spec = env.spec(name, "sleep 300");
+        spec.extras.links = vec![(db.name.clone(), "db".into())];
+        spec
+    };
+    // They start before the containers they name.
+    let first = host.start(&asks("first", &one)).await.unwrap();
+    let second = host.start(&asks("second", &two)).await.unwrap();
+    host.start(&one).await.unwrap();
+    host.start(&two).await.unwrap();
+    for (id, wanted) in [(&first, "one"), (&second, "two")] {
+        eventually(wanted, 5, async || fetch(&host, id, "db").await.as_deref() == Ok(wanted)).await;
+    }
+    // One that was made again has another address, and is still found.
+    host.remove(&one.name).await.unwrap();
+    host.start(&page("filler", "x")).await.unwrap();
+    host.start(&one).await.unwrap();
+    eventually("again", 5, async || fetch(&host, &first, "db").await.as_deref() == Ok("one")).await;
+}
+
+#[tokio::test]
+async fn extras_reach_the_container() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let volume = format!("vol-{}", env.id);
+    let mut fill = env.spec("fill", "mkdir /p/conf; echo hello > /p/conf/a; sleep 300");
+    fill.mounts = vec![Mount { source: volume.clone(), target: "/p".into(), read_only: false }];
+    let id = host.start(&fill).await.unwrap();
+    eventually("filled", 5, async || sh(&host, &id, "cat /p/conf/a").await.exit_code == 0).await;
+
+    let mut spec = env.spec("app", "trap 'exit 0' INT; touch /mem/ok; sleep 300 & wait");
+    let part = |path: &str, target: &str| VolumePart {
+        volume: volume.clone(),
+        path: path.into(),
+        target: target.into(),
+        read_only: true,
+    };
+    spec.extras = Extras {
+        parts: vec![part("conf/a", "/etc/a.conf"), part("conf", "/conf")],
+        health: Some(HealthTest {
+            test: vec!["CMD-SHELL".into(), "test -e /mem/ok".into()],
+            interval_ms: 1000,
+            timeout_ms: 1000,
+            start_ms: 0,
+            retries: 2,
+        }),
+        tmpfs: BTreeMap::from([("/mem".into(), "size=1m".into())]),
+        user: Some("0:0".into()),
+        working_dir: Some("/conf".into()),
+        hostname: Some("shop".into()),
+        shm_bytes: Some(8 * 1024 * 1024),
+        ulimits: vec![("nofile".into(), 1000, 2000)],
+        sysctls: BTreeMap::from([("net.core.somaxconn".into(), "77".into())]),
+        hosts: vec!["other:10.9.8.7".into()],
+        drop_rights: vec!["ALL".into()],
+        keep_rights: vec!["CHOWN".into()],
+        init: true,
+        read_only: true,
+        stop_signal: Some("SIGINT".into()),
+        ..Default::default()
+    };
+    let id = host.start(&spec).await.unwrap();
+    let script = "cat /etc/a.conf a; hostname; ulimit -n; cat /proc/sys/net/core/somaxconn; \
+                  grep -c 10.9.8.7 /etc/hosts; grep CapEff /proc/self/status; touch /x || echo no";
+    let out = String::from_utf8(sh(&host, &id, script).await.out).unwrap();
+    let lines: Vec<_> = out.lines().collect();
+    assert_eq!(lines[..6], ["hello", "hello", "shop", "1000", "77", "1"]);
+    assert!(lines[6].ends_with("0000000000000001") && lines[7] == "no", "{out}");
+    let health = async || host.state(&id).await.unwrap().unwrap().health;
+    eventually("healthy", 10, async || health().await == Some(Health::Healthy)).await;
+    sh(&host, &id, "rm /mem/ok").await;
+    eventually("unhealthy", 15, async || health().await == Some(Health::Unhealthy)).await;
+
+    // A file that is not there must not become an empty folder.
+    let mut wrong = env.spec("wrong", "sleep 300");
+    wrong.extras.parts = vec![part("missing", "/x")];
+    assert!(host.start(&wrong).await.is_err());
 }

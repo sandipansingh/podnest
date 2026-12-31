@@ -161,6 +161,7 @@ impl Bench {
             source: source.to_owned(),
             root_dir: String::new(),
             method,
+            args: BTreeMap::new(),
             env: BTreeMap::new(),
             image,
             memory_mb: 2048,

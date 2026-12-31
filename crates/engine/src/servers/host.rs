@@ -237,6 +237,10 @@ impl Host for SshHost {
         self.there(self.streams.take_image(image, name)).await
     }
 
+    async fn image_id(&self, name: &str) -> Result<Option<String>> {
+        self.there(self.calls.image_id(name)).await
+    }
+
     async fn remove_volume(&self, name: &str) -> Result<()> {
         self.there(self.calls.remove_volume(name)).await
     }

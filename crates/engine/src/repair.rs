@@ -24,7 +24,7 @@ use podnest_db::{
 };
 
 use crate::{
-    Engine, deploy,
+    Engine, compose, deploy,
     host::ENVIRONMENT,
     sites::live,
     work::{Every, Handler},
@@ -67,7 +67,10 @@ inventory::submit! {
     Handler {
         kind: JobKind::Update,
         name: "repair",
-        run: |engine, job, _| Box::pin(async move { repair_server(&engine, &job.server_id).await.map(drop) }),
+        run: |engine, job, _| Box::pin(async move {
+            repair_server(&engine, &job.server_id).await?;
+            compose::repair_server(&engine, &job.server_id).await
+        }),
     }
 }
 

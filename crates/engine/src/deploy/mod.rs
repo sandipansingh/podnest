@@ -5,11 +5,11 @@
 
 mod before;
 pub mod check;
-mod log;
+pub(crate) mod log;
 mod rollback;
 mod sleep;
-mod source;
-mod switch;
+pub(crate) mod source;
+pub(crate) mod switch;
 
 use std::collections::BTreeMap;
 
@@ -23,7 +23,7 @@ use podnest_actions::{
 use podnest_core::{ContainerSpec, Error, Result, Secret};
 use podnest_db::{
     entities::deploys,
-    kinds::{DeployState, SourceKind},
+    kinds::{DeployState, ServiceKind, SourceKind},
     queue::{Job, JobKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
@@ -113,6 +113,9 @@ async fn steps(
     change.tries = Set(row.tries + 1);
     change.started_at = Set(Some(engine.cx.clock.now_ms()));
     advance(engine, id, DeployState::Building, change).await?;
+    if found.service.kind != ServiceKind::App {
+        return crate::compose::steps(engine, found, row, env, log, stop).await;
+    }
 
     let source = SourceSpec::find(engine.cx.db.read(), &found.service.id).await?;
     let source = source.ok_or_else(|| Error::conflict("The service has no source any more."))?;
@@ -170,9 +173,7 @@ async fn build(
     let code = tempfile::tempdir_in(&folder)?;
     log.say("Getting the source code").await;
     let known = ran_before(engine, row).await?;
-    // Only that team may use Git servers in the server's own network.
-    let first_team = instance_team(engine.cx.db.read()).await? == found.place.project.team_id;
-    let reach = Reach::new(first_team);
+    let reach = reach_of(engine, found).await?;
     let get = source::get(&source, row.commit_sha.as_deref(), known, code.path(), reach);
     let commit = until(stop, get).await?;
     let mut change = row.clone().into_active_model();
@@ -190,6 +191,7 @@ async fn build(
         source: code.path().to_owned(),
         root_dir: source.root_dir,
         method: method(&settings.build),
+        args: BTreeMap::new(),
         env: env
             .iter()
             .filter(|(_, value)| value.build_time)
@@ -208,8 +210,14 @@ fn image_name(row: &deploys::Model) -> String {
     format!("podnest-app/{}:{}", row.service_id, row.id)
 }
 
+/// Only the first team may use Git servers in the server's own network.
+pub(crate) async fn reach_of(engine: &Engine, found: &Found) -> Result<Reach> {
+    let first_team = instance_team(engine.cx.db.read()).await?;
+    Ok(Reach::new(first_team == found.place.project.team_id))
+}
+
 /// Whether the service had a ready deploy of the same commit.
-async fn ran_before(engine: &Engine, row: &deploys::Model) -> Result<bool> {
+pub(crate) async fn ran_before(engine: &Engine, row: &deploys::Model) -> Result<bool> {
     let Some(commit) = &row.commit_sha else { return Ok(false) };
     let found = deploys::Entity::find()
         .filter(deploys::Column::ServiceId.eq(&row.service_id))
@@ -274,7 +282,7 @@ pub(crate) async fn find(engine: &Engine, id: &str) -> Result<deploys::Model> {
     row.ok_or_else(|| Error::not_found("deploy"))
 }
 
-fn values(env: &DeployEnv) -> BTreeMap<String, Secret> {
+pub(crate) fn values(env: &DeployEnv) -> BTreeMap<String, Secret> {
     env.iter().map(|(name, value)| (name.clone(), value.value.clone())).collect()
 }
 
@@ -282,7 +290,10 @@ fn stopped() -> Error {
     Error::conflict("The deploy was stopped.")
 }
 
-async fn until<T>(stop: &CancellationToken, work: impl Future<Output = Result<T>>) -> Result<T> {
+pub(crate) async fn until<T>(
+    stop: &CancellationToken,
+    work: impl Future<Output = Result<T>>,
+) -> Result<T> {
     tokio::select! {
         biased;
         () = stop.cancelled() => Err(stopped()),
@@ -291,7 +302,7 @@ async fn until<T>(stop: &CancellationToken, work: impl Future<Output = Result<T>
 }
 
 /// Saves a step, unless the deploy was stopped in the meantime.
-async fn advance(
+pub(crate) async fn advance(
     engine: &Engine,
     id: &str,
     state: DeployState,
@@ -365,7 +376,7 @@ fn method(method: &BuildMethod) -> Method {
 }
 
 /// Half of the server's memory, so that live sites keep the other half.
-fn build_memory_mb() -> u64 {
+pub(crate) fn build_memory_mb() -> u64 {
     let info = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
     let total = info
         .lines()
