@@ -535,6 +535,10 @@ fn an_app_that_does_not_work_there_stays() {
 async fn moved(world: &World, service_id: &str, server: &str) -> Result<(), String> {
     empty_bin(&world.cx).await.unwrap();
     world.act(MoveService::new(service_id, server)).await;
+    end_of_move(world, service_id).await
+}
+
+async fn end_of_move(world: &World, service_id: &str) -> Result<(), String> {
     world.finish().await;
     let job = jobs::Entity::find()
         .filter(jobs::Column::GroupKey.eq(format!("switch:{service_id}")))
@@ -546,27 +550,28 @@ async fn moved(world: &World, service_id: &str, server: &str) -> Result<(), Stri
     if job.state == JobState::Done { Ok(()) } else { Err(job.error.unwrap_or_default()) }
 }
 
-/// A restore that engine was interrupted in. It goes on in an hour, so not in this test.
-async fn half_restored(world: &World, service_id: &str) -> String {
+/// Moves something while engine was interrupted in a restore of it. That one began after the move was
+/// asked for, because nobody can ask for one during a restore.
+async fn moved_half_restored(world: &World, service_id: &str, server: &str) -> Result<(), String> {
+    world.act(MoveService::new(service_id, server)).await;
     let tx = world.cx.db.begin_write().await.unwrap();
     let job = NewJob {
         kind: JobKind::Restore,
         payload: json!({ "handler": "backups.restore" }),
         server_id: LOCAL_SERVER.to_owned(),
         group_key: Some(service_id.to_owned()),
+        // Not in this test.
         run_at_ms: world.cx.clock.now_ms() + 3_600_000,
     };
     let id = enqueue(&tx, job).await.unwrap();
     let begun = jobs::ActiveModel { id: Set(id.clone()), tries: Set(1), ..Default::default() };
     begun.update(&*tx).await.unwrap();
     tx.commit().await.unwrap();
-    id
-}
-
-async fn restored(world: &World, job: &str) {
+    let result = end_of_move(world, service_id).await;
     let tx = world.cx.db.begin_write().await.unwrap();
-    jobs::Entity::delete_by_id(job).exec(&*tx).await.unwrap();
+    jobs::Entity::delete_by_id(id).exec(&*tx).await.unwrap();
     tx.commit().await.unwrap();
+    result
 }
 
 #[test]
@@ -786,12 +791,10 @@ fn an_app_moves_with_its_volumes_and_back() {
         assert_eq!(app.visit("/").await.1, "version two");
         docker(&["rm", "-f", &other]);
 
-        let restore = half_restored(&world, &app.id).await;
-        let error = moved(&world, &app.id, &second.id).await.unwrap_err();
+        let error = moved_half_restored(&world, &app.id, &second.id).await.unwrap_err();
         assert!(error.contains("being restored"), "{error}");
         assert_eq!(app.visit("/").await.1, "version two");
         assert!(volumes_there(&world.environment).is_empty());
-        restored(&world, &restore).await;
 
         // A backup copies its files, and must find the app where it was until that is over.
         let copying = compose::lock(&app.id).await;
@@ -864,11 +867,9 @@ fn a_compose_project_moves_with_its_volumes() {
             ["exec", &web, "sh", "-c", "cat /www/index.html /www/link; stat -c %u:%g /www/starts"];
         assert_eq!(docker(&look), "hellox\n70:71");
 
-        let restore = half_restored(&world, &id).await;
-        let error = moved(&world, &id, &second.id).await.unwrap_err();
+        let error = moved_half_restored(&world, &id, &second.id).await.unwrap_err();
         assert!(error.contains("being restored"), "{error}");
         assert_eq!(runs(&web), Some(true));
-        restored(&world, &restore).await;
 
         moved(&world, &id, &second.id).await.unwrap();
         assert_eq!(runs(&web), None);
