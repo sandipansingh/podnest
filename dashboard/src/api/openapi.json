@@ -2759,6 +2759,7 @@
       "NewDuplicate": {
         "properties": {
           "name": {
+            "description": "The name of the copy.",
             "type": "string"
           }
         },
@@ -3237,6 +3238,25 @@
         ],
         "type": "object"
       },
+      "NewServiceDuplicate": {
+        "properties": {
+          "environment_id": {
+            "description": "Empty means the environment of the original.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The name of the copy.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "NewSsoConnection": {
         "properties": {
           "domains": {
@@ -3358,6 +3378,18 @@
           "name",
           "events",
           "settings"
+        ],
+        "type": "object"
+      },
+      "OtherEnvironment": {
+        "properties": {
+          "environment_id": {
+            "description": "It may be in another project of the same team.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "environment_id"
         ],
         "type": "object"
       },
@@ -9616,6 +9648,98 @@
         "x-podnest-permission": "environments.update"
       }
     },
+    "/environments/{id}/duplicate": {
+      "post": {
+        "operationId": "duplicate_environment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDuplicate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Copy an environment inside its project",
+        "x-podnest-action": "environments.duplicate",
+        "x-podnest-permission": "environments.create"
+      }
+    },
     "/gate/check": {
       "get": {
         "operationId": "check_gate",
@@ -12933,7 +13057,8 @@
     },
     "/projects/{id}/duplicate": {
       "post": {
-        "operationId": "post_projects_id_duplicate",
+        "description": "With its environments, services and env vars, but without data, domains and deploys. Copied\ndatabases start empty. `warnings` of a look first (`?plan=true`) name what is left out.",
+        "operationId": "duplicate_project",
         "parameters": [
           {
             "in": "path",
@@ -12968,26 +13093,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -13035,7 +13144,8 @@
           }
         },
         "summary": "Copy a project",
-        "x-podnest-planned": true
+        "x-podnest-action": "projects.duplicate",
+        "x-podnest-permission": "projects.create"
       }
     },
     "/projects/{id}/export": {
@@ -15906,6 +16016,98 @@
         "x-podnest-permission": "services.update"
       }
     },
+    "/services/{id}/change-environment": {
+      "post": {
+        "operationId": "change_service_environment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OtherEnvironment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Move an app to another environment",
+        "x-podnest-action": "services.change_environment",
+        "x-podnest-permission": "services.update"
+      }
+    },
     "/services/{id}/crons": {
       "get": {
         "operationId": "get_services_id_crons",
@@ -17120,6 +17322,98 @@
         },
         "summary": "Change: domains",
         "x-podnest-planned": true
+      }
+    },
+    "/services/{id}/duplicate": {
+      "post": {
+        "operationId": "duplicate_service",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewServiceDuplicate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Copy an app or a database",
+        "x-podnest-action": "services.duplicate",
+        "x-podnest-permission": "services.create"
       }
     },
     "/services/{id}/env-vars": {

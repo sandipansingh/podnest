@@ -1,5 +1,7 @@
 //! Projects, their environments, and tags.
 
+mod copies;
+
 use axum::{
     Json,
     extract::{Path, State},
@@ -7,6 +9,7 @@ use axum::{
 };
 use podnest_actions::{
     Ref, Target,
+    areas::copies::{ChangeEnvironment, DuplicateEnvironment, DuplicateProject, DuplicateService},
     areas::environments::{CreateEnvironment, DeleteEnvironment, Place, RenameEnvironment},
     areas::projects::{CreateProject, DeleteProject, RenameProject},
 };
@@ -35,12 +38,11 @@ pub fn routes() -> Routes {
         .change::<CreateProject>(routes!(create))
         .change::<RenameProject>(routes!(rename))
         .change::<DeleteProject>(routes!(delete))
+        .change::<DuplicateProject>(routes!(copies::project))
+        .change::<DuplicateEnvironment>(routes!(copies::environment))
+        .change::<DuplicateService>(routes!(copies::service))
+        .change::<ChangeEnvironment>(routes!(copies::change_environment))
         .planned([
-            later::change::<NewDuplicate, Id>(
-                Method::POST,
-                "/projects/{id}/duplicate",
-                "Copy a project",
-            ),
             later::read::<Value>("/projects/{id}/export", "Export for Podnest or Docker Compose"),
             later::change::<ImportProject, Id>(
                 Method::POST,
@@ -173,11 +175,6 @@ async fn delete(
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     caller.change(&state, plan, DeleteProject { id }).await
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct NewDuplicate {
-    pub name: String,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
