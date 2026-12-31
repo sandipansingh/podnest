@@ -177,6 +177,14 @@
             "minimum": 0,
             "type": "integer"
           },
+          "patch": {
+            "default": null,
+            "description": "The text of a `git diff`, which changes the code before each build. It is not secret.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "port": {
             "default": null,
             "description": "The port the app listens on, also passed as `PORT`. Empty means the one of the image, or 8080.",

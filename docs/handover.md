@@ -69,6 +69,9 @@ Not tested: a restart of the whole server, trusted certificates on a real domain
 - An app can bring its settings in `podnest.toml`, in its root folder. They go before the saved ones,
   for that deploy only, and rollback keeps them. Whoever can push writes this file. So it only takes
   the names in `ALLOWED` of `repo_settings`, and never raises memory or processor above what is saved.
+- The setting `patch` is the text of a `git diff`. `patches` applies it to the code before
+  `podnest.toml` is read. Git runs outside the code's folder, so that a `.git` folder in an upload
+  cannot give it settings, which can name programs to run.
 - BuildKit compares files by path, size and date. `build::pack` therefore gives each file a date made
   from its content. A fixed date brings old files back.
 

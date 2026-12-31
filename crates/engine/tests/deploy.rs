@@ -412,6 +412,26 @@ fn only_images_of_a_registry_can_be_used() {
 }
 
 #[test]
+fn a_patch_changes_the_code_before_the_build() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push(&[("Dockerfile", SITE), ("www/index.html", "one\n")]);
+        let patch = "--- a/www/index.html\n+++ b/www/index.html\n@@ -1 +1 @@\n-one\n+patched\n";
+        app.set("patch", json!(patch)).await;
+        let one = app.deploy().await;
+        assert_eq!(one.state, DeployState::Ready, "{:?}", one.reason);
+        assert_eq!(app.visit("/").await.1, "patched\n");
+
+        app.push(&[("www/index.html", "two\n")]);
+        let two = app.deploy().await;
+        assert_eq!(two.state, DeployState::Failed);
+        assert!(two.reason.unwrap().contains("www/index.html: patch does not apply"));
+        assert_eq!(app.live().await, Some(one.id));
+    });
+}
+
+#[test]
 fn settings_come_from_a_file_in_the_repository() {
     run(async {
         let world = World::new().await;

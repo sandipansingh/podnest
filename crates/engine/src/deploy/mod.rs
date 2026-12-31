@@ -35,7 +35,7 @@ use crate::{
     build::{BuildRequest, Method},
     engine::BUILDS,
     host::Host,
-    network, repo_settings,
+    network, patches, repo_settings,
     work::Handler,
 };
 
@@ -182,6 +182,10 @@ async fn build(
     change.commit_sha = Set(Some(commit.id));
     advance(engine, &row.id, DeployState::Building, change).await?;
 
+    if let Some(patch) = &settings.patch {
+        patches::apply(code.path(), patch).await?;
+        log.say("The patch is applied").await;
+    }
     let names = repo_settings::apply(code.path(), &source.root_dir, settings)?;
     if !names.is_empty() {
         log.say(&format!("From {}: {}", repo_settings::FILE, names.join(", "))).await;

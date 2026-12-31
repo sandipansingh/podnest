@@ -189,6 +189,7 @@ mod tests {
             ("port = 0", "port"),
             ("[build]\nmethod = \"static\"\ndir = \"../..\"", "inside the repo"),
             ("[env]\nKEY = \"hunter2\"", "env vars cannot be set here"),
+            ("patch = \"x\"", "\"patch\" cannot be set here"),
             ("login_gate = false", "\"login_gate\" cannot be set here"),
             ("server_folders = [\"/\"]", "\"server_folders\" cannot be set here"),
         ] {
@@ -198,6 +199,9 @@ mod tests {
         }
         let long = format!("# {}", "x".repeat(LARGEST as usize));
         assert!(refused(&long).contains("64 KB"));
+        // Not a crash of engine.
+        refused(&format!("port = {}", "[".repeat(60_000)));
+        refused(&format!("{}port = 1", "a.".repeat(30_000)));
     }
 
     #[test]
