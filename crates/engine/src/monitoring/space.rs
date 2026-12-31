@@ -285,7 +285,8 @@ async fn act(
                 let stopped = tell("app.disk_stopped", Level::Error, title, text);
                 if reached.has(&subject()) {
                     let tx = watch.db.begin_write().await?;
-                    notifications::send(&tx, watch.clock, team, &stopped).await?;
+                    let about = Some(due.service_id.as_str());
+                    notifications::send_about(&tx, watch.clock, team, about, &stopped).await?;
                     return tx.commit().await;
                 }
                 return reached.open(watch, team, subject(), stopped).await;

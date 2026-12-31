@@ -249,11 +249,11 @@ impl Action for CreateDeploy {
         })
         .exec_without_returning(&**tx)
         .await?;
-        pending_changes::remember(cx, tx, &found, &self.id, &env).await;
         let mut payload = json!({ "handler": "deploy", "deploy_id": self.id });
         if self.no_cache {
             payload[NO_CACHE] = true.into();
         }
+        pending_changes::remember(cx, tx, &found, &self.id, &env).await;
         enqueue(cx, tx, &found, JobKind::Deploy, payload).await?;
         let reason = "A deploy cannot be taken back. Go back to an earlier one instead.".to_owned();
         Ok((Ref { id: self.id.clone() }, Undo::Impossible { reason }))
