@@ -234,6 +234,7 @@ are styled.
 1. **Push.** GitHub calls the webhook. The signature is verified, repeat deliveries are
    ignored, and a deploy is created for the exact commit. Only pushes to the production
    branch deploy in stage 1. GitHub does not resend missed webhooks, so on start Podnest also checks each production branch and deploys any commit it missed.
+   Podnest's access is only for the repository itself, so Git submodules must be public.
 2. **Queue.** One build at a time by default **(call)**, because small servers run out of
    memory. A newer push cancels older deploys of the same app that are still queued. Users
    can also stop a running build.

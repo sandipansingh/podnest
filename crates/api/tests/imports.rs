@@ -49,6 +49,7 @@ async fn a_dokploy_export_moves_over_and_can_be_undone() {
         assert_eq!((&made["kind"], &made["state"]), (&json!("app"), &json!("new")));
         assert_eq!(made["env_vars"].as_array().unwrap().len(), 6);
         assert_eq!(item(items, "production", "Shop DB")["state"], "new");
+        assert_eq!(item(items, "production", "Cache")["state"], "new");
         assert_eq!(item(items, "staging", "Web")["state"], "new");
         let rows = services::Entity::find().all(db.read()).await.unwrap();
         let web_row = rows.iter().find(|row| row.slug == made["address"]).unwrap();

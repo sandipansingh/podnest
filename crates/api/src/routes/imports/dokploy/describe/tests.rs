@@ -211,3 +211,23 @@ fn odd_files_do_not_stop_it() {
     let stack = one(json!({ "kind": "compose", "composeType": "stack" }));
     assert!(matches!(stack.what, What::LeftOut { .. }));
 }
+
+#[test]
+fn podnest_has_every_kind_of_database() {
+    use podnest_integrations::{Settings, databases::DatabaseEngine, open};
+
+    for kind in ["postgres", "mysql", "mariadb", "mongo", "redis", "libsql"] {
+        let found = one(json!({ "kind": kind, "databasePassword": "x" }));
+        let What::Database { engine, .. } = &found.what else { panic!() };
+        assert!(open::<dyn DatabaseEngine>(engine, Settings::new()).is_ok(), "{engine}");
+    }
+}
+
+#[test]
+fn redis_and_mongo_get_what_the_file_does_not_say() {
+    let redis = one(json!({ "kind": "redis" }));
+    let What::Database { username, .. } = &redis.what else { panic!() };
+    // The one in every address that Dokploy shows for it.
+    assert_eq!(username.as_deref(), Some("default"));
+    assert!(noted(&one(json!({ "kind": "mongo" })), "backups"));
+}
