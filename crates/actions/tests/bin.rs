@@ -5,7 +5,7 @@ use std::time::Duration;
 use podnest_actions::{
     Cx, Outcome,
     areas::{
-        audit::{BinKind, KEPT_MS, PurgeItem, Removed, empty_bin},
+        audit::{BinKind, KEPT_MS, PurgeItem, Removed, empty_bin, empty_now},
         projects::{CreateProject, DeleteProject, RestoreProject},
     },
     run,
@@ -90,7 +90,7 @@ async fn what_was_deleted_7_days_ago_is_removed_with_everything_in_it() {
             .id;
         let event = delete(&cx, &team, &gone).await;
         team.clock.advance(KEPT);
-        let emptied = empty_bin(&cx).await.unwrap();
+        let emptied = empty_now(&cx).await.unwrap();
         assert!(emptied.failed.is_empty(), "{:?}", emptied.failed);
         assert_eq!(emptied.removed.len(), 1);
 
@@ -118,7 +118,7 @@ async fn what_was_deleted_7_days_ago_is_removed_with_everything_in_it() {
                 "removed": {
                     "environments": [environment],
                     "services": ["svc_gone"],
-                    "volumes": [{ "id": "vol_gone", "environment_id": environment }],
+                    "volumes": ["vol_gone"],
                 },
             })
         );
@@ -136,7 +136,7 @@ async fn what_was_deleted_7_days_ago_is_removed_with_everything_in_it() {
             assert_eq!(error.code(), "conflict");
             assert!(error.public_message().contains("removed for good"), "{error}");
         }
-        assert!(empty_bin(&cx).await.unwrap().removed.is_empty());
+        assert!(empty_now(&cx).await.unwrap().removed.is_empty());
     })
     .await;
 }
@@ -148,7 +148,7 @@ async fn nothing_goes_before_its_7_days_are_over() {
         let id = project(&cx, &team, "a").await;
         delete(&cx, &team, &id).await;
         team.clock.advance(KEPT - MOMENT);
-        assert!(empty_bin(&cx).await.unwrap().removed.is_empty());
+        assert!(empty_now(&cx).await.unwrap().removed.is_empty());
         // Nor when it is asked for directly.
         let row = projects::Entity::find_by_id(&id).one(db.read()).await.unwrap().unwrap();
         let purge = PurgeItem {
@@ -161,7 +161,7 @@ async fn nothing_goes_before_its_7_days_are_over() {
         assert_eq!(volumes::Entity::find().count(db.read()).await.unwrap(), 1);
         assert!(jobs_of(&db).await.is_empty());
         team.clock.advance(MOMENT);
-        assert_eq!(empty_bin(&cx).await.unwrap().removed.len(), 1);
+        assert_eq!(empty_now(&cx).await.unwrap().removed.len(), 1);
         assert!(project_ids(&db).await.is_empty());
     })
     .await;
@@ -180,11 +180,11 @@ async fn what_was_restored_stays() {
         // It was found as due, and restored just before its turn.
         run(&cx, &team.owner, RestoreProject { id: id.clone() }).await.unwrap();
         assert_eq!(run(&cx, &team.owner, purge()).await.err().unwrap().code(), "conflict");
-        assert!(empty_bin(&cx).await.unwrap().removed.is_empty());
+        assert!(empty_now(&cx).await.unwrap().removed.is_empty());
         // Deleted again: the 7 days start again.
         delete(&cx, &team, &id).await;
         assert_eq!(run(&cx, &team.owner, purge()).await.err().unwrap().code(), "conflict");
-        assert!(empty_bin(&cx).await.unwrap().removed.is_empty());
+        assert!(empty_now(&cx).await.unwrap().removed.is_empty());
         assert_eq!(services::Entity::find().count(db.read()).await.unwrap(), 1);
     })
     .await;
@@ -203,7 +203,7 @@ async fn nothing_goes_while_something_in_it_is_in_use_or_not_due() {
         for state in ["NULL".to_owned(), later.to_string()] {
             sql(&db, &format!("UPDATE volumes SET deleted_at = {state} WHERE id = 'vol_stuck'"))
                 .await;
-            let emptied = empty_bin(&cx).await.unwrap();
+            let emptied = empty_now(&cx).await.unwrap();
             // One that cannot go does not hold up the others.
             assert_eq!(project_ids(&db).await, std::slice::from_ref(&stuck));
             assert_eq!(volumes::Entity::find().count(db.read()).await.unwrap(), 1);
@@ -229,7 +229,7 @@ async fn a_single_service_or_volume_goes_alone() {
         )
         .await;
         team.clock.advance(KEPT);
-        let emptied = empty_bin(&cx).await.unwrap();
+        let emptied = empty_now(&cx).await.unwrap();
         assert!(emptied.failed.is_empty(), "{:?}", emptied.failed);
         assert_eq!(emptied.removed.len(), 2);
         assert_eq!(project_ids(&db).await.len(), 2);
@@ -251,14 +251,97 @@ async fn a_single_service_or_volume_goes_alone() {
             .map(|job| serde_json::from_value::<Removed>(job.payload.0["removed"].clone()).unwrap())
             .collect();
         assert!(removed.iter().all(|removed| removed.environments.is_empty()), "{removed:?}");
-        let of = |removed: &Removed| {
-            let volumes = removed.volumes.iter().map(|volume| volume.id.clone()).collect();
-            (removed.services.clone(), volumes)
-        };
+        let of = |removed: &Removed| (removed.services.clone(), removed.volumes.clone());
         let [service, volume] = &removed[..] else { panic!("{removed:?}") };
         let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
         assert_eq!(of(service), (ids(&["svc_a"]), ids(&["vol_a"])));
         assert_eq!(of(volume), (ids(&[]), ids(&["vol_b"])));
+    })
+    .await;
+}
+
+/// In an older copy of the database, an app that was restored since is still in the bin.
+#[tokio::test]
+async fn after_a_gap_it_waits_a_day_before_it_removes_anything() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let hour = Duration::from_secs(60 * 60);
+        let looks = async |hours: u32| {
+            let mut removed = 0;
+            for _ in 0..hours {
+                removed += empty_bin(&cx).await.unwrap().removed.len();
+                team.clock.advance(hour);
+            }
+            removed
+        };
+        // It never looked before, such as right after the update that brought this.
+        let first = project(&cx, &team, "a").await;
+        delete(&cx, &team, &first).await;
+        team.clock.advance(KEPT);
+        assert_eq!(looks(24).await, 0);
+        assert_eq!(looks(1).await, 1);
+
+        // As long as it looks every hour, it goes when it is due.
+        let second = project(&cx, &team, "b").await;
+        delete(&cx, &team, &second).await;
+        assert_eq!(looks(7 * 24).await, 0);
+        assert_eq!(looks(1).await, 1);
+
+        // The copy is 3 days old, or the server was off for so long.
+        let third = project(&cx, &team, "c").await;
+        delete(&cx, &team, &third).await;
+        assert_eq!(looks(5 * 24).await, 0);
+        team.clock.advance(3 * 24 * hour);
+        assert_eq!(looks(24).await, 0);
+        // A second one in that day starts the day again.
+        team.clock.advance(3 * hour);
+        assert_eq!(looks(24).await, 0);
+        assert_eq!(looks(1).await, 1);
+
+        // The clock was wrong when it looked last.
+        let fourth = project(&cx, &team, "d").await;
+        delete(&cx, &team, &fourth).await;
+        team.clock.advance(KEPT);
+        let wrong = cx.clock.now_ms() + MOMENT.as_millis() as i64;
+        let value = json!({ "looked_at": wrong, "wait_until": 0 });
+        sql(&db, &format!("UPDATE settings SET value = '{value}' WHERE key = 'bin'")).await;
+        assert_eq!(looks(24).await, 0);
+        assert_eq!(looks(1).await, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn backups_stay_for_a_while() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let gone = project(&cx, &team, "a").await;
+        project(&cx, &team, "b").await;
+        sql(
+            &db,
+            &format!(
+                "INSERT INTO backup_stores (id, team_id, kind, name, settings_sealed) \
+                 VALUES ('sto', '{}', 'local', 'Here', 'x'); \
+                 INSERT INTO backup_plans (id, service_id, store_id, schedule, time_zone) \
+                 VALUES ('pln_a', 'svc_a', 'sto', '0 3 * * *', 'UTC'), \
+                        ('pln_b', 'svc_b', 'sto', '0 3 * * *', 'UTC'); \
+                 INSERT INTO backups (id, plan_id, service_id, store_id, state, reason) \
+                 VALUES ('bak_a', 'pln_a', 'svc_a', 'sto', 'done', 'schedule'), \
+                        ('bak_b', 'pln_b', 'svc_b', 'sto', 'done', 'schedule'), \
+                        ('bak_hand', NULL, 'svc_a', 'sto', 'done', 'manual')",
+                team.id
+            ),
+        )
+        .await;
+        delete(&cx, &team, &gone).await;
+        team.clock.advance(KEPT);
+        assert_eq!(empty_now(&cx).await.unwrap().removed.len(), 1);
+        let rows = backups::Entity::find().order_by_asc(backups::Column::Id).all(db.read()).await;
+        let ends: Vec<_> =
+            rows.unwrap().into_iter().map(|row| (row.id, row.expires_at.is_some())).collect();
+        // Nothing counts how many to keep any more, so what the plan made has an end now.
+        let expected = [("bak_a", true), ("bak_b", false), ("bak_hand", false)];
+        assert_eq!(ends, expected.map(|(id, end)| (id.to_owned(), end)));
     })
     .await;
 }
@@ -291,7 +374,7 @@ async fn settings_with_its_id_in_the_name_go_too() {
         let before = settings::Entity::find().count(db.read()).await.unwrap();
         delete(&cx, &team, &gone).await;
         team.clock.advance(KEPT);
-        assert_eq!(empty_bin(&cx).await.unwrap().removed.len(), 1);
+        assert_eq!(empty_now(&cx).await.unwrap().removed.len(), 1);
         let left = settings::Entity::find().all(db.read()).await.unwrap();
         let left: Vec<_> = left.into_iter().map(|row| row.key).collect();
         assert_eq!(left.len() as u64, before - 3, "{left:?}");
@@ -316,14 +399,14 @@ async fn every_server_cleans_up_but_never_a_folder_of_its_owner() {
         .await;
         delete(&cx, &team, &id).await;
         team.clock.advance(KEPT);
-        assert_eq!(empty_bin(&cx).await.unwrap().removed.len(), 1);
+        assert_eq!(empty_now(&cx).await.unwrap().removed.len(), 1);
         let jobs = jobs_of(&db).await;
         let mut servers: Vec<_> = jobs.iter().map(|job| &*job.server_id).collect();
         servers.sort_unstable();
         assert_eq!(servers, ["srv_2", "srv_local"]);
         for job in &jobs {
             let volumes = job.payload.0["removed"]["volumes"].as_array().unwrap();
-            assert!(volumes.len() == 1 && volumes[0]["id"] == "vol_a", "{volumes:?}");
+            assert!(volumes.len() == 1 && volumes[0] == "vol_a", "{volumes:?}");
         }
     })
     .await;
