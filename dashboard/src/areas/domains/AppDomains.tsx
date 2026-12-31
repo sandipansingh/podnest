@@ -102,6 +102,7 @@ export default function AppDomains({ app, project }: { app: Service; project: Pr
           app={app}
           domain={chosen}
           what={opened.what}
+          mayChange={mayChange}
           close={() => setOpened(undefined)}
         />
       )}
