@@ -4,21 +4,28 @@
 //! in that millisecond is dropped, on every site. So the config only names these files, and a
 //! switch to another container changes a file and nothing else.
 
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    time::Duration,
+};
 
 use anyhow::{Context, bail};
 use bollard::{
     Docker,
-    container::LogOutput,
     exec::{StartExecOptions, StartExecResults},
     models::ExecConfig,
 };
-use futures_util::TryStreamExt;
 use podnest_core::{OrInternal, Result};
 use serde_json::Value;
+use tokio::time::timeout;
+
+use crate::host::exec::whole;
 
 /// In Caddy's own volume, next to the config it saves, so that both survive a restart together.
 const DIR: &str = "/config/podnest/targets";
+
+/// How long one command may write. Another server could go on for ever.
+const LONGEST: Duration = Duration::from_secs(120);
 
 /// The host is the name of the file, and the file holds the address to dial.
 pub(super) type Targets = BTreeMap<String, String>;
@@ -153,7 +160,7 @@ pub(super) async fn exec(
     let StartExecResults::Attached { output, .. } = started else {
         bail!("Docker did not attach to the command");
     };
-    let said: Vec<LogOutput> = output.try_collect().await?;
+    let said = timeout(LONGEST, whole(output)).await.context("the command took too long")??;
     let code = docker.inspect_exec(&exec.id).await?.exit_code.context("no exit code")?;
-    Ok((code, said.iter().map(ToString::to_string).collect()))
+    Ok((code, String::from_utf8_lossy(&said).into_owned()))
 }

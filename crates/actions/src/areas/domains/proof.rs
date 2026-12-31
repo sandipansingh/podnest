@@ -8,6 +8,8 @@ use podnest_db::{
 };
 use sha2::{Digest, Sha256};
 
+use super::star_of;
+
 /// How long a domain without the record stays in the list.
 pub const PROOF_DAYS: i64 = 7;
 
@@ -18,7 +20,7 @@ pub async fn needs_proof(db: &impl ConnectionTrait) -> Result<bool> {
 
 /// Where the record belongs. One at a name above is good for all names below it.
 pub fn proof_name(host: &str) -> String {
-    format!("_podnest.{host}")
+    format!("_podnest.{}", star_of(host).unwrap_or(host))
 }
 
 /// The value of the record. It is no secret: only who manages the DNS of a name can add it there.

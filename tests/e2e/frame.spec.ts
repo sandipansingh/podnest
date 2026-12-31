@@ -1,3 +1,4 @@
+import type { Locator } from '@playwright/test'
 import { expect, openSettings, owner, setUp, test } from './podnest.ts'
 
 test('the settings have their own menu, with a way back', async ({ page, podnest }) => {
@@ -115,4 +116,44 @@ test('on a phone, the chosen tab is in view', async ({ page, podnest }) => {
   await expect(chosen).toBeInViewport({ ratio: 1 })
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(chosen).toBeInViewport({ ratio: 1 })
+})
+
+test('a text field in use gets no line around it, and a button still does', async ({
+  page,
+  podnest,
+}) => {
+  const line = (of: Locator) =>
+    of.evaluate(async (element) => {
+      await Promise.all(element.getAnimations().map((one) => one.finished))
+      const { borderColor, borderWidth, boxShadow, outlineStyle } = getComputedStyle(element)
+      return { borderColor, borderWidth, boxShadow, outlineStyle }
+    })
+  /** By keyboard, as browsers show the outline of a button only then. */
+  const expectNoLine = async (field: Locator) => {
+    await expect(field).toBeVisible()
+    await field.evaluate((element) => element.blur())
+    const before = await line(field)
+    await field.press('Shift')
+    await expect(field).toBeFocused()
+    expect(await line(field)).toEqual({ ...before, outlineStyle: 'none' })
+  }
+  await setUp(page, podnest)
+  await page.goto(`${podnest.url}/history`)
+  await expectNoLine(page.getByRole('main').getByRole('searchbox').first())
+  await page.goto(`${podnest.url}/import`)
+  await expectNoLine(page.getByLabel('Address of Coolify'))
+  await expectNoLine(page.getByLabel('Only these projects'))
+  // A list of choices has no cursor that blinks, so it keeps its line.
+  await page.goto(`${podnest.url}/servers/new`)
+  const choice = page.getByLabel('Who can use it')
+  await choice.press('Shift')
+  expect((await line(choice)).outlineStyle).toBe('solid')
+
+  await page.context().clearCookies()
+  await page.goto(`${podnest.url}/sign-in`)
+  await expectNoLine(page.getByLabel('Email'))
+  await expectNoLine(page.getByLabel('Password', { exact: true }))
+  const button = page.getByRole('button', { name: 'Sign in', exact: true })
+  await button.press('Shift')
+  expect((await line(button)).outlineStyle).toBe('solid')
 })

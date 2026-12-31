@@ -1,7 +1,11 @@
 use std::collections::BTreeMap;
 
 use podnest_core::{Error, Result};
-use podnest_db::{WriteTx, kinds::ConnectionKind};
+use podnest_db::{
+    WriteTx,
+    entities::{deploys, services},
+    kinds::{ConnectionKind, ServiceKind},
+};
 use podnest_integrations::registries::registry_of;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -17,6 +21,7 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct AppSettings {
+    pub reach: Reach,
     pub build: BuildMethod,
     pub build_on: BuildPlace,
     /// The private images that the app's Dockerfile may use. A build gets no others from their
@@ -55,6 +60,49 @@ pub struct AppSettings {
 
 fn is_usual(options: &DockerOptions) -> bool {
     *options == DockerOptions::default()
+}
+
+/// Who can open an app.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Reach {
+    /// Everyone, at its addresses.
+    #[default]
+    Public,
+    /// Only the other apps in its environment. It has no address on the internet.
+    Private,
+    /// Nobody, because it opens no port, such as a worker, a queue reader or a chat bot. A new
+    /// version goes live when it keeps running.
+    Nobody,
+}
+
+impl Reach {
+    /// What a person wants for a service now. This decides whether visitors get in, so a value that
+    /// cannot be read lets nobody in. Only apps have this setting.
+    pub fn of(service: &services::Model) -> Self {
+        match service.kind {
+            ServiceKind::App => Self::read(&service.settings.0),
+            _ => Self::Public,
+        }
+    }
+
+    /// What the settings of an app or of one of its deploys say.
+    pub fn read(settings: &Value) -> Self {
+        match &settings["reach"] {
+            Value::Null => Self::Public,
+            reach => Self::deserialize(reach).unwrap_or(Self::Nobody),
+        }
+    }
+
+    /// Whether visitors may be sent to a version of an app. What the app is set to now counts, also
+    /// for older versions. One that was made without a port has nothing to answer with.
+    pub fn lets_visitors_in(service: &services::Model, deploy: &deploys::Model) -> bool {
+        Self::of(service) == Self::Public && !Self::opens_no_port(deploy)
+    }
+
+    pub fn opens_no_port(deploy: &deploys::Model) -> bool {
+        Self::read(&deploy.settings.0) == Self::Nobody
+    }
 }
 
 /// A private image that a Dockerfile starts from or copies from.
@@ -120,6 +168,7 @@ impl BuildMethod {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            reach: Reach::Public,
             build: BuildMethod::Auto,
             build_on: BuildPlace::Server,
             base_images: Vec::new(),
@@ -188,6 +237,12 @@ impl AppSettings {
         }
         if self.patch.as_ref().is_some_and(|patch| patch.len() > LONGEST_PATCH) {
             return Err(wrong("patch", "It may have at most 64 KB."));
+        }
+        if self.reach == Reach::Nobody && matches!(self.build, BuildMethod::Static { .. }) {
+            return Err(wrong(
+                "reach",
+                "A folder of finished files is a website, so it needs visitors.",
+            ));
         }
         BaseImage::check(&self.base_images)?;
         if let BuildMethod::Dockerfile { path } | BuildMethod::Static { dir: path } = &self.build {

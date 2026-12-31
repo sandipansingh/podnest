@@ -231,3 +231,10 @@ test('private base images come from one field for each connection', () => {
     settings: { base_images: [] },
   })
 })
+
+test('who can open an app stays as it is without its field', () => {
+  const saved = { ...app, settings: { ...(app.settings as object), reach: 'private' } }
+  expect(editOf(saved, form)).toBeUndefined()
+  expect(editOf(saved, { ...form, reach: 'public' })).toEqual({ settings: { reach: 'public' } })
+  expect(editOf(saved, { ...form, reach: 'private' })).toBeUndefined()
+})

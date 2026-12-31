@@ -7,8 +7,11 @@ const life = new Map<HTMLElement, Life>();
 const seen = new Set<HTMLElement>();
 const target = { x: innerWidth * 0.5, y: innerHeight * 0.4 };
 let frame = 0;
+let scrolled = -1000;
 
 function draw(now: number) {
+  // While the page moves they hold still, so that all the time goes into moving it smoothly.
+  if (now - scrolled < 120) return void (frame = requestAnimationFrame(draw));
   const t = now / 1000;
   // Read everything first, then write, so that the browser measures the page once.
   const places = [...seen].map((pod) => [pod, pod.getBoundingClientRect()] as const);
@@ -32,9 +35,10 @@ function draw(now: number) {
     const up = asleep ? 0 : hop + joy;
     const breath = Math.sin(t * (asleep ? 1 : 1.5) + s.n * 1.3) * (asleep ? 0.022 : 0.014);
     const small = mood === 'afraid' ? 0.9 : 1;
+    const n = (value: number, digits = 2) => value.toFixed(digits); // The same words again cost the browser nothing.
     const [body, eyes] = [pod.firstElementChild as HTMLElement, pod.querySelector<HTMLElement>('.eyes')!];
-    body.style.transform = `translate(${shake}px, ${-up}px) skewX(${asleep ? 0 : -s.x * 4}deg) scale(${1 - breath - up * 0.0015}, ${(1 + breath + up * 0.003) * small})`;
-    if (!asleep) eyes.style.transform = `translate(${s.x * r.width * 0.13}px, ${s.y * Math.min(r.width, r.height) * 0.1}px)`;
+    body.style.transform = `translate(${n(shake)}px, ${n(-up)}px) skewX(${n(asleep ? 0 : -s.x * 4)}deg) scale(${n(1 - breath - up * 0.0015, 4)}, ${n((1 + breath + up * 0.003) * small, 4)})`;
+    if (!asleep) eyes.style.transform = `translate(${n(s.x * r.width * 0.13, 1)}px, ${n(s.y * Math.min(r.width, r.height) * 0.1, 1)}px)`;
     const open = asleep ? 0.12 : mood === 'glad' && age < 2.6 ? 0.45 : mood === 'afraid' ? 1.25 : t > s.blink ? 0.1 : 1;
     for (const eye of eyes.children) (eye as HTMLElement).style.transform = `scaleY(${open})`;
   }
@@ -50,6 +54,7 @@ export function hop(pod?: Element | null) {
 const inView = new IntersectionObserver((list) => {
   for (const { target: el, isIntersecting } of list) {
     const pod = el as HTMLElement;
+    pod.classList.toggle('seen', isIntersecting);
     if (!isIntersecting) { seen.delete(pod); continue; }
     if (!seen.size && !frame) frame = requestAnimationFrame(draw);
     seen.add(pod);
@@ -69,6 +74,7 @@ export function start() {
     life.set(pod, { x: 0, y: 0, blink: performance.now() / 1000 + 1 + ((n * 0.77) % 3), hop: 0, n, mood: 'look', since: 0, awake: 0 });
     inView.observe(pod);
   });
+  addEventListener('scroll', () => (scrolled = performance.now()), { passive: true });
   const cabinets = document.querySelectorAll<HTMLElement>('.cabinet');
   addEventListener('pointermove', (event) => {
     target.x = event.clientX;

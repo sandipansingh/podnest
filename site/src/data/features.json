@@ -45,11 +45,12 @@
       {
         "name": "Automatic HTTPS, custom domains and redirects",
         "status": "experimental",
-        "proof": "Automatic tests in the repository; see docs/status.md"
+        "proof": "Automatic tests in the repository; HTTPS and an own domain tried on the real internet"
       },
       {
         "name": "Wildcard addresses through Cloudflare",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Tried with a real Cloudflare account and Let's Encrypt; renewal not tried"
       },
       {
         "name": "Encrypted environment variables",

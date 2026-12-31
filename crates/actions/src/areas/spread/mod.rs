@@ -31,7 +31,7 @@ use crate::{
         moves::is_moving,
         ports,
         servers::{ONLINE, check_place},
-        services::Found,
+        services::{Found, Reach},
         teams::limits,
     },
     register_action,
@@ -176,6 +176,12 @@ impl Action for Spread {
         let mut warnings = Vec::new();
         // Going back to one server is always possible.
         if !self.server_ids.is_empty() {
+            if Reach::of(&service) != Reach::Public {
+                return Err(Error::conflict(
+                    "Only an app that everyone can open runs on several servers, because they share \
+                     its visitors.",
+                ));
+            }
             check(tx, &service, self.server_ids.len()).await?;
             refuse_while_going_back(&**tx, &service.id).await?;
         }

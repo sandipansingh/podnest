@@ -8,7 +8,7 @@ use std::{
 
 use futures_util::{StreamExt, stream};
 use podnest_actions::{
-    areas::{deploys::stopped_apps, gate, site_rules},
+    areas::{deploys::stopped_apps, gate, services::Reach as OpenTo, site_rules},
     instance_team,
 };
 use podnest_core::{OrInternal, Result, new_id};
@@ -17,7 +17,11 @@ use podnest_db::{
         alerts, deploys, domains, environments, projects, servers, services, uptime_checks,
     },
     kinds::{AlertState, ServiceKind},
-    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect},
+    sea_orm::{
+        ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+        QuerySelect,
+    },
+    values::Json,
 };
 use podnest_integrations::{
     network::{Place, Reach, Unreachable},
@@ -134,7 +138,7 @@ async fn crashing(watch: &Watch<'_>) -> Result<HashSet<String>> {
 }
 
 /// Every service that visitors can reach. One in a project or environment in the bin has no team
-/// here, so it is left out, and so is an app that a person stopped.
+/// here, so it is left out, and so is an app that a person stopped, or that no visitor may open.
 async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
     let db = watch.db.read();
     let services = services::Entity::find()
@@ -143,8 +147,12 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
         .all(db)
         .await?;
     let stopped = stopped_apps(db).await?;
-    let services: Vec<_> =
-        services.into_iter().filter(|service| !stopped.contains(&service.id)).collect();
+    let no_port = without_port(db, &services).await?;
+    let services: Vec<_> = services
+        .into_iter()
+        .filter(|service| !stopped.contains(&service.id))
+        .filter(|service| OpenTo::of(service) == OpenTo::Public && !no_port.contains(&service.id))
+        .collect();
     let mut addresses: HashMap<String, domains::Model> = HashMap::new();
     let domains = domains::Entity::find()
         .filter(domains::Column::RedirectTo.is_null())
@@ -220,6 +228,26 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
         Some(Site { team_id: team_id.clone(), url, first_team, behind_guard, service })
     };
     Ok(services.into_iter().filter_map(site).collect())
+}
+
+/// The apps whose live version opens no port. A person may have opened the app since then, but it
+/// answers only after its next deploy.
+async fn without_port(
+    db: &impl ConnectionTrait,
+    services: &[services::Model],
+) -> Result<HashSet<String>> {
+    let apps = services.iter().filter(|service| service.kind == ServiceKind::App);
+    let live = apps.filter_map(|service| service.live_deploy_id.as_deref());
+    // Not their env vars, which can be large.
+    let rows = deploys::Entity::find()
+        .filter(deploys::Column::Id.is_in(live))
+        .select_only()
+        .columns([deploys::Column::ServiceId, deploys::Column::Settings])
+        .into_tuple::<(String, Json)>()
+        .all(db)
+        .await?;
+    let shut = rows.into_iter().filter(|(_, settings)| OpenTo::read(&settings.0) == OpenTo::Nobody);
+    Ok(shut.map(|(id, _)| id).collect())
 }
 
 /// Made for one round only, so that it takes no memory in between. It also means a new connection
