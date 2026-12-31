@@ -7,6 +7,7 @@ mod check;
 mod names;
 mod proof;
 mod records;
+mod star;
 mod wildcard;
 
 use std::collections::BTreeMap;
@@ -28,16 +29,25 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::{gate::APPLY, services::Found, site_rules::certificates, system::dashboard_names},
+    areas::{
+        gate::APPLY,
+        services::{Found, Reach},
+        site_rules::certificates,
+        system::dashboard_names,
+    },
     register_action,
 };
 
 pub use check::{Check, checks, forget, save};
-pub use names::{check_headers, read_host};
+pub use names::{check_headers, read_host, read_name, star_covers, star_of};
 pub use proof::{PROOF_DAYS, needs_proof, proof_name, proof_value};
 pub use records::{
     CreateRecords, DnsAccount, MadeRecord, Records, RecordsLeft, RemoveRecords, all_records,
     forget_records, records, save_records,
+};
+pub use star::{
+    GetCertificate, STATE, StarAccount, StopCertificate, below_of_others, forget_star,
+    star_accounts, star_states,
 };
 pub use wildcard::{WILDCARD, Wildcard, wildcard};
 
@@ -80,7 +90,7 @@ impl CreateDomain {
 
     fn wanted(&self) -> Result<Wanted> {
         Ok(Wanted {
-            host: read_host("host", &self.host)?,
+            host: read_name("host", &self.host)?,
             path: self.path.clone(),
             port: self.port,
             redirect_to: self.redirect_to.clone(),
@@ -119,12 +129,21 @@ impl Action for CreateDomain {
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let found = Found::find_active(&**tx, &self.service_id).await?;
         has_visitors(found.service.kind)?;
+        if Reach::of(&found.service) != Reach::Public {
+            return Err(Error::conflict(
+                "This app has no address on the internet, so it cannot have a domain. Its settings \
+                 say who can open it.",
+            ));
+        }
         let wanted = self.checked(tx, &found).await?;
         let there = domains::Entity::find().filter(domains::Column::Host.eq(&*wanted.host));
         for there in there.all(&**tx).await? {
             if let Some(error) = taken(tx, &there, &found).await? {
                 return Err(error);
             }
+        }
+        if below_of_others(&**tx, &wanted.host, &found.place.project.team_id).await? {
+            return Err(star::in_the_way(&wanted.host));
         }
         Ok(Change { after: wanted.describe(), ..Default::default() })
     }
@@ -356,6 +375,16 @@ impl Wanted {
             let to = read_host("redirect_to", to)?;
             if to == self.host {
                 return Err(Error::invalid("redirect_to", "It cannot lead to itself."));
+            }
+            if star_covers(&self.host, &to) {
+                let own = domains::Entity::find()
+                    .filter(domains::Column::Host.eq(&*to))
+                    .filter(domains::Column::Status.eq(ACTIVE));
+                if own.one(&**tx).await?.is_none() {
+                    let message =
+                        format!("{to} is one of these names, so it would go in a circle.");
+                    return Err(Error::invalid("redirect_to", message));
+                }
             }
             let there = domains::Entity::find()
                 .filter(domains::Column::Host.eq(&*to))

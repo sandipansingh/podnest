@@ -5,7 +5,8 @@ mod common;
 use common::Web;
 use podnest_actions::{
     areas::domains::{
-        ACTIVE, Check, DnsAccount, MadeRecord, Records, WILDCARD, Wildcard, save, save_records,
+        ACTIVE, Check, DnsAccount, MadeRecord, Records, STATE, WILDCARD, Wildcard, save,
+        save_records,
     },
     testing::Team,
 };
@@ -126,11 +127,15 @@ async fn the_names_of_podnest_itself_are_not_given_away() {
             "Apps.example.com",
             "x.apps.example.com",
             "a.b.apps.example.com.",
+            // It would take visitors of the dashboard, or of other apps.
+            "*.example.com",
+            "*.apps.example.com",
+            "*.x.apps.example.com",
         ] {
             let answer = web.call(&owner, &format!("POST {path}"), json!({ "host": host })).await;
             answer.fails(400, "invalid");
         }
-        for host in ["myapps.example.com", "example.com"] {
+        for host in ["myapps.example.com", "example.com", "*.myapps.example.com"] {
             web.call(&owner, &format!("POST {path}"), json!({ "host": host })).await.is(200);
         }
     })
@@ -277,6 +282,80 @@ async fn a_connected_dns_account_offers_to_make_the_record() {
         }
         web.call(&owner, &format!("DELETE {one}/records"), Value::Null).await.is(200);
         assert_eq!(shown().await["state"], "working");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_certificate_of_a_star_is_offered_followed_and_stopped() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let path = format!("/services/{}/domains", app(&web, &owner, &team).await);
+        let add = async |host: &str| {
+            let made = web.call(&owner, &format!("POST {path}"), json!({ "host": host })).await;
+            made.is(200)["id"].as_str().unwrap().to_owned()
+        };
+        let plain = add("shop.com").await;
+        let id = add("*.shop.com").await;
+        let shown = async |id: &str| {
+            let line = format!("GET {path}/{id}");
+            web.call(&owner, &line, Value::Null).await.is(200)["star_certificate"].clone()
+        };
+        assert_eq!(shown(&plain).await, Value::Null);
+        assert_eq!(shown(&id).await["state"], "no_account");
+        let choose = format!("POST {path}/{id}/certificate");
+        web.call(&owner, &choose, Value::Null).await.fails(409, "conflict");
+
+        let account = DnsAccount {
+            connection_id: "con_1".into(),
+            name: "Our DNS".into(),
+            zone_id: "z1".into(),
+            zone: "shop.com".into(),
+        };
+        let tx = web.cx.db.begin_write().await.unwrap();
+        for id in [&plain, &id] {
+            let records = Records {
+                team_id: team.id.clone(),
+                account: Some(account.clone()),
+                ..Default::default()
+            };
+            save_records(&tx, id, &records).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        let offer = shown(&id).await;
+        assert_eq!((&offer["state"], &offer["account"]), (&json!("possible"), &json!("Our DNS")));
+
+        web.call(&owner, &format!("{choose}?plan=true"), Value::Null).await.is(200);
+        assert_eq!(shown(&id).await["state"], "possible", "a plan changes nothing");
+        web.call(&owner, &choose, Value::Null).await.is(200);
+        assert_eq!(shown(&id).await["state"], "working");
+
+        let state = Wildcard { problem: Some("Not reached.".into()), ..Default::default() };
+        let tx = web.cx.db.begin_write().await.unwrap();
+        let row = settings::ActiveModel {
+            id: Set(podnest_core::new_id("set")),
+            key: Set(format!("{STATE}{id}")),
+            value: Set(Some(Json(json!(state)))),
+            value_sealed: Set(Some("SEALED".to_owned().into())),
+        };
+        settings::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let failed = shown(&id).await;
+        assert_eq!(
+            (&failed["state"], &failed["problem"]),
+            (&json!("failed"), &json!("Not reached."))
+        );
+        assert!(!failed.to_string().contains("SEALED"), "a key never leaves");
+
+        let other = Team::add(&web.cx, "other").await;
+        let stranger = web.session(&other.owner).await;
+        let stop = format!("DELETE {path}/{id}/certificate");
+        for line in [&choose, &stop] {
+            web.call(&stranger, line, Value::Null).await.fails(404, "not_found");
+        }
+        web.call(&owner, &stop, Value::Null).await.is(200);
+        assert_eq!(shown(&id).await["state"], "possible");
     })
     .await;
 }

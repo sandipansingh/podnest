@@ -11,7 +11,10 @@ use axum::{
     Json,
     extract::{Path, State},
 };
-use podnest_actions::{Target, areas::env_vars::open};
+use podnest_actions::{
+    Target,
+    areas::{env_vars::open, services::Reach},
+};
 use podnest_core::Error;
 use podnest_db::{
     entities::{databases, deploys, domains, env_vars, projects, service_servers, services},
@@ -270,8 +273,11 @@ async fn links(
     let mut by_scope: HashMap<&str, Vec<(&str, BTreeSet<String>)>> = HashMap::new();
     for var in &vars {
         // One that cannot be opened links nothing, but still hides a farther one of its name.
-        let hosts = open(&state.cx, var)
-            .map(|value| value.map(|value| hosts::hosts(&var.name, value.expose())));
+        let hosts = match rows.iter().find(|row| Some(&row.id) == var.database_id.as_ref()) {
+            Some(database) => Ok(Some(BTreeSet::from([database.slug.clone()]))),
+            None => open(&state.cx, var)
+                .map(|value| value.map(|value| hosts::hosts(&var.name, value.expose()))),
+        };
         by_scope
             .entry(&var.scope_id)
             .or_default()
@@ -280,7 +286,9 @@ async fn links(
 
     let mut public: HashMap<String, &str> = HashMap::new();
     if let Some(domain) = &state.config.apps_domain {
-        let apps = rows.iter().filter(|row| row.kind == ServiceKind::App);
+        let apps = rows
+            .iter()
+            .filter(|row| row.kind == ServiceKind::App && Reach::of(row) == Reach::Public);
         public.extend(
             apps.map(|row| (format!("{}.{domain}", row.slug).to_ascii_lowercase(), &*row.id)),
         );

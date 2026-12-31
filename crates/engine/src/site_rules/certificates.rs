@@ -1,4 +1,5 @@
-//! The certificates that people brought, for the sites that use them.
+//! The certificates that people brought, for the sites that use them, and those that Podnest got
+//! for names with a star.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -17,6 +18,7 @@ use podnest_db::{
 
 use crate::{
     Engine,
+    domains::star_certificates,
     routes::{Certificate, Site},
 };
 
@@ -37,7 +39,8 @@ pub(crate) async fn of(engine: &Engine, sites: &[Site]) -> Result<Vec<Certificat
     let rows = rows.all(db).await?;
     let chosen: BTreeSet<&str> =
         rows.iter().filter_map(|row| row.certificate_id.as_deref()).collect();
-    if chosen.is_empty() {
+    let stars = star_certificates(engine, &rows).await?;
+    if chosen.is_empty() && stars.is_empty() {
         return Ok(Vec::new());
     }
     let found = certificates::Entity::find().filter(certificates::Column::Id.is_in(chosen));
@@ -68,7 +71,7 @@ pub(crate) async fn of(engine: &Engine, sites: &[Site]) -> Result<Vec<Certificat
     let owner = |host: &str| own.get(host).copied().unwrap_or(&podnest);
 
     let now = engine.cx.clock.now_ms();
-    let mut usable = Vec::new();
+    let mut good = stars;
     for row in found {
         if row.expires_at - BEFORE_IT_ENDS <= now || row.name.starts_with(OF_DATABASES) {
             continue;
@@ -80,13 +83,15 @@ pub(crate) async fn of(engine: &Engine, sites: &[Site]) -> Result<Vec<Certificat
                 continue;
             }
         };
-        let foreign =
-            sites.iter().find(|site| facts.covers(&site.host) && *owner(&site.host) != row.team_id);
-        if let Some(site) = foreign {
-            tracing::warn!("the certificate {} is also for {} of others", row.id, site.host);
-            continue;
-        }
-        usable.push(Certificate { id: row.id, chain: row.chain, key, facts });
+        good.push((row.team_id, Certificate { id: row.id, chain: row.chain, key, facts }));
     }
-    Ok(usable)
+    let is_usable = |(team, own): &(String, Certificate)| {
+        let foreign =
+            sites.iter().find(|site| own.facts.covers(&site.host) && owner(&site.host) != team);
+        if let Some(site) = foreign {
+            tracing::warn!("the certificate {} is also for {} of others", own.id, site.host);
+        }
+        foreign.is_none()
+    };
+    Ok(good.into_iter().filter(is_usable).map(|(_, own)| own).collect())
 }

@@ -1,11 +1,17 @@
-use std::time::Duration;
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, atomic::AtomicU64},
+    time::Duration,
+};
 
-use podnest_actions::areas::backups::RESTORE;
-use podnest_core::{Error, Result};
+use podnest_actions::areas::backups::{
+    NewBackup, PODNEST, RESTORE, enqueue_later, hold_data, is_own,
+};
+use podnest_core::{Error, Result, created_at_ms};
 use podnest_db::{
     WriteTx,
-    entities::{backups, jobs, services},
-    kinds::{BackupState, JobKind, JobState},
+    entities::{backup_plans, backups, jobs, services},
+    kinds::{BackupReason, BackupState, JobKind, JobState},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, EntityTrait,
         IntoActiveModel, QueryFilter,
@@ -13,17 +19,24 @@ use podnest_db::{
 };
 use tokio::{
     io::{copy, sink},
-    time::{Instant, sleep},
+    time::{Instant, sleep, timeout},
 };
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    Backups, BoxRead, Source,
+    Backups, BoxRead, LIMITS, Source,
+    feed::{Limits, Overdue, counted},
     make::check_room,
     project::{has_files, kind_name},
 };
 use crate::databases;
 
+/// How long a backup of Podnest itself stays that was only made because of a restore.
+const KEEP_NOTE_MS: i64 = 7 * 24 * 3_600_000;
+/// So that one is enough for many restores.
+const NOTE_AFTER_MS: i64 = 5 * 60_000;
+/// And they never fill a place, however often somebody restores something.
+const NOTE_EVERY_MS: i64 = 60 * 60_000;
 const PATIENCE: Duration = Duration::from_secs(180);
 const ASK_EVERY: Duration = Duration::from_millis(500);
 const STILL_SAVED: &str = "The data from right before is still saved as a backup, so restore that \
@@ -60,6 +73,19 @@ pub struct Failed {
     pub error: Error,
     /// Whether the database holds what it held before the restore.
     pub kept: bool,
+}
+
+/// Data that did not get into a database.
+pub(super) struct NotLoaded {
+    pub error: Error,
+    /// It was ended, which says nothing about the data.
+    pub overdue: bool,
+}
+
+impl From<Error> for NotLoaded {
+    fn from(error: Error) -> Self {
+        Self { error, overdue: false }
+    }
 }
 
 impl Backups<'_> {
@@ -190,11 +216,78 @@ impl Backups<'_> {
         Err(Failed { error: Error::conflict(error), kept })
     }
 
+    /// Gives a service the data of a backup, and remembers that. The caller has `databases::hold`.
     pub(super) async fn load(&self, service: &services::Model, backup_id: &str) -> Result<()> {
+        self.fill(service, backup_id).await?;
+        // The data is there, whatever happens to the note.
+        if let Err(error) = self.note(&service.id, backup_id).await {
+            tracing::error!(
+                "nobody knows after a lost server that {} was restored: {error}",
+                service.id
+            );
+        }
+        Ok(())
+    }
+
+    /// Podnest itself is backed up soon after it, because only its own backup holds the note.
+    async fn note(&self, service_id: &str, backup_id: &str) -> Result<()> {
+        let cx = &self.engine.cx;
+        let tx = cx.db.begin_write().await?;
+        hold_data(&tx, service_id, backup_id).await?;
+        let plans = backup_plans::Entity::find()
+            .filter(backup_plans::Column::ServiceId.is_null())
+            .filter(backup_plans::Column::Enabled.eq(true))
+            .all(&*tx)
+            .await?;
+        for store_id in plans.into_iter().map(|plan| plan.store_id).collect::<BTreeSet<_>>() {
+            let mut own = backups::Entity::find()
+                .filter(backups::Column::ServiceId.is_null())
+                .filter(backups::Column::StoreId.eq(&store_id))
+                .all(&*tx)
+                .await?;
+            own.retain(is_own);
+            // One that has not begun holds the note too.
+            if own.iter().any(|row| row.state == BackupState::Queued) {
+                continue;
+            }
+            let last = own.iter().filter(|row| row.plan_id.is_none() && row.expires_at.is_some());
+            let last = last.filter_map(|row| created_at_ms(&row.id)).max();
+            let next = last.map_or(0, |last| last + NOTE_EVERY_MS - cx.clock.now_ms());
+            let new = NewBackup {
+                service_id: PODNEST.to_owned(),
+                store_id,
+                // It does not count for the plan, so it pushes out none of the older ones.
+                plan_id: None,
+                reason: BackupReason::Schedule,
+                expires_at: Some(cx.clock.now_ms() + KEEP_NOTE_MS),
+            };
+            enqueue_later(cx, &tx, new, next.max(NOTE_AFTER_MS)).await?;
+        }
+        tx.commit().await
+    }
+
+    async fn fill(&self, service: &services::Model, backup_id: &str) -> Result<()> {
         if has_files(service) {
             return self.load_project(&service.id, self.read(backup_id).await?).await;
         }
-        self.source(&service.id).await?.load(self.read(backup_id).await?).await
+        let source = self.source(&service.id).await?;
+        let loaded = source.load_within(self.read(backup_id).await?, self.limits).await;
+        let Err(NotLoaded { error, overdue }) = loaded else { return Ok(()) };
+        if overdue {
+            // The command may still wait there, and would go on in the middle of what comes next.
+            let databases = self.databases(&service.id).await?.0;
+            let restarted = async {
+                databases.take_down(&service.id).await?;
+                databases.apply_held(&service.id).await
+            };
+            if let Err(failed) = restarted.await {
+                let (error, failed) = (sentence(&error), sentence(&failed));
+                return Err(Error::conflict(format!(
+                    "{error} The database could not be restarted after that: {failed}"
+                )));
+            }
+        }
+        Err(error)
     }
 
     /// Everything that can go wrong before the data changes.
@@ -213,7 +306,9 @@ impl Backups<'_> {
             |reason: String| Error::conflict(format!("The backup could not be read: {reason}"));
         let data = self.read(&backup.id).await;
         let mut data = data.map_err(|error| unread(error.public_message()))?;
-        copy(&mut data, &mut sink()).await.map_err(|error| unread(error.to_string()))?;
+        let mut nowhere = sink();
+        let read = timeout(self.limits.longest, copy(&mut data, &mut nowhere)).await;
+        read.map_err(|_| self.limits.too_long())?.map_err(|error| unread(error.to_string()))?;
         if let Some(before_id) = before_id {
             self.make(before_id, stop).await.map_err(|error| {
                 let reason = sentence(&error);
@@ -263,27 +358,53 @@ impl Backups<'_> {
 }
 
 impl Source {
-    /// Puts this data in place of what is there, and checks that the database can read all of it.
-    pub async fn load(&self, mut data: BoxRead) -> Result<()> {
+    /// Puts this data in place of what is there, and checks that the database can read all of it. If
+    /// that fails, the command may still wait in the container, so remove or restart it.
+    pub async fn load(&self, data: BoxRead) -> Result<()> {
+        self.load_within(data, LIMITS).await.map_err(|failed| failed.error)
+    }
+
+    pub(super) async fn load_within(
+        &self,
+        mut data: BoxRead,
+        limits: Limits,
+    ) -> std::result::Result<(), NotLoaded> {
         let (engine, spec) = (&self.database.engine, &self.database.spec);
         // The first piece comes before the command starts, so that a store that does not answer
         // changes nothing.
         let mut first = vec![0; 64 * 1024];
-        let count = tokio::io::AsyncReadExt::read(&mut data, &mut first).await?;
+        let count = tokio::io::AsyncReadExt::read(&mut data, &mut first).await;
+        let count = count.map_err(Error::from)?;
         first.truncate(count);
         let data = tokio::io::AsyncReadExt::chain(std::io::Cursor::new(first), data);
         let command = engine.restore(spec);
-        let mut output =
-            self.host.exec_stream_with(&spec.name, &command, Some(Box::pin(data))).await?;
-        let failed = |error: std::io::Error| Error::conflict(self.clean(&error.to_string()));
-        copy(&mut output, &mut sink()).await.map_err(failed)?;
-        self.wait().await?;
-        let out = self.host.exec_with(&spec.name, &engine.check(spec)).await?;
-        if out.exit_code != 0 {
-            let reason = self.clean(&String::from_utf8_lossy(&out.err));
-            return Err(Error::conflict(format!("The data cannot be read afterwards: {reason}")));
+        let moved = Arc::new(AtomicU64::new(0));
+        let work = async {
+            let data = counted(Box::pin(data), moved.clone());
+            let mut output = self.host.exec_stream_with(&spec.name, &command, Some(data)).await?;
+            let loaded = copy(&mut output, &mut sink()).await;
+            loaded.map_err(|error| Error::conflict(self.clean(&error.to_string())))?;
+            self.wait().await?;
+            let out = self.host.exec_with(&spec.name, &engine.check(spec)).await?;
+            if out.exit_code != 0 {
+                let reason = self.clean(&String::from_utf8_lossy(&out.err));
+                let error = format!("The data cannot be read afterwards: {reason}");
+                return Err(Error::conflict(error));
+            }
+            Ok(())
+        };
+        match limits.watch(&*self.host, &spec.name, &moved, work).await {
+            Ok(loaded) => Ok(loaded?),
+            Err(Overdue { error, still: false }) => Err(NotLoaded { error, overdue: true }),
+            Err(Overdue { error, still: true }) => {
+                let error = Error::conflict(format!(
+                    "{} An app may keep a table locked. Stop the apps that use this database, and \
+                     try again.",
+                    error.public_message()
+                ));
+                Err(NotLoaded { error, overdue: true })
+            }
         }
-        Ok(())
     }
 
     /// Some databases restart to load a copy.
