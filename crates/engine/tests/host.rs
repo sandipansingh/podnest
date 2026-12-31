@@ -28,7 +28,7 @@ use podnest_engine::{
         BoxRead, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Host,
         LocalHost, MANAGED, ServerUsage,
     },
-    network::{network_name, next_subnet},
+    network::{Reach, bridge_name, network_name, next_subnet},
     start::{self, Look},
 };
 use tokio::{
@@ -86,7 +86,7 @@ impl Env {
         let id = new_id("env");
         // Tests run side by side, so another one may take the same range in between.
         for _ in 0..200 {
-            let subnet = next_subnet(&taken_subnets()).unwrap();
+            let subnet = next_subnet(&taken_subnets(), Reach::Internet).unwrap();
             match host.ensure_network(&id, &subnet).await {
                 Ok(()) => return Self { id, subnet },
                 Err(Error::Conflict { .. }) => {}
@@ -287,6 +287,9 @@ async fn making_a_network_twice_changes_nothing() {
     let id = inspect(&network_name(&env.id), "{{.Id}}");
     host.ensure_network(&env.id, &env.subnet).await.unwrap();
     assert_eq!(inspect(&network_name(&env.id), "{{.Id}}"), id);
+    // The firewall goes by the name of the bridge.
+    let bridge = r#"{{index .Options "com.docker.network.bridge.name"}}"#;
+    assert_eq!(inspect(&network_name(&env.id), bridge), bridge_name(&env.subnet).unwrap());
 
     let error = host.ensure_network(&env.id, "10.211.255.192/26").await.unwrap_err();
     assert_eq!(error.code(), "conflict", "{error}");

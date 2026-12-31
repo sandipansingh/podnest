@@ -33,7 +33,7 @@ use podnest_db::{
 use podnest_engine::{
     host::{ENVIRONMENT, Host, LocalHost, ServerUsage},
     monitoring::{self, Watch},
-    network::next_subnet,
+    network::{Reach, next_subnet},
     routes::{Caddy, Site, SiteTarget, Tls},
     servers::{Login, Places, Servers, SshHost, first_contact},
 };
@@ -157,7 +157,7 @@ impl Env {
     async fn new(host: &dyn Host) -> Self {
         let id = new_id("env");
         for _ in 0..200 {
-            match host.ensure_network(&id, &next_subnet(&taken()).unwrap()).await {
+            match host.ensure_network(&id, &next_subnet(&taken(), Reach::Internet).unwrap()).await {
                 Ok(()) => return Self(id),
                 // Another test took it in between.
                 Err(Error::Conflict { .. }) => {}

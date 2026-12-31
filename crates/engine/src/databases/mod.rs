@@ -4,7 +4,6 @@
 //! be interrupted at any point and called again, so every change to a database is the same two
 //! steps: save it, then `apply`.
 
-mod network;
 mod volume;
 
 use std::{
@@ -291,7 +290,7 @@ impl Databases {
         if !current {
             // Two containers must never use the same data, so the old one goes first. Everything
             // that can fail before that is done while it still runs.
-            network::ensure(&self.db, &*self.host, &spec.environment_id).await?;
+            crate::network::ensure(&self.db, &*self.host, &spec.environment_id).await?;
             if let Some(marker) = &rows.volume.marker_id {
                 volume::check(&*self.host, &spec, &rows.volume.id, marker).await?;
             }

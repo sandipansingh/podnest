@@ -36,7 +36,7 @@ use super::{
     logs::Lines,
     usage::{of_container, of_server},
 };
-use crate::network::network_name;
+use crate::network::{bridge_name, network_name};
 
 const DEFAULT_SOCKET: &str = "/var/run/docker.sock";
 /// For everything that Docker should answer quickly.
@@ -193,12 +193,15 @@ impl Host for LocalHost {
         if self.has_network(&name, subnet).await? {
             return Ok(());
         }
+        // The firewall goes by the name of the bridge.
+        let bridge = ("com.docker.network.bridge.name".to_owned(), bridge_name(subnet)?);
         let range = IpamConfig { subnet: Some(subnet.to_owned()), ..Default::default() };
         let network = NetworkCreateRequest {
             name: name.clone(),
             driver: Some("bridge".into()),
             ipam: Some(Ipam { config: Some(vec![range]), ..Default::default() }),
             labels: Some(labels(environment_id)),
+            options: Some(HashMap::from([bridge])),
             ..Default::default()
         };
         match self.docker().await?.create_network(network).await {
