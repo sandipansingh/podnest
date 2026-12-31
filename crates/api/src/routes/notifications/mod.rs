@@ -13,7 +13,7 @@ use podnest_actions::{
     Target,
     areas::notifications::{
         ChangeNotificationTarget, CreateNotificationTarget, DeleteNotificationTarget, Fields,
-        TargetRef, TestNotificationTarget, events_of, is_secret, read_settings, target_of,
+        TargetRef, TestNotificationTarget, events_of, is_secret, only, read_settings, target_of,
     },
 };
 use podnest_core::{Error, Result, Secret, SecretBox};
@@ -51,6 +51,8 @@ pub struct NotificationTarget {
     pub provider: String,
     pub name: String,
     pub events: Vec<String>,
+    /// The IDs of the apps and projects that it hears about. Empty means the whole team.
+    pub only: Vec<String>,
     /// The fields that are filled in.
     pub settings: Vec<FilledField>,
 }
@@ -74,6 +76,9 @@ pub struct NewNotificationTarget {
     /// `deploy.live`, for a deploy that worked, must be named itself. An empty list
     /// pauses it.
     pub events: Vec<String>,
+    /// The IDs of apps and projects. Then it hears only about these and the previews of these
+    /// apps, and nothing about servers. Leave it out for the whole team.
+    pub only: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -83,9 +88,15 @@ pub struct EditNotificationTarget {
     /// that is not secret changes, such as the address, fill in the secret ones again too.
     pub settings: Option<BTreeMap<String, Value>>,
     pub events: Option<Vec<String>>,
+    /// The IDs of apps and projects. An empty list means the whole team.
+    pub only: Option<Vec<String>>,
 }
 
-fn show(secrets: &SecretBox, row: notification_targets::Model) -> Result<NotificationTarget> {
+fn show(
+    secrets: &SecretBox,
+    row: notification_targets::Model,
+    only: Vec<String>,
+) -> Result<NotificationTarget> {
     let settings = read_settings(secrets, &row)?.into_iter().filter_map(|(name, value)| {
         let (secret, value) = (is_secret(&row.provider, &name), value?);
         let value = (!secret).then(|| value.expose().to_owned());
@@ -94,6 +105,7 @@ fn show(secrets: &SecretBox, row: notification_targets::Model) -> Result<Notific
     Ok(NotificationTarget {
         settings: settings.collect(),
         events: events_of(&row),
+        only,
         id: row.id,
         team_id: row.team_id,
         provider: row.provider,
@@ -134,7 +146,11 @@ async fn list(
     let db = state.cx.db.read();
     let id = notification_targets::Column::Id;
     let page = page.read(db, rows, id, Order::OldestFirst, |row| row.id.clone(), visible).await?;
-    let items = page.items.into_iter().map(|row| show(&state.cx.secrets, row));
+    let mut only = only::of_all(db, page.items.iter().map(|row| &*row.id)).await?;
+    let items = page.items.into_iter().map(|row| {
+        let only = only.remove(&row.id).unwrap_or_default();
+        show(&state.cx.secrets, row, only)
+    });
     Ok(Json(Page { items: items.collect::<Result<_>>()?, next: page.next }))
 }
 
@@ -151,7 +167,8 @@ async fn read(
         .await?
         .ok_or_else(|| Error::not_found("notification target"))?;
     caller.require("notifications.read", &target_of(&row.team_id, &row.id))?;
-    Ok(Json(show(&state.cx.secrets, row)?))
+    let only = only::of(state.cx.db.read(), &row.id).await?;
+    Ok(Json(show(&state.cx.secrets, row, only)?))
 }
 
 /// Add a place for messages
@@ -164,8 +181,14 @@ async fn create(
     Body(new): Body<NewNotificationTarget>,
 ) -> Result<ChangeAnswer<TargetRef>, ApiError> {
     let settings = fields(new.settings)?;
-    let action =
-        CreateNotificationTarget::new(new.team_id, new.provider, new.name, settings, new.events);
+    let action = CreateNotificationTarget::new(
+        new.team_id,
+        new.provider,
+        new.name,
+        settings,
+        new.events,
+        new.only.unwrap_or_default(),
+    );
     caller.change(&state, plan, action).await
 }
 
@@ -181,7 +204,7 @@ async fn change(
     Body(edit): Body<EditNotificationTarget>,
 ) -> Result<ChangeAnswer<TargetRef>, ApiError> {
     let settings = fields(edit.settings.unwrap_or_default())?;
-    let action = ChangeNotificationTarget::new(id, edit.name, settings, edit.events);
+    let action = ChangeNotificationTarget::new(id, edit.name, settings, edit.events, edit.only);
     caller.change(&state, plan, action).await
 }
 

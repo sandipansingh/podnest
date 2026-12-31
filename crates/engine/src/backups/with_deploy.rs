@@ -608,7 +608,8 @@ impl<'a> Way<'a> {
             url: None,
             at_ms: cx.clock.now_ms(),
         };
-        notifications::send(tx, &*cx.clock, &found.place.project.team_id, &notice).await
+        let team_id = &found.place.project.team_id;
+        notifications::send_about(tx, &*cx.clock, team_id, Some(&found.service.id), &notice).await
     }
 
     /// The job failed before it could say what happens to the app: after two crashes, or with an

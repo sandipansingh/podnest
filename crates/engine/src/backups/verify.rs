@@ -307,7 +307,8 @@ impl Backups<'_> {
             && let Ok(subject) = Subject::find(&*tx, &service_id).await
         {
             let notice = notice(backup_id, &subject, now);
-            notifications::send(&tx, &*cx.clock, &subject.place.project.team_id, &notice).await?;
+            let team_id = &subject.place.project.team_id;
+            notifications::send_about(&tx, &*cx.clock, team_id, Some(&service_id), &notice).await?;
         }
         tx.commit().await
     }
