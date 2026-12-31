@@ -425,7 +425,8 @@ async fn take_back(engine: &Engine, service_id: &str, mark: &UpdateMark) -> Resu
     if is_busy(engine.cx.db.read(), service_id).await? {
         return Ok(());
     }
-    let _lock = compose::lock(service_id).await;
+    // Such as while its files are copied. It is looked at again in a minute, and the others go on.
+    let Some(_lock) = compose::try_lock(service_id) else { return Ok(()) };
     let found = Found::find(engine.cx.db.read(), service_id).await?;
     let mut start = Start::new(engine, found, &mark.deploy_id).await?;
     // The job may have ended while this waited for the lock.

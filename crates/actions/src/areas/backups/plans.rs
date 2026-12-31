@@ -351,7 +351,8 @@ impl Action for DeletePlan {
             keep_days: plan.keep_days,
             enabled: plan.enabled,
         };
-        let again = PutBackPlan(CreatePlan { row, offline: thing.has_files() });
+        // It may have volumes by the time the plan comes back.
+        let again = PutBackPlan(CreatePlan { row, offline: true });
         plan.delete(&**tx).await?;
         let undo = Undo::Run {
             action: PutBackPlan::NAME,
