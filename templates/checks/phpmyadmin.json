@@ -1,7 +1,6 @@
 {
-  "ok": false,
+  "ok": true,
   "version": "5.2.3",
-  "checked_at": "2026-12-30T22:26:00.835Z",
-  "seconds": 0,
-  "reason": "not tested: this machine's network blocks lscr.io"
+  "checked_at": "2026-12-30T23:43:51.352Z",
+  "seconds": 32
 }
