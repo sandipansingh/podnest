@@ -1,0 +1,684 @@
+//! Turns what was read from Coolify into what Podnest creates, with a note for everything that is
+//! different here or cannot come over. A note never holds a value of an env var, a password or a
+//! command, because commands can hold one too.
+
+use std::collections::BTreeMap;
+
+use podnest_actions::areas::{
+    databases::Limits,
+    imports::{
+        Found, FoundDomain, FoundEnvironment, FoundMount, FoundProject, FoundService, FoundVar,
+        MountKind, What,
+    },
+    services::SourceSpec,
+};
+use podnest_db::kinds::SourceKind;
+use serde_json::{Value, json};
+use url::Url;
+
+use super::{
+    client::{Install, Row},
+    env,
+};
+
+pub fn describe(install: &Install) -> Found {
+    let mut projects = Vec::new();
+    let mut empty = 0;
+    for row in &install.projects {
+        let mut shared = false;
+        let mut environments = Vec::new();
+        for environment in row.rows("environments").unwrap_or_default() {
+            let id = environment.number("id");
+            let here = |one: &&Row| id.is_some() && one.number("environment_id") == id;
+            let name = environment.owned("name").unwrap_or_default();
+            let mut found = FoundEnvironment {
+                production: name.eq_ignore_ascii_case("production"),
+                name,
+                ..Default::default()
+            };
+            let apps = install.applications.iter().filter(here);
+            found.services.extend(apps.map(|row| app(row, &install.git, &mut shared)));
+            found.services.extend(install.databases.iter().filter(here).map(database));
+            let stacks = install.services.iter().filter(here);
+            found.services.extend(stacks.map(|row| stack(row, &mut shared)));
+            environments.push(found);
+        }
+        if environments.iter().all(|environment| environment.services.is_empty()) {
+            empty += 1;
+            continue;
+        }
+        let mut project = FoundProject {
+            name: row.owned("name").unwrap_or_default(),
+            environments,
+            ..Default::default()
+        };
+        if shared {
+            project.notes.push(
+                "Shared variables are filled in where a service refers to them. They are not \
+                 created as shared env vars."
+                    .into(),
+            );
+        }
+        projects.push(project);
+    }
+    let mut notes = vec![
+        "What is in databases and volumes is not brought over. Databases start empty.".to_owned(),
+        "Scheduled backups, tags, notifications and earlier deploys are not brought over.".into(),
+        "Access to private code and images is not brought over. Connect it here, and choose it in \
+         each app that needs it."
+            .into(),
+        "Without a memory limit there, an app gets 512 MB here, and a database 1024 MB.".into(),
+        "Nothing is deployed yet, and nothing changes in Coolify. Delete the API token there when \
+         you are done."
+            .into(),
+    ];
+    if empty > 0 {
+        notes.push(format!("Projects without a service are left out: {empty}."));
+    }
+    if install.servers > 1 {
+        notes.push(format!(
+            "Coolify has {} servers. Everything of this import goes to one server here.",
+            install.servers
+        ));
+    }
+    Found { from: "Coolify".into(), projects, notes }
+}
+
+fn name(row: &Row) -> String {
+    row.owned("name").or_else(|| row.owned("uuid")).unwrap_or_default()
+}
+
+/// The parts that apps and stacks share.
+fn finish(
+    mut found: FoundService,
+    row: &Row,
+    notes: Vec<String>,
+    shared: &mut bool,
+) -> FoundService {
+    let env = env::read(&row.rows("envs").unwrap_or_default());
+    *shared |= env.shared;
+    found.notes = notes;
+    found.notes.extend(env.notes);
+    // The commands of the build come first, an env var with the same name counts more.
+    found.env.retain(|own| !env.vars.iter().any(|var| var.name == own.name));
+    found.env.extend(env.vars);
+    match row.rows("tasks") {
+        Some(tasks) => {
+            let names: Vec<_> = tasks.iter().map(name).collect();
+            if !names.is_empty() {
+                let names = names.join(", ");
+                found.notes.push(format!("Its scheduled tasks are not brought over: {names}."));
+            }
+        }
+        None => found.notes.push(
+            "This version of Coolify does not tell whether it has scheduled tasks. Check it there."
+                .into(),
+        ),
+    }
+    found
+}
+
+fn app(row: &Row, git: &[Row], shared: &mut bool) -> FoundService {
+    let settings = row.row("settings");
+    let kind = row.text("build_pack").unwrap_or("nixpacks");
+    let mut notes = Vec::new();
+    let mut env = Vec::new();
+    let mut domains = domains(row.text("fqdn"), None, &mut notes);
+    let source = source(row, git, kind, &mut notes);
+    let what = if kind == "dockercompose" {
+        domains.extend(compose_domains(row, &mut notes));
+        let own = ["docker_compose_custom_start_command", "docker_compose_custom_build_command"];
+        if own.iter().any(|field| row.text(field).is_some()) {
+            notes.push("Its own Docker Compose commands are not brought over.".into());
+        }
+        let compose = row.text("docker_compose_raw").unwrap_or_default().to_owned();
+        What::Compose { compose: compose.into(), source }
+    } else {
+        let settings = app_settings(row, &settings, kind, &mut env, &mut notes);
+        let auto_deploy = row.row("settings").flag("is_auto_deploy_enabled") != Some(false);
+        What::App { source, settings, auto_deploy }
+    };
+    around(row, &settings, &mut notes);
+
+    let mut found = FoundService::new(name(row), what);
+    // Its container has a new name after every deploy, so others use one of these.
+    let alias = row.text("custom_network_aliases").and_then(|all| all.split(',').next());
+    found.old_address = alias
+        .or_else(|| settings.text("custom_internal_name"))
+        .or_else(|| row.text("uuid"))
+        .map(|address| address.trim().to_owned());
+    found.protected = row.yes("is_http_basic_auth_enabled");
+    found.mounts = mounts(row, &mut notes);
+    found.domains = domains;
+    found.env = env;
+    finish(found, row, notes, shared)
+}
+
+fn app_settings(
+    row: &Row,
+    settings: &Row,
+    kind: &str,
+    env: &mut Vec<FoundVar>,
+    notes: &mut Vec<String>,
+) -> BTreeMap<String, Value> {
+    let mut found = BTreeMap::new();
+    let only_files = kind == "static" || settings.yes("is_static");
+    let publish = folder_in_repo(row.text("publish_directory"));
+    match kind {
+        "dockerimage" => {}
+        "dockerfile" => {
+            if row.text("dockerfile_target_build").is_some() {
+                notes.push(
+                    "It built one stage of its Dockerfile. Podnest builds the last one.".into(),
+                );
+            }
+            let path =
+                folder_in_repo(Some(row.text("dockerfile_location").unwrap_or("Dockerfile")));
+            found.insert("build".to_owned(), json!({ "method": "dockerfile", "path": path }));
+        }
+        "static" => {
+            let folder = if publish.is_empty() { "." } else { &publish };
+            found.insert("build".to_owned(), json!({ "method": "static", "dir": folder }));
+        }
+        _ => {
+            found.insert("build".to_owned(), json!({ "method": "railpack" }));
+            if kind != "railpack" {
+                notes.push("It was built with Nixpacks. Here Railpack builds it.".into());
+            }
+            for (field, name) in [
+                ("install_command", "RAILPACK_INSTALL_CMD"),
+                ("build_command", "RAILPACK_BUILD_CMD"),
+            ] {
+                if let Some(command) = row.owned(field) {
+                    env.push(FoundVar::new(name, command.into()));
+                    let what = field.replace('_', " ");
+                    notes.push(format!("Its own {what} is in the env var {name}."));
+                }
+            }
+            if let Some(command) = row.text("start_command").filter(|_| !only_files) {
+                found.insert("start_command".to_owned(), json!(command));
+            }
+            if only_files {
+                notes.push(
+                    "Only the finished files of its build were served there. Podnest runs the app \
+                     itself, so check its build settings."
+                        .into(),
+                );
+            }
+        }
+    }
+    if only_files && settings.yes("is_spa") {
+        let note = "Unknown addresses showed its first page there. Check that this works here.";
+        notes.push(note.into());
+    }
+    if only_files && row.text("custom_nginx_configuration").is_some() {
+        notes.push("Its own Nginx settings are not brought over.".into());
+    }
+
+    if !only_files {
+        let ports = row.text("ports_exposes").unwrap_or_default().split(',');
+        let mut ports: Vec<u16> = ports.filter_map(|port| port.trim().parse().ok()).collect();
+        ports.retain(|port| *port > 0);
+        if let Some(port) = ports.first() {
+            found.insert("port".to_owned(), json!(port));
+        }
+        if ports.iter().any(|port| *port != ports[0]) {
+            let first = ports[0];
+            notes.push(format!("It opened several ports. Here visitors reach only port {first}."));
+        }
+    }
+    if row.yes("health_check_enabled") {
+        if row.text("health_check_type") == Some("cmd") {
+            notes.push("The command that checked its health is not brought over.".into());
+        } else if let Some(path) = row.text("health_check_path").filter(|path| *path != "/") {
+            found.insert(
+                "health_path".to_owned(),
+                json!(format!("/{}", path.trim_start_matches('/'))),
+            );
+        }
+    }
+    let (memory, cpu) = limits(row, 16, notes);
+    if let Some(memory) = memory {
+        found.insert("memory_mb".to_owned(), json!(memory));
+    }
+    if let Some(cpu) = cpu {
+        found.insert("cpu_milli".to_owned(), json!(cpu));
+    }
+    found
+}
+
+/// What an app had around it that has no place here.
+fn around(row: &Row, settings: &Row, notes: &mut Vec<String>) {
+    let there = |field: &str| row.text(field).is_some();
+    let all = [
+        (there("ports_mappings"), "Ports it opened on the server itself are not brought over."),
+        (there("custom_docker_run_options"), "Its own Docker options are not brought over."),
+        (
+            there("pre_deployment_command") || there("post_deployment_command"),
+            "The commands that ran before or after its deploys are not brought over.",
+        ),
+        (
+            matches!(row.text("redirect"), Some("www" | "non-www")),
+            "Its redirect between the addresses with and without www is not brought over.",
+        ),
+        (
+            settings.yes("is_preview_deployments_enabled"),
+            "Previews of pull requests are not switched on.",
+        ),
+        (settings.yes("is_gpu_enabled"), "Its access to a graphics card is not brought over."),
+        (
+            settings.yes("is_git_submodules_enabled")
+                && there("git_repository")
+                && row.text("build_pack") != Some("dockerimage"),
+            "Coolify also fetched the Git submodules of its code, if it has any. Check that it \
+             builds here.",
+        ),
+    ];
+    notes.extend(all.into_iter().filter(|(yes, _)| *yes).map(|(_, note)| note.to_owned()));
+    if let Some(copies) = row.number("swarm_replicas").filter(|copies| *copies > 1) {
+        notes.push(format!("It could run {copies} times there. It runs once here."));
+    }
+}
+
+fn source(row: &Row, git: &[Row], kind: &str, notes: &mut Vec<String>) -> Option<SourceSpec> {
+    if kind == "dockerimage" {
+        let Some(image) = row.owned("docker_registry_image_name") else {
+            notes.push("It had no image. Choose its source before the first deploy.".into());
+            return None;
+        };
+        let image = match row.text("docker_registry_image_tag") {
+            None => image,
+            Some(tag) => match tag.strip_prefix("sha256-").or(tag.strip_prefix("sha256:")) {
+                Some(hash) => format!("{image}@sha256:{hash}"),
+                None => format!("{image}:{tag}"),
+            },
+        };
+        return Some(SourceSpec { repo: Some(image), ..SourceSpec::of(SourceKind::Image) });
+    }
+    if kind == "dockerfile" && row.text("dockerfile").is_some() {
+        notes.push(
+            "Its Dockerfile was written in Coolify itself. Put it into a Git repository, and \
+             choose that as its source before the first deploy."
+                .into(),
+        );
+        return None;
+    }
+    let Some(repo) = row.owned("git_repository") else {
+        notes.push("It had no repository. Choose its source before the first deploy.".into());
+        return None;
+    };
+
+    let short = |path: &str| {
+        let part = |part: &str| {
+            !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+        };
+        path.split_once('/').is_some_and(|(owner, name)| part(owner) && part(name))
+    };
+    let source_type = row.text("source_type").and_then(|name| name.rsplit('\\').next());
+    let host = git
+        .iter()
+        .find(|one| one.text("kind") == source_type && one.number("id") == row.number("source_id"));
+    // Without a scheme it is only the path on the Git server that it is connected to.
+    let path_only = !repo.contains("://") && !repo.contains('@');
+    let mut had_login = false;
+    let (source_kind, address) = if path_only {
+        let path = repo.trim_matches('/').trim_end_matches(".git").to_owned();
+        let web = host.and_then(|host| host.text("html_url"));
+        let web = match web {
+            Some(web) => web.trim_end_matches('/'),
+            None if source_type == Some("GitlabApp") => "https://gitlab.com",
+            None if source_type == Some("GiteaApp") => {
+                notes.push(
+                    "Coolify does not say on which Gitea server its code is. Choose its source \
+                     before the first deploy."
+                        .into(),
+                );
+                return None;
+            }
+            None => "https://github.com",
+        };
+        if web == "https://github.com" && short(&path) {
+            (SourceKind::Github, path)
+        } else {
+            (SourceKind::Git, format!("{web}/{path}.git"))
+        }
+    } else {
+        let (address, login) = without_login(&repo);
+        had_login = login;
+        let github = address.strip_prefix("https://github.com/");
+        let github = github.map(|path| path.trim_end_matches('/').trim_end_matches(".git"));
+        match github.filter(|path| short(path)) {
+            Some(path) => (SourceKind::Github, path.to_owned()),
+            None => (SourceKind::Git, address),
+        }
+    };
+    let connected = host
+        .is_some_and(|host| host.flag("is_public") == Some(false) && host.number("id") != Some(0));
+    if had_login {
+        notes.push(
+            "Its Git address held a password or token, which is taken out. Connect the repository \
+             before the first deploy."
+                .into(),
+        );
+    } else if connected
+        || row.number("private_key_id").is_some_and(|id| id > 0)
+        || row.text("git_https_username").is_some()
+    {
+        notes.push(
+            "Coolify had its own access to this code. If the code is private, connect it before \
+             the first deploy."
+                .into(),
+        );
+    }
+    if row.text("git_commit_sha").is_some_and(|commit| commit != "HEAD") {
+        notes.push("It stayed at one commit there. Here the newest one is deployed.".into());
+    }
+    let watch = row.text("watch_paths").unwrap_or_default().lines().map(str::trim);
+    Some(SourceSpec {
+        repo: Some(address),
+        branch: row.owned("git_branch"),
+        root_dir: folder_in_repo(row.text("base_directory")),
+        watch_paths: watch.filter(|path| !path.is_empty()).map(str::to_owned).collect(),
+        ..SourceSpec::of(source_kind)
+    })
+}
+
+/// `https://name:token@host/…` without the login, and whether there was one. An SSH address keeps
+/// its user name, which is needed and no secret.
+fn without_login(address: &str) -> (String, bool) {
+    let Some((scheme, rest)) = address.split_once("://") else {
+        return (address.to_owned(), false);
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let Some((login, _)) = rest[..end].rsplit_once('@') else {
+        return (address.to_owned(), false);
+    };
+    let host = &rest[login.len() + 1..];
+    match (scheme, login.split_once(':')) {
+        ("ssh", None) => (address.to_owned(), false),
+        ("ssh", Some((user, _))) => (format!("ssh://{user}@{host}"), true),
+        _ => (format!("{scheme}://{host}"), true),
+    }
+}
+
+/// Coolify writes the whole repo as `/`. Here it is empty. `..` stays, so that Podnest refuses it.
+fn folder_in_repo(path: Option<&str>) -> String {
+    let parts = path.unwrap_or_default().split('/');
+    parts.filter(|part| !part.is_empty() && *part != ".").collect::<Vec<_>>().join("/")
+}
+
+/// Memory in MB and processor in thousandths of a core. Coolify has texts such as `512m` and `1.5`.
+fn limits(row: &Row, least_mb: u64, notes: &mut Vec<String>) -> (Option<u64>, Option<u64>) {
+    let mut read = |field: &str, what: &str, least: u64, read: fn(&str) -> Option<f64>| {
+        let text = match row.0.get(field)? {
+            Value::Number(number) => number.to_string(),
+            other => other.as_str()?.trim().to_lowercase(),
+        };
+        if text.is_empty() {
+            return None;
+        }
+        let value = read(&text).filter(|value| (0.0..1e12).contains(value));
+        // Zero means no limit there.
+        if value == Some(0.0) {
+            return None;
+        }
+        let value = value.map(|value| value.ceil() as u64).filter(|value| *value >= least);
+        if value.is_none() {
+            notes.push(format!("Its {what} limit cannot be used here and is left out."));
+        }
+        value
+    };
+    let memory = read("limits_memory", "memory", least_mb, |text| {
+        let end = text.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(text.len());
+        let (number, unit) = text.split_at(end);
+        let in_mb = match unit.trim_end_matches('b') {
+            "" => 1.0 / 1024.0 / 1024.0,
+            "k" => 1.0 / 1024.0,
+            "m" => 1.0,
+            "g" => 1024.0,
+            _ => return None,
+        };
+        Some(number.trim().parse::<f64>().ok()? * in_mb)
+    });
+    let cpu = read("limits_cpus", "processor", 10, |text| Some(text.parse::<f64>().ok()? * 1000.0));
+    (memory, cpu)
+}
+
+/// Addresses such as `https://a.example.com:3000/api,https://b.example.com`. The port is the one
+/// inside the container.
+fn domains(text: Option<&str>, service: Option<&str>, notes: &mut Vec<String>) -> Vec<FoundDomain> {
+    let mut found = Vec::new();
+    for address in text.unwrap_or_default().split(',') {
+        let Ok(url) = Url::parse(address.trim()) else { continue };
+        let Some(host) = url.host_str() else { continue };
+        // Free addresses that hold the IP address of the old server.
+        if [".sslip.io", ".nip.io", ".traefik.me"].iter().any(|free| host.ends_with(free)) {
+            notes.push(format!("Its automatic address {host} belongs to the old server."));
+            continue;
+        }
+        found.push(FoundDomain {
+            host: host.to_owned(),
+            path: url.path().to_owned(),
+            port: url.port(),
+            service: service.map(str::to_owned),
+        });
+    }
+    found
+}
+
+/// One text of JSON such as `{"web": {"domain": "https://a.example.com"}}`.
+fn compose_domains(row: &Row, notes: &mut Vec<String>) -> Vec<FoundDomain> {
+    let text = row.text("docker_compose_domains").unwrap_or_default();
+    let all: Value = serde_json::from_str(text).unwrap_or_default();
+    let mut found = Vec::new();
+    for (service, entry) in all.as_object().into_iter().flatten() {
+        let address = entry.as_str().or_else(|| entry["domain"].as_str());
+        found.extend(domains(address, Some(service), notes));
+    }
+    found
+}
+
+fn mounts(row: &Row, notes: &mut Vec<String>) -> Vec<FoundMount> {
+    let storages = row.row("storages");
+    let (Some(volumes), Some(files)) =
+        (storages.rows("persistent_storages"), storages.rows("file_storages"))
+    else {
+        notes.push(
+            "This version of Coolify does not tell which storage it has. Check it there.".into(),
+        );
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for volume in volumes {
+        let Some(path) = volume.owned("mount_path") else { continue };
+        let what = match volume.owned("host_path") {
+            Some(host_path) => MountKind::Folder { host_path },
+            None => MountKind::Volume { name: name(&volume) },
+        };
+        found.push(FoundMount { path, what });
+    }
+    for file in files {
+        let Some(path) = file.owned("mount_path") else { continue };
+        let content = file.0.get("content").and_then(Value::as_str);
+        let what = match (content, file.owned("fs_path")) {
+            (Some(content), _) if !file.yes("is_directory") => {
+                MountKind::File { content: content.to_owned().into() }
+            }
+            (_, Some(host_path)) => MountKind::Folder { host_path },
+            _ => continue,
+        };
+        found.push(FoundMount { path, what });
+    }
+    found
+}
+
+/// Coolify's name for a kind of database, ours, the image, and the fields with its login.
+struct Kind {
+    theirs: &'static str,
+    engine: &'static str,
+    image: &'static str,
+    username: &'static str,
+    database: &'static str,
+    password: &'static str,
+}
+
+const fn kind(
+    [theirs, engine, image]: [&'static str; 3],
+    [username, database, password]: [&'static str; 3],
+) -> Kind {
+    Kind { theirs, engine, image, username, database, password }
+}
+
+const KINDS: [Kind; 8] = [
+    kind(
+        ["standalone-postgresql", "postgres", "postgres"],
+        ["postgres_user", "postgres_db", "postgres_password"],
+    ),
+    kind(
+        ["standalone-mysql", "mysql", "mysql"],
+        ["mysql_user", "mysql_database", "mysql_password"],
+    ),
+    kind(
+        ["standalone-mariadb", "mariadb", "mariadb"],
+        ["mariadb_user", "mariadb_database", "mariadb_password"],
+    ),
+    kind(
+        ["standalone-mongodb", "mongodb", "mongo"],
+        ["mongo_initdb_root_username", "mongo_initdb_database", "mongo_initdb_root_password"],
+    ),
+    kind(["standalone-redis", "redis", "redis"], ["", "", "redis_password"]),
+    kind(["standalone-keydb", "keydb", "eqalpha/keydb"], ["", "", "keydb_password"]),
+    kind(
+        ["standalone-dragonfly", "dragonfly", "docker.dragonflydb.io/dragonflydb/dragonfly"],
+        ["", "", "dragonfly_password"],
+    ),
+    kind(
+        ["standalone-clickhouse", "clickhouse", "clickhouse/clickhouse-server"],
+        ["clickhouse_admin_user", "clickhouse_db", "clickhouse_admin_password"],
+    ),
+];
+
+fn database(row: &Row) -> FoundService {
+    let left_out = |reason: &str| {
+        let what = What::LeftOut { kind: "database".into(), reason: reason.into() };
+        FoundService::new(name(row), what)
+    };
+    let theirs = row.text("database_type").or(row.text("type")).unwrap_or_default();
+    let Some(kind) = KINDS.iter().find(|kind| kind.theirs == theirs) else {
+        return left_out(if theirs == "standalone-sqlite" {
+            "Podnest cannot run SQLite as a database of its own yet."
+        } else {
+            "Podnest does not know this kind of database."
+        });
+    };
+    let envs = row.rows("envs").unwrap_or_default();
+    // Newer versions keep the login of Redis only as env vars.
+    let from_env = |wanted: &str| {
+        let var = envs.iter().find(|var| var.text("key") == Some(wanted));
+        var.filter(|_| kind.engine == "redis").and_then(|var| {
+            // A shared one is filled in only here.
+            let value = var.owned("value")?;
+            if value.contains("{{") { var.owned("real_value") } else { Some(value) }
+        })
+    };
+    let password = row.owned(kind.password).or_else(|| from_env("REDIS_PASSWORD"));
+    let Some(password) = password.filter(|password| !password.contains("{{")) else {
+        return left_out(
+            "Coolify does not show its password, because it is locked. Create this database by \
+             hand.",
+        );
+    };
+
+    let mut notes = Vec::new();
+    let mut username = row.owned(kind.username).or_else(|| from_env("REDIS_USERNAME"));
+    if username.as_deref().is_some_and(|name| name.eq_ignore_ascii_case("root")) {
+        username = None;
+        notes.push(
+            "Its user was called root, which is not possible here. The new one is called app, so \
+             change the env vars that name it."
+                .into(),
+        );
+    }
+    let (version, image) = version(row.text("image").unwrap_or_default(), kind.image);
+    let (memory, cpu_milli) = limits(row, 64, &mut notes);
+    let memory_mb = memory.unwrap_or(Limits::default().memory_mb);
+    let there = |field: &str| row.text(field).is_some();
+    let own_settings = row.0.iter().any(|(name, value)| {
+        let filled = value.as_str().is_some_and(|text| !text.trim().is_empty());
+        filled && (name.ends_with("_conf") || name == "postgres_initdb_args")
+    });
+    let all = [
+        (row.yes("is_public"), "It could be reached from the internet there. Here it is private."),
+        (there("ports_mappings"), "Ports it opened on the server itself are not brought over."),
+        (own_settings, "Its own settings file is not brought over."),
+        (
+            row.rows("init_scripts").is_some_and(|scripts| !scripts.is_empty()),
+            "The scripts that ran at its first start are not brought over.",
+        ),
+        (there("custom_docker_run_options"), "Its own Docker options are not brought over."),
+        (
+            there("mysql_root_password") || there("mariadb_root_password"),
+            "The password of its root user is not brought over.",
+        ),
+        (row.yes("enable_ssl"), "Encrypted connections are not switched on."),
+        (
+            row.rows("backup_configs").is_some_and(|backups| !backups.is_empty()),
+            "Its scheduled backups are not brought over. Set up new ones.",
+        ),
+        (
+            envs.iter().any(|var| {
+                !matches!(var.text("key"), Some("REDIS_PASSWORD" | "REDIS_USERNAME") | None)
+            }),
+            "Its own env vars are not brought over.",
+        ),
+    ];
+    notes.extend(all.into_iter().filter(|(yes, _)| *yes).map(|(_, note)| note.to_owned()));
+    let mut found = FoundService::new(
+        name(row),
+        What::Database {
+            engine: kind.engine.into(),
+            version,
+            username,
+            database_name: row.owned(kind.database),
+            password: password.into(),
+            limits: Limits { image, memory_mb, cpu_milli },
+        },
+    );
+    found.old_address = row.owned("uuid");
+    found.notes = notes;
+    found
+}
+
+/// The version of an official image, or the whole image if it is another one.
+fn version(image: &str, official: &str) -> (Option<String>, Option<String>) {
+    let short = image.strip_prefix("docker.io/").unwrap_or(image);
+    let short = short.strip_prefix("library/").unwrap_or(short);
+    match short.strip_prefix(official) {
+        _ if short.is_empty() => (None, None),
+        Some("") => (None, None),
+        Some(tag) if tag.starts_with(':') && !tag.contains('@') => (Some(tag[1..].into()), None),
+        _ => {
+            let tag = short.split('@').next().and_then(|name| name.rsplit_once(':'));
+            let tag = tag.map(|(_, tag)| tag.to_owned()).filter(|tag| !tag.contains('/'));
+            (tag, Some(image.to_owned()))
+        }
+    }
+}
+
+/// What Coolify calls a service: a Compose file, mostly from its list of one-click services.
+fn stack(row: &Row, shared: &mut bool) -> FoundService {
+    let mut notes = Vec::new();
+    let compose = row.text("docker_compose_raw").unwrap_or_default().to_owned();
+    let what = What::Compose { compose: compose.into(), source: None };
+    let mut found = FoundService::new(name(row), what);
+    for part in row.rows("applications").unwrap_or_default() {
+        found.domains.extend(domains(part.text("fqdn"), part.text("name"), &mut notes));
+    }
+    // Its volumes are in the Compose file. Only the content of files is not.
+    found.mounts = mounts(row, &mut notes);
+    found.mounts.retain(|mount| matches!(mount.what, MountKind::File { .. }));
+    finish(found, row, notes, shared)
+}
+
+#[cfg(test)]
+mod tests;

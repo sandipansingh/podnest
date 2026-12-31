@@ -3067,6 +3067,7 @@ dependencies = [
  "podnest-integrations",
  "rcgen",
  "regex",
+ "reqwest",
  "scrypt",
  "serde",
  "serde_json",

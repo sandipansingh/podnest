@@ -1,0 +1,220 @@
+use super::*;
+
+fn row(value: Value) -> Row {
+    let Value::Object(fields) = value else { panic!("{value}") };
+    Row(fields)
+}
+
+fn one(fill: impl FnOnce(&mut Install, Value)) -> FoundService {
+    let project = json!({ "name": "Shop", "environments": [{ "id": 1, "name": "production" }] });
+    let mut install = Install { projects: vec![row(project)], ..Default::default() };
+    fill(&mut install, json!({ "uuid": "abc", "name": "One", "environment_id": 1 }));
+    describe(&install).projects.remove(0).environments.remove(0).services.remove(0)
+}
+
+fn with(mut base: Value, fields: Value) -> Row {
+    base.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+    row(base)
+}
+
+fn app_with(fields: Value) -> FoundService {
+    one(|install, base| install.applications.push(with(base, fields)))
+}
+
+fn database_with(fields: Value) -> FoundService {
+    one(|install, base| install.databases.push(with(base, fields)))
+}
+
+fn source_of(service: &FoundService) -> Option<&SourceSpec> {
+    match &service.what {
+        What::App { source, .. } | What::Compose { source, .. } => source.as_ref(),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn settings_of(service: &FoundService) -> Value {
+    match &service.what {
+        What::App { settings, .. } => json!(settings),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn noted(service: &FoundService, text: &str) -> bool {
+    service.notes.iter().any(|note| note.contains(text))
+}
+
+#[test]
+fn every_way_to_name_a_repository_is_understood() {
+    let git = [
+        json!({ "kind": "GithubApp", "id": 4, "html_url": "https://git.corp.example", "is_public": false }),
+        json!({ "kind": "GitlabApp", "id": 4, "html_url": "https://gitlab.com", "is_public": false }),
+    ];
+    for (repo, source_type, source_id, kind, expected) in [
+        ("a/b", Value::Null, 0, SourceKind::Github, "a/b"),
+        ("a/b.git", "App\\Models\\GithubApp".into(), 0, SourceKind::Github, "a/b"),
+        ("https://github.com/a/b.git", Value::Null, 0, SourceKind::Github, "a/b"),
+        (
+            "a/b",
+            "App\\Models\\GithubApp".into(),
+            4,
+            SourceKind::Git,
+            "https://git.corp.example/a/b.git",
+        ),
+        (
+            "a/b/c",
+            "App\\Models\\GitlabApp".into(),
+            4,
+            SourceKind::Git,
+            "https://gitlab.com/a/b/c.git",
+        ),
+        ("git@git.example:a/b.git", Value::Null, 0, SourceKind::Git, "git@git.example:a/b.git"),
+        ("ssh://git@h:22/a", Value::Null, 0, SourceKind::Git, "ssh://git@h:22/a"),
+    ] {
+        let service = one(|install, base| {
+            install.git = git.iter().cloned().map(row).collect();
+            let fields = json!({
+                "git_repository": repo, "source_type": source_type, "source_id": source_id,
+            });
+            install.applications.push(with(base, fields));
+        });
+        let source = source_of(&service).unwrap();
+        assert_eq!((source.kind, source.repo.as_deref()), (kind, Some(expected)), "{repo}");
+        assert_eq!(noted(&service, "its own access"), source_id == 4, "{repo}");
+    }
+    let service = app_with(json!({ "git_repository": "a/b", "source_type": "x\\GiteaApp" }));
+    assert!(source_of(&service).is_none() && noted(&service, "Gitea"));
+}
+
+#[test]
+fn a_login_in_a_git_address_is_taken_out() {
+    for (address, expected) in [
+        ("https://user:hunter2@h.example/a.git", "https://h.example/a.git"),
+        ("https://hunter2@h.example/a.git", "https://h.example/a.git"),
+        ("https://user:hun@ter2@h.example/a", "https://h.example/a"),
+        ("ssh://git:hunter2@h.example/a", "ssh://git@h.example/a"),
+    ] {
+        let service = app_with(json!({ "git_repository": address }));
+        assert_eq!(source_of(&service).unwrap().repo.as_deref(), Some(expected));
+        assert!(noted(&service, "taken out"));
+    }
+    let same = "https://h.example/a@b";
+    assert_eq!(without_login(same), (same.to_owned(), false));
+}
+
+#[test]
+fn images_keep_their_tag_or_hash() {
+    for (tag, expected) in [
+        (json!("2.1"), "r.example/a:2.1"),
+        (json!("sha256-abc"), "r.example/a@sha256:abc"),
+        (Value::Null, "r.example/a"),
+    ] {
+        let service = app_with(json!({
+            "build_pack": "dockerimage", "docker_registry_image_name": "r.example/a",
+            "docker_registry_image_tag": tag,
+        }));
+        let source = source_of(&service).unwrap();
+        assert_eq!((source.kind, source.repo.as_deref()), (SourceKind::Image, Some(expected)));
+    }
+}
+
+#[test]
+fn limits_are_read_in_every_unit() {
+    for (memory, cpu, expected) in [
+        ("0", "0", (None, None)),
+        ("512m", "0.5", (Some(512), Some(500))),
+        ("1G", "2", (Some(1024), Some(2000))),
+        ("1.5gb", "", (Some(1536), None)),
+        ("536870912", "0", (Some(512), None)),
+    ] {
+        let mut notes = Vec::new();
+        let row = row(json!({ "limits_memory": memory, "limits_cpus": cpu }));
+        assert_eq!(limits(&row, 16, &mut notes), expected, "{memory}");
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+    for odd in ["1m", "lots", "-5m", "nan", "infg", "5x"] {
+        let mut notes = Vec::new();
+        assert_eq!(limits(&row(json!({ "limits_memory": odd })), 16, &mut notes), (None, None));
+        assert_eq!(notes.len(), 1, "{odd}");
+    }
+}
+
+#[test]
+fn builds_become_what_podnest_has() {
+    let service = app_with(json!({
+        "build_pack": "static", "publish_directory": "/dist/", "ports_exposes": "80",
+        "settings": { "is_spa": true },
+    }));
+    assert_eq!(settings_of(&service), json!({ "build": { "method": "static", "dir": "dist" } }));
+    assert!(noted(&service, "first page"));
+
+    let service = app_with(json!({
+        "build_pack": "nixpacks", "ports_exposes": "8080, 9000", "start_command": "node x.js",
+        "install_command": "npm ci",
+    }));
+    let expected = json!({
+        "build": { "method": "railpack" }, "port": 8080, "start_command": "node x.js",
+    });
+    assert_eq!(settings_of(&service), expected);
+    assert_eq!(service.env[0].name, "RAILPACK_INSTALL_CMD");
+    assert!(noted(&service, "several ports") && noted(&service, "Nixpacks"));
+
+    let service = app_with(json!({
+        "build_pack": "dockerfile", "dockerfile": "FROM scratch",
+        "git_repository": "coollabsio/coolify",
+    }));
+    assert!(source_of(&service).is_none() && noted(&service, "written in Coolify"));
+}
+
+#[test]
+fn an_older_coolify_tells_less() {
+    let service = app_with(json!({ "git_repository": "a/b" }));
+    assert!(noted(&service, "which storage") && noted(&service, "scheduled tasks"));
+    assert!(service.old_address.as_deref() == Some("abc"));
+    let service = app_with(json!({
+        "git_repository": "a/b", "tasks": [], "custom_network_aliases": "shop-web, other",
+        "storages": { "persistent_storages": [], "file_storages": [] },
+    }));
+    assert_eq!(service.notes.len(), 1, "{:?}", service.notes);
+    assert_eq!(service.old_address.as_deref(), Some("shop-web"));
+}
+
+#[test]
+fn versions_and_other_images_are_told_apart() {
+    let text = |text: &str| Some(text.to_owned());
+    for (image, expected) in [
+        ("postgres:17-alpine", (text("17-alpine"), None)),
+        ("docker.io/library/postgres:16", (text("16"), None)),
+        ("postgres", (None, None)),
+        ("", (None, None)),
+        ("postgis/postgis:17-3.5", (text("17-3.5"), text("postgis/postgis:17-3.5"))),
+        ("h:5000/postgres", (None, text("h:5000/postgres"))),
+        ("postgres:17@sha256:ab", (text("17"), text("postgres:17@sha256:ab"))),
+    ] {
+        assert_eq!(version(image, "postgres"), expected, "{image}");
+    }
+}
+
+#[test]
+fn a_database_without_a_readable_password_is_left_out() {
+    for fields in [
+        json!({ "database_type": "standalone-mysql", "mysql_password": null }),
+        json!({ "database_type": "standalone-redis", "envs": [
+            { "key": "REDIS_PASSWORD", "is_shown_once": true },
+        ] }),
+        json!({ "database_type": "standalone-sqlite" }),
+        json!({ "database_type": "something new" }),
+    ] {
+        let service = database_with(fields);
+        assert!(matches!(service.what, What::LeftOut { .. }), "{service:?}");
+    }
+}
+
+#[test]
+fn addresses_keep_their_path_and_port() {
+    let mut notes = Vec::new();
+    let text = "https://a.example:3000/api, http://b.example,nonsense,https://x.1.2.3.4.sslip.io";
+    let found = domains(Some(text), Some("web"), &mut notes);
+    let found: Vec<_> = found.iter().map(|one| (&*one.host, &*one.path, one.port)).collect();
+    assert_eq!(found, [("a.example", "/api", Some(3000)), ("b.example", "/", None)]);
+    assert_eq!(notes.len(), 1);
+}
