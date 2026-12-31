@@ -95,17 +95,17 @@ pub(super) async fn ensure_shared(
     environment_id: &str,
 ) -> Result<()> {
     let options = (!plain_is_fine()).then(|| HashMap::from([(ENCRYPTED.into(), String::new())]));
-    let labels = all_labels(service_id, environment_id);
     ensure(
         manager,
         NetworkCreateRequest {
             name: between(service_id),
             driver: Some("overlay".into()),
+            scope: Some("swarm".into()),
             internal: Some(true),
             // For Caddy.
             attachable: Some(true),
             options,
-            labels: Some(labels.clone()),
+            labels: Some(all_labels(service_id, environment_id)),
             ..Default::default()
         },
     )
@@ -116,8 +116,8 @@ pub(super) async fn ensure_shared(
             name: out(service_id),
             driver: Some("bridge".into()),
             scope: Some("swarm".into()),
+            // Docker allows no labels or options beside it.
             config_from: Some(ConfigReference { network: Some(bridge(service_id)) }),
-            labels: Some(labels),
             ..Default::default()
         },
     )
@@ -153,8 +153,13 @@ fn is_same(found: &NetworkInspect, wanted: &NetworkCreateRequest) -> Result<()> 
     let from = |from: &Option<ConfigReference>| {
         from.as_ref().and_then(|from| from.network.clone()).filter(|name| !name.is_empty())
     };
-    let fine = of(&found.labels, SERVICE) == of(&wanted.labels, SERVICE)
-        && of(&found.options, BRIDGE_NAME) == of(&wanted.options, BRIDGE_NAME)
+    // Made from another one, it shows the labels, options and range of that one or nothing.
+    let of_its_own = wanted.config_from.is_none();
+    let fine = (!of_its_own
+        || of(&found.labels, SERVICE) == of(&wanted.labels, SERVICE)
+            && of(&found.options, BRIDGE_NAME) == of(&wanted.options, BRIDGE_NAME))
+        && (wanted.scope.is_none() || found.scope == wanted.scope)
+        && (wanted.driver.is_none() || found.driver == wanted.driver)
         && of(&found.options, ENCRYPTED).is_some() == of(&wanted.options, ENCRYPTED).is_some()
         && found.internal.unwrap_or(false) == wanted.internal.unwrap_or(false)
         && found.config_only.unwrap_or(false) == wanted.config_only.unwrap_or(false)
@@ -239,6 +244,29 @@ mod tests {
             NetworkInspect { internal: Some(false), ..same.clone() },
             NetworkInspect { options: None, ..same.clone() },
             NetworkInspect { labels: None, ..same.clone() },
+        ] {
+            assert_eq!(is_same(&wrong, &wanted).unwrap_err().code(), "conflict");
+        }
+
+        // The way out must be made from the bridge that the firewall knows.
+        let from = |name: &str| Some(ConfigReference { network: Some(name.into()) });
+        let wanted = NetworkCreateRequest {
+            driver: Some("bridge".into()),
+            scope: Some("swarm".into()),
+            config_from: from("podnest-svc_1-bridge"),
+            ..Default::default()
+        };
+        let same = NetworkInspect {
+            driver: Some("bridge".into()),
+            scope: Some("swarm".into()),
+            config_from: from("podnest-svc_1-bridge"),
+            ..Default::default()
+        };
+        is_same(&same, &wanted).unwrap();
+        for wrong in [
+            NetworkInspect { config_from: from("other"), ..same.clone() },
+            NetworkInspect { config_from: None, ..same.clone() },
+            NetworkInspect { scope: Some("local".into()), ..same.clone() },
         ] {
             assert_eq!(is_same(&wrong, &wanted).unwrap_err().code(), "conflict");
         }

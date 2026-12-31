@@ -36,6 +36,7 @@ use podnest_actions::areas::{
     services::Found,
     swarm::{self as saved, Placed, placed},
 };
+use futures_util::future::join_all;
 use podnest_core::{Error, Result};
 use podnest_db::{
     entities::{deploys, services, volumes},
@@ -205,7 +206,7 @@ pub(crate) async fn apply(
         }
     }
     if moved && mode == Mode::Repair {
-        lead_visitors(engine, service_id).await?;
+        lead_visitors(engine, service_id).await.ok();
     }
     Ok(())
 }
@@ -434,12 +435,14 @@ async fn take_off(
 /// by whoever makes a version live.
 pub(crate) async fn lead_visitors(engine: &Engine, service_id: &str) -> Result<()> {
     let Some(placed) = placed(engine.cx.db.read(), service_id).await? else { return Ok(()) };
-    for server in &placed.servers {
-        if let Err(error) = engine.apply_routes(server).await {
-            tracing::error!("visitors of {service_id} cannot come through {server} yet: {error}");
-        }
-    }
-    Ok(())
+    let all = placed.servers.iter().map(async |server| {
+        let result = engine.apply_routes(server).await;
+        result.inspect_err(|error| {
+            tracing::error!("{server} does not lead visitors to {service_id} yet: {error}");
+        })
+    });
+    // All of them get their try, then the first problem is told.
+    join_all(all).await.into_iter().collect()
 }
 
 /// Removes an image from the servers that got a copy.

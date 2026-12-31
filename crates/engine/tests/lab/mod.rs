@@ -37,7 +37,8 @@ impl Lab {
     /// Servers 1 to `count`, all managers of one Swarm.
     pub async fn start(count: usize) -> Self {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/lab");
-        docker(&["build", "-q", "-t", IMAGE, folder.to_str().unwrap()]);
+        let ca = "id=ca,src=/etc/ssl/certs/ca-certificates.crt";
+        docker(&["build", "-q", "--secret", ca, "-t", IMAGE, folder.to_str().unwrap()]);
         let net = format!("172.30.{}", std::process::id() % 250);
         let id = format!("podnest-test-{}", new_id("lab"));
         docker(&["network", "create", "--subnet", &format!("{net}.0/24"), &id]);

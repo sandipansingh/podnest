@@ -64,11 +64,10 @@ pub(super) fn names<'a>(
 
 pub(super) fn service(wanted: &Wanted<'_>) -> Result<ServiceSpec> {
     let Wanted { service_id, spec, .. } = wanted;
-    check(spec, &[])?;
-    if !spec.ports.is_empty() || spec.server_folders {
-        return Err(Error::conflict(
-            "A project on a Docker Swarm cannot open ports or use folders of a server.",
-        ));
+    // Never a folder of a server, whatever the project may do without a Swarm.
+    check(&ContainerSpec { server_folders: false, ..(*spec).clone() }, &[])?;
+    if !spec.ports.is_empty() {
+        return Err(Error::conflict("A project on a Docker Swarm cannot open ports."));
     }
     if !wanted.image_id.starts_with("sha256:") {
         return Err(Error::conflict("The image is not on the server."));
@@ -246,7 +245,7 @@ fn fingerprint(wanted: &Wanted<'_>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use podnest_core::{Extras, Port, Secret};
+    use podnest_core::{Extras, Mount, Port, Secret};
 
     use super::*;
 
@@ -295,8 +294,12 @@ mod tests {
         }
         let opens = ContainerSpec { ports: vec![Port { container: 80, server: 81 }], ..app() };
         assert_eq!(made(&opens, |_| ()).unwrap_err().code(), "conflict");
-        let folders = ContainerSpec { server_folders: true, ..app() };
-        assert_eq!(made(&folders, |_| ()).unwrap_err().code(), "conflict");
+        // A right to use folders of the server does not count here.
+        let folder = Mount { source: "/srv/files".into(), target: "/x".into(), read_only: true };
+        let mut folders = ContainerSpec { server_folders: true, ..app() };
+        made(&folders, |_| ()).unwrap();
+        folders.mounts = vec![folder];
+        assert_eq!(made(&folders, |_| ()).unwrap_err().code(), "forbidden");
     }
 
     #[test]
@@ -309,11 +312,12 @@ mod tests {
         assert_eq!(limits.memory_bytes, Some(64 << 20));
         assert_eq!(limits.pids, Some(MOST_PROCESSES));
 
+        let labels = HashMap::from([("dev.podnest.part".to_owned(), "x".to_owned())]);
+        let labels: &'static _ = Box::leak(Box::new(labels));
         let extras = Extras { keep_rights: vec!["SYS_ADMIN".into()], ..Default::default() };
         let strong = ContainerSpec { extras, ..app() };
         assert_eq!(made(&strong, |_| ()).unwrap_err().code(), "invalid");
-        let labels = HashMap::from([("dev.podnest.part".to_owned(), "x".to_owned())]);
-        assert!(made(&app(), |wanted| wanted.image_labels = &labels).is_err());
+        assert!(made(&app(), |wanted| wanted.image_labels = labels).is_err());
     }
 
     #[test]

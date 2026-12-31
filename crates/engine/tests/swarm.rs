@@ -287,12 +287,12 @@ async fn nothing_gets_around(shop: &Shop<'_>) {
 
 async fn rules_count_on_every_server(shop: &Shop<'_>) {
     let mut rules = ChangeSiteRules::new(&shop.id);
-    rules.blocked_ips = Some(vec!["0.0.0.0/0".into()]);
+    rules.block_ips = Some(vec!["0.0.0.0/0".into()]);
     shop.world.act(rules).await;
     shop.world.finish().await;
     for number in 1..=3 {
         let mut status = 200;
-        for _ in 0..140 {
+        for _ in 0..10 {
             status = shop.visit(number).await.map_or(0, |(status, _)| status);
             if status == 403 {
                 break;
@@ -302,11 +302,11 @@ async fn rules_count_on_every_server(shop: &Shop<'_>) {
         assert_eq!(status, 403, "server {number}");
     }
     let mut rules = ChangeSiteRules::new(&shop.id);
-    rules.blocked_ips = Some(Vec::new());
+    rules.block_ips = Some(Vec::new());
     shop.world.act(rules).await;
     shop.world.finish().await;
     for number in 1..=3 {
-        shop.shows(number, "one", 70).await;
+        shop.shows(number, "one", 10).await;
     }
 }
 
@@ -320,7 +320,8 @@ async fn apart(world: &World, lab: &Lab, shop: &Shop<'_>) {
         let reach = format!("nc -w 2 -z {address} 80");
         assert!(other.inside("store", &reach).is_err(), "{address}");
     }
-    let name = format!("nslookup {}", shop.name("store"));
+    // nslookup ends well with an empty answer, so this tries the name for real.
+    let name = format!("nc -w 2 -z {} 7000", shop.name("store"));
     assert!(other.inside("web", &name).is_err());
     world.act(StopCompose { id: other.id.clone() }).await;
     world.finish().await;

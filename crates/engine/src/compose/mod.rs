@@ -171,6 +171,7 @@ async fn started(engine: &Engine, service_id: &str) -> Result<()> {
     change.settings = Set(Json(settings));
     change.update(&*tx).await?;
     tx.commit().await?;
+    swarm::lead_visitors(engine, service_id).await.ok();
     engine.apply_routes(&server).await
 }
 
@@ -341,7 +342,9 @@ async fn now_live(engine: &Engine, service_id: &str) -> Result<()> {
     let tx = engine.cx.db.begin_write().await?;
     count_live(&tx, service_id).await?;
     tx.commit().await?;
-    swarm::lead_visitors(engine, service_id).await
+    // It works on the project's own server. Repair tries again for another one that is away.
+    swarm::lead_visitors(engine, service_id).await.ok();
+    Ok(())
 }
 
 async fn save(engine: &Engine, change: deploys::ActiveModel) -> Result<()> {

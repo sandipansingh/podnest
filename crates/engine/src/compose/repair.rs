@@ -45,6 +45,7 @@ inventory::submit! {
             let id = job.payload["service_id"].as_str().unwrap_or_default();
             let _lock = lock(id).await;
             engine.apply_routes(&job.server_id).await?;
+            crate::swarm::lead_visitors(&engine, id).await.ok();
             follow(&engine, id).await
         }),
     }
