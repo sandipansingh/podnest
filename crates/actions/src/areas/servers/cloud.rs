@@ -21,8 +21,9 @@ use super::{
     find_remote, target, target_of,
 };
 use crate::{
-    Action, Change, Cx, Risk, Target, Undo, areas::connections::find_in_team, instance_team,
-    register_action,
+    Action, Change, Cx, Risk, Target, Undo,
+    areas::connections::{self, find_in_team},
+    instance_team, register_action,
 };
 
 /// The `handler` in the job that gives a server back to its cloud.
@@ -93,6 +94,14 @@ impl RentServer {
         Ok(Self { id, team_id, name: name.into(), what, credentials })
     }
 
+    /// The team whose connection pays for it.
+    async fn payer(&self, tx: &WriteTx) -> Result<String> {
+        match &self.team_id {
+            Some(team_id) => Ok(team_id.clone()),
+            None => instance_team(&**tx).await,
+        }
+    }
+
     /// Only `a-z`, `0-9` and `-`. With the end of the ID, so that the person finds this one server
     /// in their account.
     fn cloud_name(&self) -> String {
@@ -115,11 +124,14 @@ impl Action for RentServer {
         target(tx, self.team_id.clone(), &self.id).await
     }
 
+    /// It spends the money of this connection.
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let connection = connections::target_of(&self.payer(tx).await?, &self.what.connection_id);
+        Ok(vec![("connections.read".to_owned(), connection)])
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let team_id = match &self.team_id {
-            Some(team_id) => team_id.clone(),
-            None => instance_team(&**tx).await?,
-        };
+        let team_id = self.payer(tx).await?;
         let connection = find_in_team(&**tx, &team_id, &self.what.connection_id).await?;
         if connection.kind != ConnectionKind::Cloud {
             return Err(Error::invalid("connection_id", "This connection is not to a cloud."));

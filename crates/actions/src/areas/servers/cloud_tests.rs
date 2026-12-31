@@ -2,9 +2,11 @@
 
 use podnest_core::{Error, Result, Secret, new_id};
 use podnest_db::{
-    entities::{jobs, servers},
+    entities::{jobs, members, servers},
     kinds::{ConnectionKind, JobState},
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    },
     testing::both,
 };
 
@@ -14,7 +16,10 @@ use super::{
 };
 use crate::{
     Actor, ActorKind, Cx, Outcome,
-    areas::connections::{CreateConnection, DeleteConnection},
+    areas::{
+        connections::{CreateConnection, DeleteConnection},
+        teams::{members::ChangeMember, roles::CreateRole},
+    },
     preview, run,
     testing::Team,
     undo,
@@ -115,6 +120,31 @@ async fn only_a_person_who_may_can_rent() {
         let waiting = run(&cx, &ai, rent(Some(&team), &cloud)).await.unwrap();
         assert!(matches!(waiting, Outcome::Waiting { .. }));
         assert_eq!(jobs::Entity::find().all(cx.db.read()).await.unwrap().len(), 0);
+    })
+    .await;
+}
+
+/// Renting spends the money of a connection, so rights on servers are not enough.
+#[tokio::test]
+async fn renting_needs_a_right_on_the_connection_too() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let cloud = connect(&cx, &team, ConnectionKind::Cloud, "hetzner").await;
+        let member = members::Entity::find().filter(members::Column::UserId.eq(&team.member.id));
+        let member = member.one(cx.db.read()).await.unwrap().unwrap();
+        let give = async |name: &str, permissions: &[&str]| {
+            let permissions = permissions.iter().map(ToString::to_string).collect();
+            let role = CreateRole::new(&team.id, name, permissions);
+            let role_id = Some(done(run(&cx, &team.owner, role).await).0.id);
+            let change = ChangeMember { role_id, ..ChangeMember::new(&member.id) };
+            done(run(&cx, &team.owner, change).await);
+        };
+        give("Servers", &["servers.*"]).await;
+        let new = || rent(Some(&team), &cloud);
+        assert_eq!(preview(&cx, &team.member, new()).await.unwrap_err().code(), "forbidden");
+        assert_eq!(run(&cx, &team.member, new()).await.unwrap_err().code(), "forbidden");
+        give("Buyers", &["servers.*", "connections.read"]).await;
+        done(run(&cx, &team.member, new()).await);
     })
     .await;
 }
