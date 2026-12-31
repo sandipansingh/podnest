@@ -368,52 +368,6 @@ fn a_domain_cannot_take_the_address_of_another_app() {
     });
 }
 
-/// `web` does not run here, and nobody gets in without its yes. `gate.rs` tests the way in.
-#[test]
-fn the_login_gate_covers_every_address_of_an_app() {
-    run(async {
-        let world = World::new().await;
-        let shop = world.app("shop").await;
-        let open = world.app("open").await;
-        shop.push_text("for members");
-        open.push_text("for everyone");
-        shop.domain("own.test").await;
-        shop.domain("old.test").await;
-        let tx = world.cx.db.begin_write().await.unwrap();
-        domains::Entity::update_many()
-            .col_expr(domains::Column::RedirectTo, Expr::value("own.test"))
-            .filter(domains::Column::Host.eq("old.test"))
-            .exec(&*tx)
-            .await
-            .unwrap();
-        tx.commit().await.unwrap();
-        shop.deploy().await;
-        open.deploy().await;
-        assert_eq!(world.visit("own.test", "/").await.unwrap().1, "for members");
-
-        let gate = |on| SetLoginGate { service_id: shop.id.clone(), on };
-        world.act(gate(true)).await;
-        world.finish().await;
-        let closed = async || {
-            for host in ["shop.apps.test", "own.test", "old.test"] {
-                let (status, text) = world.visit(host, "/").await.unwrap();
-                assert_eq!((status, &*text), (502, ""), "{host}");
-            }
-        };
-        closed().await;
-        assert_eq!(open.visit("/").await.1, "for everyone");
-
-        // A new version does not open it.
-        shop.push_text("still for members");
-        shop.deploy().await;
-        closed().await;
-
-        world.act(gate(false)).await;
-        world.finish().await;
-        assert_eq!(shop.visit("/").await.1, "still for members");
-    });
-}
-
 #[test]
 fn a_ready_made_image_goes_live_and_back() {
     run(both(|db| async move {
@@ -465,6 +419,52 @@ fn an_image_has_no_commits() {
         let deploy = app.deploy_commit(&"a".repeat(40)).await;
         assert_eq!(deploy.state, DeployState::Failed);
         assert!(deploy.reason.unwrap().contains("commit"));
+    });
+}
+
+/// `web` does not run here, and nobody gets in without its yes. `gate.rs` tests the way in.
+#[test]
+fn the_login_gate_covers_every_address_of_an_app() {
+    run(async {
+        let world = World::new().await;
+        let shop = world.app("shop").await;
+        let open = world.app("open").await;
+        shop.push_text("for members");
+        open.push_text("for everyone");
+        shop.domain("own.test").await;
+        shop.domain("old.test").await;
+        let tx = world.cx.db.begin_write().await.unwrap();
+        domains::Entity::update_many()
+            .col_expr(domains::Column::RedirectTo, Expr::value("own.test"))
+            .filter(domains::Column::Host.eq("old.test"))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        shop.deploy().await;
+        open.deploy().await;
+        assert_eq!(world.visit("own.test", "/").await.unwrap().1, "for members");
+
+        let gate = |on| SetLoginGate { service_id: shop.id.clone(), on };
+        world.act(gate(true)).await;
+        world.finish().await;
+        let closed = async || {
+            for host in ["shop.apps.test", "own.test", "old.test"] {
+                let (status, text) = world.visit(host, "/").await.unwrap();
+                assert_eq!((status, &*text), (502, ""), "{host}");
+            }
+        };
+        closed().await;
+        assert_eq!(open.visit("/").await.1, "for everyone");
+
+        // A new version does not open it.
+        shop.push_text("still for members");
+        shop.deploy().await;
+        closed().await;
+
+        world.act(gate(false)).await;
+        world.finish().await;
+        assert_eq!(shop.visit("/").await.1, "still for members");
     });
 }
 
