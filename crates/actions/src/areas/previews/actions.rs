@@ -787,7 +787,7 @@ pub(super) async fn copy_vars(
     all.extend(own);
     // Nobody can see here where such a value leads, and it is read again at each deploy.
     all.retain(|var| !has_data || env_vars::FromStore::of(var).is_none());
-    let swap = Swap::find(cx, tx, &details.copy_id).await?;
+    let swap = Swap::find(cx, &**tx, &details.copy_id).await?;
     if let Some(swap) = &swap {
         let mut above = swap.lead_there_from_above(cx, tx, original).await?;
         above.retain(|var| all.iter().all(|own| own.name != var.name));

@@ -401,7 +401,7 @@ async fn source_for(tx: &WriteTx, app: &Found, data: &HiddenData) -> Result<Logi
     if source.service.server_id != app.service.server_id {
         return Err(Error::conflict("The app and its database are on different servers."));
     }
-    let login = Login::of(tx, &source).await?;
+    let login = Login::of(&**tx, &source).await?;
     if !HIDEABLE.contains(&&*login.database.engine) {
         return Err(Error::conflict(
             "Podnest can hide the data of PostgreSQL, MySQL and MariaDB only.",
@@ -506,7 +506,7 @@ async fn like_the_real_one(
 ) -> Result<CreateDatabase> {
     source_for(tx, app, from).await?;
     let source = Found::find_active(&**tx, &from.database_id).await?;
-    let login = Login::open(cx, tx, &source).await?;
+    let login = Login::open(cx, &**tx, &source).await?;
     let mut renamed = Renamed::default();
     renamed.add(login.slug.clone(), format!("{}-", login.slug));
     let swap = Swap { renamed, old: login.old_ones(), new: Secret::default() };
@@ -577,17 +577,17 @@ struct Old {
 
 impl Login {
     /// Without the passwords.
-    async fn of(tx: &WriteTx, found: &Found) -> Result<Self> {
+    async fn of(db: &impl ConnectionTrait, found: &Found) -> Result<Self> {
         let row = databases::Entity::find()
             .filter(databases::Column::ServiceId.eq(&found.service.id))
-            .one(&**tx)
+            .one(db)
             .await?;
         let database = row.ok_or_else(|| Error::not_found("database"))?;
         Ok(Self { slug: found.service.slug.clone(), database, passwords: Vec::new() })
     }
 
-    async fn open(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<Self> {
-        let mut login = Self::of(tx, found).await?;
+    async fn open(cx: &Cx, db: &impl ConnectionTrait, found: &Found) -> Result<Self> {
+        let mut login = Self::of(db, found).await?;
         let row = &login.database;
         let place = password_place(&row.id);
         for sealed in [&row.password_sealed, &row.next_password_sealed].into_iter().flatten() {
@@ -651,15 +651,14 @@ pub(crate) struct Swap {
 
 impl Swap {
     /// `None` if this preview has no database of its own.
-    pub async fn find(cx: &Cx, tx: &WriteTx, copy_id: &str) -> Result<Option<Self>> {
-        let Some(Copied { from, database_id: Some(own), .. }) = copied(&**tx, copy_id).await?
-        else {
+    pub async fn find(cx: &Cx, db: &impl ConnectionTrait, copy_id: &str) -> Result<Option<Self>> {
+        let Some(Copied { from, database_id: Some(own), .. }) = copied(db, copy_id).await? else {
             return Ok(None);
         };
         // The real one may be in the bin or gone, and then its login is worth nothing.
-        let Ok(source) = Found::find(&**tx, &from.database_id).await else { return Ok(None) };
-        let source = Login::open(cx, tx, &source).await?;
-        let own = Login::open(cx, tx, &Found::find(&**tx, &own).await?).await?;
+        let Ok(source) = Found::find(db, &from.database_id).await else { return Ok(None) };
+        let source = Login::open(cx, db, &source).await?;
+        let own = Login::open(cx, db, &Found::find(db, &own).await?).await?;
         let mut renamed = Renamed::default();
         renamed.add(&*source.slug, own.slug);
         let new = own.passwords.last().cloned().unwrap_or_default();
