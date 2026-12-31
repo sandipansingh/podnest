@@ -5,6 +5,7 @@ mod world;
 
 use std::{sync::Arc, time::Duration};
 
+use async_trait::async_trait;
 use axum::{
     Router,
     body::Body,
@@ -12,16 +13,29 @@ use axum::{
 };
 use http_body_util::BodyExt;
 use podnest_api::{EngineClient, app, guard};
-use podnest_core::{Config, new_id};
+use podnest_core::{Config, Result, new_id};
 use podnest_db::{
     entities::sessions,
     sea_orm::{ActiveValue::Set, EntityTrait},
 };
-use podnest_engine::{host::LocalHost, start};
+use podnest_engine::{
+    host::{Host, LocalHost},
+    monitoring::Hosts,
+    start,
+};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 use world::{World, docker, run, runs};
+
+struct OneServer(Arc<dyn Host>);
+
+#[async_trait]
+impl Hosts for OneServer {
+    async fn host(&self, _server_id: &str) -> Result<Arc<dyn Host>> {
+        Ok(self.0.clone())
+    }
+}
 
 struct Browser {
     web: Router,
@@ -104,7 +118,9 @@ fn from_a_request_to_a_running_database() {
         let engine = {
             let (config, stop) = (config.clone(), stop.clone());
             // Its loop opens the same database a second time, as the real program does.
-            tokio::spawn(async move { start::run(&config, host, look, stop).await })
+            tokio::spawn(async move {
+                start::run(&config, host.clone(), Arc::new(OneServer(host)), look, stop).await
+            })
         };
         let browser = Browser::new(&world, &config).await;
 
