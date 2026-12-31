@@ -1,11 +1,12 @@
 //! Closes the previews of pull requests that ended while no message about it arrived, such as during an
 //! update of Podnest. Only a clear answer of the host counts, never a missing one.
 
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 
 use podnest_actions::{
     Actor,
     areas::{
+        connections::read_settings,
         previews::{ClosePreview, Details, OF_BRANCH, all_details},
         services::{Found, SourceSpec},
     },
@@ -67,13 +68,17 @@ async fn look_at_all(engine: &Engine) -> Result<()> {
         open_ones(engine, None).await?.into_iter().map(|row| row.service_id).collect();
     apps.sort();
     apps.dedup();
+    let mut teams = HashSet::new();
     for service_id in apps {
         let Ok(found) = Found::find_active(engine.cx.db.read(), &service_id).await else {
             continue;
         };
-        let group = format!("{HANDLER}:{service_id}");
+        // One after another, or a team with many apps at a slow host takes the places of all others.
+        let group = format!("{HANDLER}:{}", found.place.project.team_id);
         let tx = engine.cx.db.begin_write().await?;
-        queue::cancel_waiting(&tx, &group).await?;
+        if teams.insert(group.clone()) {
+            queue::cancel_waiting(&tx, &group).await?;
+        }
         let job = NewJob {
             kind: JobKind::Check,
             payload: json!({ "handler": HANDLER, "service_id": service_id }),
@@ -142,6 +147,10 @@ async fn state(
         .filter(connections::Column::Provider.eq("github"));
     let mut answer = Ok(None);
     for connection in all.all(db).await? {
+        // A GitHub of their own may have a repository of the same name, with other pull requests.
+        if read_settings(&engine.cx.secrets, &connection)?.contains_key("url") {
+            continue;
+        }
         answer = match host(engine, team_id, &connection.id).await {
             Ok(host) => host.pull_request(&repo, number).await,
             Err(error) => Err(error),

@@ -16,11 +16,13 @@ use podnest_actions::{
     },
     run as act,
 };
-use podnest_core::Secret;
+use podnest_core::{Secret, new_id};
 use podnest_db::{
-    entities::{deploys, environments, jobs, previews},
+    entities::{deploys, environments, jobs, previews, sources},
     kinds::{DeployState, JobState, ScopeType},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
+    sea_orm::{
+        ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, sea_query::Expr,
+    },
     testing::both,
 };
 use serde_json::{Value, json};
@@ -622,6 +624,66 @@ fn a_fork_that_closed_unnoticed_does_not_wait_for_ever() {
         shop.host.pulls.lock().unwrap().insert(7, (false, "2026-12-31T00:00:03Z"));
         shop.check("previews.pulls").await;
         assert!(preview(&shop).await.0.closed_at.is_some());
+    });
+}
+
+/// The same name and number at a GitHub of their own is another pull request.
+#[test]
+fn a_public_repository_is_never_asked_for_at_another_github() {
+    run(async {
+        let world = World::new().await;
+        let shop = shop(&world, "github").await;
+        let commit = change(&shop, "blue");
+        tell(&shop, &commit, &shop.repo, true).await;
+        let copy = preview(&shop).await.1.copy_id;
+        let tx = world.cx.db.begin_write().await.unwrap();
+        sources::Entity::update_many()
+            .col_expr(sources::Column::ConnectionId, Expr::value(None::<String>))
+            .filter(sources::Column::ServiceId.eq(copy))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        shop.host.pulls.lock().unwrap().insert(7, (false, "2026-12-31T00:00:03Z"));
+        shop.check("previews.pulls").await;
+        assert!(preview(&shop).await.0.closed_at.is_none());
+    });
+}
+
+#[test]
+fn a_team_with_many_apps_asks_for_one_after_another() {
+    run(async {
+        let world = World::new().await;
+        let shop = shop(&world, "github").await;
+        let commit = change(&shop, "blue");
+        tell(&shop, &commit, &shop.repo, true).await;
+        let other = world.app("other").await;
+        let mut row = preview(&shop).await.0;
+        row.id = new_id("prv");
+        row.service_id = other.id.clone();
+        let tx = world.cx.db.begin_write().await.unwrap();
+        previews::Entity::insert(row.into_active_model())
+            .exec_without_returning(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        // The second time takes the place of the first one.
+        for _ in 0..2 {
+            shop.order("previews.pulls").await;
+        }
+        let waiting = jobs::Entity::find()
+            .filter(jobs::Column::State.eq(JobState::Waiting))
+            .filter(jobs::Column::GroupKey.eq(format!("previews.pulls:{}", world.team.id)));
+        let waiting = waiting.all(world.cx.db.read()).await.unwrap();
+        let mut apps: Vec<_> = waiting
+            .iter()
+            .map(|job| job.payload.0["service_id"].as_str().unwrap().to_owned())
+            .collect();
+        apps.sort();
+        let mut both = [shop.app.id.clone(), other.id.clone()];
+        both.sort();
+        assert_eq!(apps, both);
     });
 }
 

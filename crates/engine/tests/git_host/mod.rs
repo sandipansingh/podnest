@@ -595,9 +595,14 @@ impl<'a> Shop<'a> {
     /// Runs a check again that `engine` does on every start and later by the clock, and the jobs that
     /// it orders.
     pub async fn check(&self, name: &str) {
+        self.order(name).await;
+        self.world.finish().await;
+    }
+
+    /// Only the check itself, so that its jobs still wait.
+    pub async fn order(&self, name: &str) {
         let check = inventory::iter::<Every>.into_iter().find(|check| check.name == name).unwrap();
         (check.run)(self.world.engine.clone()).await.unwrap();
-        self.world.finish().await;
     }
 
     /// Lets all the time pass in which Podnest looks again.
