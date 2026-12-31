@@ -124,6 +124,11 @@ test.describe(() => {
       })
       expect(saved.status()).toBe(200)
       await page.getByRole('link', { name: 'Assistant' }).click()
+      // An idea only fills in the question: nothing goes out before a click on Ask.
+      await page.getByRole('list', { name: 'Ideas' }).getByRole('button').first().click()
+      await expect(page.getByLabel('Your question')).toHaveValue(/deploy/)
+      await expect(page.getByLabel('Your question')).toBeFocused()
+      await expect(page.getByText('Working on it.')).toBeHidden()
       await page.getByLabel('Your question').fill('Hello?')
       await page.getByRole('button', { name: 'Ask' }).click()
       await expect(page.getByText('Working on it.')).toBeVisible()
