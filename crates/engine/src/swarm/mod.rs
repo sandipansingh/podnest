@@ -18,9 +18,11 @@ mod check;
 mod cluster;
 mod firewall;
 mod images;
+mod let_in;
 mod look;
 mod network;
 mod spec;
+mod tries;
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -37,7 +39,7 @@ use futures_util::future::join_all;
 use podnest_actions::areas::{
     compose::{From, Restart, StackSettings},
     services::Found,
-    swarm::{self as saved, Placed, placed},
+    swarm::{self as saved, Placed, Told, placed},
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
@@ -324,6 +326,27 @@ async fn prepare<'a>(
         }
         Ok::<_, Error>(())
     };
+    if let Some(name) = &cluster.no_address
+        && mode != Mode::Repair
+    {
+        return Err(Error::conflict(format!(
+            "The Docker Swarm does not know the address of {name}. Let it join again with \
+             \"--advertise-addr\"."
+        )));
+    }
+    // Also those that get no containers. They can still be managers, and those must hear each other.
+    let mut not_open = HashMap::new();
+    for (server_id, node) in &cluster.seen {
+        let told = Told {
+            cluster: cluster.id.clone(),
+            node: node.clone(),
+            addresses: cluster.addresses.clone(),
+            done: false,
+        };
+        if let Err(error) = let_in::open(engine, server_id, told, mode != Mode::Repair).await {
+            not_open.insert(server_id.as_str(), error);
+        }
+    }
     let (mut ready, mut wrong) = (Vec::new(), Vec::new());
     for member in &cluster.members {
         let result = match is_wrong(member).await {
@@ -331,7 +354,10 @@ async fn prepare<'a>(
                 wrong.push(member);
                 Err(Error::conflict(why))
             }
-            Ok(None) => one(member).await,
+            Ok(None) => match not_open.remove(member.server_id.as_str()) {
+                Some(error) => Err(error),
+                None => one(member).await,
+            },
             Err(error) => Err(error),
         };
         match result {
@@ -517,7 +543,8 @@ async fn take_off(
     saved::forget(&tx, service_id).await?;
     tx.commit().await?;
     let servers: Vec<String> = servers.into_iter().collect();
-    firewall::lift(engine, &servers).await
+    firewall::lift(engine, &servers).await?;
+    let_in::close(engine).await
 }
 
 /// Makes Caddy on every server of the project send visitors to it. The project's own server is done
@@ -555,7 +582,7 @@ pub async fn repair(engine: &Engine) -> Result<()> {
             tracing::error!("{service_id} on its Docker Swarm could not be repaired: {error}");
         }
     }
-    Ok(())
+    let_in::close(engine).await
 }
 
 async fn repair_one(engine: &Engine, service_id: &str, placed: &Placed) -> Result<()> {

@@ -32,7 +32,7 @@ async fn rules_are_read_and_changed_one_by_one() {
         let change = async |body| web.call(&owner, &format!("PATCH {path}"), body).await;
         let nothing = json!({
             "maintenance": false, "pages": {}, "allow_ips": [], "block_ips": [], "headers": {},
-            "login": null,
+            "redirects": [], "login": null,
         });
         assert_eq!(read().await, nothing);
 
@@ -44,7 +44,16 @@ async fn rules_are_read_and_changed_one_by_one() {
         assert_eq!(rules["login"], json!({ "username": "guest" }));
         assert_eq!(rules["allow_ips"], json!(["10.0.0.0/8"]));
 
-        let none = json!({ "maintenance": false, "allow_ips": [], "login": null });
+        let lead = json!({ "redirects": [{ "from": "/old/", "to": "/new" }] });
+        change(lead).await.is(200);
+        let lead = json!([{ "from": "/old", "to": "/new", "permanent": false }]);
+        assert_eq!(read().await["redirects"], lead);
+        let circle = json!({ "redirects": [{ "from": "/old", "to": "/old" }] });
+        assert_eq!(change(circle).await.is(400)["error"]["field"], "redirects");
+
+        let none = json!({
+            "maintenance": false, "allow_ips": [], "redirects": [], "login": null
+        });
         change(none).await.is(200);
         assert_eq!(read().await, nothing);
     })

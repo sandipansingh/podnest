@@ -160,8 +160,8 @@ test('a server shows what it uses, or where to switch that on', async ({ page, p
   await setUp(page, podnest)
   const [server] = (await (await page.request.get(`${podnest.url}/api/v1/servers`)).json()).items
   await page.goto(`${podnest.url}/servers/${server.id}`)
-  await expect(page.getByText('Nothing was measured yet.')).toBeVisible()
-  await expect(page.getByRole('link', { name: 'site checks and usage' })).toBeVisible()
+  await expect(page.getByText('Usage is not measured')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Switch on' })).toBeVisible()
 
   // Only `engine` measures, and it does not run here.
   const GB = 1024 ** 3
@@ -182,6 +182,19 @@ test('a server shows what it uses, or where to switch that on', async ({ page, p
     { ...sample, ...all, at: now - 60_000, cpu_milli: 1800 },
   ]
   await page.route('**/usage?*', (route) => route.fulfill({ json: { items, next: null } }))
+  const asked: (string | null)[] = []
+  await page.route('**/usage/history?*', (route) => {
+    asked.push(new URL(route.request().url()).searchParams.get('hours'))
+    const steps = items.toReversed().map((one) => ({
+      ...one,
+      cpu_highest_milli: one.cpu_milli,
+      memory_highest_bytes: one.memory_bytes,
+      net_in_bytes: 0,
+      net_out_bytes: 0,
+    }))
+    const times = { from: now - 3_600_000, to: now + 60_000, step_ms: 60_000 }
+    return route.fulfill({ json: { on: true, ...times, items: steps } })
+  })
   await page.reload()
   const live = page.getByRole('region', { name: 'Live' })
   await expect(live.getByText('10%')).toBeVisible()
@@ -198,6 +211,8 @@ test('a server shows what it uses, or where to switch that on', async ({ page, p
   await expect(line).toHaveAttribute('aria-valuetext', /^1.8 cores at /)
   await history.getByRole('button', { name: 'Memory' }).click()
   await expect(history.getByText('Highest: 2 GB')).toBeVisible()
+  await history.getByRole('button', { name: 'Month' }).click()
+  await expect.poll(() => asked).toContain('720')
 
   await page.goto(`${podnest.url}/servers`)
   await expect(page.getByRole('cell', { name: '20 GB / 80 GB' })).toBeVisible()

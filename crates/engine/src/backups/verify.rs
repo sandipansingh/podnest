@@ -262,7 +262,7 @@ impl Backups<'_> {
                     let watched = async {
                         tokio::select! {
                             result = work(copy) => result,
-                            error = no_room(&*host) => Err(error),
+                            error = no_room(&*host, LOOK_AT_DISK_EVERY) => Err(error),
                         }
                     };
                     until(stop, watched).await
@@ -278,7 +278,7 @@ impl Backups<'_> {
     }
 
     /// The database as it is in the container of a check.
-    async fn copy_of(
+    pub(super) async fn copy_of(
         &self,
         service: &services::Model,
         host: &Arc<dyn Host>,
@@ -431,8 +431,8 @@ impl Backups<'_> {
         let data = note_errors(self.read(&row.id).await?, cut_off.clone());
         let load = async {
             tokio::select! {
-                loaded = source.load(data, self.limits) => Ok(loaded),
-                error = no_room(host) => Err(error),
+                loaded = source.load_within(data, self.limits) => Ok(loaded),
+                error = no_room(host, LOOK_AT_DISK_EVERY) => Err(error),
             }
         };
         let Err(NotLoaded { error, overdue }) = until(stop, load).await? else { return Ok(None) };
@@ -503,7 +503,7 @@ impl Backups<'_> {
 
 impl Source {
     /// Starts this database for the first time, and waits until it answers.
-    async fn start_empty(
+    pub(super) async fn start_empty(
         &self,
         service_id: &str,
         id: &str,
@@ -546,7 +546,10 @@ impl Source {
     }
 }
 
-async fn until<T>(stop: &CancellationToken, work: impl Future<Output = Result<T>>) -> Result<T> {
+pub(super) async fn until<T>(
+    stop: &CancellationToken,
+    work: impl Future<Output = Result<T>>,
+) -> Result<T> {
     tokio::select! {
         result = work => result,
         () = stop.cancelled() => Err(Error::conflict("The check was stopped.")),
@@ -558,7 +561,7 @@ fn name(backup_id: &str) -> String {
     format!("{NAME}{backup_id}")
 }
 
-async fn remove(host: &dyn Host, backup_id: &str) -> Result<()> {
+pub(super) async fn remove(host: &dyn Host, backup_id: &str) -> Result<()> {
     host.remove(&name(backup_id)).await?;
     // If the check was cut off while the container started, Docker can need a moment to let go.
     let start = Instant::now();
@@ -571,14 +574,14 @@ async fn remove(host: &dyn Host, backup_id: &str) -> Result<()> {
 }
 
 /// Lets the data pass, and notes whether reading it failed.
-fn note_errors(data: BoxRead, failed: Arc<AtomicBool>) -> BoxRead {
+pub(crate) fn note_errors(data: BoxRead, failed: Arc<AtomicBool>) -> BoxRead {
     let data = ReaderStream::with_capacity(data, 64 * 1024)
         .inspect_err(move |_| failed.store(true, Ordering::Relaxed));
     Box::pin(StreamReader::new(data))
 }
 
 /// The live databases and sites must not run out of space because of a check.
-async fn check_disk(host: &dyn Host, size: u64) -> Result<()> {
+pub(super) async fn check_disk(host: &dyn Host, size: u64) -> Result<()> {
     let needed = RESERVED_BYTES + size.saturating_mul(GROWS);
     if host.disk().await?.free_bytes >= needed {
         return Ok(());
@@ -590,9 +593,9 @@ async fn check_disk(host: &dyn Host, size: u64) -> Result<()> {
 }
 
 /// Ends when the data takes more room than expected, before the live databases have none left.
-async fn no_room(host: &dyn Host) -> Error {
+pub(super) async fn no_room(host: &dyn Host, every: Duration) -> Error {
     loop {
-        sleep(LOOK_AT_DISK_EVERY).await;
+        sleep(every).await;
         // Docker may be busy for a moment.
         if host.disk().await.is_ok_and(|disk| disk.is_full()) {
             return Error::conflict(
@@ -621,7 +624,7 @@ fn wants_network(reason: &str) -> bool {
 }
 
 /// How much memory the check may use, at most as much as the database itself.
-async fn memory(host: &dyn Host, wanted_mb: u64) -> Result<u64> {
+pub(super) async fn memory(host: &dyn Host, wanted_mb: u64) -> Result<u64> {
     let usage = host.server_usage().await?;
     let free = usage.memory_total_bytes.saturating_sub(usage.memory_used_bytes) / (1024 * 1024);
     let most = wanted_mb.min(free.saturating_sub(MEMORY_KEPT_MB));

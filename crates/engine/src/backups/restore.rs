@@ -24,7 +24,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    Backups, BoxRead, Source,
+    Backups, BoxRead, LIMITS, Source,
     feed::{Limits, Overdue, counted},
     make::check_room,
     project::{has_files, kind_name},
@@ -271,7 +271,7 @@ impl Backups<'_> {
             return self.load_project(&service.id, self.read(backup_id).await?).await;
         }
         let source = self.source(&service.id).await?;
-        let loaded = source.load(self.read(backup_id).await?, self.limits).await;
+        let loaded = source.load_within(self.read(backup_id).await?, self.limits).await;
         let Err(NotLoaded { error, overdue }) = loaded else { return Ok(()) };
         if overdue {
             // The command may still wait there, and would go on in the middle of what comes next.
@@ -358,8 +358,13 @@ impl Backups<'_> {
 }
 
 impl Source {
-    /// Puts this data in place of what is there, and checks that the database can read all of it.
-    pub(super) async fn load(
+    /// Puts this data in place of what is there, and checks that the database can read all of it. If
+    /// that fails, the command may still wait in the container, so remove or restart it.
+    pub async fn load(&self, data: BoxRead) -> Result<()> {
+        self.load_within(data, LIMITS).await.map_err(|failed| failed.error)
+    }
+
+    pub(super) async fn load_within(
         &self,
         mut data: BoxRead,
         limits: Limits,
@@ -403,7 +408,7 @@ impl Source {
     }
 
     /// Some databases restart to load a copy.
-    async fn wait(&self) -> Result<()> {
+    pub(super) async fn wait(&self) -> Result<()> {
         let (start, spec) = (Instant::now(), &self.database.spec);
         let ready = self.database.engine.ready(spec);
         loop {

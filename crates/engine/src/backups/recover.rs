@@ -467,6 +467,8 @@ async fn newest_data(tx: &WriteTx, service_id: &str) -> Result<Option<backups::M
     };
     let mut rows = good()
         .filter(backups::Column::ServiceId.eq(service_id))
+        // Somebody sent it. It is the data of the service only if it was restored.
+        .filter(backups::Column::Reason.ne(BackupReason::Upload))
         .order_by_desc(backups::Column::Id)
         .all(&**tx)
         .await?;

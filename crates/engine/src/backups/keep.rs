@@ -83,6 +83,11 @@ fn thing(row: &backups::Model) -> Option<&str> {
     row.service_id.as_deref().or_else(|| area::is_own(row).then_some(area::PODNEST))
 }
 
+/// Whether it never takes the place of a real backup.
+fn is_aside(row: &backups::Model) -> bool {
+    matches!(row.reason, BackupReason::BeforeRestore | BackupReason::Upload)
+}
+
 /// The backups that services were restored from last, as long as there is no newer good one. A lost
 /// server gets these.
 fn still_held(rows: &[backups::Model], held: &[(String, Held)]) -> HashSet<String> {
@@ -90,6 +95,7 @@ fn still_held(rows: &[backups::Model], held: &[(String, Held)]) -> HashSet<Strin
         row.service_id.as_deref() == Some(service)
             && row.state == BackupState::Done
             && row.verify_result.is_none()
+            && row.reason != BackupReason::Upload
             && created_at_ms(&row.id).is_some_and(|made| made > at)
     };
     held.iter()
@@ -103,7 +109,7 @@ fn still_held(rows: &[backups::Model], held: &[(String, Held)]) -> HashSet<Strin
 /// The newest good backup of a service always stays, even if it is too old: when backups have
 /// stopped working, it is the only one left. Two kinds never take the place of a good one: one that
 /// failed its check, and the copy from right before a restore, which may hold the very data that
-/// somebody wanted to get rid of. Those go when their time is over. But a check can be wrong, so the
+/// somebody wanted to get rid of. A file from elsewhere counts like that copy. Those go when their time is over. But a check can be wrong, so the
 /// newest one that failed it stays until there is a newer good one.
 fn too_old<'a>(
     rows: &'a [(bool, backups::Model)],
@@ -123,10 +129,8 @@ fn too_old<'a>(
                     old.push(row);
                 }
             }
-            BackupState::Done
-                if row.verify_result.is_some() || row.reason == BackupReason::BeforeRestore =>
-            {
-                let newest = row.reason != BackupReason::BeforeRestore
+            BackupState::Done if row.verify_result.is_some() || is_aside(row) => {
+                let newest = !is_aside(row)
                     && thing(row)
                         .is_some_and(|of| !has_newer.contains(of) && has_newer_broken.insert(of));
                 if !named && !newest && row.expires_at.is_some_and(|end| end <= now) {
@@ -261,14 +265,16 @@ mod tests {
     }
 
     #[test]
-    fn the_copy_from_before_a_restore_never_costs_a_good_one() {
-        let copy = |expires_at| backups::Model {
-            reason: BackupReason::BeforeRestore,
-            ..backup(BackupState::Done, None, expires_at)
-        };
-        let good = || backup(BackupState::Done, Some("bpl_1"), Some(NOW - 1));
-        assert_eq!(gone(vec![copy(Some(NOW + 1)), good()], Some(1), &[]), [0; 0]);
-        assert_eq!(gone(vec![copy(Some(NOW - 1)), good()], Some(1), &[]), [0]);
+    fn the_copy_from_before_a_restore_and_a_file_never_cost_a_good_one() {
+        for reason in [BackupReason::BeforeRestore, BackupReason::Upload] {
+            let copy = |expires_at| backups::Model {
+                reason,
+                ..backup(BackupState::Done, None, expires_at)
+            };
+            let good = || backup(BackupState::Done, Some("bpl_1"), Some(NOW - 1));
+            assert_eq!(gone(vec![copy(Some(NOW + 1)), good()], Some(1), &[]), [0; 0]);
+            assert_eq!(gone(vec![copy(Some(NOW - 1)), good()], Some(1), &[]), [0]);
+        }
     }
 
     #[test]

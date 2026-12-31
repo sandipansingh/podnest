@@ -23,6 +23,7 @@ use axum::{
 };
 use bytes::Bytes;
 use futures_util::{StreamExt, future::BoxFuture};
+use podnest_actions::areas::system::OwnDomains;
 use podnest_core::{Config, Error, LogLine, Result, SystemClock};
 use podnest_db::{Db, entities::servers, queue, sea_orm::EntityTrait};
 use serde::Deserialize;
@@ -34,7 +35,10 @@ use tokio::{
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use crate::{compose, databases::tunnel, host::Host, inspect, monitoring::Hosts, swarm};
+use crate::{
+    backups::download, compose, databases::tunnel, deploy::SERVICE, host::Host, inspect,
+    monitoring::Hosts, swarm,
+};
 
 /// A lost wake-up delays a job by this much at most.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
@@ -76,6 +80,7 @@ pub async fn run(
     let tunnels = tunnel::routes(servers.clone(), stop.clone());
     let compose = compose::routes(servers.clone());
     let swarm = swarm::routes(servers.clone(), stop.clone());
+    let downloads = download::routes(servers.clone(), stop.clone());
     let (database, terminals) = (Arc::new(OnceLock::new()), TaskTracker::new());
     let inspect =
         inspect::routes(servers.clone(), database.clone(), terminals.clone(), stop.clone());
@@ -84,12 +89,14 @@ pub async fn run(
     let app = Router::new()
         .route("/health", get(health))
         .route("/servers/{server}/containers/{id}/logs", get(logs))
+        .route("/own-names", get(own_names))
         .route("/wake", post(wake))
         .with_state(engine.clone())
         .merge(tunnels)
         .merge(compose)
         .merge(swarm)
-        .merge(inspect);
+        .merge(inspect)
+        .merge(downloads);
 
     tracing::info!("engine listens on {}", socket.display());
     let jobs = async {
@@ -180,6 +187,14 @@ async fn recover(db: &Db) -> Result<()> {
     Ok(())
 }
 
+/// `GET /own-names?dashboard=&apps=`. `web` has checked them and who asks.
+async fn own_names(
+    State(engine): State<Arc<Engine>>,
+    Query(names): Query<OwnDomains>,
+) -> Result<Response, inspect::Refusal> {
+    Ok(Json(engine.servers.own_names(&names).await?).into_response())
+}
+
 /// 200 when engine can do its work. A full disk is still 200, because only builds wait for it.
 async fn health(State(engine): State<Arc<Engine>>) -> Response {
     let disk = timeout(HEALTH_TIMEOUT, engine.host.disk()).await;
@@ -214,6 +229,9 @@ struct LogQuery {
     follow: bool,
     /// Only this many of the newest lines. The other two then do not count.
     last: Option<u32>,
+    /// Only if the container belongs to this service. For a name that a person chose, because another
+    /// container can have it already.
+    service_id: Option<String>,
 }
 
 /// One `LogLine` as JSON per line. If reading fails halfway, the answer is cut off.
@@ -224,6 +242,15 @@ async fn logs(
 ) -> Response {
     let lines = async {
         let host = engine.servers.host(&server).await?;
+        let id = match &query.service_id {
+            None => id,
+            Some(service_id) => host
+                .state(&id)
+                .await?
+                .filter(|state| state.labels.get(SERVICE) == Some(service_id))
+                .map(|state| state.id)
+                .ok_or_else(|| Error::not_found("container"))?,
+        };
         match query.last {
             Some(last) => host.last_logs(&id, last).await,
             None => host.logs(&id, query.since_ms, query.follow).await,

@@ -456,6 +456,15 @@ async fn a_lost_server_gets_the_data_that_was_restored_last() {
         restored(&five, "bak_gone").await;
         wanted.push((five, older, false));
 
+        // A file that somebody sent is the data only if it was restored.
+        let six = database("file restored").await;
+        made(&six, BackupReason::Manual).await;
+        let sent = made(&six, BackupReason::Upload).await;
+        made(&six, BackupReason::BeforeRestore).await;
+        restored(&six, &sent).await;
+        made(&six, BackupReason::Upload).await;
+        wanted.push((six, sent, false));
+
         let file = old.recovery_file().await;
         old.backup().await;
         let folder = tempfile::tempdir().unwrap();
@@ -705,6 +714,18 @@ fn apps_and_databases_come_back_on_a_new_server() {
             world.act(CreateBackup::new(id, &store).offline(true)).await;
             world.finish().await;
         }
+        // A file that somebody sent is no data of the database, also if it is the newest.
+        let sent = backups::Entity::find().filter(backups::Column::ServiceId.eq(&service));
+        let sent = sent.one(world.cx.db.read()).await.unwrap().unwrap();
+        let sent = backups::ActiveModel {
+            id: Set("bak_zzzzzzzzzzzzzzzzzzzzzzzzzz".into()),
+            location: Set(Some("sent.files/x.backup".into())),
+            reason: Set(BackupReason::Upload),
+            ..sent.into()
+        };
+        let tx = world.cx.db.begin_write().await.unwrap();
+        backups::Entity::insert(sent).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
         world.act(CreateBackup::new(PODNEST, &store)).await;
         world.finish().await;
         // Podnest's own copy does not know this one yet.
@@ -721,7 +742,9 @@ fn apps_and_databases_come_back_on_a_new_server() {
         // One that is newer and opens, but is no copy of Podnest.
         world.act(CreateBackup::new(&service, &store)).await;
         world.finish().await;
-        let newest = backups::Entity::find().order_by_desc(backups::Column::Id);
+        let newest = backups::Entity::find()
+            .filter(backups::Column::Reason.ne(BackupReason::Upload))
+            .order_by_desc(backups::Column::Id);
         let newest = newest.one(world.cx.db.read()).await.unwrap().unwrap().location.unwrap();
         let wrong = places.join("podnest.install").join(newest.split_once('/').unwrap().1);
         fs::rename(places.join(&newest), wrong).unwrap();

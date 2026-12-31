@@ -159,7 +159,7 @@ pub async fn commits(url: &Secret, branch: Option<&str>, reach: Reach) -> Result
 }
 
 /// This commit and all before it.
-async fn history(url: &Secret, newest: &str, reach: Reach) -> Result<HashSet<String>> {
+pub async fn history(url: &Secret, newest: &str, reach: Reach) -> Result<HashSet<String>> {
     let remote = Remote::parse(url)?;
     let folder = tempfile::tempdir()?;
     let git = Git::new(&remote, folder.path(), reach).await?;
@@ -208,6 +208,31 @@ pub async fn differ(
     tokio::time::timeout(LONGEST_FETCH, steps)
         .await
         .map_err(|_| Error::invalid("source", "Comparing two commits took over 15 minutes."))?
+}
+
+/// What a commit's message holds, in any case, if a push of it is not to be deployed.
+const SKIP: [&str; 3] = ["--grep=[skip ci]", "--grep=[ci skip]", "--grep=[skip deploy]"];
+
+/// Whether a commit says that it is not to be deployed.
+///
+/// Git looks for that itself, because whoever can push decides how long a message is.
+pub async fn says_skip(url: &Secret, commit: &str, reach: Reach) -> Result<bool> {
+    let remote = Remote::parse(url)?;
+    let folder = tempfile::tempdir()?;
+    let git = Git::new(&remote, folder.path(), reach).await?;
+    let steps = async {
+        empty(&git).await?;
+        // Without the files, where the Git server can do that.
+        let args = ["fetch", "-q", "--depth=1", "--no-tags", "--filter=tree:0", "origin", commit];
+        git.run(&args).await.map_err(|failure| failure.explain(None))?;
+        let args = ["log", "--no-walk", "-i", "-F", "--format=%H"];
+        let args = [&args[..], &SKIP, &["FETCH_HEAD"]].concat();
+        Ok::<_, Error>(!git.run(&args).await?.is_empty())
+    };
+    // It only looks at one commit, and holds up the deploy meanwhile.
+    tokio::time::timeout(LONGEST_LIST, steps)
+        .await
+        .map_err(|_| Error::invalid("source", "Reading a commit took over a minute."))?
 }
 
 /// An empty repository without files, which only knows where the other one is.

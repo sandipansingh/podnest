@@ -6,7 +6,9 @@
 
 mod alert;
 mod check_store;
+pub mod download;
 mod feed;
+mod import;
 mod keep;
 mod make;
 mod own;

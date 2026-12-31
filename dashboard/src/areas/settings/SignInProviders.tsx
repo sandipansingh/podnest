@@ -12,6 +12,7 @@ import { Window } from '../../ui/Window'
 import { ProviderFields } from '../connections/ProviderFields'
 import { useRefresh } from '../projects/data'
 import { Copy } from '../teams/parts'
+import { AccountMail } from './AccountMail'
 import { isForbidden, OnlyFirstTeam, Page } from './Page'
 import { type Entered, returnAddress, signInKinds, startsAt, toSend } from './sign-in-providers'
 
@@ -52,20 +53,23 @@ export default function SignInProviders() {
       {isForbidden(settings.error) ? (
         <OnlyFirstTeam />
       ) : (
-        <Section
-          title="Sign-in with other accounts"
-          about="People can sign in with these accounts after they have connected them on their account page. Experimental means that Podnest was not tried with a real account there yet."
-        >
-          <Load query={settings}>
-            {({ dashboard_domain: domain }) =>
-              domain ? (
-                <Providers domain={domain} />
-              ) : (
-                <Empty>Signing in with other accounts needs a domain for the dashboard.</Empty>
-              )
-            }
-          </Load>
-        </Section>
+        <>
+          <Section
+            title="Sign-in with other accounts"
+            about="People can sign in with these accounts after they have connected them on their account page. Experimental means that Podnest was not tried with a real account there yet."
+          >
+            <Load query={settings}>
+              {({ dashboard_domain: domain }) =>
+                domain ? (
+                  <Providers domain={domain} />
+                ) : (
+                  <Empty>Signing in with other accounts needs a domain for the dashboard.</Empty>
+                )
+              }
+            </Load>
+          </Section>
+          <AccountMail />
+        </>
       )}
     </Page>
   )
