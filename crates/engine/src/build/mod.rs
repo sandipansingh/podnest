@@ -20,12 +20,14 @@ use output::BuildLog;
 
 mod buildkit;
 mod dockerfile;
-mod output;
+pub(crate) mod output;
 mod railpack;
 mod source;
 mod static_site;
+mod upload;
 
-pub use source::fetch;
+pub use source::{Commit, fetch, is_on, newest};
+pub use upload::{LARGEST_UPLOAD, unpack};
 
 /// How long BuildKit stays awake after the last build.
 pub const IDLE: Duration = Duration::from_secs(60);
@@ -183,7 +185,7 @@ impl Builder {
             None => railpack::recipe(work, &self.railpack_image, root, req, log).await?,
         };
         // Cache folders, such as npm's, are never shared between apps.
-        let app = req.image.rsplit_once(':').map_or(req.image.as_str(), |(name, _)| name);
+        let app = req.app();
         recipe.args.push(format!("--opt=build-arg:BUILDKIT_CACHE_MOUNT_NS={app}"));
 
         // BuildKit does not notice when only a secret's value changed, and would reuse a layer made
@@ -201,6 +203,13 @@ impl Builder {
 
     fn last_values(&self) -> MutexGuard<'_, HashMap<String, String>> {
         self.last_values.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl BuildRequest {
+    /// The same for every build of one app, and for no other app.
+    fn app(&self) -> &str {
+        self.image.rsplit_once(':').map_or(self.image.as_str(), |(name, _)| name)
     }
 }
 

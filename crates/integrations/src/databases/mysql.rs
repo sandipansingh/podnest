@@ -1,0 +1,476 @@
+//! MySQL, from its official image: <https://hub.docker.com/_/mysql>
+//!
+//! MariaDB comes from the same code base and is run the same way, so `mariadb.rs` uses what is here.
+//!
+//! The database's administrator, `root`, has no password, and can only sign in from inside the
+//! container. Everything here works as the app's own user, whose password is therefore in the
+//! commands.
+
+use std::collections::BTreeMap;
+
+use podnest_core::{ContainerSpec, Mount, Result, Secret};
+use url::Url;
+
+use super::{DatabaseEngine, DbSpec};
+use crate::{Label, Provider, http::set_login};
+
+inventory::submit! {
+    Provider::<dyn DatabaseEngine> {
+        id: "mysql",
+        name: "MySQL",
+        label: Label::Stable,
+        fields: &[],
+        open: |_| Ok(Box::new(MYSQL)),
+    }
+}
+
+const MYSQL: Server = Server {
+    image: "mysql",
+    versions: &["9.7", "8.4", "26.10"],
+    prefix: "MYSQL",
+    escapes_password: false,
+    allow_no_root_password: "MYSQL_ALLOW_EMPTY_PASSWORD",
+    daemon: "mysqld",
+    client: "mysql",
+    dump: "mysqldump --no-tablespaces --set-gtid-purged=OFF",
+    set_password: ["SET PASSWORD = '", "'"],
+    // The binary log is only for replicas. With it on, the app's user could not create triggers or
+    // functions, and it fills the disk.
+    options: &["--skip-log-bin"],
+};
+
+/// What differs between MySQL and MariaDB.
+pub(super) struct Server {
+    pub image: &'static str,
+    pub versions: &'static [&'static str],
+    /// How the names of the image's settings start.
+    pub prefix: &'static str,
+    /// Whether the image quotes the password itself when it makes the user. MySQL's image puts it
+    /// between `'` as it is, so it has to be given the password already quoted.
+    pub escapes_password: bool,
+    pub allow_no_root_password: &'static str,
+    /// The server program.
+    pub daemon: &'static str,
+    pub client: &'static str,
+    /// The program that writes a copy, with what only this server needs.
+    pub dump: &'static str,
+    /// The SQL that changes one's own password, before and after the password.
+    pub set_password: [&'static str; 2],
+    /// What the server program is always started with.
+    pub options: &'static [&'static str],
+}
+
+/// Signs in as the app's user. `$1` is the user, `$2` the database and `$3` the password. The
+/// password goes in the environment, so the programs' own process lists do not show it.
+const SIGN_IN: &str = r#"set -eo pipefail
+export MYSQL_PWD="$3"
+"#;
+
+/// Runs as root before the image's own start, which then changes to the user `mysql`. The files
+/// are not in the volume, so they are never copied with the data. The folder stays with root: an app
+/// could otherwise put a link there that root writes through.
+const START_WITH_TLS: &str = r#"
+set -e
+folder=/etc/podnest-tls
+mkdir -p "$folder"
+(
+    umask 077
+    printf '%s\n' "$PODNEST_TLS_CERT" > "$folder/cert.pem"
+    printf '%s\n' "$PODNEST_TLS_KEY" > "$folder/key.pem"
+)
+chown mysql "$folder/cert.pem" "$folder/key.pem"
+unset PODNEST_TLS_CERT PODNEST_TLS_KEY
+exec docker-entrypoint.sh "$@" --ssl-cert="$folder/cert.pem" --ssl-key="$folder/key.pem"
+"#;
+
+impl Server {
+    /// The password as the image needs it to make the user.
+    fn first_password(&self, password: &Secret) -> Secret {
+        if self.escapes_password { password.clone() } else { Secret::from(quoted(password)) }
+    }
+
+    /// A bash script that signs in first.
+    fn script(&self, script: &str, name: &str, db: &DbSpec) -> Vec<String> {
+        let script = format!("{SIGN_IN}{script}");
+        ["bash", "-c", &script, name, &db.username, &db.database, db.password.expose()]
+            .map(String::from)
+            .into()
+    }
+
+    /// The program that writes a copy of everything in the database.
+    fn copy(&self) -> String {
+        format!(
+            "{} -u \"$1\" --single-transaction --routines --events --triggers --hex-blob \
+             --default-character-set=utf8mb4 \"$2\"",
+            self.dump
+        )
+    }
+
+    /// The program that runs SQL. `--binary-mode` stops a copy from running programs through it.
+    fn sql(&self) -> String {
+        format!("{} -u \"$1\" --binary-mode --default-character-set=utf8mb4", self.client)
+    }
+}
+
+/// For use between `'` in SQL.
+fn quoted(text: &Secret) -> String {
+    text.expose().replace('\\', "\\\\").replace('\'', "''")
+}
+
+impl DatabaseEngine for Server {
+    fn versions(&self) -> &'static [&'static str] {
+        self.versions
+    }
+
+    fn port(&self) -> u16 {
+        3306
+    }
+
+    fn supports_tls(&self) -> bool {
+        true
+    }
+
+    fn container(&self, db: &DbSpec) -> Result<ContainerSpec> {
+        let name = |end: &str| format!("{}_{end}", self.prefix);
+        let mut env = BTreeMap::from([
+            (name("USER"), Secret::from(&*db.username)),
+            (name("PASSWORD"), self.first_password(&db.password)),
+            (name("DATABASE"), Secret::from(&*db.database)),
+            (name("ROOT_HOST"), Secret::from("localhost")),
+            (self.allow_no_root_password.to_owned(), Secret::from("yes")),
+        ]);
+        let start: Vec<String> =
+            [self.daemon].iter().chain(self.options).map(|&word| word.to_owned()).collect();
+        let command = match &db.tls {
+            Some(tls) => {
+                env.insert("PODNEST_TLS_CERT".into(), Secret::from(&*tls.cert));
+                env.insert("PODNEST_TLS_KEY".into(), tls.key.clone());
+                let mut command: Vec<String> =
+                    ["sh", "-c", START_WITH_TLS, "start"].map(String::from).into();
+                command.extend(start);
+                Some(command)
+            }
+            None => (!self.options.is_empty()).then_some(start),
+        };
+        Ok(ContainerSpec {
+            name: db.name.clone(),
+            image: format!("{}:{}", self.image, db.version),
+            env,
+            command,
+            environment_id: db.environment_id.clone(),
+            mounts: vec![Mount {
+                source: db.volume.clone(),
+                target: "/var/lib/mysql".into(),
+                read_only: false,
+            }],
+            memory_mb: db.memory_mb,
+            cpu_milli: db.cpu_milli,
+            restart: true,
+            ..Default::default()
+        })
+    }
+
+    fn ready(&self, db: &DbSpec) -> Vec<String> {
+        // While the image sets itself up, it answers on its socket only, so this asks over TCP.
+        let script =
+            format!("exec {} -h 127.0.0.1 --protocol=TCP -e 'SELECT 1' \"$2\"", self.sql());
+        self.script(&script, "ready", db)
+    }
+
+    fn dump(&self, db: &DbSpec) -> Vec<String> {
+        // Compressed, because that also adds a checksum which `restore` can test.
+        self.script(&format!("{} | gzip", self.copy()), "dump", db)
+    }
+
+    /// The whole copy is tested before anything is removed: its checksum, and the line that the
+    /// dump program writes last.
+    fn restore(&self, db: &DbSpec) -> Vec<String> {
+        let sql = self.sql();
+        let script = format!(
+            r#"file=$(mktemp)
+trap 'rm -f "$file"' EXIT
+cat > "$file"
+gzip -t "$file"
+if [[ "$(gzip -dc "$file" | tail -n 1)" != "-- Dump completed"* ]]; then
+    echo "The copy is not complete." >&2
+    exit 1
+fi
+{sql} -e "DROP DATABASE IF EXISTS \`$2\`; CREATE DATABASE \`$2\`"
+gzip -dc "$file" | {sql} "$2"
+"#
+        );
+        self.script(&script, "restore", db)
+    }
+
+    fn check(&self, db: &DbSpec) -> Vec<String> {
+        self.script(&format!("exec {} > /dev/null", self.copy()), "check", db)
+    }
+
+    fn set_password(&self, db: &DbSpec, new: &Secret) -> Vec<String> {
+        let new = quoted(new);
+        let script = format!("exec {} -e \"$4\"", self.sql());
+        let mut command = self.script(&script, "password", db);
+        let [before, after] = self.set_password;
+        command.push(format!("{before}{new}{after}"));
+        command
+    }
+
+    fn url(&self, db: &DbSpec) -> Secret {
+        // Apps and their libraries use `mysql://` for MariaDB too.
+        let mut url = Url::parse("mysql://localhost").expect("this address is right");
+        url.set_host(Some(&db.name)).expect("a container's name is a host name");
+        url.set_port(Some(self.port())).expect("this address can have a port");
+        set_login(&mut url, &db.username, &db.password).expect("this address can have a password");
+        url.path_segments_mut().expect("this address can have a path").push(&db.database);
+        Secret::from(String::from(url))
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use std::{
+        io::Write,
+        process::{Command, Output, Stdio},
+        thread::sleep,
+        time::Duration,
+    };
+
+    use super::*;
+    use crate::databases::{Tls, sample};
+
+    /// A real database server, removed at the end.
+    struct Container<'a>(String, &'a Server);
+
+    fn docker(args: &[&str]) -> Output {
+        let out = Command::new("docker").args(args).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        out
+    }
+
+    fn text(bytes: &[u8]) -> String {
+        String::from_utf8_lossy(bytes).trim().to_owned()
+    }
+
+    impl<'a> Container<'a> {
+        /// The data is in a volume, so it is still there after a restart.
+        fn start(server: &'a Server, db: &DbSpec) -> Self {
+            let spec = server.container(db).unwrap();
+            let mut docker = Command::new("docker");
+            docker.args(["run", "-d", "-v", &spec.mounts[0].target]);
+            // The limit that Podnest would set, so a database that needs more is noticed.
+            docker.arg(format!("--memory={}m", spec.memory_mb));
+            for (name, value) in &spec.env {
+                docker.arg("-e").arg(format!("{name}={}", value.expose()));
+            }
+            let out = docker.arg(&spec.image).args(spec.command.iter().flatten()).output().unwrap();
+            assert!(out.status.success(), "{}", text(&out.stderr));
+            let container = Self(text(&out.stdout), server);
+            container.wait(db);
+            container
+        }
+
+        fn wait(&self, db: &DbSpec) {
+            for _ in 0..720 {
+                if self.run(&self.1.ready(db), b"").status.success() {
+                    return;
+                }
+                sleep(Duration::from_millis(250));
+            }
+            let logs = Command::new("docker").args(["logs", &self.0]).output().unwrap();
+            panic!("it did not start:\n{}", text(&logs.stderr));
+        }
+
+        fn run(&self, command: &[String], input: &[u8]) -> Output {
+            let mut child = Command::new("docker")
+                .args(["exec", "-i", &self.0])
+                .args(command)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            // A command that fails early stops reading, which is not a problem of this test.
+            child.stdin.take().unwrap().write_all(input).ok();
+            child.wait_with_output().unwrap()
+        }
+
+        fn ok(&self, command: &[String], input: &[u8]) -> Vec<u8> {
+            let out = self.run(command, input);
+            assert!(out.status.success(), "{}", text(&out.stderr));
+            out.stdout
+        }
+
+        /// Asks over the network with a password, as an app does.
+        fn ask(&self, db: &DbSpec, password: &str, ssl: &str, sql: &str) -> Result<String, String> {
+            // Not every image has a program that tells its own address.
+            let address = "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}";
+            let address = text(&docker(&["inspect", "-f", address, &self.0]).stdout);
+            assert!(!address.is_empty(), "the container has no address");
+            let script = format!(
+                r#"exec {} -N -B -h {address} --protocol=TCP --default-character-set=utf8mb4 \
+                   {ssl} -u "$1" -e "$3" "$2""#,
+                self.1.client
+            );
+            let password = format!("MYSQL_PWD={password}");
+            let out = Command::new("docker")
+                .args(["exec", "-e", &password, &self.0, "bash", "-c", &script])
+                .args(["query", &db.username, &db.database, sql])
+                .output()
+                .unwrap();
+            if out.status.success() { Ok(text(&out.stdout)) } else { Err(text(&out.stderr)) }
+        }
+    }
+
+    impl Drop for Container<'_> {
+        fn drop(&mut self) {
+            Command::new("docker").args(["rm", "-f", "-v", &self.0]).output().ok();
+        }
+    }
+
+    /// Start, connect, restart, dump, restore and a new password.
+    pub fn works(server: &Server, version: &str) {
+        // A name that breaks SQL which is not quoted.
+        let db =
+            DbSpec { username: "sh-op".into(), database: "my-shop_1".into(), ..sample(version) };
+        let password = db.password.expose();
+        let container = Container::start(server, &db);
+        let query = |sql: &str| container.ask(&db, password, "", sql).unwrap();
+
+        // What apps make: also views, triggers, functions and binary values.
+        query(
+            "CREATE TABLE orders (id int PRIMARY KEY, note varchar(40), raw blob); \
+             INSERT INTO orders VALUES (1, 'héllo 🚀', x'00ff27'), (2, 'b', NULL); \
+             CREATE VIEW ids AS SELECT id FROM orders; \
+             CREATE TRIGGER marks BEFORE INSERT ON orders FOR EACH ROW SET NEW.note = 'new'; \
+             CREATE FUNCTION two() RETURNS int DETERMINISTIC RETURN 2",
+        );
+
+        docker(&["restart", "-t", "60", &container.0]);
+        container.wait(&db);
+        assert_eq!(query("SELECT count(*) FROM orders"), "2", "lost by a restart");
+
+        let copy = container.ok(&server.dump(&db), b"");
+        query("INSERT INTO orders (id) VALUES (3); CREATE TABLE newer (id int)");
+
+        // A damaged copy changes nothing.
+        let mut flipped = copy.clone();
+        flipped[copy.len() / 2] ^= 1;
+        let plain = container.ok(&["bash", "-c", "echo 'SELECT 1;' | gzip"].map(String::from), b"");
+        for damaged in [&copy[..copy.len() / 2], &flipped, &plain, b""] {
+            assert!(!container.run(&server.restore(&db), damaged).status.success());
+            assert_eq!(query("SELECT count(*) FROM orders"), "3");
+        }
+
+        // A good one brings back exactly what it holds, also right after a failed one.
+        container.ok(&server.restore(&db), &copy);
+        assert_eq!(query("SELECT count(*) FROM ids"), "2");
+        assert_eq!(query("SELECT note, hex(raw) FROM orders WHERE id = 1"), "héllo 🚀\t00FF27");
+        assert_eq!(query("SHOW TABLES LIKE 'newer'"), "");
+        assert_eq!(query("SELECT two()"), "2");
+        query("INSERT INTO orders (id) VALUES (4)");
+        assert_eq!(query("SELECT note FROM orders WHERE id = 4"), "new");
+        container.ok(&server.check(&db), b"");
+
+        // The administrator has no password, so it must not be reachable from other containers.
+        assert!(
+            container
+                .ask(&DbSpec { username: "root".into(), ..db.clone() }, "", "", "SELECT 1")
+                .is_err()
+        );
+
+        let new = "n'e\"w\\ $1;`";
+        container.ok(&server.set_password(&db, &Secret::from(new)), b"");
+        assert!(container.ask(&db, password, "", "SELECT 1").is_err());
+        assert_eq!(container.ask(&db, new, "", "SELECT 1").unwrap(), "1");
+        let changed = DbSpec { password: Secret::from(new), ..db.clone() };
+        docker(&["restart", "-t", "60", &container.0]);
+        container.wait(&changed);
+    }
+
+    pub fn explains_a_failure(server: &Server, version: &str) {
+        let db = sample(version);
+        let container = Container::start(server, &db);
+        let missing = DbSpec { database: "missing".into(), ..db.clone() };
+        for command in [server.dump(&missing), server.check(&missing), server.ready(&missing)] {
+            let out = container.run(&command, b"");
+            assert!(!out.status.success());
+            let error = text(&out.stderr);
+            assert!(error.contains("missing"), "{error}");
+            assert!(!error.contains(db.password.expose()));
+        }
+    }
+
+    /// A certificate that signs itself, only for this test.
+    fn certificate() -> Tls {
+        let script = "openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=shop-db \
+                      -keyout /tmp/key -out /tmp/cert 2>/dev/null && cat /tmp/cert /tmp/key";
+        let out = docker(&["run", "--rm", "--entrypoint", "sh", "postgres:17", "-c", script]);
+        let text = String::from_utf8(out.stdout).unwrap();
+        let (cert, key) = text.split_at(text.rfind("-----BEGIN").unwrap());
+        Tls { cert: cert.into(), key: Secret::from(key) }
+    }
+
+    /// `secure` and `plain` are the client's words for "with TLS" and "without".
+    pub fn answers_with_tls_and_without(server: &Server, version: &str, secure: &str, plain: &str) {
+        let tls = certificate();
+        let db = DbSpec { tls: Some(tls.clone()), ..sample(version) };
+        let container = Container::start(server, &db);
+        let cipher = |mode: &str| {
+            let sql = "SHOW STATUS LIKE 'Ssl_cipher'";
+            let out = container.ask(&db, db.password.expose(), mode, sql).unwrap();
+            out.strip_prefix("Ssl_cipher").unwrap().trim().to_owned()
+        };
+        assert_ne!(cipher(secure), "");
+        assert_eq!(cipher(plain), "");
+
+        let show = |script: &str| {
+            let command = ["bash", "-c", script].map(String::from);
+            text(&container.ok(&command, b""))
+        };
+        // The server presents the certificate it was given.
+        let served = show(&format!(
+            "MYSQL_PWD=x {} -e 'SELECT 1' >/dev/null 2>&1; cat /etc/podnest-tls/cert.pem",
+            server.client
+        ));
+        assert_eq!(served, tls.cert.trim());
+
+        // The start script runs again.
+        docker(&["restart", "-t", "60", &container.0]);
+        container.wait(&db);
+        assert_ne!(cipher(secure), "");
+
+        // Only the database's user can read the key, and the database does not keep it around.
+        assert_eq!(show("stat -c '%U %a' /etc/podnest-tls/key.pem"), "mysql 600");
+        assert_eq!(show("stat -c '%U %a' /etc/podnest-tls"), "root 755");
+        assert_eq!(show("gosu mysql grep -c PODNEST_TLS /proc/1/environ || true"), "0");
+    }
+
+    #[test]
+    fn mysql_works() {
+        works(&MYSQL, "8.4");
+    }
+
+    #[test]
+    fn mysql_other_versions_work() {
+        works(&MYSQL, "9.7");
+        works(&MYSQL, "26.10");
+    }
+
+    #[test]
+    fn mysql_explains_a_failure() {
+        explains_a_failure(&MYSQL, "8.4");
+    }
+
+    #[test]
+    fn mysql_answers_with_tls_and_without() {
+        answers_with_tls_and_without(&MYSQL, "8.4", "--ssl-mode=REQUIRED", "--ssl-mode=DISABLED");
+    }
+
+    #[test]
+    fn the_address_keeps_odd_characters() {
+        assert_eq!(
+            MYSQL.url(&sample("8.4")).expose(),
+            "mysql://shop:p%2541s%27s%22%24w%2F%40%3A%23%3F@shop-db:3306/shop"
+        );
+    }
+}

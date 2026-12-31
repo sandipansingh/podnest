@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "0.6.377",
+  "checked_at": "2026-12-30T23:34:56.843Z",
+  "seconds": 1,
+  "reason": "an image could not be pulled: Error response from daemon: pull access denied for minio/minio, repository does not exist or may require 'docker login'"
+}

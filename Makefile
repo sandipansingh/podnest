@@ -14,6 +14,7 @@ setup:
 ifneq ($(HAS_DASHBOARD),)
 	npm --prefix dashboard ci
 endif
+	npm --prefix tests/e2e ci
 ifneq ($(HAS_SITE),)
 	npm --prefix site ci
 endif
@@ -23,7 +24,7 @@ endif
 	$(MAKE) saml-install
 
 dev:
-	@echo "make $@: not built yet, see docs/plans/foundation.md" >&2; exit 1
+	scripts/dev.sh
 
 # A test fails if the saved description is out of date.
 api:
@@ -58,7 +59,11 @@ test:
 	scripts/test.sh
 
 e2e: saml-install
-	@echo "e2e: there are no tests of the whole system yet"
+	npm --prefix dashboard run build
+	cargo build -p podnest-server
+	scripts/test.sh -p podnest-server --test first_deploy -- --ignored
+	npm --prefix tests/e2e run check
+	npm --prefix tests/e2e test
 ifneq ($(HAS_SAML),)
 	npm --prefix helpers/saml run test:provider
 endif
