@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "RELEASE.2025-10-15T17-29-55Z",
+  "checked_at": "2026-12-30T23:46:00.122Z",
+  "seconds": 0,
+  "reason": "not tested: needs a test value for TURN_EXTERNAL_IP"
+}

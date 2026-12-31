@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "1.28.1",
+  "checked_at": "2026-12-30T23:48:02.815Z",
+  "seconds": 3,
+  "reason": "not tested: this test machine does not allow the resource limits it asks for (did not start: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: error setting rlimits for ready process: error setting rlimit type 8: operation not permitted)"
+}

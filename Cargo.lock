@@ -3099,6 +3099,7 @@ dependencies = [
  "podnest-api",
  "podnest-core",
  "podnest-db",
+ "podnest-mcp",
  "reqwest",
  "rpassword",
  "serde",
