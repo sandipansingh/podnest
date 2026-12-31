@@ -1,0 +1,155 @@
+import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { api, client, codeOf } from '../../api/client'
+import type { InviteDetails } from '../../api/schema'
+import { Button, Field, Load, Problem } from '../../ui'
+import { SignedOutFrame } from '../../ui/SignedOutFrame'
+
+export default function Join() {
+  const [token] = useState(() => new URLSearchParams(window.location.search).get('token') ?? '')
+  const invite = useQuery({
+    // Without the token, which is as good as a password.
+    queryKey: ['invite'],
+    enabled: token !== '',
+    queryFn: async () => (await client.POST('/sign-in/invite/check', { body: { token } })).data!,
+  })
+  return (
+    <SignedOutFrame title="Join a team">
+      {token === '' || codeOf(invite.error) === 'not_found' ? (
+        <p>
+          This invite does not work. It may be too old, used already or taken back. Ask for a new
+          one.
+        </p>
+      ) : (
+        <Load query={invite}>{(details) => <Ask token={token} invite={details} />}</Load>
+      )}
+    </SignedOutFrame>
+  )
+}
+
+function Ask({ token, invite }: { token: string; invite: InviteDetails }) {
+  // Asks by itself, because `/me` failing would lead to the sign-in page.
+  const me = useQuery({
+    queryKey: ['invite', 'me'],
+    queryFn: async () => {
+      try {
+        return (await client.GET('/me')).data ?? null
+      } catch (error) {
+        if (codeOf(error) === 'signed_out') return null
+        throw error
+      }
+    },
+  })
+  const join = api.useMutation('post', '/sign-in/invite', {
+    // A full load, so that nothing of the time before stays in memory.
+    onSuccess: () => window.location.replace('/teams'),
+  })
+  // The browser sends the token back to this page after signing in.
+  const signIn = `/sign-in?next=${encodeURIComponent(`/invite?token=${encodeURIComponent(token)}`)}`
+  return (
+    <>
+      <p className="break-words">
+        You are invited to <strong className="font-medium">{invite.team}</strong> as {invite.role},
+        with the email {invite.email}.
+      </p>
+      <Load query={me}>
+        {(person) => {
+          if (person?.email === invite.email) {
+            return (
+              <>
+                <p className="text-muted">You are signed in as {person.name}.</p>
+                <Problem error={join.error} />
+                <Button disabled={join.isPending} onClick={() => join.mutate({ body: { token } })}>
+                  Join
+                </Button>
+              </>
+            )
+          }
+          if (person) {
+            return (
+              <>
+                <p>
+                  You are signed in as {person.email}, but this invite is for another email. Sign in
+                  with that one.
+                </p>
+                <SignOut to={signIn} />
+              </>
+            )
+          }
+          return (
+            <>
+              <NewAccount
+                email={invite.email}
+                pending={join.isPending}
+                error={join.error}
+                send={(name, password) => join.mutate({ body: { token, name, password } })}
+              />
+              <p className="text-muted">
+                Do you have an account already?{' '}
+                <a href={signIn} className="text-text underline">
+                  Sign in first
+                </a>
+              </p>
+            </>
+          )
+        }}
+      </Load>
+    </>
+  )
+}
+
+function SignOut({ to }: { to: string }) {
+  const signOut = api.useMutation('post', '/sign-out', {
+    onSuccess: () => window.location.assign(to),
+  })
+  return (
+    <>
+      <Problem error={signOut.error} />
+      <Button disabled={signOut.isPending} onClick={() => signOut.mutate({})}>
+        Sign in as someone else
+      </Button>
+    </>
+  )
+}
+
+function NewAccount(props: {
+  email: string
+  pending: boolean
+  error: unknown
+  send: (name: string, password: string) => void
+}) {
+  return (
+    <form
+      className="flex flex-col gap-4"
+      onSubmit={(event) => {
+        event.preventDefault()
+        const form = new FormData(event.currentTarget)
+        props.send(String(form.get('name')), String(form.get('password')))
+      }}
+    >
+      <Field label="Your name" name="name" autoComplete="name" required error={props.error} />
+      <Field
+        label="Email"
+        name="username"
+        type="email"
+        autoComplete="username"
+        value={props.email}
+        readOnly
+      />
+      <Field
+        label="Password"
+        name="password"
+        type="password"
+        autoComplete="new-password"
+        required
+        minLength={10}
+        hint="At least 10 characters."
+        error={props.error}
+      />
+      <Problem error={props.error} fields={['name', 'password']} />
+      <Button type="submit" disabled={props.pending}>
+        Create account and join
+      </Button>
+    </form>
+  )
+}
