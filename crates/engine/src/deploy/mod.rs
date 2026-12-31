@@ -38,7 +38,6 @@ use crate::{
     Engine,
     build::{BuildRequest, Method},
     engine::BUILDS,
-    host::Host,
     network,
     work::Handler,
 };
