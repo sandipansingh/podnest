@@ -34,7 +34,8 @@ const PORTS: &str = "dev.podnest.ports";
 fn label(ports: &[AppPort]) -> String {
     let one = |port: &AppPort| {
         let end = if port.protocol == PortProtocol::Udp { "/udp" } else { "" };
-        format!("{}:{}{end}", port.server, port.container)
+        let start = if port.local_only { "127.0.0.1:" } else { "" };
+        format!("{start}{}:{}{end}", port.server, port.container)
     };
     ports.iter().map(one).collect::<Vec<_>>().join(",")
 }
@@ -59,6 +60,7 @@ fn set(spec: &mut ContainerSpec, ports: &[AppPort]) {
         container: port.container,
         server: port.server,
         udp: port.protocol == PortProtocol::Udp,
+        local_only: port.local_only,
     };
     spec.ports = ports.iter().map(port).collect();
     spec.labels.insert(PORTS.to_owned(), label(ports));

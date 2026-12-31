@@ -653,7 +653,7 @@ fn only_the_own_server_opens_the_ports_of_an_app() {
         let servers = Server::two(&mut world, folder.path()).await;
         let app = world.app("shop").await;
         let port = TcpListener::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port();
-        let port = WantedPort { container: 8080, server: Some(port), protocol: PortProtocol::Tcp };
+        let port = WantedPort { container: 8080, server: Some(port), ..Default::default() };
         world.act(SetPorts { service_id: app.id.clone(), ports: vec![port] }).await;
         world.act(Spread::new(&app.id, servers.each_ref().map(|server| &server.id))).await;
         app.push_text("hello");

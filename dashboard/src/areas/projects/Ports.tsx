@@ -47,18 +47,26 @@ export function Ports({ app, project }: { app: Service; project: Project }) {
   )
 }
 
-type Line = { key: number; container: string; server: string; protocol: PortProtocol }
+type Line = {
+  key: number
+  container: string
+  server: string
+  protocol: PortProtocol
+  localOnly: boolean
+}
 
 const lineOf = (port: AppPort, key: number): Line => ({
   key,
   container: String(port.container),
   server: String(port.server),
   protocol: port.protocol,
+  localOnly: port.local_only ?? false,
 })
 
-const wantedOf = ({ container, server, protocol }: Line): WantedPort => ({
+const wantedOf = ({ container, server, protocol, localOnly }: Line): WantedPort => ({
   container: Number(container),
   protocol,
+  local_only: localOnly,
   ...(server && { server: Number(server) }),
 })
 
@@ -81,7 +89,7 @@ function Form({ app, saved, mayEdit }: { app: Service; saved: AppPort[]; mayEdit
     setLines(lines.map((line) => (line.key === key ? { ...line, ...part } : line)))
   const add = () => {
     const key = Math.max(-1, ...lines.map((line) => line.key)) + 1
-    setLines([...lines, { key, container: '', server: '', protocol: 'tcp' }])
+    setLines([...lines, { key, container: '', server: '', protocol: 'tcp', localOnly: false }])
   }
   const same =
     JSON.stringify(lines.map(wantedOf)) === JSON.stringify(saved.map(lineOf).map(wantedOf))
@@ -105,6 +113,12 @@ function Form({ app, saved, mayEdit }: { app: Service; saved: AppPort[]; mayEdit
               remove={() => setLines(lines.filter(({ key }) => key !== line.key))}
             />
           ))}
+          {lines.some((line) => line.localOnly) && (
+            <p className="text-muted">
+              Programs on the server reach a port that is open to only this server at 127.0.0.1. You
+              reach it from your computer through an SSH tunnel.
+            </p>
+          )}
           <Problem error={error} />
           {mayEdit && (
             <div className="flex flex-wrap gap-2">
@@ -135,6 +149,7 @@ type OneProps = {
 
 function OnePort({ line, number, change, remove }: OneProps) {
   const kind = useId()
+  const openTo = useId()
   return (
     <fieldset
       aria-label={`Port ${number}`}
@@ -164,6 +179,20 @@ function OnePort({ line, number, change, remove }: OneProps) {
         >
           <option value="tcp">TCP</option>
           <option value="udp">UDP</option>
+        </Dropdown>
+      </div>
+      <div className="flex w-44 flex-col gap-2">
+        <label htmlFor={openTo} className="font-medium">
+          Open to
+        </label>
+        <Dropdown
+          id={openTo}
+          className={`h-10 ${box}`}
+          value={line.localOnly ? 'server' : 'everyone'}
+          onChange={(event) => change({ localOnly: event.target.value === 'server' })}
+        >
+          <option value="everyone">Everyone</option>
+          <option value="server">Only this server</option>
         </Dropdown>
       </div>
       <Button

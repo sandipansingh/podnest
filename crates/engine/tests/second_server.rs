@@ -23,6 +23,7 @@ use podnest_actions::{
         deploys::{CreateDeploy, Rollback, StartApp, StopApp},
         gate::SetLoginGate,
         moves::{MoveService, is_moving, left},
+        ports::{SetPorts, WantedPort},
         servers::{AddServer, CheckServer, OFFLINE, ONLINE, UpdateServer},
         services::{DeleteService, RestoreService},
         templates::{Definition, InstallTemplate, template_id},
@@ -247,6 +248,41 @@ fn an_app_deploys_to_a_second_server() {
             sleep(Duration::from_millis(100)).await;
         }
         panic!("the way to web is still open");
+    }));
+}
+
+#[test]
+fn a_port_is_open_only_on_the_second_server_itself() {
+    run(both(|db| async move {
+        let mut world = World::on(db).await;
+        let second = Second::join(&mut world, "root").await;
+        let app = world.app_on(&second.id, "game").await;
+        app.push_text("hello");
+        let row = app.deploy().await;
+        assert_eq!(row.state, DeployState::Ready, "{:?}", row.reason);
+        // Only this server uses it, so nobody has to look for a free one.
+        let port = std::net::TcpListener::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port();
+        let ask = |network: &str, address: &str| {
+            let ask = format!("wget -qO- -T 3 http://{address}:{port}/");
+            there(&["run", "--rm", "--network", network, "busybox:1.37", "sh", "-c", &ask])
+        };
+        for local_only in [false, true] {
+            let port = WantedPort {
+                container: 3000,
+                server: Some(port),
+                local_only,
+                ..Default::default()
+            };
+            world.act(SetPorts { service_id: app.id.clone(), ports: vec![port] }).await;
+            world.finish().await;
+            let start = Instant::now();
+            while ask("host", "127.0.0.1").as_deref() != Ok("hello") {
+                assert!(start.elapsed() < Duration::from_secs(30), "no answer");
+                sleep(Duration::from_millis(200)).await;
+            }
+            let gateway = "$(ip route | awk '/default/ { print $3 }')";
+            assert_eq!(ask("bridge", gateway).is_ok(), !local_only, "{local_only}");
+        }
     }));
 }
 

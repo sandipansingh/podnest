@@ -306,8 +306,7 @@ fn an_app_with_a_port_never_starts_twice() {
         let one = app.deploy().await;
         app.set("copies", json!(1)).await;
         let port = TcpListener::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port();
-        let wanted =
-            WantedPort { container: 8080, server: Some(port), protocol: PortProtocol::Tcp };
+        let wanted = WantedPort { container: 8080, server: Some(port), ..Default::default() };
         world.act(SetPorts { service_id: app.id.clone(), ports: vec![wanted] }).await;
         world.finish().await;
         assert_eq!(all(&one.id), [YES, None, None, None]);

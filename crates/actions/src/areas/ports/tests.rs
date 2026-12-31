@@ -95,7 +95,7 @@ impl Shop {
 }
 
 fn set(app: &str, ports: &[(u16, Option<u16>)]) -> SetPorts {
-    let port = |&(container, server)| WantedPort { container, server, protocol: PortProtocol::Tcp };
+    let port = |&(container, server)| WantedPort { container, server, ..Default::default() };
     SetPorts { service_id: app.into(), ports: ports.iter().map(port).collect() }
 }
 
@@ -119,7 +119,12 @@ async fn a_port_belongs_to_one_app() {
         assert!(taken.contains("already uses the port 20000"), "{taken}");
         assert_eq!(shop.set(&other, &[(1, None)]).await.unwrap(), [20_002]);
         // UDP is a world of its own.
-        let udp = WantedPort { container: 1, server: Some(20_000), protocol: PortProtocol::Udp };
+        let udp = WantedPort {
+            container: 1,
+            server: Some(20_000),
+            protocol: PortProtocol::Udp,
+            ..Default::default()
+        };
         let udp = SetPorts { service_id: other.clone(), ports: vec![udp] };
         run(&shop.cx, &shop.team.owner, udp).await.unwrap();
 
@@ -200,11 +205,81 @@ async fn people_hear_that_a_port_opens_an_app_without_visitors() {
         done(run(&shop.cx, &shop.team.owner, ports()).await);
         for value in ["private", "nobody"] {
             let warnings = shop.warnings(reach(value)).await;
-            assert!(warnings.contains("stay open to everyone: 7000."), "{warnings}");
+            assert!(warnings.contains("everyone can still reach the port 7000."), "{warnings}");
         }
         done(run(&shop.cx, &shop.team.owner, reach("private")).await);
         assert!(shop.warnings(ports()).await.contains("visitors cannot open it"));
         assert!(!shop.warnings(set(&shop.app, &[])).await.contains("visitors cannot open it"));
+    })
+    .await;
+}
+
+/// The same, but only the server itself can reach them.
+fn set_local(app: &str, ports: &[(u16, Option<u16>)]) -> SetPorts {
+    let mut set = set(app, ports);
+    set.ports.iter_mut().for_each(|port| port.local_only = true);
+    set
+}
+
+#[tokio::test]
+async fn a_port_only_on_the_server_is_not_called_open() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let gate = || SetLoginGate { service_id: shop.app.clone(), on: true };
+        let hide = || {
+            let mut change = ChangeService::new(&shop.app);
+            change.settings = [("reach".into(), json!("private"))].into();
+            change
+        };
+        let local = || set_local(&shop.app, &[(1, Some(3000))]);
+        let warnings = shop.warnings(local()).await;
+        assert!(warnings.contains("Only the server itself can reach the port 3000"), "{warnings}");
+        assert!(!warnings.contains("Everyone"), "{warnings}");
+        run(&shop.cx, &shop.team.owner, local()).await.unwrap();
+        let saved = of(shop.cx.db.read(), &shop.app).await.unwrap();
+        assert!(saved[0].local_only, "{saved:?}");
+        // What closes the website does not leave this one open.
+        assert!(!shop.warnings(gate()).await.contains("3000"));
+        assert!(!shop.warnings(hide()).await.contains("3000"));
+
+        // With one of each, people hear which is which.
+        let mut mixed = local();
+        mixed.ports.extend(set(&shop.app, &[(2, Some(4000))]).ports);
+        let warnings = shop.warnings(mixed.clone()).await;
+        assert!(warnings.contains("can reach the port 4000, also past"), "{warnings}");
+        assert!(warnings.contains("Only the server itself can reach the port 3000"), "{warnings}");
+        run(&shop.cx, &shop.team.owner, mixed).await.unwrap();
+        for warnings in [shop.warnings(gate()).await, shop.warnings(hide()).await] {
+            assert!(warnings.contains("4000") && !warnings.contains("3000"), "{warnings}");
+        }
+
+        // Still one port of the server, also for the other kind.
+        let other = shop.new_app("Mail").await;
+        for wanted in [set(&other, &[(1, Some(3000))]), set_local(&other, &[(1, Some(4000))])] {
+            let error = run(&shop.cx, &shop.team.owner, wanted).await.map(drop).unwrap_err();
+            assert!(error.public_message().contains("already uses the port"), "{error}");
+        }
+    })
+    .await;
+}
+
+/// Also in the audit log: undo compares what is there now with what it saved then.
+#[tokio::test]
+async fn ports_from_before_the_choice_stay_open_to_everyone() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let old = json!([{ "server": 3000, "container": 1, "protocol": "tcp" }]);
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        put(&tx, KEY, &shop.app, Some(old.clone())).await.unwrap();
+        tx.commit().await.unwrap();
+        let ports = of(shop.cx.db.read(), &shop.app).await.unwrap();
+        assert!(!ports[0].local_only);
+        assert_eq!(describe(&ports), json!({ "ports": old }));
+
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let change = set_local(&shop.app, &[(1, Some(3000))]).preview(&tx).await.unwrap();
+        assert_ne!(change.before, change.after);
+        assert!(change.warnings.join(" ").contains("restarts now"));
     })
     .await;
 }

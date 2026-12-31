@@ -15,10 +15,21 @@ A website needs no port: its domain leads to it. A game or a mail server does.
 
 1. Open the app's **Settings** and find **Ports**.
 2. Choose **Add port**. Give the port in the app, the port on the server, and TCP or UDP.
-3. Choose **Save ports** and confirm.
+3. Under **Open to**, choose **Everyone** or **Only this server**.
+4. Choose **Save ports** and confirm.
 
-**Everyone on the internet can reach an open port.** It goes past the server's firewall, the login
+**Everyone on the internet can reach a port that is open to everyone.** It goes past the server's firewall, the login
 page and the IP rules, and Podnest does not encrypt it.
+
+A port that is open to **Only this server** answers at `127.0.0.1` on the server and nowhere else. Use
+it for an admin page or a database tool. From your own computer, go through SSH:
+
+```sh
+ssh -L 9000:127.0.0.1:9000 you@your-server
+```
+
+While that runs, `localhost:9000` on your computer leads to port 9000 of the server. Everyone who can
+sign in to the server over SSH can do the same. Other apps cannot reach the port this way.
 
 - Only the live version has the ports, so each new version makes a short pause.
 - If another program has the port, the app runs without it, and the page says why.
