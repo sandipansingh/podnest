@@ -1,7 +1,17 @@
 import { expect, test } from 'vitest'
 import type { Deploy, Service, Template } from '../../api/schema'
 import { markFor } from './marks'
-import { find, groupOf, groupsOf, needText, partsOf, stateOf, valuesOf, webAddress } from './words'
+import {
+  find,
+  groupOf,
+  groupsOf,
+  needText,
+  partsOf,
+  stateOf,
+  titleOf,
+  valuesOf,
+  webAddress,
+} from './words'
 
 const template = (name: string, more: Partial<Template> = {}): Template => ({
   slug: name.toLowerCase(),
@@ -107,4 +117,11 @@ test('the state follows the newest deploy and the update', () => {
   expect(word(service('1', {}), deploy('2', 'failed'))).toBe('Going back')
   expect(word(service('1'), deploy('2', 'failed'))).toBe('Running')
   expect(word(service('1'), deploy('2', 'canceled'))).toBe('Running')
+})
+
+test('an install or update says what it did, as far as that is known', () => {
+  const deploy = (more: Partial<Deploy>) => ({ number: 2, trigger: 'manual', ...more }) as Deploy
+  expect(titleOf(deploy({ number: 1, live: true }), '5')).toBe('First install')
+  expect(titleOf(deploy({ live: true }), '6')).toBe('Version 6')
+  expect(titleOf(deploy({ live: false }), '6')).toBe('Started by a person')
 })

@@ -18,7 +18,7 @@ import { TabLinks, Trail } from '../projects/tabs'
 import { useInstalled, useTemplate } from './data'
 import { markFor } from './marks'
 import { Parts } from './Parts'
-import { isStopped, stateOf, templateOf } from './words'
+import { isStopped, stateOf, templateOf, titleOf } from './words'
 
 export default function Installed() {
   const { serviceId = '' } = useParams({ strict: false }) as { serviceId?: string }
@@ -75,6 +75,9 @@ function Page(props: Props) {
         about={<Address service={service} />}
         actions={<Actions {...props} />}
       >
+        <div className="flex flex-wrap gap-2 empty:hidden md:hidden">
+          <Extras {...props} />
+        </div>
         <TabLinks base={`/templates/installed/${service.id}`} first="Overview" tabs={TABS} />
         {tab === undefined || tab === 'deploys' ? (
           <Overview {...props} />
@@ -111,27 +114,47 @@ function Address({ service: { url, live_deploy_id } }: { service: Service }) {
   )
 }
 
+const hasUpdate = (service: Service, next: string | undefined) =>
+  next !== undefined && next !== service.version
+
+function Open({ service, look }: { service: Service; look: 'main' | 'plain' }) {
+  if (!service.url || isStopped(service)) return null
+  return (
+    <a href={service.url} target="_blank" rel="noreferrer" className={buttonLook(look)}>
+      <ExternalLink size={16} />
+      Open
+    </a>
+  )
+}
+
+/** On a phone the bar only has room for one button, so the others are under the title. */
+function Extras(props: Props) {
+  const { service, newest } = props
+  const next = useTemplate(templateOf(service)).data?.version
+  if (stateOf(service, newest).busy || !service.live_deploy_id) return null
+  return (
+    <>
+      <Power {...props} />
+      {hasUpdate(service, next) && <Open service={service} look="plain" />}
+    </>
+  )
+}
+
 /** The buttons of the page. The most likely next step is the white one. */
 function Actions(props: Props) {
   const { service, newest } = props
   const next = useTemplate(templateOf(service)).data?.version
   if (stateOf(service, newest).busy) return null
   if (!service.live_deploy_id) return <Start {...props} action="Try again" />
-  const newer = next !== undefined && next !== service.version
+  const newer = hasUpdate(service, next)
   return (
     <div className="flex items-center gap-2">
-      <Power {...props} />
-      {service.url && !isStopped(service) && (
-        <a
-          href={service.url}
-          target="_blank"
-          rel="noreferrer"
-          className={buttonLook(newer ? 'plain' : 'main')}
-        >
-          <ExternalLink size={16} />
-          <span className={newer ? 'max-md:sr-only' : ''}>Open</span>
-        </a>
-      )}
+      <div className="flex gap-2 max-md:hidden">
+        <Power {...props} />
+      </div>
+      <div className={newer ? 'max-md:hidden' : 'contents'}>
+        <Open service={service} look={newer ? 'plain' : 'main'} />
+      </div>
       {newer && (
         <Start
           {...props}
@@ -199,7 +222,7 @@ function Overview(props: Props) {
         className={`grid items-start gap-6 ${parts ? 'lg:grid-cols-[minmax(0,1fr)_24rem]' : ''}`}
       >
         <Section title="Installs and updates">
-          <PanelDeploys app={service} />
+          <PanelDeploys app={service} titleOf={(deploy) => titleOf(deploy, service.version)} />
         </Section>
         {parts && <Parts compose={parts} />}
       </div>
@@ -237,13 +260,13 @@ function Power(props: Props) {
       {!stopped && can('services.restart', place) && (
         <Button look="plain" onClick={() => setAsking('restart')}>
           <RotateCw size={16} />
-          <span className="max-md:sr-only">Restart</span>
+          Restart
         </Button>
       )}
       {!stopped && can('services.update', place) && (
         <Button look="plain" onClick={() => setAsking('stop')}>
           <Square size={16} />
-          <span className="max-md:sr-only">Stop</span>
+          Stop
         </Button>
       )}
       {asking && (

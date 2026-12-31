@@ -1,4 +1,11 @@
 import type { Deploy, Service, Template, TemplateVariable } from '../../api/schema'
+import { summaryOf } from '../deploys/words'
+
+/** Only the first install and the version that runs are known. Others say how they began. */
+export function titleOf(deploy: Deploy, version: string | null | undefined): string {
+  if (deploy.number === 1) return 'First install'
+  return deploy.live && version ? `Version ${version}` : summaryOf(deploy)
+}
 
 /** What a template asks for on the server, for the person who installs it. */
 const NEEDS: Record<string, string> = {

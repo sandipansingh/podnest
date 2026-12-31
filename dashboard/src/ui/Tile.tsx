@@ -42,7 +42,7 @@ type TileProps = {
   /** The first that has a mark is drawn, such as the engine or the kind of the source. */
   of?: (string | null | undefined)[]
   /** A mark that only one area knows, such as the one of a one-click service. */
-  mark?: { path: string; hex?: string }
+  mark?: { path: string; hex?: string; part?: string }
   /** Without a mark: its first letter, for a project or a team. */
   name?: string
   size?: keyof typeof sizes

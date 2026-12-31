@@ -160,6 +160,7 @@ test('an installation shows its passwords once', async ({ page, podnest }) => {
   })
   expect(Object.keys((sent[1] as { variables: object }).variables)).toEqual(['SMTP_HOST'])
 
+  await expect(page.getByRole('button', { name: 'Copy all' })).toBeVisible()
   await page.getByRole('button', { name: 'I saved them' }).click()
   await expect(page.getByRole('heading', { name: 'Our blog' })).toBeVisible()
   await expect(page.getByText('made-1')).toHaveCount(0)
@@ -225,4 +226,19 @@ test('a service is deleted after a question, and Undo is offered', async ({ page
   await expect(page.getByRole('heading', { name: 'My Shop', level: 1 })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible()
   expect(calls).toEqual(['DELETE'])
+})
+
+test('a phone has one button in the bar, and the others under the title', async ({
+  page,
+  podnest,
+}) => {
+  await installed(page, await start(page, podnest))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(`${podnest.url}/templates/installed/svc_1`)
+  const title = await page.getByRole('heading', { name: 'Our blog' }).boundingBox()
+  const top = async (name: string) =>
+    (await page.getByRole('button', { name, exact: true }).boundingBox())!.y
+  expect(await top('Update to 2.0')).toBeLessThan(title!.y)
+  expect(await top('Restart')).toBeGreaterThan(title!.y)
+  expect(await top('Stop')).toBeGreaterThan(title!.y)
 })

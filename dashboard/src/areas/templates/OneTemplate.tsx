@@ -267,13 +267,16 @@ function Asked({ variable }: { variable: TemplateVariable }) {
       defaultValue={variable.default ?? ''}
       type={secret ? 'password' : 'text'}
       autoComplete={secret ? 'new-password' : 'off'}
-      hint={required ? undefined : 'Can stay as it is.'}
+      hint={required ? undefined : variable.default ? 'Can stay as it is.' : 'Optional'}
     />
   )
 }
 
 function Made({ installed }: { installed: InstalledTemplate }) {
   const navigate = useNavigate()
+  const [copied, setCopied] = useState(false)
+  const made = Object.entries(installed.made ?? {})
+  const all = made.map(([name, value]) => `${name}=${value}`).join('\n')
   return (
     <div className="flex max-w-3xl flex-col items-start gap-5">
       <div className="w-full">
@@ -282,24 +285,45 @@ function Made({ installed }: { installed: InstalledTemplate }) {
           about="Podnest made them for this service. Passwords are not shown again."
         >
           <List>
-            {Object.entries(installed.made ?? {}).map(([name, value]) => (
-              <Row key={name} title={<code className="font-mono">{name}</code>}>
+            {made.map(([name, value]) => (
+              <li
+                key={name}
+                className="grid gap-x-6 gap-y-1 px-4 py-3 md:grid-cols-[minmax(0,16rem)_minmax(0,1fr)] md:items-center"
+              >
+                <code className="font-mono text-muted wrap-anywhere">{name}</code>
                 <Copy text={value} label={name} />
-              </Row>
+              </li>
             ))}
           </List>
         </Section>
       </div>
-      <Button
-        onClick={() =>
-          navigate({
-            to: '/templates/installed/$serviceId',
-            params: { serviceId: installed.id },
-          })
-        }
-      >
-        I saved them
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          onClick={() =>
+            navigate({
+              to: '/templates/installed/$serviceId',
+              params: { serviceId: installed.id },
+            })
+          }
+        >
+          I saved them
+        </Button>
+        {/* Browsers have no clipboard for pages without HTTPS. */}
+        {navigator.clipboard && (
+          <Button
+            look="plain"
+            onClick={() =>
+              navigator.clipboard.writeText(all).then(
+                () => setCopied(true),
+                () => setCopied(false),
+              )
+            }
+            onBlur={() => setCopied(false)}
+          >
+            <span aria-live="polite">{copied ? 'Copied' : 'Copy all'}</span>
+          </Button>
+        )}
+      </div>
     </div>
   )
 }
