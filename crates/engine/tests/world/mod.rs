@@ -8,7 +8,7 @@ mod repository;
 use std::{
     collections::BTreeMap,
     fs,
-    net::Ipv4Addr,
+    net::{Ipv4Addr, SocketAddr},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
@@ -41,6 +41,7 @@ use podnest_db::{
 use podnest_engine::{
     Engine,
     build::{Builder, IDLE},
+    domains::Outside,
     host::LocalHost,
     routes::Caddy,
     servers::Places,
@@ -160,7 +161,8 @@ impl World {
             .unwrap()
             .id;
         let bench = Bench::shared();
-        let (engine, work) = engine(&id, &cx, &config, &bench, Places::default());
+        let places = (Places::default(), Outside::default());
+        let (engine, work) = engine(&id, &cx, &config, &bench, places);
         Self {
             id,
             dir,
@@ -178,13 +180,29 @@ impl World {
 
     /// Another engine for the same install, as after a restart.
     pub fn restart_engine(&mut self) {
-        self.restart_with(Places::default());
+        let outside = self.engine.outside.clone();
+        self.see(outside);
+    }
+
+    /// Another engine, which sees this internet.
+    pub fn see(&mut self, outside: Outside) {
+        // The old one is gone, and its checks with it.
+        self.work.kill();
+        let places = (Places::default(), outside);
+        (self.engine, self.work) = engine(&self.id, &self.cx, &self.config, &self.bench, places);
+    }
+
+    /// Where Caddy listens on this computer, for its port 80 or 443.
+    pub fn caddy_at(&self, port: u16) -> SocketAddr {
+        let there = docker(&["port", &self.caddy(), &format!("{port}/tcp")]);
+        there.lines().next().unwrap().parse().unwrap()
     }
 
     /// As after a restart, with other places on other servers.
     pub fn restart_with(&mut self, places: Places) {
         // The old one is gone, and its checks with it.
         self.work.kill();
+        let places = (places, self.engine.outside.clone());
         (self.engine, self.work) = engine(&self.id, &self.cx, &self.config, &self.bench, places);
     }
 
@@ -324,28 +342,29 @@ impl World {
 
     /// What a visitor gets, as the status and the text.
     pub async fn visit(&self, host: &str, path: &str) -> Result<(u16, String), reqwest::Error> {
-        let answer = self.ask(host, path).await?;
+        let answer = self.ask("GET", host, path).send().await?;
         Ok((answer.status().as_u16(), answer.text().await?))
     }
 
     /// The certificate that a visitor sees. `None` while there is no answer.
     pub async fn certificate(&self, host: &str) -> Option<Vec<u8>> {
-        let answer = self.ask(host, "/").await.ok()?;
+        let answer = self.ask("GET", host, "/").send().await.ok()?;
         let info = answer.extensions().get::<reqwest::tls::TlsInfo>()?;
         info.peer_certificate().map(<[u8]>::to_vec)
     }
 
-    async fn ask(&self, host: &str, path: &str) -> Result<reqwest::Response, reqwest::Error> {
-        let (browser, site) = self.browser(host)?;
-        browser.get(format!("{site}{path}")).send().await
+    /// A request that is not sent yet. It does not follow redirects.
+    pub fn ask(&self, method: &str, host: &str, path: &str) -> reqwest::RequestBuilder {
+        let (browser, site) = self.browser(host).unwrap();
+        browser.request(method.parse().unwrap(), format!("{site}{path}"))
     }
 
     /// A browser that knows where this site is, and the start of its address.
     pub fn browser(&self, host: &str) -> Result<(reqwest::Client, String), reqwest::Error> {
-        let port = docker(&["port", &self.caddy(), "443/tcp"]);
-        let address: std::net::SocketAddr = port.lines().next().unwrap().parse().unwrap();
+        let address = self.caddy_at(443);
         let client = reqwest::Client::builder()
             .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
             .resolve(host, address)
             .danger_accept_invalid_certs(true)
             .tls_info(true)
@@ -508,11 +527,12 @@ fn engine(
     cx: &Cx,
     config: &Config,
     bench: &Bench,
-    places: Places,
+    (places, outside): (Places, Outside),
 ) -> (Arc<Engine>, Work) {
     let host = Arc::new(LocalHost::new("/var/run/docker.sock".into(), config));
     let caddy = Caddy::new(config.caddy_socket.clone()).with_container(format!("{id}-caddy"));
-    let engine = Engine::new(cx.clone(), config.clone(), host, caddy, bench.1.clone());
+    let mut engine = Engine::new(cx.clone(), config.clone(), host, caddy, bench.1.clone());
+    engine.outside = outside;
     let engine = Arc::new(engine.with_places(places));
     (engine.clone(), Work::new(engine))
 }
@@ -535,6 +555,8 @@ fn start_caddy(id: &str, dir: &Path) {
         &format!("{}:{}", owner.uid(), owner.gid()),
         "-p",
         "127.0.0.1::443",
+        "-p",
+        "127.0.0.1::80",
         "-v",
         &mount("run", "/run/caddy"),
         "-v",

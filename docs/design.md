@@ -352,6 +352,16 @@ lives in `/var/lib/podnest`.
   Projects cannot reach each other, Podnest's database or `engine`. Docker runs out of
   addresses after about 30 networks with its default settings, so `engine` gives each network a
   small range of its own (a `/26` from `10.211.0.0/16`, room for 1,024). **(call)**
+- Apps and builds never reach the server's own programs or the address where a cloud hands out its
+  keys. Only apps of the first team, whose owner owns the server, reach other machines in the
+  server's private network, but not its previews, which may run a stranger's code. Builds never do,
+  because all teams share the builder, so a private registry or package server inside that network
+  does not work in a build. `engine` names each network's bridge after what it may reach, and
+  firewall rules on the server go by that name. **(call)**
+- Before Docker downloads an image, `engine` checks where its registry is: never on this server, and
+  in the private network only for the first team. **Known limit:** Docker looks the name up again by
+  itself and follows where the registry sends it. So somebody with their own registry and DNS server
+  can still make Docker ask a private address. They never see the answer.
 - App containers run without extra privileges and with a memory limit: 1 GB, or half the
   server's memory if that is less, and adjustable **(call)**.
 - `engine` reaches Docker through one server interface with a local implementation.
