@@ -8,6 +8,7 @@ use std::time::Duration;
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
+        compose::StopCompose,
         deploys::CancelDeploy,
         templates::{
             Definition, DeleteTemplateService, InstallTemplate, RestoreTemplateService,
@@ -198,6 +199,32 @@ fn a_broken_update_goes_back_with_its_data() {
         assert_eq!(blog.page().await, "1 1 4");
         blog.is_tidy().await;
     }));
+}
+
+/// Whoever stopped it does not want an update that breaks to start it.
+#[test]
+fn a_stopped_service_is_only_started_by_an_update_that_works() {
+    run(async {
+        let world = World::new().await;
+        let blog = Blog::install(&world, &self::blog("1", WORKS, DATA)).await;
+        world.finish().await;
+        let app = format!("{}-app", blog.id);
+        world.act(StopCompose { id: blog.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(runs(&app), None);
+
+        blog.update(&self::blog("2", &format!("{WORKS}; exit 1"), DATA)).await;
+        world.finish().await;
+        assert_eq!(blog.last().await.state, DeployState::Failed);
+        assert_eq!(runs(&app), None);
+        blog.is_tidy().await;
+
+        blog.update(&self::blog("3", WORKS, DATA)).await;
+        world.finish().await;
+        assert_eq!(blog.page().await, "1 3");
+        assert_eq!(runs(&app), Some(true));
+        blog.is_tidy().await;
+    });
 }
 
 #[test]
