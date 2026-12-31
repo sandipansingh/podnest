@@ -16,7 +16,7 @@ use podnest_actions::{
     areas::{
         backups::{
             CreateBackup, CreatePlan, CreateStore, Fields, OWN_FOLDER, PODNEST, Recovery,
-            hold_data, recovery,
+            hold_data, recovery, store_problems,
         },
         compose::{CreateCompose, Stack, StartCompose, StopCompose},
         databases::{CreateDatabase, NewDatabase},
@@ -877,6 +877,27 @@ async fn a_place_is_tried_before_a_backup_needs_it() {
         assert!(left.is_empty(), "{left:?}");
         fs::remove_dir_all(&install.places).unwrap();
         assert!(backups.check_store(store).await.is_err());
+
+        // After a backup that failed, Podnest tries the place by itself.
+        let problems = async || {
+            let db = install.cx().db.read();
+            let row = backup_stores::Entity::find_by_id(store).one(db).await.unwrap().unwrap();
+            store_problems(db, &[row]).await.unwrap()
+        };
+        assert!(problems().await.is_empty());
+        let new = CreateBackup::new(PODNEST, store);
+        let id = done(install.cx(), &install.team.owner, new).await.id;
+        assert!(backups.make(&id, &CancellationToken::new()).await.is_err());
+        let check = jobs::Entity::find().filter(jobs::Column::Kind.eq(JobKind::Check));
+        let check = check.one(install.cx().db.read()).await.unwrap().unwrap();
+        let mut check = check.into_active_model();
+        check.state = Set(JobState::Failed);
+        let error = backups.check_store(store).await.unwrap_err();
+        check.error = Set(Some(error.public_message()));
+        let tx = install.cx().db.begin_write().await.unwrap();
+        check.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(problems().await[store].contains("does not see the folder"));
     })
     .await;
 }
