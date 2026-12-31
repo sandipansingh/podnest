@@ -352,6 +352,8 @@ async fn an_app_or_project_needs_volumes() {
                 volumes::Entity::delete_many().exec(&*tx).await.unwrap();
                 tx.commit().await.unwrap();
             };
+            let planned = shop.plan().await;
+            let (_, deleted) = shop.run(DeletePlan { id: planned }).await;
             kind(of).await;
             assert_eq!(shop.fails(make()).await.code(), "conflict");
             let volume = async |kind, deleted_at| {
@@ -374,6 +376,8 @@ async fn an_app_or_project_needs_volumes() {
             volume(VolumeKind::Volume, Some(1)).await;
             assert_eq!(shop.fails(make()).await.code(), "conflict");
             volume(VolumeKind::Volume, None).await;
+            // A plan from before it had files comes back too.
+            shop.undo(&deleted).await;
 
             let shown = crate::preview(&shop.cx, &shop.team.admin, make()).await.unwrap();
             assert!(

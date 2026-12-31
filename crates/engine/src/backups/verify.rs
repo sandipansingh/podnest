@@ -45,7 +45,7 @@ use tokio_util::{
 
 use super::{Backups, BoxRead, Source, backup_id, project, seal};
 use crate::{
-    databases::{Databases, OpenDatabase, download::Image},
+    databases::{Databases, download::Image},
     host::{CHECK, ENVIRONMENT, Host, RESERVED_BYTES},
     work::{Every, Handler},
 };
@@ -221,6 +221,63 @@ impl Backups<'_> {
         }
     }
 
+    /// Loads a backup of a database into a container without a network, lets `work` change and read
+    /// the copy there, and removes it however that ends. The copy has the login of the real database.
+    ///
+    /// `trial` names the container and must be one of a kind. The payload of the job that calls this
+    /// must hold it as `trial`, or the copy is taken for one that was left behind.
+    ///
+    /// What a database says in an error can repeat some of its data.
+    pub async fn on_a_copy<T, F: Future<Output = Result<T>>>(
+        &self,
+        backup_id: &str,
+        trial: &str,
+        stop: &CancellationToken,
+        work: impl FnOnce(Source) -> F,
+    ) -> Result<T> {
+        let row = self.find(backup_id).await?;
+        if row.state != BackupState::Done || row.verify_result.is_some() {
+            return Err(Error::conflict("This backup is not complete, or it failed its check."));
+        }
+        let service_id = row.service_id.as_deref().ok_or_else(|| Error::not_found("database"))?;
+        let service = self.service(service_id).await?;
+        if project::has_files(&service) {
+            return Err(Error::conflict("This backup is not one of a database."));
+        }
+        let host = self.engine.host(&service.server_id).await?;
+        remove(&*host, trial).await?;
+        let result = async {
+            match self.examine(&row, trial, &service, &host, stop).await? {
+                Verdict::Broken(reason) => Err(Error::conflict(reason)),
+                Verdict::Good => {
+                    until(stop, work(self.copy_of(&service, &host, trial).await?)).await
+                }
+            }
+        }
+        .await;
+        if let Err(error) = remove(&*host, trial).await {
+            // `clear` does it later.
+            tracing::warn!("the copy {trial} could not be removed: {error}");
+        }
+        result
+    }
+
+    /// The database as it is in the container of a check.
+    async fn copy_of(
+        &self,
+        service: &services::Model,
+        host: &Arc<dyn Host>,
+        id: &str,
+    ) -> Result<Source> {
+        let databases =
+            Databases::new(self.engine.cx.db.clone(), self.engine.cx.secrets.clone(), host.clone());
+        let mut database = databases.open(&service.id).await?;
+        database.spec.name = name(id);
+        database.spec.volume = name(id);
+        database.spec.tls = None;
+        Ok(Source { host: host.clone(), database })
+    }
+
     async fn save(&self, backup_id: &str, verdict: Verdict) -> Result<()> {
         let cx = &self.engine.cx;
         let tx = cx.db.begin_write().await?;
@@ -277,15 +334,9 @@ impl Backups<'_> {
         }
         check_disk(&**host, size).await?;
 
-        let databases =
-            Databases::new(self.engine.cx.db.clone(), self.engine.cx.secrets.clone(), host.clone());
-        let OpenDatabase { engine, mut spec } = databases.open(&service.id).await?;
-        let wanted = spec.memory_mb;
-        spec.name = name(id);
-        spec.volume = name(id);
-        spec.memory_mb = memory(&**host, wanted).await?;
-        spec.tls = None;
-        let source = Source { host: host.clone(), database: OpenDatabase { engine, spec } };
+        let mut source = self.copy_of(service, host, id).await?;
+        let wanted = source.database.spec.memory_mb;
+        source.database.spec.memory_mb = memory(&**host, wanted).await?;
         // Only the second refusal counts. The first can come from trouble with the server, such as
         // a restart of Docker.
         if self.refusal(&source, service, row, id, wanted, stop).await?.is_none() {
