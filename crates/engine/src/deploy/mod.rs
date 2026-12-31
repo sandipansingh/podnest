@@ -7,7 +7,7 @@ pub mod check;
 mod log;
 mod rollback;
 mod sleep;
-mod source;
+pub(crate) mod source;
 mod switch;
 
 use std::collections::BTreeMap;
@@ -115,7 +115,7 @@ async fn steps(
     let source = source.ok_or_else(|| Error::conflict("The service has no source any more."))?;
     log.say("Getting the source code").await;
     let known = ran_before(engine, &row).await?;
-    let get = source::get(&source, row.commit_sha.as_deref(), known, code.path());
+    let get = source::get(engine, found, &source, row.commit_sha.as_deref(), known, code.path());
     let commit = until(stop, get).await?;
     let mut change = row.clone().into_active_model();
     if row.commit_message.is_none() {

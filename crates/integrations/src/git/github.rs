@@ -58,6 +58,13 @@ inventory::submit! {
                 "Only for GitHub Enterprise Server, such as https://github.example.com.",
             )
             .optional(),
+            Field::text(
+                "install_url",
+                "Repository choice",
+                "Where to choose the repositories that the app may read. Podnest fills it in when \
+                 it makes the app for you.",
+            )
+            .optional(),
         ],
         open: |settings| Ok(Box::new(GitHub::new(settings)?)),
     }
@@ -91,11 +98,8 @@ impl Place {
 /// A GitHub App that was just made for this install.
 #[derive(Debug)]
 pub struct NewApp {
-    pub name: String,
     /// The account it belongs to.
     pub owner: String,
-    /// Where its owner chooses the repositories that it may read.
-    pub install_url: String,
     /// For the provider `github`.
     pub settings: Settings,
 }
@@ -120,12 +124,9 @@ pub async fn finish_app(code: &str, url: Option<&str>) -> Result<NewApp> {
     if let Some(secret) = app.webhook_secret {
         settings.insert("hook_secret".into(), secret);
     }
-    Ok(NewApp {
-        name: app.name,
-        owner: app.owner.login,
-        install_url: format!("{}/installations/new", app.html_url),
-        settings,
-    })
+    let install_url = format!("{}/installations/new", app.html_url);
+    settings.insert("install_url".into(), install_url.into());
+    Ok(NewApp { owner: app.owner.login, settings })
 }
 
 fn expired() -> Error {
@@ -141,7 +142,6 @@ fn versioned(request: RequestBuilder) -> RequestBuilder {
 #[derive(Deserialize)]
 struct AppAnswer {
     id: u64,
-    name: String,
     html_url: String,
     owner: Account,
     pem: Secret,
@@ -340,6 +340,9 @@ fn no_access(owner: &str, name: &str) -> Error {
 
 impl GitHub {
     fn new(settings: Settings) -> Result<Self> {
+        if settings.contains_key("install_url") {
+            settings.url("install_url")?;
+        }
         Ok(Self {
             http: Http::new("GitHub", &settings)?,
             place: Place::new(&settings)?,
@@ -855,9 +858,15 @@ mod tests {
             .mount(&server)
             .await;
         let app = finish_app("c0de", Some(&server.uri())).await.unwrap();
-        assert_eq!((&*app.name, &*app.owner), ("Podnest acme", "acme"));
-        assert_eq!(app.install_url, "https://github.com/apps/podnest-acme/installations/new");
-        assert_eq!(app.settings, settings(Some(&server.uri())));
+        assert_eq!(app.owner, "acme");
+        let mut expected = settings(Some(&server.uri()));
+        let install = "https://github.com/apps/podnest-acme/installations/new";
+        expected.insert("install_url".into(), Secret::from(install));
+        assert_eq!(app.settings, expected);
+        assert!(open::<dyn GitHost>("github", app.settings.clone()).is_ok());
+        // The dashboard shows it as a link.
+        expected.insert("install_url".into(), Secret::from("javascript:alert(1)"));
+        assert!(open::<dyn GitHost>("github", expected).is_err());
         assert!(!format!("{app:?}").contains("s3cret"));
         // The code comes from a browser.
         for bad in ["", "..", "a/b", "a?b"] {

@@ -1,0 +1,145 @@
+//! Sources that need a connection.
+
+use podnest_db::{
+    entities::{connections, environments, members},
+    kinds::{ConnectionKind, SourceKind},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    },
+    testing::both,
+};
+
+use super::*;
+use crate::{Actor, Outcome, ROLE_ADMIN, areas::projects::CreateProject, run, testing::Team};
+
+struct Shop {
+    cx: Cx,
+    team: Team,
+    project: String,
+    environment: String,
+}
+
+impl Shop {
+    async fn new(db: podnest_db::Db) -> Self {
+        let (cx, team) = Team::new(db).await;
+        let project = done(&cx, &team.owner, CreateProject::new(&team.id, "Shop")).await.id;
+        let environment = environments::Entity::find()
+            .filter(environments::Column::ProjectId.eq(&project))
+            .one(cx.db.read())
+            .await
+            .unwrap()
+            .unwrap()
+            .id;
+        for (id, kind, provider) in [
+            ("con_github", ConnectionKind::Git, "github"),
+            ("con_gitlab", ConnectionKind::Git, "gitlab"),
+            ("con_hub", ConnectionKind::Registry, "registry"),
+            ("con_dns", ConnectionKind::Dns, "cloudflare"),
+        ] {
+            let tx = cx.db.begin_write().await.unwrap();
+            connections::Entity::insert(connections::ActiveModel {
+                id: Set(id.into()),
+                team_id: Set(team.id.clone()),
+                kind: Set(kind),
+                provider: Set(provider.into()),
+                name: Set(id.into()),
+                settings_sealed: Set("x".to_owned().into()),
+                status: Set("ok".into()),
+            })
+            .exec_without_returning(&*tx)
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+        Self { cx, team, project, environment }
+    }
+
+    fn app(&self, source: SourceSpec) -> CreateService {
+        let mut new = CreateService::new(&self.environment, ServiceKind::App, "Web");
+        new.source = Some(source);
+        new
+    }
+}
+
+async fn done<A: Action>(cx: &Cx, actor: &Actor, action: A) -> A::Output {
+    match run(cx, actor, action).await.unwrap() {
+        Outcome::Done { value, .. } => value,
+        Outcome::Waiting { .. } => panic!("it waits for approval"),
+    }
+}
+
+fn source(kind: SourceKind, connection: &str, repo: &str) -> SourceSpec {
+    SourceSpec {
+        connection_id: Some(connection.into()),
+        repo: Some(repo.into()),
+        ..SourceSpec::of(kind)
+    }
+}
+
+#[tokio::test]
+async fn a_connection_must_fit_the_source() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        for good in [
+            source(SourceKind::Github, "con_github", "acme/shop"),
+            source(SourceKind::Git, "con_gitlab", "acme/team/shop"),
+            // Azure DevOps has names with spaces.
+            source(SourceKind::Git, "con_gitlab", "My Project/My Shop"),
+            source(SourceKind::Image, "con_hub", "acme/shop:1"),
+        ] {
+            done(&shop.cx, &shop.team.owner, shop.app(good)).await;
+        }
+        for (bad, field) in [
+            (source(SourceKind::Github, "con_gitlab", "acme/shop"), "connection_id"),
+            (source(SourceKind::Git, "con_github", "acme/shop"), "connection_id"),
+            (source(SourceKind::Git, "con_hub", "acme/shop"), "connection_id"),
+            (source(SourceKind::Git, "con_dns", "acme/shop"), "connection_id"),
+            (source(SourceKind::Upload, "con_gitlab", "acme/shop"), "connection_id"),
+            (source(SourceKind::Git, "con_gitlab", "https://git.example/shop.git"), "repo"),
+            (source(SourceKind::Git, "con_gitlab", "--upload-pack=x"), "repo"),
+            (source(SourceKind::Git, "con_gitlab", ""), "repo"),
+        ] {
+            let error = run(&shop.cx, &shop.team.owner, shop.app(bad.clone())).await.err().unwrap();
+            assert!(matches!(&error, Error::Invalid { field: f, .. } if f == field), "{bad:?}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn somebody_with_one_project_cannot_read_code_through_the_teams_connection() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let private = || source(SourceKind::Github, "con_github", "acme/shop");
+        let id = done(&shop.cx, &shop.team.owner, shop.app(private())).await.id;
+
+        // The admin now works on this one project only.
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let row = members::Entity::find()
+            .filter(members::Column::RoleId.eq(ROLE_ADMIN))
+            .one(&*tx)
+            .await
+            .unwrap();
+        let mut row = row.unwrap().into_active_model();
+        row.project_id = Set(Some(shop.project.clone()));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let admin = &shop.team.admin;
+        let error = run(&shop.cx, admin, shop.app(private())).await.err().unwrap();
+        assert_eq!(error.code(), "forbidden");
+        let mut other = ChangeService::new(&id);
+        other.source = Some(source(SourceKind::Github, "con_github", "acme/payroll"));
+        assert_eq!(run(&shop.cx, admin, other).await.err().unwrap().code(), "forbidden");
+
+        // What an owner chose may stay while something else changes.
+        let mut branch = ChangeService::new(&id);
+        branch.source = Some(SourceSpec { branch: Some("next".into()), ..private() });
+        done(&shop.cx, admin, branch).await;
+        let mut open = ChangeService::new(&id);
+        let everyone = SourceSpec { connection_id: None, ..private() };
+        open.source = Some(everyone);
+        done(&shop.cx, admin, open).await;
+    })
+    .await;
+}
