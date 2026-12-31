@@ -157,13 +157,16 @@ test('older lines are read, searched and deleted', async ({ page, podnest }) => 
   await page.getByLabel('Search older logs').fill('')
   await page.getByLabel('Output').selectOption('Error output')
   await page.getByLabel('Time').selectOption('Choose a time')
-  await page.getByLabel('From', { exact: true }).fill('2026-12-31T10:00')
-  await expect
-    .poll(() => Object.fromEntries(asked.at(-1) ?? []))
-    .toMatchObject({
-      stream: 'err',
-      from: String(new Date('2026-12-31T10:00').getTime()),
-    })
+  // A day alone means from its first minute on.
+  await page.getByRole('button', { name: 'From: Any day' }).click()
+  await page.getByRole('button', { name: 'Today' }).click()
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const from = (time: number) => ({ stream: 'err', from: String(time) })
+  const last = expect.poll(() => Object.fromEntries(asked.at(-1) ?? []))
+  await last.toMatchObject(from(today.getTime()))
+  await page.getByLabel('From, time').fill('10:30')
+  await last.toMatchObject(from(today.setHours(10, 30)))
 
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Download these lines' }).click()
