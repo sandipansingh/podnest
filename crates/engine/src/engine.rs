@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, OnceLock},
 };
 
@@ -12,7 +12,7 @@ use crate::{
     domains::{self, Outside},
     host::Host,
     repair::Memory,
-    routes::{Caddy, Tls},
+    routes::{Caddy, Certificate, Site, Tls},
     servers::{Places, Servers},
     site_rules::certificates,
     sites, spread,
@@ -112,7 +112,10 @@ impl Engine {
         let caddy = caddy.with_shares(spread::of(self, server_id).await?);
         // Trying again what Caddy refused would end busy connections each time, for nothing.
         let mut refused = self.refused.lock().await.remove(server_id).unwrap_or_default();
-        let all = certificates::of(self, &sites).await?;
+        let mut all = certificates::of(self, &sites).await?;
+        // The one for the apps domain is not from a person, but Caddy gets it the same way.
+        let wildcard = domains::certificate(self, server_id).await?;
+        all.extend(wildcard.filter(|_| self.uses_wildcard(&sites)));
         refused.retain(|(id, chain)| all.iter().any(|one| one.id == *id && one.chain == *chain));
         let new: Vec<_> = all
             .iter()
@@ -125,6 +128,28 @@ impl Engine {
         refused.extend(left_out.map(|one| (one.id, one.chain)));
         self.refused.lock().await.insert(server_id.to_owned(), refused);
         result.map(drop)
+    }
+
+    /// The private key goes to no server that does not need it.
+    fn uses_wildcard(&self, sites: &[Site]) -> bool {
+        let Some(domain) = &self.config.apps_domain else { return false };
+        let names = HashSet::from([format!("*.{domain}")]);
+        sites.iter().any(|site| domains::covers(&names, &site.host))
+    }
+
+    /// Whether new names below the apps domain work with HTTPS at once, without a certificate for
+    /// each. The address of a single deploy is only given out then.
+    pub async fn has_wildcard(&self, server_id: &str) -> Result<bool> {
+        if self.config.tls_internal {
+            return Ok(true);
+        }
+        let refused = self.refused.lock().await.get(server_id).cloned().unwrap_or_default();
+        let got = domains::certificate(self, server_id).await?;
+        // A renewed one counts again.
+        let same = |got: &Certificate| {
+            refused.iter().any(|(id, chain)| *id == got.id && *chain == got.chain)
+        };
+        Ok(got.is_some_and(|got| !same(&got)))
     }
 
     pub(crate) async fn tls(&self, server_id: &str) -> Result<Tls> {

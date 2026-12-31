@@ -53,7 +53,7 @@ use version::Version;
 pub(crate) use prepare::own_image;
 pub use repair::repair;
 pub(crate) use repair::repair_server;
-pub(crate) use sites::{addresses, own_domains};
+pub(crate) use sites::{addresses, own_domains, wrong_page};
 pub use state::routes;
 
 /// The label with the name of the service in the Compose file.

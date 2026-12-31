@@ -119,7 +119,7 @@ impl Caddy {
         self.apply_with(sites, tls, Vec::new()).await.map(|_| ())
     }
 
-    /// The same with certificates that people brought. One that Caddy refuses is left out, so that
+    /// The same with certificates that Caddy does not get itself. One that Caddy refuses is left out, so that
     /// it does not hold up every change of every app. Returns the IDs of those.
     pub async fn apply_with(
         &self,

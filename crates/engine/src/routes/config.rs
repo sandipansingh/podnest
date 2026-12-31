@@ -38,7 +38,7 @@ pub(super) struct Places<'a> {
     pub cloudflare: Option<&'a Cloudflare>,
     /// The apps that run on several servers.
     pub shares: &'a Shares,
-    /// Those that people brought.
+    /// Those that people brought, and the one for the apps domain.
     pub certificates: &'a [Certificate],
 }
 
@@ -157,7 +157,11 @@ fn believe(cloudflare: &Cloudflare) -> Value {
             "remote_ip": { "ranges": cloudflare.from },
             "host": cloudflare.hosts,
             // The second one names the program that made the request, if it was one.
-            "header": { VISITOR_ADDRESS: ["*"], "Cf-Worker": null }
+            "header": { "Cf-Worker": null },
+            // Exactly one address. Of several, Caddy makes one text, which no address rule matches.
+            "vars_regexp": {
+                format!("{{http.request.header.{VISITOR_ADDRESS}}}"): { "pattern": "^[0-9A-Fa-f.:]+$" }
+            }
         }],
         "handle": [{
             "handler": "vars",

@@ -1,7 +1,8 @@
 //! A small install for one test: a database, a Caddy, a Git server and one project. Everything it
 //! makes in Docker is removed at the end.
-#![allow(dead_code)]
+#![allow(dead_code, unused_imports)]
 
+mod names;
 pub mod registry;
 mod repository;
 
@@ -50,6 +51,7 @@ use podnest_engine::{
 use serde_json::{Value, json};
 use tokio::{runtime::Runtime, time::sleep};
 
+pub use names::Names;
 pub use repository::{SITE, commit, git, serve_git};
 
 /// The shared builder's connections and timers live in one runtime, so all tests use it.
