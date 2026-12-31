@@ -34,7 +34,8 @@ export function stateOf({ problem, running }: Pick<CiRunner, 'problem' | 'runnin
   word: string
 } {
   if (problem) return { look: 'failed', word: 'Problem' }
-  if (running > 0) return { look: 'building', word: `Running ${running}` }
+  if (running > 0)
+    return { look: 'building', word: running === 1 ? '1 job running' : `${running} jobs running` }
   return { look: 'live', word: 'Ready' }
 }
 

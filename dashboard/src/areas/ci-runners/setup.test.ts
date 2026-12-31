@@ -36,7 +36,8 @@ test('a field that is not shown keeps what was saved', () => {
 
 test('a problem is told before running jobs', () => {
   expect(stateOf({ problem: 'GitHub said no.', running: 1 }).look).toBe('failed')
-  expect(stateOf({ problem: null, running: 2 }).word).toBe('Running 2')
+  expect(stateOf({ problem: null, running: 2 }).word).toBe('2 jobs running')
+  expect(stateOf({ running: 1 }).word).toBe('1 job running')
   expect(stateOf({ running: 0 }).look).toBe('live')
 })
 

@@ -27,7 +27,9 @@ const columns: Column<Shown>[] = [
         <Tile of={['github']} size="small" />
         <span>
           <span className="block">{repo}</span>
-          <span className="block font-mono font-normal text-muted">{label}</span>
+          <span className="block font-normal text-muted">
+            Label: <span className="font-mono">{label}</span>
+          </span>
         </span>
       </span>
     ),
