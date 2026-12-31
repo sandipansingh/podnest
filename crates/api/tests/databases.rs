@@ -79,6 +79,15 @@ async fn the_connection_shows_everything_but_the_password() {
                 "url_without_password": "postgres://app:PASSWORD@shop-db:5432/app",
                 "is_file": false,
                 "folders": [],
+                "variables": [
+                    { "name": "DATABASE_URL", "part": "url" },
+                    { "name": "DATABASE_HOST", "part": "host" },
+                    { "name": "DATABASE_PORT", "part": "port" },
+                    { "name": "DATABASE_USERNAME", "part": "username" },
+                    { "name": "DATABASE_PASSWORD", "part": "password" },
+                    { "name": "DATABASE_NAME", "part": "name" },
+                ],
+                "apps": [],
             })
         );
 
@@ -88,6 +97,70 @@ async fn the_connection_shows_everything_but_the_password() {
         let fake = web.call(&stranger, "GET /databases/svc_none/connection", Value::Null).await;
         assert_eq!((real.status, &real.text), (404, &fake.text));
         web.call("", &line, Value::Null).await.fails(401, "signed_out");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_is_connected_in_one_step() {
+    both(|db| async move {
+        let (web, team, id) = with_database(db).await;
+        let admin = web.session(&team.admin).await;
+        let member = web.session(&team.member).await;
+        let environment =
+            environments::Entity::find().one(web.cx.db.read()).await.unwrap().unwrap().id;
+        let app = json!({ "environment_id": environment, "kind": "app", "name": "Web" });
+        let app = web.call(&admin, "POST /services", app).await.is(200)["id"].clone();
+        let app = app.as_str().unwrap();
+        let connect = format!("POST /databases/{id}/apps");
+        let body = json!({ "service_id": app });
+        web.call(&member, &connect, body.clone()).await.fails(403, "forbidden");
+        let plan = web.call(&admin, &format!("{connect}?plan=true"), body.clone()).await.is(200);
+        let after = json!({ "app": "Web", "database": "Shop DB", "env_vars": [
+            { "name": "DATABASE_URL", "part": "url", "build_time": false },
+        ] });
+        assert_eq!(plan["change"]["after"], after);
+        web.call(&admin, &connect, body.clone()).await.is(200);
+        web.call(&admin, &connect, body).await.fails(409, "conflict");
+        let more = json!({ "service_id": app, "build_time": true,
+            "variables": [{ "name": "PGHOST", "part": "host" }] });
+        web.call(&admin, &connect, more).await.is(200);
+
+        let path = format!("/services/{app}/env-vars");
+        let list = web.call(&admin, &format!("GET {path}"), Value::Null).await.is(200);
+        let from = |part: &str| json!({ "database_id": id, "part": part });
+        let seen = |at: usize| {
+            let var = &list["items"][at];
+            [&var["name"], &var["value"], &var["database"], &var["secret"], &var["build_time"]]
+                .map(Clone::clone)
+        };
+        assert_eq!(
+            seen(0),
+            [json!("DATABASE_URL"), json!(null), from("url"), true.into(), false.into()]
+        );
+        assert_eq!(
+            seen(1),
+            [json!("PGHOST"), json!(null), from("host"), false.into(), true.into()]
+        );
+        let look = format!("GET /databases/{id}/connection");
+        let apps = json!([{
+            "service_id": app, "app": "Web", "env_vars": ["DATABASE_URL", "PGHOST"],
+        }]);
+        assert_eq!(web.call(&admin, &look, Value::Null).await.is(200)["apps"], apps);
+
+        web.call(&admin, &format!("DELETE /databases/{id}/apps/{app}"), Value::Null).await.is(200);
+        let list = web.call(&admin, &format!("GET {path}"), Value::Null).await.is(200);
+        assert_eq!(list["items"], json!([]));
+
+        // One by one, as with every other env var.
+        let new = json!({ "name": "PASS", "database": from("password") });
+        let one = web.call(&admin, &format!("POST {path}"), new).await.is(200)["id"].clone();
+        let one = format!("{path}/{}", one.as_str().unwrap());
+        web.call(&admin, &format!("PATCH {one}"), json!({ "value": "typed" })).await.is(200);
+        let change = json!({ "database": from("host") });
+        web.call(&admin, &format!("PATCH {one}"), change).await.is(200);
+        let var = web.call(&admin, &format!("GET {one}"), Value::Null).await.is(200);
+        assert_eq!((&var["database"], &var["secret"]), (&from("host"), &json!(false)));
     })
     .await;
 }

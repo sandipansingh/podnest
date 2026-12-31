@@ -250,7 +250,7 @@ pub(crate) async fn bring_back(engine: &Engine, service_id: &str) {
             Err(error) => return Err(error),
         };
         let Some((found, live)) = live else { return stop(engine, service_id).await };
-        let version = Version::open(engine, &found, &find(engine, &live).await?)?;
+        let version = Version::open_again(engine, &found, &find(engine, &live).await?).await?;
         run::apply(engine, &found, &version, Mode::Deploy, version.end(), None).await?;
         Ok(())
     };
@@ -274,11 +274,13 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who<'_
     if who != Who::Chosen && !is_newer(engine, &found, row).await? {
         return Ok(());
     }
-    let hidden = values(&open_env(&engine.cx, row)?);
+    // First of all, so that the log hides the values that it starts with.
+    let renewed = version::renew(engine, &found, row).await;
+    let hidden = values(&open_env(&engine.cx, renewed.as_ref().unwrap_or(row))?);
     let log = log::Writer::start(engine, &row.id, &hidden).await?;
     let result = async {
         let now = StackSettings::read(&found.service.settings.0)?;
-        let mut version = Version::open(engine, &found, row)?;
+        let mut version = Version::open(engine, &found, &renewed?)?;
         if version.settings.swarm && !now.swarm {
             return Err(Error::conflict(
                 "This version ran on a Docker Swarm. It was switched off for this project since \
@@ -397,7 +399,7 @@ pub(crate) async fn start(engine: &Engine, found: &Found) -> Result<()> {
         return Ok(());
     }
     let Some(live) = &found.service.live_deploy_id else { return Ok(()) };
-    let version = Version::open(engine, found, &find(engine, live).await?)?;
+    let version = Version::open_again(engine, found, &find(engine, live).await?).await?;
     let end = version.end();
     let beside = run::apply(engine, found, &version, Mode::Deploy, end, None).await?;
     run::check(engine, found, &version, &beside, end).await
