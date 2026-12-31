@@ -139,20 +139,6 @@ pub struct EditEnvVar {
     pub build_time: Option<bool>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct FileEntry {
-    pub path: String,
-    pub folder: bool,
-    pub size_bytes: i64,
-    pub changed_at: Option<i64>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct NewFile {
-    pub path: String,
-    pub content_base64: String,
-}
-
 pub fn routes() -> Routes {
     let base = "/services/{id}";
     let at = |end: &str| format!("{base}{end}");
@@ -167,10 +153,11 @@ pub fn routes() -> Routes {
         .change::<RestartDatabase>(routes!(restart))
         .change::<StopDatabase>(routes!(stop))
         .change::<StartDatabase>(routes!(start))
-        .planned([
-            later::change::<MoveService, Id>(Method::POST, &at("/move"), "Move to another server"),
-            later::read::<serde_json::Value>(&at("/terminal"), "A terminal, as a WebSocket"),
-        ])
+        .planned([later::change::<MoveService, Id>(
+            Method::POST,
+            &at("/move"),
+            "Move to another server",
+        )])
         .read(routes!(list_env_vars))
         .read(routes!(read_env_var))
         .change::<CreateEnvVar>(routes!(create_env_var))
@@ -181,11 +168,6 @@ pub fn routes() -> Routes {
         .change::<CreateDomain>(routes!(domains::create))
         .change::<ChangeDomain>(routes!(domains::change))
         .change::<DeleteDomain>(routes!(domains::delete))
-        .planned([
-            later::list::<FileEntry>(&at("/files"), "Files in a folder of the service"),
-            later::change::<NewFile, Id>(Method::POST, &at("/files"), "Upload a file"),
-            later::act::<Id>(Method::DELETE, &at("/files"), "Delete a file"),
-        ])
 }
 
 impl Service {

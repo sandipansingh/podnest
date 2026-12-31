@@ -799,6 +799,57 @@
         ],
         "type": "object"
       },
+      "ChangedFile": {
+        "properties": {
+          "done": {
+            "description": "`false` if it takes longer. The change still goes on",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The volume",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "done"
+        ],
+        "type": "object"
+      },
+      "Changed_ChangedFile": {
+        "allOf": [
+          {
+            "properties": {
+              "done": {
+                "description": "`false` if it takes longer. The change still goes on",
+                "type": "boolean"
+              },
+              "id": {
+                "description": "The volume",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "done"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_Id": {
         "allOf": [
           {
@@ -1617,6 +1668,20 @@
       },
       "Container": {
         "properties": {
+          "compose_name": {
+            "description": "What the Compose file calls it, for a part of a Compose project",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "environment_id": {
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },
@@ -1634,13 +1699,26 @@
               "string",
               "null"
             ]
+          },
+          "service_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "In Docker's words, such as `Up 3 hours`",
+            "type": "string"
           }
         },
         "required": [
           "id",
           "name",
           "image",
-          "running"
+          "running",
+          "status",
+          "environment_id",
+          "created_at"
         ],
         "type": "object"
       },
@@ -3141,15 +3219,13 @@
         "properties": {
           "changed_at": {
             "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           },
-          "folder": {
-            "type": "boolean"
+          "kind": {
+            "description": "`file`, `folder`, `link` or `other`",
+            "type": "string"
           },
-          "path": {
+          "name": {
             "type": "string"
           },
           "size_bytes": {
@@ -3158,9 +3234,10 @@
           }
         },
         "required": [
-          "path",
-          "folder",
-          "size_bytes"
+          "name",
+          "kind",
+          "size_bytes",
+          "changed_at"
         ],
         "type": "object"
       },
@@ -3425,6 +3502,26 @@
         ],
         "type": "object"
       },
+      "Files": {
+        "properties": {
+          "complete": {
+            "description": "`false` if the folder holds more than can be shown",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "Folders first",
+            "items": {
+              "$ref": "#/components/schemas/FileEntry"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "complete"
+        ],
+        "type": "object"
+      },
       "FilledField": {
         "properties": {
           "name": {
@@ -3604,25 +3701,35 @@
       },
       "Image": {
         "properties": {
+          "created_at": {
+            "format": "int64",
+            "type": "integer"
+          },
           "id": {
             "type": "string"
           },
           "in_use": {
+            "description": "Whether one of your containers uses it",
             "type": "boolean"
           },
-          "name": {
-            "type": "string"
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "size_bytes": {
+            "description": "Images share parts, so all of them together take less",
             "format": "int64",
             "type": "integer"
           }
         },
         "required": [
           "id",
-          "name",
+          "names",
           "size_bytes",
-          "in_use"
+          "in_use",
+          "created_at"
         ],
         "type": "object"
       },
@@ -4972,13 +5079,19 @@
       "NewFile": {
         "properties": {
           "content_base64": {
+            "description": "At most 5 MB",
             "type": "string"
           },
           "path": {
+            "description": "The folder must exist",
+            "type": "string"
+          },
+          "volume_id": {
             "type": "string"
           }
         },
         "required": [
+          "volume_id",
           "path",
           "content_base64"
         ],
@@ -6263,6 +6376,80 @@
         ],
         "type": "object"
       },
+      "Page_Container": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "compose_name": {
+                  "description": "What the Compose file calls it, for a part of a Compose project",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created_at": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "environment_id": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "image": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "running": {
+                  "type": "boolean"
+                },
+                "service_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "service_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "description": "In Docker's words, such as `Up 3 hours`",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "image",
+                "running",
+                "status",
+                "environment_id",
+                "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_Cron": {
         "properties": {
           "items": {
@@ -6829,6 +7016,58 @@
                 "project_id",
                 "name",
                 "kind"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_Image": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "created_at": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "in_use": {
+                  "description": "Whether one of your containers uses it",
+                  "type": "boolean"
+                },
+                "names": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "size_bytes": {
+                  "description": "Images share parts, so all of them together take less",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "names",
+                "size_bytes",
+                "in_use",
+                "created_at"
               ],
               "type": "object"
             },
@@ -20683,28 +20922,12 @@
     },
     "/servers/{id}/containers": {
       "get": {
-        "operationId": "get_servers_id_containers",
+        "operationId": "list_server_containers",
         "parameters": [
           {
             "in": "path",
             "name": "id",
             "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "after",
-            "required": false,
             "schema": {
               "type": "string"
             }
@@ -20715,36 +20938,13 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Container"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Container"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Containers on it",
-        "x-podnest-planned": true
+        "summary": "The containers of your projects on this server"
       }
     },
     "/servers/{id}/crons": {
@@ -21253,28 +21453,12 @@
     },
     "/servers/{id}/images": {
       "get": {
-        "operationId": "get_servers_id_images",
+        "operationId": "list_server_images",
         "parameters": [
           {
             "in": "path",
             "name": "id",
             "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "after",
-            "required": false,
             "schema": {
               "type": "string"
             }
@@ -21285,36 +21469,13 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Image"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Image"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Images on it",
-        "x-podnest-planned": true
+        "summary": "The images of your projects on this server"
       }
     },
     "/servers/{id}/remove-from-cloud": {
@@ -22599,6 +22760,33 @@
         "summary": "Move an app to another environment",
         "x-podnest-action": "services.change_environment",
         "x-podnest-permission": "services.update"
+      }
+    },
+    "/services/{id}/containers": {
+      "get": {
+        "operationId": "list_service_containers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Container"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The containers of a service"
       }
     },
     "/services/{id}/crons": {
@@ -24194,12 +24382,29 @@
     },
     "/services/{id}/files": {
       "delete": {
-        "operationId": "delete_services_id_files",
+        "operationId": "delete_file",
         "parameters": [
           {
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "volume_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "From the top of the volume, such as `images/logo.png`. Empty means the top",
+            "in": "query",
+            "name": "path",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -24219,26 +24424,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_ChangedFile"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -24285,11 +24474,12 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete a file",
-        "x-podnest-planned": true
+        "summary": "Delete a file, or a folder with everything in it",
+        "x-podnest-action": "files.delete",
+        "x-podnest-permission": "volumes.delete"
       },
       "get": {
-        "operationId": "get_services_id_files",
+        "operationId": "list_files",
         "parameters": [
           {
             "in": "path",
@@ -24301,15 +24491,16 @@
           },
           {
             "in": "query",
-            "name": "limit",
-            "required": false,
+            "name": "volume_id",
+            "required": true,
             "schema": {
-              "type": "integer"
+              "type": "string"
             }
           },
           {
+            "description": "From the top of the volume, such as `images/logo.png`. Empty means the top",
             "in": "query",
-            "name": "after",
+            "name": "path",
             "required": false,
             "schema": {
               "type": "string"
@@ -24321,39 +24512,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/FileEntry"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Files"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Files in a folder of the service",
-        "x-podnest-planned": true
+        "summary": "The files in a folder of a volume"
       },
       "post": {
-        "operationId": "post_services_id_files",
+        "operationId": "write_file",
         "parameters": [
           {
             "in": "path",
@@ -24388,26 +24556,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_ChangedFile"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -24454,8 +24606,59 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Upload a file",
-        "x-podnest-planned": true
+        "summary": "Create a file, or replace its content",
+        "x-podnest-action": "files.write",
+        "x-podnest-permission": "volumes.update"
+      }
+    },
+    "/services/{id}/files/content": {
+      "get": {
+        "description": "Files often hold passwords, so this needs the same permission as a change, and it is in the\nhistory. An AI cannot use it.",
+        "operationId": "read_file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "volume_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "From the top of the volume, such as `images/logo.png`. Empty means the top",
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The content of a file"
       }
     },
     "/services/{id}/log-targets": {
@@ -25769,7 +25972,8 @@
     },
     "/services/{id}/terminal": {
       "get": {
-        "operationId": "get_services_id_terminal",
+        "description": "Only for signed-in people in the dashboard, not for keys and not for an AI. Send what is typed as\nbinary messages, and `{\"columns\": 80, \"rows\": 24}` as text when the size changes. The output comes\nback as binary messages. If it cannot be opened, `{\"error\": \"...\"}` comes as text. That somebody\nopened it is in the history, but not what they did.",
+        "operationId": "open_terminal",
         "parameters": [
           {
             "in": "path",
@@ -25778,20 +25982,45 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The name of one of the service's containers",
+            "in": "query",
+            "name": "container",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "80 by default",
+            "in": "query",
+            "name": "columns",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "24 by default",
+            "in": "query",
+            "name": "rows",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "OK"
+          "101": {
+            "description": "Connected"
           }
         },
-        "summary": "A terminal, as a WebSocket",
-        "x-podnest-planned": true
+        "summary": "A terminal in a container of a service, as a WebSocket"
       }
     },
     "/services/{id}/update": {
