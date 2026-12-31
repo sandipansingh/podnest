@@ -29,7 +29,8 @@ use podnest_actions::{
 use podnest_core::{Result, created_at_ms};
 use podnest_db::{
     WriteTx,
-    entities::{domains, servers, services},
+    entities::{deploys, domains, servers, services},
+    kinds::ServiceKind,
     queue::JobKind,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
@@ -48,7 +49,7 @@ pub(crate) use wildcard::certificate;
 pub use wildcard::{Acme, look_after_wildcard};
 
 use crate::{
-    Engine,
+    Engine, compose,
     routes::{HERE, Site, Tls},
     work::{Every, Handler},
 };
@@ -140,10 +141,22 @@ pub async fn look(engine: &Arc<Engine>, service_id: Option<&str>) -> Result<()> 
         .filter(services::Column::DeletedAt.is_null())
         .all(db)
         .await?;
-    let mut by_server: HashMap<String, Vec<(domains::Model, bool)>> = HashMap::new();
+    let projects = apps
+        .iter()
+        .filter(|app| matches!(app.kind, ServiceKind::Compose | ServiceKind::Template))
+        .filter_map(|app| app.live_deploy_id.as_deref());
+    let versions =
+        deploys::Entity::find().filter(deploys::Column::Id.is_in(projects)).all(db).await?;
+    let mut by_server: HashMap<String, Vec<(domains::Model, Shown)>> = HashMap::new();
     for row in rows {
         let Some(app) = apps.iter().find(|app| app.id == row.service_id) else { continue };
-        let shown = app.live_deploy_id.is_some();
+        let version = versions.iter().find(|version| version.service_id == app.id);
+        let shown = match version.and_then(|version| compose::wrong_page(version, &row)) {
+            _ if app.live_deploy_id.is_none() => Shown::NotYet,
+            None => Shown::Yes,
+            Some((true, why)) => Shown::Nothing(why),
+            Some((false, why)) => Shown::Another(why),
+        };
         by_server.entry(app.server_id.clone()).or_default().push((row, shown));
     }
     let several_teams = needs_proof(db).await?;
@@ -222,6 +235,17 @@ fn pause(row: &domains::Model, check: &Check, now: i64) -> i64 {
     }
 }
 
+/// What visitors of a domain find behind it.
+enum Shown {
+    Yes,
+    /// The app has no live deploy.
+    NotYet,
+    /// The project has no page. Says so.
+    Nothing(String),
+    /// Another page than the person asked for. Says so.
+    Another(String),
+}
+
 /// A server and what is needed to tell whether a name leads to it.
 struct Server<'a> {
     engine: &'a Engine,
@@ -277,7 +301,7 @@ impl<'a> Server<'a> {
     }
 
     /// Looks at one domain and saves what it finds. Returns whether Caddy has to know.
-    async fn check(&self, row: domains::Model, shown: bool, before: Check) -> Result<bool> {
+    async fn check(&self, row: domains::Model, shown: Shown, before: Check) -> Result<bool> {
         let (host, now) = (&*row.host, self.engine.cx.clock.now_ms());
         let team = if self.several_teams && row.status == WAITING {
             let found = Found::find(self.engine.cx.db.read(), &row.service_id).await?;
@@ -308,9 +332,12 @@ impl<'a> Server<'a> {
         let active = (right && proven) || row.status == ACTIVE;
         let ready = active && self.certificates.as_ref().is_none_or(|names| covers(names, host));
         // Caddy only asks for certificates of names that lead somewhere.
-        let since = if shown { before.active_since.unwrap_or(now) } else { now };
+        let live = !matches!(shown, Shown::NotYet | Shown::Nothing(_));
+        let since = if live { before.active_since.unwrap_or(now) } else { now };
         if active && !ready && problem.is_none() {
-            problem = if !shown {
+            problem = if let Shown::Nothing(why) = &shown {
+                Some(why.clone())
+            } else if !live {
                 Some(format!(
                     "This app has no live deploy yet. {host} works as soon as there is one."
                 ))
@@ -331,6 +358,9 @@ impl<'a> Server<'a> {
                 None
             };
         }
+        if let (true, None, Shown::Another(why)) = (active, &problem, shown) {
+            problem = Some(why);
+        }
         let cloudflare = if seen.silent {
             before.cloudflare
         } else {
@@ -343,7 +373,7 @@ impl<'a> Server<'a> {
             unproven_since: proof.as_ref().map(|_| before.unproven_since.unwrap_or(now)),
             proof: proof.map(|(name, value)| format!("TXT {name} {value}")),
             problem,
-            ready: ready && shown,
+            ready: ready && live,
             active_since: active.then_some(since),
             checked_at: now,
         };

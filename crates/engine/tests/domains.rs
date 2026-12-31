@@ -12,6 +12,8 @@ use hickory_resolver::proto::rr::{Name, RData, RecordType, rdata};
 use podnest_actions::{
     Actor, Outcome,
     areas::{
+        compose::{CreateCompose, Stack},
+        deploys::CreateDeploy,
         domains::{
             ACTIVE, ChangeDomain, Check, CreateDomain, DeleteDomain, PROOF_DAYS, WAITING, checks,
             proof_value, save,
@@ -403,6 +405,48 @@ fn a_domain_without_a_live_deploy_says_so() {
         let (status, check) = row(&world, &id).await;
         assert_eq!((&*status, check.ready), (ACTIVE, false));
         assert!(check.problem.unwrap().contains("no live deploy"));
+    });
+}
+
+/// Compose projects say themselves which pages they have.
+#[test]
+fn a_domain_of_a_project_says_which_page_is_missing() {
+    run(async {
+        let (world, names) = world().await;
+        let deployed = async |name: &str, more: &str| {
+            let file = format!(
+                "services:\n  web:\n    image: busybox:1.37\n    init: true\n    \
+                 command: httpd -f -h /etc\n{more}"
+            );
+            let new = CreateCompose::new(&world.environment, name, Stack::new(file));
+            let id = world.act(new).await.id;
+            world.remember_images(&id);
+            world.act(CreateDeploy::new(&id, None)).await;
+            world.finish().await;
+            id
+        };
+        let added = async |domain: CreateDomain| {
+            names.leads(&domain.host.clone(), &[SERVER]);
+            let id = world.act(domain).await.id;
+            world.finish().await;
+            row(&world, &id).await.1
+        };
+
+        let hidden = deployed("hidden", "").await;
+        let check = added(CreateDomain::new(&hidden, "hidden.test")).await;
+        assert!(!check.ready);
+        let problem = check.problem.unwrap();
+        assert!(problem.contains("no page that visitors can open"), "{problem}");
+
+        let shop = deployed("shop", "    expose: [80]\n").await;
+        let mut wrong = CreateDomain::new(&shop, "wrong.test");
+        wrong.port = Some(90);
+        let problem = added(wrong).await.problem.unwrap();
+        assert!(problem.contains("port 90") && problem.contains("web (80)"), "{problem}");
+        let mut right = CreateDomain::new(&shop, "right.test");
+        right.port = Some(80);
+        assert_eq!(added(right).await.problem, None);
+        assert_eq!(added(CreateDomain::new(&shop, "any.test")).await.problem, None);
     });
 }
 
