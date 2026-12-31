@@ -1,8 +1,8 @@
 import { Link, useNavigate } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import type { Deploy } from '../../api/schema'
 import { Button, Empty, Load } from '../../ui'
+import { useNow } from '../../ui/now'
 import { useRefresh } from '../projects/data'
 import { useDeploys, useService } from './data'
 import { ago, isRunning, lasted, type Look, statusOf, summaryOf } from './words'
@@ -25,16 +25,6 @@ export function Status({ deploy, announce }: { deploy: Deploy; announce?: boolea
       {word}
     </span>
   )
-}
-
-/** The time now, which moves on by itself. */
-function useNow(every: number) {
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), every)
-    return () => clearInterval(timer)
-  }, [every])
-  return now
 }
 
 /** Its commit, when it began and how long it took. */

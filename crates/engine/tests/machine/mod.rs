@@ -70,6 +70,8 @@ impl Machine {
         let (publish, socket) =
             (format!("127.0.0.1:{port}:22"), format!("{}:/var/run/docker.sock", second_docker()));
         let mut args = vec!["run", "-d", "--name", &machine.name, "-p", &publish, "-v", &socket];
+        // For the firewall of its own network.
+        args.push("--cap-add=NET_ADMIN");
         args.extend(volumes.iter().flat_map(|volume| ["-v", volume]));
         args.push(MACHINE);
         args.extend(options.iter().flat_map(|option| ["-o", option]));
