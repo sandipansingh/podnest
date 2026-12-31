@@ -27,7 +27,7 @@ use podnest_integrations::{git::GitHost, network::Reach};
 
 use crate::{
     Engine,
-    build::{Commit, differ, is_between, newest, says_skip},
+    build::{Commit, differ, history as commits_until, newest, says_skip},
     deploy::source::{address, fitting_tags, followed, no_tag, reach},
     work::{Every, Handler},
 };
@@ -159,12 +159,17 @@ async fn to_deploy(
         // A commit that is not to be deployed may have been pushed just after one that is.
         let Some(old) = &old else { return Ok(None) };
         let mut found = None;
-        for id in push.commit.iter().chain(&push.earlier) {
-            if *id != newest.id
-                && !history.has(id)
+        let mut others: Vec<&String> = push.commit.iter().chain(&push.earlier).collect();
+        others.retain(|id| **id != newest.id && !history.has(id));
+        if others.is_empty() {
+            return Ok(None);
+        }
+        let on_branch = commits_until(url, &newest.id, reach).await?;
+        for id in others {
+            if on_branch.contains(id)
                 && !skips(id).await
                 // The message of an old push can come again, and must not bring back what was before.
-                && is_between(url, old, id, &newest.id, reach).await?
+                && commits_until(url, id, reach).await?.contains(old)
             {
                 found = Some(Commit { id: id.clone(), ..newest });
                 break;

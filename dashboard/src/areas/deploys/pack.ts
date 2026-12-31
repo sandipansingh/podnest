@@ -17,23 +17,37 @@ export function withoutTop(files: Picked[]): { name?: string; files: Picked[] } 
 }
 
 /** Never belongs on a server. The same as in `podnest up`. */
-export const SKIPPED = ['.git', '.podnest', 'node_modules', '.DS_Store']
+const SKIPPED = ['.git', '.podnest', 'node_modules', '.ds_store']
 const RULES = ['.gitignore', '.podnestignore']
 
-const isSecret = (name: string) => name === '.env' || /^\.env\..*local$/.test(name)
+const isSecret = (name: string) => /^\.env(\..*local)?$/i.test(name)
+/** Goes along, but may hold more than its owner thinks. */
+const mayBeSecret = (name: string) => /^\.env\.(?!example|sample|template)/i.test(name)
+
+/** Whether a file is in one of the places that never belong on a server, or is one. */
+export const isSkipped = (path: string) =>
+  path.split('/').some((part) => SKIPPED.includes(part.toLowerCase()))
 
 const folderOf = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
 
-/** Leaves out what `podnest up` leaves out. `secrets` are files that a person may miss. */
-export async function choose(all: Picked[]): Promise<{ files: Picked[]; secrets: string[] }> {
-  const useful = all.filter(({ path }) => !path.split('/').some((part) => SKIPPED.includes(part)))
+export type Chosen = {
+  files: Picked[]
+  /** Left out, and a person may miss them. */
+  secrets: string[]
+  /** Not left out, and a person may want to know. */
+  noted: string[]
+}
+
+/** Leaves out what `podnest up` leaves out. */
+export async function choose(all: Picked[]): Promise<Chosen> {
+  const useful = all.filter(({ path }) => !isSkipped(path))
   const rules = new Map<string, Ignore>()
   // The second one is read last, so it wins.
   for (const name of RULES) {
     for (const { path, file } of useful) {
       if (path !== folderOf(path) + name) continue
       const folder = folderOf(path)
-      if (!rules.has(folder)) rules.set(folder, ignore())
+      if (!rules.has(folder)) rules.set(folder, ignore({ ignorecase: false }))
       rules.get(folder)!.add(await file.text())
     }
   }
@@ -56,10 +70,13 @@ export async function choose(all: Picked[]): Promise<{ files: Picked[]; secrets:
   }
 
   const kept = useful.filter(({ path }) => !isIgnored(path))
-  const secret = ({ path }: Picked) => isSecret(path.slice(folderOf(path).length))
+  const nameOf = ({ path }: Picked) => path.slice(folderOf(path).length)
+  const secret = (one: Picked) => isSecret(nameOf(one))
+  const files = kept.filter((one) => !secret(one))
   return {
-    files: kept.filter((one) => !secret(one)).toSorted((a, b) => (a.path < b.path ? -1 : 1)),
+    files: files.toSorted((a, b) => (a.path < b.path ? -1 : 1)),
     secrets: useful.filter(secret).map(({ path }) => path),
+    noted: files.filter((one) => mayBeSecret(nameOf(one))).map(({ path }) => path),
   }
 }
 

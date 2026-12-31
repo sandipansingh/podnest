@@ -112,10 +112,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
     onError: (error) => {
       if (error instanceof ApiError && MORE.includes(error.field ?? '')) setMore(true)
     },
-    onSuccess: async ({ id, failed }) => {
-      if (!failed) await navigate({ to: appPage(id) })
-      await refresh()
-    },
+    onSuccess: () => void refresh(),
   })
   const repos = api.useQuery(
     'get',
@@ -161,7 +158,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
     const settings = Object.fromEntries(
       Object.entries(settingsOf(form)).filter(([, value]) => value !== null),
     ) as unknown as Plan['app']['settings']
-    create.mutate({
+    const plan: Plan = {
       app: {
         environment_id,
         kind: 'app',
@@ -172,6 +169,12 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
       },
       vars,
       deploy: deploy?.dataset.deploy !== 'no',
+    }
+    create.mutate(plan, {
+      // Here, so that nobody who has left this page is taken away from another one.
+      onSuccess: ({ id, failed }) => {
+        if (!failed) void navigate({ to: appPage(id) })
+      },
     })
   }
 

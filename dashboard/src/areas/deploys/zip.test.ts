@@ -17,8 +17,47 @@ test('a zip gives its files, without what a Mac adds', async () => {
   ])
 })
 
+/** The zip above with other bytes. `part` finds the place, and `at` counts from there. */
+function changed(part: string, at: number, to: number[]) {
+  const all = bytes()
+  const start = String.fromCharCode(...all).indexOf(part)
+  expect(start).toBeGreaterThan(-1)
+  all.set(to, start + at)
+  return file(all)
+}
+/** The list at the end tells about each file. This finds the entry of the stored one. */
+const listed = (() => {
+  const text = String.fromCharCode(...bytes())
+  return text.lastIndexOf('PK\x01\x02', text.lastIndexOf('site/run.sh'))
+})()
+const inList = (at: number, to: number[]) => {
+  const all = bytes()
+  all.set(to, listed + at)
+  return file(all)
+}
+
 test('what is not a whole zip is refused in words', async () => {
   const damaged = /damaged/
   await expect(unzip(file(bytes().slice(0, 60)))).rejects.toThrow(damaged)
   await expect(unzip(new File(['not a zip'], 'a.zip'))).rejects.toThrow(damaged)
+  // One letter of a file, and a size that is too small.
+  await expect(unzip(changed('#!/bin/sh', 2, [65]))).rejects.toThrow(damaged)
+  await expect(unzip(inList(20, [3]))).rejects.toThrow(damaged)
+  await expect(unzip(inList(24, [3]))).rejects.toThrow(damaged)
+})
+
+test('a zip that is too big unpacked is refused before it is unpacked', async () => {
+  await expect(unzip(inList(24, [0, 0, 0, 0x50]))).rejects.toThrow(/too big/)
+})
+
+test('links and names that lead out are refused', async () => {
+  await expect(unzip(inList(40, [0xff, 0xa1]))).rejects.toThrow(/link/)
+  const name = (text: string) =>
+    inList(
+      46,
+      [...text].map((one) => one.charCodeAt(0)),
+    )
+  await expect(unzip(name('../'))).rejects.toThrow(/leads out/)
+  await expect(unzip(name('/'))).rejects.toThrow(/leads out/)
+  expect((await unzip(name('./te/')))[1]!.path).toBe('te/run.sh')
 })

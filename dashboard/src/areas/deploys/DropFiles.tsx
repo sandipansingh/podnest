@@ -2,11 +2,11 @@ import { FileArchive, FolderUp, FolderCheck, LoaderCircle } from 'lucide-react'
 import { type ComponentProps, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Button, Problem } from '../../ui'
 import { ofDrop, ofField } from './dropped'
-import { choose, type Picked, withoutTop } from './pack'
+import { choose, type Chosen, type Picked, withoutTop } from './pack'
 import { unzip } from './zip'
 
 /** Files that are ready to be sent. */
-export type Ready = { name: string; files: Picked[]; secrets: string[] }
+export type Ready = Chosen & { name: string }
 
 async function prepare(all: Picked[]): Promise<Ready> {
   const zip = all.length === 1 && /\.zip$/i.test(all[0]!.path) ? all[0]!.file : undefined
@@ -21,6 +21,10 @@ const sizeOf = (files: Picked[]) => {
   const bytes = files.reduce((sum, { file }) => sum + file.size, 0)
   return bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} KB` : `${(bytes / 1e6).toFixed(1)} MB`
 }
+
+/** The first names, so that a long list stays one line. */
+const some = (names: string[]) =>
+  names.slice(0, 3).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '')
 
 type Props = {
   ready: Ready | undefined
@@ -81,6 +85,13 @@ export function DropFiles({ ready, change, part }: Props) {
     window.addEventListener('dragleave', leave, { signal })
     return () => stop.abort()
   }, [])
+  useEffect(() => {
+    if (!sending) return
+    // Closing the page would end the upload.
+    const ask = (event: Event) => event.preventDefault()
+    window.addEventListener('beforeunload', ask)
+    return () => window.removeEventListener('beforeunload', ask)
+  }, [sending])
   const Sign = reading ? LoaderCircle : ready ? FolderCheck : over ? FileArchive : FolderUp
 
   return (
@@ -110,7 +121,7 @@ export function DropFiles({ ready, change, part }: Props) {
                   : 'Starting the deploy…'
                 : ready
                   ? `${ready.files.length} ${ready.files.length === 1 ? 'file' : 'files'}, ${sizeOf(ready.files)}`
-                  : 'Up to 500 MB. What your .gitignore names stays here.'}
+                  : 'Choose the folder that holds your .gitignore, and what it names stays here. Up to 500 MB.'}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -135,10 +146,14 @@ export function DropFiles({ ready, change, part }: Props) {
       </div>
       {ready && ready.secrets.length > 0 && (
         <p className="text-muted wrap-anywhere">
-          {ready.secrets.slice(0, 3).join(', ')}
-          {ready.secrets.length > 3 && ` and ${ready.secrets.length - 3} more`}{' '}
-          {ready.secrets.length > 1 ? 'stay' : 'stays'} on this computer. Add what the app needs
-          under Env vars.
+          {some(ready.secrets)} {ready.secrets.length > 1 ? 'stay' : 'stays'} on this computer. Add
+          what the app needs under Env vars.
+        </p>
+      )}
+      {ready && ready.noted.length > 0 && (
+        <p className="text-muted wrap-anywhere">
+          {some(ready.noted)} {ready.noted.length > 1 ? 'are' : 'is'} sent with the other files. Do
+          not send passwords this way: Env vars keep them secret.
         </p>
       )}
       <Problem error={problem} />

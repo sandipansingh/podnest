@@ -30,6 +30,20 @@ test('what never belongs on a server stays here', async () => {
   expect(secrets).toEqual(['.env', 'web/.env.local'])
 })
 
+test('upper and lower case matter in rules, but not for what must stay here', async () => {
+  const { files, secrets, noted } = await choose([
+    picked('.gitignore', 'Build\n'),
+    picked('build/a.js'),
+    picked('.Git/config'),
+    picked('.ENV'),
+    picked('.env.production'),
+    picked('.env.example'),
+  ])
+  expect(paths(files)).toEqual(['.env.example', '.env.production', '.gitignore', 'build/a.js'])
+  expect(secrets).toEqual(['.ENV'])
+  expect(noted).toEqual(['.env.production'])
+})
+
 test('.gitignore and .podnestignore count, also in folders further down', async () => {
   const { files } = await choose([
     picked('.gitignore', 'dist/\n*.log\n!keep.log\n'),

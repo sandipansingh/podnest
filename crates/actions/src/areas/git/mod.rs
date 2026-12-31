@@ -10,10 +10,14 @@ use podnest_db::{
     entities::{connections, jobs, sources},
     kinds::{JobState, SourceKind},
     queue::{self, JobKind, NewJob},
-    sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, IntoActiveModel,
+        QueryFilter,
+    },
+    values::Json,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{Actor, Change, Cx, areas::services::Found, record};
 
@@ -35,8 +39,28 @@ pub struct PushJob {
     pub tries: usize,
     /// The commits of pushes that this one replaced while they waited, the newest first. One of them
     /// is deployed if the newest commit says that it is not to be.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub earlier: Vec<String>,
+}
+
+impl PushJob {
+    /// Keeps the commits of a push that gives way to this one.
+    fn remember(&mut self, other: Self) {
+        for commit in other.commit.into_iter().chain(other.earlier) {
+            if self.commit.as_ref() != Some(&commit)
+                && !self.earlier.contains(&commit)
+                && self.earlier.len() < MOST_EARLIER
+            {
+                self.earlier.push(commit);
+            }
+        }
+    }
+}
+
+fn payload(push: &PushJob) -> Result<Value> {
+    let mut payload = serde_json::to_value(push).internal()?;
+    payload["handler"] = json!(HANDLER);
+    Ok(payload)
 }
 
 /// A push that a Git host told about, with its signature checked.
@@ -164,20 +188,23 @@ pub async fn enqueue(tx: &WriteTx, server_id: &str, push: &PushJob, run_at_ms: i
     let waits = waits.one(&**tx).await?;
     let mut push = push.clone();
     if let Some(job) = waits {
-        let before: PushJob = serde_json::from_value(job.payload.0).internal()?;
-        if push.commit.is_none() || push.tries > 0 && before.commit.is_some() {
+        let mut before: PushJob = serde_json::from_value(job.payload.0.clone()).internal()?;
+        if push.commit.is_none() {
             return Ok(());
         }
-        push.earlier.extend(before.commit.into_iter().chain(before.earlier));
-        push.earlier.retain(|one| push.commit.as_ref() != Some(one));
-        push.earlier.truncate(MOST_EARLIER);
+        if push.tries > 0 && before.commit.is_some() {
+            before.remember(push);
+            let mut job: jobs::ActiveModel = job.into_active_model();
+            job.payload = Set(Json(payload(&before)?));
+            job.update(&**tx).await?;
+            return Ok(());
+        }
+        push.remember(before);
     }
     queue::cancel_waiting(tx, &group).await?;
-    let mut payload = serde_json::to_value(&push).internal()?;
-    payload["handler"] = json!(HANDLER);
     let job = NewJob {
         kind: JobKind::Check,
-        payload,
+        payload: payload(&push)?,
         server_id: server_id.to_owned(),
         group_key: Some(group),
         run_at_ms,

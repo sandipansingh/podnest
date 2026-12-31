@@ -124,7 +124,7 @@ pub async fn commits(url: &Secret, branch: Option<&str>, reach: Reach) -> Result
 }
 
 /// This commit and all before it.
-async fn history(url: &Secret, newest: &str, reach: Reach) -> Result<HashSet<String>> {
+pub async fn history(url: &Secret, newest: &str, reach: Reach) -> Result<HashSet<String>> {
     let remote = Remote::parse(url)?;
     let folder = tempfile::tempdir()?;
     let git = Git::new(&remote, folder.path(), reach).await?;
@@ -198,18 +198,6 @@ pub async fn says_skip(url: &Secret, commit: &str, reach: Reach) -> Result<bool>
     tokio::time::timeout(LONGEST_LIST, steps)
         .await
         .map_err(|_| Error::invalid("source", "Reading a commit took over a minute."))?
-}
-
-/// Whether `commit` came after `old`, and `newest` holds it.
-pub async fn is_between(
-    url: &Secret,
-    old: &str,
-    commit: &str,
-    newest: &str,
-    reach: Reach,
-) -> Result<bool> {
-    Ok(history(url, newest, reach).await?.contains(commit)
-        && history(url, commit, reach).await?.contains(old))
 }
 
 /// An empty repository without files, which only knows where the other one is.

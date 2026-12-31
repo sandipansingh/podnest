@@ -1,4 +1,4 @@
-import { type Picked, SKIPPED } from './pack'
+import { isSkipped, type Picked } from './pack'
 
 /** What a file field gives, for files and for a whole folder. */
 export const ofField = (files: FileList): Picked[] =>
@@ -13,13 +13,12 @@ export function ofDrop(dropped: DataTransfer): Promise<Picked[]> {
   return walk(entries)
 }
 
-async function walk(entries: FileSystemEntry[]): Promise<Picked[]> {
-  const found: Picked[] = []
+async function walk(entries: FileSystemEntry[], found: Picked[] = []): Promise<Picked[]> {
   for (const entry of entries) {
     // Not even looked into, because node_modules can hold a hundred thousand files.
-    if (SKIPPED.includes(entry.name)) continue
+    if (isSkipped(entry.name)) continue
     if (entry.isDirectory) {
-      found.push(...(await walk(await inside(entry as FileSystemDirectoryEntry))))
+      await walk(await inside(entry as FileSystemDirectoryEntry), found)
     } else {
       const file = await new Promise<File>((done, failed) =>
         (entry as FileSystemFileEntry).file(done, failed),
