@@ -1,6 +1,7 @@
 //! Services: apps, databases, Compose stacks and one-click services, with their settings.
 
 mod logs;
+mod volumes;
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -24,7 +25,7 @@ use podnest_actions::{
 use podnest_core::{Error, Secret, created_at_ms};
 use podnest_db::{
     entities::{env_vars, services},
-    kinds::{ScopeType, ServiceKind, VolumeKind},
+    kinds::{ScopeType, ServiceKind},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize};
@@ -164,31 +165,6 @@ pub struct EditDomain {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct Volume {
-    pub id: String,
-    pub name: String,
-    pub mount_path: String,
-    pub kind: VolumeKind,
-    pub deleted_at: Option<i64>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct NewVolume {
-    pub name: String,
-    pub mount_path: String,
-    pub kind: VolumeKind,
-    /// Only for a file
-    pub content: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct EditVolume {
-    pub name: Option<String>,
-    pub mount_path: Option<String>,
-    pub content: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct FileEntry {
     pub path: String,
     pub folder: bool,
@@ -215,7 +191,7 @@ pub struct Usage {
 pub fn routes() -> Routes {
     let base = "/services/{id}";
     let at = |end: &str| format!("{base}{end}");
-    Routes::new()
+    volumes::add(Routes::new())
         .read(routes!(list))
         .read(routes!(read))
         .read(routes!(logs::logs))
@@ -236,7 +212,6 @@ pub fn routes() -> Routes {
         .change::<ChangeEnvVar>(routes!(change_env_var))
         .change::<DeleteEnvVar>(routes!(delete_env_var))
         .planned(later::crud::<Domain, NewDomain, EditDomain>(&at("/domains"), "domains"))
-        .planned(later::crud::<Volume, NewVolume, EditVolume>(&at("/volumes"), "volumes"))
         .planned([
             later::list::<FileEntry>(&at("/files"), "Files in a folder of the service"),
             later::change::<NewFile, Id>(Method::POST, &at("/files"), "Upload a file"),
