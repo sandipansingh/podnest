@@ -177,6 +177,11 @@ function Row({ app, domain, all, mayAdd, mayChange, mayRemove }: RowProps) {
           </p>
         </Confirm>
       )}
+      {domain.problem && (
+        <p className="rounded-sm bg-failed-bg px-3 py-2 break-words text-failed">
+          {domain.problem}
+        </p>
+      )}
       {state.step !== 'done' && <DomainHelp domain={domain} step={state.step} tunnel={tunnel} />}
       {offerTwin && (
         <div className="flex flex-wrap items-center gap-3">
