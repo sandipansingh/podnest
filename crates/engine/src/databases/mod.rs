@@ -206,19 +206,18 @@ impl Databases {
             (Wanted::Stopped, Some(state)) => self.host.stop(&state.id, GRACE).await,
             (Wanted::Gone | Wanted::Stopped, None) => Ok(()),
             (Wanted::Running, state) => {
-                let state = match state {
-                    // Such as after going back to a volume that knows only an older password. Nobody may
-                    // use that one, so the change comes before the network.
-                    Some(state)
-                        if rows.database.next_password_sealed.is_some()
-                            && !rows.is_current(&state)
-                            && !rows.is_too_open(&state) =>
-                    {
-                        self.start_alone(service_id).await?;
-                        self.change_password(&mut rows).await?;
-                        self.host.state(&rows.service.slug).await?
-                    }
-                    state => state,
+                // Such as after going back to a volume that knows only an older password. Nobody may use
+                // that one, so the change comes before the network.
+                let is_closed = match &state {
+                    Some(state) => !rows.is_current(state) && !rows.is_too_open(state),
+                    None => rows.volume.marker_id.is_some(),
+                };
+                let state = if rows.database.next_password_sealed.is_some() && is_closed {
+                    self.start_alone(service_id).await?;
+                    self.change_password(&mut rows).await?;
+                    self.host.state(&rows.service.slug).await?
+                } else {
+                    state
                 };
                 self.run(&mut rows, state).await?;
                 if rows.database.next_password_sealed.is_some() {

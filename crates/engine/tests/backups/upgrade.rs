@@ -398,3 +398,42 @@ async fn what_an_app_saves_during_an_update_is_not_lost() {
     assert!(lost.is_empty(), "lost {lost:?} of {}", confirmed.len());
     println!("{} saved, {at_the_end} of them until the update was done", confirmed.len());
 }
+
+/// The old volume knows only the old password. Killed on the way back, there may be no container left
+/// that shows it.
+#[tokio::test]
+async fn an_older_password_never_gets_a_network() {
+    let (_folder, db) = one_db().await;
+    let mut shop = Shop::of_version(db, &POSTGRES, Some("17")).await;
+    shop.write("first");
+    shop.run(shop.to("18")).await;
+    assert_eq!(shop.work_on_all().await, None);
+    shop.run(SetPassword::new(&*shop.service, Some(Secret::from(NEW_PASSWORD))).unwrap()).await;
+    assert_eq!(shop.work_on_all().await, None);
+    shop.password = NEW_PASSWORD;
+
+    let (service, ..) = shop.saved().await;
+    let back = way_back(shop.engine.cx.db.read(), &service).await.unwrap().unwrap();
+    shop.run(GoBackToVersion { id: shop.service.clone(), volume_id: back.volume_id }).await;
+    docker(&["rm", "-f", &shop.name]).unwrap();
+    let since = docker(&["info", "-f", "{{.SystemTime}}"]).unwrap();
+    assert_eq!(shop.work_on_all().await, None);
+    shop.holds("first");
+
+    let until = docker(&["info", "-f", "{{.SystemTime}}"]).unwrap();
+    let events = |filters: [&str; 2], format: &str| {
+        let [one, two] = filters;
+        let (since, until) = (since.trim(), until.trim());
+        let times = ["events", "--since", since, "--until", until, "--format", format];
+        docker(&[&times[..], &["--filter", one, "--filter", two]].concat()).unwrap()
+    };
+    let name = format!("container={}", shop.name);
+    let made = events(["event=create", &name], "{{.Actor.ID}}");
+    let first = made.lines().next().unwrap();
+    let networks = events(
+        ["type=network", "event=connect"],
+        "{{.Actor.Attributes.container}} {{.Actor.Attributes.name}}",
+    );
+    let network = networks.lines().find_map(|line| line.strip_prefix(first)).unwrap();
+    assert_eq!(network.trim(), "none");
+}
