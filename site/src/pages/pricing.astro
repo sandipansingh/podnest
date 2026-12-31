@@ -2,6 +2,7 @@
 import Site from '../layouts/Site.astro';
 import PageTop from '../components/site/PageTop.astro';
 import Icon from '../components/site/Icon.astro';
+import Go from '../components/site/Go.astro';
 import Cta from '../components/site/Cta.astro';
 import { REPO } from '../data/site';
 const inside = ['Any number of apps, databases and servers', 'Any number of people and teams', 'Company login with SAML and OIDC, and SCIM', 'Your own roles, limits and the full history', 'Backups that are restored as a test', 'Several servers and previews', 'Your own name, logo and colors', 'API, command line, SDK, Terraform and MCP'];
@@ -15,7 +16,7 @@ const faq = [
 <Site title="Pricing: Podnest is free" description="One edition with every feature, for $0. You pay only for your own server.">
   <PageTop label="Pricing" tone="green" title={['One price:', 'nothing.']} center>One edition with every feature. You pay only for your own server.</PageTop>
   <section class="part tight"><div class="wrap narrow"><div class="glow" style="--a: var(--tone-green)" data-in><div class="panel price">
-    <div><h2>Podnest</h2><p class="sum">$0</p><p>for ever, on your own server</p><a class="btn solid" href={REPO}>View on GitHub<Icon name="chevron-right" /></a></div>
+    <div><h2>Podnest</h2><p class="sum">$0</p><p>for ever, on your own server</p><a class="btn solid" href={REPO}>View on GitHub<Go /></a></div>
     <ul>{inside.map((line) => <li><Icon name="check" size={14} />{line}</li>)}</ul>
   </div></div></div></section>
   <section class="part"><div class="wrap two faq"><div class="head"><h2 class="title" style="margin: 0">Questions</h2></div><div data-in>{faq.map(([question, answer]) => <details name="faq"><summary>{question}<Icon name="plus" /></summary><p>{answer}</p></details>)}</div></div></section>

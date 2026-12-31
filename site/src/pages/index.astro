@@ -4,6 +4,8 @@ import { Code } from 'astro:components';
 import Site from '../layouts/Site.astro';
 import Head from '../components/site/Head.astro';
 import Icon from '../components/site/Icon.astro';
+import CopyIcon from '../components/site/CopyIcon.astro';
+import Go from '../components/site/Go.astro';
 import Mark from '../components/site/Mark.astro';
 import { BETA, RELEASED, REPO } from '../data/site';
 import { services as tested } from '../data/services';
@@ -16,7 +18,7 @@ import database from '../assets/shots/database.webp';
 import server from '../assets/shots/server.webp';
 
 const SERVICES = tested.length;
-const command = RELEASED ? 'curl -fsSL https://podnest.dev/install.sh | sh' : `git clone ${REPO}`;
+const command = RELEASED ? 'curl -fsSL https://podnest.dev/install.sh | sudo bash' : `git clone ${REPO}`;
 
 const stack = [
   ['siNextdotjs', 'Next.js'], ['siReact', 'React'], ['siVuedotjs', 'Vue'], ['siSvelte', 'Svelte'], ['siAstro', 'Astro'],
@@ -110,14 +112,14 @@ const around = ['siNodedotjs', 'siPython', 'siGo', 'siRust', 'siPhp', 'siDocker'
   <section class="hero" id="top">
     <div class="scan" aria-hidden="true"></div>
     <div class="hero-in">
-      <a class="pill up" href="/docs/status/"><b>{RELEASED ? 'Beta' : 'Soon'}</b>{RELEASED ? 'The public beta is out' : `Public beta on ${BETA}`}<Icon name="chevron-right" size={14} /></a>
+      <a class="pill up" href="/docs/status/"><b>{RELEASED ? 'Beta' : 'Soon'}</b>{RELEASED ? 'The public beta is out' : `Public beta on ${BETA}`}<Go /></a>
       <h1 class="up" style="--d: 80ms"><span class="sr">Deploy every app on your own server</span><span aria-hidden="true">Deploy every <span class="swap" data-swap="app,database,agent,website,side project">app</span><br />on your own server</span></h1>
       <p class="up" style="--d: 160ms">Push to Git, and Podnest builds your app, gives it HTTPS and puts it live. Free and open source, with nothing held back for a paid plan.</p>
       <div class="actions up" style="--d: 240ms">
-        <a class="btn solid" href={RELEASED ? '/docs/get-started/install/' : REPO}>{RELEASED ? 'Get started' : 'Follow on GitHub'}<Icon name="chevron-right" /></a>
+        <a class="btn solid" href={RELEASED ? '/docs/get-started/install/' : REPO}>{RELEASED ? 'Get started' : 'Follow on GitHub'}<Go /></a>
         <a class="btn line" href="/docs/how-it-works/">See how it works</a>
       </div>
-      <div class="command up" style="--d: 240ms"><span aria-hidden="true">$</span><code>{command}</code><i class="caret" aria-hidden="true"></i><button type="button" data-copy={command} aria-label="Copy the command"><Icon name="copy" /></button></div>
+      <div class="command up" style="--d: 240ms"><span aria-hidden="true">$</span><code>{command}</code><i class="caret" aria-hidden="true"></i><button type="button" data-copy={command} aria-label="Copy the command"><CopyIcon /></button></div>
       {!RELEASED && <p class="note up" style="--d: 300ms">Nothing to install yet. You can already read and run the code.</p>}
     </div>
     <div class="wrap window up" style="--d: 360ms">
@@ -168,7 +170,7 @@ const around = ['siNodedotjs', 'siPython', 'siGo', 'siRust', 'siPhp', 'siDocker'
           <div><dt>Previews</dt><dd>An own address for a pull request.</dd></div>
           <div><dt>Before going live</dt><dd>Run a migration first, stop if it fails.</dd></div>
         </dl>
-        <a class="more" href="/features/deploys/" data-in>More about deploys<Icon name="arrow-right" /></a>
+        <a class="more" href="/features/deploys/" data-in>More about deploys<Go /></a>
         <div class="chips" data-in><span>Works with</span>{[['siGithub', 'GitHub'], ['siGitlab', 'GitLab'], ['siBitbucket', 'Bitbucket'], ['siGitea', 'Gitea'], ['siForgejo', 'Forgejo']].map(([of, name]) => <b><Mark of={of} size={14} />{name}</b>)}</div>
       </div>
       <div class="glow" style="--a: var(--tone-blue)" data-in>
@@ -238,7 +240,7 @@ const around = ['siNodedotjs', 'siPython', 'siGo', 'siRust', 'siPhp', 'siDocker'
   <section class="part" id="code">
     <div class="lines r" aria-hidden="true"></div>
     <div class="wrap">
-      <div class="head-row"><Head label="As code" tone="pink" title={['Prefer a file', 'to a button?']}>The dashboard uses the same API that you get. Work from a file, the terminal, Terraform, TypeScript or an AI.</Head><a class="btn line" href={REPO}>View on GitHub<Icon name="arrow-right" /></a></div>
+      <div class="head-row"><Head label="As code" tone="pink" title={['Prefer a file', 'to a button?']}>The dashboard uses the same API that you get. Work from a file, the terminal, Terraform, TypeScript or an AI.</Head><a class="btn line" href={REPO}>View on GitHub<Go /></a></div>
       <div class="codes" data-tabs="6500" style="--a: var(--tone-pink)" data-in>
         <div class="code-list" role="tablist" aria-label="Tools">{tools.map((tool, i) => <button type="button" role="tab" id={`tool-${i}`} aria-controls={`tool-panel-${i}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1}><b>{tool.name}</b><span>{tool.about}</span><i></i></button>)}</div>
         <div class="code-view">{tools.map((tool, i) => (
@@ -278,7 +280,7 @@ const around = ['siNodedotjs', 'siPython', 'siGo', 'siRust', 'siPhp', 'siDocker'
           <div><dt>Plain Compose</dt><dd>Read what runs, and change it.</dd></div>
           <div><dt>From the community</dt><dd>Based on the lists of Dokploy and Coolify, with credit.</dd></div>
         </dl>
-        <a class="more" href="/templates/" data-in>See all services<Icon name="arrow-right" /></a>
+        <a class="more" href="/templates/" data-in>See all services<Go /></a>
       </div>
       <div class="glow" style="--a: var(--tone-cyan)" data-in>
         <div class="panel shelf" data-shelf>
@@ -323,7 +325,7 @@ const around = ['siNodedotjs', 'siPython', 'siGo', 'siRust', 'siPhp', 'siDocker'
       <div class="head-row"><Head label="Platform" tone="white" title={['All of it,', 'without a price list.']}>One edition with everything in it. The features page says how far each part is.</Head>
         <div class="filter" role="group" aria-label="Show" data-filter><button type="button" aria-pressed="true" data-group="all">All</button>{Object.entries(groups).map(([name, tone]) => <button type="button" aria-pressed="false" data-group={name} style={`--a: var(--tone-${tone})`}><i></i>{name}</button>)}</div></div>
       <ul class="grid" data-in>{features.map(([group, name, about]) => <li data-group={group} style={`--a: var(--tone-${groups[group]})`}><p class="eyebrow">{group}</p><h3>{name}</h3><p>{about}</p></li>)}</ul>
-      <a class="more" href="/features/">All features<Icon name="arrow-right" /></a>
+      <a class="more" href="/features/">All features<Go /></a>
     </div>
   </section>
 
@@ -351,7 +353,7 @@ const around = ['siNodedotjs', 'siPython', 'siGo', 'siRust', 'siPhp', 'siDocker'
     <div class="last-in">
       <h2 class="title" data-roll aria-label="Bring your apps home"><span class="line" aria-hidden="true">Bring your</span><span class="line" aria-hidden="true">apps home</span></h2>
       <p data-in>{RELEASED ? 'One command on a fresh server, and you are ready for the first deploy.' : `The public beta comes on ${BETA}. Follow the repository to hear about it first.`}</p>
-      <a class="btn solid" data-in href={RELEASED ? '/docs/get-started/install/' : REPO}>{RELEASED ? 'Install Podnest' : 'Follow on GitHub'}<Icon name="chevron-right" /></a>
+      <a class="btn solid" data-in href={RELEASED ? '/docs/get-started/install/' : REPO}>{RELEASED ? 'Install Podnest' : 'Follow on GitHub'}<Go /></a>
     </div>
     <div class="dock" data-dock aria-hidden="true"><canvas></canvas></div>
   </section>
