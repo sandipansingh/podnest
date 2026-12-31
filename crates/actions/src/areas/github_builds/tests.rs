@@ -49,6 +49,7 @@ async fn waiting(db: Db) -> Waiting {
     let deploy = done(run(&cx, &team.owner, CreateDeploy::new(&service, None)).await.unwrap()).id;
 
     let row = find(&cx, &deploy).await;
+    let server = Found::find(cx.db.read(), &service).await.unwrap().service.server_id;
     let tx = cx.db.begin_write().await.unwrap();
     let mut change = row.clone().into_active_model();
     change.state = Set(DeployState::Building);
@@ -57,7 +58,7 @@ async fn waiting(db: Db) -> Waiting {
     let job = NewJob {
         kind: JobKind::Deploy,
         payload: json!({ "handler": "deploy", "deploy_id": deploy }),
-        server_id: "local".into(),
+        server_id: server,
         group_key: Some(deploy_group(&service)),
         run_at_ms: cx.clock.now_ms() + WAITS_MS,
     };
@@ -79,7 +80,7 @@ impl Waiting {
     async fn send(&self) -> Result<()> {
         let leave = || std::fs::write(self.folder.image(), "image");
         let event = "deploys.github_delivered";
-        answered(&self.cx, &Actor::system(), &self.folder, &self.deploy, event, leave).await
+        answered(&self.cx, &Actor::system("github"), &self.folder, &self.deploy, event, leave).await
     }
 }
 
@@ -91,7 +92,7 @@ async fn an_answer_wakes_the_deploy_and_counts_once() {
         let jobs = jobs::Entity::find().all(app.cx.db.read()).await.unwrap();
         let job = jobs.iter().find(|job| job.state == JobState::Waiting).unwrap();
         assert_eq!(job.run_at, app.cx.clock.now_ms());
-        assert!(matches!(app.send().await, Err(Error::Conflict(_))));
+        assert!(matches!(app.send().await, Err(Error::Conflict { .. })));
         let events = audit_events::Entity::find().all(app.cx.db.read()).await.unwrap();
         let sent = events.iter().filter(|event| event.action == "deploys.github_delivered");
         assert_eq!(sent.count(), 1);
@@ -109,7 +110,7 @@ async fn a_newer_deploy_ends_the_one_that_waits_for_github() {
         assert_eq!(old.state, DeployState::Canceled);
         assert_eq!(old.reason.as_deref(), Some("A newer deploy was started."));
         assert_eq!(find(&app.cx, &newer).await.state, DeployState::Queued);
-        assert!(matches!(app.send().await, Err(Error::Conflict(_))));
+        assert!(matches!(app.send().await, Err(Error::Conflict { .. })));
         assert!(!app.folder.image().exists());
     })
     .await;

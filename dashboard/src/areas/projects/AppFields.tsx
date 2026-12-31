@@ -23,6 +23,12 @@ export function AppFields({ settings = {}, error, builds }: Props) {
   return (
     <>
       {builds && <Build build={settings.build ?? { method: 'auto' }} error={error} />}
+      {builds && (
+        <Select label="Where to build" name="build_on" defaultValue={settings.build_on ?? 'server'}>
+          <option value="server">On this server</option>
+          <option value="github">On GitHub, which needs a GitHub connection</option>
+        </Select>
+      )}
       <Field
         label="Start command"
         name="start_command"
