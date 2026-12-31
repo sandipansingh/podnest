@@ -1,0 +1,6 @@
+---
+// Two icons in one place. The button gets data-done when the text is copied, and the check comes in.
+import Icon from './Icon.astro';
+const { size = 16 } = Astro.props;
+---
+<span class="copy-icon" aria-hidden="true"><Icon name="copy" size={size} /><Icon name="check" size={size} /></span>
