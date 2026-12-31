@@ -719,10 +719,11 @@
       "Challenge": {
         "properties": {
           "id": {
+            "description": "Send it back with the browser's answer, within 5 minutes.",
             "type": "string"
           },
           "options": {
-            "description": "For `navigator.credentials` in the browser"
+            "description": "For `navigator.credentials` in the browser. The binary fields are base64url text."
           }
         },
         "required": [
@@ -888,6 +889,38 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_RecoveryCodes": {
+        "allOf": [
+          {
+            "description": "For when the phone is lost. Each works once. Shown only now.",
+            "properties": {
+              "recovery_codes": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "recovery_codes"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_Value": {
         "allOf": [
           {},
@@ -906,14 +939,16 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
-      "Code": {
+      "CodeNeeded": {
+        "description": "The password was right, but a two-factor code is needed too.",
         "properties": {
-          "code": {
+          "ticket": {
+            "description": "For `POST /sign-in/two-factor`. It works for 5 minutes.",
             "type": "string"
           }
         },
         "required": [
-          "code"
+          "ticket"
         ],
         "type": "object"
       },
@@ -1829,6 +1864,22 @@
         ],
         "type": "object"
       },
+      "FirstCode": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "id": {
+            "description": "From `POST /me/two-factor`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code"
+        ],
+        "type": "object"
+      },
       "GoBack": {
         "properties": {
           "with_database": {
@@ -2070,21 +2121,6 @@
           "canceled"
         ],
         "type": "string"
-      },
-      "Joined": {
-        "properties": {
-          "team_id": {
-            "type": "string"
-          },
-          "user_id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "user_id",
-          "team_id"
-        ],
-        "type": "object"
       },
       "Limit": {
         "description": "Empty means no limit.",
@@ -2880,6 +2916,25 @@
           "name",
           "settings",
           "events"
+        ],
+        "type": "object"
+      },
+      "NewPasskey": {
+        "properties": {
+          "challenge_id": {
+            "type": "string"
+          },
+          "credential": {
+            "description": "What `navigator.credentials.create` gave."
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge_id",
+          "name",
+          "credential"
         ],
         "type": "object"
       },
@@ -3746,6 +3801,46 @@
         ],
         "type": "object"
       },
+      "Page_Passkey": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "last_used_at": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_Plan": {
         "properties": {
           "items": {
@@ -4256,6 +4351,57 @@
         ],
         "type": "object"
       },
+      "Page_Session": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "current": {
+                  "description": "The one you are using now.",
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "ip": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "last_seen_at": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "user_agent": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "last_seen_at",
+                "current"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_SsoConnection": {
         "properties": {
           "items": {
@@ -4414,12 +4560,8 @@
           "challenge_id": {
             "type": "string"
           },
-          "credential": {},
-          "name": {
-            "type": [
-              "string",
-              "null"
-            ]
+          "credential": {
+            "description": "What `navigator.credentials.get` gave."
           }
         },
         "required": [
@@ -4721,6 +4863,21 @@
         ],
         "type": "object"
       },
+      "RecoveryCodes": {
+        "description": "For when the phone is lost. Each works once. Shown only now.",
+        "properties": {
+          "recovery_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "recovery_codes"
+        ],
+        "type": "object"
+      },
       "Redirect": {
         "properties": {
           "url": {
@@ -4912,6 +5069,23 @@
           "service"
         ],
         "type": "string"
+      },
+      "SecondStep": {
+        "properties": {
+          "code": {
+            "description": "From the authenticator app, or a recovery code.",
+            "type": "string"
+          },
+          "ticket": {
+            "description": "From `POST /sign-in`. It works for 5 minutes.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "code"
+        ],
+        "type": "object"
       },
       "Server": {
         "description": "Other teams see a shared server too, but its address stays empty for them.",
@@ -5155,6 +5329,7 @@
       "Session": {
         "properties": {
           "current": {
+            "description": "The one you are using now.",
             "type": "boolean"
           },
           "id": {
@@ -5674,15 +5849,21 @@
       },
       "TwoFactor": {
         "properties": {
+          "id": {
+            "description": "Send it back with the first code, within 10 minutes.",
+            "type": "string"
+          },
           "secret": {
             "description": "For the authenticator app. Shown only this once.",
             "type": "string"
           },
           "url": {
+            "description": "The same as a link, for a QR code.",
             "type": "string"
           }
         },
         "required": [
+          "id",
           "secret",
           "url"
         ],
@@ -10384,17 +10565,21 @@
     },
     "/me/passkeys": {
       "get": {
-        "operationId": "get_me_passkeys",
+        "operationId": "list_my_passkeys",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -10408,39 +10593,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Passkey"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Passkey"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Your passkeys",
-        "x-podnest-planned": true
+        "summary": "Your passkeys"
       },
       "post": {
-        "operationId": "post_me_passkeys",
+        "operationId": "add_passkey",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -10456,7 +10618,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PasskeyAnswer"
+                "$ref": "#/components/schemas/NewPasskey"
               }
             }
           },
@@ -10467,26 +10629,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -10534,101 +10680,30 @@
           }
         },
         "summary": "Add a passkey",
-        "x-podnest-planned": true
+        "x-podnest-action": "me.add_passkey",
+        "x-podnest-permission": "me.update"
       }
     },
     "/me/passkeys/start": {
       "post": {
-        "operationId": "post_me_passkeys_start",
-        "parameters": [
-          {
-            "description": "Only show what would happen. The answer is then the one of 202.",
-            "in": "query",
-            "name": "plan",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
+        "operationId": "start_adding_passkey",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Challenge"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Challenge"
                 }
               }
-            },
-            "description": "OK"
-          },
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "change": {
-                      "description": "What a change does. Secret values are never in it.",
-                      "properties": {
-                        "after": {},
-                        "before": {},
-                        "warnings": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        }
-                      },
-                      "required": [
-                        "before",
-                        "after",
-                        "warnings"
-                      ],
-                      "type": "object"
-                    },
-                    "plan_id": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "change"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Nothing was done yet. A person has to approve it first."
+            }
           }
         },
-        "summary": "Start adding a passkey",
-        "x-podnest-planned": true
+        "summary": "Start adding a passkey"
       }
     },
     "/me/passkeys/{id}": {
       "delete": {
-        "operationId": "delete_me_passkeys_id",
+        "operationId": "remove_passkey",
         "parameters": [
           {
             "in": "path",
@@ -10653,26 +10728,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -10720,12 +10779,14 @@
           }
         },
         "summary": "Remove a passkey",
-        "x-podnest-planned": true
+        "x-podnest-action": "me.remove_passkey",
+        "x-podnest-permission": "me.update"
       }
     },
     "/me/password": {
       "post": {
-        "operationId": "post_me_password",
+        "description": "It ends your other sessions.",
+        "operationId": "change_my_password",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -10752,26 +10813,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -10819,22 +10864,27 @@
           }
         },
         "summary": "Change your password",
-        "x-podnest-planned": true
+        "x-podnest-action": "me.change_password",
+        "x-podnest-permission": "me.update"
       }
     },
     "/me/sessions": {
       "get": {
-        "operationId": "get_me_sessions",
+        "operationId": "list_my_sessions",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -10848,41 +10898,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Session"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Session"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Where you are signed in",
-        "x-podnest-planned": true
+        "summary": "Where you are signed in"
       }
     },
     "/me/sessions/{id}": {
       "delete": {
-        "operationId": "delete_me_sessions_id",
+        "operationId": "end_my_session",
         "parameters": [
           {
             "in": "path",
@@ -10907,26 +10934,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -10974,12 +10985,13 @@
           }
         },
         "summary": "Sign out somewhere else",
-        "x-podnest-planned": true
+        "x-podnest-action": "me.end_session",
+        "x-podnest-permission": "me.update"
       }
     },
     "/me/two-factor": {
       "delete": {
-        "operationId": "delete_me_two_factor",
+        "operationId": "disable_two_factor",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -10996,26 +11008,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -11063,99 +11059,29 @@
           }
         },
         "summary": "Stop using two-factor codes",
-        "x-podnest-planned": true
+        "x-podnest-action": "me.disable_two_factor",
+        "x-podnest-permission": "me.update"
       },
       "post": {
-        "operationId": "post_me_two_factor",
-        "parameters": [
-          {
-            "description": "Only show what would happen. The answer is then the one of 202.",
-            "in": "query",
-            "name": "plan",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
+        "description": "Nothing changes until the first code is confirmed.",
+        "operationId": "start_two_factor",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/TwoFactor"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/TwoFactor"
                 }
               }
-            },
-            "description": "OK"
-          },
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "change": {
-                      "description": "What a change does. Secret values are never in it.",
-                      "properties": {
-                        "after": {},
-                        "before": {},
-                        "warnings": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        }
-                      },
-                      "required": [
-                        "before",
-                        "after",
-                        "warnings"
-                      ],
-                      "type": "object"
-                    },
-                    "plan_id": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "change"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Nothing was done yet. A person has to approve it first."
+            }
           }
         },
-        "summary": "Start using two-factor codes",
-        "x-podnest-planned": true
+        "summary": "Start using two-factor codes"
       }
     },
     "/me/two-factor/confirm": {
       "post": {
-        "operationId": "post_me_two_factor_confirm",
+        "operationId": "confirm_two_factor",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -11171,7 +11097,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Code"
+                "$ref": "#/components/schemas/FirstCode"
               }
             }
           },
@@ -11182,26 +11108,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_RecoveryCodes"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -11248,8 +11158,84 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Switch them on with a first code",
-        "x-podnest-planned": true
+        "summary": "Switch two-factor codes on with a first code",
+        "x-podnest-action": "me.enable_two_factor",
+        "x-podnest-permission": "me.update"
+      }
+    },
+    "/me/two-factor/recovery-codes": {
+      "post": {
+        "description": "The old ones stop working.",
+        "operationId": "renew_recovery_codes",
+        "parameters": [
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_RecoveryCodes"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Make new recovery codes",
+        "x-podnest-action": "me.renew_recovery_codes",
+        "x-podnest-permission": "me.update"
       }
     },
     "/members": {
@@ -19095,6 +19081,15 @@
                 }
               }
             }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeNeeded"
+                }
+              }
+            }
           }
         },
         "summary": "Sign in with a password"
@@ -19119,7 +19114,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Joined"
+                  "$ref": "#/components/schemas/SignedIn"
                 }
               }
             }
@@ -19158,18 +19153,7 @@
     },
     "/sign-in/passkey": {
       "post": {
-        "operationId": "post_sign_in_passkey",
-        "parameters": [
-          {
-            "description": "Only show what would happen. The answer is then the one of 202.",
-            "in": "query",
-            "name": "plan",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
+        "operationId": "sign_in_passkey",
         "requestBody": {
           "content": {
             "application/json": {
@@ -19185,163 +19169,57 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/SignedIn"
                 }
               }
-            },
-            "description": "OK"
-          },
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "change": {
-                      "description": "What a change does. Secret values are never in it.",
-                      "properties": {
-                        "after": {},
-                        "before": {},
-                        "warnings": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        }
-                      },
-                      "required": [
-                        "before",
-                        "after",
-                        "warnings"
-                      ],
-                      "type": "object"
-                    },
-                    "plan_id": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "change"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Nothing was done yet. A person has to approve it first."
+            }
           }
         },
-        "summary": "Sign in with a passkey",
-        "x-podnest-planned": true
+        "summary": "Sign in with a passkey"
       }
     },
     "/sign-in/passkey/start": {
       "post": {
-        "operationId": "post_sign_in_passkey_start",
-        "parameters": [
-          {
-            "description": "Only show what would happen. The answer is then the one of 202.",
-            "in": "query",
-            "name": "plan",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
+        "operationId": "start_passkey_sign_in",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Challenge"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Challenge"
                 }
               }
-            },
-            "description": "OK"
+            }
+          }
+        },
+        "summary": "Start signing in with a passkey"
+      }
+    },
+    "/sign-in/two-factor": {
+      "post": {
+        "operationId": "sign_in_two_factor",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecondStep"
+              }
+            }
           },
-          "202": {
+          "required": true
+        },
+        "responses": {
+          "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "change": {
-                      "description": "What a change does. Secret values are never in it.",
-                      "properties": {
-                        "after": {},
-                        "before": {},
-                        "warnings": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        }
-                      },
-                      "required": [
-                        "before",
-                        "after",
-                        "warnings"
-                      ],
-                      "type": "object"
-                    },
-                    "plan_id": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "change"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/SignedIn"
                 }
               }
-            },
-            "description": "Nothing was done yet. A person has to approve it first."
+            }
           }
         },
-        "summary": "Start signing in with a passkey",
-        "x-podnest-planned": true
+        "summary": "Finish signing in with a two-factor code"
       }
     },
     "/sign-out": {
