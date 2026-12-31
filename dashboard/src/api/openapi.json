@@ -2520,6 +2520,10 @@
               "null"
             ]
           },
+          "fixing": {
+            "description": "Whether it is doing that now.",
+            "type": "boolean"
+          },
           "message": {
             "description": "What was found, for people.",
             "type": "string"
@@ -24547,9 +24551,10 @@
     },
     "/system/doctor/{name}/fix": {
       "post": {
-        "operationId": "post_system_doctor_name_fix",
+        "operationId": "fix_problem",
         "parameters": [
           {
+            "description": "The name of the finding",
             "in": "path",
             "name": "name",
             "required": true,
@@ -24572,26 +24577,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -24638,8 +24627,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Let Podnest fix a problem by itself",
-        "x-podnest-planned": true
+        "summary": "Fix a problem that `GET /system/doctor` found. The finding is `fixing` until it is done",
+        "x-podnest-action": "system.fix",
+        "x-podnest-permission": "system.update"
       }
     },
     "/system/health": {
