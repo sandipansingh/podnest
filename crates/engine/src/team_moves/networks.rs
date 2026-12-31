@@ -32,13 +32,17 @@ const KEY: &str = "team_move_network:";
 /// More ranges than this are never in use by others.
 const MOST_TRIES: usize = 256;
 
-/// How each container is joined: the other names it has, and which network its ports lead through.
+/// How each container is joined: the other names it has, the names it has for others, and which
+/// network its ports lead through.
 /// By server, and then by the ID of the container.
 type Joined = BTreeMap<String, BTreeMap<String, End>>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct End {
     aliases: Vec<String>,
+    /// As `name:other name`. In a Compose project each service finds the others by these.
+    #[serde(default)]
+    links: Vec<String>,
     priority: Option<i64>,
 }
 
@@ -144,6 +148,7 @@ async fn again(
             container: container.clone(),
             endpoint_config: Some(EndpointSettings {
                 aliases: Some(end.aliases.clone()),
+                links: Some(end.links.clone()),
                 gw_priority: end.priority,
                 ..Default::default()
             }),
@@ -203,8 +208,11 @@ async fn ends(docker: &Docker, name: &str) -> Result<BTreeMap<String, End>> {
         };
         let networks = container.network_settings.and_then(|one| one.networks).unwrap_or_default();
         let Some(end) = networks.get(name) else { continue };
-        let end =
-            End { aliases: end.aliases.clone().unwrap_or_default(), priority: end.gw_priority };
+        let end = End {
+            aliases: end.aliases.clone().unwrap_or_default(),
+            links: end.links.clone().unwrap_or_default(),
+            priority: end.gw_priority,
+        };
         all.insert(id, end);
     }
     Ok(all)
