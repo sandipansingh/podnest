@@ -309,6 +309,9 @@ impl Action for DeleteServer {
             // Otherwise the server would be paid for, and nobody would know of it.
             return Err(Error::conflict("This server is being ordered. Wait until that ended."));
         }
+        if is_going(tx, &self.id).await? {
+            return Err(Error::conflict("This server is being given back to its cloud."));
+        }
         // Those in the bin count too, because they can still come back.
         let main = services::Entity::find()
             .filter(services::Column::ServerId.eq(&self.id))

@@ -229,7 +229,18 @@ async fn only_a_known_order_is_given_back() {
         let jobs = jobs::Entity::find().all(cx.db.read()).await.unwrap();
         let handler = |job: &jobs::Model| job.payload.0["handler"] == super::cloud::REMOVE;
         assert_eq!(jobs.iter().filter(|job| handler(job)).count(), 1);
-        done(run(&cx, &team.owner, DeleteServer { id }).await);
+        // Without the server in the list, nobody would give it back.
+        let delete = || DeleteServer { id: id.clone() };
+        let error = run(&cx, &team.owner, delete()).await.unwrap_err();
+        assert!(error.public_message().contains("given back"), "{error}");
+        for job in jobs {
+            let mut job = job.into_active_model();
+            job.state = Set(JobState::Failed);
+            let tx = cx.db.begin_write().await.unwrap();
+            job.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        }
+        done(run(&cx, &team.owner, delete()).await);
         done(run(&cx, &team.owner, forget()).await);
     })
     .await;
