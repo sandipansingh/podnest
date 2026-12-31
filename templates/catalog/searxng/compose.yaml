@@ -13,6 +13,7 @@ services:
       SEARXNG_BIND_ADDRESS: ${SEARXNG_BIND_ADDRESS:-0.0.0.0}
       SEARXNG_SECRET: ${SERVICE_PASSWORD_SEARXNGSECRET}
       SEARXNG_VALKEY_URL: valkey://valkey:6379/0
+      GRANIAN_HOST: 0.0.0.0
     healthcheck:
       test:
         - CMD
