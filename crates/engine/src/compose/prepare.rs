@@ -64,6 +64,9 @@ pub(super) async fn prepare(
         let get =
             source::get(engine, found, from, row.commit_sha.as_deref(), known, &[], code.path());
         let commit = until(stop, get).await?;
+        for note in &commit.notes {
+            log.say(note).await;
+        }
         if row.commit_message.is_none() {
             change.commit_message = Set(Some(commit.message));
         }

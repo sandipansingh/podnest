@@ -376,6 +376,9 @@ async fn build(
         };
         until(stop, get).await?
     };
+    for note in &commit.notes {
+        log.say(note).await;
+    }
     let mut change = row.clone().into_active_model();
     if row.commit_message.is_none() {
         change.commit_message = Set(Some(commit.message));

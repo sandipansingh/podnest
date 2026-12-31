@@ -26,6 +26,7 @@ mod access;
 mod buildkit;
 mod dockerfile;
 mod gate;
+mod lfs;
 pub(crate) mod output;
 mod private;
 mod railpack;
