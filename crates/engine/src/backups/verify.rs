@@ -211,6 +211,9 @@ impl Backups<'_> {
         service: &services::Model,
         stop: &CancellationToken,
     ) -> Result<()> {
+        if let Some(part) = &row.part {
+            self.fits_part(&row.id, &self.in_project(service, part).await?).await?;
+        }
         let host = self.engine.host(&service.server_id).await?;
         let trial = trial_of(&row.id);
         remove(&*host, &trial).await?;

@@ -456,12 +456,50 @@ async fn a_lost_server_gets_the_data_that_was_restored_last() {
         restored(&five, "bak_gone").await;
         wanted.push((five, older, false));
 
+        // One database inside a project is not all its data, and it can only be restored while the
+        // project runs.
+        let site = done(cx, &old.team.owner, CreateCompose::new(&place, "site", Stack::new(SITE)));
+        let site = site.await.id;
+        let volume = volumes::ActiveModel {
+            id: Set(new_id("vol")),
+            service_id: Set(site.clone()),
+            name: Set("www".into()),
+            mount_path: Set("/www".into()),
+            kind: Set(VolumeKind::Volume),
+            ..Default::default()
+        };
+        let part_of = async |service: &str, part: &str| {
+            let id = made(service, BackupReason::Schedule).await;
+            let mut row = old.row(&id).await.into_active_model();
+            row.part = Set(Some(part.to_owned()));
+            let tx = cx.db.begin_write().await.unwrap();
+            row.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        let tx = cx.db.begin_write().await.unwrap();
+        volumes::Entity::insert(volume).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        part_of(&site, "older").await;
+        let files = made(&site, BackupReason::Schedule).await;
+        part_of(&site, "newer").await;
+        wanted.push((site.clone(), files, false));
+
         let file = old.recovery_file().await;
         old.backup().await;
+        // Podnest's own copy does not know this one.
+        let late = old.file(&old.backup().await);
+        let named = old.places.join("site.db.late");
+        fs::create_dir_all(&named).unwrap();
+        fs::rename(&late, named.join(late.file_name().unwrap())).unwrap();
         let folder = tempfile::tempdir().unwrap();
         let new = new_install(folder.path());
-        restore_server(&new, &file).await.unwrap();
+        let text = restore_server(&new, &file).await.unwrap();
+        assert!(text.contains("under Backups: late in site, newer in site."), "{text}");
         let db = Db::connect(&new.database_url).await.unwrap();
+        let of_site = backups::Entity::find().filter(backups::Column::ServiceId.eq(&site));
+        let parts = of_site.order_by_asc(backups::Column::Id).all(db.read()).await.unwrap();
+        let parts: Vec<_> = parts.iter().map(|row| row.part.as_deref()).collect();
+        assert_eq!(parts, [Some("older"), None, Some("newer"), Some("late")]);
         for (service, backup, into) in wanted {
             let job = jobs::Entity::find()
                 .filter(jobs::Column::GroupKey.eq(&service))

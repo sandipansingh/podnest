@@ -6,7 +6,7 @@ use std::fs;
 
 use podnest_actions::areas::{
     backups::{CreateBackup, CreatePlan, CreateStore, Fields, RestoreData, VerifyBackup},
-    compose::{ChangeCompose, CreateCompose, Stack},
+    compose::{CreateCompose, Stack},
     deploys::CreateDeploy,
 };
 use podnest_core::Secret;
@@ -17,7 +17,7 @@ use podnest_db::{
     testing::both,
 };
 use podnest_engine::backups::Backups;
-use tokio::time::Duration;
+use tokio::time::{Duration, sleep, timeout};
 use tokio_util::sync::CancellationToken;
 use world::{World, docker, run, runs};
 
@@ -272,4 +272,129 @@ fn mariadb_comes_back_while_the_project_runs() {
 #[test]
 fn mongodb_comes_back_while_the_project_runs() {
     run(async { comes_back(&World::new().await, &MONGODB).await });
+}
+
+/// What can go wrong around it, with one project.
+#[test]
+fn nothing_changes_if_a_backup_does_not_fit_or_is_not_complete() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, &POSTGRES).await;
+        let id = &*shop.id;
+        shop.write(id, "first");
+        let made = shop.backup().await;
+
+        // Another project with the same kind of database, and one with another kind.
+        let copy = shop.project("copy", &POSTGRES).await;
+        shop.write(&copy, "of the copy");
+        assert_eq!(shop.restore(&made.id, Some(&copy)).await, None);
+        shop.holds(&copy, "first");
+        shop.holds(id, "first");
+        let other = shop.project("other", &MARIADB).await;
+        let error = shop.restore(&made.id, Some(&other)).await.expect("an error");
+        assert!(error.contains("This backup holds PostgreSQL, and db is MariaDB."), "{error}");
+        assert!(error.contains("So nothing was changed."), "{error}");
+
+        // The program for copies ends in the middle, and says so.
+        let saved = || fs::read_dir(shop.places.path().join("shop.db.db")).unwrap().count();
+        let before = saved();
+        let db = format!("{id}-db");
+        let script = "place=$(command -v pg_dump); cp -L $place $place.real; rm $place; \
+                      printf '%s\\n' '#!/bin/bash' \"$place.real \\\"\\$@\\\" | head -c 100; echo oops >&2; exit 3\" \
+                      > $place; chmod 755 $place";
+        docker(&["exec", "-u", "root", &db, "bash", "-c", script]);
+        assert_eq!(shop.backup().await.state, BackupState::Failed);
+        let error = shop.errors().await.pop().unwrap();
+        assert!(error.contains("oops"), "{error}");
+        assert_eq!(saved(), before, "something is left");
+        // Without a copy of the data of now, it is not replaced.
+        shop.write(id, "second");
+        let error = shop.restore(&made.id, None).await.expect("an error");
+        assert!(error.contains("So nothing was changed."), "{error}");
+        shop.holds(id, "second");
+        shop.mend();
+
+        // A plan of its own. The team hears about this database by name.
+        let plan = CreatePlan::new(
+            id.to_owned(),
+            shop.store.clone(),
+            "0 3 * * *".into(),
+            None,
+            Some(1),
+            None,
+        );
+        world.act(plan.only(Some("db".into()))).await;
+        let backups = Backups::new(&world.engine);
+        let day = async || {
+            world.team.clock.advance(std::time::Duration::from_secs(24 * 60 * 60));
+            backups.start_due().await.unwrap();
+            world.finish().await;
+            shop.rows().await.pop().unwrap()
+        };
+        let planned = day().await;
+        assert_eq!((planned.part.as_deref(), planned.state), (Some("db"), BackupState::Done));
+        docker(&["stop", &db]);
+        assert_eq!(day().await.state, BackupState::Failed);
+        let error = shop.errors().await.pop().unwrap();
+        assert!(error.contains("The database db does not run."), "{error}");
+        let told = alerts::Entity::find().filter(alerts::Column::Rule.starts_with("backup"));
+        let told = told.all(world.cx.db.read()).await.unwrap();
+        let told: Vec<_> = told.iter().map(|alert| &*alert.rule).collect();
+        assert_eq!(told, ["backup.failed:db"]);
+        docker(&["start", &db]);
+        shop.write(id, "third");
+        assert_eq!(day().await.state, BackupState::Done);
+
+        // engine was killed in the middle: the copy from before is there, and the data is half.
+        let copy = shop.backup().await;
+        shop.write(id, "half");
+        let stop = CancellationToken::new();
+        backups.restore(&made.id, Some(&copy.id), None, true, &stop).await.unwrap();
+        shop.holds(id, "first");
+        // Again, and now what was asked for cannot be read any more.
+        shop.write(id, "half");
+        let file = shop.places.path().join(made.location.unwrap());
+        fs::write(&file, b"nothing").unwrap();
+        let error = backups.restore(&made.id, Some(&copy.id), None, true, &stop).await.unwrap_err();
+        let error = error.public_message();
+        assert!(error.contains("has its data from right before again"), "{error}");
+        shop.holds(id, "third");
+    });
+}
+
+/// An app that never ends its work keeps the tables locked.
+#[test]
+fn a_restore_that_waits_for_an_app_ends_and_restarts_only_the_database() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, &MARIADB).await;
+        let id = &*shop.id;
+        shop.write(id, "first");
+        let made = shop.backup().await;
+        shop.write(id, "second");
+        let db = format!("{id}-db");
+        let holds = "MYSQL_PWD=s3cret mariadb shop -e \"START TRANSACTION; SELECT * FROM t; \
+                     SELECT SLEEP(3000)\"";
+        docker(&["exec", "-d", &db, "sh", "-c", holds]);
+        let sleeps = "MYSQL_PWD=s3cret mariadb -Ne 'SHOW PROCESSLIST' | grep -c SLEEP; true";
+        while shop.sh(id, sleeps) == "0" {
+            sleep(Duration::from_millis(100)).await;
+        }
+        let web = format!("{id}-web");
+        let since = || docker(&["inspect", "-f", "{{.Id}} {{.State.StartedAt}}", &web]);
+        let before = since();
+
+        let copy = shop.backup().await;
+        let backups = Backups::new(&world.engine).still_at_most(Duration::from_secs(5));
+        let stop = CancellationToken::new();
+        let restored = backups.restore(&made.id, Some(&copy.id), None, false, &stop);
+        let error = timeout(Duration::from_secs(150), restored).await.unwrap().unwrap_err();
+        let error = error.public_message();
+        assert!(error.contains("Nothing moved"), "{error}");
+        assert!(error.contains("has its data from right before again"), "{error}");
+        shop.holds(id, "second");
+        assert_eq!(since(), before, "the rest of the project was offline");
+        assert_eq!(shop.restore(&made.id, None).await, None);
+        shop.holds(id, "first");
+    });
 }
