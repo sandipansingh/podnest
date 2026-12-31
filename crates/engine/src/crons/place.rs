@@ -9,18 +9,22 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use podnest_actions::areas::{crons::Owner, services::Found};
 use podnest_core::{Error, Result, Secret};
 use podnest_db::kinds::ServiceKind;
-use tokio::{io::AsyncReadExt, time::sleep};
+use tokio::{
+    io::AsyncReadExt,
+    time::{Instant, sleep},
+};
 
 use crate::{
     Engine,
     deploy::SERVICE,
-    host::{BoxRead, ContainerState, Host},
+    host::{BoxRead, ContainerState, ExecOutput, Host},
 };
 
 /// The label with the name of the service in a Compose file.
 const PART: &str = "dev.podnest.compose";
 /// How long a command may take to end by itself when it is asked to.
 const GRACE: Duration = Duration::from_secs(10);
+const GIVE_UP: Duration = Duration::from_secs(60);
 const LOOK: Duration = Duration::from_millis(500);
 
 /// `$1` is the ID of the run and `$2` the command. The last line says how it ended.
@@ -126,17 +130,26 @@ impl Place {
 
     /// Asks the run to end, and then makes it.
     pub async fn stop(&self, run_id: &str) -> Result<()> {
-        let mut waited = Duration::ZERO;
-        let mut going = self.signal(run_id, "TERM").await?;
-        while going {
-            sleep(LOOK).await;
-            waited += LOOK;
-            going = self.signal(run_id, if waited < GRACE { "0" } else { "KILL" }).await?;
-            if waited > GRACE * 2 {
+        let start = Instant::now();
+        let mut asked = false;
+        loop {
+            let signal = match asked {
+                false => "TERM",
+                true if start.elapsed() < GRACE => "0",
+                true => "KILL",
+            };
+            match self.signal(run_id, signal).await {
+                Ok(false) => return Ok(()),
+                Ok(true) => asked = true,
+                Err(error) if start.elapsed() > GIVE_UP => return Err(error),
+                // Docker or the server may be busy. The command must not live on because of that.
+                Err(error) => tracing::warn!("could not stop the run {run_id} yet: {error}"),
+            }
+            if start.elapsed() > GIVE_UP {
                 return Err(Error::conflict("The command could not be stopped."));
             }
+            sleep(LOOK).await;
         }
-        Ok(())
     }
 
     async fn signal(&self, run_id: &str, signal: &str) -> Result<bool> {
@@ -144,7 +157,7 @@ impl Place {
         let found = match self {
             Self::Container { host, id } => match host.exec(id, &command).await {
                 // Without a shell no command ever started. A project may have such containers.
-                Ok(answer) if matches!(answer.exit_code, 126 | 127) => return Ok(false),
+                Ok(answer) if no_shell(&answer) => return Ok(false),
                 Ok(answer) => answer.out,
                 Err(error) => {
                     // A container that stopped took its processes with it.
@@ -171,6 +184,14 @@ impl Place {
             }
         }
     }
+}
+
+/// Docker writes this itself, in the place of the command.
+fn no_shell(answer: &ExecOutput) -> bool {
+    let said = [&answer.out[..], &answer.err[..]].concat();
+    let said = String::from_utf8_lossy(&said);
+    matches!(answer.exit_code, 126 | 127)
+        && said.contains("\"/bin/sh\": stat /bin/sh: no such file")
 }
 
 async fn containers(host: &dyn Host, found: &Found) -> Result<Vec<ContainerState>> {

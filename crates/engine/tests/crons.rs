@@ -38,8 +38,8 @@ fn hourly(command: &str) -> CronSpec {
 }
 
 impl World {
-    async fn cron(&self, app: &App<'_>, spec: CronSpec) -> String {
-        self.act(CreateCron::in_service(&app.id, spec)).await.id
+    async fn cron(&self, service: &str, spec: CronSpec) -> String {
+        self.act(CreateCron::in_service(service, spec)).await.id
     }
 
     /// Goes to this much after the time when the job is due.
@@ -79,8 +79,17 @@ impl World {
     async fn start_now(&self, cron: &str, container: &str) {
         self.act(RunCron::new(cron)).await;
         self.work.look().await.unwrap();
-        until(|| count(container) > 0).await;
+        until("the start", || count(container) > 0).await;
     }
+}
+
+/// Returns the name of its container.
+async fn deploy(app: &App<'_>) -> String {
+    // The same files would be the same image, which another test then removes at its end.
+    app.push_text(&new_id("text"));
+    let deploy = app.deploy().await;
+    assert_eq!(deploy.reason, None);
+    deploy.id
 }
 
 /// How often the command wrote a line into its file.
@@ -93,10 +102,10 @@ fn sleeps(container: &str) -> bool {
     docker(&["exec", container, "ps"]).contains("sleep 300")
 }
 
-async fn until(done: impl Fn() -> bool) {
+async fn until(what: &str, done: impl Fn() -> bool) {
     let start = Instant::now();
     while !done() {
-        assert!(start.elapsed() < Duration::from_secs(40), "it takes too long");
+        assert!(start.elapsed() < Duration::from_secs(40), "it takes too long: {what}");
         sleep(Duration::from_millis(200)).await;
     }
 }
@@ -110,10 +119,9 @@ fn a_job_runs_when_it_is_due() {
     run(both(|db| async move {
         let world = World::on(db).await;
         let app = world.app("shop").await;
-        app.push_text("shop");
         app.env("API_KEY", "hunter2-hunter2").await;
-        app.deploy().await;
-        let cron = world.cron(&app, hourly("echo key $API_KEY; echo bad >&2; pwd")).await;
+        deploy(&app).await;
+        let cron = world.cron(&app.id, hourly("echo key $API_KEY; echo bad >&2; pwd")).await;
 
         start_due(&world.engine).await.unwrap();
         assert!(world.runs(&cron).await.is_empty(), "it is too early");
@@ -160,13 +168,13 @@ fn a_job_runs_when_it_is_due() {
 #[test]
 fn a_job_that_was_missed_is_skipped_or_runs_once_late() {
     run(both(|db| async move {
-        let world = World::on(db).await;
+        let mut world = World::on(db).await;
         let app = world.app("shop").await;
-        app.push_text("shop");
-        let live = app.deploy().await.id;
-        let skips = world.cron(&app, hourly("echo skips >> /tmp/ran")).await;
+        let service = app.id.clone();
+        let live = deploy(&app).await;
+        let skips = world.cron(&service, hourly("echo skips >> /tmp/ran")).await;
         let late = CronSpec { run_if_missed: true, ..hourly("echo late >> /tmp/ran") };
-        let late = world.cron(&app, late).await;
+        let late = world.cron(&service, late).await;
 
         // The server is off for five hours.
         world.due(&skips, 5 * HOUR + Duration::from_secs(600)).await;
@@ -176,8 +184,14 @@ fn a_job_that_was_missed_is_skipped_or_runs_once_late() {
         assert!(run.message.as_ref().unwrap().contains("not running") && run.started_at.is_none());
         let all = world.runs(&late).await;
         let [run] = &*all else { panic!("{all:?}") };
-        assert_eq!(state(run), (CronReason::Missed, CronState::Done));
+        assert_eq!(state(run), (CronReason::Missed, CronState::Done), "{run:?}");
         assert_eq!(docker(&["exec", &live, "cat", "/tmp/ran"]), "late");
+
+        // Another restart does not run it again.
+        world.restart_engine();
+        start_due(&world.engine).await.unwrap();
+        world.finish().await;
+        assert_eq!((world.runs(&skips).await.len(), world.runs(&late).await.len()), (1, 1));
 
         // Both are back in their rhythm.
         world.due(&skips, Duration::ZERO).await;
@@ -196,14 +210,35 @@ fn a_job_that_was_missed_is_skipped_or_runs_once_late() {
 }
 
 #[test]
+fn a_late_run_waits_until_its_app_is_back() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        let live = deploy(&app).await;
+        let spec = CronSpec { run_if_missed: true, ..hourly("echo x") };
+        let cron = world.cron(&app.id, spec).await;
+        // As right after the server was switched on.
+        docker(&["stop", "-t", "0", &live]);
+        world.go_to(&cron, Duration::from_secs(600)).await;
+        start_due(&world.engine).await.unwrap();
+        world.work.look().await.unwrap();
+        sleep(Duration::from_secs(2)).await;
+        let run = world.last(&cron).await;
+        assert_eq!((run.state, run.started_at), (CronState::Waiting, None));
+        docker(&["start", &live]);
+        world.finish().await;
+        assert_eq!(state(&world.last(&cron).await), (CronReason::Missed, CronState::Done));
+    });
+}
+
+#[test]
 fn a_job_does_not_run_beside_itself_unless_it_may() {
     run(async {
         let world = World::new().await;
         let app = world.app("shop").await;
-        app.push_text("shop");
-        let live = app.deploy().await.id;
+        let live = deploy(&app).await;
         let command = "echo x >> /tmp/ran; while ! [ -e /tmp/go ]; do sleep 0.2; done";
-        let cron = world.cron(&app, hourly(command)).await;
+        let cron = world.cron(&app.id, hourly(command)).await;
         world.start_now(&cron, &live).await;
         world.go_to(&cron, Duration::ZERO).await;
         start_due(&world.engine).await.unwrap();
@@ -217,7 +252,7 @@ fn a_job_does_not_run_beside_itself_unless_it_may() {
         world.go_to(&cron, Duration::ZERO).await;
         start_due(&world.engine).await.unwrap();
         world.work.look().await.unwrap();
-        until(|| count(&live) == 2).await;
+        until("the second start", || count(&live) == 2).await;
         docker(&["exec", &live, "touch", "/tmp/go"]);
         world.finish().await;
         let states: Vec<_> = world.runs(&cron).await.iter().map(|run| run.state).collect();
@@ -230,11 +265,10 @@ fn a_command_is_not_started_again_after_a_restart() {
     run(async {
         let mut world = World::new().await;
         let app = world.app("shop").await;
-        app.push_text("shop");
-        let live = app.deploy().await.id;
+        let live = deploy(&app).await;
         let service = app.id.clone();
         let command = "echo x >> /tmp/ran; while ! [ -e /tmp/go ]; do sleep 0.2; done";
-        let spec = CronSpec { run_if_missed: true, ..hourly(command) };
+        let spec = CronSpec { run_if_missed: true, limit_minutes: 600, ..hourly(command) };
         let cron = world.act(CreateCron::in_service(&service, spec)).await.id;
         world.start_now(&cron, &live).await;
 
@@ -248,7 +282,8 @@ fn a_command_is_not_started_again_after_a_restart() {
         sleep(Duration::from_secs(3)).await;
         // The command still goes on in the app, so the one that was missed waits for it.
         assert_eq!((count(&live), world.runs(&cron).await.len()), (1, 1));
-        assert_eq!(world.last(&cron).await.state, CronState::Running);
+        let run = world.last(&cron).await;
+        assert_eq!(run.state, CronState::Running, "{run:?}");
 
         docker(&["exec", &live, "touch", "/tmp/go"]);
         world.finish().await;
@@ -267,8 +302,7 @@ fn a_command_that_takes_too_long_is_stopped() {
     run(async {
         let mut world = World::new().await;
         let app = world.app("shop").await;
-        app.push_text("shop");
-        let live = app.deploy().await.id;
+        let live = deploy(&app).await;
         let service = app.id.clone();
         // It does not want to end, and neither does what it started.
         let command = "trap '' TERM; echo x >> /tmp/ran; sh -c 'sleep 300; true' & sleep 300; wait";
@@ -294,10 +328,9 @@ fn a_command_is_stopped_after_a_minute() {
     run(async {
         let world = World::new().await;
         let app = world.app("shop").await;
-        app.push_text("shop");
-        let live = app.deploy().await.id;
+        let live = deploy(&app).await;
         let spec = CronSpec { limit_minutes: 1, ..hourly("echo begin; sleep 300") };
-        let cron = world.cron(&app, spec).await;
+        let cron = world.cron(&app.id, spec).await;
         let run = world.run_now(&cron).await;
         assert_eq!((run.state, run.output.as_deref()), (CronState::Failed, Some("begin")));
         assert!(run.message.unwrap().contains("longer than 1 minute."));
@@ -310,12 +343,11 @@ fn deleting_a_job_stops_its_command() {
     run(async {
         let world = World::new().await;
         let app = world.app("shop").await;
-        app.push_text("shop");
-        let live = app.deploy().await.id;
-        let cron = world.cron(&app, hourly("echo x >> /tmp/ran; sleep 300")).await;
+        let live = deploy(&app).await;
+        let cron = world.cron(&app.id, hourly("echo x >> /tmp/ran; sleep 300")).await;
         world.start_now(&cron, &live).await;
         world.act(DeleteCron { id: cron }).await;
-        until(|| !sleeps(&live)).await;
+        until("the end", || !sleeps(&live)).await;
     });
 }
 
@@ -324,13 +356,12 @@ fn a_run_that_was_cut_off_does_not_stay_open() {
     run(async {
         let world = World::new().await;
         let app = world.app("shop").await;
-        let cron = world.cron(&app, hourly("true")).await;
+        let cron = world.cron(&app.id, hourly("true")).await;
         let run = world.run_now(&cron).await;
         assert_eq!(run.state, CronState::Failed);
         assert!(run.message.unwrap().contains("shop is not running"));
 
-        app.push_text("shop");
-        let live = app.deploy().await.id;
+        let live = deploy(&app).await;
         let mut change = ChangeCron::new(&cron);
         change.command = Some("echo x >> /tmp/ran; echo begin; sleep 300".into());
         world.act(change).await;
@@ -363,11 +394,11 @@ fn a_container_without_a_shell_says_so() {
     run(async {
         let world = World::new().await;
         let app = world.app("shop").await;
-        let bare = "FROM scratch\nCOPY --from=busybox:1.37-musl /bin/busybox /only\n\
-                    CMD [\"/only\", \"httpd\", \"-f\", \"-p\", \"8080\"]\n";
+        let bare = "FROM scratch\nCOPY --from=busybox:1.37-musl /bin/busybox /busybox\n\
+                    CMD [\"/busybox\", \"httpd\", \"-f\", \"-p\", \"8080\"]\n";
         app.push(&[("Dockerfile", bare)]);
         assert_eq!(app.deploy().await.reason, None);
-        let cron = world.cron(&app, hourly("true")).await;
+        let cron = world.cron(&app.id, hourly("true")).await;
         let run = world.run_now(&cron).await;
         assert!(run.message.unwrap().contains("/bin/sh"));
 
@@ -416,11 +447,11 @@ fn a_job_runs_in_the_chosen_part_of_a_compose_project() {
         }
         for part in ["web", "db"] {
             let spec = CronSpec { part: Some(part.into()), ..hourly("echo $PART") };
-            let cron = world.cron(&app, spec).await;
+            let cron = world.cron(&app.id, spec).await;
             assert_eq!(world.run_now(&cron).await.output.as_deref(), Some(part));
         }
         let spec = CronSpec { part: Some("mail".into()), ..hourly("true") };
-        let cron = world.cron(&app, spec).await;
+        let cron = world.cron(&app.id, spec).await;
         assert!(world.run_now(&cron).await.message.unwrap().contains("mail is not running"));
     });
 }
@@ -468,11 +499,13 @@ fn a_job_runs_on_the_server_itself() {
         let cron = world.act(on_server("echo x >> /tmp/ran; sleep 300")).await.id;
         world.act(RunCron::new(&cron)).await;
         world.work.look().await.unwrap();
-        until(|| sleeps(&server.0)).await;
+        until("the start", || sleeps(&server.0)).await;
         world.act(DeleteCron { id: cron }).await;
-        until(|| !sleeps(&server.0)).await;
-        until(|| docker(&["ps", "-aq", "--filter", "label=dev.podnest.part=on-server"]).is_empty())
-            .await;
+        until("the end", || !sleeps(&server.0)).await;
+        until("the container goes", || {
+            docker(&["ps", "-aq", "--filter", "label=dev.podnest.part=on-server"]).is_empty()
+        })
+        .await;
 
         // A server that does not let us in says so, and is not asked again and again.
         docker(&["kill", &server.0]);
@@ -487,7 +520,7 @@ fn only_the_newest_runs_are_kept() {
     run(both(|db| async move {
         let world = World::on(db.clone()).await;
         let app = world.app("shop").await;
-        let cron = world.cron(&app, hourly("true")).await;
+        let cron = world.cron(&app.id, hourly("true")).await;
         for _ in 0..104 {
             world.go_to(&cron, 2 * HOUR).await;
             start_due(&world.engine).await.unwrap();

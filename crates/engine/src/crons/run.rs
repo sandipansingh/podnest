@@ -10,13 +10,18 @@ use podnest_db::{
     queue::{Job, JobKind},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
 };
-use tokio::{io::AsyncReadExt, time::sleep};
+use tokio::{
+    io::AsyncReadExt,
+    time::{Instant, sleep},
+};
 use tokio_util::sync::CancellationToken;
 
 use super::{Ended, ON_TIME_MS, end, output::Output, place::Place};
 use crate::{Engine, work::Handler};
 
 const LOOK_EVERY: Duration = Duration::from_secs(5);
+/// After a restart of the server, an app needs a moment to be there again.
+const APP_COMES_BACK: Duration = Duration::from_secs(120);
 
 inventory::submit! {
     Handler {
@@ -48,9 +53,6 @@ async fn run(engine: &Engine, job: &Job, stop: &CancellationToken) -> Result<()>
                 ..Ended::failed()
             }));
         }
-        if !begin(engine, &run).await? {
-            return Ok(None);
-        }
         first_time(engine, &cron, &owner, &run, stop).await
     }
     .await;
@@ -81,6 +83,27 @@ async fn begin(engine: &Engine, run: &cron_runs::Model) -> Result<bool> {
     Ok(begun.rows_affected == 1)
 }
 
+/// A person who asks for a run gets the answer at once. Otherwise it waits for an app that was live.
+async fn find(
+    engine: &Engine,
+    cron: &crons::Model,
+    owner: &Owner,
+    run: &cron_runs::Model,
+) -> Result<Place> {
+    let live = matches!(owner, Owner::Service(found) if found.service.live_deploy_id.is_some());
+    let start = Instant::now();
+    loop {
+        match Place::find(engine, owner, cron.part.as_deref()).await {
+            Err(_)
+                if live && run.reason != CronReason::Manual && start.elapsed() < APP_COMES_BACK =>
+            {
+                sleep(LOOK_EVERY).await;
+            }
+            place => return place,
+        }
+    }
+}
+
 /// `None` when somebody else decides how it ended.
 async fn first_time(
     engine: &Engine,
@@ -89,8 +112,14 @@ async fn first_time(
     run: &cron_runs::Model,
     stop: &CancellationToken,
 ) -> Result<Option<Ended>> {
-    let place = Place::find(engine, owner, cron.part.as_deref()).await?;
+    let place = tokio::select! {
+        place = find(engine, cron, owner, run) => place?,
+        () = stop.cancelled() => return Ok(None),
+    };
     let hidden = place.secrets().await?;
+    if !begin(engine, run).await? {
+        return Ok(None);
+    }
     let mut output = Output::new(&run.id);
     let limit = limit_of(cron);
     let mut reader = place.start(&run.id, &cron.command).await?;
