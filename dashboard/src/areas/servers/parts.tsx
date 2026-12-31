@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { Button } from '../../ui'
 import { type Look, stateOf } from './server'
@@ -34,6 +35,48 @@ export function Copy({ text, label }: { text: string; label: string }) {
           }
         >
           <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+        </Button>
+      )}
+    </div>
+  )
+}
+
+export function Tabs() {
+  const tabs = [
+    ['/servers', 'Servers'],
+    ['/servers/alerts', 'Alerts'],
+    ['/servers/alert-places', 'Where alerts go'],
+  ] as const
+  return (
+    <nav aria-label="Servers and alerts" className="flex flex-wrap gap-1">
+      {tabs.map(([to, title]) => (
+        <Link
+          key={to}
+          to={to}
+          activeOptions={{ exact: true }}
+          className="rounded-sm px-3 py-1.5 text-muted hover:text-text"
+          activeProps={{ className: 'bg-selected text-text' }}
+        >
+          {title}
+        </Link>
+      ))}
+    </nav>
+  )
+}
+
+export function Buttons(props: {
+  action: string
+  disabled: boolean
+  close: (() => void) | undefined
+}) {
+  return (
+    <div className="flex gap-2">
+      <Button type="submit" disabled={props.disabled}>
+        {props.action}
+      </Button>
+      {props.close && (
+        <Button look="plain" onClick={props.close}>
+          Cancel
         </Button>
       )}
     </div>
