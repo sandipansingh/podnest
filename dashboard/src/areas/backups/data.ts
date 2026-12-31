@@ -6,6 +6,9 @@ import { isFile } from '../databases/data'
 import { readAll } from '../projects/data'
 import { hasOpenWork } from './words'
 
+/** A plan makes and removes backups by itself, also while somebody looks at the page. */
+const NOW_AND_THEN = 30_000
+
 const pageOf = (after?: string) => ({ params: { query: { limit: 100, after } } })
 
 // `client` throws an `ApiError` for every failed request, so an answer always has its data.
@@ -22,6 +25,7 @@ export const usePlans = () =>
   useQuery<BackupPlan[]>({
     queryKey: ['get', '/backup-plans', 'all'],
     queryFn: () => readAll(async (at) => sure(await client.GET('/backup-plans', pageOf(at)))),
+    refetchInterval: NOW_AND_THEN,
   })
 
 export const useStoreKinds = () =>
@@ -36,7 +40,7 @@ export const useStoreKinds = () =>
     },
   })
 
-/** Newest first, one page at a time, of one service or of everything. Asks again while a backup, a check or a restore runs. */
+/** Newest first, one page at a time, of one service or of everything. Asks more often while a backup, a check or a restore runs. */
 export const useBackups = (service_id?: string) =>
   useInfiniteQuery({
     queryKey: ['get', '/backups', 'pages', service_id],
@@ -49,7 +53,7 @@ export const useBackups = (service_id?: string) =>
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.next ?? undefined,
     refetchInterval: ({ state }) =>
-      hasOpenWork(state.data?.pages.flatMap((page) => page.items) ?? []) ? 3_000 : false,
+      hasOpenWork(state.data?.pages.flatMap((page) => page.items) ?? []) ? 3_000 : NOW_AND_THEN,
   })
 
 /** What the API calls Podnest's own data. */

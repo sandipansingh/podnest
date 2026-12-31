@@ -7,8 +7,10 @@ import type { Environment, NewCompose as New, Project } from '../../api/schema'
 import { Button, Empty, Field, Load, Panel, Problem, Screen } from '../../ui'
 import { Check, Select, TextArea } from '../../ui/fields'
 import { GitFields } from '../projects/AppFields'
+import { BaseImages } from '../projects/RegistryChoice'
 import { useEnvironments, useRefresh } from '../projects/data'
 import { readEnvFile } from '../projects/env-file'
+import { ServerChoice } from '../projects/ServerChoice'
 import { formOf } from '../projects/settings'
 import { Trail } from '../projects/tabs'
 import { choicesOf, type FileRow, filesOf, type PageRow, textOf } from './form'
@@ -61,7 +63,7 @@ export default function NewCompose() {
 }
 
 /** The fields under "More settings". `web` has no field of its own to show an error at. */
-const MORE = [...REPOSITORY.slice(1), 'web', 'registries', ...SETTINGS]
+const MORE = [...REPOSITORY.slice(1), 'web', 'registries', 'base_images', ...SETTINGS]
 
 /** The project is there, but its deploy did not start because of `failed`. */
 type Made = { id: string; failed?: unknown }
@@ -116,6 +118,7 @@ function NewForm({ project, environments }: { project: Project; environments: En
     const body: New = {
       environment_id: form.environment_id ?? environments[0]!.id,
       name: form.name ?? '',
+      ...(form.server_id && { server_id: form.server_id }),
       env: Object.fromEntries(env.vars.map(({ name, value }) => [name, value])),
       ...choicesOf(form, pages, registries),
     }
@@ -148,7 +151,7 @@ function NewForm({ project, environments }: { project: Project; environments: En
   const mayDeploy = environments.some(({ id }) =>
     can('deploys.create', { ...place, environment_id: id }),
   )
-  const shown = ['name', ...(kind === 'git' ? REPOSITORY : ['compose'])]
+  const shown = ['name', 'server_id', ...(kind === 'git' ? REPOSITORY : ['compose'])]
   return (
     <form className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_26rem]" onSubmit={send}>
       <Card>
@@ -162,6 +165,7 @@ function NewForm({ project, environments }: { project: Project; environments: En
             ))}
           </Select>
         )}
+        <ServerChoice teamId={project.team_id} error={error} />
 
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1">Where the Compose file comes from</legend>
@@ -222,12 +226,13 @@ function NewForm({ project, environments }: { project: Project; environments: En
           <div className="mt-4 flex flex-col gap-4">
             {kind === 'git' && (
               <>
-                <GitFields error={error} />
+                <GitFields error={error} noun="project" />
                 <PathField error={error} />
               </>
             )}
             <Pages rows={pages} change={setPages} />
             <Registries teamId={project.team_id} chosen={registries} change={setRegistries} />
+            <BaseImages teamId={project.team_id} saved={[]} />
             <StackFields error={error} />
           </div>
         </details>

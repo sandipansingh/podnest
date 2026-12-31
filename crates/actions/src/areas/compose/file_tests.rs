@@ -385,6 +385,28 @@ fn only_the_named_folders_of_the_server_are_allowed() {
 }
 
 #[test]
+fn copies_count_only_on_a_swarm() {
+    let text = "
+services:
+  web: { image: a, deploy: { replicas: 3 }, mem_limit: 100m, cpus: 0.5 }
+  job: { image: a, deploy: { replicas: 3 }, mem_limit: 100m, cpus: 0.5, restart: 'no' }
+  db: { image: a, deploy: { replicas: 3 }, mem_limit: 100m, cpus: 0.5, volumes: ['data:/x'] }
+  conf: { image: a, deploy: { replicas: 2 }, mem_limit: 100m, cpus: 0.5, volumes: ['./x:/x:ro'] }
+volumes: { data: {} }
+";
+    let project = Project::read(text, &|_| None).unwrap();
+    let copies: Vec<_> = project.services.iter().map(|(name, s)| (&**name, s.on_swarm())).collect();
+    assert_eq!(copies, [("conf", 2), ("db", 1), ("job", 1), ("web", 3)]);
+    assert_eq!(project.totals(1, false), (400, Some(2000)));
+    assert_eq!(project.totals(1, true), (700, Some(3500)));
+
+    for wrong in ["101", "-1", "many"] {
+        let text = format!("services: {{ web: {{ image: a, deploy: {{ replicas: {wrong} }} }} }}");
+        assert!(Project::read(&text, &|_| None).is_err(), "{wrong}");
+    }
+}
+
+#[test]
 fn a_small_file_cannot_become_a_huge_one() {
     let big = "x".repeat(100_000);
     let many = |text: &str| text.repeat(5000);

@@ -34,12 +34,14 @@ pub fn trial_of(backup_id: &str) -> String {
     format!("{backup_id}-into")
 }
 
-/// Whether one of these jobs tries the backup before it goes into another service.
+/// Whether one of these jobs tries the backup before it goes into another service, or works on a
+/// copy with this name.
 pub fn is_tried(jobs: &[Value], trial: &str) -> bool {
     jobs.iter().any(|job| {
-        job["handler"] == RESTORE
+        let tries = job["handler"] == RESTORE
             && job["into"].is_string()
-            && job["backup_id"].as_str().is_some_and(|id| trial_of(id) == trial)
+            && job["backup_id"].as_str().is_some_and(|id| trial_of(id) == trial);
+        tries || job["trial"] == *trial
     })
 }
 

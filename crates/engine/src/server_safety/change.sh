@@ -107,6 +107,7 @@ firewall_rules() { # SSH's ports
   printf '%s\n' "$NAMED" | while read -r protocol port; do
     [ -z "$port" ] || echo "    $protocol dport $port accept comment \"named\""
   done
+  echo "    $READ_SWARM"
   echo "    drop"
   echo "  }"
   echo "}"
@@ -196,7 +197,10 @@ ExecStart=/usr/bin/env nft -f $SETTINGS/firewall.nft
 [Install]
 WantedBy=sysinit.target
 EOF
-      cp "$STATE/firewall.new" "$SETTINGS/firewall.nft"
+      # After a power cut, an empty file would load as no firewall, without an error.
+      cp "$STATE/firewall.new" "$SETTINGS/firewall.new"
+      sync "$SETTINGS/firewall.new"
+      mv "$SETTINGS/firewall.new" "$SETTINGS/firewall.nft"
       systemctl daemon-reload
       systemctl -q enable podnest-safety-firewall.service
       ;;

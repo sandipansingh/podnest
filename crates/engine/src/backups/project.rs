@@ -3,7 +3,7 @@
 //! It stops while they are copied, because a file that changes halfway is worth nothing.
 //! That is also what makes the copy of a database in a project a good one.
 
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc};
 
 use podnest_actions::areas::{
     backups::volumes_of,
@@ -25,8 +25,9 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader, copy, sink};
 
 use super::{Backups, BoxRead};
 use crate::{
+    Engine,
     compose::{self, COMPOSE},
-    deploy::{DEPLOY, SERVICE},
+    deploy::{self, DEPLOY, SERVICE},
     host::{HELPER_IMAGE, Host},
 };
 
@@ -42,8 +43,6 @@ const UNPACK: &str = r#"set -e
 cd /volumes
 for folder; do find "$folder" -mindepth 1 -delete; done
 tar x -p --numeric-owner"#;
-/// How long an app may take to end its work.
-const STOP: Duration = Duration::from_secs(10);
 /// More than the first line of any backup needs.
 const LONGEST_LINE: u64 = 1024 * 1024;
 
@@ -165,7 +164,7 @@ impl Backups<'_> {
         if is_project(&service) {
             compose::stop(self.engine, service_id).await?;
         } else {
-            stop_app(&*host, service_id).await?;
+            stop_app(self.engine, &*host, service_id).await?;
         }
         Ok(Resting { host, service, volumes, _lock: lock })
     }
@@ -277,15 +276,12 @@ impl Backups<'_> {
 }
 
 /// Stops every version of an app that runs. All of them use the same files.
-async fn stop_app(host: &dyn Host, service_id: &str) -> Result<()> {
+async fn stop_app(engine: &Engine, host: &dyn Host, service_id: &str) -> Result<()> {
     for state in host.list().await? {
         let own = state.labels.get(SERVICE).is_some_and(|id| id == service_id)
             && state.labels.contains_key(DEPLOY);
         if own && (state.running || state.restarting) {
-            match host.stop(&state.name, STOP).await {
-                Err(Error::NotFound { .. }) => {}
-                result => result?,
-            }
+            deploy::stop_container(engine, host, &state).await?;
         }
     }
     Ok(())

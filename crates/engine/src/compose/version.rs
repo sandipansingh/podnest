@@ -13,7 +13,7 @@ use podnest_db::entities::deploys;
 
 use crate::{Engine, deploy::values};
 
-pub(super) struct Version {
+pub(crate) struct Version {
     /// Of its deploy.
     pub id: String,
     pub settings: StackSettings,

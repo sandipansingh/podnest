@@ -8,7 +8,10 @@ use axum::{
     Json,
     extract::{Path, State},
 };
-use podnest_actions::areas::connections::{open, target_of};
+use podnest_actions::areas::{
+    connections::{open, target_of},
+    git::health,
+};
 use podnest_core::{Error, Result};
 use podnest_db::{entities::connections, sea_orm::EntityTrait};
 use podnest_integrations::git::GitHost;
@@ -39,10 +42,14 @@ pub fn routes() -> Routes {
 }
 
 async fn host(state: &AppState, caller: &Caller, id: &str) -> Result<Box<dyn GitHost>> {
+    open::<dyn GitHost>(&state.cx, &find(state, caller, id).await?).await
+}
+
+async fn find(state: &AppState, caller: &Caller, id: &str) -> Result<connections::Model> {
     let row = connections::Entity::find_by_id(id).one(state.cx.db.read()).await?;
     let row = row.ok_or_else(|| Error::not_found("connection"))?;
     caller.require("connections.read", &target_of(&row.team_id, &row.id))?;
-    open::<dyn GitHost>(&state.cx, &row).await
+    Ok(row)
 }
 
 /// Repositories that a connection to a Git host can read, asked from the host itself
@@ -53,7 +60,10 @@ async fn list_repos(
     caller: Caller,
     Path(id): Path<String>,
 ) -> Answer<Page<Repo>> {
-    let repos = host(&state, &caller, &id).await?.repos().await?;
+    let row = find(&state, &caller, &id).await?;
+    let repos = open::<dyn GitHost>(&state.cx, &row).await?.repos().await;
+    health::answered(&state.cx, &row, &repos).await?;
+    let repos = repos?;
     let mut items: Vec<_> = repos
         .into_iter()
         .map(|repo| Repo { name: repo.name, default_branch: repo.default_branch })

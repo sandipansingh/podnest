@@ -16,6 +16,19 @@ type Props = {
   end: (reason?: Error) => void
 }
 
+/** A terminal that ends in this time, without a key pressed, could not start. */
+const AT_ONCE_MS = 5000
+
+const endedAtOnce = (text: string) =>
+  `The terminal closed right after it opened.${text && ` The last it said: ${text}`}`
+
+function textOf({ buffer }: Terminal) {
+  const lines = Array.from({ length: buffer.active.length }, (_, at) =>
+    buffer.active.getLine(at)?.translateToString(true),
+  )
+  return lines.filter(Boolean).slice(-3).join(' ')
+}
+
 /** An open terminal. It closes with the page. */
 export function Shell({ path, container, title, end }: Props) {
   const place = useRef<HTMLDivElement>(null)
@@ -48,15 +61,19 @@ export function Shell({ path, container, title, end }: Props) {
       if (socket.readyState === WebSocket.OPEN) socket.send(data)
     }
     const encoder = new TextEncoder()
-    terminal.onData((text) => send(encoder.encode(text)))
+    let typed = false
+    terminal.onData((text) => {
+      typed = true
+      send(encoder.encode(text))
+    })
     // Mouse positions, which are bytes and no text.
     terminal.onBinary((bytes) => send(Uint8Array.from(bytes, (byte) => byte.charCodeAt(0))))
     terminal.onResize(({ cols, rows }) => send(JSON.stringify({ columns: cols, rows })))
 
-    let opened = false
+    let opened = 0
     let reason: Error | undefined
     socket.onopen = () => {
-      opened = true
+      opened = Date.now()
       // It may have changed while it was opening.
       send(JSON.stringify({ columns: terminal.cols, rows: terminal.rows }))
       terminal.focus()
@@ -71,7 +88,10 @@ export function Shell({ path, container, title, end }: Props) {
     }
     socket.onclose = () => {
       const refused = 'The terminal could not be opened. Sign in again if this stays.'
-      over(reason ?? (opened ? undefined : new ApiError('unreachable', refused)))
+      if (!opened) reason ??= new ApiError('unreachable', refused)
+      if (reason || typed || Date.now() - opened > AT_ONCE_MS) return over(reason)
+      // It is gone before anybody could read it. This waits until the last text is in the terminal.
+      terminal.write('', () => over(new ApiError('conflict', endedAtOnce(textOf(terminal)))))
     }
 
     const watch = new ResizeObserver(() => fit.fit())

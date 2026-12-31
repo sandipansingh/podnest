@@ -30,8 +30,8 @@ use bollard::{
 use futures_util::{StreamExt, TryStreamExt, stream, stream::BoxStream};
 use podnest_actions::areas::gpu::ServerGpus;
 use podnest_core::{
-    Config, ContainerCommand, ContainerSpec, Error, HealthTest, LogLine, OrInternal, Port, Result,
-    Stream, VolumePart,
+    Config, ContainerCommand, ContainerSpec, Error, Extras, HealthTest, LogLine, OrInternal, Port,
+    Result, Stream, VolumePart,
 };
 use podnest_integrations::registries::Login;
 use tokio::sync::OnceCell;
@@ -64,7 +64,9 @@ const LONGEST_DOWNLOAD: Duration = Duration::from_secs(30 * 60);
 /// Docker answers only after it has read a whole image.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// Stops an app that starts processes without end. Real apps stay far below.
-const MOST_PROCESSES: i64 = 4096;
+pub(crate) const MOST_PROCESSES: i64 = 4096;
+/// Raw network access would let an app pretend to be its neighbour.
+pub(crate) const RIGHTS_NO_APP_HAS: [&str; 2] = ["NET_RAW", "MKNOD"];
 
 /// Docker on the server Podnest runs on.
 pub struct LocalHost {
@@ -752,7 +754,7 @@ impl Host for LocalHost {
     }
 }
 
-fn labels(environment_id: &str) -> HashMap<String, String> {
+pub(crate) fn labels(environment_id: &str) -> HashMap<String, String> {
     HashMap::from([
         (MANAGED.to_owned(), "true".to_owned()),
         (ENVIRONMENT.to_owned(), environment_id.to_owned()),
@@ -788,7 +790,8 @@ fn body(
         .map(|(name, value)| format!("{name}={}", value.expose()));
     let ports = spec.ports.iter().map(|port| {
         let binding = PortBinding { host_port: Some(port.server.to_string()), host_ip: None };
-        (format!("{}/tcp", port.container), Some(vec![binding]))
+        let protocol = if port.udp { "udp" } else { "tcp" };
+        (format!("{}/{protocol}", port.container), Some(vec![binding]))
     });
     let extras = &spec.extras;
     let links = extras.links.iter().map(|(container, name)| format!("{container}:{name}"));
@@ -797,15 +800,9 @@ fn body(
         links: Some(links.collect()),
         ..Default::default()
     };
-    // Raw network access would let an app pretend to be its neighbour.
-    let mut drop_rights: Vec<String> = vec!["NET_RAW".into(), "MKNOD".into()];
+    let mut drop_rights: Vec<String> = RIGHTS_NO_APP_HAS.map(str::to_owned).into();
     drop_rights.extend(extras.drop_rights.iter().cloned());
     let mounts = spec.mounts.iter().map(to_mount).chain(extras.parts.iter().map(to_part));
-    let ulimits = extras.ulimits.iter().map(|(name, soft, hard)| ResourcesUlimits {
-        name: Some(name.clone()),
-        soft: Some(*soft),
-        hard: Some(*hard),
-    });
     let restart = match extras.only_after_failure {
         true => RestartPolicyNameEnum::ON_FAILURE,
         // Not "always": an app that was put to sleep stays asleep after a reboot.
@@ -839,7 +836,7 @@ fn body(
             cap_add: Some(extras.keep_rights.clone()),
             tmpfs: Some(extras.tmpfs.clone().into_iter().collect()),
             shm_size: extras.shm_bytes.map(|bytes| bytes as i64),
-            ulimits: Some(ulimits.collect()),
+            ulimits: Some(to_ulimits(extras)),
             sysctls: Some(extras.sysctls.clone().into_iter().collect()),
             extra_hosts: Some(extras.hosts.clone()),
             init: Some(extras.init),
@@ -865,7 +862,16 @@ fn body(
     }
 }
 
-fn to_mount(mount: &podnest_core::Mount) -> Mount {
+pub(crate) fn to_ulimits(extras: &Extras) -> Vec<ResourcesUlimits> {
+    let one = |(name, soft, hard): &(String, i64, i64)| ResourcesUlimits {
+        name: Some(name.clone()),
+        soft: Some(*soft),
+        hard: Some(*hard),
+    };
+    extras.ulimits.iter().map(one).collect()
+}
+
+pub(crate) fn to_mount(mount: &podnest_core::Mount) -> Mount {
     let folder = mount.source.starts_with('/');
     Mount {
         source: Some(mount.source.clone()),
@@ -876,7 +882,7 @@ fn to_mount(mount: &podnest_core::Mount) -> Mount {
     }
 }
 
-fn to_part(part: &VolumePart) -> Mount {
+pub(crate) fn to_part(part: &VolumePart) -> Mount {
     Mount {
         source: Some(part.volume.clone()),
         target: Some(part.target.clone()),
@@ -891,7 +897,7 @@ fn to_part(part: &VolumePart) -> Mount {
     }
 }
 
-fn to_health(health: &HealthTest) -> HealthConfig {
+pub(crate) fn to_health(health: &HealthTest) -> HealthConfig {
     let nanos = |ms: u64| Some(ms as i64 * 1_000_000);
     HealthConfig {
         test: Some(health.test.clone()),
@@ -1050,7 +1056,7 @@ mod tests {
 
     #[test]
     fn a_taken_port_is_found_in_what_docker_says() {
-        let ports = [80, 8080, 5432].map(|server| Port { container: 80, server });
+        let ports = [80, 8080, 5432].map(|server| Port { container: 80, server, udp: false });
         for reason in [
             "Bind for 0.0.0.0:5432 failed: port is already allocated",
             "Bind for :::5432 failed: port is already allocated",

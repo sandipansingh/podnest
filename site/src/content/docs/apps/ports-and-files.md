@@ -6,7 +6,7 @@ sidebar:
 ---
 
 :::caution
-Experimental. Most apps need nothing on this page.
+Experimental, and newer than 0.1.5-preview.2. Most apps need nothing on this page.
 :::
 
 ## Open a port

@@ -7,7 +7,7 @@ use serde::{Deserialize, de::DeserializeOwned, de::IgnoredAny};
 use serde_json::{Value, json};
 use url::Url;
 
-use super::{DnsProvider, Record, RecordKind, Zone};
+use super::{DnsProvider, Record, RecordKind, Zone, describe};
 use crate::{
     Field, Label, Provider, Settings,
     http::{Http, join},
@@ -168,6 +168,21 @@ impl Infomaniak {
     }
 }
 
+/// What Infomaniak is told to change a record, and to create it.
+fn bodies(zone: &Zone, record: &Record) -> Result<(Value, Value)> {
+    let sub = sub_domain(zone, record)?;
+    let mut body = json!({ "target": record.value });
+    if let Some(ttl) = record.ttl_seconds {
+        body["ttl"] = ttl.clamp(60, 86_400).into();
+    }
+    let mut create = body.clone();
+    create["type"] = record.kind.as_str().into();
+    if !sub.is_empty() {
+        create["source"] = Value::from(sub);
+    }
+    Ok((body, create))
+}
+
 #[async_trait]
 impl DnsProvider for Infomaniak {
     async fn zones(&self) -> Result<Vec<Zone>> {
@@ -177,26 +192,35 @@ impl DnsProvider for Infomaniak {
         Ok(domains.iter().filter_map(name).map(|name| Zone { id: name.clone(), name }).collect())
     }
 
-    async fn put(&self, zone: &Zone, record: &Record) -> Result<()> {
-        let mut existing = self.existing(zone, record).await?;
-        let same = existing.iter().position(|found| is_same(found, record));
-        let sub = sub_domain(zone, record)?;
-        let mut body = json!({ "target": record.value });
-        if let Some(ttl) = record.ttl_seconds {
-            body["ttl"] = ttl.clamp(60, 86_400).into();
+    async fn found_at(&self, zone: &Zone, name: &str) -> Result<Vec<String>> {
+        let mut all = Vec::new();
+        for record in Record::leading(name) {
+            let found = self.existing(zone, &record).await?;
+            all.extend(found.iter().map(|one| describe(record.kind.as_str(), name, &one.target)));
         }
-        let mut create = body.clone();
-        create["type"] = record.kind.as_str().into();
-        if !sub.is_empty() {
-            create["source"] = Value::from(sub);
-        }
-        let records = ["2", "zones", &zone.id, "records"];
-        if record.kind == RecordKind::Txt {
-            if same.is_none() {
-                self.change(self.request(Method::POST, &records)?.json(&create)).await?;
-            }
+        Ok(all)
+    }
+
+    async fn has(&self, zone: &Zone, record: &Record) -> Result<bool> {
+        Ok(self.existing(zone, record).await?.iter().any(|found| is_same(found, record)))
+    }
+
+    async fn add(&self, zone: &Zone, record: &Record) -> Result<()> {
+        if self.has(zone, record).await? {
             return Ok(());
         }
+        let request = self.request(Method::POST, &["2", "zones", &zone.id, "records"])?;
+        self.change(request.json(&bodies(zone, record)?.1)).await
+    }
+
+    async fn put(&self, zone: &Zone, record: &Record) -> Result<()> {
+        if record.kind == RecordKind::Txt {
+            return self.add(zone, record).await;
+        }
+        let mut existing = self.existing(zone, record).await?;
+        let same = existing.iter().position(|found| is_same(found, record));
+        let (body, create) = bodies(zone, record)?;
+        let records = ["2", "zones", &zone.id, "records"];
         // The new value is there before an old one goes, so the name always leads somewhere.
         if let Some(same) = same {
             existing.remove(same);
@@ -358,5 +382,29 @@ mod tests {
         let error = infomaniak(&server).zones().await.unwrap_err();
         assert!(error.public_message().contains("Infomaniak"), "{error}");
         assert!(!format!("{error:?}").contains("hunter2"));
+    }
+
+    #[tokio::test]
+    async fn whatever_leads_visitors_somewhere_is_found() {
+        let server = stand_in(&[
+            (1, "x", "TXT", "text"),
+            (2, "x", "CNAME", "a.test."),
+            (3, "y", "A", "1.1.1.1"),
+        ])
+        .await;
+        let found = infomaniak(&server).found_at(&zone(), "x.example.com").await.unwrap();
+        assert_eq!(found, ["CNAME x.example.com a.test"]);
+        assert!(infomaniak(&server).found_at(&zone(), "z.example.com").await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_added_address_leaves_the_others_alone() {
+        let server = stand_in(&[(1, "x", "A", "1.1.1.1")]).await;
+        let (old, new) = (record(RecordKind::A, "1.1.1.1"), record(RecordKind::A, "2.2.2.2"));
+        assert!(infomaniak(&server).has(&zone(), &old).await.unwrap());
+        infomaniak(&server).add(&zone(), &old).await.unwrap();
+        infomaniak(&server).add(&zone(), &new).await.unwrap();
+        let body = json!({ "type": "A", "source": "x", "target": "2.2.2.2" });
+        assert_eq!(changes(&server).await, [change("POST", "", body)]);
     }
 }

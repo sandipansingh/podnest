@@ -4,7 +4,9 @@
 
 mod address;
 mod hide;
+mod paused;
 mod power;
+mod undo;
 
 use std::{
     collections::BTreeMap,
@@ -35,13 +37,17 @@ use crate::{
         previews,
         services::{Found, SourceSpec},
         teams::limits,
+        volumes::{beside_folders, needs_for_version},
     },
     register_action,
 };
 
 pub use address::{Addresses, WAKE, Waking, can_open, must_sleep, wake};
 pub use hide::{Hidden, hidden_of_deploy, hidden_of_service};
+pub use paused::{holds, went_back};
+pub(super) use power::restart_later;
 pub use power::{POWER, RestartApp, StartApp, StopApp, is_stopped, set_stopped, stopped_apps};
+pub use undo::{UNDO, UndoDeploy};
 
 /// Not over yet.
 pub const RUNNING: [DeployState; 4] =
@@ -286,6 +292,10 @@ impl Action for UploadDeploy {
         self.deploy.target(tx).await
     }
 
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        beside_folders(tx, &self.deploy.service_id).await
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let service = Found::find_active(&**tx, &self.deploy.service_id).await?.service;
         if service.kind != ServiceKind::App {
@@ -389,6 +399,11 @@ impl Action for Rollback {
         Ok(found.place.target("deploy", deploy.id))
     }
 
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let (deploy, _) = find(tx, &self.deploy_id).await?;
+        needs_for_version(tx, &deploy.service_id, &deploy.id).await
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let (deploy, found) = find(tx, &self.deploy_id).await?;
         if deploy.state != DeployState::Ready {
@@ -447,6 +462,15 @@ impl Action for ResumeDeploys {
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         Ok(Found::find_active(&**tx, &self.service_id).await?.target())
+    }
+
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        match self.newest(tx).await? {
+            Some(newest) if self.publish_newest => {
+                needs_for_version(tx, &self.service_id, &newest.id).await
+            }
+            _ => Ok(Vec::new()),
+        }
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {

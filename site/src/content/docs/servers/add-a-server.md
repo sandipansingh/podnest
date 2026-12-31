@@ -24,7 +24,7 @@ Only an owner of the first team can add a server that every team may use.
 
 With more than one server, you choose the **Server** when you make a new app, database, Compose
 project or one-click service. Podnest's own server is chosen at first. A server that is offline or
-not checked cannot be chosen.
+not checked cannot be chosen. This choice is newer than 0.1.5-preview.2.
 
 Apps and databases reach each other by name only on the same server. Point the domains of a website
 to the server it runs on.

@@ -28,8 +28,8 @@ meantime can be lost.
 
 ## Go back by itself
 
-Podnest can go back without you when a new version gives visitors errors. This is experimental and
-off until you switch it on: in the app's **Settings**, tick **Go back by itself when visitors get
+Podnest can go back without you when a new version gives visitors errors. This is experimental,
+newer than 0.1.5-preview.2, and off until you switch it on: in the app's **Settings**, tick **Go back by itself when visitors get
 errors**. It needs the [request log](/docs/apps/visitors/).
 
 Podnest watches each new version for its first 10 minutes. It compares server errors (status 500 and

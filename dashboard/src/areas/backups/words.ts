@@ -1,5 +1,6 @@
 import type { Backup, BackupPlan, BackupReason } from '../../api/schema'
 import type { Look } from '../../ui/Status'
+import { time } from '../teams/parts'
 import { when } from '../teams/when'
 import type { Source } from './data'
 
@@ -112,6 +113,12 @@ export const hasOpenWork = (backups: Backup[]) =>
     ({ state, check, restore }) =>
       state === 'queued' || state === 'running' || isOpen(check) || isOpen(restore),
   )
+
+/** The answer to a restore that worked. The status of the backup itself is about its check. */
+export function restoredText({ restore }: Backup): string | undefined {
+  if (restore?.state !== 'done') return undefined
+  return restore.finished_at ? `Restored on ${time(restore.finished_at)}` : 'Restored'
+}
 
 /** Why a backup cannot be restored now. */
 export function restoreProblem(backup: Backup): string | undefined {

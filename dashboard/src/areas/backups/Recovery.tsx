@@ -83,6 +83,8 @@ export function Recovery() {
   )
 }
 
+const FILE = 'recovery-file.txt'
+
 function HowTo({ close }: { close: () => void }) {
   return (
     <Window title="If this server is lost" wide close={close}>
@@ -91,24 +93,33 @@ function HowTo({ close }: { close: () => void }) {
           {
             title: 'Now: make the recovery file',
             children: (
-              <Copy label="Run this on the server, as root" text="podnest-admin recovery-file" />
+              <Copy
+                label="Run this on the server, as root"
+                text={`podnest-admin recovery-file ${FILE}`}
+              />
             ),
           },
           {
-            title: 'Keep it somewhere else, such as in a password manager',
+            title: 'Move it off this server, such as into a password manager',
             children: (
               <p className="text-muted">
-                Treat it like a password: who has it can open every backup of this server.
+                Treat it like a password: who has it can open every backup of this server. Then
+                delete it here.
               </p>
             ),
           },
           {
             title: 'Later, on a new server with a new Podnest',
             children: (
-              <Copy
-                label="Run this with your file"
-                text="podnest-admin restore-server recovery-file"
-              />
+              <div className="flex flex-col gap-2">
+                <p className="text-muted">
+                  Do not create an account on it first. A Podnest that is in use is never replaced.
+                </p>
+                <Copy
+                  label="Run this there, with your file"
+                  text={`podnest-admin restore-server ${FILE}`}
+                />
+              </div>
             ),
           },
         ]}

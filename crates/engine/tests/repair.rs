@@ -127,9 +127,12 @@ fn what_nobody_finishes_fails() {
             .await
             .unwrap();
         tx.commit().await.unwrap();
+        world.wants_messages().await;
         repair(&world.engine).await.unwrap();
         let deploy = world.deploy(&id).await;
         assert_eq!(deploy.state, DeployState::Failed);
         assert!(deploy.reason.unwrap().contains("interrupted"));
+        repair(&world.engine).await.unwrap();
+        assert_eq!(world.told_of_failures().await.len(), 1);
     });
 }

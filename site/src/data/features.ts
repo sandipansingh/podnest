@@ -130,7 +130,7 @@ export const features: Feature[] = [
       ['hammer', 'Builds on GitHub', 'Build on GitHub’s machines and leave your server free.'],
       ['shopping-cart', 'Order one', 'From Hetzner, DigitalOcean, Vultr or Hostinger, with the price in front of you.'],
       ['shield', 'Safety', 'Firewall, SSH settings and updates of a server.'],
-      ['truck', 'Move an app', 'Bring an app to another server, with its data.'],
+      ['truck', 'Move an app', 'Bring an app and its data to another server.'],
       ['cpu', 'x86 and ARM', 'Both kinds of processors work.'],
     ],
     steps: [['Add', 'With one command, over SSH, or order a new one.'], ['Check', 'Podnest looks whether the server is ready.'], ['Use', 'Choose it when you make an app.']],
