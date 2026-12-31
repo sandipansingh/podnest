@@ -20,8 +20,9 @@ use axum::{
 };
 use git_host::{Shop, backend};
 use podnest_actions::areas::{
+    compose::{CreateCompose, Stack},
     deploy_waits::{SetDeployWait, held},
-    deploys::Rollback,
+    deploys::{CreateDeploy, Rollback},
     git_polls::{Looked, SetGitPoll, last},
     services::{ChangeService, DeleteService, SourceSpec},
 };
@@ -32,6 +33,7 @@ use podnest_db::{
     testing::both,
 };
 use podnest_engine::work::Every;
+use serde_json::json;
 use tokio::net::TcpListener;
 use world::{App, World, git, run};
 
@@ -372,6 +374,38 @@ fn apps_with_the_same_code_share_one_question() {
         world.finish().await;
         after(&world, 60).await;
         assert_eq!(host.asked(), 0);
+    });
+}
+
+#[test]
+fn a_compose_project_from_git_looks_too() {
+    run(async {
+        let world = World::new().await;
+        let (app, host) = open_shop(&world).await;
+        let push = |text: &str| {
+            let web = format!("mkdir /www; echo {text} > /www/index.html; httpd -f -h /www");
+            let web = json!({ "image": "busybox:1.37", "command": ["sh", "-c", web] });
+            app.push(&[("compose.yaml", &json!({ "services": { "web": web } }).to_string())])
+        };
+        let one = push("one");
+        let mut stack = Stack::new("");
+        stack.path = Some("compose.yaml".into());
+        let mut new = CreateCompose::new(&world.environment, "stack", stack);
+        let mut source = SourceSpec::of(SourceKind::Git);
+        source.repo = Some(format!("{}/shop.git", host.address));
+        new.source = Some(source);
+        let id = world.act(new).await.id;
+        world.remember_images(&id);
+        world.act(CreateDeploy::new(&id, None)).await;
+        world.finish().await;
+        look_every(&world, &id, Some(5)).await;
+        after(&world, 1).await;
+        let two = push("two");
+        after(&world, 5).await;
+        let all = deploys_of(&world, &id).await;
+        assert_eq!(commits_of(&world, &id).await, [one, two], "{all:?}");
+        assert!(all.iter().any(|deploy| deploy.state == DeployState::Ready), "{all:?}");
+        assert_eq!(all[1].trigger, DeployTrigger::Push);
     });
 }
 
