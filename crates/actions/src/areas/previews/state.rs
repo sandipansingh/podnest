@@ -15,7 +15,10 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Cx, areas::deploys::deploy_group};
+use crate::{
+    Cx,
+    areas::{deploys::deploy_group, git::fits},
+};
 
 /// The name of the job's handler in `engine`, which removes the containers, images and network of
 /// a closed preview. The payload also holds the `preview_id`.
@@ -23,13 +26,86 @@ pub const CLEAN: &str = "previews.clean";
 
 /// With the ID of a service that gets previews.
 const ON: &str = "previews_on:";
+/// With the ID of a service. Holds [`Branches`].
+const BRANCHES: &str = "previews_branches:";
 /// With the ID of a preview. Holds [`Details`].
 const DETAILS: &str = "preview:";
 /// With the ID of a copy that runs a fork's code. Holds the approved commit, or null. It belongs to
 /// the service, so the rule stays when the service moves.
 const FORK: &str = "preview_fork:";
 
-/// What Podnest knows about the pull request of a preview.
+/// The number in `previews.pull_request` for a preview of a branch. No host starts at it.
+pub const OF_BRANCH: i64 = 0;
+
+/// Which branches get a preview without a pull request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Branches {
+    pub on: bool,
+    /// Patterns, in which `*` is any text and `?` is one character. Without one, every branch.
+    pub names: Vec<String>,
+    /// How many may be open at once.
+    pub most: usize,
+}
+
+impl Default for Branches {
+    fn default() -> Self {
+        Self { on: false, names: Vec::new(), most: 5 }
+    }
+}
+
+impl Branches {
+    pub fn take(&self, branch: &str) -> bool {
+        // Such names mean something else in the source of an app: the code of a fork, or a tag.
+        self.on
+            && !branch.is_empty()
+            && !branch.starts_with("refs/")
+            && (self.names.is_empty() || self.names.iter().any(|name| fits(name, branch)))
+    }
+}
+
+/// What of an app gets previews.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Wanted {
+    /// Whether each pull request does.
+    #[serde(rename = "previews")]
+    pub pulls: bool,
+    pub branches: Branches,
+}
+
+impl Wanted {
+    pub async fn read(db: &impl ConnectionTrait, service_id: &str) -> Result<Self> {
+        let branches = read(db, &format!("{BRANCHES}{service_id}")).await?;
+        Ok(Self {
+            pulls: read(db, &format!("{ON}{service_id}")).await?.is_some(),
+            branches: branches
+                .map(serde_json::from_value)
+                .transpose()
+                .internal()?
+                .unwrap_or_default(),
+        })
+    }
+
+    pub(super) async fn save(&self, tx: &WriteTx, service_id: &str) -> Result<()> {
+        write(tx, &format!("{ON}{service_id}"), self.pulls.then_some(json!(true))).await?;
+        let branches = (self.branches != Branches::default()).then(|| json!(self.branches));
+        write(tx, &format!("{BRANCHES}{service_id}"), branches).await
+    }
+
+    /// Whether this preview may stay.
+    pub fn keeps(&self, row: &previews::Model) -> bool {
+        if row.pull_request == OF_BRANCH { self.branches.take(&row.branch) } else { self.pulls }
+    }
+}
+
+/// Whether an environment is the preview of a branch. Pushes to it go through its app.
+pub(crate) async fn is_of_branch(db: &impl ConnectionTrait, environment_id: &str) -> Result<bool> {
+    let row = previews::Entity::find()
+        .filter(previews::Column::EnvironmentId.eq(environment_id))
+        .filter(previews::Column::PullRequest.eq(OF_BRANCH));
+    Ok(row.one(db).await?.is_some())
+}
+
+/// What Podnest knows about the pull request or branch of a preview.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Details {
     /// The service that runs the preview.
@@ -93,15 +169,6 @@ pub(crate) async fn open_copies(
     Ok(details.into_values().map(|one| one.copy_id).collect())
 }
 
-/// Whether a service gets previews.
-pub async fn is_on(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
-    Ok(read(db, &format!("{ON}{service_id}")).await?.is_some())
-}
-
-pub(super) async fn turn(tx: &WriteTx, service_id: &str, on: bool) -> Result<()> {
-    write(tx, &format!("{ON}{service_id}"), on.then_some(json!(true))).await
-}
-
 /// Whether a service runs code from a fork. It gets no env vars of the team or the project.
 pub async fn is_fork(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
     Ok(read(db, &format!("{FORK}{service_id}")).await?.is_some())
@@ -158,7 +225,8 @@ pub async fn forget_lost(cx: &Cx) -> Result<()> {
         .await?
         .into_iter()
         .collect();
-    for (start, there) in [(ON, &services), (FORK, &services), (DETAILS, &previews)] {
+    let known = [(ON, &services), (BRANCHES, &services), (FORK, &services), (DETAILS, &previews)];
+    for (start, there) in known {
         let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(start));
         for row in rows.all(&*tx).await? {
             if row.key.strip_prefix(start).is_some_and(|id| !there.contains(id)) {

@@ -17,6 +17,20 @@ export function stateOf(preview: Preview, newest?: Deploy): { word: string; look
   return newest ? statusOf(newest) : { word: 'Waiting', look: 'asleep' }
 }
 
+/** Whether it belongs to a branch without a pull request. */
+export const isBranch = ({ pull_request }: Preview) => typeof pull_request !== 'number'
+
+/** What a person calls it. */
+export const nameOf = (preview: Preview) =>
+  isBranch(preview) ? `branch ${preview.branch}` : `pull request ${preview.pull_request}`
+
+/** The branch names of a form, one in each line. */
+export const linesOf = (text: string) =>
+  text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+
 /** Whose change it is. The names come from the Git host, and not every host gives them. */
 export function originOf({ author, from_fork, from_repo }: Preview): string {
   const by = author ? `By ${author}` : undefined
