@@ -1,8 +1,10 @@
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
+import { Check } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { api } from '../../api/client'
-import { Load, Problem, Screen } from '../../ui'
+import { buttonLook, Load, Problem, Screen } from '../../ui'
 import { backPage } from './back'
+import { Way } from './Way'
 
 const LAST = 'connect.last'
 
@@ -23,7 +25,7 @@ export default function Return() {
 }
 
 const Again = () => (
-  <Link to="/connect" className="self-start underline">
+  <Link to="/connect" className={`${buttonLook('plain')} self-start`}>
     Start again
   </Link>
 )
@@ -61,29 +63,38 @@ function Finish({ code, state }: { code: string; state: string }) {
 function Choose({ id }: { id: string }) {
   const connection = api.useQuery('get', '/connections/{id}', { params: { path: { id } } })
   return (
-    <Screen title="Connect GitHub">
-      <Load query={connection}>
-        {({ name, settings }) => {
-          const url = settings.find((field) => field.name === 'install_url')?.value
-          return (
-            <>
-              <p>{name} is connected. Now choose the repositories that Podnest may read.</p>
-              {url?.startsWith('https://') && (
-                <a
-                  href={url}
-                  className="self-start rounded-sm bg-button px-3 py-1.5 font-medium text-button-text"
-                >
-                  Choose repositories on GitHub
-                </a>
-              )}
-              <Link to={backPage(id)} className="self-start underline">
-                Do this later
-              </Link>
-            </>
-          )
-        }}
-      </Load>
-    </Screen>
+    <Load query={connection}>
+      {({ name, settings }) => {
+        const url = settings.find((field) => field.name === 'install_url')?.value
+        return (
+          <Way
+            make={
+              <p className="flex items-center gap-2 text-muted">
+                <Check size={16} className="text-live" />
+                {name} is connected.
+              </p>
+            }
+            choose={
+              <>
+                <p className="text-muted">
+                  You say which ones Podnest may read. New pushes can deploy by themselves.
+                </p>
+                <div className="flex flex-wrap items-center gap-2 pt-2">
+                  {url?.startsWith('https://') && (
+                    <a href={url} className={buttonLook('main')}>
+                      Choose repositories on GitHub
+                    </a>
+                  )}
+                  <Link to={backPage(id)} className={buttonLook('quiet')}>
+                    Do this later
+                  </Link>
+                </div>
+              </>
+            }
+          />
+        )
+      }}
+    </Load>
   )
 }
 

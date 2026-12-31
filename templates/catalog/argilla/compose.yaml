@@ -6,14 +6,14 @@ services:
     expose:
       - 6900
     environment:
-      - ARGILLA_HOME_PATH=/var/lib/argilla
-      - ARGILLA_ELASTICSEARCH=http://argilla-elasticsearch:9200
-      - ARGILLA_DATABASE_URL=postgresql+asyncpg://postgres:${DB_PASSWORD}@argilla-db:5432/argilla
-      - ARGILLA_REDIS_URL=redis://:${REDIS_PASSWORD}@argilla-redis:6379/0
-      - USERNAME=${LOGIN_USERNAME}
-      - PASSWORD=${LOGIN_PASSWORD}
-      - API_KEY=argilla.apikey
-      - WORKSPACE=default
+      ARGILLA_HOME_PATH: /var/lib/argilla
+      ARGILLA_ELASTICSEARCH: http://argilla-elasticsearch:9200
+      ARGILLA_DATABASE_URL: postgresql+asyncpg://postgres:${DB_PASSWORD}@argilla-db:5432/argilla
+      ARGILLA_REDIS_URL: redis://:${REDIS_PASSWORD}@argilla-redis:6379/0
+      USERNAME: ${LOGIN_USERNAME}
+      PASSWORD: ${LOGIN_PASSWORD}
+      API_KEY: ${API_KEY}
+      WORKSPACE: default
     volumes:
       - argilladata:/var/lib/argilla
     depends_on:

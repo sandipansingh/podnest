@@ -1,15 +1,21 @@
-import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import type { Template } from '../../api/schema'
-import { Empty, Field, Load, Screen } from '../../ui'
-import { Select } from '../../ui/fields'
+import { Empty, Load, Screen } from '../../ui'
+import { Card, Cards } from '../../ui/Card'
+import { Tools } from '../../ui/Table'
+import { Choices } from '../../ui/Tabs'
+import { Tile } from '../../ui/Tile'
 import { useTemplates } from './data'
-import { categoriesOf, find } from './words'
+import { markFor } from './marks'
+import { find, groupOf, groupsOf } from './words'
 
 export default function Templates() {
   const templates = useTemplates()
   return (
-    <Screen title="One-click services">
+    <Screen
+      title="One-click services"
+      about="Ready-made programs. Each one was started and tested in the version you see."
+    >
       <Load query={templates}>
         {(all) =>
           all.length === 0 ? (
@@ -25,54 +31,41 @@ export default function Templates() {
 
 function Found({ all }: { all: Template[] }) {
   const [words, setWords] = useState('')
-  const [category, setCategory] = useState('')
-  const found = find(all, words, category)
+  const [group, setGroup] = useState('')
+  const found = find(all, words, group)
   return (
     <>
-      <p className="text-muted">
-        Ready-made programs. Each one was started and tested in the version you see.
-      </p>
-      <div className="flex flex-wrap gap-4">
-        <Field
-          label="Search"
-          type="search"
-          value={words}
-          onChange={(event) => setWords(event.target.value)}
-        />
-        <Select
-          label="Category"
-          value={category}
-          onChange={(event) => setCategory(event.target.value)}
-        >
-          <option value="">All</option>
-          {categoriesOf(all).map((one) => (
-            <option key={one}>{one}</option>
-          ))}
-        </Select>
-      </div>
-      <output className="text-muted">
-        {found.length === 1 ? '1 service' : `${found.length} services`}
-      </output>
+      <Choices
+        label="Kind"
+        chosen={group}
+        choose={setGroup}
+        choices={[
+          { id: '', title: 'All' },
+          ...groupsOf(all).map((one) => ({ id: one, title: one })),
+        ]}
+      />
+      <Tools label="Find a service" text={words} find={setWords}>
+        <output className="px-2 text-muted tabular-nums">
+          {found.length === 1 ? '1 service' : `${found.length} services`}
+        </output>
+      </Tools>
       {found.length === 0 ? (
         <Empty>Nothing fits this search.</Empty>
       ) : (
-        <ul className="contain-inline-size divide-y divide-line rounded-md border border-line bg-panel">
+        <Cards label="Services">
           {found.map((one) => (
-            <li key={one.slug}>
-              <Link
-                to="/templates/$slug"
-                params={{ slug: one.slug }}
-                className="flex flex-col gap-1 px-4 py-3 hover:bg-selected"
-              >
-                <span className="flex flex-wrap gap-x-3">
-                  <span className="font-medium wrap-anywhere">{one.name}</span>
-                  <span className="text-muted wrap-anywhere">{one.version}</span>
-                </span>
-                <span className="wrap-anywhere text-muted">{one.description}</span>
-              </Link>
-            </li>
+            <Card
+              key={one.slug}
+              to={`/templates/${one.slug}`}
+              title={one.name}
+              icon={<Tile mark={markFor(one.slug)} name={one.name} />}
+              about={<span className="line-clamp-2">{one.description}</span>}
+            >
+              <span>{groupOf(one)}</span>
+              <span className="max-w-1/2 truncate tabular-nums">{one.version}</span>
+            </Card>
           ))}
-        </ul>
+        </Cards>
       )}
     </>
   )

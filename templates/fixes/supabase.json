@@ -1,0 +1,25 @@
+{
+  "notSecret": [
+    "local_reply.",
+    "WWW-Authenticate",
+    "X-Forwarded-",
+    "Content-Profile",
+    "bearer"
+  ],
+  "variables": [
+    {
+      "name": "REALTIME_DB_ENC_KEY",
+      "make": "password",
+      "length": 16
+    }
+  ],
+  "compose": {
+    "services": {
+      "realtime-dev": {
+        "environment": {
+          "DB_ENC_KEY": "${REALTIME_DB_ENC_KEY}"
+        }
+      }
+    }
+  }
+}

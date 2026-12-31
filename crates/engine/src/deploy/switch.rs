@@ -2,6 +2,7 @@
 //! between, `repair` brings Caddy to what the database says.
 
 use podnest_actions::areas::{
+    backups::refuse_while_going_back,
     deploys::{RUNNING, is_stopped, set_stopped},
     services::Found,
 };
@@ -31,6 +32,7 @@ inventory::submit! {
             if is_stack(&engine, &row.service_id).await? {
                 return crate::compose::switch_to(&engine, &row, Who::Newer).await;
             }
+            refuse_while_going_back(engine.cx.db.read(), &row.service_id).await?;
             let row = wake(&engine, &row.id, "go live").await?;
             change(&engine, &row, Who::Newer).await.map(drop)
         }),
