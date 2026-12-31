@@ -1,5 +1,6 @@
 import { X } from 'lucide-react'
 import { type ReactNode, useEffect, useId, useRef } from 'react'
+import { useModal } from './modal'
 
 type WindowProps = {
   title: string
@@ -11,13 +12,8 @@ type WindowProps = {
 
 /** A window over the page. Show it only while it is open. */
 export function Window({ title, close, wide, children }: WindowProps) {
-  const dialog = useRef<HTMLDialogElement>(null)
+  const dialog = useModal()
   const id = useId()
-  useEffect(() => {
-    const element = dialog.current
-    element?.showModal()
-    return () => element?.close()
-  }, [])
   return (
     <dialog
       ref={dialog}

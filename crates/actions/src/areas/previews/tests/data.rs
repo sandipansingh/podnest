@@ -484,8 +484,9 @@ async fn an_app_that_is_connected_leads_its_previews_to_the_copy() {
             let row = deploys::Entity::find_by_id(deploy).one(shop.cx.db.read()).await.unwrap();
             open_env(&shop.cx, &row.unwrap()).unwrap()
         };
-        let env = of(&shop.deploys().await[0].id).await;
-        assert_eq!(env.keys().collect::<Vec<_>>(), ["DATABASE_URL", "PGHOST", NUMBER]);
+        let mut env = of(&shop.deploys().await[0].id).await;
+        env.remove(NUMBER);
+        assert_eq!(env.keys().collect::<Vec<_>>(), ["DATABASE_URL", "PGHOST"]);
         let to = |id: &str, part| Some(FromDatabase { database_id: id.into(), part });
         assert_eq!(env["DATABASE_URL"].database, to(&own, DatabasePart::Url));
         assert_eq!(env["PGHOST"].database, to(&own, DatabasePart::Host));

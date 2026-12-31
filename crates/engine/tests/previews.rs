@@ -226,6 +226,13 @@ fn a_preview_works_when_it_may_not_be_told_in_a_comment() {
         assert!(text.contains("The version before it is still at") && text.contains(&bad[..7]));
         assert!(!text.contains("nothing"), "{text}");
 
+        // An app that visitors cannot open has no address to tell.
+        shop.app.set("reach", json!("private")).await;
+        let closed = change(&shop, "blue closed");
+        tell(&shop, &closed, &shop.repo, true).await;
+        assert_eq!(last_comment(&shop), "The preview of `shop` has no address.");
+        shop.app.set("reach", json!("public")).await;
+
         let quiet = SetPreviews {
             service_id: shop.app.id.clone(),
             on: None,

@@ -48,6 +48,10 @@ kind!(
     CronReason: Schedule Missed Manual
 );
 kind!(CronState: Waiting Running Done Failed Skipped);
+kind!(
+    /// A command in a fresh copy of an app. `Stopping` until its container is gone.
+    CommandState: Waiting Running Stopping Done Failed Stopped
+);
 kind!(AlertState: Open Closed);
 kind!(
     /// `Ending` until its container is gone for certain.
@@ -55,6 +59,6 @@ kind!(
 );
 kind!(SandboxRunKind: Command Write Read);
 kind!(SandboxRunState: Waiting Running Done Failed);
-kind!(JobKind: Deploy Switch Backup Restore Verify Cron Update Check Purge Sandbox);
+kind!(JobKind: Deploy Switch Backup Restore Verify Cron Update Check Purge Sandbox Command Wake);
 kind!(JobState: Waiting Running Done Failed Canceled);
 kind!(PlanState: Waiting Approved Rejected Expired Failed);

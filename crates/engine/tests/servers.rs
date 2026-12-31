@@ -388,6 +388,7 @@ async fn serves_an_app(install: Install) {
         headers: BTreeMap::new(),
         gate: None,
         log: None,
+        sleep: None,
         rules: Default::default(),
     };
     caddy.apply(&[site], &Tls::Off).await.unwrap();
