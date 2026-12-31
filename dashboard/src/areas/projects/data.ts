@@ -42,12 +42,13 @@ export const useEnvironments = (project_id: string) =>
       }),
   })
 
-export const useServices = (project_id: string) =>
+/** Of one project, or of all. */
+export const useServices = (project_id?: string) =>
   useQuery({
     queryKey: ['get', '/services', 'all', project_id],
     queryFn: () =>
       readAll(async (after) => {
-        const query = { limit, after, project_id }
+        const query = { limit, after, ...(project_id && { project_id }) }
         const { data } = await client.GET('/services', { params: { query } })
         return data!
       }),

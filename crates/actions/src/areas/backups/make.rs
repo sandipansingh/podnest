@@ -10,12 +10,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    NewBackup, Subject, enqueue_as, find_backup, is_named, open_jobs, remove_later, store_of_team,
+    NewBackup, Thing, enqueue_as, find_backup, is_named, open_jobs, remove_later, store_of_team,
     target_of,
 };
 use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, register_action};
 
-/// Backs up a service now. It is kept until somebody deletes it.
+/// Backs up a service or Podnest itself now. It is kept until somebody deletes it.
 #[derive(Serialize, Deserialize)]
 pub struct CreateBackup {
     id: String,
@@ -39,16 +39,15 @@ impl Action for CreateBackup {
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
-        Ok(Subject::find(&**tx, &self.service_id).await?.target("backup", &self.id))
+        Ok(Thing::find(&**tx, &self.service_id).await?.target("backup", &self.id))
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let subject = Subject::find(&**tx, &self.service_id).await?;
-        subject.check_running()?;
-        let team = &subject.place.project.team_id;
-        let store = store_of_team(&**tx, &self.store_id, team).await?;
-        let after = json!({ "of": subject.service.name, "saved_in": store.name });
-        Ok(Change { after, ..Default::default() })
+        let thing = Thing::find(&**tx, &self.service_id).await?;
+        thing.check_running()?;
+        let store = store_of_team(&**tx, &self.store_id, thing.team_id()).await?;
+        let after = json!({ "of": thing.name(), "saved_in": store.name });
+        Ok(Change { after, warnings: thing.warnings(&store), ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {

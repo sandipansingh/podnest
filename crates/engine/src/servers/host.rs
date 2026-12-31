@@ -11,7 +11,7 @@ use std::{
 use anyhow::{Context, anyhow};
 use async_trait::async_trait;
 use futures_util::stream::BoxStream;
-use podnest_core::{Config, ContainerSpec, Error, LogLine, Result};
+use podnest_core::{Config, ContainerCommand, ContainerSpec, Error, LogLine, Result};
 use tokio::io::{AsyncRead, ReadBuf};
 
 use super::{
@@ -23,8 +23,9 @@ use super::{
 use crate::{
     host::{
         Apart, BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, LocalHost,
-        ServerUsage, of_server,
+        ServerUsage, of_server, only,
     },
+    inspect::Inside,
     routes::Caddy,
 };
 
@@ -207,8 +208,12 @@ impl Host for SshHost {
     }
 
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
+        self.exec_with(id, &ContainerCommand::new(command)).await
+    }
+
+    async fn exec_with(&self, id: &str, command: &ContainerCommand) -> Result<ExecOutput> {
         let (door, host) = self.own_door()?;
-        let output = self.there(host.exec(id, command)).await;
+        let output = self.there(host.exec_with(id, command)).await;
         if door.broken() { Err(broke_off().into()) } else { output }
     }
 
@@ -230,8 +235,17 @@ impl Host for SshHost {
         command: &[String],
         input: Option<BoxRead>,
     ) -> Result<BoxRead> {
+        self.exec_stream_with(id, &ContainerCommand::new(command), input).await
+    }
+
+    async fn exec_stream_with(
+        &self,
+        id: &str,
+        command: &ContainerCommand,
+        input: Option<BoxRead>,
+    ) -> Result<BoxRead> {
         let (door, host) = self.own_door()?;
-        let output = self.there(host.exec_stream(id, command, input)).await?;
+        let output = self.there(host.exec_stream_with(id, command, input)).await?;
         Ok(Box::pin(Whole { output, door }))
     }
 
@@ -283,6 +297,17 @@ impl Host for SshHost {
         let output = String::from_utf8_lossy(&output.out);
         let read = output.split_once(BETWEEN).and_then(|(stat, memory)| of_server(stat, memory));
         Ok(read.with_context(|| format!("/proc on {} is unknown", self.link.login().host))?)
+    }
+
+    async fn inside(&self) -> Result<Inside> {
+        let docker = self.there(self.calls.inside()).await?.docker;
+        Ok(Inside { docker, ..self.there(self.streams.inside()).await? })
+    }
+
+    async fn save_image(&self, image: &str) -> Result<BoxRead> {
+        let (door, host) = self.own_door()?;
+        let output = self.there(host.save_image(image)).await?;
+        Ok(only(Box::pin(Whole { output, door }), image))
     }
 
     async fn load_image(&self, tar: BoxRead) -> Result<String> {

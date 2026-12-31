@@ -18,19 +18,20 @@ use bollard::{
         ResourcesUlimits, RestartPolicy, RestartPolicyNameEnum, VolumeCreateRequest,
     },
     query_parameters::{
-        CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ImportImageOptions,
-        InspectImageOptions, InspectNetworkOptions, ListContainersOptionsBuilder,
-        ListImagesOptionsBuilder, ListVolumesOptionsBuilder, LogsOptionsBuilder,
-        RemoveContainerOptionsBuilder, RemoveImageOptions, RemoveVolumeOptions,
+        CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ExportImageOptions,
+        ImportImageOptions, InspectImageOptions, InspectNetworkOptions,
+        ListContainersOptionsBuilder, ListImagesOptionsBuilder, ListVolumesOptionsBuilder,
+        LogsOptionsBuilder, RemoveContainerOptionsBuilder, RemoveImageOptions, RemoveVolumeOptions,
         StatsOptionsBuilder, StopContainerOptionsBuilder, TagImageOptionsBuilder,
     },
 };
 use futures_util::{StreamExt, TryStreamExt, stream, stream::BoxStream};
 use podnest_core::{
-    Config, ContainerSpec, Error, HealthTest, LogLine, OrInternal, Port, Result, Stream, VolumePart,
+    Config, ContainerCommand, ContainerSpec, Error, HealthTest, LogLine, OrInternal, Port, Result,
+    Stream, VolumePart,
 };
 use tokio::sync::OnceCell;
-use tokio_util::io::ReaderStream;
+use tokio_util::io::{ReaderStream, StreamReader};
 
 use super::{
     Apart, BoxRead, CHECK, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput,
@@ -43,9 +44,13 @@ use super::{
 };
 use crate::{
     build::port_of,
+    inspect::Inside,
     network::{self, network_name},
 };
 
+/// Of `exec`, which keeps it in memory. The app decides which program answers, and it may be one
+/// that never stops.
+pub(super) const MOST_OUTPUT: usize = 32 * 1024 * 1024;
 const DEFAULT_SOCKET: &str = "/var/run/docker.sock";
 /// For everything that Docker should answer quickly.
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -140,14 +145,20 @@ impl LocalHost {
         Ok(self.inspect(id).await?.filter(|found| is_managed(labels_of(found))))
     }
 
-    async fn run_command(&self, id: &str, command: &[String], input: bool) -> Result<Running> {
+    async fn run_command(
+        &self,
+        id: &str,
+        command: &ContainerCommand,
+        input: bool,
+    ) -> Result<Running> {
         let (id, _) = self.find_id(id).await?;
         let docker = self.docker().await?.clone();
         let options = CreateExecOptions {
             attach_stdin: Some(input),
             attach_stdout: Some(true),
             attach_stderr: Some(true),
-            cmd: Some(command.to_vec()),
+            cmd: Some(command.args.clone()),
+            env: Some(command.env.iter().map(|(k, v)| format!("{k}={}", v.expose())).collect()),
             ..Default::default()
         };
         let exec = docker.create_exec(&id, options).await.map_err(container_error)?;
@@ -316,12 +327,7 @@ impl Host for LocalHost {
                 tracing::warn!("{} could not be removed after a failed start: {error}", spec.name);
             }
             let reason = message(&error);
-            let taken = ["already allocated", "already in use"].iter().any(|t| reason.contains(t));
-            let named = |port: &&Port| {
-                let port = format!(":{}", port.server);
-                reason.split([' ', '/']).any(|word| word.ends_with(&port))
-            };
-            if let (true, Some(port)) = (taken, spec.ports.iter().find(named)) {
+            if let Some(port) = taken_port(&reason, &spec.ports) {
                 return Err(Error::conflict(format!(
                     "The server's port {} is already in use. Please choose another one.",
                     port.server
@@ -391,12 +397,19 @@ impl Host for LocalHost {
     }
 
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
+        self.exec_with(id, &ContainerCommand::new(command)).await
+    }
+
+    async fn exec_with(&self, id: &str, command: &ContainerCommand) -> Result<ExecOutput> {
         let mut running = self.run_command(id, command, false).await?;
         let mut result = ExecOutput::default();
         while let Some(part) = running.next().await.map_err(container_error)? {
             match part {
                 LogOutput::StdErr { message } => result.err.extend_from_slice(&message),
                 part => result.out.extend_from_slice(&part.into_bytes()),
+            }
+            if result.out.len() + result.err.len() > MOST_OUTPUT {
+                return Err(Error::conflict("The command wrote too much, so it was given up."));
             }
         }
         result.exit_code = running.exit_code().await?;
@@ -428,7 +441,29 @@ impl Host for LocalHost {
         command: &[String],
         input: Option<BoxRead>,
     ) -> Result<BoxRead> {
+        self.exec_stream_with(id, &ContainerCommand::new(command), input).await
+    }
+
+    async fn exec_stream_with(
+        &self,
+        id: &str,
+        command: &ContainerCommand,
+        input: Option<BoxRead>,
+    ) -> Result<BoxRead> {
         Ok(self.run_command(id, command, input.is_some()).await?.into_read(input))
+    }
+
+    async fn save_image(&self, image: &str) -> Result<BoxRead> {
+        let docker = self.docker().await?;
+        // Otherwise a missing one would only show while it is read.
+        docker
+            .inspect_image(image, None::<InspectImageOptions>)
+            .await
+            .map_err(|error| explain(error, "image"))?;
+        let docker = docker.clone().with_timeout(LOAD_TIMEOUT);
+        let tar =
+            docker.export_image(image, None::<ExportImageOptions>).map_err(std::io::Error::other);
+        Ok(Box::pin(StreamReader::new(Box::pin(tar))))
     }
 
     async fn run_on_server(&self, command: &[String]) -> Result<BoxRead> {
@@ -656,6 +691,11 @@ impl Host for LocalHost {
         let meminfo = tokio::fs::read_to_string("/proc/meminfo").await?;
         Ok(of_server(&stat, &meminfo).context("/proc has an unknown format")?)
     }
+
+    async fn inside(&self) -> Result<Inside> {
+        let docker = self.docker().await?.clone();
+        Ok(Inside { streams: docker.clone(), docker, socket: self.socket.clone() })
+    }
 }
 
 fn labels(environment_id: &str) -> HashMap<String, String> {
@@ -835,6 +875,22 @@ fn message(error: &DockerError) -> String {
     }
 }
 
+/// The port that Docker could not open because something else has it.
+fn taken_port<'p>(reason: &str, ports: &'p [Port]) -> Option<&'p Port> {
+    if !["already allocated", "already in use"].iter().any(|taken| reason.contains(taken)) {
+        return None;
+    }
+    // Newer versions write the container's own address behind it, which can hold another's port.
+    let start = |rest: &str| {
+        let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+        rest[..end].parse().ok()
+    };
+    let every_address = ["0.0.0.0:", "[::]:", ":::"].into_iter();
+    let named: Vec<u16> =
+        every_address.flat_map(|any| reason.split(any).skip(1)).filter_map(start).collect();
+    ports.iter().find(|port| named.contains(&port.server))
+}
+
 pub(super) fn container_error(error: DockerError) -> Error {
     explain(error, "container")
 }
@@ -905,4 +961,33 @@ async fn download(docker: &Docker, image: &str) -> Result<()> {
     }
     tracing::warn!("{image} could not be downloaded: {reason}");
     Err(Error::conflict(format!("The image {image} could not be downloaded: {reason}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_taken_port_is_found_in_what_docker_says() {
+        let ports = [80, 8080, 5432].map(|server| Port { container: 80, server });
+        for reason in [
+            "Bind for 0.0.0.0:5432 failed: port is already allocated",
+            "Bind for :::5432 failed: port is already allocated",
+            "Bind for [::]:5432 failed: port is already allocated",
+            "failed to listen on TCP socket: listen tcp4 0.0.0.0:5432: bind: address already in use",
+            "failed to bind host port 0.0.0.0:5432/tcp: address already in use",
+            "failed to bind host port for 0.0.0.0:5432:10.211.0.3:8080/tcp: address already in use",
+            "failed to bind host port for [::]:5432:[fd00::3]:8080/tcp: address already in use",
+        ] {
+            let found = taken_port(reason, &ports).map(|port| port.server);
+            assert_eq!(found, Some(5432), "{reason}");
+        }
+        for reason in [
+            "Bind for 0.0.0.0:15432 failed: port is already allocated",
+            "failed to bind host port for 0.0.0.0:1:10.211.0.3:8080/tcp: address already in use",
+            "0.0.0.0:5432 is not allowed",
+        ] {
+            assert!(taken_port(reason, &ports).is_none(), "{reason}");
+        }
+    }
 }

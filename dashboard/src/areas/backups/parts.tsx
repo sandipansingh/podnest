@@ -1,68 +1,255 @@
 import { Link } from '@tanstack/react-router'
-import type { ReactNode } from 'react'
-import type { Status } from './words'
+import { Archive, Clock, Ellipsis } from 'lucide-react'
+import { type ComponentProps, type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { api } from '../../api/client'
+import type { BackupPlan, BackupStore } from '../../api/schema'
+import { Button } from '../../ui'
+import { Select } from '../../ui/fields'
+import { useNow } from '../../ui/now'
+import { Tabs as TabLinks } from '../../ui/Tabs'
+import { Tile } from '../../ui/Tile'
+import { FormWindow, time } from '../teams/parts'
+import { PODNEST, type Source, sourceName, useRefresh } from './data'
+import { describe } from './schedule'
+import { nextPlan, nextText } from './words'
 
-const looks = {
-  live: 'bg-live-bg text-live',
-  building: 'bg-building-bg text-building',
-  failed: 'bg-failed-bg text-failed',
-  asleep: 'bg-asleep-bg text-asleep',
-}
+export const Tabs = () => (
+  <TabLinks
+    label="Backups"
+    tabs={[
+      { to: '/backups', title: 'Backups' },
+      { to: '/backups/plans', title: 'Plans' },
+      { to: '/backups/stores', title: 'Where they are kept' },
+    ]}
+  />
+)
 
-export function StatusWord({ status }: { status: Status | undefined }) {
-  return (
-    status && <span className={`rounded-sm px-2 py-0.5 ${looks[status.look]}`}>{status.word}</span>
+/** The picture of what a backup or a plan is for. */
+export function SourceTile({ source, podnest }: { source?: Source | undefined; podnest: boolean }) {
+  return podnest ? (
+    <Tile name="Podnest" size="small" />
+  ) : (
+    <Tile of={[source?.engine, 'database']} size="small" />
   )
 }
 
-export function Tabs() {
-  const tabs = [
-    ['/backups', 'Backups'],
-    ['/backups/plans', 'Plans'],
-    ['/backups/stores', 'Where they are kept'],
-  ] as const
+/** The bar on top: when the next backup starts, and the buttons for it. */
+export function NextBar(props: {
+  plans: BackupPlan[]
+  /** Names what the next plan is for. Leave it out where all of them are for the same. */
+  sources?: Map<string, Source>
+  children?: ReactNode
+}) {
+  const { plans, sources } = props
+  const now = useNow()
+  const next = nextPlan(plans)
+  const at = next?.next_run_at
   return (
-    <nav aria-label="Backups" className="flex flex-wrap gap-1">
-      {tabs.map(([to, title]) => (
-        <Link
-          key={to}
-          to={to}
-          activeOptions={{ exact: true }}
-          className="rounded-sm px-3 py-1.5 text-muted hover:text-text"
-          activeProps={{ className: 'bg-selected text-text' }}
-        >
-          {title}
-        </Link>
-      ))}
-    </nav>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border border-line bg-raised px-5 py-4 shadow-card">
+      <Clock size={20} className="shrink-0 text-muted max-md:self-start" />
+      <div className="min-w-0 flex-1 wrap-anywhere">
+        {next && at ? (
+          <>
+            <p className="text-muted">
+              Next backup{' '}
+              <time
+                dateTime={new Date(at).toISOString()}
+                title={time(at)}
+                className="font-medium text-text"
+              >
+                {nextText(at, now)}
+              </time>
+            </p>
+            <p className="text-muted">
+              {describe(next.schedule)} ({next.time_zone})
+              {sources && `, ${sourceName(next.service_id, sources)}`}
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="font-medium">Nothing is backed up by itself</p>
+            <p className="text-muted">
+              {plans.length > 0
+                ? 'Every plan is switched off.'
+                : 'Make a plan, and it runs by itself.'}
+            </p>
+          </>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-2 max-md:w-full">{props.children}</div>
+    </div>
   )
 }
 
-export function List({ children }: { children: ReactNode }) {
-  return <ul className="divide-y divide-line rounded-md border border-line bg-panel">{children}</ul>
-}
-
-/** One item of a `List`: what it is on the left, what can be done on the right. */
-export function Item({ children, actions }: { children: ReactNode; actions?: ReactNode }) {
+/** The button with three dots, for what is needed less often. */
+export function More({ label, children }: { label: string; children: ReactNode }) {
+  const id = useId()
+  const button = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  // It lies over everything and does not move along, so it closes when the page moves.
+  useEffect(() => {
+    const close = () => list.current?.hidePopover()
+    window.addEventListener('scroll', close, { capture: true, passive: true })
+    return () => window.removeEventListener('scroll', close, { capture: true })
+  }, [])
+  const place = () => {
+    const box = button.current?.getBoundingClientRect()
+    if (!box || !list.current) return
+    list.current.style.top = `${box.bottom + 4}px`
+    list.current.style.right = `${document.documentElement.clientWidth - box.right}px`
+  }
   return (
-    <li className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
-      <div className="flex min-w-0 grow flex-col gap-1 wrap-anywhere">{children}</div>
-      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
-    </li>
+    <>
+      <Button
+        ref={button}
+        look="quiet"
+        className="size-8 px-0"
+        aria-label={label}
+        title={label}
+        popoverTarget={id}
+      >
+        <Ellipsis size={16} />
+      </Button>
+      <div
+        ref={list}
+        id={id}
+        popover="auto"
+        onBeforeToggle={place}
+        className="fixed inset-auto m-0 min-w-44 rounded-md border border-line-strong bg-raised p-1 text-text shadow-over"
+      >
+        {children}
+      </div>
+    </>
   )
 }
 
-export function Form(props: { label: string; submit: () => void; children: ReactNode }) {
+export function MoreItem({ onClick, ...props }: ComponentProps<'button'>) {
   return (
-    <form
-      aria-label={props.label}
-      className="flex max-w-md flex-col gap-4"
-      onSubmit={(event) => {
-        event.preventDefault()
-        props.submit()
+    <button
+      type="button"
+      className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-3 py-2 text-left -outline-offset-2 transition-colors hover:bg-selected"
+      onClick={(event) => {
+        event.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover()
+        onClick?.(event)
       }}
-    >
-      {props.children}
-    </form>
+      {...props}
+    />
   )
 }
+
+export function StoreSelect(props: {
+  stores: BackupStore[]
+  value: string | undefined
+  error: unknown
+  choose: (id: string) => void
+}) {
+  if (props.stores.length === 0) {
+    return (
+      <p>
+        There is no place for backups yet.{' '}
+        <Link to="/backups/stores" className="underline">
+          Add one first
+        </Link>
+      </p>
+    )
+  }
+  return (
+    <Select
+      label="Where to keep it"
+      name="store_id"
+      value={props.value}
+      error={props.error}
+      onChange={(event) => props.choose(event.target.value)}
+    >
+      {props.stores.map((store) => (
+        <option key={store.id} value={store.id}>
+          {store.name}
+        </option>
+      ))}
+    </Select>
+  )
+}
+
+/** What to back up. Nothing to choose if there is only one, such as on the page of a database. */
+export function SourceSelect(props: {
+  sources: Source[]
+  value: string
+  error: unknown
+  choose: (id: string) => void
+}) {
+  return (
+    <Select
+      label="What to back up"
+      name="service_id"
+      value={props.value}
+      error={props.error}
+      onChange={(event) => props.choose(event.target.value)}
+    >
+      {props.sources.map((source) => (
+        <option key={source.id} value={source.id}>
+          {source.label}
+        </option>
+      ))}
+    </Select>
+  )
+}
+
+export const PodnestHint = ({ id }: { id: string }) =>
+  id === PODNEST && (
+    <p className="text-muted">
+      Projects, settings, people and saved passwords, encrypted. Choose a place that is not on this
+      server.
+    </p>
+  )
+
+export function BackUpNow(props: {
+  stores: BackupStore[]
+  sources: Source[]
+  /** For one that is already chosen. */
+  only?: Source
+  close: () => void
+}) {
+  const { only, close } = props
+  const sources = only ? [only] : props.sources
+  const refresh = useRefresh()
+  const [serviceId, setServiceId] = useState(sources[0]?.id ?? '')
+  const [storeId, setStoreId] = useState('')
+  const team = sources.find(({ id }) => id === serviceId)?.team_id
+  const stores = props.stores.filter((store) => !team || store.team_id === team)
+  const store = stores.find(({ id }) => id === storeId) ?? stores[0]
+  const create = api.useMutation('post', '/backups', {
+    onSuccess: async () => {
+      await refresh('/backups')
+      close()
+    },
+  })
+  return (
+    <FormWindow
+      title={only ? `Back up ${only.name} now` : 'Back up now'}
+      action="Start backup"
+      pending={create.isPending || !store}
+      error={create.error}
+      fields={['service_id', 'store_id']}
+      send={() => store && create.mutate({ body: { service_id: serviceId, store_id: store.id } })}
+      close={close}
+    >
+      {!only && (
+        <SourceSelect
+          sources={sources}
+          value={serviceId}
+          error={create.error}
+          choose={setServiceId}
+        />
+      )}
+      <PodnestHint id={serviceId} />
+      <StoreSelect stores={stores} value={store?.id} error={create.error} choose={setStoreId} />
+    </FormWindow>
+  )
+}
+
+export const BackUpButton = ({ onClick }: { onClick: () => void }) => (
+  <Button onClick={onClick}>
+    <Archive size={16} />
+    Back up now
+  </Button>
+)

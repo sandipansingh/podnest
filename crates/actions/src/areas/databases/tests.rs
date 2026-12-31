@@ -457,7 +457,7 @@ async fn a_person_is_told_what_opening_and_restoring_mean() {
             enabled: true,
             tls: None,
         };
-        // PostgreSQL offers TLS on its usual port, and Redis has one that knows nothing else.
+        // MySQL lets programs in without TLS, and Redis does not.
         let new = CreateDatabase::new(NewDatabase {
             environment_id: shop.environment.clone(),
             server_id: "srv_1".into(),
@@ -466,7 +466,15 @@ async fn a_person_is_told_what_opening_and_restoring_mean() {
             ..Default::default()
         });
         let redis = shop.run(new.unwrap()).await.0.id;
-        for (id, plain) in [(&shop.id, true), (&redis, false)] {
+        let new = CreateDatabase::new(NewDatabase {
+            environment_id: shop.environment.clone(),
+            server_id: "srv_1".into(),
+            name: "Orders".into(),
+            engine: "mysql".into(),
+            ..Default::default()
+        });
+        let mysql = shop.run(new.unwrap()).await.0.id;
+        for (id, plain) in [(&shop.id, false), (&redis, false), (&mysql, true)] {
             let plan = crate::preview(&shop.cx, &shop.team.admin, open(id)).await.unwrap();
             let warned =
                 plan.warnings.iter().any(|text| text.contains("do not ask for encryption"));
@@ -475,7 +483,7 @@ async fn a_person_is_told_what_opening_and_restoring_mean() {
 
         shop.run(open(&shop.id)).await;
         let found = connection(shop.cx.db.read(), &shop.id).await.unwrap().1;
-        assert_eq!((found.tls, found.tls_only), (true, false));
+        assert_eq!((found.tls, found.tls_only), (true, true));
         shop.run(DeleteDatabase { id: shop.id.clone() }).await;
         let restore = RestoreDatabase { id: shop.id.clone() };
         let plan = crate::preview(&shop.cx, &shop.team.admin, restore).await.unwrap();

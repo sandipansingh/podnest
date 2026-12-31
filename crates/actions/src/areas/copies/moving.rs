@@ -5,7 +5,10 @@ use podnest_db::{
 };
 
 use super::*;
-use crate::areas::deploys::{RUNNING, switch_group};
+use crate::areas::{
+    backups::refuse_while_going_back,
+    deploys::{RUNNING, switch_group},
+};
 
 /// The name of the job's handler in `engine`, which starts the app again in the network of its new
 /// environment. The payload also holds the `service_id`.
@@ -68,12 +71,11 @@ impl Action for ChangeEnvironment {
             }
             _ => return Err(Error::NotBuiltYet),
         }
-        let volumes = volumes::Entity::find()
-            .filter(volumes::Column::ServiceId.eq(&*service.id))
-            .filter(volumes::Column::DeletedAt.is_null());
+        // Also those in the bin, which could not come back in the new environment.
+        let volumes = volumes::Entity::find().filter(volumes::Column::ServiceId.eq(&*service.id));
         if volumes.count(&**tx).await? > 0 {
-            let message = "This app has storage, which cannot leave its environment. Copy the app \
-                           instead.";
+            let message = "This app has storage, perhaps in the bin, which cannot leave its \
+                           environment. Copy the app instead.";
             return Err(Error::conflict(message));
         }
         let open = previews::Entity::find()
@@ -88,6 +90,7 @@ impl Action for ChangeEnvironment {
         if running.count(&**tx).await? > 0 {
             return Err(Error::conflict("Wait until its deploy is over, or stop it."));
         }
+        refuse_while_going_back(&**tx, &service.id).await?;
         let mut warnings = Vec::new();
         if service.live_deploy_id.is_some() {
             warnings.push("It does not answer for a moment, while it starts again.".to_owned());

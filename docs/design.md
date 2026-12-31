@@ -235,6 +235,13 @@ are styled.
    ignored, and a deploy is created for the exact commit. Only pushes to the production
    branch deploy in stage 1. GitHub does not resend missed webhooks, so on start Podnest also checks each production branch and deploys any commit it missed.
    Podnest's access is only for the repository itself, so Git submodules must be public.
+   A service can follow tags instead, such as `v*`. Then the highest version deploys, and not the
+   tag that was pushed last, so a fix for an old version does not replace a newer one. With a
+   branch as well, only tags on that branch count. A service can also watch some folders. Then a
+   push only deploys if one of them changed since the live version. Tags always deploy.
+   With a connection, the Git host shows next to a commit how its deploy went. Everyone who can
+   read the repository then sees the names of the project, environment and app, and the address of
+   the dashboard. Why a deploy failed is not sent.
 2. **Queue.** One build at a time by default **(call)**, because small servers run out of
    memory. A newer push cancels older deploys of the same app that are still queued. Users
    can also stop a running build.
@@ -362,6 +369,16 @@ lives in `/var/lib/podnest`.
   in the private network only for the first team. **Known limit:** Docker looks the name up again by
   itself and follows where the registry sends it. So somebody with their own registry and DNS server
   can still make Docker ask a private address. They never see the answer.
+- Apps and builds never reach the server's own programs or the address where a cloud hands out its
+  keys. Only apps of the first team, whose owner owns the server, reach other machines in the
+  server's private network, but not its previews, which may run a stranger's code. Builds never do,
+  because all teams share the builder, so a private registry or package server inside that network
+  does not work in a build. `engine` names each network's bridge after what it may reach, and
+  firewall rules on the server go by that name. **(call)**
+- Before an image is downloaded, `engine` checks where its registry is: never on this server, and
+  in the private network only for the first team. Docker itself downloads only for the first team,
+  from big known registries and from private ones. Everything else is downloaded by the builder,
+  behind the firewall. **(call)**
 - App containers run without extra privileges and with a memory limit: 1 GB, or half the
   server's memory if that is less, and adjustable **(call)**.
 - `engine` reaches Docker through one server interface with a local implementation.
@@ -411,7 +428,9 @@ their data, and keeps them unless told otherwise.
 
 **Full-disk protection.** App logs have a size limit and rotate. Unused images and build
 cache are removed after each deploy. The dashboard warns at 80% full and shows what is using
-the space. Builds stop before the last 2 GB, so Podnest can always save its own data.
+the space. Builds stop before the last 2 GB, so Podnest can always save its own data. If something
+else fills the disk, Podnest says so, and gives up 256 MB that it kept back, so that containers can
+still start. Sites go on, and what could not run comes back once there is room.
 
 ## HTTPS
 

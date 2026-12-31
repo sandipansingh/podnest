@@ -4,10 +4,11 @@
 mod apart;
 mod beside;
 mod check;
-mod exec;
+pub(crate) mod exec;
 mod local;
 pub(crate) mod logs;
 mod on_server;
+mod one_image;
 pub mod registry;
 mod usage;
 
@@ -15,12 +16,15 @@ use std::{collections::BTreeMap, pin::Pin, time::Duration};
 
 use async_trait::async_trait;
 use futures_util::stream::BoxStream;
-use podnest_core::{ContainerSpec, Error, LogLine, Result};
+use podnest_core::{ContainerCommand, ContainerSpec, Error, LogLine, Result};
 use tokio::io::AsyncRead;
+
+use crate::inspect::Inside;
 
 pub use apart::{Apart, FILES, Files, KEPT};
 pub(crate) use beside::IMAGE as HELPER_IMAGE;
 pub use local::LocalHost;
+pub(crate) use one_image::only;
 pub(crate) use usage::of_server;
 
 /// On every container, network and volume Podnest makes, with the value `true`. The uninstaller
@@ -84,6 +88,10 @@ pub trait Host: Send + Sync {
     /// Runs a command inside a running container and waits for it. All output is kept in memory, so
     /// use `exec_stream` for anything large.
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput>;
+    /// Like `exec`, for a command that needs a secret.
+    async fn exec_with(&self, _id: &str, _command: &ContainerCommand) -> Result<ExecOutput> {
+        Err(Error::NotBuiltYet)
+    }
     /// Runs a command in a small container of its own that shares the network of a running one, and
     /// waits for it. The command sees the ports of that container and has the programs of busybox.
     /// It must end by itself. Many images have no shell, so `exec` cannot do this.
@@ -112,6 +120,15 @@ pub trait Host: Send + Sync {
         command: &[String],
         input: Option<BoxRead>,
     ) -> Result<BoxRead>;
+    /// Like `exec_stream`, for a command that needs a secret.
+    async fn exec_stream_with(
+        &self,
+        _id: &str,
+        _command: &ContainerCommand,
+        _input: Option<BoxRead>,
+    ) -> Result<BoxRead> {
+        Err(Error::NotBuiltYet)
+    }
     /// Runs a command on the server itself, outside of every container and as its most powerful
     /// user, and returns what it writes while it runs. How it ended is not told. Dropping it early
     /// does not stop the command. Whoever calls this must know that the owner of the install asked
@@ -122,6 +139,11 @@ pub trait Host: Send + Sync {
     /// Loads one image from the output of `docker save` or BuildKit's `type=docker`, and returns
     /// its ID.
     async fn load_image(&self, tar: BoxRead) -> Result<String>;
+    /// The opposite of `load_image`, for another server. Read it to the end: only then is it whole.
+    /// It holds no other name than this one, whatever the server says.
+    async fn save_image(&self, _image: &str) -> Result<BoxRead> {
+        Err(Error::NotBuiltYet)
+    }
     /// Downloads an image such as `postgres:17`, unless it is already on the server. The error of a
     /// missing one is written for the person who chose it. Only public images for now.
     ///
@@ -172,6 +194,10 @@ pub trait Host: Send + Sync {
     async fn usage(&self) -> Result<Vec<ContainerUsage>>;
     /// What the whole server uses now, with everything that runs on it.
     async fn server_usage(&self) -> Result<ServerUsage>;
+    /// Docker itself, without any of the checks here. Only for `inspect`, which has its own.
+    async fn inside(&self) -> Result<Inside> {
+        Err(Error::NotBuiltYet)
+    }
 }
 
 pub type BoxRead = Pin<Box<dyn AsyncRead + Send>>;

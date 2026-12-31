@@ -9,7 +9,9 @@ pub mod slug;
 pub mod time;
 
 pub use config::Config;
-pub use container::{ContainerSpec, Extras, HealthTest, LogLine, Mount, Port, Stream, VolumePart};
+pub use container::{
+    ContainerCommand, ContainerSpec, Extras, HealthTest, LogLine, Mount, Port, Stream, VolumePart,
+};
 pub use error::{Error, OrInternal, Result};
 pub use ids::{created_at_ms, new_id};
 pub use secret::{Secret, SecretBox};

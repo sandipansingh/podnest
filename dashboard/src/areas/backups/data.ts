@@ -1,7 +1,8 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCan } from '../../api/access'
-import { client } from '../../api/client'
+import { api, client } from '../../api/client'
 import type { Backup, BackupPlan, BackupStore, Provider, Service } from '../../api/schema'
+import { isFile } from '../databases/data'
 import { readAll } from '../projects/data'
 import { hasOpenWork } from './words'
 
@@ -35,20 +36,39 @@ export const useStoreKinds = () =>
     },
   })
 
-/** Newest first, one page at a time. Asks again while a backup, a check or a restore runs. */
-export const useBackups = () =>
+/** Newest first, one page at a time, of one service or of everything. Asks again while a backup, a check or a restore runs. */
+export const useBackups = (service_id?: string) =>
   useInfiniteQuery({
-    queryKey: ['get', '/backups', 'pages'],
+    queryKey: ['get', '/backups', 'pages', service_id],
     queryFn: async ({ pageParam }) =>
-      sure(await client.GET('/backups', { params: { query: { limit: 50, after: pageParam } } })),
+      sure(
+        await client.GET('/backups', {
+          params: { query: { limit: 50, after: pageParam, service_id } },
+        }),
+      ),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.next ?? undefined,
     refetchInterval: ({ state }) =>
       hasOpenWork(state.data?.pages.flatMap((page) => page.items) ?? []) ? 3_000 : false,
   })
 
-/** A service, and the place where a permission for it is checked. */
-export type Source = Service & { team_id: string; label: string }
+/** What the API calls Podnest's own data. */
+export const PODNEST = 'podnest'
+
+/** A service or Podnest itself, and the place where a permission for it is checked. */
+export type Source = Pick<Service, 'id' | 'name'> & {
+  kind: Service['kind'] | typeof PODNEST
+  /** The name with its project. */
+  label: string
+  team_id: string
+  project_id?: string
+  environment_id?: string
+  /** Of a database. */
+  engine?: string | undefined
+}
+
+/** Whether a lost server could come back. Only the first team may ask, the others get an error. */
+export const useRecovery = () => api.useQuery('get', '/backup-recovery')
 
 /** What can be backed up, by its ID. */
 export const useSources = () =>
@@ -61,10 +81,18 @@ export const useSources = () =>
       ])
       return new Map(
         services
-          .map((service): Source => {
-            const project = projects.find(({ id }) => id === service.project_id)
-            const label = project ? `${service.name} (${project.name})` : service.name
-            return { ...service, team_id: project?.team_id ?? '', label }
+          .map(({ id, name, kind, project_id, environment_id, database }): Source => {
+            const project = projects.find((one) => one.id === project_id)
+            return {
+              id,
+              name,
+              kind,
+              label: project ? `${name} (${project.name})` : name,
+              team_id: project?.team_id ?? '',
+              project_id,
+              environment_id,
+              engine: database?.engine,
+            }
           })
           .toSorted((a, b) => a.label.localeCompare(b.label))
           .map((source) => [source.id, source]),
@@ -72,17 +100,35 @@ export const useSources = () =>
     },
   })
 
+/** Podnest's own data belongs to the first team, which is the oldest one. */
+export const podnestOf = (teams: { id: string }[]): Source => ({
+  id: PODNEST,
+  kind: PODNEST,
+  name: 'Podnest itself',
+  label: 'Podnest itself',
+  team_id: teams.map(({ id }) => id).toSorted()[0] ?? '',
+})
+
 export function useRefresh() {
   const queries = useQueryClient()
   return (path: '/backups' | '/backup-plans' | '/backup-stores') =>
-    queries.invalidateQueries({ queryKey: ['get', path] })
+    Promise.all(
+      [path, '/backup-recovery'].map((one) =>
+        queries.invalidateQueries({ queryKey: ['get', one] }),
+      ),
+    )
 }
 
-/** What someone may back up. Only databases, as long as the server cannot back up volumes. */
+/** What someone may back up: databases that run as a server, and Podnest itself. */
 export function useMayCreate(sources: Map<string, Source> | undefined): Source[] {
   const can = useCan()
-  return [...(sources?.values() ?? [])].filter(
-    (source) => source.kind === 'database' && can('backups.create', source),
+  const teams = api.useQuery('get', '/me').data?.teams ?? []
+  const first = useRecovery().data !== undefined
+  const services = [...(sources?.values() ?? [])].filter(
+    ({ kind, engine }) => kind === 'database' && !isFile(engine ?? ''),
+  )
+  return [...services, ...(first ? [podnestOf(teams)] : [])].filter((source) =>
+    can('backups.create', source),
   )
 }
 
@@ -94,9 +140,10 @@ export function sourceName(id: string | null | undefined, sources: Map<string, S
 
 /** A backup stays when what it was made from is deleted. */
 export function backupName(
-  { service_id, made_from }: Pick<Backup, 'service_id' | 'made_from'>,
+  { service_id, made_from, of_podnest }: Pick<Backup, 'service_id' | 'made_from' | 'of_podnest'>,
   sources: Map<string, Source>,
 ) {
+  if (of_podnest) return 'Podnest itself'
   const source = service_id ? sources.get(service_id) : undefined
   return source?.label ?? (made_from ? `${made_from} (deleted)` : 'Something that was deleted')
 }

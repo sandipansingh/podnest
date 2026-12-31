@@ -1,4 +1,4 @@
-import { expect, setUp, test } from './podnest.ts'
+import { expect, openSettings, setUp, test } from './podnest.ts'
 
 test('problems come first, and Podnest fixes one after a yes', async ({ page, podnest }) => {
   await setUp(page, podnest)
@@ -35,7 +35,7 @@ test('problems come first, and Podnest fixes one after a yes', async ({ page, po
     return route.fulfill({ json: { id: 'job_1', audit_event_id: 'aud_1' } })
   })
 
-  await page.getByRole('link', { name: 'Problems' }).click()
+  await openSettings(page, 'Problems')
   await expect(page.getByRole('heading', { name: '2 problems' })).toBeVisible()
   await expect(page.getByText('Put your copy back.')).toBeVisible()
   await expect(page.getByText('The part that runs apps works.')).toBeVisible()

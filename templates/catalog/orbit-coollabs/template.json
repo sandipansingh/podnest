@@ -1,7 +1,7 @@
 {
   "slug": "orbit-coollabs",
-  "name": "Orbit by Coolify",
-  "description": "Self-hosted workspace for teams: tasks, docs and chat in one app on your own server, with an MCP endpoint for AI clients. By the team behind Coolify, on the latest stable release, without the inbound mail server.",
+  "name": "Orbit",
+  "description": "A workspace for teams, with tasks, docs and chat in one app, and an MCP endpoint for AI clients. Mail that comes in is not part of it.",
   "category": "productivity",
   "tags": [
     "productivity",
@@ -53,5 +53,6 @@
       "path": "/"
     }
   ],
-  "files": []
+  "files": [],
+  "fixed": true
 }

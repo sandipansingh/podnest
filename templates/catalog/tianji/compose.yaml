@@ -5,7 +5,7 @@ services:
     expose:
       - "12345"
     environment:
-      DATABASE_URL: postgresql://tianji:tianji@postgres:5432/tianji
+      DATABASE_URL: postgresql://tianji:${PASSWORD}@postgres:5432/tianji
       JWT_SECRET: ${jwt_secret}
       ALLOW_REGISTER: "false"
       ALLOW_OPENAPI: "true"
@@ -17,7 +17,7 @@ services:
     environment:
       POSTGRES_DB: tianji
       POSTGRES_USER: tianji
-      POSTGRES_PASSWORD: tianji
+      POSTGRES_PASSWORD: ${PASSWORD}
     volumes:
       - tianji-db-data:/var/lib/postgresql/data
     restart: unless-stopped

@@ -44,11 +44,14 @@ services:
     image: ghcr.io/dexidp/dex:v2.37.0
     restart: always
     volumes:
-      - ./files/etc/dex/config.yaml:/etc/dex/config.yaml
+      - dex_config:/etc/dex:ro
     command:
       - dex
       - serve
       - /etc/dex/config.yaml
+    depends_on:
+      dex-config:
+        condition: service_completed_successfully
   postgres:
     image: postgres:15
     restart: always
@@ -64,7 +67,23 @@ services:
     command: redis-server --appendonly yes
     volumes:
       - redis_data-test-outline-khufpx:/data
+  dex-config:
+    image: httpd:2.4-alpine
+    restart: no
+    environment:
+      ADMIN_PASSWORD: ${admin_password}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        hash=$$(htpasswd -nbBC 10 admin "$$ADMIN_PASSWORD" | cut -d: -f2)
+        [ -n "$$hash" ] || exit 1
+        sed "s|[$$]HASH|$$hash|" /podnest/config.yaml > /etc/dex/config.yaml
+    volumes:
+      - ./files/etc/dex/config.yaml:/podnest/config.yaml:ro
+      - dex_config:/etc/dex
 volumes:
   outline_data-test-outline-khufpx: null
   postgres_data-test-outline-khufpx: null
   redis_data-test-outline-khufpx: null
+  dex_config: {}
