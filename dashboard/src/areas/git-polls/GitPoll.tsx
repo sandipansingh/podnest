@@ -99,15 +99,15 @@ function LastLook({ saved }: { saved: Poll }) {
   if (saved.cannot) return <p className="text-building">{saved.cannot}</p>
   if (!saved.looked_at) return <p className="text-muted">The first look comes within a minute.</p>
   return (
-    <div role="status">
-      <p className="text-muted">
+    <output className="flex flex-col">
+      <span className="text-muted">
         Last look: <When at={saved.looked_at} />
-      </p>
+      </span>
       {saved.problem && (
-        <p className="text-failed wrap-anywhere">
+        <span className="text-failed wrap-anywhere">
           It did not work. {saved.problem} Podnest tries again by itself, but less often.
-        </p>
+        </span>
       )}
-    </div>
+    </output>
   )
 }
