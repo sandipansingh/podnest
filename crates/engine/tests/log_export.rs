@@ -181,7 +181,8 @@ impl Install {
     /// Only the row, with one env var.
     async fn deploy(&self, service: &str, key: &str) -> String {
         let id = new_id("dep");
-        let env = json!({ "KEY": { "value": key, "build_time": false } }).to_string();
+        let env =
+            json!({ "KEY": { "value": key, "build_time": false, "secret": true } }).to_string();
         let env = self.cx.secrets.seal(env.as_bytes(), &format!("deploys:{id}")).unwrap();
         let row = deploys::ActiveModel {
             id: Set(id.clone()),

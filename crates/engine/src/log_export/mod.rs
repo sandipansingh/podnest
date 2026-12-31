@@ -8,8 +8,8 @@
 //! can arrive twice after a crash or a lost answer. They are lost only if Docker has already
 //! deleted them, or if a target has not taken them for [`Pace::give_up`].
 //!
-//! The values of an app's env vars and a database's password are taken out first. If they cannot be
-//! read, nothing is sent.
+//! The values of secret env vars and a database's password are taken out first. If they cannot be
+//! read, nothing is sent. What this cannot find is in `docs/design.md`, under "Secrets".
 //!
 //! While no service has a target, only one small question to the database is left.
 
