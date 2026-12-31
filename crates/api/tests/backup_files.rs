@@ -31,7 +31,9 @@ use podnest_core::new_id;
 use podnest_db::{
     entities::{api_keys, backups, environments},
     kinds::BackupState,
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    },
     testing::both,
     values::Json,
 };
@@ -43,6 +45,7 @@ struct Shop {
     web: Web,
     team: Team,
     owner: String,
+    environment: String,
     service: String,
     store: String,
     backup: String,
@@ -52,14 +55,9 @@ impl Shop {
     async fn new(db: podnest_db::Db) -> Self {
         let (web, team) = Web::with_team(db).await;
         let owner = web.session(&team.owner).await;
-        web.new_project(&owner, &team, "Shop").await;
-        let service = new_database(&web, &team, "Shop DB").await;
-        let store = json!({
-            "team_id": team.id, "kind": "webdav", "name": "NAS",
-            "settings": { "url": "https://nas.example.com/", "username": "me", "password": "x" },
-        });
-        let store = web.call(&owner, "POST /backup-stores", store).await.is(200);
-        let store = store["id"].as_str().unwrap().to_owned();
+        let environment = new_environment(&web, &owner, &team).await;
+        let service = new_database(&web, &team, &environment, "Shop DB").await;
+        let store = new_store(&web, &owner, &team).await;
         let made = run(&web.cx, &team.owner, CreateBackup::new(&service, &store)).await.unwrap();
         let backup = value(made).id;
         let tx = web.cx.db.begin_write().await.unwrap();
@@ -69,7 +67,7 @@ impl Shop {
         row.location = Set(Some(format!("shop-db/2027-01-01T03-00Z-{backup}.backup")));
         row.update(&*tx).await.unwrap();
         tx.commit().await.unwrap();
-        Self { web, team, owner, service, store, backup }
+        Self { web, team, owner, environment, service, store, backup }
     }
 
     /// Where a file for this database goes to.
@@ -148,16 +146,34 @@ impl Shop {
     }
 }
 
-async fn new_database(web: &Web, team: &Team, name: &str) -> String {
-    let environment = environments::Entity::find().one(web.cx.db.read()).await.unwrap();
+async fn new_environment(web: &Web, owner: &str, team: &Team) -> String {
+    let project = web.new_project(owner, team, "Shop").await;
+    let environment = environments::Entity::find()
+        .filter(environments::Column::ProjectId.eq(project))
+        .one(web.cx.db.read())
+        .await
+        .unwrap();
+    environment.unwrap().id
+}
+
+async fn new_database(web: &Web, team: &Team, environment: &str, name: &str) -> String {
     let database = CreateDatabase::new(NewDatabase {
-        environment_id: environment.unwrap().id,
+        environment_id: environment.into(),
         server_id: podnest_actions::LOCAL_SERVER.into(),
         name: name.into(),
         engine: "postgres".into(),
         ..Default::default()
     });
     value(run(&web.cx, &team.owner, database.unwrap()).await.unwrap()).id
+}
+
+async fn new_store(web: &Web, owner: &str, team: &Team) -> String {
+    let store = json!({
+        "team_id": team.id, "kind": "webdav", "name": "NAS",
+        "settings": { "url": "https://nas.example.com/", "username": "me", "password": "x" },
+    });
+    let store = web.call(owner, "POST /backup-stores", store).await.is(200);
+    store["id"].as_str().unwrap().to_owned()
 }
 
 fn value<T>(outcome: podnest_actions::Outcome<T>) -> T {
@@ -261,14 +277,25 @@ async fn a_team_cannot_fill_the_disk_with_files_that_wait() {
         let shop = Shop::new(db).await;
         let mut sent = Vec::new();
         for name in ["one", "two", "three"] {
-            let service = new_database(&shop.web, &shop.team, name).await;
+            let service = new_database(&shop.web, &shop.team, &shop.environment, name).await;
             let made = shop.send(&shop.owner, &shop.load(&service), "x").await.is(200);
             sent.push(made["id"].as_str().unwrap().to_owned());
         }
         let line = shop.load(&shop.service);
         let said = shop.send(&shop.owner, &line, "x").await.fails(409, "conflict");
         assert!(said.contains("3 files"), "{said}");
+        // The page says it before anybody sends a file.
+        shop.send(&shop.owner, &format!("{line}&plan=true"), "").await.fails(409, "conflict");
         assert_eq!(shop.saved().len(), 3);
+
+        // Another team still has all its places.
+        let other = Team::add(&shop.web.cx, "other").await;
+        let owner = shop.web.session(&other.owner).await;
+        let environment = new_environment(&shop.web, &owner, &other).await;
+        let service = new_database(&shop.web, &other, &environment, "theirs").await;
+        let store = new_store(&shop.web, &owner, &other).await;
+        let theirs = format!("POST /databases/{service}/backup-from-file?store_id={store}");
+        shop.send(&owner, &theirs, "x").await.is(200);
 
         let tx = shop.web.cx.db.begin_write().await.unwrap();
         let row = backups::Entity::find_by_id(&sent[0]).one(&*tx).await.unwrap().unwrap();
