@@ -2857,12 +2857,6 @@
       },
       "EditVolume": {
         "properties": {
-          "content": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "mount_path": {
             "type": [
               "string",
@@ -5079,17 +5073,8 @@
       },
       "NewVolume": {
         "properties": {
-          "content": {
-            "description": "Only for a file",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "kind": {
-            "$ref": "#/components/schemas/VolumeKind"
-          },
           "mount_path": {
+            "description": "The folder in the app whose files have to stay, such as `/app/uploads`",
             "type": "string"
           },
           "name": {
@@ -5098,8 +5083,7 @@
         },
         "required": [
           "name",
-          "mount_path",
-          "kind"
+          "mount_path"
         ],
         "type": "object"
       },
@@ -7585,6 +7569,10 @@
                     }
                   ]
                 },
+                "stopped": {
+                  "description": "A person stopped it",
+                  "type": "boolean"
+                },
                 "url": {
                   "description": "The address that always shows the live deploy",
                   "type": [
@@ -7978,6 +7966,106 @@
                 "tags",
                 "version",
                 "needs"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_Usage": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "at": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "cpu_milli": {
+                  "description": "Thousandths of one core that were busy",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "disk_bytes": {
+                  "description": "Not measured for services yet, so always 0",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "memory_bytes": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "net_in": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "net_out": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "at",
+                "cpu_milli",
+                "memory_bytes",
+                "disk_bytes",
+                "net_in",
+                "net_out"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_Volume": {
+        "properties": {
+          "items": {
+            "items": {
+              "description": "A folder that stays when the app is deployed again",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/VolumeKind"
+                },
+                "mount_path": {
+                  "description": "Where the app sees it, such as `/app/uploads`",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "mount_path",
+                "kind"
               ],
               "type": "object"
             },
@@ -9524,6 +9612,10 @@
               }
             ]
           },
+          "stopped": {
+            "description": "A person stopped it",
+            "type": "boolean"
+          },
           "url": {
             "description": "The address that always shows the live deploy",
             "type": [
@@ -10415,10 +10507,12 @@
             "type": "integer"
           },
           "cpu_milli": {
+            "description": "Thousandths of one core that were busy",
             "format": "int64",
             "type": "integer"
           },
           "disk_bytes": {
+            "description": "Not measured for services yet, so always 0",
             "format": "int64",
             "type": "integer"
           },
@@ -10554,14 +10648,8 @@
         "type": "object"
       },
       "Volume": {
+        "description": "A folder that stays when the app is deployed again",
         "properties": {
-          "deleted_at": {
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
           "id": {
             "type": "string"
           },
@@ -10569,6 +10657,7 @@
             "$ref": "#/components/schemas/VolumeKind"
           },
           "mount_path": {
+            "description": "Where the app sees it, such as `/app/uploads`",
             "type": "string"
           },
           "name": {
@@ -24626,7 +24715,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Restart without a deploy. Not for apps yet",
+        "summary": "Restart without a deploy",
         "x-podnest-action": "databases.restart",
         "x-podnest-permission": "services.restart"
       }
@@ -24917,7 +25006,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Start again. Not for apps yet",
+        "summary": "Start again",
         "x-podnest-action": "databases.start",
         "x-podnest-permission": "databases.update"
       }
@@ -24999,7 +25088,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Stop. Not for apps yet",
+        "summary": "Stop. Its visitors see that it is stopped, until someone starts it or goes back to a version. A new version does not start it",
         "x-podnest-action": "databases.stop",
         "x-podnest-permission": "databases.update"
       }
@@ -25329,7 +25418,8 @@
     },
     "/services/{id}/usage": {
       "get": {
-        "operationId": "get_services_id_usage",
+        "description": "The newest first, one for each minute. It is empty while monitoring is switched off.",
+        "operationId": "list_service_usage",
         "parameters": [
           {
             "in": "path",
@@ -25340,14 +25430,18 @@
             }
           },
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -25361,36 +25455,13 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Usage"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Usage"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Memory, CPU, disk and network over time",
-        "x-podnest-planned": true
+        "summary": "Memory, CPU and network over time"
       }
     },
     "/services/{id}/visitors": {
@@ -25433,28 +25504,12 @@
     },
     "/services/{id}/volumes": {
       "get": {
-        "operationId": "get_services_id_volumes",
+        "operationId": "list_volumes",
         "parameters": [
           {
             "in": "path",
             "name": "id",
             "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "after",
-            "required": false,
             "schema": {
               "type": "string"
             }
@@ -25465,39 +25520,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Volume"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Volume"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "List: volumes",
-        "x-podnest-planned": true
+        "summary": "The volumes of a service"
       },
       "post": {
-        "operationId": "post_services_id_volumes",
+        "operationId": "create_volume",
         "parameters": [
           {
             "in": "path",
@@ -25532,26 +25564,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -25598,13 +25614,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create: volumes",
-        "x-podnest-planned": true
+        "summary": "Give an app a folder that stays. It gets it with the next deploy or restart",
+        "x-podnest-action": "volumes.create",
+        "x-podnest-permission": "volumes.create"
       }
     },
     "/services/{id}/volumes/{item}": {
       "delete": {
-        "operationId": "delete_services_id_volumes_item",
+        "operationId": "delete_volume",
         "parameters": [
           {
             "in": "path",
@@ -25637,26 +25654,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -25703,11 +25704,12 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete: volumes",
-        "x-podnest-planned": true
+        "summary": "Move a volume to the bin. Its files are deleted for good after 7 days",
+        "x-podnest-action": "volumes.delete",
+        "x-podnest-permission": "volumes.delete"
       },
       "get": {
-        "operationId": "get_services_id_volumes_item",
+        "operationId": "read_volume",
         "parameters": [
           {
             "in": "path",
@@ -25734,15 +25736,13 @@
                   "$ref": "#/components/schemas/Volume"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Read: volumes",
-        "x-podnest-planned": true
+        "summary": "One volume"
       },
       "patch": {
-        "operationId": "patch_services_id_volumes_item",
+        "operationId": "change_volume",
         "parameters": [
           {
             "in": "path",
@@ -25785,26 +25785,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -25851,8 +25835,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change: volumes",
-        "x-podnest-planned": true
+        "summary": "Rename a volume, or show it to the app at another place",
+        "x-podnest-action": "volumes.change",
+        "x-podnest-permission": "volumes.update"
       }
     },
     "/settings": {

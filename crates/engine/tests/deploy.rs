@@ -14,21 +14,23 @@ use podnest_actions::{
     LOCAL_SERVER,
     areas::{
         deploys::{
-            CancelDeploy, CreateDeploy, ResumeDeploys, Rollback, UploadDeploy, upload_file, uploads,
+            CancelDeploy, CreateDeploy, RestartApp, ResumeDeploys, Rollback, StartApp, StopApp,
+            UploadDeploy, upload_file, uploads,
         },
         gate::SetLoginGate,
         services::{CreateService, SourceSpec},
+        volumes::{CreateVolume, DeleteVolume, RestoreVolume},
     },
     set_instance_team,
 };
 use podnest_core::new_id;
 use podnest_db::{
-    entities::{deploys, domains, jobs, settings},
+    entities::{deploys, domains, jobs, services, settings},
     kinds::{DeployState, ServiceKind, SourceKind},
     sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, sea_query::Expr},
     testing::both,
 };
-use podnest_engine::deploy::take_with_builder;
+use podnest_engine::{deploy::take_with_builder, repair::repair};
 use serde_json::json;
 use tokio::{net::TcpListener, time::sleep};
 use world::{SITE, World, docker, git, registry::Registry, run, runs};
@@ -218,6 +220,121 @@ fn a_stopped_deploy_leaves_nothing_behind() {
         assert_eq!(world.deploy(&id).await.state, DeployState::Canceled);
         assert_eq!(app.live().await, None);
     });
+}
+
+#[test]
+fn a_person_stops_starts_and_restarts_an_app() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        let one = app.deploy().await.id;
+        let started = |id: &str| docker(&["inspect", "-f", "{{.State.StartedAt}}", id]);
+        let first = started(&one);
+        world.act(RestartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        assert_ne!(started(&one), first);
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+
+        world.act(StopApp { id: app.id.clone() }).await;
+        world.finish().await;
+        // Nothing starts it by itself.
+        repair(&world.engine).await.unwrap();
+        world.finish().await;
+        assert_eq!(runs(&one), Some(false));
+        let (status, page) = app.visit("/").await;
+        assert_eq!(status, 503);
+        assert!(page.contains("This site is stopped"), "{page}");
+
+        // Also not if someone started its container by hand.
+        docker(&["start", &one]);
+        repair(&world.engine).await.unwrap();
+        world.team.clock.advance(Duration::from_secs(31));
+        world.finish().await;
+        assert_eq!(runs(&one), Some(false));
+
+        world.act(StartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+
+        // A new version does not start it, also not one that was on its way when a person stopped it.
+        // A push or an AI made it, and nobody who may start the app was asked.
+        app.push_text("version two");
+        world.act(StopApp { id: app.id.clone() }).await;
+        let two = app.deploy().await.id;
+        assert_eq!(app.live().await, Some(two.clone()));
+        assert_eq!(runs(&two), Some(false));
+        assert_eq!(app.visit("/").await.0, 503);
+        let log = world.log(&two).await;
+        assert!(log.last().unwrap().contains("the app is stopped"), "{log:?}");
+        world.act(StartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(app.visit("/").await, (200, "version two".into()));
+
+        // Going back does: a person chose that version.
+        world.act(StopApp { id: app.id.clone() }).await;
+        world.finish().await;
+        world.act(Rollback { deploy_id: one }).await;
+        world.finish().await;
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+    }));
+}
+
+#[test]
+fn the_files_in_a_volume_stay() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        let one = app.deploy().await.id;
+        let inside = |id: &str, script: &str| docker(&["exec", id, "sh", "-c", script]);
+        let new = CreateVolume::new(&app.id, "Uploads", "/srv/uploads");
+        let volume = world.act(new).await.id;
+        // The running app gets it with a restart.
+        world.act(RestartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        inside(&one, "echo cat > /srv/uploads/picture");
+        let picture = |id: &str| inside(id, "cat /srv/uploads/picture");
+        assert_eq!(picture(&one).trim(), "cat");
+
+        app.push_text("version two");
+        let two = app.deploy().await.id;
+        assert_eq!(picture(&two).trim(), "cat");
+        world.act(StopApp { id: app.id.clone() }).await;
+        world.finish().await;
+        world.act(StartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(picture(&two).trim(), "cat");
+        world.act(Rollback { deploy_id: one.clone() }).await;
+        world.finish().await;
+        assert_eq!(picture(&one).trim(), "cat");
+        // Also when a person removed the container.
+        docker(&["rm", "-f", &one]);
+        repair(&world.engine).await.unwrap();
+        world.finish().await;
+        assert_eq!(picture(&one).trim(), "cat");
+
+        // A deploy that fails takes nothing with it.
+        app.push(&[("Dockerfile", "FROM scratch\nCOPY missing /\n")]);
+        app.deploy().await;
+        assert_eq!(picture(&one).trim(), "cat");
+
+        // In the bin, the app does not see it, and its files wait.
+        let gone = DeleteVolume { service_id: app.id.clone(), id: volume.clone() };
+        world.act(gone).await;
+        world.act(RestartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(inside(&one, "ls /srv/uploads 2>/dev/null || true").trim(), "");
+        world.act(RestoreVolume { id: volume.clone() }).await;
+        world.act(RestartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(picture(&one).trim(), "cat");
+        let row = services::Entity::find_by_id(&app.id).one(world.cx.db.read()).await;
+        let environment = row.unwrap().unwrap().environment_id;
+        let label = r#"{{index .Labels "dev.podnest.environment"}}"#;
+        let label = docker(&["volume", "inspect", "-f", label, &volume]);
+        assert_eq!(label.trim(), environment);
+    }));
 }
 
 #[test]
