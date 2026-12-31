@@ -1,5 +1,7 @@
 //! Reads a certificate and its key as people paste them.
 
+use std::{fmt::Display, net::IpAddr};
+
 use podnest_core::{Error, Result, Secret};
 use rustls::{
     crypto::aws_lc_rs::default_provider,
@@ -40,8 +42,8 @@ pub(super) struct Checked {
     pub chain: String,
     pub key: Secret,
     pub facts: Facts,
-    /// Without the ones of who signed it, some programs do not trust it.
-    pub alone: bool,
+    /// Who does not trust it, and why.
+    pub warning: Option<&'static str>,
 }
 
 pub(super) fn check(chain: &str, key: &Secret) -> Result<Checked> {
@@ -70,8 +72,18 @@ pub(super) fn check(chain: &str, key: &Secret) -> Result<Checked> {
         _ => "PRIVATE KEY",
     };
     let leaf = parse(&ders[0])?;
+    let warning = if leaf.issuer() == leaf.subject() {
+        Some("This certificate signed itself, so browsers warn everybody who opens the site.")
+    } else if ders.len() == 1 {
+        Some(
+            "The certificate of who signed it is missing, so some programs will not trust it. Add \
+             it below your own.",
+        )
+    } else {
+        None
+    };
     Ok(Checked {
-        alone: ders.len() == 1 && leaf.issuer() != leaf.subject(),
+        warning,
         chain: ders.iter().map(|der| pem("CERTIFICATE", der)).collect(),
         key: Secret::from(pem(label, key.secret_der())),
         facts,
@@ -124,27 +136,68 @@ fn parse<'a>(der: &'a CertificateDer<'_>) -> Result<X509Certificate<'a>> {
 fn facts_of(der: &CertificateDer<'_>) -> Result<Facts> {
     let certificate = parse(der)?;
     let found = certificate.subject_alternative_name().map_err(|_| not_a_certificate())?;
-    let mut names: Vec<String> = found
-        .iter()
-        .flat_map(|found| &found.value.general_names)
-        .filter_map(|name| match name {
-            GeneralName::DNSName(name) => Some(name.to_ascii_lowercase()),
-            _ => None,
-        })
-        .collect();
+    let mut names = Vec::new();
+    let mut others = Vec::new();
+    for name in found.iter().flat_map(|found| &found.value.general_names) {
+        match name {
+            GeneralName::DNSName(name) => {
+                let name = name.to_lowercase();
+                if !is_domain(name.strip_prefix("*.").unwrap_or(&name)) {
+                    return Err(not_this_name(&name));
+                }
+                names.push(name);
+            }
+            GeneralName::RFC822Name(name) | GeneralName::URI(name) => others.push(*name),
+            GeneralName::IPAddress(bytes) => {
+                let ip = <[u8; 4]>::try_from(*bytes).map(IpAddr::from);
+                let ip = ip.or_else(|_| <[u8; 16]>::try_from(*bytes).map(IpAddr::from));
+                return Err(ip.map_or_else(|_| not_a_certificate(), |ip| not_this_name(&ip)));
+            }
+            GeneralName::Invalid(..) => return Err(not_a_certificate()),
+            _ => {}
+        }
+    }
+    for name in certificate.subject().iter_common_name() {
+        others.push(name.as_str().map_err(|_| not_a_certificate())?);
+    }
     names.sort();
     names.dedup();
-    if names.is_empty() {
+    let mut facts = Facts { names, starts_at: 0, expires_at: 0, last_day: String::new() };
+    // Caddy also uses it for these, so nobody may be surprised by one.
+    for name in others {
+        let name = name.trim().to_lowercase();
+        if could_be_a_site(&name) && !facts.names.contains(&name) && !facts.covers(&name) {
+            return Err(not_this_name(&name));
+        }
+    }
+    if facts.names.is_empty() {
         return Err(Error::invalid("chain", "This certificate names no domain."));
     }
     let valid = certificate.validity();
     let end = valid.not_after.to_datetime();
-    Ok(Facts {
-        names,
-        starts_at: valid.not_before.timestamp() * 1000,
-        expires_at: valid.not_after.timestamp() * 1000,
-        last_day: end.date().to_string(),
-    })
+    facts.starts_at = valid.not_before.timestamp() * 1000;
+    facts.expires_at = valid.not_after.timestamp() * 1000;
+    facts.last_day = end.date().to_string();
+    Ok(facts)
+}
+
+fn is_domain(name: &str) -> bool {
+    let letter = |letter: u8| letter.is_ascii_alphanumeric() || matches!(letter, b'-' | b'_');
+    name.split('.').all(|part| !part.is_empty() && part.bytes().all(letter))
+}
+
+/// Not such as "My Company", an email address or the address of a page.
+fn could_be_a_site(name: &str) -> bool {
+    let letter = |letter: u8| letter.is_ascii_alphanumeric() || b"-_.*".contains(&letter);
+    name.contains(['.', '*']) && name.bytes().all(letter)
+}
+
+fn not_this_name(name: &impl Display) -> Error {
+    let message = format!(
+        "This certificate is also for \"{name:.100}\". Podnest only takes certificates whose names \
+         are all listed as domains, such as shop.com or *.shop.com."
+    );
+    Error::invalid("chain", message)
 }
 
 fn not_a_certificate() -> Error {

@@ -15,7 +15,7 @@ use podnest_db::{
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
 };
 use podnest_engine::routes::{Caddy, Certificate, Tls};
-use rcgen::{CertificateParams, CustomExtension, KeyPair};
+use rcgen::{CertificateParams, CustomExtension, DnType, KeyPair};
 use tokio::{net::TcpListener, time::sleep};
 use world::{World, docker, run};
 
@@ -146,6 +146,58 @@ fn visitors_get_the_certificate_that_a_person_chose() {
     });
 }
 
+/// Caddy also looks at names that browsers ignore, so these would take over another site.
+#[test]
+fn a_hidden_name_takes_no_other_site() {
+    run(async {
+        let world = World::new().await;
+        let (mine, victim) = (world.app("mine").await, world.app("victim").await);
+        for (app, host) in [(&mine, "mine.test"), (&victim, "victim.example.test")] {
+            app.push_text(host);
+            app.deploy().await;
+            app.domain(host).await;
+        }
+        let first = made(&["mine.test"], None);
+        let new = CreateCertificate::new(
+            world.team.id.clone(),
+            "Mine".into(),
+            first.chain.clone(),
+            first.key.clone(),
+        );
+        let id = world.act(new).await.id;
+        let rows = domains::Entity::find().all(world.cx.db.read()).await.unwrap();
+        let row = rows.iter().find(|row| row.host == "mine.test").unwrap();
+        let mut choose = ChangeDomain::new(&row.id);
+        choose.certificate_id = Some(Some(id.clone()));
+        world.act(choose).await;
+        world.finish().await;
+        assert!(seen(&world, "mine.test").await == first.der);
+
+        let key = KeyPair::from_pem(first.key.expose()).unwrap();
+        for (common, names) in [
+            ("victim.example.test", &["mine.test"][..]),
+            ("*.example.test", &["mine.test"]),
+            ("My Company", &["mine.test", "*.*.test"]),
+        ] {
+            let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+            let mut params = CertificateParams::new(names).unwrap();
+            params.distinguished_name.push(DnType::CommonName, common);
+            let bad = params.self_signed(&key).unwrap();
+            // As if it had been saved before this was checked.
+            let tx = world.cx.db.begin_write().await.unwrap();
+            let row = certificates::Entity::find_by_id(&id).one(&*tx).await.unwrap().unwrap();
+            let mut row = row.into_active_model();
+            row.chain = Set(bad.pem());
+            row.update(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            world.engine.apply_routes("srv_local").await.unwrap();
+            for host in ["victim.example.test", "mine.test"] {
+                assert!(seen(&world, host).await != **bad.der(), "{host} has it: {common}");
+            }
+        }
+    });
+}
+
 /// Where to ask about a certificate, as it is written inside one.
 fn asks(url: &str) -> CustomExtension {
     let part = |tag: u8, content: &[u8]| {
@@ -192,7 +244,8 @@ fn caddy_leaves_out_what_it_cannot_read_and_asks_nobody_about_the_rest() {
             rules: Default::default(),
         };
         let caddy = Caddy::new(world.config.caddy_socket.clone()).with_container(world.caddy());
-        caddy.apply_with(&[site], &Tls::Internal, all).await.unwrap();
+        let left_out = caddy.apply_with(&[site], &Tls::Internal, all).await.unwrap();
+        assert_eq!(left_out, ["crt_empty", "crt_other"]);
         let client = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())

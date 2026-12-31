@@ -207,7 +207,14 @@ impl Action for ChangeDomain {
         let row = find(tx, &self.id).await?;
         let found = Found::find_active(&**tx, &row.service_id).await?;
         let after = self.wanted(&row).checked(tx, &found).await?.describe();
-        Ok(Change { before: Wanted::of(&row).describe(), after, warnings: Vec::new() })
+        let warnings = match &self.certificate_id {
+            Some(Some(id)) => {
+                let team_id = &found.place.project.team_id;
+                certificates::also_used(&**tx, id, team_id, &row.host).await?
+            }
+            _ => Vec::new(),
+        };
+        Ok(Change { before: Wanted::of(&row).describe(), after, warnings })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {

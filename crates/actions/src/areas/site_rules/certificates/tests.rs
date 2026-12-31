@@ -3,7 +3,7 @@ use podnest_db::{
     kinds::ServiceKind,
     testing::both,
 };
-use rcgen::{CertificateParams, DnType, Issuer, KeyPair, date_time_ymd};
+use rcgen::{CertificateParams, DnType, Issuer, KeyPair, SanType, date_time_ymd};
 
 use super::*;
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
         projects::CreateProject,
         services::CreateService,
     },
-    run,
+    preview, run,
     testing::Team,
     undo,
 };
@@ -165,7 +165,7 @@ async fn what_caddy_could_not_use_is_refused() {
             (&old.0, old.1.expose(), "ended on 2020-01-02"),
             (&early.0, early.1.expose(), "not valid yet"),
             (&nameless.0, nameless.1.expose(), "names no domain"),
-            (&numbers.0, numbers.1.expose(), "names no domain"),
+            (&numbers.0, numbers.1.expose(), "203.0.113.7"),
         ] {
             let key = Secret::from(key);
             let new = CreateCertificate::new(team.id.clone(), "a".into(), chain.into(), key);
@@ -183,6 +183,48 @@ async fn what_caddy_could_not_use_is_refused() {
     .await;
 }
 
+/// Caddy uses a certificate for all of its names, not only for those that browsers look at. One
+/// that Podnest does not see could take over the site of another team.
+#[test]
+fn a_name_that_browsers_do_not_look_at_is_refused() {
+    let common = |name: &'static str| {
+        made_with(&["mine.com", "*.mine.com"], |params| {
+            params.distinguished_name.push(DnType::CommonName, name);
+        })
+    };
+    let text = |text: &str| text.try_into().unwrap();
+    let with = |more: SanType| {
+        made_with(&["mine.com"], |params| params.subject_alt_names.push(more.clone())).0
+    };
+    for (chain, name) in [
+        (common("victim.com").0, "victim.com"),
+        (common("*.victim.com").0, "*.victim.com"),
+        (common("Victim.com").0, "victim.com"),
+        (common("*.www.mine.com").0, "*.www.mine.com"),
+        (made(&["mine.com", "*.*.com"]).0, "*.*.com"),
+        (made(&["mine.com", "*"]).0, "*"),
+        (made(&["mine.com", "vict*.com"]).0, "vict*.com"),
+        (made(&["mine.com", "www.*.com"]).0, "www.*.com"),
+        (made(&["mine.com", "victim.com."]).0, "victim.com."),
+        (made(&["mine.com", " victim.com"]).0, " victim.com"),
+        (with(SanType::Rfc822Name(text("victim.com"))), "victim.com"),
+        (with(SanType::URI(text("victim.com"))), "victim.com"),
+        (with(SanType::IpAddress("203.0.113.7".parse().unwrap())), "203.0.113.7"),
+        (with(SanType::IpAddress("2001:db8::1".parse().unwrap())), "2001:db8::1"),
+    ] {
+        let error = facts(&chain).unwrap_err().public_message().to_string();
+        assert!(error.contains(&format!("\"{name}\"")), "{name}: {error}");
+    }
+    for name in ["My Company", "Company", "Mine.com", "www.mine.com", "*.mine.com", "Größe GmbH"]
+    {
+        assert_eq!(facts(&common(name).0).unwrap().names, ["*.mine.com", "mine.com"], "{name}");
+    }
+    // These can never be a domain.
+    let mail = with(SanType::Rfc822Name(text("me@victim.com")));
+    let page = with(SanType::URI(text("https://victim.com/")));
+    assert!(facts(&mail).is_ok() && facts(&page).is_ok());
+}
+
 #[test]
 fn only_certificates_and_the_key_are_kept_of_what_somebody_pastes() {
     let (chain, key) = made(&["shop.com"]);
@@ -190,7 +232,8 @@ fn only_certificates_and_the_key_are_kept_of_what_somebody_pastes() {
     let checked = check(&messy, &Secret::from(format!("hi\n{}", key.expose()))).unwrap();
     assert_eq!(checked.chain, chain.replace("\r\n", "\n"));
     assert_eq!(checked.key, read(&key));
-    assert!(!checked.alone, "it signed itself");
+    let [said] = &warnings(&checked)[..] else { panic!("it signed itself") };
+    assert!(said.contains("signed itself"), "{said}");
 }
 
 #[test]
@@ -205,8 +248,9 @@ fn a_certificate_without_the_one_that_signed_it_gives_a_warning() {
     leaf.distinguished_name.push(DnType::CommonName, "shop.com");
     let leaf = leaf.signed_by(&key, &issuer).unwrap().pem();
     let key = Secret::from(key.serialize_pem());
-    assert!(check(&leaf, &key).unwrap().alone);
-    assert!(!check(&format!("{leaf}{signed}"), &key).unwrap().alone);
+    let [said] = &warnings(&check(&leaf, &key).unwrap())[..] else { panic!("it is alone") };
+    assert!(said.contains("who signed it is missing"), "{said}");
+    assert!(warnings(&check(&format!("{leaf}{signed}"), &key).unwrap()).is_empty());
     // The wrong way around.
     assert!(check(&format!("{signed}{leaf}"), &key).is_err());
 }
@@ -242,6 +286,13 @@ async fn a_domain_uses_a_certificate_of_its_team_that_is_for_it() {
             let answer = refused(&cx, &team.admin, choose(&domain, Some(id))).await;
             assert!(answer.contains("no such certificate"), "{answer}");
         }
+
+        let blog = app(&cx, &team, "blog").await;
+        let also = act(&cx, &team.admin, CreateDomain::new(&blog, "blog.shop.com")).await.0.id;
+        let change = preview(&cx, &team.admin, choose(&domain, Some(&id))).await.unwrap();
+        let [said] = &change.warnings[..] else { panic!("{:?}", change.warnings) };
+        assert!(said.contains("also used for blog.shop.com"), "{said}");
+        act(&cx, &team.admin, DeleteDomain { id: also }).await;
 
         let event = act(&cx, &team.admin, choose(&domain, Some(&id))).await.1;
         assert_eq!(chosen(&cx, &shop).await.as_deref(), Some(&*id));

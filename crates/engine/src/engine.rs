@@ -35,6 +35,8 @@ pub struct Engine {
     /// For each server, held while its routes are read and sent, so that an older list never
     /// replaces a newer one. A server that does not answer holds up only itself.
     routing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// The certificates that the Caddy of a server refused.
+    pub(crate) refused: Mutex<HashMap<String, Vec<String>>>,
 }
 
 impl Engine {
@@ -60,6 +62,7 @@ impl Engine {
             tunnel,
             memory: Memory::default(),
             routing: Mutex::default(),
+            refused: Mutex::default(),
         }
     }
 
@@ -93,7 +96,10 @@ impl Engine {
         self.servers.let_ask(server_id, gated).await?;
         let tls = self.tls(server_id).await?;
         let certificates = certificates::of(self, &sites).await?;
-        self.caddy(server_id).await?.apply_with(&sites, &tls, certificates).await
+        let caddy = self.caddy(server_id).await?;
+        let refused = caddy.apply_with(&sites, &tls, certificates).await?;
+        self.refused.lock().await.insert(server_id.to_owned(), refused);
+        Ok(())
     }
 
     pub(crate) async fn tls(&self, server_id: &str) -> Result<Tls> {

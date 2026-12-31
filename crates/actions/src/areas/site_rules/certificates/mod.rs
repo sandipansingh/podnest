@@ -341,9 +341,33 @@ fn in_time(cx: &Cx, facts: &Facts) -> Result<()> {
 }
 
 fn warnings(checked: &Checked) -> Vec<String> {
-    let alone = "The certificate of who signed it is missing, so some programs will not trust it. \
-                 Add it below your own.";
-    checked.alone.then(|| alone.to_owned()).into_iter().collect()
+    checked.warning.map(str::to_owned).into_iter().collect()
+}
+
+/// Caddy uses a certificate for every site whose name is in it, also if nobody chose it there.
+pub(crate) async fn also_used(
+    db: &impl ConnectionTrait,
+    id: &str,
+    team_id: &str,
+    host: &str,
+) -> Result<Vec<String>> {
+    let Some(row) = find(db, id).await? else { return Ok(Vec::new()) };
+    let facts = facts(&row.chain)?;
+    let others = domains::Entity::find()
+        .filter(domains::Column::Host.ne(host))
+        .filter(domains::Column::CertificateId.is_null());
+    let mut hosts = Vec::new();
+    for domain in others.all(db).await.internal()? {
+        if facts.covers(&domain.host)
+            && Found::find(db, &domain.service_id).await?.place.project.team_id == team_id
+        {
+            hosts.push(domain.host);
+        }
+    }
+    if hosts.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(vec![format!("This certificate is then also used for {}.", hosts.join(", "))])
 }
 
 fn describe_row(row: &certificates::Model) -> Value {

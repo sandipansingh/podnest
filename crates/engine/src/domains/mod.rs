@@ -240,7 +240,10 @@ impl<'a> Server<'a> {
         let (certificates, own) = match tls {
             // A tunnel that is not ready yet changes nothing about them.
             Tls::Public { .. } | Tls::Internal | Tls::TunnelAway(_) => {
-                let own = certificates::of(engine, &sites::of(engine, id).await?).await?;
+                let mut own = certificates::of(engine, &sites::of(engine, id).await?).await?;
+                if let Some(refused) = engine.refused.lock().await.get(id) {
+                    own.retain(|own| !refused.contains(&own.id));
+                }
                 (Some(caddy.certificates().await?), own)
             }
             Tls::Tunnel { .. } | Tls::Off => (None, Vec::new()),
@@ -322,9 +325,9 @@ impl<'a> Server<'a> {
         if problem.is_none() && shown && unused {
             problem = Some(format!(
                 "Podnest does not use the certificate that you chose for {host}. It ended or \
-                 ends in a few hours, or it is also for an address that belongs to another team \
-                 here. Podnest gets one by itself instead. Choose another certificate, or replace \
-                 this one."
+                 ends in a few hours, it is also for an address that belongs to another team here, \
+                 or it cannot be read. Podnest gets one by itself instead. Choose another \
+                 certificate, or replace this one."
             ));
         }
         let check = Check {
