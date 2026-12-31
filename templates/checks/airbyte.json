@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "2.2.0",
+  "checked_at": "2026-12-30T22:33:01.043Z",
+  "seconds": 0,
+  "reason": "not tested: it needs privileged"
+}
