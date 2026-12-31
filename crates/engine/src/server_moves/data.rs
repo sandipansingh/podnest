@@ -84,13 +84,12 @@ impl Drop for Taken<'_> {
 }
 
 /// Held for the whole move, so that nobody else starts or changes it. For an app, it is [`Taken`].
-async fn hold(found: &Found) -> Option<OwnedMutexGuard<()>> {
+async fn hold(found: &Found) -> (Option<databases::Moving>, Option<OwnedMutexGuard<()>>) {
+    let id = &found.service.id;
     match found.service.kind {
-        ServiceKind::App => None,
-        ServiceKind::Database => Some(databases::hold(&found.service.id).await),
-        ServiceKind::Compose | ServiceKind::Template => {
-            Some(compose::lock(&found.service.id).await)
-        }
+        ServiceKind::App => (None, None),
+        ServiceKind::Database => (Some(databases::Moving::new(id).await), None),
+        ServiceKind::Compose | ServiceKind::Template => (None, Some(compose::lock(id).await)),
     }
 }
 

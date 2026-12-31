@@ -13,8 +13,8 @@ mod volume;
 pub(crate) use jobs::on;
 
 use std::{
-    collections::{BTreeMap, HashMap},
-    sync::{Arc, LazyLock, Mutex, PoisonError},
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -265,8 +265,7 @@ impl Databases {
         let rows = self.rows(id).await?;
         let must_close = state.is_some_and(|state| rows.is_too_open(state));
         let wait = rows.keeps_crashing(state) || (download::failed_lately(id) && !must_close);
-        // Somebody is changing it, and leaves it right.
-        if rows.fits(state) || wait || lock_of(id).try_lock().is_err() {
+        if rows.fits(state) || wait || moving().contains(id) {
             return Ok(false);
         }
         self.apply(id).await?;
@@ -511,6 +510,32 @@ fn without(text: &str, secrets: &[&Secret]) -> String {
 /// `apply` for the same database meanwhile: it would wait forever.
 pub async fn hold(service_id: &str) -> OwnedMutexGuard<()> {
     lock_of(service_id).lock_owned().await
+}
+
+/// The databases that are on their way to another server.
+fn moving() -> MutexGuard<'static, HashSet<String>> {
+    static MOVING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+    MOVING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The same as `hold`, for a move. That can take hours, so the repair does not wait for it.
+pub(crate) struct Moving {
+    id: String,
+    _held: OwnedMutexGuard<()>,
+}
+
+impl Moving {
+    pub async fn new(service_id: &str) -> Self {
+        let _held = hold(service_id).await;
+        moving().insert(service_id.to_owned());
+        Self { id: service_id.to_owned(), _held }
+    }
+}
+
+impl Drop for Moving {
+    fn drop(&mut self) {
+        moving().remove(&self.id);
+    }
 }
 
 /// Two changes to one database never overlap, no matter who asks for them.
