@@ -5,7 +5,7 @@ mod tunnel;
 use axum::{
     Json,
     extract::{Path, State, WebSocketUpgrade, ws::rejection::WebSocketUpgradeRejection},
-    http::{HeaderMap, Method, header},
+    http::{HeaderMap, header},
     response::Response,
 };
 use podnest_actions::{
@@ -13,6 +13,7 @@ use podnest_actions::{
     areas::{
         databases::{
             self, ChangeDatabase, CreateDatabase, Limits, NewDatabase, OpenTunnel, SetPassword,
+            SetPublicAccess,
         },
         services::Found,
     },
@@ -28,22 +29,19 @@ use utoipa::ToSchema;
 use utoipa_axum::routes;
 
 use crate::{
-    Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, PlanOnly, Query, Routes,
+    Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, PlanOnly, Query, Routes,
     answer,
-    later::{self, Id},
+    later::Id,
     routes::services::{EditService, NewService},
 };
 
 pub fn routes() -> Routes {
     Routes::new()
+        .read(routes!(engines))
         .read(routes!(connection))
         .read(routes!(open_tunnel))
         .change::<SetPassword>(routes!(set_password))
-        .planned([later::change::<PublicAccess, Id>(
-            Method::POST,
-            "/databases/{id}/public-access",
-            "Open it to the internet, or close it",
-        )])
+        .change::<SetPublicAccess>(routes!(set_public_access))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -58,8 +56,96 @@ pub struct DatabaseConnection {
     /// Empty while it is closed to the internet
     pub public_host: Option<String>,
     pub public_port: Option<i64>,
+    /// Whether programs on the internet can connect with TLS
+    pub tls: bool,
+    /// False if a program outside can also connect without TLS. Then set TLS in every such program,
+    /// or its connection is not encrypted
+    pub tls_only: bool,
+    /// With this file, a program can check that it talks to this database, such as with
+    /// `sslmode=verify-ca` and `sslrootcert` for PostgreSQL. Empty if it is closed, or open without
+    /// TLS
+    pub certificate: Option<String>,
     /// Holds the word PASSWORD in place of the password
     pub url_without_password: String,
+}
+
+/// A kind of database that this install offers
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct EngineChoice {
+    pub id: String,
+    pub name: String,
+    /// The default first
+    pub versions: Vec<String>,
+    /// Whether it can encrypt connections from the internet
+    pub tls: bool,
+    /// Whether it then refuses a program that does not use TLS
+    pub tls_only: bool,
+    pub least_memory_mb: i64,
+    /// False if this kind has no users
+    pub has_username: bool,
+    /// False if this kind has no named databases
+    pub has_database_name: bool,
+    pub experimental: bool,
+}
+
+/// The kinds of databases you can create
+#[utoipa::path(get, path = "/databases/engines", operation_id = "list_database_engines",
+    responses((status = 200, body = Page<EngineChoice>)))]
+async fn engines(_: Caller) -> Answer<Page<EngineChoice>> {
+    let items = databases::kinds()?.into_iter().map(|kind| EngineChoice {
+        id: kind.id.into(),
+        name: kind.name.into(),
+        versions: kind.versions.iter().map(|&version| version.into()).collect(),
+        tls: kind.tls,
+        tls_only: kind.tls_only,
+        least_memory_mb: kind.least_memory_mb.cast_signed(),
+        has_username: kind.has_username,
+        has_database_name: kind.has_database_name,
+        experimental: kind.experimental,
+    });
+    Ok(Json(Page { items: items.collect(), next: None }))
+}
+
+/// How a database is
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DatabaseState {
+    /// Podnest is still making a change to it
+    Starting,
+    /// Its image is not on the server yet, so it takes longer
+    Downloading,
+    Running,
+    Stopped,
+    Failed,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct DatabaseOverview {
+    pub engine: String,
+    pub engine_name: String,
+    pub version: String,
+    pub state: DatabaseState,
+    /// Why the last change failed
+    pub problem: Option<String>,
+}
+
+impl From<databases::Overview> for DatabaseOverview {
+    fn from(found: databases::Overview) -> Self {
+        let state = match found.state {
+            databases::State::Starting => DatabaseState::Starting,
+            databases::State::Downloading => DatabaseState::Downloading,
+            databases::State::Running => DatabaseState::Running,
+            databases::State::Stopped => DatabaseState::Stopped,
+            databases::State::Failed => DatabaseState::Failed,
+        };
+        Self {
+            engine: found.engine,
+            engine_name: found.engine_name,
+            version: found.version,
+            state,
+            problem: found.problem,
+        }
+    }
 }
 
 /// How to connect
@@ -72,7 +158,9 @@ async fn connection(
 ) -> Answer<DatabaseConnection> {
     let (target, found) = databases::connection(state.cx.db.read(), &id).await?;
     caller.require("databases.read", &target)?;
-    let public_host = found.public_port.and_then(|_| state.config.dashboard_domain.clone());
+    let public_host = found
+        .public_port
+        .and_then(|_| found.server_host.or_else(|| state.config.dashboard_domain.clone()));
     Ok(Json(DatabaseConnection {
         engine: found.engine,
         version: found.version,
@@ -82,6 +170,9 @@ async fn connection(
         port: found.port.into(),
         public_host,
         public_port: found.public_port,
+        tls: found.tls,
+        tls_only: found.tls_only,
+        certificate: found.certificate,
         url_without_password: found.url_without_password,
     }))
 }
@@ -162,15 +253,34 @@ async fn set_password(
 ) -> Result<ChangeAnswer<MadeService>, ApiError> {
     let random = new.password.is_none();
     let action = SetPassword::new(id, new.password)?;
-    let password = random.then(|| action.password().clone());
-    Ok(made(caller.change(&state, plan, action).await?, password))
+    let password = action.password().clone();
+    with_password(&state, caller.change(&state, plan, action).await?, password, random).await
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct PublicAccess {
     pub enabled: bool,
+    /// From 1024 to 65535. The one it has, or a free one, by default
     pub port: Option<i64>,
+    /// On by default, if this kind of database can
     pub tls: Option<bool>,
+}
+
+/// Open it to the internet, or close it
+///
+/// The database restarts.
+#[utoipa::path(post, path = "/databases/{id}/public-access",
+    operation_id = "set_database_public_access", params(("id" = String, Path)),
+    request_body = PublicAccess, responses((status = 200, body = Changed<Id>)))]
+async fn set_public_access(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<PublicAccess>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let PublicAccess { enabled, port, tls } = new;
+    caller.change(&state, plan, SetPublicAccess { id, enabled, port, tls }).await
 }
 
 /// What to run, for a new service of the kind `database`
@@ -195,18 +305,35 @@ pub struct MadeService {
     /// The random password of a database, shown only this once
     #[serde(skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
+    /// The address for apps with this password in it, shown only this once. If you chose the
+    /// password yourself, it is only here for kinds that need a token instead of it
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connection_url: Option<String>,
 }
 
 /// Adds the password to the answer, but only if the change was really made.
-pub fn made(answer: ChangeAnswer<Ref>, password: Option<Secret>) -> ChangeAnswer<MadeService> {
+async fn with_password(
+    state: &AppState,
+    answer: ChangeAnswer<Ref>,
+    password: Secret,
+    random: bool,
+) -> Result<ChangeAnswer<MadeService>, ApiError> {
+    let mut answer = made(answer);
+    if let ChangeAnswer::Done(Changed { value, .. }) = &mut answer {
+        let db = state.cx.db.read();
+        let url = databases::url_to_show(db, &value.id, &password, random).await?;
+        value.connection_url = url.map(|url| url.expose().to_owned());
+        value.password = random.then(|| password.expose().to_owned());
+    }
+    Ok(answer)
+}
+
+pub fn made(answer: ChangeAnswer<Ref>) -> ChangeAnswer<MadeService> {
     match answer {
-        ChangeAnswer::Done(Changed { value, audit_event_id }) => {
-            let password = password.map(|password| password.expose().to_owned());
-            ChangeAnswer::Done(Changed {
-                value: MadeService { id: value.id, password },
-                audit_event_id,
-            })
-        }
+        ChangeAnswer::Done(Changed { value, audit_event_id }) => ChangeAnswer::Done(Changed {
+            value: MadeService { id: value.id, password: None, connection_url: None },
+            audit_event_id,
+        }),
         ChangeAnswer::Preview(change) => ChangeAnswer::Preview(change),
         ChangeAnswer::Waiting { plan_id, change } => ChangeAnswer::Waiting { plan_id, change },
     }
@@ -236,8 +363,8 @@ pub async fn create(
         password: database.password,
         limits: Limits::default().with(&new.settings.unwrap_or_default())?,
     })?;
-    let password = random.then(|| action.password().clone());
-    Ok(made(caller.change(state, plan, action).await?, password))
+    let password = action.password().clone();
+    with_password(state, caller.change(state, plan, action).await?, password, random).await
 }
 
 /// The service, if it is a database that the caller may see. Anyone else gets the same answer as

@@ -7,6 +7,7 @@ mod door;
 mod gate;
 mod host;
 mod link;
+mod rent;
 mod set_up;
 mod work;
 
@@ -158,9 +159,13 @@ impl Servers {
             self.local.disk().await?;
             return self.save(&row, ONLINE).await;
         }
-        if Credentials::open(&self.cx.secrets, &row)?.host_key.is_none() {
-            let (host, port) = address(&row)?;
-            let host_key = first_contact(host, port).await?;
+        if row.host.is_none() {
+            self.rent(server_id).await?;
+            row = self.row(server_id).await?;
+        }
+        let credentials = Credentials::open(&self.cx.secrets, &row)?;
+        if credentials.host_key.is_none() {
+            let host_key = self.contact(&row, credentials.rented.is_some()).await?;
             let save = SaveHostKey { id: row.id.clone(), host_key };
             run(&self.cx, &Actor::system("engine"), save).await?;
             let now = self.row(server_id).await?;
