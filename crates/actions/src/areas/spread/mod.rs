@@ -12,8 +12,8 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{servers, service_servers, services, volumes},
-    kinds::{ServerKind, ServiceKind},
+    entities::{jobs, servers, service_servers, services, volumes},
+    kinds::{JobState, ServerKind, ServiceKind},
     queue::{self, JobKind, NewJob},
     sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
 };
@@ -26,14 +26,19 @@ pub use state::{CopyState, State, save_states, states};
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
-        deploys::switch_group, moves::is_moving, servers::ONLINE, services::Found, teams::limits,
+        backups::refuse_while_going_back, deploys::switch_group, moves::is_moving, servers::ONLINE,
+        services::Found, teams::limits,
     },
     register_action,
 };
 
-/// The name of the job's handler in `engine`. The payload has `service_id` and `left`, the servers
-/// that lose their copy.
+/// The name of the job's handler in `engine`. The payload has `service_id`.
 pub const HANDLER: &str = "spread";
+/// Removes an app from servers. The payload has `service_id` and `left`, the servers that lose their
+/// copy.
+pub const LEAVE: &str = "spread.leave";
+/// Visitors who are on a server that loses its copy get this long to finish.
+const GRACE_MS: i64 = 30 * 1000;
 /// Each needs a connection of its own from the app's server.
 const MOST_COPIES: usize = 10;
 
@@ -52,16 +57,47 @@ pub async fn all(db: &impl ConnectionTrait) -> Result<Vec<(String, String)>> {
 }
 
 /// Asks `engine` to bring the copies of an app to what the database says.
-pub async fn ask(cx: &Cx, tx: &WriteTx, service: &services::Model, left: &[String]) -> Result<()> {
+pub async fn ask(cx: &Cx, tx: &WriteTx, service: &services::Model) -> Result<()> {
     let job = NewJob {
         kind: JobKind::Switch,
-        payload: json!({ "handler": HANDLER, "service_id": service.id, "left": left }),
+        payload: json!({ "handler": HANDLER, "service_id": service.id }),
         server_id: service.server_id.clone(),
         group_key: Some(switch_group(&service.id)),
         run_at_ms: cx.clock.now_ms(),
     };
     queue::enqueue(tx, job).await?;
     Ok(())
+}
+
+/// Has an app removed from servers after a while. These jobs have a line of their own, because going
+/// to another version cancels what waits in the app's line.
+pub async fn leave_after(
+    tx: &WriteTx,
+    service: &services::Model,
+    left: &[String],
+    run_at_ms: i64,
+) -> Result<()> {
+    let job = NewJob {
+        kind: JobKind::Switch,
+        payload: json!({ "handler": LEAVE, "service_id": service.id, "left": left }),
+        server_id: service.server_id.clone(),
+        group_key: Some(leave_group(&service.id)),
+        run_at_ms,
+    };
+    queue::enqueue(tx, job).await?;
+    Ok(())
+}
+
+fn leave_group(service_id: &str) -> String {
+    format!("{LEAVE}:{service_id}")
+}
+
+/// Whether an app may still run on a server that lost its copy.
+pub async fn is_leaving(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
+    let open = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.eq(leave_group(service_id)))
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));
+    Ok(open.one(db).await?.is_some())
 }
 
 /// Chooses the servers that run a copy of an app, besides its own server. None means that it runs
@@ -133,6 +169,7 @@ impl Action for Spread {
         // Going back to one server is always possible.
         if !self.server_ids.is_empty() {
             check(tx, &service, self.server_ids.len()).await?;
+            refuse_while_going_back(&**tx, &service.id).await?;
         }
         if !addresses.is_empty() {
             let server = servers::Entity::find_by_id(&service.server_id).one(&**tx).await?;
@@ -196,7 +233,10 @@ impl Action for Spread {
         if self.server_ids.iter().any(|id| !before.contains(id)) {
             limits::hold(tx, &service.environment_id, Some(&service.id)).await?;
         }
-        ask(cx, tx, &service, &left).await?;
+        ask(cx, tx, &service).await?;
+        if !left.is_empty() {
+            leave_after(tx, &service, &left, cx.clock.now_ms() + GRACE_MS).await?;
+        }
         let undo = Undo::Run {
             action: Self::NAME,
             args: json!(Self::new(&service.id, before)),

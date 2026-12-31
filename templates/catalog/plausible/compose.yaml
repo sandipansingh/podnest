@@ -6,7 +6,7 @@ services:
     volumes:
       - db-data:/var/lib/postgresql/data
     environment:
-      - POSTGRES_PASSWORD=postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
   plausible_events_db:
     image: clickhouse/clickhouse-server:24.12-alpine
     restart: always
@@ -35,6 +35,7 @@ services:
       SECRET_KEY_BASE: ${SECRET_KEY_BASE}
       TOTP_VAULT_KEY: ${TOTP_VAULT_KEY}
       TMPDIR: /var/lib/plausible/tmp
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@plausible_db:5432/plausible_db
 volumes:
   db-data:
     driver: local

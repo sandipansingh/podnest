@@ -20,6 +20,8 @@ use crate::{
     undo,
 };
 
+mod with_deploy;
+
 const PASSWORD: &str = "store-password";
 
 /// A team with a database, and a place for backups.

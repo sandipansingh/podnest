@@ -188,6 +188,7 @@ fn an_app_deploys_to_a_second_server() {
 
         // A crash, or somebody who removes it by hand.
         there(&["rm", "-f", &one.id]).unwrap();
+        // Not Podnest's own server: with one Docker for both, it would remove the app as a lost one.
         let started = repair_server(&world.engine, &second.id).await.unwrap().started;
         assert_eq!(started, std::slice::from_ref(&one.id));
         assert_eq!(second.visit("shop.example.com"), "version one");

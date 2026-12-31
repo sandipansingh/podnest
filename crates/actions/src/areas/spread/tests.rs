@@ -154,7 +154,12 @@ async fn an_app_gets_copies_and_goes_back_to_one_server() {
         let jobs = jobs::Entity::find().all(shop.cx.db.read()).await.unwrap();
         let mine: Vec<_> = jobs.iter().filter(|job| job.payload.0["handler"] == HANDLER).collect();
         assert_eq!(mine.len(), 2);
-        assert!(mine.iter().any(|job| job.payload.0["left"] == json!(["srv_b"])));
+        let leaves: Vec<_> = jobs.iter().filter(|job| job.payload.0["handler"] == LEAVE).collect();
+        assert_eq!(leaves.len(), 1);
+        assert_eq!(leaves[0].payload.0["left"], json!(["srv_b"]));
+        // Going to another version cancels what waits in the app's line, but not this.
+        assert_ne!(leaves[0].group_key, Some(switch_group(&shop.app)));
+        assert!(is_leaving(shop.cx.db.read(), &shop.app).await.unwrap());
         assert!(mine.iter().all(|job| job.group_key == Some(switch_group(&shop.app))));
         // The key of a server stays, so nothing has to agree on a new one.
         let Outcome::Done { audit_event_id, .. } = shop.to(&["srv_b", "srv_c"]).await.unwrap()

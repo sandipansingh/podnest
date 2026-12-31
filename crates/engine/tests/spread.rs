@@ -18,16 +18,27 @@ use std::{
 };
 
 use machine::{CADDY, Elsewhere, IMAGE, Machine, more_dockers};
-use podnest_actions::areas::{
-    copies::ChangeEnvironment,
-    deploys::{RestartApp, Rollback, StartApp, StopApp},
-    environments::CreateEnvironment,
-    servers::{AddServer, CheckServer},
-    spread::{CopyState, Spread, State, keys, states},
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::{
+        backups::GO_BACK,
+        copies::ChangeEnvironment,
+        deploys::{RestartApp, Rollback, StartApp, StopApp},
+        environments::CreateEnvironment,
+        servers::{AddServer, CheckServer},
+        spread::{CopyState, Spread, State, ask, is_leaving, keys, states},
+    },
 };
 use podnest_core::Secret;
-use podnest_db::{entities::environments, kinds::DeployState, sea_orm::EntityTrait, testing::both};
+use podnest_db::{
+    entities::{environments, jobs, services},
+    kinds::DeployState,
+    queue::{JobKind, NewJob, enqueue},
+    sea_orm::EntityTrait,
+    testing::both,
+};
 use podnest_engine::{repair::repair, servers::Places, spread::look};
+use serde_json::json;
 use tokio::time::sleep;
 use world::{App, SITE, World, docker, run, runs};
 
@@ -319,6 +330,20 @@ fn a_lost_server_gets_the_newest_version_when_it_is_back() {
         until_answers(&app, &["own", "b", "c"]).await;
         look(&world.engine).await.unwrap();
         assert_eq!(seen(&world, &app).await[&c.id].state, State::Running);
+
+        // It loses its copy while it is away. The app leaves it when it is back.
+        b.go_away();
+        world.act(Spread::new(&app.id, [&c.id])).await;
+        world.finish().await;
+        world.team.clock.advance(Duration::from_secs(31));
+        world.finish().await;
+        assert_eq!(b.runs(&two.id), Some(true));
+        assert!(is_leaving(world.cx.db.read(), &app.id).await.unwrap());
+        b.come_back().await;
+        world.team.clock.advance(Duration::from_secs(5 * 60 + 1));
+        world.finish().await;
+        assert_eq!(b.runs(&two.id), None);
+        assert!(!is_leaving(world.cx.db.read(), &app.id).await.unwrap());
     });
 }
 
@@ -424,5 +449,34 @@ fn copies_stop_and_start_with_their_app() {
         assert!(before[0] != started(b) && before[1] != started(c));
         name_copies(&servers, &one.id);
         until_answers(&app, &["own", "b", "c"]).await;
+
+        // While the app goes back with its database, nobody starts a copy that could write to it.
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let back = NewJob {
+            kind: JobKind::Restore,
+            payload: json!({ "handler": GO_BACK, "service_id": app.id }),
+            server_id: LOCAL_SERVER.into(),
+            group_key: None,
+            run_at_ms: i64::MAX,
+        };
+        let back = enqueue(&tx, back).await.unwrap();
+        tx.commit().await.unwrap();
+        b.elsewhere.docker(&["rm", "-f", &one.id]).unwrap();
+        look(&world.engine).await.unwrap();
+        world.finish().await;
+        assert_eq!(b.runs(&one.id), None);
+        // Not even if it is asked for.
+        let service = services::Entity::find_by_id(&app.id).one(world.cx.db.read()).await;
+        let tx = world.cx.db.begin_write().await.unwrap();
+        ask(&world.cx, &tx, &service.unwrap().unwrap()).await.unwrap();
+        tx.commit().await.unwrap();
+        world.finish().await;
+        assert_eq!(b.runs(&one.id), None);
+        let tx = world.cx.db.begin_write().await.unwrap();
+        jobs::Entity::delete_by_id(&back).exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        look(&world.engine).await.unwrap();
+        world.finish().await;
+        assert_eq!(b.runs(&one.id), Some(true));
     }));
 }

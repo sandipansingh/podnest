@@ -2,6 +2,7 @@
 //! between, `repair` brings Caddy to what the database says.
 
 use podnest_actions::areas::{
+    backups::refuse_while_going_back,
     deploys::{RUNNING, is_stopped, set_stopped},
     services::Found,
     spread::{ask, copies_of},
@@ -32,6 +33,7 @@ inventory::submit! {
             if is_stack(&engine, &row.service_id).await? {
                 return crate::compose::switch_to(&engine, &row, Who::Newer).await;
             }
+            refuse_while_going_back(engine.cx.db.read(), &row.service_id).await?;
             let row = wake(&engine, &row.id, "go live").await?;
             change(&engine, &row, Who::Newer).await.map(drop)
         }),
@@ -113,7 +115,7 @@ async fn save(engine: &Engine, tx: &WriteTx, id: &str, who: Who) -> Result<(bool
     }
     if live && !copies_of(&**tx, &service.id).await?.is_empty() {
         // The other servers may still miss this version.
-        ask(&engine.cx, tx, &service, &[]).await?;
+        ask(&engine.cx, tx, &service).await?;
     }
     if !live {
         sleep_later(engine, tx, &service, id, 0).await?;

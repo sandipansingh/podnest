@@ -14,22 +14,22 @@ use std::{
 
 use futures_util::future::join_all;
 use podnest_actions::areas::{
+    backups::{is_going_back, refuse_while_going_back},
     deploys::{hidden_of_deploy, is_stopped, switch_group},
     servers::{OFFLINE, WAITING},
     services::{AppSettings, Found},
     spread::{
-        CopyState, HANDLER, State, all, ask, copies_of, forget_keys, has_volumes, keys,
-        save_states, states,
+        CopyState, HANDLER, LEAVE, State, all, ask, copies_of, forget_keys, has_volumes, keys,
+        leave_after, save_states, states,
     },
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
     entities::{deploys, jobs, servers, services},
     kinds::JobState,
-    queue::{self, Job, JobKind, NewJob},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    queue::{Job, JobKind},
+    sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
 };
-use serde_json::json;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
@@ -44,13 +44,14 @@ use crate::{
     work::{Every, Handler},
 };
 
-const LEAVE: &str = "spread.leave";
 const COPY_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const STOP: Duration = Duration::from_secs(10);
 /// How long a server may take to say that it is there.
 const ANSWER: Duration = Duration::from_secs(20);
 /// A copy that does not work is not started again and again.
 const TRY_AGAIN_MS: i64 = 10 * 60 * 1000;
+/// A server that is away may still run what should leave it.
+const LEAVE_AGAIN_MS: i64 = 5 * 60 * 1000;
 
 inventory::submit! {
     Handler {
@@ -250,6 +251,8 @@ async fn copy(
                 let slow = |_| Error::conflict("Copying the image took more than an hour.");
                 timeout(COPY_TIMEOUT, copy).await.map_err(slow)??;
             }
+            // The image may have taken a while.
+            refuse_while_going_back(engine.cx.db.read(), &row.service_id).await?;
             let mut found = found.clone();
             found.service.server_id.clone_from(&server.id);
             deploy::start(engine, &found, row).await?;
@@ -296,7 +299,7 @@ pub(crate) async fn follow(engine: &Engine, found: &Found) -> Result<()> {
         return Ok(());
     }
     let tx = engine.cx.db.begin_write().await?;
-    ask(&engine.cx, &tx, &found.service, &[]).await?;
+    ask(&engine.cx, &tx, &found.service).await?;
     tx.commit().await
 }
 
@@ -306,10 +309,9 @@ async fn settle(engine: &Engine, job: &Job, stop: &CancellationToken) -> Result<
     let Ok(found) = Found::find_active(engine.cx.db.read(), service_id).await else {
         return Ok(());
     };
-    let left: Vec<String> = serde_json::from_value(job.payload["left"].clone()).unwrap_or_default();
     let copies = there(engine, service_id).await?;
     let mut seen = BTreeMap::new();
-    let stopped = is_stopped(engine.cx.db.read(), service_id).await?;
+    let stopped = is_off(engine.cx.db.read(), service_id).await?;
     let live = match &found.service.live_deploy_id {
         Some(live) if !stopped => Some(deploy::find(engine, live).await?),
         _ => None,
@@ -350,17 +352,13 @@ async fn settle(engine: &Engine, job: &Job, stop: &CancellationToken) -> Result<
     }
     let tx = engine.cx.db.begin_write().await?;
     save_states(&tx, service_id, &seen).await?;
-    if !left.is_empty() {
-        let job = NewJob {
-            kind: JobKind::Switch,
-            payload: json!({ "handler": LEAVE, "service_id": service_id, "left": left }),
-            server_id: found.service.server_id.clone(),
-            group_key: Some(switch_group(service_id)),
-            run_at_ms: engine.cx.clock.now_ms() + deploy::GRACE_MS,
-        };
-        queue::enqueue(&tx, job).await?;
-    }
     tx.commit().await
+}
+
+/// Whether no copy may run now: a person stopped the app, or it goes back with its database, and
+/// nothing may write to that meanwhile.
+async fn is_off(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
+    Ok(is_stopped(db, service_id).await? || is_going_back(db, service_id).await?)
 }
 
 fn saw(engine: &Engine, row: &deploys::Model, state: State, problem: Option<String>) -> CopyState {
@@ -421,7 +419,7 @@ async fn look_at(engine: &Engine, service_id: &str) -> Result<()> {
     let db = engine.cx.db.read();
     let Ok(found) = Found::find_active(db, service_id).await else { return Ok(()) };
     let Some(live) = &found.service.live_deploy_id else { return Ok(()) };
-    if is_stopped(db, service_id).await? {
+    if is_off(db, service_id).await? {
         return Ok(());
     }
     let (row, before) = (deploy::find(engine, live).await?, states(db, service_id).await?);
@@ -449,11 +447,11 @@ async fn look_at(engine: &Engine, service_id: &str) -> Result<()> {
     let current = Found::find_active(&*tx, service_id).await;
     let same = current.is_ok_and(|now| now.service.live_deploy_id == found.service.live_deploy_id);
     // Whoever works on this app now knows better.
-    if settles || !same || is_stopped(&*tx, service_id).await? {
+    if settles || !same || is_off(&*tx, service_id).await? {
         return Ok(());
     }
     if missing {
-        ask(&engine.cx, &tx, &found.service, &[]).await?;
+        ask(&engine.cx, &tx, &found.service).await?;
     }
     let same = |(id, new): (&String, &CopyState)| {
         before.get(id).is_some_and(|old| (old.state, &old.problem) == (new.state, &new.problem))
@@ -557,6 +555,13 @@ async fn leave(engine: &Engine, job: &Job) -> Result<()> {
     let service = services::Entity::find_by_id(service_id).one(db).await?;
     let rows =
         deploys::Entity::find().filter(deploys::Column::ServiceId.eq(service_id)).all(db).await?;
+    // Nobody may be sent there any more.
+    if let Some(service) = &service
+        && let Err(error) = engine.apply_routes(&service.server_id).await
+    {
+        tracing::warn!("{service_id} may still get visitors on a server it leaves: {error}");
+    }
+    let mut stays = Vec::new();
     for server_id in left {
         // It may have come back meanwhile, as a copy or as the app's own server.
         let own = service.as_ref().is_some_and(|service| service.server_id == server_id);
@@ -569,9 +574,17 @@ async fn leave(engine: &Engine, job: &Job) -> Result<()> {
         };
         if let Err(error) = gone.await {
             tracing::warn!("{service_id} stays on {server_id} for now: {error}");
+            // One that was removed from Podnest is not ours any more.
+            if servers::Entity::find_by_id(&server_id).one(db).await?.is_some() {
+                stays.push(server_id);
+            }
         }
     }
     let tx = engine.cx.db.begin_write().await?;
+    if let (Some(service), false) = (&service, stays.is_empty()) {
+        let again = engine.cx.clock.now_ms() + LEAVE_AGAIN_MS;
+        leave_after(&tx, service, &stays, again).await?;
+    }
     forget_keys(&tx).await?;
     tx.commit().await
 }

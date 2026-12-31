@@ -33,6 +33,11 @@
     {
       "name": "AUTH_SECRET",
       "value": "${auth_secret}"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [

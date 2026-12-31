@@ -1,13 +1,31 @@
-import { Link, Navigate, useNavigate, useParams } from '@tanstack/react-router'
+import { Link, Navigate, useParams } from '@tanstack/react-router'
+import {
+  CirclePause,
+  CodeXml,
+  ExternalLink,
+  Gauge,
+  GitBranch,
+  Globe,
+  Layers,
+  type LucideIcon,
+  Package,
+  Rocket,
+} from 'lucide-react'
 import { type ReactNode, useEffect } from 'react'
-import { pages } from '..'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
-import type { Deploy, Project, Service } from '../../api/schema'
-import { Button, Empty, Load, Panel, Problem, Screen } from '../../ui'
-import { useRefresh } from './data'
+import type { AppSettings, Project, Service } from '../../api/schema'
+import { Button, buttonLook, Empty, Load, Problem, Screen } from '../../ui'
+import { Status } from '../../ui/Status'
+import { Tile } from '../../ui/Tile'
+import { useStartDeploy } from '../deploys/parts'
+import { isRunning } from '../deploys/words'
+import { marksOf, shortOf } from '../map/more'
+import { PanelDeploys } from '../map/PanelDeploys'
+import { useEnvironments, useRefresh } from './data'
 import { sourceName } from './source'
 import { appTabs, TabLinks, Trail } from './tabs'
+import { stateOfApp } from './words'
 
 export default function AppPage() {
   const { projectId = '', serviceId = '', tab } = useParams({ strict: false })
@@ -53,19 +71,21 @@ function useNewestDeploy(service_id: string) {
   )
 }
 
-const isRunning = ({ state }: Deploy) =>
-  ['queued', 'building', 'starting', 'checking'].includes(state)
-
 function Page({ app, project }: { app: Service; project: Project }) {
   const { tab: path } = useParams({ strict: false })
   const base = `/projects/${project.id}/apps/${app.id}`
   // The app itself is read less often than its newest deploy, so its address would come late.
-  const newest = useNewestDeploy(app.id).data?.items[0]
+  const deploys = useNewestDeploy(app.id)
+  const newest = deploys.data?.items[0]
   const wentLive = newest?.live === true && newest.id !== app.live_deploy_id
   const refresh = useRefresh()
   useEffect(() => {
     if (wentLive) void refresh()
   }, [wentLive, refresh])
+  const start = useStartDeploy()
+  const can = useCan()
+  const place = { ...app, team_id: project.team_id }
+  const state = stateOfApp(app, newest)
   const tab = appTabs.find((one) => one.path === path)
   return (
     <div>
@@ -75,10 +95,35 @@ function Page({ app, project }: { app: Service; project: Project }) {
           { to: `/projects/${project.id}`, title: project.name },
         ]}
       />
-      <Screen title={app.name} actions={<Actions app={app} project={project} />}>
+      <Screen
+        title={app.name}
+        icon={<Tile size="large" of={marksOf(app)} />}
+        status={deploys.data && <Status look={state.look}>{state.word}</Status>}
+        about={<About app={app} />}
+        actions={
+          <>
+            {app.url && app.live_deploy_id && (
+              <a href={app.url} target="_blank" rel="noreferrer" className={buttonLook('plain')}>
+                <ExternalLink size={16} />
+                Visit
+              </a>
+            )}
+            {can('deploys.create', place) && app.source && (
+              <Button
+                disabled={start.isPending}
+                onClick={() => start.mutate({ params: { path: { id: app.id } }, body: {} })}
+              >
+                <Rocket size={16} />
+                Deploy
+              </Button>
+            )}
+          </>
+        }
+      >
+        <Problem error={start.error} />
         <TabLinks base={base} first="Overview" tabs={appTabs} />
         {path === undefined ? (
-          <Overview app={app} />
+          <Overview app={app} project={project} base={base} />
         ) : tab ? (
           <tab.Component app={app} project={project} />
         ) : (
@@ -89,125 +134,100 @@ function Page({ app, project }: { app: Service; project: Project }) {
   )
 }
 
-function Actions({ app, project }: { app: Service; project: Project }) {
-  const can = useCan()
-  const refresh = useRefresh()
-  const navigate = useNavigate()
-  const deploy = api.useMutation('post', '/services/{id}/deploys', {
-    onSuccess: async (answer) => {
-      if ('id' in answer) await navigate({ to: deployPage(answer.id) ?? '.' })
-      await refresh()
-    },
-  })
-  const place = {
-    team_id: project.team_id,
-    project_id: project.id,
-    environment_id: app.environment_id,
-  }
+/** Where its code is. On a phone the facts are far below, so there it is the address. */
+function About({ app }: { app: Service }) {
+  const source = shortOf(sourceName(app.source))
+  if (!app.url || !app.live_deploy_id || app.stopped) return source
   return (
-    <div className="flex flex-wrap items-center justify-end gap-2">
-      <Problem error={deploy.error} />
-      {app.url && app.live_deploy_id && (
-        <a
-          href={app.url}
-          target="_blank"
-          rel="noreferrer"
-          className="rounded-sm border border-line-strong px-3 py-1.5 font-medium"
-        >
-          Visit
-        </a>
-      )}
-      {can('deploys.create', place) && app.source && (
-        <Button
-          disabled={deploy.isPending}
-          onClick={() => deploy.mutate({ params: { path: { id: app.id } }, body: {} })}
-        >
-          Deploy
-        </Button>
-      )}
+    <>
+      <span className="max-lg:hidden">{source}</span>
+      <a href={app.url} target="_blank" rel="noreferrer" className="hover:underline lg:hidden">
+        {hostOf(app.url)}
+      </a>
+    </>
+  )
+}
+
+/** The deploys at the left, and what the app is at the right. */
+function Overview({ app, project, base }: { app: Service; project: Project; base: string }) {
+  return (
+    <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+      <PanelDeploys app={app} />
+      <Details app={app} project={project} base={base} />
     </div>
   )
 }
 
-/** The page of one deploy, once the area for deploys has it. */
-const deployPage = (id: string) =>
-  pages.some((page) => page.path === '/deploys/$deployId') ? `/deploys/${id}` : undefined
-
-function Overview({ app }: { app: Service }) {
-  const deploys = useNewestDeploy(app.id)
+function Details({ app, project, base }: { app: Service; project: Project; base: string }) {
+  const environments = useEnvironments(project.id)
+  const environment = environments.data?.find(({ id }) => id === app.environment_id)
   const { source } = app
+  const { memory_mb, cpu_milli } = app.settings as AppSettings
   return (
-    <Panel>
-      <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-[10rem_1fr]">
+    <section aria-label="Details" className="rounded-lg border border-line bg-panel">
+      <dl className="divide-y divide-line">
         {app.url && (
-          <Item title="Address">
-            {app.live_deploy_id ? (
-              <a href={app.url} target="_blank" rel="noreferrer" className="break-all underline">
-                {app.url}
+          <Item icon={Globe} title="Address">
+            {app.live_deploy_id && !app.stopped ? (
+              <a
+                href={app.url}
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium break-all hover:underline"
+              >
+                {hostOf(app.url)}
               </a>
             ) : (
-              <span className="break-all">{app.url} (after the first deploy)</span>
+              <>
+                <span className="break-all">{hostOf(app.url)}</span>
+                {!app.live_deploy_id && (
+                  <p className="text-muted">It answers after the first deploy.</p>
+                )}
+              </>
             )}
           </Item>
         )}
-        <Item title="Code">
+        <Item icon={source?.kind === 'image' ? Package : CodeXml} title="Code">
           <span className="break-all">{sourceName(source)}</span>
+          {source?.root_dir && <p className="text-muted">Folder {source.root_dir}</p>}
         </Item>
-        {source?.branch && <Item title="Branch">{source.branch}</Item>}
-        {source?.root_dir && <Item title="Folder">{source.root_dir}</Item>}
-        <Item title="Newest deploy">
-          <Load query={deploys}>
-            {({ items: [newest] }) =>
-              newest ? <Newest deploy={newest} /> : <span>Not deployed yet</span>
-            }
-          </Load>
+        {(source?.kind === 'github' || source?.kind === 'git') && (
+          <Item icon={GitBranch} title="Branch">
+            {source.branch ?? <span className="text-muted">The main one</span>}
+          </Item>
+        )}
+        {app.auto_deploy_paused_at && (
+          <Item icon={CirclePause} title="Automatic deploys">
+            <Link to={`${base}/deploys`} className="hover:underline">
+              Paused
+            </Link>
+          </Item>
+        )}
+        {environment && (
+          <Item icon={Layers} title="Environment">
+            {environment.name}
+          </Item>
+        )}
+        <Item icon={Gauge} title="Limits">
+          {memory_mb} MB memory
+          {cpu_milli ? `, ${cpu_milli / 1000} processor cores` : ', no processor limit'}
         </Item>
       </dl>
-    </Panel>
+    </section>
   )
 }
 
-function Item({ title, children }: { title: string; children: ReactNode }) {
+const hostOf = (url: string) => url.replace(/^https?:\/\//, '')
+
+function Item(props: { icon: LucideIcon; title: string; children: ReactNode }) {
+  const Icon = props.icon
   return (
-    <div className="contents">
-      <dt className="text-muted">{title}</dt>
-      <dd className="min-w-0">{children}</dd>
+    <div className="flex gap-3 px-5 py-3">
+      <Icon size={16} className="mt-0.5 shrink-0 text-muted" />
+      <div className="min-w-0">
+        <dt className="text-[13px] text-muted">{props.title}</dt>
+        <dd>{props.children}</dd>
+      </div>
     </div>
   )
 }
-
-function Newest({ deploy }: { deploy: Deploy }) {
-  const [word, color] = deploy.live ? (['Live', 'text-live'] as const) : STATES[deploy.state]
-  const page = deployPage(deploy.id)
-  const number = `Number ${deploy.number}`
-  return (
-    <div className="flex flex-col gap-1">
-      <p className="flex flex-wrap gap-x-3">
-        <span className={color}>{word}</span>
-        {page ? (
-          <Link to={page} className="underline">
-            {number}
-          </Link>
-        ) : (
-          <span>{number}</span>
-        )}
-        {deploy.commit_sha && <code>{deploy.commit_sha.slice(0, 7)}</code>}
-        <time dateTime={new Date(deploy.created_at).toISOString()} className="text-muted">
-          {new Date(deploy.created_at).toLocaleString()}
-        </time>
-      </p>
-      {deploy.commit_message && <p className="break-words">{deploy.commit_message}</p>}
-      {deploy.reason && <p className="break-words text-muted">{deploy.reason}</p>}
-    </div>
-  )
-}
-
-const STATES = {
-  queued: ['Waiting', 'text-building'],
-  building: ['Building', 'text-building'],
-  starting: ['Starting', 'text-building'],
-  checking: ['Checking', 'text-building'],
-  ready: ['Ready', 'text-asleep'],
-  failed: ['Failed', 'text-failed'],
-  canceled: ['Canceled', 'text-muted'],
-} as const

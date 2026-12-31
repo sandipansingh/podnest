@@ -16,8 +16,8 @@ services:
     environment:
       MYSQL_DATABASE: typecho
       MYSQL_USER: typecho
-      MYSQL_PASSWORD: typecho_password
-      MYSQL_ROOT_PASSWORD: root_password
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
     volumes:
       - db_data:/var/lib/mysql
 volumes:

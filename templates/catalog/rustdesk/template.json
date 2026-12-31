@@ -1,7 +1,7 @@
 {
   "slug": "rustdesk",
   "name": "RustDesk",
-  "description": "RustDesk is a remote desktop tool and an open-source alternative to TeamViewer. Self-host it on your own server with Dokploy, which deploys RustDesk as a Docker Compose service in a few clicks.",
+  "description": "RustDesk is a remote desktop tool and an open-source alternative to TeamViewer.",
   "category": "remote-desktop",
   "tags": [
     "remote-desktop",
