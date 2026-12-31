@@ -163,7 +163,6 @@ impl Access {
             members::Entity::find().filter(members::Column::UserId.eq(&user_id)).all(db).await?;
         let role_ids = joined.iter().map(|member| member.role_id.as_str());
         let roles = roles::Entity::find().filter(roles::Column::Id.is_in(role_ids)).all(db).await?;
-        access.active = true;
         access.person = (actor.kind == ActorKind::Person).then_some(user_id);
         for member in joined {
             let role = roles.iter().find(|role| role.id == member.role_id);
@@ -174,6 +173,8 @@ impl Access {
                 permissions: role.map(|role| list(&role.permissions)).unwrap_or_default(),
             });
         }
+        // A key ends when its owner leaves the team it is for.
+        access.active = access.key.is_none() || !access.team_ids().is_empty();
         Ok(access)
     }
 
