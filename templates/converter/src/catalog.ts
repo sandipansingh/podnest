@@ -50,6 +50,25 @@ function fixed(template: Template, fix: any): Template {
 /** Many descriptions end with an advertisement for the platform they were written for. */
 const AD = /\s+(Self-host|Deploy) it\b.*\b(Dokploy|Coolify)\b.*$/s;
 
+const LATIN = new TextDecoder("windows-1252");
+const BYTES = new Map(Array.from({ length: 256 }, (_, byte) => [LATIN.decode(new Uint8Array([byte])), byte]));
+
+/** Text that was read in the wrong encoding once, such as `â€”` for a dash. */
+function readable(text: string): string {
+  const bytes = [...text].map((char) => BYTES.get(char));
+  if (bytes.includes(undefined)) return text;
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(bytes as number[]));
+  } catch {
+    return text;
+  }
+}
+
+/** A picture in front of the text only disturbs in a list. */
+const PICTURE = /^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/u;
+
+const describe = (text: string) => readable(text.replace(AD, "")).replace(PICTURE, "");
+
 /** Whether the services people reach say themselves that they are up. Safe updates depend on it. */
 const healthy = (t: Template) => {
   const services = t.web.length ? t.web.map((r) => r.service) : Object.keys(t.compose.services).slice(0, 1);
@@ -113,7 +132,7 @@ export function build({ dokploy, coolify, out, fixes, commits }: BuildOptions) {
     const other = chosen === c ? d : c;
     let template: Template = { ...chosen, slug };
     if (other) template.also = { collection: other.source.collection, path: other.source.path };
-    if (template.description) template.description = template.description.replace(AD, "");
+    if (template.description) template.description = describe(template.description);
     const before = new Set([...template.variables, ...(fix?.variables ?? [])].map((v) => v.name));
     template = replaceSecrets(template, fix?.notSecret);
     if (fix) template = fixed(template, fix);

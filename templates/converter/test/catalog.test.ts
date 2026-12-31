@@ -66,6 +66,9 @@ test("leaves out the advertisement at the end of a description", () => {
   };
   assert.equal(describe("Cal.com books. Self-host it on your own server with Dokploy, which deploys Cal.com as a Docker Compose service."), "Cal.com books.");
   assert.equal(describe("It counts. Deploy it with Dokploy in a few clicks."), "It counts.");
+  // Some were saved in the wrong encoding.
+  assert.equal(describe("\u00f0\u0178\u2014\u201a\u00ef\u00b8\u008fA file list\u00e2\u20ac\u201dwith caf\u00c3\u00a9s."), "A file list\u2014with caf\u00e9s.");
+  assert.equal(describe("Caf\u00e9 \u2014 3 cups."), "Caf\u00e9 \u2014 3 cups.");
   assert.equal(describe("It is fast. Self-host it at home."), "It is fast. Self-host it at home.");
 });
 
