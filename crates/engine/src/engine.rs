@@ -6,6 +6,7 @@ use tokio::sync::Mutex;
 
 use crate::{
     build::Builder,
+    domains::{self, Outside},
     host::Host,
     routes::{Caddy, Tls},
     sites,
@@ -21,6 +22,8 @@ pub struct Engine {
     pub builder: Arc<Builder>,
     /// This run of the program, in the job queue.
     pub worker: String,
+    /// How the domains of apps are checked. Tests put a stand-in here.
+    pub outside: Outside,
     host: Arc<dyn Host>,
     caddy: Caddy,
     /// Held while the routes are read and sent, so that an older list never replaces a newer one.
@@ -35,10 +38,20 @@ impl Engine {
         caddy: Caddy,
         builder: Arc<Builder>,
     ) -> Self {
+        let caddy = caddy.with_here(domains::word(&config));
         let worker = new_id("engine");
         // Source code that a crash left behind.
         std::fs::remove_dir_all(config.data_dir.join(BUILDS)).ok();
-        Self { cx, config, builder, worker, host, caddy, routing: Mutex::default() }
+        Self {
+            cx,
+            config,
+            builder,
+            worker,
+            outside: Outside::default(),
+            host,
+            caddy,
+            routing: Mutex::default(),
+        }
     }
 
     /// The Docker of a server. Everything asks here, so that more servers need no other change.
@@ -57,7 +70,7 @@ impl Engine {
         self.caddy(server_id)?.apply(&sites, &self.tls()).await
     }
 
-    fn tls(&self) -> Tls {
+    pub(crate) fn tls(&self) -> Tls {
         if self.config.tls_internal { Tls::Internal } else { Tls::Public { email: None } }
     }
 }

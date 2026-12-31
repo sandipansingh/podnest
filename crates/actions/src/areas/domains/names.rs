@@ -4,12 +4,14 @@ use std::collections::BTreeMap;
 
 use podnest_core::{Error, Result};
 
-/// These belong to one connection. Setting them would break the answers.
-const NOT_FOR_PEOPLE: [&str; 8] = [
+/// Most of these belong to one connection, and setting them would break the answers. A cookie could
+/// take the place of Podnest's own.
+const NOT_FOR_PEOPLE: [&str; 9] = [
     "connection",
     "content-encoding",
     "content-length",
     "keep-alive",
+    "set-cookie",
     "te",
     "trailer",
     "transfer-encoding",
@@ -54,7 +56,8 @@ pub(super) fn check_path(path: &str) -> Result<()> {
     Err(Error::invalid("path", message))
 }
 
-pub(super) fn check_headers(headers: &BTreeMap<String, String>) -> Result<()> {
+/// Whether Caddy can add these to the answers of a site.
+pub fn check_headers(headers: &BTreeMap<String, String>) -> Result<()> {
     if headers.len() > 50 {
         return Err(Error::invalid("headers", "At most 50 headers are possible."));
     }
@@ -139,6 +142,7 @@ mod tests {
             ("A:", "a"),
             ("Content-Length", "5"),
             ("connection", "close"),
+            ("Set-Cookie", "a=b"),
             ("X", "a\r\nSet-Cookie: b"),
             ("X", "ä"),
         ] {

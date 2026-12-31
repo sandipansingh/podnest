@@ -36,20 +36,26 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
             None => app(service, deploy, domain.port),
         };
         let headers = serde_json::from_value(domain.headers.0).unwrap_or_default();
-        add(Site { host: domain.host, to, headers });
+        let path = Some(domain.path).filter(|path| path != "/");
+        add(Site { host: domain.host, path, to, headers });
     }
     // These come later, so they win. With a wildcard for all apps, another app's address and the
     // dashboard's pass the check of an own domain too.
     if let Some(domain) = &engine.config.apps_domain {
         for (service, deploy) in &live {
             let host = format!("{}.{domain}", service.slug);
-            add(Site { host, to: app(service, deploy, None), headers: BTreeMap::new() });
+            add(Site {
+                host,
+                path: None,
+                to: app(service, deploy, None),
+                headers: BTreeMap::new(),
+            });
         }
     }
     if server_id == LOCAL_SERVER
         && let Some(host) = engine.config.dashboard_domain.clone()
     {
-        add(Site { host, to: SiteTarget::Dashboard, headers: BTreeMap::new() });
+        add(Site { host, path: None, to: SiteTarget::Dashboard, headers: BTreeMap::new() });
     }
     Ok(sites.into_values().collect())
 }

@@ -5,6 +5,7 @@
 use std::{
     collections::BTreeMap,
     fs,
+    net::SocketAddr,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -37,6 +38,7 @@ use podnest_db::{
 use podnest_engine::{
     Engine,
     build::{Builder, IDLE},
+    domains::Outside,
     host::LocalHost,
     routes::Caddy,
     work::Work,
@@ -149,13 +151,25 @@ impl World {
             .unwrap()
             .id;
         let bench = Bench::shared();
-        let (engine, work) = engine(&id, &cx, &config, &bench);
+        let (engine, work) = engine(&id, &cx, &config, &bench, Outside::default());
         Self { id, dir, git, bench, config, cx, team, environment, engine, work }
     }
 
     /// Another engine for the same install, as after a restart.
     pub fn restart_engine(&mut self) {
-        (self.engine, self.work) = engine(&self.id, &self.cx, &self.config, &self.bench);
+        let outside = self.engine.outside.clone();
+        self.see(outside);
+    }
+
+    /// Another engine, which sees this internet.
+    pub fn see(&mut self, outside: Outside) {
+        (self.engine, self.work) = engine(&self.id, &self.cx, &self.config, &self.bench, outside);
+    }
+
+    /// Where Caddy listens on this computer, for its port 80 or 443.
+    pub fn caddy(&self, port: u16) -> SocketAddr {
+        let there = docker(&["port", &format!("{}-caddy", self.id), &format!("{port}/tcp")]);
+        there.lines().next().unwrap().parse().unwrap()
     }
 
     pub async fn act<A: Action>(&self, action: A) -> A::Output {
@@ -215,8 +229,7 @@ impl World {
 
     /// What a visitor gets, as the status and the text.
     pub async fn visit(&self, host: &str, path: &str) -> Result<(u16, String), reqwest::Error> {
-        let port = docker(&["port", &format!("{}-caddy", self.id), "443/tcp"]);
-        let address = port.lines().next().unwrap().parse().unwrap();
+        let address = self.caddy(443);
         let client = reqwest::Client::builder()
             .no_proxy()
             .resolve(host, address)
@@ -367,10 +380,17 @@ impl App<'_> {
 /// Listens on `PORT`.
 pub const SITE: &str = "FROM busybox:1.37\nCOPY . /app\nCMD exec httpd -f -p $PORT -h /app/www\n";
 
-fn engine(id: &str, cx: &Cx, config: &Config, bench: &Bench) -> (Arc<Engine>, Work) {
+fn engine(
+    id: &str,
+    cx: &Cx,
+    config: &Config,
+    bench: &Bench,
+    outside: Outside,
+) -> (Arc<Engine>, Work) {
     let host = Arc::new(LocalHost::new("/var/run/docker.sock".into(), config));
     let caddy = Caddy::new(config.caddy_socket.clone()).with_container(format!("{id}-caddy"));
-    let engine = Engine::new(cx.clone(), config.clone(), host, caddy, bench.1.clone());
+    let mut engine = Engine::new(cx.clone(), config.clone(), host, caddy, bench.1.clone());
+    engine.outside = outside;
     let engine = Arc::new(engine);
     (engine.clone(), Work::new(engine))
 }
@@ -393,6 +413,8 @@ fn start_caddy(id: &str, dir: &Path) {
         &format!("{}:{}", owner.uid(), owner.gid()),
         "-p",
         "127.0.0.1::443",
+        "-p",
+        "127.0.0.1::80",
         "-v",
         &mount("run", "/run/caddy"),
         "-v",

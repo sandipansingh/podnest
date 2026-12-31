@@ -474,6 +474,7 @@ async fn serves_an_app(install: Install) {
     caddy.join(&env.0).await.unwrap();
     let site = Site {
         host: "shop.test".into(),
+        path: None,
         to: SiteTarget::App { environment_id: env.0.clone(), container, port: 8080 },
         headers: BTreeMap::new(),
     };
