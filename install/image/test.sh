@@ -95,7 +95,7 @@ scenario() {
   new_project one
   check "a project is saved" is "$(projects)" '"name":"one" '
   # Memory grows with use, so an unused Podnest would say too little.
-  for _ in $(seq 60); do for page in me projects templates system/version; do call GET "/$page" >/dev/null & done; wait; done
+  for _ in $(seq 120); do for page in me projects templates system/version; do call GET "/$page" >/dev/null & done; wait; done
   check "web, engine and Caddy together stay under 150 MB" under_150_mb
 
   check "the one-click services are in the image" is "$(call GET /templates | grep -c '"slug"')" 1
