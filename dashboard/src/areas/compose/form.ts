@@ -1,4 +1,4 @@
-import type { EditCompose, Service, Web } from '../../api/schema'
+import type { EditCompose, Service, SourceSpec, Web } from '../../api/schema'
 import { editOf as editOfApp, type Form } from '../projects/settings'
 
 /** What `Service.settings` holds for a Compose project. */
@@ -116,6 +116,21 @@ export function editOf(
     }
   }
   return Object.keys(edit).length > 0 ? edit : undefined
+}
+
+/** The request for a file that comes from another place from now on, and for what else changed. */
+export function moveOf(
+  service: Service,
+  form: Form,
+  pages: PageRow[],
+  registries: string[],
+  to: { source: SourceSpec } | { compose: string; files: Record<string, string> },
+): EditCompose {
+  const { repo: _, branch: _b, root_dir: _r, path, ...rest } = form
+  const edit = editOf(service, rest, pages, registries)
+  return 'source' in to
+    ? { ...edit, source: to.source, path: path ?? '' }
+    : { ...edit, compose: plain(to.compose), files: plainAll(to.files) }
 }
 
 /** A text field in a form gives `\r\n`, and a script with that does not run. */

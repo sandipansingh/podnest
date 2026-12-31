@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Service } from '../../api/schema'
-import { choicesOf, editOf, filesOf, linesOf, pagesOf } from './form'
+import { choicesOf, editOf, filesOf, linesOf, moveOf, pagesOf } from './form'
 
 const settings = {
   path: null,
@@ -102,5 +102,20 @@ test('a file from Git has a place and a repository', () => {
   expect(editOf(git, { ...code, path: 'deploy/compose.yml', branch: 'next' }, pages, [])).toEqual({
     path: 'deploy/compose.yml',
     source: { kind: 'github', repo: 'acme/shop', branch: 'next', root_dir: '' },
+  })
+})
+
+test('a pasted project moves to Git and back', () => {
+  const source = { kind: 'github' as const, repo: 'acme/shop' }
+  const code = { ...form, name: 'Shop 2', repo: 'acme/shop', path: 'deploy/compose.yml' }
+  expect(moveOf(service, code, pages, [], { source })).toEqual({
+    name: 'Shop 2',
+    source,
+    path: 'deploy/compose.yml',
+  })
+  const pasted = { compose: 'services: {}\r\n', files: { a: '1' } }
+  expect(moveOf(service, form, pages, [], pasted)).toEqual({
+    compose: 'services: {}\n',
+    files: { a: '1' },
   })
 })

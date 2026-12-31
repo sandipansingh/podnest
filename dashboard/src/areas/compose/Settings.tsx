@@ -10,7 +10,17 @@ import { List, Row } from '../../ui/Table'
 import { GitFields } from '../projects/AppFields'
 import { useRefresh } from '../projects/data'
 import { formOf } from '../projects/settings'
-import { editOf, type FileRow, filesOf, type Pasted, pageRows, settingsOf, textOf } from './form'
+import {
+  editOf,
+  type FileRow,
+  filesOf,
+  moveOf,
+  type Pasted,
+  pageRows,
+  settingsOf,
+  textOf,
+} from './form'
+import { REPOSITORY, Repository, sourceOf, useGit } from './Repository'
 import {
   Card,
   Files,
@@ -40,7 +50,7 @@ export default function Settings({ service, project }: Props) {
       <SettingsForm
         key={saved}
         service={service}
-        teamId={project.team_id}
+        project={project}
         mayEdit={can('services.update', place)}
       />
       {can('services.delete', place) && <Delete service={service} />}
@@ -48,15 +58,18 @@ export default function Settings({ service, project }: Props) {
   )
 }
 
-type FormProps = { service: Service; teamId: string; mayEdit: boolean }
+type FormProps = { service: Service; project: Project; mayEdit: boolean }
 
-function SettingsForm({ service, teamId, mayEdit }: FormProps) {
+function SettingsForm({ service, project, mayEdit }: FormProps) {
   const settings = settingsOf(service)
   const [pages, setPages] = useState(() => pageRows(settings.web))
   const [registries, setRegistries] = useState(settings.registries ?? [])
   const [pasted, setPasted] = useState<Pasted['shown']>()
   const [files, setFiles] = useState<FileRow[]>([])
   const [problem, setProblem] = useState<string>()
+  const repository = useGit(project)
+  // The file comes from the other place from now on: Git or this page.
+  const [moves, setMoves] = useState(repository.cameBack && service.source?.kind === 'inline')
   const refresh = useRefresh()
   const shownSettings = useShownSettings()
   const save = api.useMutation('patch', '/compose/{id}', {
@@ -66,6 +79,7 @@ function SettingsForm({ service, teamId, mayEdit }: FormProps) {
       offerUndo('Saved. The next deploy uses it.', answer)
       // An undo changes the file too, so it is read again before the next change.
       setPasted(undefined)
+      setMoves(false)
       await refresh()
     },
   })
@@ -82,6 +96,8 @@ function SettingsForm({ service, teamId, mayEdit }: FormProps) {
   const { error } = save
   const { source } = service
   const git = source?.kind === 'git' || source?.kind === 'github'
+  const toGit = moves && !git
+  const toPaste = moves && git
 
   const send = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -94,11 +110,21 @@ function SettingsForm({ service, teamId, mayEdit }: FormProps) {
       files: next.files,
       shown: pasted,
     }
-    const body = editOf(service, formOf(form), pages, registries, text)
+    const filled = formOf(form)
+    const body = toGit
+      ? moveOf(service, filled, pages, registries, {
+          source: sourceOf(filled, repository.connection),
+        })
+      : toPaste
+        ? moveOf(service, filled, pages, registries, {
+            compose: textOf(form, 'compose'),
+            files: next.files,
+          })
+        : editOf(service, filled, pages, registries, text)
     if (body) save.mutate({ params: { path: { id: service.id } }, body })
   }
 
-  const own = git ? ['repo', 'branch', 'root_dir', 'path'] : pasted ? ['compose'] : []
+  const own = toGit || (git && !moves) ? REPOSITORY : pasted || toPaste ? ['compose'] : []
   return (
     <form onSubmit={send}>
       <fieldset
@@ -107,7 +133,25 @@ function SettingsForm({ service, teamId, mayEdit }: FormProps) {
       >
         <Card>
           <Field label="Name" name="name" required defaultValue={service.name} error={error} />
-          {git && (
+          {toGit && (
+            <>
+              <Repository
+                project={project}
+                here={`/compose/${service.id}/settings`}
+                git={repository}
+                error={error}
+              />
+              <GitFields error={error} />
+              <PathField error={error} />
+            </>
+          )}
+          {toPaste && (
+            <>
+              <TextArea label="Compose file" name="compose" required rows={16} error={error} />
+              <Files rows={files} change={setFiles} />
+            </>
+          )}
+          {git && !moves && (
             <>
               <Field
                 label="Repository"
@@ -121,7 +165,7 @@ function SettingsForm({ service, teamId, mayEdit }: FormProps) {
               <PathField path={settings.path} error={error} />
             </>
           )}
-          {!git && mayEdit && !pasted && (
+          {!git && !moves && mayEdit && !pasted && (
             <div className="flex flex-col items-start gap-2">
               <p>Compose file</p>
               <p className="text-muted">
@@ -137,7 +181,7 @@ function SettingsForm({ service, teamId, mayEdit }: FormProps) {
               <Problem error={show.error} />
             </div>
           )}
-          {pasted && (
+          {pasted && !moves && (
             <>
               <TextArea
                 label="Compose file"
@@ -150,8 +194,25 @@ function SettingsForm({ service, teamId, mayEdit }: FormProps) {
               <Files rows={files} change={setFiles} />
             </>
           )}
+          {mayEdit && (
+            <Button
+              look="plain"
+              className="self-start"
+              onClick={() => {
+                setFiles([])
+                setPasted(undefined)
+                setMoves(!moves)
+              }}
+            >
+              {moves
+                ? 'Keep it where it is'
+                : git
+                  ? 'Paste the file in instead'
+                  : 'Take the file from Git instead'}
+            </Button>
+          )}
           <Pages rows={pages} change={setPages} />
-          <Registries teamId={teamId} chosen={registries} change={setRegistries} />
+          <Registries teamId={project.team_id} chosen={registries} change={setRegistries} />
         </Card>
         <Card>
           <StackFields settings={settings} error={error} />

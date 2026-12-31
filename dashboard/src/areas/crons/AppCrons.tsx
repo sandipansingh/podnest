@@ -8,7 +8,7 @@ import { useRefresh } from '../projects/data'
 import { CronForm } from './CronForm'
 import { type Cron, type CronRun, isOpen, REASONS, stateOf, time, took } from './cron'
 
-/** The scheduled jobs of one app, inside the app's page. */
+/** The scheduled jobs of an app or a Compose project, inside its page. */
 export default function AppCrons({ app, project }: { app: Service; project: Project }) {
   const [adding, setAdding] = useState(false)
   const crons = api.useQuery(
@@ -35,11 +35,15 @@ export default function AppCrons({ app, project }: { app: Service; project: Proj
             <Button onClick={() => setAdding(true)}>Add job</Button>
           )}
         </div>
-        {adding && <CronForm serviceId={app.id} close={() => setAdding(false)} />}
+        {adding && <CronForm app={app} close={() => setAdding(false)} />}
         <Load query={crons}>
           {({ items }) =>
             items.length === 0 ? (
-              !adding && <Empty>This app has no scheduled jobs yet.</Empty>
+              !adding && (
+                <Empty>
+                  {app.kind === 'compose' ? 'This project' : 'This app'} has no scheduled jobs yet.
+                </Empty>
+              )
             ) : (
               <ul className="divide-y divide-line rounded-md border border-line bg-panel">
                 {items.map((cron) => (
@@ -94,6 +98,7 @@ function Row({ app, cron, mayChange, maySeeRuns }: RowProps) {
           <h3 className="font-medium wrap-anywhere">{cron.name}</h3>
           <code className="font-mono whitespace-pre-wrap wrap-anywhere">{cron.command}</code>
           <p className="text-muted">
+            {cron.part && `In ${cron.part} · `}
             <span className="font-mono">{cron.schedule}</span> · {cron.time_zone} ·{' '}
             {cron.next_at == null ? 'Switched off' : `Next: ${time(cron.next_at, cron.time_zone)}`}
           </p>
@@ -139,9 +144,7 @@ function Row({ app, cron, mayChange, maySeeRuns }: RowProps) {
         </span>
       </div>
       <Problem error={run.error} />
-      {open === 'change' && (
-        <CronForm serviceId={app.id} cron={cron} close={() => setOpen(undefined)} />
-      )}
+      {open === 'change' && <CronForm app={app} cron={cron} close={() => setOpen(undefined)} />}
       {open === 'runs' && <Runs serviceId={app.id} cron={cron} />}
       {open === 'delete' && (
         <Confirm

@@ -3,7 +3,11 @@ import type { CronRun, EditCron, NewCron } from '../../api/schema'
 export type { Cron, CronRun } from '../../api/schema'
 
 /** What the form holds. */
-export type Filled = Required<{ [Key in keyof Omit<NewCron, 'part'>]: NonNullable<NewCron[Key]> }>
+type Always = Omit<NewCron, 'part'>
+export type Filled = Required<{ [Key in keyof Always]: NonNullable<NewCron[Key]> }> & {
+  /** The service, only in a Compose project. */
+  part?: string | null
+}
 
 export const readForm = (form: FormData): Filled => {
   const text = (name: string) => String(form.get(name) ?? '').trim()
@@ -12,6 +16,7 @@ export const readForm = (form: FormData): Filled => {
     schedule: text('schedule').replaceAll(/\s+/g, ' '),
     time_zone: text('time_zone'),
     command: text('command'),
+    ...(form.has('part') && { part: text('part') }),
     limit_minutes: Number(text('limit_minutes')),
     run_if_missed: form.has('run_if_missed'),
     overlap: form.has('overlap'),
