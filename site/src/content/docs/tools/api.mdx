@@ -1,0 +1,62 @@
+---
+title: API
+description: Sign in, the rules of every route, and the list of routes.
+---
+
+import api from '../../../../../dashboard/src/api/openapi.json';
+
+The dashboard, the command line and the MCP server all use this one API.
+
+## Sign in
+
+Send an [API key](/docs/teams/api-keys/) as `Authorization: Bearer <key>`.
+
+```sh
+curl -H "Authorization: Bearer $PODNEST_API_KEY" https://deploy.example.com/api/v1/projects
+```
+
+## Rules
+
+- The base path is `/api/v1`. Bodies are JSON with field names in `snake_case`.
+- Lists take `?limit=` (up to 100) and `?after=<id>`, and answer `{ "items": [], "next": null }`.
+- Add `?plan=true` to a change to see what would happen without doing it.
+- Every change answers with `audit_event_id`, which undo needs.
+- Secrets are never returned.
+- Build logs, app logs and deploy state are sent as server-sent events.
+
+Errors have one shape:
+
+```json
+{ "error": { "code": "forbidden", "message": "You need the permission deploys.create.", "field": null } }
+```
+
+| Code | Status | When |
+|---|---|---|
+| `invalid` | 400 | A field is missing or wrong. `field` names it |
+| `signed_out` | 401 | No valid session or key |
+| `forbidden` | 403 | The permission is missing |
+| `not_found` | 404 | It does not exist, or you may not know that it does |
+| `conflict` | 409 | Something newer is in the way |
+| `too_many` | 429 | Too many tries |
+| `not_built_yet` | 501 | Planned, not built |
+
+## Routes
+
+This list is made from the API's description, so it matches the code this site was built from.
+
+<table>
+  <thead>
+    <tr><th>Method</th><th>Path</th><th>What it does</th></tr>
+  </thead>
+  <tbody>
+    {Object.entries(api.paths).flatMap(([path, methods]) =>
+      Object.entries(methods).map(([method, route]) => (
+        <tr>
+          <td>{method.toUpperCase()}</td>
+          <td><code>{path}</code></td>
+          <td>{route.summary}</td>
+        </tr>
+      )),
+    )}
+  </tbody>
+</table>

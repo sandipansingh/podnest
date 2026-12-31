@@ -35,13 +35,15 @@ connection can read that code, so roles limit who may use it.
 
 ## Deploy on every push
 
+See [deploy on push, on a tag, or from a link](/docs/apps/auto-deploy/) for the choices.
+
 A connection with a webhook deploys a new commit on the app's branch. A push that arrives while
 Podnest is away is picked up later: it looks on start and every 6 hours.
 
 GitHub set up through [Connect GitHub](/docs/git/github/) sends pushes by itself. For other hosts you
 add a webhook, as each page says.
 
-Without a connection, an app can use a [deploy hook](/docs/git/deploy-hooks/).
+Without a connection, an app can use a [deploy hook](/docs/apps/auto-deploy/#from-a-link-deploy-hooks).
 
 ## Results on the Git host
 
@@ -51,7 +53,7 @@ and app, and the dashboard's address. The reason of a failure is not sent.
 
 ## Pull request previews
 
-Podnest can build a [preview of each pull request](/docs/git/previews/).
+Podnest can build a [preview of each pull request](/docs/apps/previews/).
 
 ## Things to know
 

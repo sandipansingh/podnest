@@ -11,7 +11,7 @@ Only apps in the same environment of the same project can reach a database, unti
 Open the database and the **Connect** tab. It shows the address, host, port, username and database
 name. Where the address says `PASSWORD`, put the password you saved.
 
-Give the address to your app as an environment variable, for example `DATABASE_URL`.
+Give the address to your app as an [environment variable](/docs/apps/env-vars/), for example `DATABASE_URL`.
 
 ## From your own computer
 
