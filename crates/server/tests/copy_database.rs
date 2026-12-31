@@ -87,6 +87,7 @@ async fn everything_moves_to_postgresql() {
         disk_bytes: Set(4),
         net_in: Set(5),
         net_out: Set(6),
+        ..Default::default()
     })
     .exec_without_returning(cx.db.usage())
     .await

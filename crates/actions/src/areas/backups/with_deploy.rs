@@ -30,6 +30,7 @@ use crate::{
         deploys::{RUNNING, switch_group},
         moves::{is_moving, left},
         services::Found,
+        teams::limits,
     },
     register_action,
 };
@@ -500,6 +501,7 @@ impl Action for GoBackWithDatabase {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let Way { deploy, app, database, copy } = self.find(tx).await?;
+        limits::hold_version(tx, &app.service, &deploy).await?;
         let now = cx.clock.now_ms();
         let new = NewBackup {
             service_id: database.service.id.clone(),

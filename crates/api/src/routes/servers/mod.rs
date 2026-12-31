@@ -355,6 +355,10 @@ pub struct ServerUsage {
     pub net_in: i64,
     /// Not measured for servers yet, so always 0.
     pub net_out: i64,
+    /// What the server has: 1000 for each core. Empty if it was not saved then.
+    pub cpu_total_milli: Option<i64>,
+    pub memory_total_bytes: Option<i64>,
+    pub disk_total_bytes: Option<i64>,
 }
 
 impl From<usage_samples::Model> for ServerUsage {
@@ -366,6 +370,9 @@ impl From<usage_samples::Model> for ServerUsage {
             disk_bytes: row.disk_bytes,
             net_in: row.net_in,
             net_out: row.net_out,
+            cpu_total_milli: row.cpu_total_milli,
+            memory_total_bytes: row.memory_total_bytes,
+            disk_total_bytes: row.disk_total_bytes,
         }
     }
 }

@@ -132,6 +132,10 @@ async fn usage_is_shown_newest_first_and_only_to_the_servers_team() {
                 disk_bytes: Set(6),
                 net_in: Set(0),
                 net_out: Set(0),
+                // An older sample has no totals.
+                cpu_total_milli: Set((at == 2).then_some(4000)),
+                memory_total_bytes: Set((at == 2).then_some(50)),
+                disk_total_bytes: Set((at == 2).then_some(60)),
             };
             let insert = usage_samples::Entity::insert(sample);
             insert.exec_without_returning(web.cx.db.usage()).await.unwrap();
@@ -142,8 +146,14 @@ async fn usage_is_shown_newest_first_and_only_to_the_servers_team() {
             (&page["items"][0]["at"], &page["items"][0]["cpu_milli"]),
             (&json!(2), &json!(200))
         );
+        let totals = ["cpu_total_milli", "memory_total_bytes", "disk_total_bytes"];
+        assert_eq!(
+            totals.map(|name| &page["items"][0][name]),
+            [4000, 50, 60].map(Value::from).each_ref()
+        );
         let next = format!("{path}&after={}", page["next"].as_str().unwrap());
         let page = web.call(&owner, &next, Value::Null).await.is(200);
+        assert_eq!(page["items"][0]["memory_total_bytes"], Value::Null);
         assert_eq!(
             (page["items"].as_array().unwrap().len(), &page["items"][0]["at"]),
             (1, &json!(1))
