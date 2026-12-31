@@ -4,23 +4,50 @@
 //! inside the server, past its firewall.
 
 use podnest_core::{Error, Result};
-use podnest_integrations::network::{Place, Reach, Unreachable};
+use podnest_integrations::network::{Place, Reach, Unreachable, place};
 use tokio::net::lookup_host;
+
+/// Registries that many people use and that nobody can turn against a server: whoever publishes an
+/// image there cannot choose where Docker is sent to sign in or to download.
+const KNOWN: [&str; 12] = [
+    "codeberg.org",
+    "docker.elastic.co",
+    "docker.gitea.com",
+    "gcr.io",
+    "ghcr.io",
+    "lscr.io",
+    "mcr.microsoft.com",
+    "mirror.gcr.io",
+    "public.ecr.aws",
+    "quay.io",
+    "registry.gitlab.com",
+    "registry.k8s.io",
+];
+
+/// Who downloads an image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// Docker itself. It connects from the server, wherever the registry sends it.
+    Docker,
+    /// The builder, whose network reaches only the internet.
+    Builder,
+}
 
 /// Refuses an image whose registry is on this server or, for other teams than the first, in a
 /// private network.
 ///
-/// Known limit: Docker looks the name up again by itself, and follows where the registry sends it,
-/// also to sign in. A registry that wants to do harm can use that, and can learn part of what
-/// answers inside. `without_answer` keeps such answers out of what other teams are told, no more.
-pub async fn check(image: &str, reach: Reach) -> Result<()> {
-    let Some((host, port)) = registry_of(image) else { return Ok(()) };
+/// Docker looks the name up again by itself, and follows where the registry sends it. So it only
+/// goes to registries that are known, and to those in a private network that the first team named.
+pub async fn check(image: &str, reach: Reach) -> Result<Way> {
+    let Some((host, port)) = registry_of(image) else { return Ok(Way::Docker) };
     let refuse = |why: &str| Err(Error::invalid("image", format!("The image \"{image}\" {why}")));
     let Ok(found) = lookup_host((host, port)).await else {
         return refuse("names a registry that does not exist. Check its name.");
     };
     // Docker may take any of them, so one that is not allowed is enough.
+    let mut public = true;
     for address in found {
+        public &= place(address.ip()) == Place::Public;
         match reach.check(address.ip()) {
             Ok(()) => {}
             Err(Unreachable::Refused(Place::Private)) => {
@@ -36,7 +63,8 @@ pub async fn check(image: &str, reach: Reach) -> Result<()> {
             }
         }
     }
-    Ok(())
+    let known = port == 443 && KNOWN.iter().any(|known| host.eq_ignore_ascii_case(known));
+    Ok(if public && !known { Way::Builder } else { Way::Docker })
 }
 
 /// The error of a download, without the words of the other side.
@@ -108,6 +136,18 @@ mod tests {
         for image in ["10.0.0.5:5000/a", "192.168.1.1/a", "[fd12::1]/a"] {
             assert_eq!(said(image, true).await, "");
             assert!(said(image, false).await.contains("private network"), "{image}");
+        }
+    }
+
+    #[tokio::test]
+    async fn docker_goes_only_to_registries_that_send_it_nowhere_else() {
+        let way = async |image: &str| check(image, Reach::new(true)).await.unwrap();
+        for image in ["nginx", "docker.io/library/nginx", "10.0.0.5:5000/a"] {
+            assert_eq!(way(image).await, Way::Docker, "{image}");
+        }
+        // Needs no name server.
+        for image in ["1.1.1.1/a", "1.1.1.1:5000/a", "[2606:4700::1]/a"] {
+            assert_eq!(way(image).await, Way::Builder, "{image}");
         }
     }
 

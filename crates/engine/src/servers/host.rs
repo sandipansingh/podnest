@@ -293,6 +293,10 @@ impl Host for SshHost {
         self.there(self.calls.remove_image(image)).await
     }
 
+    async fn platform(&self) -> Result<Option<String>> {
+        self.there(self.calls.platform()).await
+    }
+
     async fn disk(&self) -> Result<DiskSpace> {
         let output = self.link.run(DISK, b"", TIMEOUT).await?;
         if output.exit_code != 0 {

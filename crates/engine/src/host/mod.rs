@@ -162,6 +162,10 @@ pub trait Host: Send + Sync {
     async fn remove_network(&self, _environment_id: &str, _caddy: &str) -> Result<()> {
         Err(Error::NotBuiltYet)
     }
+    /// What images must be made for to run here, such as `linux/arm64`. `None` if Docker does not say.
+    async fn platform(&self) -> Result<Option<String>> {
+        Ok(None)
+    }
     /// The disk that holds Docker's images and volumes. Fails when Docker does not answer.
     async fn disk(&self) -> Result<DiskSpace>;
     /// What each running container Podnest made uses now.

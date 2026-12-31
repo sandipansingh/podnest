@@ -12,6 +12,9 @@ pub(crate) mod source;
 pub(crate) mod switch;
 mod upload;
 
+#[doc(hidden)]
+pub use source::take_with_builder;
+
 use std::collections::BTreeMap;
 
 use podnest_actions::{

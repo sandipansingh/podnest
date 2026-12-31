@@ -42,6 +42,8 @@ pub(super) async fn prepare(
     stop: &CancellationToken,
 ) -> Result<deploys::Model> {
     let service_id = &found.service.id;
+    let disk = engine.host(&found.service.server_id).await?.disk().await?;
+    disk.check_room_for_build()?;
     let builds = engine.config.data_dir.join(BUILDS);
     tokio::fs::create_dir_all(&builds).await?;
     let code = tempfile::tempdir_in(&builds)?;

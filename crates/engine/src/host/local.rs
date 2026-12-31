@@ -596,6 +596,12 @@ impl Host for LocalHost {
         }
     }
 
+    async fn platform(&self) -> Result<Option<String>> {
+        let docker = self.docker().await?.version().await;
+        let docker = docker.map_err(|error| explain(error, "server"))?;
+        Ok(docker.os.zip(docker.arch).map(|(os, arch)| format!("{os}/{arch}")))
+    }
+
     async fn disk(&self) -> Result<DiskSpace> {
         let info = self.docker().await?.info().await.map_err(|error| explain(error, "server"))?;
         // Inside a container, only the data folder is a folder of the server itself.
