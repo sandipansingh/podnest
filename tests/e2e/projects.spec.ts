@@ -207,7 +207,7 @@ test('an app is deleted and brought back', async ({ page, podnest }) => {
   await expect(page.getByRole('heading', { name: 'My Shop', level: 1 })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Web' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Undo' }).click()
-  await expect(page.getByRole('link', { name: 'Web' })).toBeVisible()
+  await expect(page.getByRole('row').getByRole('link', { name: 'Web' })).toBeVisible()
 })
 
 test('env vars are added, replaced and deleted, and secrets are never shown', async ({
@@ -272,7 +272,7 @@ test('someone who may only look sees no buttons that change something', async ({
   await expect(page.getByRole('button', { name: 'Save settings' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Delete app' })).toHaveCount(0)
   await page.getByRole('link', { name: 'My Shop' }).click()
-  await expect(page.getByRole('link', { name: 'Web' })).toBeVisible()
+  await expect(page.getByRole('row').getByRole('link', { name: 'Web' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'New app' })).toHaveCount(0)
 })
 

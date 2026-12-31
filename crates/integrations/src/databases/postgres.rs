@@ -50,6 +50,11 @@ const CHECK: &str = r#"exec pg_dump -U "$1" -d "$2" > /dev/null"#;
 /// Runs as root before the image's own start, which then changes to the user `postgres`. The files
 /// are not in the volume, so they are never copied with the data. The folder stays with root: an app
 /// can run programs as `postgres`, and could otherwise put a link there that root writes through.
+///
+/// The rules say who may connect, and the first one that fits counts. They are those of the image,
+/// but without TLS they only let in apps of the same environment, which share a network with the
+/// database. Docker's gateway is in that network too, and some connections from outside seem to
+/// come from there.
 const START_WITH_TLS: &str = r#"
 set -e
 folder=/etc/podnest-tls
@@ -61,8 +66,25 @@ mkdir -p "$folder"
 )
 chown postgres "$folder/cert.pem" "$folder/key.pem"
 unset PODNEST_TLS_CERT PODNEST_TLS_KEY
+{
+    echo 'local all all trust'
+    echo 'host all all 127.0.0.1/32 trust'
+    echo 'host all all ::1/128 trust'
+    echo 'hostssl all all all scram-sha-256'
+    # Linux writes the address as a number, with its bytes from right to left.
+    while read -r _ to gateway _; do
+        if [ "$to" = 00000000 ] && [ "$gateway" != 00000000 ]; then
+            rest=${gateway#??} && d=${gateway%"$rest"} && gateway=$rest
+            rest=${gateway#??} && c=${gateway%"$rest"} && gateway=$rest
+            rest=${gateway#??} && b=${gateway%"$rest"} && a=$rest
+            echo "hostnossl all all $((0x$a)).$((0x$b)).$((0x$c)).$((0x$d))/32 reject"
+        fi
+    done < /proc/net/route
+    echo 'hostnossl all all samenet scram-sha-256'
+} > "$folder/pg_hba.conf"
 exec docker-entrypoint.sh postgres -c ssl=on \
-    -c ssl_cert_file="$folder/cert.pem" -c ssl_key_file="$folder/key.pem"
+    -c ssl_cert_file="$folder/cert.pem" -c ssl_key_file="$folder/key.pem" \
+    -c hba_file="$folder/pg_hba.conf"
 "#;
 
 impl Postgres {
@@ -90,6 +112,10 @@ impl DatabaseEngine for Postgres {
     }
 
     fn supports_tls(&self) -> bool {
+        true
+    }
+
+    fn refuses_plain(&self) -> bool {
         true
     }
 

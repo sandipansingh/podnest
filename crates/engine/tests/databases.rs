@@ -3,7 +3,9 @@
 use std::{path::Path, process::Command, sync::Arc, time::Duration};
 
 use podnest_actions::areas::databases::password_place;
-use podnest_core::{Config, ContainerCommand, ContainerSpec, Secret, SecretBox, new_id};
+use podnest_core::{
+    Config, ContainerCommand, ContainerSpec, Error, Result as Answer, Secret, SecretBox, new_id,
+};
 use podnest_db::{
     Db,
     entities::{
@@ -17,6 +19,7 @@ use podnest_db::{
 use podnest_engine::{
     databases::Databases,
     host::{ENVIRONMENT, Host, LocalHost},
+    monitoring::Hosts,
 };
 use podnest_integrations::{
     Label, Provider,
@@ -732,6 +735,16 @@ async fn an_unknown_service_is_not_found() {
     .await;
 }
 
+/// Knows the server of the database, and no other.
+struct OneServer(Arc<LocalHost>);
+
+#[async_trait::async_trait]
+impl Hosts for OneServer {
+    async fn host(&self, server_id: &str) -> Answer<Arc<dyn Host>> {
+        if server_id == "srv_b" { Ok(self.0.clone()) } else { Err(Error::not_found("server")) }
+    }
+}
+
 /// An open tunnel, or the refusal.
 async fn tunnel(socket: &Path, path: &str) -> Result<UnixStream, String> {
     let mut stream = UnixStream::connect(socket).await.unwrap();
@@ -773,6 +786,42 @@ fn greet(sample: &Sample, port: u16, ca: &str) {
     let text = String::from_utf8_lossy(&out.stdout);
     let error = String::from_utf8_lossy(&out.stderr);
     assert!(text.contains("Verify return code: 0 (ok)"), "{text}{error}");
+}
+
+/// Signs in from outside, once through the server's own address and once through 127.0.0.1, which
+/// Docker treats differently.
+#[tokio::test]
+async fn postgres_refuses_plain_connections_from_outside() {
+    let own = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    // It sends nothing, and only asks Linux which address it would use.
+    own.connect("192.0.2.1:9").unwrap();
+    let own = own.local_addr().unwrap().ip().to_string();
+    for image in ["postgres:17-alpine", "postgres:17"] {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("podnest.db");
+        let db = Db::connect(&format!("sqlite://{}", file.display())).await.unwrap();
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.settings(json!({ "memory_mb": 512, "image": image })).await;
+        let port = free_port();
+        shop.open_to_internet(port, true).await;
+        shop.apply().await.unwrap();
+        let sign_in = |network: &str, address: &str, mode: &str| {
+            let password = format!("PGPASSWORD={FIRST}");
+            let url = format!("postgres://shop@{address}:{port}/shop?sslmode={mode}");
+            let sql = "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()";
+            let run = ["run", "--rm", "--network", network, "-e", &password, POSTGRES.image];
+            docker(&[&run[..], &["psql", "-XAt", &url, "-c", sql]].concat())
+        };
+        for (network, address) in [("host", "127.0.0.1"), ("host", &*own), ("bridge", &*own)] {
+            let encrypted = sign_in(network, address, "require");
+            assert_eq!(encrypted.unwrap(), "t", "{network} {address}");
+            let plain = sign_in(network, address, "disable").unwrap_err();
+            assert!(plain.contains("pg_hba.conf"), "{network} {address}: {plain}");
+        }
+        // Apps inside go on as before.
+        shop.write(FIRST).await;
+        assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+    }
 }
 
 /// A port that is taken must not cost the database its running container.
@@ -922,6 +971,14 @@ async fn whole_life(sample: &'static Sample) {
     let restore = open.engine.restore(&open.spec);
     let mut read = shop.host.exec_stream_with(&shop.name, &restore, Some(input)).await.unwrap();
     read.read_to_end(&mut Vec::new()).await.unwrap();
+    // Some restart to take the copy, and until then the old one answers.
+    let ready = open.engine.ready(&open.spec);
+    for _ in 0..300 {
+        if shop.host.exec_with(&shop.name, &ready).await.is_ok_and(|out| out.exit_code == 0) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     let check = open.engine.check(&open.spec);
     assert_eq!(shop.host.exec_with(&shop.name, &check).await.unwrap().exit_code, 0);
     assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
@@ -941,12 +998,16 @@ async fn whole_life(sample: &'static Sample) {
 
     let socket = folder.path().join("engine.sock");
     let listener = UnixListener::bind(&socket).unwrap();
-    let routes = podnest_engine::databases::tunnel::routes(shop.host.clone(), Default::default());
+    let routes = podnest_engine::databases::tunnel::routes(
+        Arc::new(OneServer(shop.host.clone())),
+        Default::default(),
+    );
     tokio::spawn(axum::serve(listener, routes).into_future());
     let Shop { service, name, environment, .. } = &shop;
     let port = open.engine.port();
-    let path =
-        format!("/databases/{service}/tunnel?name={name}&environment_id={environment}&port={port}");
+    let path = format!(
+        "/servers/srv_b/databases/{service}/tunnel?name={name}&environment_id={environment}&port={port}"
+    );
     tunnel(&socket, &path).await.unwrap();
 }
 
@@ -984,11 +1045,16 @@ async fn a_tunnel_reaches(sample: &'static Sample) {
     let socket = folder.path().join("engine.sock");
     let listener = UnixListener::bind(&socket).unwrap();
     let stop = CancellationToken::new();
-    let routes = podnest_engine::databases::tunnel::routes(shop.host.clone(), stop.clone());
+    let routes = podnest_engine::databases::tunnel::routes(
+        Arc::new(OneServer(shop.host.clone())),
+        stop.clone(),
+    );
     tokio::spawn(axum::serve(listener, routes).into_future());
     let path = |environment: &str, port: u16| {
         let Shop { service, name, .. } = &shop;
-        format!("/databases/{service}/tunnel?name={name}&environment_id={environment}&port={port}")
+        format!(
+            "/servers/srv_b/databases/{service}/tunnel?name={name}&environment_id={environment}&port={port}"
+        )
     };
     let right = path(&shop.environment, 5432);
 
@@ -1032,6 +1098,9 @@ async fn a_tunnel_reaches(sample: &'static Sample) {
     assert!(refusal.contains(" 404 ") && refusal.contains("not_found"), "{refusal}");
     let refusal = tunnel(&socket, &path(&shop.environment, 5433)).await.unwrap_err();
     assert!(refusal.contains(" 409 ") && refusal.contains("does not answer"), "{refusal}");
+
+    let refusal = tunnel(&socket, &right.replace("srv_b", "srv_a")).await.unwrap_err();
+    assert!(refusal.contains(" 404 ") && refusal.contains("not_found"), "{refusal}");
 
     // engine can stop although somebody is connected.
     let mut open = tunnel(&socket, &right).await.unwrap();
