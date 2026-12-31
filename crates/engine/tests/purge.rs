@@ -159,6 +159,12 @@ async fn empty(world: &World) {
     world.team.clock.advance(Duration::from_millis(KEPT_MS as u64));
     let mut all = inventory::iter::<Every>.into_iter();
     let every = all.find(|every| every.name == "bin").expect("nothing empties the bin");
+    // It looked for the last time before the 7 days, so it waits a day first.
+    for _ in 0..24 {
+        (every.run)(world.engine.clone()).await.unwrap();
+        assert!(purge_jobs(world).await.is_empty());
+        world.team.clock.advance(DAY / 24);
+    }
     (every.run)(world.engine.clone()).await.unwrap();
     assert_eq!(purge_jobs(world).await, [(JobState::Waiting, None)]);
 }

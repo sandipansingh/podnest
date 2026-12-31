@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 
 use async_trait::async_trait;
-use podnest_core::{Error, Result};
+use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
     entities::{
@@ -17,8 +17,10 @@ use podnest_db::{
     kinds::VolumeKind,
     queue::{self, JobKind, NewJob},
     sea_orm::{
-        ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, sea_query::Expr,
+        ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+        QueryTrait, sea_query::Expr,
     },
+    values::Json,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -315,8 +317,56 @@ pub struct Emptied {
     pub failed: Vec<(String, Error)>,
 }
 
-/// Removes everything that has been in the bin for 7 days.
+/// The setting that says when the bin was looked at.
+const LOOKED: &str = "bin";
+/// It is looked at every hour. After a longer gap, the database may be an older copy.
+const GAP_MS: i64 = 2 * 60 * 60 * 1000;
+const WAIT_MS: i64 = 24 * 60 * 60 * 1000;
+
+#[derive(Serialize, Deserialize)]
+struct Looked {
+    looked_at: i64,
+    wait_until: i64,
+}
+
+/// Whether what is in the bin can be trusted. In an older copy of the database, an app that was
+/// restored since is still in the bin, and may be due. So after a gap, or if the clock went back,
+/// a person has a day to see that and to restore it again.
+///
+/// A server that is off for hours each day never gets there, so its bin stays full.
+async fn may_empty(cx: &Cx) -> Result<bool> {
+    let now = cx.clock.now_ms();
+    let tx = cx.db.begin_write().await?;
+    let row = settings::Entity::find().filter(settings::Column::Key.eq(LOOKED)).one(&*tx).await?;
+    let old = row.as_ref().and_then(|row| row.value.as_ref());
+    let old = old.and_then(|value| serde_json::from_value::<Looked>(value.0.clone()).ok());
+    let wait_until = old
+        .filter(|old| (0..=GAP_MS).contains(&(now - old.looked_at)))
+        .map_or(now + WAIT_MS, |old| old.wait_until);
+    let new = settings::ActiveModel {
+        id: Set(row.as_ref().map_or_else(|| new_id("set"), |row| row.id.clone())),
+        key: Set(LOOKED.to_owned()),
+        value: Set(Some(Json(json!(Looked { looked_at: now, wait_until })))),
+        value_sealed: Set(None),
+    };
+    if row.is_some() {
+        settings::Entity::update(new).exec(&*tx).await?;
+    } else {
+        settings::Entity::insert(new).exec_without_returning(&*tx).await?;
+    }
+    tx.commit().await?;
+    Ok(now >= wait_until)
+}
+
+/// Removes everything that has been in the bin for 7 days. Call it every hour: after a longer gap
+/// it waits a day before it removes anything.
 pub async fn empty_bin(cx: &Cx) -> Result<Emptied> {
+    if may_empty(cx).await? { empty_now(cx).await } else { Ok(Emptied::default()) }
+}
+
+/// The same without the wait. For tests.
+#[doc(hidden)]
+pub async fn empty_now(cx: &Cx) -> Result<Emptied> {
     let mut emptied = Emptied::default();
     // From the outside to the inside, so that what is in a project goes together with it.
     for kind in [BinKind::Project, BinKind::Environment, BinKind::Service, BinKind::Volume] {
