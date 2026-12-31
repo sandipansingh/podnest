@@ -118,6 +118,23 @@ pub async fn volume_of(
     Ok(own.ok_or_else(gone)?.id)
 }
 
+/// What a person needs besides the rights to the app, to give it the folder in this row. Nothing for
+/// other volumes, and nothing if the database is gone, because then `volume_of` refuses it.
+pub(in crate::areas) async fn needs_for(
+    tx: &WriteTx,
+    row: &volumes::Model,
+) -> Result<Vec<(String, Target)>> {
+    let database_id = match &row.marker_id {
+        Some(id) if row.kind == VolumeKind::Database => id,
+        _ => return Ok(Vec::new()),
+    };
+    match find_active(&**tx, database_id).await {
+        Ok(found) => Ok(vec![("databases.update".to_owned(), found.target())]),
+        Err(Error::NotFound { .. }) => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+}
+
 fn check_place(app: &services::Model, database: &services::Model) -> Result<()> {
     if app.environment_id != database.environment_id {
         return Err(Error::conflict("The app and the database must be in the same environment."));

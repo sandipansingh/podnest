@@ -38,6 +38,7 @@ use crate::{
     register_action,
 };
 
+pub(in crate::areas) use folder::needs_for;
 pub use folder::{ConnectApp, Folder, folders, volume_of};
 use overview::shows_password;
 pub use overview::{DOWNLOADING, Kind, Overview, State, kinds, overviews};

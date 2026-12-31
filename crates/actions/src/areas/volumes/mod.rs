@@ -331,6 +331,12 @@ impl Action for RestoreVolume {
         Ok(target(&find_any(tx, &self.id).await?.0, &self.id))
     }
 
+    /// The folder of a database gives an app all its data again.
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let (_, row) = find_any(tx, &self.id).await?;
+        databases::needs_for(tx, &row).await
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let (found, row) = find_any(tx, &self.id).await?;
         if row.deleted_at.is_none() {

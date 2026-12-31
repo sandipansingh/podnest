@@ -30,11 +30,14 @@ const FOLDER: &str = "/data";
 
 /// Makes an empty database the first time, and then waits. Apps can run as any user and all of them
 /// have to write here, so the file and its folder are open to everyone who has the volume. SQLite
-/// gives its helper files the same rights as the file.
+/// gives its helper files the same rights as the file. An app may have made the file itself, with
+/// rights only for its own user. Copies that were cut off, for example by a restart, go away.
 const START: &str = r#"
 trap 'exit 0' TERM INT
 chmod 777 "$(dirname "$2")"
+rm -rf /tmp/copy-*
 [ -e "$2" ] || python3 -I -c "$1" "$2" || exit 1
+for file in "$2" "$2-wal" "$2-shm"; do [ ! -e "$file" ] || chmod 666 "$file"; done
 while :; do sleep 86400 & wait $!; done"#;
 
 /// With WAL, apps can read and write during a backup. The file gets its name when it is complete.
@@ -56,13 +59,25 @@ const FIRST: &str = "\nnew(sys.argv[1])\n";
 
 /// What all commands share. An app may have put a harmful file there, so SQLite trusts nothing in it.
 const OPEN: &str = r#"
-import shutil, signal, tempfile
+import contextlib, fcntl, shutil, tempfile, time
+
+# How many seconds an app may keep the file locked. Other databases wait for their backup meanwhile.
+PATIENCE = 300
+LOCKED = (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
 
 def connect(path):
     db = sqlite3.connect("file:" + path + "?mode=rw", uri=True, timeout=60, autocommit=True)
     db.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
     db.setconfig(sqlite3.SQLITE_DBCONFIG_TRUSTED_SCHEMA, False)
     return db
+
+def explain(kind, error, trace):
+    if getattr(error, "sqlite_errorcode", 0) & 0xff in LOCKED or kind is TimeoutError:
+        print("An app keeps the file locked. Try again later.", file=sys.stderr)
+    else:
+        sys.__excepthook__(kind, error, trace)
+
+sys.excepthook = explain
 
 def check(db):
     found = [row[0] for row in db.execute("PRAGMA integrity_check(5)")]
@@ -71,16 +86,56 @@ def check(db):
 
 def copy(source, target):
     # All pages in one step: nobody can change the file in between, so it never has to start again.
-    # It waits for a lock without an end, so the clock ends it. An unfinished copy changes nothing.
-    signal.alarm(3600)
-    source.backup(target, pages=-1)
-    signal.alarm(0)
+    # Only the wait for a lock has an end. An unfinished copy changes nothing.
+    end = time.monotonic() + PATIENCE
+    def step(status, remaining, total):
+        if status in LOCKED and time.monotonic() > end:
+            raise TimeoutError
+    source.backup(target, pages=-1, progress=step)
+
+def size_of(db):
+    return db.execute("PRAGMA page_count").fetchone()[0] * db.execute("PRAGMA page_size").fetchone()[0]
+
+def free(folder):
+    return shutil.disk_usage(folder).free
+
+def need(folder, size):
+    # All apps share the disk, so some of it stays free.
+    if free(folder) < size + min(size, 1 << 30):
+        sys.exit("The server has not enough free space for a copy of this database.")
+
+def lock(path):
+    # It ends with this program, however that ends.
+    found = os.open(path, os.O_RDONLY)
+    try:
+        fcntl.flock(found, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return found
+    except BlockingIOError:
+        os.close(found)
+
+@contextlib.contextmanager
+def place():
+    # A place for a copy. First it removes those of programs that were cut off.
+    parent = tempfile.gettempdir()
+    door = os.open(parent, os.O_RDONLY)
+    fcntl.flock(door, fcntl.LOCK_EX)
+    for name in os.listdir(parent):
+        old = parent + "/" + name
+        if name.startswith("copy-") and (found := lock(old)) is not None:
+            shutil.rmtree(old)
+            os.close(found)
+    with tempfile.TemporaryDirectory(prefix="copy-") as folder:
+        held = lock(folder)
+        os.close(door)
+        yield folder
+        os.close(held)
 
 path = sys.argv[1]
 "#;
 
+/// Also with a damaged file, which must not stop a restore.
 const READY: &str = r#"
-connect(path).execute("SELECT count(*) FROM sqlite_schema").fetchone()
+os.stat(path)
 "#;
 
 const CHECK: &str = r#"
@@ -88,10 +143,11 @@ check(connect(path))
 "#;
 
 const DUMP: &str = r#"
-with tempfile.TemporaryDirectory() as folder:
+with place() as folder:
     name = folder + "/copy"
     open(name, "xb").close()
     source, target = connect(path), connect(name)
+    need(folder, size_of(source))
     copy(source, target)
     source.close()
     # One file that needs no helper files next to it.
@@ -102,23 +158,54 @@ with tempfile.TemporaryDirectory() as folder:
     sys.stdout.buffer.flush()
 "#;
 
+/// The database never gets another file while an app may have it open. The only exception is a file
+/// that SQLite cannot read at all. No app can use that one either, and it stays next to the new one.
 const RESTORE: &str = r#"
-with tempfile.TemporaryDirectory() as folder:
-    name = folder + "/copy"
-    with open(name, "xb") as file:
-        shutil.copyfileobj(sys.stdin.buffer, file, 1 << 20)
-    if os.path.getsize(name) == 0:
-        sys.exit("The copy is empty.")
-    source = connect(name)
-    check(source)
+def put_aside():
+    ends = ("-wal", "-shm", "-journal", "")
+    for end in ends:
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(path + ".damaged" + end)
+    # The file itself comes last: a new one must never find the helper files of the old one.
+    for end in ends:
+        with contextlib.suppress(FileNotFoundError):
+            os.rename(path + end, path + ".damaged" + end)
+
+def open_target():
     if not os.path.lexists(path):
         new(path)
     target = connect(path)
+    try:
+        # This reads the start of the file.
+        target.execute("PRAGMA schema_version").fetchone()
+        return target
+    except sqlite3.DatabaseError as error:
+        if error.sqlite_errorcode != sqlite3.SQLITE_NOTADB:
+            raise
+    target.close()
+    put_aside()
+    new(path)
+    return connect(path)
+
+with place() as folder:
+    name = folder + "/copy"
+    size = 0
+    with open(name, "xb") as file:
+        while piece := sys.stdin.buffer.read(1 << 20):
+            size += file.write(piece)
+            # For the file and for the changes that SQLite writes down first.
+            need(folder, 2 * size)
+    if size == 0:
+        sys.exit("The copy is empty.")
+    source = connect(name)
+    check(source)
+    target = open_target()
+    page = target.execute("PRAGMA page_size").fetchone()[0]
     # A database that is in use cannot change the size of its pages, so the copy does.
-    size = target.execute("PRAGMA page_size").fetchone()[0]
-    if source.execute("PRAGMA page_size").fetchone()[0] != size:
-        source.execute("PRAGMA page_size=%d" % size)
+    if source.execute("PRAGMA page_size").fetchone()[0] != page:
+        source.execute("PRAGMA page_size=%d" % page)
         source.execute("VACUUM")
+        need(folder, 2 * size_of(source))
     copy(source, target)
 "#;
 
@@ -358,6 +445,136 @@ db.execute('VACUUM'); db.execute('CREATE TABLE t (v)'); db.execute('INSERT INTO 
         let second = Container::start(&Sqlite, &db);
         second.ok(&Sqlite.restore(&db), &copy);
         assert_eq!(run(&second, "print(db.execute('SELECT v FROM t').fetchone()[0])"), "7");
+    }
+
+    /// The same command with a change in its script.
+    fn changed(mut command: ContainerCommand, from: &str, to: &str) -> ContainerCommand {
+        assert!(command.args[3].contains(from), "{from}");
+        command.args[3] = command.args[3].replace(from, to);
+        command
+    }
+
+    /// Runs something in the container itself.
+    fn inside(container: &Container, script: &str) -> String {
+        text(
+            Command::new("docker")
+                .args(["exec", &container.name, "sh", "-c", script])
+                .output()
+                .unwrap(),
+        )
+    }
+
+    fn with_a_row(container: &Container) {
+        run(container, "db.execute('CREATE TABLE t (v)'); db.execute('INSERT INTO t VALUES (7)')");
+    }
+
+    const READ: &str = "print(db.execute('SELECT v FROM t').fetchone()[0])";
+
+    #[test]
+    fn a_file_with_a_broken_start_is_restored() {
+        let db = sample("3");
+        let container = Container::start(&Sqlite, &db);
+        with_a_row(&container);
+        let copy = container.ok(&Sqlite.dump(&db), b"");
+        let broken = inside(
+            &container,
+            "dd if=/dev/urandom of=/data/shop.db bs=100 count=1 conv=notrunc 2>/dev/null
+             echo old > /data/shop.db-wal; sha256sum < /data/shop.db",
+        );
+        assert!(!container.run(&Sqlite.check(&db), b"").status.success());
+        assert!(!container.run(&Sqlite.restore(&db), b"no database at all").status.success());
+        assert_eq!(inside(&container, "ls /data | grep -c damaged || true"), "0");
+
+        container.ok(&Sqlite.restore(&db), &copy);
+        container.ok(&Sqlite.check(&db), b"");
+        assert_eq!(run(&container, READ), "7");
+        // Somebody may still get something out of the old one.
+        assert_eq!(inside(&container, "sha256sum < /data/shop.db.damaged"), broken);
+    }
+
+    #[test]
+    fn unfinished_copies_are_removed() {
+        let db = sample("3");
+        let container = Container::start(&Sqlite, &db);
+        let make = "mkdir -p /tmp/copy-old && echo half > /tmp/copy-old/copy";
+        for command in [Sqlite.dump(&db), Sqlite.restore(&db)] {
+            inside(&container, make);
+            container.run(&command, b"");
+            assert_eq!(inside(&container, "ls /tmp"), "");
+        }
+        // Not the one of a backup that still runs.
+        inside(
+            &container,
+            &format!("{make}; flock /tmp/copy-old sleep 30 >/dev/null 2>&1 & sleep 1"),
+        );
+        container.ok(&Sqlite.dump(&db), b"");
+        assert_eq!(inside(&container, "ls /tmp"), "copy-old");
+        assert!(
+            Command::new("docker").args(["restart", &container.name]).status().unwrap().success()
+        );
+        container.wait(&db);
+        assert_eq!(inside(&container, "ls /tmp"), "");
+    }
+
+    #[test]
+    fn a_copy_does_not_fill_the_disk() {
+        let db = sample("3");
+        let container = Container::start(&Sqlite, &db);
+        with_a_row(&container);
+        let copy = container.ok(&Sqlite.dump(&db), b"");
+        let free = |bytes: usize, command| {
+            let little = format!("path = sys.argv[1]\nfree = lambda folder: {bytes}\n");
+            changed(command, "path = sys.argv[1]\n", &little)
+        };
+        let size = copy.len();
+        for (command, input, enough) in
+            [(Sqlite.dump(&db), &b""[..], 2 * size), (Sqlite.restore(&db), &copy, 4 * size)]
+        {
+            let out = container.run(&free(enough - 1, command.clone()), input);
+            assert!(!out.status.success());
+            let said = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert!(said.contains("not enough free space"), "{said}");
+            container.ok(&free(enough, command), input);
+        }
+        assert_eq!(inside(&container, "ls /tmp"), "");
+        assert_eq!(run(&container, READ), "7");
+    }
+
+    #[test]
+    fn an_app_that_locks_the_file_does_not_hold_up_others_for_long() {
+        let db = sample("3");
+        let container = Container::start(&Sqlite, &db);
+        with_a_row(&container);
+        let copy = container.ok(&Sqlite.dump(&db), b"");
+        run(&container, "db.execute('PRAGMA journal_mode=DELETE')");
+        let lock = "db.execute('BEGIN EXCLUSIVE'); print('locked', flush=True); time.sleep(25)";
+        let mut app = app(&container, lock).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        std::io::Read::read_exact(app.stdout.as_mut().unwrap(), &mut [0; 6]).unwrap();
+        let start = Instant::now();
+        for (command, input) in [(Sqlite.dump(&db), &b""[..]), (Sqlite.restore(&db), &copy)] {
+            let command = changed(command, "PATIENCE = 300", "PATIENCE = 2");
+            let out = container.run(&changed(command, "timeout=60", "timeout=1"), input);
+            assert!(!out.status.success());
+            let said = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert!(said.contains("An app keeps the file locked"), "{said}");
+        }
+        assert!(start.elapsed() < Duration::from_secs(15));
+        assert_eq!(inside(&container, "ls /tmp"), "");
+        app.wait().unwrap();
+        assert_eq!(run(&container, READ), "7");
+    }
+
+    #[test]
+    fn a_file_that_an_app_made_is_open_to_the_others() {
+        let db = sample("3");
+        let container = Container::start(&Sqlite, &db);
+        inside(&container, "rm /data/shop.db*; touch /data/shop.db; chmod 600 /data/shop.db");
+        assert!(
+            Command::new("docker").args(["restart", &container.name]).status().unwrap().success()
+        );
+        container.wait(&db);
+        with_a_row(&container);
+        assert_eq!(run(&container, READ), "7");
     }
 
     #[test]

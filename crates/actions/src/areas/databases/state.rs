@@ -3,6 +3,8 @@
 use super::*;
 
 const LOST: &str = "Apps that use this database stop working until it is back.";
+const STILL_OPEN: &str = "An app that had its folder keeps using the file until the app's next \
+                          deploy or restart. What it writes there is lost, so restart it first.";
 
 #[derive(Serialize, Deserialize)]
 pub struct StopDatabase {
@@ -147,7 +149,9 @@ impl Action for DeleteDatabase {
         let before = found.describe();
         let mut after = before.clone();
         after["in_bin"] = json!(true);
-        Ok(Change { before, after, warnings: vec![LOST.to_owned()] })
+        let file = input::engine(&found.database.engine)?.is_file();
+        let warning = if file { STILL_OPEN } else { LOST };
+        Ok(Change { before, after, warnings: vec![warning.to_owned()] })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {

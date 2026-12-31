@@ -196,7 +196,7 @@ async fn a_database_is_a_service() {
         assert_eq!(service["settings"]["memory_mb"], 512);
         assert_eq!(service["url"], Value::Null);
         let shown = |state: &str, problem: Value| {
-            json!({ "engine": "postgres", "engine_name": "PostgreSQL", "version": "17",
+            json!({ "engine": "postgres", "engine_name": "PostgreSQL", "version": "17", "is_file": false,
                 "state": state, "problem": problem })
         };
         assert_eq!(service["database"], shown("starting", Value::Null));

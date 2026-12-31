@@ -625,9 +625,51 @@ async fn an_app_gets_the_folder_of_a_file_and_the_database_stays_while_it_has_it
         // Undoing it takes the folder away again, and leaves the data.
         shop.undo(&event).await.unwrap();
         assert!(connection(db, &shop.id).await.unwrap().1.folders.is_empty());
+        let change = crate::preview(&shop.cx, &shop.team.owner, delete()).await.unwrap();
+        assert!(change.warnings[0].contains("restart it first"), "{:?}", change.warnings);
         shop.run(delete()).await;
         let back = crate::areas::volumes::RestoreVolume { id: row.id.clone() };
         assert!(shop.refused(back).await.contains("not there any more"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_someone_with_a_right_to_the_database_brings_a_folder_back() {
+    use crate::areas::volumes::{DeleteVolume, RestoreVolume};
+    both(|db| async move {
+        let (shop, app) = with_file(db).await;
+        let id = shop.run(ConnectApp::new(&shop.id, &app, None)).await.0.id;
+        let admin = &shop.team.admin;
+        let may = async |permissions: &[&str]| {
+            let role = new_id("role");
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            let row = roles::ActiveModel {
+                id: Set(role.clone()),
+                team_id: Set(Some(shop.team.id.clone())),
+                name: Set(role.clone()),
+                permissions: Set(podnest_db::values::Json(json!(permissions))),
+                built_in: Set(false),
+            };
+            roles::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+            members::Entity::update_many()
+                .set(members::ActiveModel { role_id: Set(role), ..Default::default() })
+                .filter(members::Column::UserId.eq(&admin.id))
+                .exec(&*tx)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        };
+        may(&["*.read", "volumes.*"]).await;
+        // Taking it away is safe, so the rights to the app are enough.
+        let delete = DeleteVolume { service_id: app.clone(), id: id.clone() };
+        done(run(&shop.cx, admin, delete).await);
+        let restore = || RestoreVolume { id: id.clone() };
+        let error = run(&shop.cx, admin, restore()).await.err().expect("an error");
+        assert_eq!(error.code(), "forbidden");
+        may(&["*.read", "volumes.*", "databases.update"]).await;
+        done(run(&shop.cx, admin, restore()).await);
+        assert_eq!(connection(shop.cx.db.read(), &shop.id).await.unwrap().1.folders.len(), 1);
     })
     .await;
 }
