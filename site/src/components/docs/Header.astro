@@ -1,0 +1,17 @@
+---
+// The bar on top of the docs: Starlight's own header, with a row of tabs under it.
+import Default from '@astrojs/starlight/components/Header.astro';
+import { getCollection } from 'astro:content';
+const pages = (await getCollection('docs')).map((page) => page.id);
+const here = Astro.locals.starlightRoute.id;
+const first = (folder: string) => pages.filter((id) => id.startsWith(`docs/${folder}/`)).sort()[0];
+const tabs = [
+  { text: 'Docs', href: '/docs/', on: !/^docs\/(tools|guides|status|features)(\/|$)/.test(here) },
+  first('guides') && { text: 'Guides', href: `/${first('guides')}/`, on: here.startsWith('docs/guides/') },
+  first('tools') && { text: 'CLI and API', href: `/${first('tools')}/`, on: here.startsWith('docs/tools/') },
+  { text: 'Features', href: '/docs/features/', on: here === 'docs/features' },
+  { text: 'Status', href: '/docs/status/', on: here === 'docs/status' },
+].filter((tab) => !!tab);
+---
+<div class="docs-top"><Default /></div>
+<nav class="docs-tabs" aria-label="Parts of the docs">{tabs.map((tab) => <a href={tab.href} aria-current={tab.on ? 'true' : undefined}>{tab.text}</a>)}</nav>
