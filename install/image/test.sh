@@ -2,9 +2,9 @@
 # Installs, updates, goes back and uninstalls on THIS machine, with the real Podnest image.
 # It needs root and a machine you can throw away: it removes everything Podnest has there.
 #
-#   PODNEST_THROWAWAY=yes install/image/test.sh [sqlite|postgres|to-postgres]
+#   PODNEST_THROWAWAY=yes install/image/test.sh [sqlite|postgres|to-postgres|lost-server]
 #
-# Without an argument it runs all three. PODNEST_BUILD_ARGS is added to each docker build. What the
+# Without an argument it runs all four. PODNEST_BUILD_ARGS is added to each docker build. What the
 # scripts do when something goes wrong is tested in more detail by install/tests/on-server.sh.
 set -uo pipefail
 [ "${PODNEST_THROWAWAY:-}" = yes ] || { echo "Set PODNEST_THROWAWAY=yes on a machine you can throw away."; exit 2; }
@@ -142,20 +142,60 @@ to_postgres() {
   check "uninstalls" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
 }
 
+lost_server() {
+  local place key=AKIAIOSFODNN7EXAMPLE secret=wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY store backup
+  local options="--domain $domain --apps-domain apps.podnest.test --image $image --tls internal --server-ip 192.0.2.10 --yes"
+  echo; echo "== a server that is lost for good"
+  # An S3 server that stands for one far away.
+  docker run -d --name podnest-test-s3 --network host -e ROOT_ACCESS_KEY=$key -e ROOT_SECRET_KEY=$secret \
+    versity/versitygw:v1.12.0 --region eu-test-1 --port :7070 posix /tmp >/dev/null || exit 2
+  docker exec podnest-test-s3 mkdir /tmp/copies
+  place=http://$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}'):7070
+  newest "$first"
+  # shellcheck disable=SC2086
+  check "installs" bash "$root/install/install.sh" $options
+  rm -f "$work/cookies"
+  code POST /setup "{\"token\":\"$(cat /var/lib/podnest/data/setup-token)\",\"email\":\"ada@example.com\",\"name\":\"Ada\",\"password\":\"$password\"}" >/dev/null
+  team=$(call GET /me | grep -oE '"id":"team_[^"]*"' | cut -d'"' -f4)
+  new_project one
+  check "no recovery file without a backup elsewhere" no admin recovery-file "$work/recovery"
+  check "and no empty file is left" test ! -e "$work/recovery"
+  store=$(call POST /backup-stores "{\"team_id\":\"$team\",\"kind\":\"s3\",\"name\":\"Far\",\"settings\":{\"url\":\"$place\",\"bucket\":\"copies\",\"region\":\"eu-test-1\",\"access_key\":\"$key\",\"secret_key\":\"$secret\"}}" | tee "$work/store" | field id)
+  check "a place for backups is saved" grep -q '^200$' "$work/store"
+  check "and a plan for Podnest itself" is "$(code POST /backup-plans "{\"service_id\":\"podnest\",\"store_id\":\"$store\",\"schedule\":\"0 3 * * *\"}")" 200
+  backup=$(call POST /backups "{\"service_id\":\"podnest\",\"store_id\":\"$store\"}" | field id)
+  for _ in $(seq 60); do call GET "/backups/$backup" >"$work/backup"; grep -qE '"state":"(done|failed)"' "$work/backup" && break; sleep 0.5; done
+  check "a backup of Podnest is made" grep -q '"state":"done"' "$work/backup"
+  check "the recovery file is saved" admin recovery-file "$work/recovery"
+  new_project "after the backup"
+  check "the server is lost" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data --remove-backups
+
+  # shellcheck disable=SC2086
+  check "a new server gets everything back with one command" bash "$root/install/install.sh" $options --restore "$work/recovery"
+  check "without a setup link" test ! -e /var/lib/podnest/data/setup-token
+  check "the password from before works" is "$(sign_in "$password")" 200
+  check "with the data of the backup" is "$(projects)" '"name":"one" '
+  check "the place for backups can be opened" is "$(code POST /backups "{\"service_id\":\"podnest\",\"store_id\":\"$store\"}")" 200
+  check "not a second time" no admin restore-server "$work/recovery" --yes
+  check "and Podnest still runs" is "$(projects)" '"name":"one" '
+  check "uninstalls" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
+  docker rm -f -v podnest-test-s3 >/dev/null
+}
+
 under_150_mb() {
   docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' podnest-web podnest-engine podnest-caddy | tee "$work/memory"
   awk '{ n = $2 + 0; if ($2 ~ /GiB/) n *= 1024; if ($2 ~ /KiB/) n /= 1024; sum += n } END { exit !(NR == 3 && sum < 150) }' "$work/memory"
 }
 
 cleanup() {
-  docker rm -f podnest-test-registry >/dev/null 2>&1
+  docker rm -f -v podnest-test-registry podnest-test-s3 >/dev/null 2>&1
   docker images --format '{{.Repository}}:{{.Tag}}' | grep "^$registry/" | xargs -r docker rmi -f >/dev/null 2>&1
   rm -rf "$work"
 }
 trap cleanup EXIT
 prepare
-for part in ${1:-sqlite postgres to-postgres}; do
-  if [ "$part" = to-postgres ]; then to_postgres; else scenario "$part"; fi
+for part in ${1:-sqlite postgres to-postgres lost-server}; do
+  case $part in to-postgres) to_postgres ;; lost-server) lost_server ;; *) scenario "$part" ;; esac
 done
 echo; echo "$passed passed, $failed failed"
 [ "$failed" = 0 ]
