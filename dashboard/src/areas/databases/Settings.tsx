@@ -1,0 +1,137 @@
+import { useNavigate } from '@tanstack/react-router'
+import { useState } from 'react'
+import { useCan } from '../../api/access'
+import { api } from '../../api/client'
+import { Button, Empty, Field, Panel, Problem } from '../../ui'
+import { Section } from '../../ui/Card'
+import { Confirm } from '../../ui/changes'
+import { type Database, type Place, targetOf, useChanged, useEngines } from './data'
+import { editFrom, limitsOf } from './form'
+import { LimitFields, limitNames } from './LimitFields'
+import { Line, Waits } from './parts'
+
+export function Settings({ database, place }: { database: Database; place: Place | undefined }) {
+  const can = useCan()
+  const may = (permission: string) => place !== undefined && can(permission, targetOf(place))
+  const [mayUpdate, mayDelete] = [may('databases.update'), may('databases.delete')]
+  if (!mayUpdate && !mayDelete) return <Empty>Your role cannot change this database.</Empty>
+  return (
+    <>
+      {mayUpdate && <Change database={database} />}
+      {mayDelete && <Delete database={database} />}
+    </>
+  )
+}
+
+function Change({ database }: { database: Database }) {
+  const { id, name } = database
+  const [edit, setEdit] = useState<ReturnType<typeof editFrom>>()
+  const [same, setSame] = useState(false)
+  const engine = useEngines().data?.find((one) => one.id === database.database.engine)
+  const changed = useChanged()
+  const save = api.useMutation('patch', '/services/{id}', {
+    onSuccess: async (answer) => {
+      await changed(`${name} was changed.`, answer)
+      setEdit(undefined)
+    },
+  })
+  const send = (body: NonNullable<typeof edit>) => save.mutate({ params: { path: { id } }, body })
+  return (
+    <Section title="Name and limits" about="New limits restart the database. A new name does not.">
+      <Panel>
+        <form
+          // After a save or an undo, the fields show what is saved now.
+          key={JSON.stringify([name, database.settings])}
+          className="flex flex-col gap-5"
+          onSubmit={(event) => {
+            event.preventDefault()
+            save.reset()
+            const wanted = editFrom(new FormData(event.currentTarget), database)
+            setSame(!wanted)
+            // Only the limits need a restart.
+            if (wanted?.settings) setEdit(wanted)
+            else if (wanted) send(wanted)
+          }}
+        >
+          <div className="grid items-start gap-x-8 gap-y-5 lg:grid-cols-2">
+            <Field
+              label="Name"
+              name="name"
+              required
+              defaultValue={name}
+              hint="The address for apps stays the same."
+              error={save.error}
+            />
+            <LimitFields
+              now={limitsOf(database.settings)}
+              least={engine?.least_memory_mb}
+              error={save.error}
+            />
+          </div>
+          {!edit && <Problem error={save.error} fields={['name', ...limitNames]} />}
+          <div className="flex items-center gap-4">
+            <Button look="plain" type="submit" disabled={save.isPending}>
+              Save
+            </Button>
+            {same && <output className="text-muted">Nothing is different.</output>}
+          </div>
+        </form>
+      </Panel>
+      {save.data && !('id' in save.data) && <Waits />}
+      {edit && (
+        <Confirm
+          title={`Change the limits of ${name}?`}
+          action="Save and restart"
+          pending={save.isPending}
+          error={save.error}
+          onConfirm={() => send(edit)}
+          close={() => setEdit(undefined)}
+        >
+          The database restarts, so apps lose it for a moment.
+        </Confirm>
+      )}
+    </Section>
+  )
+}
+
+function Delete({ database: { id, name } }: { database: Database }) {
+  const [asks, setAsks] = useState(false)
+  const navigate = useNavigate()
+  const changed = useChanged()
+  const remove = api.useMutation('delete', '/services/{id}', {
+    onSuccess: async (answer) => {
+      setAsks(false)
+      // With a plan it is still there until someone approves.
+      if ('id' in answer) await navigate({ to: '/databases' })
+      await changed(`${name} was deleted.`, answer)
+    },
+  })
+  return (
+    <Section title="Delete this database">
+      <Line
+        action={
+          <Button look="plain" onClick={() => setAsks(true)}>
+            Delete
+          </Button>
+        }
+      >
+        <p>Apps that use it stop working.</p>
+        <p className="text-muted">You can bring it back with its data for 7 days.</p>
+      </Line>
+      {remove.data && !('id' in remove.data) && <Waits />}
+      {asks && (
+        <Confirm
+          title={`Delete ${name}?`}
+          action="Delete"
+          pending={remove.isPending}
+          error={remove.error}
+          onConfirm={() => remove.mutate({ params: { path: { id } } })}
+          close={() => setAsks(false)}
+        >
+          It stops, and apps that use it stop working. Its data stays in the bin for 7 days, and you
+          can restore it until then.
+        </Confirm>
+      )}
+    </Section>
+  )
+}
