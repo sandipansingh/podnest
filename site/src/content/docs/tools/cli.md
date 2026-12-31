@@ -5,7 +5,7 @@ description: Deploy and manage apps with the podnest program.
 
 `podnest` uses only Podnest's public API.
 
-No release is published yet, so build it from the code:
+There is no ready download of the command line yet, so build it from the code:
 
 ```sh
 git clone https://github.com/sandipansingh/podnest

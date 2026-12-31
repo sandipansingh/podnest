@@ -10,8 +10,8 @@ use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, Secret, SecretBox, clean_name, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{connections, sources},
-    kinds::ConnectionKind,
+    entities::{connections, env_vars, services, sources},
+    kinds::{ConnectionKind, ServiceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
         IntoActiveModel, ModelTrait, PaginatorTrait, QueryFilter,
@@ -337,7 +337,22 @@ impl Action for DeleteConnection {
             .filter(sources::Column::ConnectionId.eq(&self.id))
             .count(&**tx)
             .await?
-            + projects_with_registry(tx, &self.id).await?;
+            + projects_with_registry(tx, &self.id).await?
+            + used_as_base(tx, &self.id).await?;
+        let values = env_vars::Entity::find()
+            .filter(env_vars::Column::ConnectionId.eq(&self.id))
+            .count(&**tx)
+            .await?;
+        if values > 0 {
+            return Err(Error::conflict(format!(
+                "{} from this store, counting the bin. Change that first.",
+                if values == 1 {
+                    "1 env var still comes".into()
+                } else {
+                    format!("{values} env vars still come")
+                }
+            )));
+        }
         let services = match used {
             0 => return Ok(Change { before, ..Default::default() }),
             1 => "1 service still gets".to_owned(),
@@ -375,6 +390,19 @@ impl Action for DeleteConnection {
         };
         Ok((ConnectionRef { id: self.id.clone() }, undo))
     }
+}
+
+/// How many apps build on private images through this connection.
+async fn used_as_base(tx: &WriteTx, id: &str) -> Result<u64> {
+    let apps = services::Entity::find()
+        .filter(services::Column::Kind.eq(ServiceKind::App))
+        .all(&**tx)
+        .await?;
+    let uses = |app: &&services::Model| {
+        let images = app.settings.0["base_images"].as_array();
+        images.into_iter().flatten().any(|image| image["connection_id"] == id)
+    };
+    Ok(apps.iter().filter(uses).count() as u64)
 }
 
 fn find_provider(kind: ConnectionKind, id: &str) -> Result<ProviderInfo> {

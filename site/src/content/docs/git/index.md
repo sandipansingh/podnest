@@ -6,7 +6,8 @@ description: Connect a Git host, deploy a repository and deploy again on every p
 Podnest builds your app from a Git repository. A public repository needs no setup: give its address
 when you create the app.
 
-No release of Podnest is published yet. These pages describe what is in the main branch.
+Podnest is an early preview. These pages describe what is in the main branch, which can be newer
+than the preview.
 
 :::caution
 Connections to Git hosts are **experimental**. They were tested against stand-ins, not with real

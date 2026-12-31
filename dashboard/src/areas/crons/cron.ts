@@ -1,4 +1,4 @@
-import type { CronRun, EditCron, NewCron } from '../../api/schema'
+import type { CronRun, EditCron, NewCron, Service } from '../../api/schema'
 
 export type { Cron, CronRun } from '../../api/schema'
 
@@ -6,11 +6,15 @@ export type { Cron, CronRun } from '../../api/schema'
 export type At = {
   crons: '/services/{id}/crons' | '/servers/{id}/crons'
   id: string
-  /** A Compose project, where each job belongs to one of the services. */
-  isProject?: boolean
+  /** Only for a service. */
+  kind?: Service['kind']
 }
 
 export const isServer = (at: At) => at.crons === '/servers/{id}/crons'
+
+/** What a person calls the place. */
+export const placeOf = (at: At) =>
+  isServer(at) ? 'server' : at.kind === 'compose' ? 'project' : 'app'
 
 /** What the form holds. */
 type Always = Omit<NewCron, 'part'>

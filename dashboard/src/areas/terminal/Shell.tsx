@@ -7,10 +7,17 @@ import { Button } from '../../ui'
 import { Frame } from './Frame'
 import { applyStyles } from './styles'
 
-type Props = { serviceId: string; container: string; end: (reason?: Error) => void }
+type Props = {
+  /** Its address in the API, such as `/services/svc_1/terminal`. */
+  path: string
+  /** Which container, if there are several. */
+  container?: string
+  title: string
+  end: (reason?: Error) => void
+}
 
 /** An open terminal. It closes with the page. */
-export function Shell({ serviceId, container, end }: Props) {
+export function Shell({ path, container, title, end }: Props) {
   const place = useRef<HTMLDivElement>(null)
   const over = useEffectEvent(end)
 
@@ -30,13 +37,12 @@ export function Shell({ serviceId, container, end }: Props) {
     fit.fit()
 
     const query = new URLSearchParams({
-      container,
+      ...(container && { container }),
       columns: String(terminal.cols),
       rows: String(terminal.rows),
     })
     const base = location.origin.replace(/^http/, 'ws')
-    const address = `${base}/api/v1/services/${encodeURIComponent(serviceId)}/terminal?${query}`
-    const socket = new WebSocket(address)
+    const socket = new WebSocket(`${base}/api/v1${path}?${query}`)
     socket.binaryType = 'arraybuffer'
     const send = (data: Uint8Array<ArrayBuffer> | string) => {
       if (socket.readyState === WebSocket.OPEN) socket.send(data)
@@ -57,7 +63,8 @@ export function Shell({ serviceId, container, end }: Props) {
     }
     socket.onmessage = ({ data }: MessageEvent<ArrayBuffer | string>) => {
       if (typeof data === 'string') {
-        reason = new ApiError('conflict', String(JSON.parse(data).error))
+        const { error, code = 'conflict' } = JSON.parse(data)
+        reason = new ApiError(String(code), String(error))
       } else {
         terminal.write(new Uint8Array(data))
       }
@@ -76,11 +83,11 @@ export function Shell({ serviceId, container, end }: Props) {
       terminal.dispose()
       removeStyles()
     }
-  }, [serviceId, container])
+  }, [path, container])
 
   return (
     <Frame
-      title={container}
+      title={title}
       actions={
         <Button look="plain" onClick={() => end()}>
           Close terminal

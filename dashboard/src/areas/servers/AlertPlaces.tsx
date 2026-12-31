@@ -201,7 +201,7 @@ function Place({ place, kind }: { place: NotificationTarget; kind: Provider | un
         )}
         {can('notifications.delete', place) && (
           <Button
-            look="plain"
+            look="danger-soft"
             className="h-9 px-2.5"
             aria-label={`Delete ${place.name}`}
             title="Delete"
@@ -223,6 +223,7 @@ function Place({ place, kind }: { place: NotificationTarget; kind: Provider | un
       {change && kind ? <EditPlace place={place} kind={kind} /> : <Saved {...{ place, kind }} />}
       {deleting && (
         <Confirm
+          look="danger"
           title={`Delete ${place.name}?`}
           action="Delete place"
           pending={remove.isPending}

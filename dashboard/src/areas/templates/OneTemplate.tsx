@@ -254,7 +254,7 @@ function InstallForm(props: InstallProps & { environments: Environment[] }) {
         <Asked key={variable.name} variable={variable} />
       ))}
       <Problem error={install.error} fields={['name']} />
-      <Button type="submit" className="mt-1 h-10" disabled={install.isPending}>
+      <Button look="go" type="submit" className="mt-1 h-10" disabled={install.isPending}>
         Install
       </Button>
     </form>

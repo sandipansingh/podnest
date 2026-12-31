@@ -276,3 +276,33 @@ test('the login gate of an app is switched on, undone and switched off', async (
   await expect(gate.getByText('Everyone can open this app')).toBeVisible()
   expect(await isOn()).toBe(false)
 })
+
+test('the domains page says whether each deploy gets its own address', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  let certificate: Record<string, unknown> = { host: null, state: 'missing' }
+  await page.route('**/api/v1/domains/wildcard', (route) => route.fulfill({ json: certificate }))
+  const part = page.getByRole('region', { name: 'An address for each deploy' })
+  await page.goto(`${podnest.url}/domains`)
+  await expect(page.getByText('You have no apps yet.')).toBeVisible()
+  await expect(part).toHaveCount(0)
+
+  certificate = { host: '*.apps.example.com', state: 'missing' }
+  await page.reload()
+  await expect(part.getByText('Off', { exact: true })).toBeVisible()
+  await expect(part.getByText('Connect your DNS account to give every deploy')).toBeVisible()
+  await expect(part.getByRole('link', { name: 'Connect DNS account' })).toBeVisible()
+
+  certificate = { ...certificate, state: 'failed', problem: 'The token may not change this zone.' }
+  await page.reload()
+  await expect(part.getByText('The token may not change this zone.')).toBeVisible()
+
+  // The old certificate still works while its renewal fails.
+  certificate = { ...certificate, state: 'ready', expires_at: Date.UTC(2027, 2, 30, 12) }
+  await page.reload()
+  await expect(part.getByText('On', { exact: true })).toBeVisible()
+  await expect(part.getByText('2027')).toBeVisible()
+  await expect(part.getByText('The token may not change this zone.')).toBeVisible()
+})

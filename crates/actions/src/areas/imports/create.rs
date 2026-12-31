@@ -786,7 +786,10 @@ impl Walk<'_> {
 
     async fn pause(&self, service_id: &str, item: &mut Item) -> Result<()> {
         item.notes.push(
-            "A push did not deploy it there, so automatic deploys are paused here too.".to_owned(),
+            "A push did not deploy it there, so automatic deploys are paused here too. New versions \
+             are built, also the first, but visitors see one only after you choose \"Resume and \
+             publish the newest\"."
+                .to_owned(),
         );
         let Some(cx) = self.cx else { return Ok(()) };
         services::Entity::update_many()

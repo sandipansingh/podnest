@@ -15,17 +15,20 @@ mod usage;
 use std::{collections::BTreeMap, pin::Pin, time::Duration};
 
 use async_trait::async_trait;
+use bollard::Docker;
 use futures_util::stream::BoxStream;
 use podnest_actions::areas::gpu::ServerGpus;
 use podnest_core::{ContainerCommand, ContainerSpec, Error, LogLine, Result};
 use podnest_integrations::registries::Login;
 use tokio::io::AsyncRead;
 
-use crate::inspect::Inside;
+use crate::inspect::{Inside, ServerShell};
 
 pub use apart::{Apart, FILES, Files, KEPT};
 pub(crate) use beside::IMAGE as HELPER_IMAGE;
+pub(crate) use exec::Running;
 pub use local::LocalHost;
+pub(crate) use local::runtime;
 pub use on_server::Task;
 pub(crate) use one_image::only;
 pub(crate) use usage::of_server;
@@ -209,6 +212,11 @@ pub trait Host: Send + Sync {
     async fn remove_network(&self, _environment_id: &str, _caddy: &str) -> Result<()> {
         Err(Error::NotBuiltYet)
     }
+    /// Docker itself, only for `crate::sandboxes`, whose containers have limits that no app has. The
+    /// first is for short questions, the second for what takes long.
+    async fn for_sandboxes(&self) -> Result<[Docker; 2]> {
+        Err(Error::NotBuiltYet)
+    }
     /// What images must be made for to run here, such as `linux/arm64`. `None` if Docker does not say.
     async fn platform(&self) -> Result<Option<String>> {
         Ok(None)
@@ -227,6 +235,11 @@ pub trait Host: Send + Sync {
     async fn server_usage(&self) -> Result<ServerUsage>;
     /// Docker itself, without any of the checks here. Only for `inspect`, which has its own.
     async fn inside(&self) -> Result<Inside> {
+        Err(Error::NotBuiltYet)
+    }
+    /// A shell on the server itself, with columns and rows. Only for `inspect`: `web` has checked
+    /// who asks, and that it is switched on for this server.
+    async fn shell(&self, _size: (u16, u16)) -> Result<ServerShell> {
         Err(Error::NotBuiltYet)
     }
 }

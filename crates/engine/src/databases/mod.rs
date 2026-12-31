@@ -4,7 +4,7 @@
 //! be interrupted at any point and called again, so every change to a database is the same two
 //! steps: save it, then `apply`.
 
-mod download;
+pub(crate) mod download;
 mod jobs;
 mod port;
 pub mod tunnel;
@@ -39,6 +39,7 @@ use tokio::{
     time::{Instant, sleep},
 };
 
+use self::download::Image;
 use crate::host::{ContainerState, Host};
 
 /// The service a container belongs to.
@@ -213,8 +214,8 @@ impl Databases {
     /// Downloads what it needs to run on this server.
     pub(crate) async fn download(&self, service_id: &str) -> Result<()> {
         let rows = self.rows(service_id).await?;
-        let spec = Self::container(&rows, &self.open_rows(&rows)?)?;
-        download::image(&self.db, &*self.host, service_id, &spec.image).await
+        let (_, image) = Self::container(&rows, &self.open_rows(&rows)?)?;
+        download::image(&self.db, &*self.host, service_id, &image).await
     }
 
     /// Stops the database and removes its container, but not its data. The caller has `hold`.
@@ -327,11 +328,9 @@ impl Databases {
         Ok(Secret::from(String::from_utf8(plain).internal()?))
     }
 
-    fn container(rows: &Rows, open: &OpenDatabase) -> Result<ContainerSpec> {
+    fn container(rows: &Rows, open: &OpenDatabase) -> Result<(ContainerSpec, Image)> {
         let mut spec = open.engine.container(&open.spec)?;
-        if let Some(image) = &rows.settings.limits.image {
-            spec.image.clone_from(image);
-        }
+        let image = Image::set(&mut spec, &rows.service.id, rows.settings.limits.image.clone());
         spec.labels.extend(BTreeMap::from([
             (SERVICE.to_owned(), rows.service.id.clone()),
             (MADE_FROM.to_owned(), rows.made_from()),
@@ -346,13 +345,13 @@ impl Databases {
             spec.labels.insert(PUBLIC_PORT.to_owned(), server.to_string());
             spec.labels.insert(PUBLIC_TLS.to_owned(), open.spec.tls.is_some().to_string());
         }
-        Ok(spec)
+        Ok((spec, image))
     }
 
     /// Makes sure that the right container runs, and waits until the database answers.
     async fn run(&self, rows: &mut Rows, state: Option<ContainerState>) -> Result<()> {
         let open = self.open_rows(rows)?;
-        let spec = Self::container(rows, &open)?;
+        let (spec, image) = Self::container(rows, &open)?;
         let current = state.as_ref().is_some_and(|state| rows.is_current(state));
         if !current {
             // Closing comes first and cannot fail because of the new container, such as when its image
@@ -366,7 +365,7 @@ impl Databases {
             };
             // Two containers must never use the same data, so the old one goes first. Everything
             // that can fail before that is done while it still runs.
-            download::image(&self.db, &*self.host, &rows.service.id, &spec.image).await?;
+            download::image(&self.db, &*self.host, &rows.service.id, &image).await?;
             crate::network::ensure(&self.db, &*self.host, &spec.environment_id).await?;
             if let Some(marker) = &rows.volume.marker_id {
                 volume::check(&*self.host, &spec, &rows.volume.id, marker).await?;
@@ -387,6 +386,9 @@ impl Databases {
         self.wait(&open, next.as_ref()).await?;
         if rows.volume.marker_id.is_none() {
             rows.volume = volume::mark(&self.db, &*self.host, &spec, &rows.volume).await?;
+        }
+        if !current {
+            image.forget_others(&*self.host, &rows.service.id).await;
         }
         Ok(())
     }

@@ -9,15 +9,17 @@ use std::time::Duration;
 use futures_util::TryStreamExt;
 use podnest_actions::areas::{
     backups::{GO_BACK, Mark, is_going_back, is_held_back, moment, save_before_deploy, ways_back},
+    databases::folders,
     deploys::{DeployEnv, is_stopped, open_env, set_stopped},
     notifications,
     services::{AppSettings, Found},
+    volumes,
 };
 use podnest_core::{Error, OrInternal, Result, created_at_ms};
 use podnest_db::{
     WriteTx,
     entities::{backups, deploys, jobs, services},
-    kinds::{BackupState, JobState, ServiceKind},
+    kinds::{BackupState, JobState, ServiceKind, VolumeKind},
     queue::JobKind,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
@@ -132,8 +134,8 @@ pub async fn after(engine: &Engine, deploy_id: &str) {
     }
 }
 
-/// The database in the same environment that the app's env vars name. If there are several, one that
-/// has a structure counts more than a cache, and `DATABASE_URL` counts more than other names.
+/// The database in the same environment that the app's env vars name, or whose folder the app has. If
+/// there are several, one that has a structure counts more than a cache. After that see `closeness`.
 async fn database_of(
     engine: &Engine,
     found: &Found,
@@ -147,26 +149,51 @@ async fn database_of(
         .order_by_asc(services::Column::Id)
         .all(db)
         .await?;
+    let mounts = volumes::of(db, &found.service.id).await?;
+    let has_folder = |id: &str| {
+        mounts.iter().any(|mount| {
+            mount.kind == VolumeKind::Database && mount.marker_id.as_deref() == Some(id)
+        })
+    };
+    let env: Vec<_> =
+        env.iter().map(|(name, value)| (name.as_str(), value.value.expose())).collect();
     let mut best = None;
     for service in all {
-        let named: Vec<_> = env
-            .iter()
-            .filter(|(_, value)| names(value.value.expose(), &service.slug))
-            .map(|(name, _)| name.as_str())
-            .collect();
-        if named.is_empty() {
+        let folder = has_folder(&service.id);
+        if !folder && closeness(&env, &service.slug, None).is_none() {
             continue;
         }
         let host = engine.host(&service.server_id).await?;
         let databases = Databases::new(engine.cx.db.clone(), engine.cx.secrets.clone(), host);
         let open = databases.open(&service.id).await?;
-        let has_structure = open.engine.structure(&open.spec).is_some();
-        let points = (has_structure, named.contains(&"DATABASE_URL"));
+        let file = if folder {
+            let url = open.engine.url(&open.spec);
+            let folders = folders(db, &service.id, url.expose()).await?;
+            folders.into_iter().find(|one| one.service_id == found.service.id).map(|one| one.file)
+        } else {
+            None
+        };
+        let Some(close) = closeness(&env, &service.slug, file.as_deref()) else { continue };
+        let points = (open.engine.structure(&open.spec).is_some(), close);
         if best.as_ref().is_none_or(|(most, _)| points > *most) {
             best = Some((points, service));
         }
     }
     Ok(best.map(|(_, service)| service))
+}
+
+/// How sure it is that a database is the main one of an app: `DATABASE_URL` names it, or the file as
+/// the app sees it, then any other env var names it, and last the app only has its folder. Empty if
+/// the app does not use it.
+fn closeness(env: &[(&str, &str)], slug: &str, file: Option<&str>) -> Option<u8> {
+    let main = |value: &str| names(value, slug) || file.is_some_and(|file| value.contains(file));
+    if env.iter().any(|(name, value)| *name == "DATABASE_URL" && main(value)) {
+        Some(2)
+    } else if env.iter().any(|(_, value)| names(value, slug)) {
+        Some(1)
+    } else {
+        file.map(|_| 0)
+    }
 }
 
 /// Whether a value, such as an address, has this host name in it as a whole word.
@@ -611,6 +638,21 @@ pub async fn end_given_up(engine: &Engine) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_main_database_of_an_app_is_chosen() {
+        let file = Some("/srv/db/app.db");
+        let postgres = ("PG_URL", "postgres://shop:p@shop-db:5432/shop");
+        assert_eq!(closeness(&[], "orders", None), None);
+        assert_eq!(closeness(&[], "orders", file), Some(0));
+        // Named in an env var counts more than only a folder, unless DATABASE_URL has the file.
+        assert_eq!(closeness(&[postgres], "shop-db", None), Some(1));
+        assert_eq!(closeness(&[postgres], "orders", file), Some(0));
+        let both = [postgres, ("DATABASE_URL", "sqlite:///srv/db/app.db")];
+        assert_eq!(closeness(&both, "orders", file), Some(2));
+        assert_eq!(closeness(&both, "shop-db", None), Some(1));
+        assert_eq!(closeness(&[("DATABASE_URL", postgres.1)], "shop-db", None), Some(2));
+    }
 
     #[test]
     fn a_database_is_found_by_its_whole_name() {
