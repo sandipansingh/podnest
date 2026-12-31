@@ -18,7 +18,7 @@ use podnest_actions::{
     LOCAL_SERVER,
     areas::{
         audit::empty_bin,
-        compose::{CreateCompose, Stack},
+        compose::{ChangeCompose, CreateCompose, Stack},
         databases::{CreateDatabase, NewDatabase},
         deploys::{CreateDeploy, Rollback, StartApp, StopApp},
         gate::SetLoginGate,
