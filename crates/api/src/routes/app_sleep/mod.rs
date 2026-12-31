@@ -1,6 +1,10 @@
 //! Apps that sleep while nobody visits: the setting, and the question that wakes one up.
 
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
 
 use axum::{
     Json,
@@ -22,7 +26,7 @@ use podnest_db::{
 };
 use serde::{Deserialize, Serialize};
 use tokio::{
-    sync::Semaphore,
+    sync::{Semaphore, SemaphorePermit},
     time::{Instant, sleep},
 };
 use utoipa::ToSchema;
@@ -42,6 +46,41 @@ const PROGRAM_WAITS: Duration = Duration::from_secs(30);
 const ASK_AGAIN: Duration = Duration::from_millis(300);
 /// Requests that wait at once, for all apps together. Each asks the database again and again.
 static ROOM: Semaphore = Semaphore::const_new(100);
+/// Of these for one app, so that no app takes the room of all others.
+const MOST_OF_AN_APP: u32 = 10;
+/// How many wait, by service. One without any is not in it.
+static WAITING: Mutex<BTreeMap<String, u32>> = Mutex::new(BTreeMap::new());
+
+/// The place of one request that waits. Free again when it is dropped, also when the visitor left.
+struct Place {
+    service_id: String,
+    _room: SemaphorePermit<'static>,
+}
+
+impl Place {
+    fn take(service_id: &str) -> Option<Self> {
+        let room = ROOM.try_acquire().ok()?;
+        let mut waiting = WAITING.lock().unwrap_or_else(PoisonError::into_inner);
+        let count = waiting.entry(service_id.to_owned()).or_default();
+        if *count >= MOST_OF_AN_APP {
+            return None;
+        }
+        *count += 1;
+        Some(Self { service_id: service_id.to_owned(), _room: room })
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut waiting = WAITING.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = waiting.get_mut(&self.service_id) {
+            *count -= 1;
+            if *count == 0 {
+                waiting.remove(&self.service_id);
+            }
+        }
+    }
+}
 
 pub fn routes() -> Routes {
     Routes::new().read(routes!(asleep)).read(routes!(read)).change::<SetAppSleep>(routes!(change))
@@ -62,11 +101,11 @@ async fn asleep(State(state): State<AppState>, headers: HeaderMap) -> Result<Res
         found => found?.service,
     };
     let is_page = wants_page(&headers);
-    let place = ROOM.try_acquire();
+    let place = Place::take(&id);
     let waits = match (&place, is_page) {
-        (Err(_), _) => Duration::ZERO,
-        (Ok(_), true) => PERSON_WAITS,
-        (Ok(_), false) => PROGRAM_WAITS,
+        (None, _) => Duration::ZERO,
+        (Some(_), true) => PERSON_WAITS,
+        (Some(_), false) => PROGRAM_WAITS,
     };
     if is_awake_within(&state, &service, waits).await? {
         return Ok(StatusCode::NO_CONTENT.into_response());
@@ -172,4 +211,22 @@ async fn change(
 ) -> Result<ChangeAnswer<SleepState>, ApiError> {
     let action = SetAppSleep { service_id, after_minutes: edit.after_minutes };
     caller.change(&state, plan, action).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_app_never_takes_the_room_of_all() {
+        let mut places: Vec<_> = (0..MOST_OF_AN_APP).map(|_| Place::take("svc_a")).collect();
+        assert!(places.iter().all(Option::is_some));
+        assert!(Place::take("svc_a").is_none());
+        assert!(Place::take("svc_b").is_some());
+        places.pop();
+        assert!(Place::take("svc_a").is_some());
+        drop(places);
+        assert!(WAITING.lock().unwrap().is_empty());
+        assert_eq!(ROOM.available_permits(), 100);
+    }
 }

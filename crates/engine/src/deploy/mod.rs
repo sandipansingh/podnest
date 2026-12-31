@@ -74,7 +74,7 @@ pub(crate) use sleep::{GRACE_MS, stop_container, stop_version};
 pub(crate) use stores::{newer_env, renew, renew_for, save_newer};
 pub use switch::switch_to;
 pub use upload::remove_old as remove_old_uploads;
-pub(crate) use visit::person_waits;
+pub(crate) use visit::{LONGEST_WAKE, person_waits, wake_again_later};
 
 /// The label with a deploy's ID on its container.
 pub const DEPLOY: &str = "dev.podnest.deploy";

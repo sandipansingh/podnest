@@ -55,6 +55,6 @@ kind!(
 );
 kind!(SandboxRunKind: Command Write Read);
 kind!(SandboxRunState: Waiting Running Done Failed);
-kind!(JobKind: Deploy Switch Backup Restore Verify Cron Update Check Purge Sandbox);
+kind!(JobKind: Deploy Switch Backup Restore Verify Cron Update Check Purge Sandbox Wake);
 kind!(JobState: Waiting Running Done Failed Canceled);
 kind!(PlanState: Waiting Approved Rejected Expired Failed);

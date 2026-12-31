@@ -19,7 +19,7 @@ use podnest_core::{OrInternal, Result};
 use serde_json::Value;
 use tokio::time::timeout;
 
-use crate::host::exec::whole;
+use crate::host::{MOST_OUTPUT, exec::up_to};
 
 use super::Site;
 use crate::app_sleep::VISITS;
@@ -29,6 +29,7 @@ const DIR: &str = "/config/podnest/targets";
 
 /// How long one command may write. Another server could go on for ever.
 const LONGEST: Duration = Duration::from_secs(120);
+const MOST: (Duration, usize) = (LONGEST, MOST_OUTPUT);
 
 /// The host is the name of the file, and the file holds the address to dial.
 pub(super) type Targets = BTreeMap<String, String>;
@@ -145,7 +146,7 @@ pub(super) async fn keep_connections(docker: &Docker, container: &str) -> Result
 
 async fn set_closing(docker: &Docker, container: &str, script: &str) -> Result<()> {
     let command = ["sh", "-c", script].map(str::to_owned).into();
-    exec(docker, container, command, places())
+    exec(docker, container, command, places(), MOST)
         .await
         .map(drop)
         .with_context(|| format!("preparing the container {container} for new sites"))
@@ -204,7 +205,7 @@ async fn ask_with(
     command: Vec<String>,
     env: Vec<String>,
 ) -> anyhow::Result<String> {
-    match exec(docker, container, command, env).await? {
+    match exec(docker, container, command, env, MOST).await? {
         (0, said) => Ok(said),
         (code, said) => bail!("exit code {code}: {said}"),
     }
@@ -216,6 +217,7 @@ pub(super) async fn exec(
     container: &str,
     command: Vec<String>,
     env: Vec<String>,
+    (longest, most): (Duration, usize),
 ) -> anyhow::Result<(i64, String)> {
     let config = ExecConfig {
         attach_stdout: Some(true),
@@ -229,7 +231,8 @@ pub(super) async fn exec(
     let StartExecResults::Attached { output, .. } = started else {
         bail!("Docker did not attach to the command");
     };
-    let said = timeout(LONGEST, whole(output)).await.context("the command took too long")??;
+    let said =
+        timeout(longest, up_to(most, output)).await.context("the command took too long")??;
     let code = docker.inspect_exec(&exec.id).await?.exit_code.context("no exit code")?;
     Ok((code, String::from_utf8_lossy(&said).into_owned()))
 }

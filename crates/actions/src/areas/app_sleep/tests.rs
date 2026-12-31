@@ -186,3 +186,22 @@ async fn many_visitors_wake_an_app_once_and_switching_it_off_does_too() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn one_team_never_takes_all_places_to_wake_up() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        for _ in 0..5 {
+            let app = service(&cx, &team, ServiceKind::App).await;
+            asleep(&cx, &app).await;
+            wake(&cx, &app).await.unwrap();
+        }
+        assert_eq!(jobs_named(&cx, WAKE).await, 3);
+        let other = Team::add(&cx, "other").await;
+        let theirs = service(&cx, &other, ServiceKind::App).await;
+        asleep(&cx, &theirs).await;
+        wake(&cx, &theirs).await.unwrap();
+        assert!(is_waking(cx.db.read(), &theirs.id).await.unwrap());
+    })
+    .await;
+}

@@ -2,12 +2,12 @@
 //!
 //! Versions that are not live sleep. Whoever opens the address of one wakes it up.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use podnest_core::{Config, Error, Result};
 use podnest_db::{
     Db,
-    entities::{deploys, jobs, services},
+    entities::{deploys, environments, jobs, projects, services},
     kinds::{DeployState, JobState, ServiceKind},
     queue::{JobKind, NewJob, enqueue},
     sea_orm::{ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder},
@@ -29,8 +29,11 @@ use crate::{
 pub const WAKE: &str = "wake";
 /// A version that did not start is not tried again before this, however many people ask.
 const TRY_AGAIN_MS: i64 = 60_000;
-/// On one server. Few checks run at once, and versions that hang must not hold up all of them.
-const MOST_AT_ONCE: usize = 2;
+/// Jobs that visitors caused and that are due on one server, for all teams together.
+const MOST_WAKES: usize = 20;
+/// The same for one team. Fewer than run at once, so that apps of one team that hang never keep those
+/// of others asleep.
+const MOST_WAKES_OF_A_TEAM: usize = 3;
 
 /// Says which deploys have an address now.
 pub struct Addresses {
@@ -161,22 +164,19 @@ pub async fn wake(cx: &Cx, service: &services::Model, deploy_id: &str) -> Result
     if let Some(known) = known(cx, cx.db.read(), service, deploy_id).await? {
         return Ok(known);
     }
+    // Whoever waits asks again in a moment.
+    if !may_wake(cx, cx.db.read(), service).await? {
+        return Ok(Waking::Soon);
+    }
     let tx = Db::begin_write(&cx.db).await?;
     if let Some(known) = known(cx, &*tx, service, deploy_id).await? {
         return Ok(known);
     }
-    let waking = jobs::Entity::find()
-        .filter(jobs::Column::Kind.eq(JobKind::Check))
-        .filter(jobs::Column::ServerId.eq(&service.server_id))
-        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
-        .all(&*tx)
-        .await?;
-    if waking.iter().filter(|job| job.payload.0["handler"] == WAKE).count() >= MOST_AT_ONCE {
-        // Whoever waits asks again in a moment.
+    if !may_wake(cx, &*tx, service).await? {
         return Ok(Waking::Soon);
     }
     let job = NewJob {
-        kind: JobKind::Check,
+        kind: JobKind::Wake,
         payload: json!({ "handler": WAKE, "deploy_id": deploy_id }),
         server_id: service.server_id.clone(),
         // In line with the switches, so that it is not stopped while it starts.
@@ -186,6 +186,50 @@ pub async fn wake(cx: &Cx, service: &services::Model, deploy_id: &str) -> Result
     enqueue(&tx, job).await?;
     tx.commit().await?;
     Ok(Waking::Soon)
+}
+
+/// Whether there is room for one more job that a visitor causes. Ask it before the lock too, because
+/// everyone who waits asks again and again.
+pub async fn may_wake(
+    cx: &Cx,
+    db: &impl ConnectionTrait,
+    service: &services::Model,
+) -> Result<bool> {
+    let due = jobs::Entity::find()
+        .filter(jobs::Column::Kind.eq(JobKind::Wake))
+        .filter(jobs::Column::ServerId.eq(&service.server_id))
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+        // One for later waits for a backup, for example, and takes nobody's place.
+        .filter(jobs::Column::RunAt.lte(cx.clock.now_ms()))
+        .all(db)
+        .await?;
+    if due.len() >= MOST_WAKES {
+        return Ok(false);
+    }
+    let group = switch_group("");
+    let ids: Vec<&str> =
+        due.iter().filter_map(|job| job.group_key.as_deref()?.strip_prefix(&*group)).collect();
+    if ids.is_empty() {
+        return Ok(true);
+    }
+    let of_these = services::Entity::find().filter(services::Column::Id.is_in(ids)).all(db).await?;
+    let mut places: Vec<&str> = of_these.iter().map(|one| &*one.environment_id).collect();
+    places.push(&service.environment_id);
+    let environments =
+        environments::Entity::find().filter(environments::Column::Id.is_in(places)).all(db).await?;
+    let project_of: HashMap<&str, &str> =
+        environments.iter().map(|one| (&*one.id, &*one.project_id)).collect();
+    let projects = projects::Entity::find()
+        .filter(projects::Column::Id.is_in(project_of.values().copied()))
+        .all(db)
+        .await?;
+    let team_of = |one: &services::Model| {
+        let project = project_of.get(&*one.environment_id)?;
+        projects.iter().find(|row| row.id == *project).map(|row| &*row.team_id)
+    };
+    let Some(team) = team_of(service) else { return Ok(false) };
+    let theirs = of_these.iter().filter(|one| team_of(one) == Some(team)).count();
+    Ok(theirs < MOST_WAKES_OF_A_TEAM)
 }
 
 /// What the last try says, if it says something.

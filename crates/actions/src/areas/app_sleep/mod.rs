@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo,
     areas::{
-        deploys::switch_group,
+        deploys::{may_wake, switch_group},
         gate::APPLY,
         ports,
         services::{Found, Reach, copies},
@@ -35,8 +35,6 @@ pub const WAKE: &str = "app_sleep.wake";
 /// Less would stop an app while somebody still reads a page of it.
 pub const LEAST_MINUTES: u32 = 5;
 pub const MOST_MINUTES: u32 = 7 * 24 * 60;
-/// So many jobs that visitors caused may wait on one server. Whoever waits asks again in a moment.
-const MOST_AT_ONCE: usize = 20;
 
 /// Each app that may sleep has a row in `settings` with this and the ID of the service.
 const KEY: &str = "app_sleep:";
@@ -139,17 +137,15 @@ pub async fn wake(cx: &Cx, service: &services::Model) -> Result<()> {
     if is_waking(cx.db.read(), &service.id).await? {
         return Ok(());
     }
-    let tx = Db::begin_write(&cx.db).await?;
-    if is_waking(&*tx, &service.id).await? || !is_asleep(&*tx, &service.id).await? {
+    // Whoever waits asks again in a moment.
+    if !may_wake(cx, cx.db.read(), service).await? {
         return Ok(());
     }
-    let waiting = jobs::Entity::find()
-        .filter(jobs::Column::Kind.eq(JobKind::Check))
-        .filter(jobs::Column::ServerId.eq(&service.server_id))
-        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
-        .all(&*tx)
-        .await?;
-    if waiting.iter().filter(|job| job.payload.0["handler"] == WAKE).count() >= MOST_AT_ONCE {
+    let tx = Db::begin_write(&cx.db).await?;
+    if is_waking(&*tx, &service.id).await?
+        || !is_asleep(&*tx, &service.id).await?
+        || !may_wake(cx, &*tx, service).await?
+    {
         return Ok(());
     }
     wake_later(cx, &tx, service).await?;
@@ -169,7 +165,7 @@ pub async fn is_waking(db: &impl ConnectionTrait, service_id: &str) -> Result<bo
 async fn wake_later(cx: &Cx, tx: &WriteTx, service: &services::Model) -> Result<()> {
     let job = NewJob {
         // Visitors cause these, so they never take the place of what a person asked for.
-        kind: JobKind::Check,
+        kind: JobKind::Wake,
         payload: json!({ "handler": WAKE, "service_id": service.id }),
         server_id: service.server_id.clone(),
         // In line with the switches, so that it is not stopped while it starts.

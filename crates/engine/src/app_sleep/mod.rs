@@ -54,9 +54,9 @@ inventory::submit! {
 
 inventory::submit! {
     Handler {
-        kind: JobKind::Check,
+        kind: JobKind::Wake,
         name: WAKE,
-        run: |engine, job, _| Box::pin(async move { wake_up(&engine, service_id(&job)?).await }),
+        run: |engine, job, _| Box::pin(async move { wake_up(&engine, &job).await }),
     }
 }
 
@@ -240,7 +240,8 @@ async fn fall_asleep(engine: &Engine, id: &str) -> Result<()> {
     Ok(())
 }
 
-async fn wake_up(engine: &Engine, id: &str) -> Result<()> {
+async fn wake_up(engine: &Engine, job: &Job) -> Result<()> {
+    let id = service_id(job)?;
     let db = engine.cx.db.read();
     let service = match Found::find_active(db, id).await {
         Err(Error::NotFound { .. }) => return Ok(()),
@@ -249,9 +250,8 @@ async fn wake_up(engine: &Engine, id: &str) -> Result<()> {
     if !is_asleep(db, id).await? {
         return Ok(());
     }
-    // Such as while its files are copied. Whoever waits asks again in a moment, and others go first.
     if compose::try_lock(id).is_none() || is_going_back(db, id).await? {
-        return Ok(());
+        return deploy::wake_again_later(engine, job).await;
     }
     // First, so that from here on it counts as an app that has to run: if it cannot start, `repair`
     // goes on trying and the team gets an alert, as for every other app.
@@ -263,6 +263,11 @@ async fn wake_up(engine: &Engine, id: &str) -> Result<()> {
         Some(live) if !is_stopped(db, id).await? => tokio::select! {
             woken = deploy::wake(engine, live, "wake up") => woken.map(drop),
             waits = deploy::person_waits(engine, id) => waits,
+            // It goes on starting, and `repair` cares for it from here on.
+            () = sleep(deploy::LONGEST_WAKE) => {
+                tracing::warn!("{id} takes long to wake up, so nobody waits for it any more");
+                Ok(())
+            }
         },
         _ => Ok(()),
     };

@@ -19,6 +19,11 @@ use podnest_actions::areas::{
 };
 use podnest_api::EngineClient;
 use podnest_core::Config;
+use podnest_db::{
+    entities::jobs,
+    queue::JobKind,
+    sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter},
+};
 use podnest_engine::{repair::repair, work::Every};
 use reqwest::Response;
 use serde_json::json;
@@ -452,5 +457,58 @@ fn an_app_that_cannot_start_after_its_sleep_is_an_ordinary_broken_app() {
             world.finish().await;
         }
         assert_eq!(world.told_of("site.down").await.len(), 1);
+    });
+}
+
+#[test]
+fn an_app_that_hangs_frees_its_place_long_before_its_own_settings_say() {
+    run(async {
+        let world = World::new().await;
+        let _web = Web::start(&world).await;
+        let app = world.app("shop").await;
+        app.set("health_timeout_seconds", json!(3600)).await;
+        app.push(&[("Dockerfile", DOCKERFILE), ("app.py", APP)]);
+        let live = app.deploy().await.id;
+        world.act(SetAppSleep { service_id: app.id.clone(), after_minutes: Some(MINUTES) }).await;
+        world.finish().await;
+        fall_asleep(&world, &app, &live).await;
+        // The same image, but now it opens no port.
+        docker(&["rm", "-f", &live]);
+        let image = world.deploy(&live).await.image.unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let file = "FROM python:3.14-alpine\nCMD exec sleep 6000\n";
+        std::fs::write(folder.path().join("Dockerfile"), file).unwrap();
+        docker(&["build", "-q", "-t", &image, folder.path().to_str().unwrap()]);
+
+        let page = world.ask("GET", "shop.apps.test", "/").header("accept", "text/html");
+        assert_eq!(send(&world, page).await.status(), 503);
+        let start = Instant::now();
+        world.finish().await;
+        assert!(start.elapsed() < Duration::from_secs(110), "{:?}", start.elapsed());
+        assert!(!asleep(&world, &app).await, "from here on it is an ordinary broken app");
+        assert_eq!(runs(&live), Some(true));
+    });
+}
+
+#[test]
+fn visitors_during_a_backup_make_one_job_and_it_wakes_the_app_afterwards() {
+    run(async {
+        let world = World::new().await;
+        let _web = Web::start(&world).await;
+        let (app, live) = sleeper(&world, "0").await;
+        fall_asleep(&world, &app, &live).await;
+        let held = podnest_engine::compose::lock(&app.id).await;
+        for _ in 0..2 {
+            let page = world.ask("GET", "shop.apps.test", "/").header("accept", "text/html");
+            assert_eq!(send(&world, page).await.status(), 503);
+        }
+        let jobs = jobs::Entity::find().filter(jobs::Column::Kind.eq(JobKind::Wake));
+        assert_eq!(jobs.count(world.cx.db.read()).await.unwrap(), 1);
+        assert!(asleep(&world, &app).await);
+        drop(held);
+        world.team.clock.advance(Duration::from_secs(5));
+        world.finish().await;
+        assert!(!asleep(&world, &app).await);
+        assert_eq!(runs(&live), Some(true));
     });
 }
