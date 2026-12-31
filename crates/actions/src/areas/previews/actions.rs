@@ -788,6 +788,13 @@ pub(super) async fn copy_vars(
     // Nobody can see here where such a value leads, and it is read again at each deploy.
     all.retain(|var| !has_data || env_vars::FromStore::of(var).is_none());
     let swap = Swap::find(cx, &**tx, &details.copy_id).await?;
+    // The original's databases stay in its environment, where a preview cannot reach them. Only the
+    // one that the preview has a copy of has another place to lead to.
+    all.retain_mut(|var| {
+        let Some(id) = &var.database_id else { return true };
+        var.database_id = swap.as_ref().and_then(|swap| swap.own_instead_of(id));
+        var.database_id.is_some()
+    });
     if let Some(swap) = &swap {
         let mut above = swap.lead_there_from_above(cx, tx, original).await?;
         above.retain(|var| all.iter().all(|own| own.name != var.name));
@@ -811,6 +818,8 @@ pub(super) async fn copy_vars(
             build_time: Set(var.build_time),
             connection_id: Set(var.connection_id),
             store_path: Set(var.store_path),
+            database_id: Set(var.database_id),
+            database_part: Set(var.database_part),
         };
         vars::Entity::insert(row).exec_without_returning(&**tx).await?;
     }

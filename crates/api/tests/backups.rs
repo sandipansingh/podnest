@@ -1,11 +1,16 @@
 mod common;
 
+use std::time::Duration;
+
 use common::Web;
-use podnest_actions::{LOCAL_SERVER, testing::Team};
+use podnest_actions::{LOCAL_SERVER, areas::backups::CheckStore, run, testing::Team};
 use podnest_db::{
     entities::{backups, environments, jobs, services},
     kinds::{BackupState, JobKind, JobState, ServiceKind},
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, QueryOrder},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        QueryOrder,
+    },
     testing::both,
     values::Json,
 };
@@ -242,7 +247,7 @@ async fn podnest_itself_is_backed_up_like_a_database() {
         let plan = json!({ "service_id": "podnest", "store_id": store, "schedule": "0 3 * * *" });
         web.call(&owner, "POST /backup-plans", plan).await.is(200);
         let state = web.call(&owner, "GET /backup-recovery", Value::Null).await.is(200);
-        assert_eq!(state["state"], "no_file");
+        assert_eq!(state["state"], "no_backup", "a plan alone brings nothing back");
         let backup = json!({ "service_id": "podnest", "store_id": store });
         let backup = web.call(&owner, "POST /backups", backup).await.is(200);
         let one = format!("GET /backups/{}", backup["id"].as_str().unwrap());
@@ -259,6 +264,66 @@ async fn podnest_itself_is_backed_up_like_a_database() {
         web.call(&stranger, "GET /backup-recovery", Value::Null).await.fails(404, "not_found");
         let list = web.call(&stranger, "GET /backups", Value::Null).await.is(200);
         assert_eq!(list["items"], json!([]));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_place_can_be_checked_and_says_what_is_wrong() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let [_, store] = shop(&web, &owner, &team).await;
+        let check = format!("POST /backup-stores/{store}/check");
+        let stranger = Team::add(&web.cx, "other").await;
+        let stranger = web.session(&stranger.owner).await;
+        web.call(&stranger, &check, Value::Null).await.fails(404, "not_found");
+
+        // Places that hang must not take the room of other checks, however many there are.
+        let other = json!({
+            "team_id": team.id, "kind": "webdav", "name": "Other",
+            "settings": { "url": "https://other.example.com", "username": "me", "password": "x" },
+        });
+        let other = web.call(&owner, "POST /backup-stores", other).await.is(200);
+        for id in [store.as_str(), other["id"].as_str().unwrap(), store.as_str()] {
+            run(&web.cx, &team.owner, CheckStore { id: id.to_owned() }).await.unwrap();
+        }
+        let jobs = jobs::Entity::find().filter(jobs::Column::Kind.eq(JobKind::Check));
+        let jobs = jobs.all(web.cx.db.read()).await.unwrap();
+        assert_eq!(jobs.len(), 2);
+        assert!(jobs[0].group_key.is_some() && jobs[0].group_key == jobs[1].group_key);
+        let tx = web.cx.db.begin_write().await.unwrap();
+        jobs::Entity::delete_many().exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
+        for error in [None, Some("There is no bucket with this name.")] {
+            // What engine does.
+            let ends = async {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    let job = jobs::Entity::find()
+                        .filter(jobs::Column::Kind.eq(JobKind::Check))
+                        .filter(jobs::Column::State.eq(JobState::Waiting));
+                    let Some(job) = job.one(web.cx.db.read()).await.unwrap() else { continue };
+                    assert_eq!(job.payload.0["store_id"], *store);
+                    let mut job = job.into_active_model();
+                    job.state =
+                        Set(if error.is_some() { JobState::Failed } else { JobState::Done });
+                    job.error = Set(error.map(str::to_owned));
+                    let tx = web.cx.db.begin_write().await.unwrap();
+                    job.update(&*tx).await.unwrap();
+                    break tx.commit().await.unwrap();
+                }
+            };
+            let (answer, ()) = tokio::join!(web.call(&owner, &check, Value::Null), ends);
+            match error {
+                None => assert_eq!(answer.is(200)["finished"], true),
+                Some(error) => {
+                    let answer = answer.fails(409, "conflict");
+                    assert!(answer.to_string().contains(error), "{answer}");
+                }
+            }
+        }
     })
     .await;
 }
