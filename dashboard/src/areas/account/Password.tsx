@@ -1,18 +1,20 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { api } from '../../api/client'
 import type { Me } from '../../api/schema'
-import { Button, Field, Problem } from '../../ui'
+import { Button, Field } from '../../ui'
+import { focus } from '../../ui/fields'
+import { Row } from '../../ui/Table'
 import { useRefresh } from '../projects/data'
-import { Section } from '../teams/parts'
+import { FormWindow } from '../teams/parts'
 
 export function Password({ me }: { me: Me }) {
-  const form = useRef<HTMLFormElement>(null)
   const refresh = useRefresh()
+  const [open, setOpen] = useState(false)
   const [changed, setChanged] = useState(false)
   const change = api.useMutation('post', '/me/password', {
     gcTime: 0,
     onSuccess: async () => {
-      form.current?.reset()
+      setOpen(false)
       setChanged(true)
       // Forgets both passwords.
       change.reset()
@@ -20,44 +22,62 @@ export function Password({ me }: { me: Me }) {
     },
   })
   return (
-    <Section title="Password">
-      <form
-        ref={form}
-        className="flex max-w-sm flex-col gap-4"
-        onSubmit={(event) => {
-          event.preventDefault()
-          const given = new FormData(event.currentTarget)
-          const text = (name: string) => String(given.get(name) ?? '')
+    <Row
+      title="Password"
+      about={
+        <output>
+          {changed ? 'Your password was changed.' : 'For signing in with your email.'}
+        </output>
+      }
+    >
+      <Button
+        look="plain"
+        onClick={() => {
           setChanged(false)
-          change.mutate({ body: { current: text('current'), new: text('new') } })
+          setOpen(true)
         }}
       >
-        {/* So that a password manager knows whose password it is. */}
-        <input type="email" autoComplete="username" value={me.email} readOnly hidden />
-        <Field
-          label="Current password"
-          name="current"
-          type="password"
-          autoComplete="current-password"
-          required
+        Change password
+      </Button>
+      {open && (
+        <FormWindow
+          title="Change your password"
+          action="Save new password"
+          pending={change.isPending}
           error={change.error}
-        />
-        <Field
-          label="New password"
-          name="new"
-          type="password"
-          autoComplete="new-password"
-          required
-          minLength={10}
-          hint="At least 10 characters. It signs you out everywhere else."
-          error={change.error}
-        />
-        <Problem error={change.error} fields={['current', 'new']} />
-        <Button type="submit" className="self-start" disabled={change.isPending}>
-          Change password
-        </Button>
-        <output>{changed && 'Your password was changed.'}</output>
-      </form>
-    </Section>
+          fields={['current', 'new']}
+          send={(form) => {
+            const text = (name: string) => String(form.get(name) ?? '')
+            change.mutate({ body: { current: text('current'), new: text('new') } })
+          }}
+          close={() => {
+            change.reset()
+            setOpen(false)
+          }}
+        >
+          {/* So that a password manager knows whose password it is. */}
+          <input type="email" autoComplete="username" value={me.email} readOnly hidden />
+          <Field
+            ref={focus}
+            label="Current password"
+            name="current"
+            type="password"
+            autoComplete="current-password"
+            required
+            error={change.error}
+          />
+          <Field
+            label="New password"
+            name="new"
+            type="password"
+            autoComplete="new-password"
+            required
+            minLength={10}
+            hint="At least 10 characters. It signs you out everywhere else."
+            error={change.error}
+          />
+        </FormWindow>
+      )}
+    </Row>
   )
 }

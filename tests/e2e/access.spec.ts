@@ -1,12 +1,9 @@
 import { readFile } from 'node:fs/promises'
 import type { Page } from '@playwright/test'
-import { expect, setUp, test, type Podnest } from './podnest.ts'
-
-const area = (page: Page, name: string) =>
-  page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name })
+import { expect, openSettings, setUp, test, type Podnest } from './podnest.ts'
 
 async function newProject(page: Page, name = 'My Shop') {
-  await page.getByRole('link', { name: 'Projects' }).first().click()
+  await page.getByRole('link', { name: 'Podnest', exact: true }).click()
   await page.getByRole('button', { name: 'New project' }).click()
   await page.getByLabel('Name', { exact: true }).fill(name)
   await page.getByRole('button', { name: 'Create project' }).click()
@@ -16,7 +13,7 @@ async function newProject(page: Page, name = 'My Shop') {
 
 /** Makes a key that may do everything, and gives its token. */
 async function newKey(page: Page, name: string, forAi = false) {
-  await area(page, 'API keys').click()
+  await openSettings(page, 'API keys')
   await page.getByRole('button', { name: 'New key' }).click()
   await page.getByLabel('Name', { exact: true }).fill(name)
   if (forAi) await page.getByLabel('An AI uses this key').check()
@@ -43,13 +40,18 @@ test('a key is made, changed and deleted for good', async ({ page, podnest }) =>
   const token = await newKey(page, 'Laptop')
   expect((await call(podnest, token, 'GET', '/projects')).status).toBe(200)
 
-  const row = page.getByRole('listitem').filter({ hasText: 'Laptop' })
-  await expect(row.getByText('Works until')).toBeVisible()
+  const row = page.getByRole('row').filter({ hasText: 'Laptop' })
+  await expect(row).toContainText('Full access')
+  await expect(row).toContainText('in 3 months')
+  await expect(row.getByText('Works', { exact: true })).toBeVisible()
   await row.getByRole('button', { name: 'Change Laptop' }).click()
   await page.getByLabel('Everything', { exact: true }).uncheck()
   await page.getByRole('group', { name: 'Deploys' }).getByLabel('read').check()
   await page.getByRole('button', { name: 'Save key' }).click()
-  await expect(row.getByText('Deploys: read.')).toBeVisible()
+  await expect(row).toContainText('Read only')
+  await row.getByRole('button', { name: 'Show what Laptop may do' }).click()
+  await expect(page.getByRole('dialog').getByRole('listitem')).toHaveText(['Deploysread'])
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
   expect((await call(podnest, token, 'GET', '/projects')).json.items).toEqual([])
 
   await row.getByRole('button', { name: 'Delete Laptop' }).click()
@@ -64,7 +66,7 @@ test('an AI asks to delete a project, and a person approves it', async ({ page, 
   await setUp(page, podnest)
   const id = await newProject(page)
   const token = await newKey(page, 'Helper', true)
-  await area(page, 'Approvals').click()
+  await openSettings(page, 'Approvals')
   await expect(page.getByText('Nothing waits for you.')).toBeVisible()
 
   const asked = await call(podnest, token, 'DELETE', `/projects/${id}`)
@@ -79,11 +81,11 @@ test('an AI asks to delete a project, and a person approves it', async ({ page, 
   // Exactly which one, because two projects can have the same name.
   await expect(main.getByText(id).first()).toBeVisible()
   await expect(main.getByText('An AI with the key Helper')).toBeVisible()
-  await main.getByRole('button', { name: 'Approve' }).click()
-  await expect(main.getByText('Approved')).toBeVisible()
-  await expect(main.getByRole('button', { name: 'Approve' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Approve' }).click()
+  await expect(main.getByText('Approved', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Undo' }).click()
-  await page.getByRole('link', { name: 'Projects' }).first().click()
+  await page.getByRole('link', { name: 'Podnest', exact: true }).click()
   await expect(page.getByRole('link', { name: 'My Shop' })).toBeVisible()
 })
 
@@ -126,10 +128,10 @@ test('a new env var value is shown only on purpose, with its hidden characters',
   await expect(main.getByText('U+200B')).toBeVisible()
   await main.getByRole('button', { name: 'Hide new value' }).click()
   await expect(main.getByText('evil.example')).toHaveCount(0)
-  await main.getByRole('button', { name: 'Turn down' }).click()
+  await page.getByRole('button', { name: 'Turn down' }).click()
   await expect(main.getByText('Turned down')).toBeVisible()
 
-  await area(page, 'History').click()
+  await openSettings(page, 'History')
   await expect(page.getByText('Plan value shown')).toBeVisible()
   await expect(page.getByText('evil.example')).toHaveCount(0)
 })
@@ -148,7 +150,7 @@ test('a plan that no longer fits says why it was not done', async ({ page, podne
   })
   expect(renamed.status(), await renamed.text()).toBe(200)
   await page.getByRole('button', { name: 'Approve' }).click()
-  await expect(page.getByText('Not done, something was in the way')).toBeVisible()
+  await expect(page.getByText('Something was in the way.')).toBeVisible()
   await expect(page.getByRole('alert')).toContainText('Something changed since this was planned')
 })
 
@@ -156,34 +158,32 @@ test('the history is searched, saved, checked and taken back', async ({ page, po
   await setUp(page, podnest)
   await newProject(page, 'First')
   await newProject(page, 'Second')
-  await area(page, 'History').click()
+  await openSettings(page, 'History')
   const main = page.getByRole('main')
   await expect(main.getByText('Project created')).toHaveCount(2)
 
-  await main.getByLabel('Find').fill('second')
-  await main.getByRole('button', { name: 'Search' }).click()
+  await main.getByLabel(/^Find/).fill('second')
   await expect(main.getByText('Project created')).toHaveCount(1)
   const download = page.waitForEvent('download')
-  await main.getByRole('link', { name: 'For programs (JSON)' }).click()
+  await page.getByRole('link', { name: 'Save as JSON' }).click()
   const file = await readFile(await (await download).path(), 'utf8')
   expect(file).toContain('Second')
   expect(file).not.toContain('First')
 
   await main.getByLabel('Who').selectOption({ label: 'AI' })
-  await main.getByRole('button', { name: 'Search' }).click()
   await expect(main.getByText('Nothing was found.')).toBeVisible()
   await main.getByRole('button', { name: 'Clear' }).click()
 
   await main.getByRole('button', { name: 'Check now' }).click()
   await expect(main.getByText(/^All \d+ records are as they were written/)).toBeVisible()
 
-  const entry = main.getByRole('listitem').filter({ hasText: 'Project created Second' })
-  await entry.locator('summary').click()
+  await main.getByRole('button', { name: 'Project created Second' }).click()
+  const entry = main.getByRole('region', { name: 'Project created' })
   await entry.getByRole('button', { name: 'Take back' }).click()
   const question = page.getByRole('dialog', { name: 'Take back “Project created: Second”?' })
   await question.getByRole('button', { name: 'Take back' }).click()
-  await expect(entry.getByText('Taken back.')).toBeVisible()
-  await page.getByRole('link', { name: 'Projects' }).first().click()
+  await expect(entry.getByText('Taken back')).toBeVisible()
+  await page.getByRole('link', { name: 'Podnest', exact: true }).click()
   await expect(page.getByRole('link', { name: 'First' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Second' })).toHaveCount(0)
 })
