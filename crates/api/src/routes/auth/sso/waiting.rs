@@ -1,0 +1,117 @@
+//! Who is at a provider's page right now.
+//!
+//! It stays in memory. After a restart of `web` people start again, and nothing that was used
+//! before can be used again. While nobody signs in with a company login, it holds nothing.
+
+use std::{
+    collections::HashMap,
+    net::IpAddr,
+    sync::{LazyLock, Mutex, MutexGuard, PoisonError},
+};
+
+use podnest_core::Result;
+use podnest_integrations::sign_in::Kept;
+
+use crate::guard::{counted_address, hash_token, new_token};
+
+/// How long a person may take at the provider.
+pub const MINUTES: i64 = 10;
+/// One address may stand for a whole office, but not for more sign-ins than this at once.
+const MOST_FOR_ONE_ADDRESS: usize = 200;
+/// About 10 MB. When it is full, the oldest one is dropped.
+const MOST: usize = 10_000;
+
+#[derive(Clone)]
+pub struct Waiting {
+    /// An answer that arrives at another connection is refused.
+    pub connection_id: String,
+    pub purpose: Purpose,
+    pub step: Step,
+    pub ip: IpAddr,
+    pub started_at: i64,
+}
+
+#[derive(Clone)]
+pub enum Purpose {
+    /// With the hash of an invite's token, if the person came from an invite link.
+    SignIn { invite: Option<String> },
+    /// A signed-in person connects their company account.
+    Link { user_id: String, session_id: String },
+}
+
+#[derive(Clone)]
+pub enum Step {
+    Oidc(Box<Kept>),
+    Saml { request_id: String },
+}
+
+static ALL: LazyLock<Mutex<HashMap<String, Waiting>>> = LazyLock::new(Mutex::default);
+
+fn all() -> MutexGuard<'static, HashMap<String, Waiting>> {
+    ALL.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn is_over(waiting: &Waiting, now_ms: i64) -> bool {
+    now_ms >= waiting.started_at + MINUTES * 60 * 1000
+}
+
+/// Whether this address already has too many. Asked before the provider is.
+pub fn is_full_for(ip: IpAddr, now_ms: i64) -> bool {
+    let mut all = all();
+    all.retain(|_, waiting| !is_over(waiting, now_ms));
+    let address = counted_address(ip);
+    let same = all.values().filter(|waiting| counted_address(waiting.ip) == address);
+    // The address is not known in tests.
+    !ip.is_unspecified() && same.count() >= MOST_FOR_ONE_ADDRESS
+}
+
+/// Returns the token for the browser. Only its hash stays here.
+pub fn add(waiting: Waiting) -> Result<String> {
+    let token = new_token("")?;
+    let mut all = all();
+    if all.len() >= MOST {
+        let oldest = all.iter().min_by_key(|(_, waiting)| waiting.started_at);
+        let oldest = oldest.map(|(token, _)| token.clone());
+        oldest.and_then(|token| all.remove(&token));
+    }
+    all.insert(hash_token(&token), waiting);
+    Ok(token)
+}
+
+/// Gives it out once, whatever becomes of the answer.
+pub fn take(token: &str, now_ms: i64) -> Option<Waiting> {
+    all().remove(&hash_token(token)).filter(|waiting| !is_over(waiting, now_ms))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_address_cannot_fill_it() {
+        let ip = IpAddr::from([203, 0, 113, 9]);
+        let waiting = |started_at| Waiting {
+            connection_id: "sso_1".into(),
+            purpose: Purpose::SignIn { invite: None },
+            step: Step::Saml { request_id: "_1".into() },
+            ip,
+            started_at,
+        };
+        for number in 0..MOST_FOR_ONE_ADDRESS {
+            assert!(!is_full_for(ip, 1000), "{number}");
+            add(waiting(1000)).unwrap();
+        }
+        assert!(is_full_for(ip, 1000));
+        assert!(!is_full_for(IpAddr::from([203, 0, 113, 10]), 1000));
+        // A visitor with IPv6 has a whole /64 of addresses.
+        let ip6 = |last| IpAddr::from([0x2001, 0xdb8, 1, 2, 0, 0, 0, last]);
+        for number in 0..MOST_FOR_ONE_ADDRESS as u16 {
+            add(Waiting { ip: ip6(number), ..waiting(1000) }).unwrap();
+        }
+        assert!(is_full_for(ip6(9999), 1000));
+        assert!(!is_full_for(ip, 1000 + MINUTES * 60 * 1000), "they are over by then");
+        let token = add(waiting(1000)).unwrap();
+        assert!(take(&token, 1000).is_some());
+        assert!(take(&token, 1000).is_none());
+    }
+}

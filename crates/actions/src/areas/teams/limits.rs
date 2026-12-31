@@ -1,0 +1,368 @@
+//! The most that a team, project, environment or service may use.
+//!
+//! The limit of a whole team is set by the owner of the install, so a team cannot raise its own.
+//! The limits inside a team are set by that team's Owner.
+
+use async_trait::async_trait;
+use podnest_core::{Error, Result, new_id};
+use podnest_db::{
+    WriteTx,
+    entities::{environments, limits, projects, services, teams},
+    kinds::ScopeType,
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        QuerySelect, QueryTrait,
+    },
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{
+    Action, Change, Cx, Ref, Risk, Target, Undo,
+    areas::{env_vars::scope_target, environments::Place, services::AppSettings},
+    instance_team, register_action,
+};
+
+use super::{given, team_target, undo_with};
+
+/// Empty means no limit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Amounts {
+    /// 1000 is one processor core.
+    pub cpu_milli: Option<i64>,
+    pub memory_mb: Option<i64>,
+    pub disk_mb: Option<i64>,
+    pub services_max: Option<i64>,
+}
+
+impl Amounts {
+    pub fn memory(memory_mb: i64) -> Self {
+        Self { memory_mb: Some(memory_mb), ..Self::default() }
+    }
+
+    fn check(&self) -> Result<()> {
+        if self.disk_mb.is_some() {
+            // Saving it would look as if it worked.
+            let message = "Limits for disk space are planned, but not built yet.";
+            return Err(Error::invalid("disk_mb", message));
+        }
+        for (name, value, least) in [
+            ("cpu_milli", self.cpu_milli, 1),
+            ("memory_mb", self.memory_mb, 1),
+            ("services_max", self.services_max, 0),
+        ] {
+            if value.is_some_and(|value| value < least) {
+                return Err(Error::invalid(name, format!("It must be at least {least}.")));
+            }
+        }
+        if *self == Self::default() {
+            return Err(Error::invalid("", "Give at least one limit."));
+        }
+        Ok(())
+    }
+}
+
+impl From<&limits::Model> for Amounts {
+    fn from(row: &limits::Model) -> Self {
+        Self {
+            cpu_milli: row.cpu_milli,
+            memory_mb: row.memory_mb,
+            disk_mb: row.disk_mb,
+            services_max: row.services_max,
+        }
+    }
+}
+
+/// Who decides about a limit. It is named after what it limits, so that a refusal says the same
+/// whether or not that exists.
+async fn target(tx: &WriteTx, scope_type: ScopeType, scope_id: &str) -> Result<Target> {
+    let kind = match scope_type {
+        ScopeType::Team => return Ok(team_target(instance_team(&**tx).await?, "team", scope_id)),
+        ScopeType::Project => "project",
+        ScopeType::Environment => "environment",
+        ScopeType::Service => "service",
+    };
+    let target = scope_target(&**tx, scope_type, scope_id).await?;
+    Ok(Target { kind, id: Some(scope_id.to_owned()), ..target })
+}
+
+async fn find(tx: &WriteTx, id: &str) -> Result<limits::Model> {
+    let limit = limits::Entity::find_by_id(id).one(&**tx).await?;
+    limit.ok_or_else(|| Error::not_found("limit"))
+}
+
+/// Like `target`, for a limit that exists. To someone from another team, it does not.
+async fn target_of(tx: &WriteTx, id: &str) -> Result<Target> {
+    let limit = find(tx, id).await?;
+    let target = target(tx, limit.scope_type, &limit.scope_id).await?;
+    Ok(Target { kind: "limit", id: Some(limit.id), ..target })
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct CreateLimit {
+    id: String,
+    pub scope_type: ScopeType,
+    pub scope_id: String,
+    pub amounts: Amounts,
+}
+
+impl CreateLimit {
+    pub fn new(scope_type: ScopeType, scope_id: impl Into<String>, amounts: Amounts) -> Self {
+        Self { id: new_id("lim"), scope_type, scope_id: scope_id.into(), amounts }
+    }
+}
+
+register_action!(CreateLimit);
+
+#[async_trait]
+impl Action for CreateLimit {
+    const NAME: &'static str = "limits.create";
+    const PERMISSION: &'static str = "limits.create";
+    const RISK: Risk = Risk::Risky;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        target(tx, self.scope_type, &self.scope_id).await
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        self.amounts.check()?;
+        if self.scope_type == ScopeType::Team
+            && teams::Entity::find_by_id(&self.scope_id).one(&**tx).await?.is_none()
+        {
+            return Err(Error::not_found("team"));
+        }
+        if of_scope(tx, self.scope_type, &self.scope_id).await?.is_some() {
+            return Err(Error::conflict("There is already a limit here. Change that one instead."));
+        }
+        Ok(Change { after: json!(self.amounts), ..Default::default() })
+    }
+
+    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        limits::Entity::insert(limits::ActiveModel {
+            id: Set(self.id.clone()),
+            scope_type: Set(self.scope_type),
+            scope_id: Set(self.scope_id.clone()),
+            cpu_milli: Set(self.amounts.cpu_milli),
+            memory_mb: Set(self.amounts.memory_mb),
+            disk_mb: Set(self.amounts.disk_mb),
+            services_max: Set(self.amounts.services_max),
+        })
+        .exec_without_returning(&**tx)
+        .await?;
+        let args = json!({ "id": self.id });
+        let expects = json!(self.amounts);
+        let undo = Undo::Run { action: DeleteLimit::NAME, args, expects };
+        Ok((Ref { id: self.id.clone() }, undo))
+    }
+}
+
+/// Which amounts to change. `Some(None)` takes one away, and `None` leaves it.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NewAmounts {
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "given")]
+    pub cpu_milli: Option<Option<i64>>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "given")]
+    pub memory_mb: Option<Option<i64>>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "given")]
+    pub disk_mb: Option<Option<i64>>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "given")]
+    pub services_max: Option<Option<i64>>,
+}
+
+/// Changes some amounts. What runs already goes on; a lower limit counts for the next change.
+#[derive(Serialize, Deserialize)]
+pub struct ChangeLimit {
+    pub id: String,
+    pub amounts: NewAmounts,
+}
+
+impl ChangeLimit {
+    fn changed(&self, old: Amounts) -> Amounts {
+        let new = self.amounts;
+        Amounts {
+            cpu_milli: new.cpu_milli.unwrap_or(old.cpu_milli),
+            memory_mb: new.memory_mb.unwrap_or(old.memory_mb),
+            disk_mb: new.disk_mb.unwrap_or(old.disk_mb),
+            services_max: new.services_max.unwrap_or(old.services_max),
+        }
+    }
+}
+
+register_action!(ChangeLimit);
+
+#[async_trait]
+impl Action for ChangeLimit {
+    const NAME: &'static str = "limits.change";
+    const PERMISSION: &'static str = "limits.update";
+    const RISK: Risk = Risk::Risky;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        target_of(tx, &self.id).await
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let old = Amounts::from(&find(tx, &self.id).await?);
+        let new = self.changed(old);
+        new.check()?;
+        Ok(Change { before: json!(old), after: json!(new), warnings: Vec::new() })
+    }
+
+    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        let row = find(tx, &self.id).await?;
+        let old = Amounts::from(&row);
+        let new = self.changed(old);
+        let mut row = row.into_active_model();
+        row.cpu_milli = Set(new.cpu_milli);
+        row.memory_mb = Set(new.memory_mb);
+        row.disk_mb = Set(new.disk_mb);
+        row.services_max = Set(new.services_max);
+        row.update(&**tx).await?;
+        let amounts = NewAmounts {
+            cpu_milli: Some(old.cpu_milli),
+            memory_mb: Some(old.memory_mb),
+            disk_mb: Some(old.disk_mb),
+            services_max: Some(old.services_max),
+        };
+        let undo = undo_with(Self::NAME, &Self { id: self.id.clone(), amounts }, json!(new))?;
+        Ok((Ref { id: self.id.clone() }, undo))
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct DeleteLimit {
+    pub id: String,
+}
+
+register_action!(DeleteLimit);
+
+#[async_trait]
+impl Action for DeleteLimit {
+    const NAME: &'static str = "limits.delete";
+    const PERMISSION: &'static str = "limits.delete";
+    const RISK: Risk = Risk::Risky;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        target_of(tx, &self.id).await
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let before = json!(Amounts::from(&find(tx, &self.id).await?));
+        Ok(Change { before, ..Default::default() })
+    }
+
+    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        let old = find(tx, &self.id).await?;
+        limits::Entity::delete_by_id(&self.id).exec(&**tx).await?;
+        let back = CreateLimit {
+            id: old.id.clone(),
+            scope_type: old.scope_type,
+            scope_id: old.scope_id.clone(),
+            amounts: Amounts::from(&old),
+        };
+        Ok((Ref { id: old.id }, undo_with(CreateLimit::NAME, &back, Value::Null)?))
+    }
+}
+
+async fn of_scope(
+    tx: &WriteTx,
+    scope_type: ScopeType,
+    scope_id: &str,
+) -> Result<Option<limits::Model>> {
+    let limit = limits::Entity::find()
+        .filter(limits::Column::ScopeType.eq(scope_type))
+        .filter(limits::Column::ScopeId.eq(scope_id));
+    Ok(limit.one(&**tx).await?)
+}
+
+/// Whether new settings let a service use more. Without its own processor limit it may take
+/// everything.
+pub fn grows(old: &Value, new: &Value) -> bool {
+    let default = AppSettings::default().memory_mb as i64;
+    let memory = |settings: &Value| settings["memory_mb"].as_i64().unwrap_or(default);
+    let cpu = |settings: &Value| settings["cpu_milli"].as_i64().unwrap_or(i64::MAX);
+    memory(new) > memory(old) || cpu(new) > cpu(old)
+}
+
+/// Fails if the services in this environment, its project or its team use more than they may.
+///
+/// Call it in `apply`, after saving a service that is new, came back from the bin, or got more
+/// memory or processor. When it fails, the whole change is taken back. Do not call it when a
+/// service gets smaller, so that people can always go below a limit that was lowered.
+pub async fn hold(tx: &WriteTx, environment_id: &str, service_id: Option<&str>) -> Result<()> {
+    let place = Place::find(&**tx, environment_id).await?;
+    let mut scopes = vec![
+        (ScopeType::Team, "team", place.project.team_id.as_str()),
+        (ScopeType::Project, "project", &place.project.id),
+        (ScopeType::Environment, "environment", environment_id),
+    ];
+    scopes.extend(service_id.map(|id| (ScopeType::Service, "service", id)));
+    for (scope_type, word, scope_id) in scopes {
+        let Some(limit) = of_scope(tx, scope_type, scope_id).await? else { continue };
+        let services = services_of(tx, scope_type, scope_id).await?;
+        let over = |most: String| {
+            Err(Error::conflict(format!("The limit of this {word} is {most}. This needs more.")))
+        };
+        if let Some(most) = limit.services_max
+            && services.len() as i64 > most
+        {
+            return over(format!("{most} services"));
+        }
+        let amount = |service: &services::Model, name: &str| service.settings.0[name].as_i64();
+        if let Some(most) = limit.memory_mb {
+            let default = AppSettings::default().memory_mb as i64;
+            let used = services
+                .iter()
+                .map(|service| amount(service, "memory_mb").unwrap_or(default))
+                .fold(0, i64::saturating_add);
+            if used > most {
+                return over(format!("{most} MB of memory"));
+            }
+        }
+        if let Some(most) = limit.cpu_milli {
+            let used: Option<Vec<i64>> =
+                services.iter().map(|service| amount(service, "cpu_milli")).collect();
+            let Some(used) = used else {
+                return Err(Error::conflict(format!(
+                    "This {word} has a processor limit, so each service in it needs its own \
+                     cpu_milli."
+                )));
+            };
+            if used.into_iter().fold(0, i64::saturating_add) > most {
+                return over(format!("{most} thousandths of a processor core"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Everything in the scope that is not in the bin.
+async fn services_of(
+    tx: &WriteTx,
+    scope_type: ScopeType,
+    scope_id: &str,
+) -> Result<Vec<services::Model>> {
+    let rows = services::Entity::find().filter(services::Column::DeletedAt.is_null());
+    let environments = environments::Entity::find().select_only().column(environments::Column::Id);
+    let rows = match scope_type {
+        ScopeType::Service => rows.filter(services::Column::Id.eq(scope_id)),
+        ScopeType::Environment => rows.filter(services::Column::EnvironmentId.eq(scope_id)),
+        ScopeType::Project => {
+            let inside = environments.filter(environments::Column::ProjectId.eq(scope_id));
+            rows.filter(services::Column::EnvironmentId.in_subquery(inside.into_query()))
+        }
+        ScopeType::Team => {
+            let projects = projects::Entity::find()
+                .select_only()
+                .column(projects::Column::Id)
+                .filter(projects::Column::TeamId.eq(scope_id))
+                .into_query();
+            let inside = environments.filter(environments::Column::ProjectId.in_subquery(projects));
+            rows.filter(services::Column::EnvironmentId.in_subquery(inside.into_query()))
+        }
+    };
+    Ok(rows.all(&**tx).await?)
+}

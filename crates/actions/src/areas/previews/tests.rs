@@ -1,4 +1,5 @@
 use podnest_core::Secret;
+use podnest_db::sea_orm::ActiveValue::Set;
 use podnest_db::{
     entities::{deploys, env_vars, environments, jobs, services, settings},
     kinds::{ConnectionKind, DeployState, JobState, ScopeType, ServiceKind, SourceKind},
@@ -439,6 +440,42 @@ async fn an_older_plan_is_no_way_around_the_yes() {
         assert_eq!(late.unwrap_err().code(), "conflict");
         let commits = shop.deploys().await.into_iter().map(|row| row.commit_sha.unwrap());
         assert_eq!(commits.collect::<Vec<_>>(), [ONE, TWO]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn previews_count_for_the_limits_of_a_team() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let most = podnest_db::entities::limits::ActiveModel {
+            id: Set("lim_1".into()),
+            scope_type: Set(ScopeType::Team),
+            scope_id: Set(shop.team.id.clone()),
+            services_max: Set(Some(1)),
+            ..Default::default()
+        };
+        let set = async |services_max| {
+            let mut most = most.clone();
+            most.services_max = Set(Some(services_max));
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            let all = podnest_db::entities::limits::Entity::delete_many();
+            all.exec(&*tx).await.unwrap();
+            let new = podnest_db::entities::limits::Entity::insert(most);
+            new.exec_without_returning(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        set(1).await;
+        assert_eq!(shop.hear(&pull(ONE)).await, 0);
+        assert!(shop.all().await.is_empty());
+        set(2).await;
+        assert_eq!(shop.hear(&pull(ONE)).await, 1);
+        // Below a limit that was lowered, an open one still gets its pushes.
+        set(1).await;
+        assert_eq!(shop.hear(&pull(TWO)).await, 1);
+        let (row, ..) = shop.one().await;
+        shop.act(ClosePreview { id: row.id, changed_at: None }).await;
+        assert_eq!(shop.hear(&pull(TWO)).await, 0);
     })
     .await;
 }

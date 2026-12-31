@@ -24,6 +24,7 @@ use crate::{
         git::{PushJob, enqueue},
         projects::{move_services, services_in},
         services::{Found, free_slug},
+        teams::limits,
     },
     register_action,
 };
@@ -215,15 +216,15 @@ impl Action for UpdatePreview {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let original = Found::find_active(&**tx, &self.service_id).await?;
-        let (row, mut details, again) = match self.existing(tx).await? {
+        let (row, mut details, added, again) = match self.existing(tx).await? {
             Some(old) => {
                 let again = !old.is_open();
                 if again {
                     bring_back(cx, tx, &old.copy, &old.row).await?;
                 }
-                (old.row, old.details, again)
+                (old.row, old.details, again, again)
             }
-            None => (self.create(tx, &original).await?, self.details(), false),
+            None => (self.create(tx, &original).await?, self.details(), true, false),
         };
         // Once a fork, always a fork.
         details.from_fork |= self.pull.from_fork;
@@ -233,7 +234,7 @@ impl Action for UpdatePreview {
         details.from_repo = self.pull.from_repo.as_deref().map(short);
         details.changed_at = self.pull.changed_at.or(details.changed_at);
         details.save(tx, &row.id).await?;
-        let id = row.id.clone();
+        let (id, environment_id) = (row.id.clone(), row.environment_id.clone());
         let mut row = row.into_active_model();
         row.branch = Set(self.pull.branch.clone());
         row.update(&**tx).await?;
@@ -244,7 +245,10 @@ impl Action for UpdatePreview {
         } else {
             self.pull.branch.clone()
         };
-        follow(cx, tx, &original, &details, &branch).await?;
+        let grows = follow(cx, tx, &original, &details, &branch).await?;
+        if added || grows {
+            limits::hold(tx, &environment_id, Some(&details.copy_id)).await?;
+        }
         if details.from_fork {
             if again && !details.needs_approval() {
                 deploy(cx, tx, &details.copy_id, details.approved.clone()).await?;
@@ -519,16 +523,18 @@ fn pr(row: &previews::Model) -> u64 {
     row.pull_request.try_into().unwrap_or_default()
 }
 
-/// Gives the copy what its original has now: source, settings, login gate and env vars.
+/// Gives the copy what its original has now: source, settings, login gate and env vars. Says
+/// whether it may use more than before.
 async fn follow(
     cx: &Cx,
     tx: &WriteTx,
     original: &Found,
     details: &Details,
     branch: &str,
-) -> Result<()> {
+) -> Result<bool> {
     let from = &original.service;
     let copy = Found::find_active(&**tx, &details.copy_id).await?;
+    let grows = limits::grows(&copy.service.settings.0, &from.settings.0);
     let mut service = copy.service.clone().into_active_model();
     service.settings = Set(from.settings.clone());
     service.update(&**tx).await?;
@@ -562,7 +568,7 @@ async fn follow(
         .exec(&**tx)
         .await?;
     if details.from_fork {
-        return Ok(());
+        return Ok(grows);
     }
     let mut all = vars_of(tx, ScopeType::Environment, &original.place.environment.id).await?;
     let own = vars_of(tx, ScopeType::Service, &from.id).await?;
@@ -583,7 +589,7 @@ async fn follow(
         };
         vars::Entity::insert(row).exec_without_returning(&**tx).await?;
     }
-    Ok(())
+    Ok(grows)
 }
 
 async fn vars_of(tx: &WriteTx, scope: ScopeType, id: &str) -> Result<Vec<vars::Model>> {
