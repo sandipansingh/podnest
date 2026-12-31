@@ -6,7 +6,7 @@ mod world;
 use std::{
     path::Path,
     sync::{Arc, OnceLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use async_trait::async_trait;
@@ -427,8 +427,11 @@ async fn a_folder_that_is_swapped_all_the_time_gives_nothing_away() {
         ("environment_id", &shop.environment),
         ("path", &"here/passwd".into()),
     ];
-    let mut read = 0;
-    for _ in 0..40 {
+    let (mut asked, mut read) = (0, 0);
+    let start = Instant::now();
+    // On a slow machine the right folder can be missed many times in a row.
+    while asked < 40 || (read == 0 && start.elapsed() < Duration::from_secs(120)) {
+        asked += 1;
         let ask = client.get(format!("{}/files/content", shop.at)).query(&query);
         let mut answer = ask.send().await.unwrap();
         let mut body = Vec::new();
