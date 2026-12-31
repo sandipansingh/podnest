@@ -405,3 +405,83 @@ volumes: { data: {} }
         assert!(Project::read(&text, &|_| None).is_err(), "{wrong}");
     }
 }
+
+#[test]
+fn a_small_file_cannot_become_a_huge_one() {
+    let big = "x".repeat(100_000);
+    let many = |text: &str| text.repeat(5000);
+    for text in [
+        format!("services: {{ a: {{ image: x, command: '{}' }} }}", many("${A}")),
+        format!("services: {{ a: {{ image: x, command: [{}] }} }}", many("$A, ")),
+        format!("services: {{ a: {{ image: x, command: '{}' }} }}", many("${NO:-$A}")),
+        format!(
+            "services: {{ a: {{ image: x }} }}\nconfigs: {{ a: {{ content: '{}' }} }}",
+            many("$A")
+        ),
+    ] {
+        let said = read_with(&text, &[("A", &big)]).unwrap_err().public_message();
+        assert!(said.contains("too large"), "{said}");
+    }
+    // The same with a text of the file itself.
+    let again = many("*a, ");
+    let text = format!("x-a: &a '{big}'\nservices: {{ a: {{ image: x, command: [{again}] }} }}");
+    let said = read_with(&text, &[]).unwrap_err().public_message();
+    assert!(said.contains("cannot be read"), "{said}");
+    // What people really have still works.
+    let text = "services: { a: { image: x, environment: { A: $A, B: $A, C: $A } } }";
+    assert_eq!(read_with(text, &[("A", &big)]).unwrap().services["a"].env.len(), 3);
+}
+
+#[test]
+fn a_mistake_is_explained_without_the_values() {
+    let env = [("KEY", "hunter-22-secret"), ("PAIR", "first-half:second-half")];
+    for line in [
+        "command: '${NO:?missing ${KEY}}'",
+        "cap_add: ['${KEY}']",
+        "container_name: '${KEY}.x'",
+        "volumes: ['${KEY}:/data']",
+        "volumes: ['${PAIR}:/data']",
+        "volumes: ['${PAIR}/data']",
+        "depends_on: ['${KEY}']",
+        "links: ['${KEY}']",
+        "env_file: ['/${KEY}']",
+        "secrets: ['${KEY}']",
+        "privileged: '${KEY}'",
+        "security_opt: ['${KEY}']",
+        "ports: ['${KEY}']",
+        "restart: '${KEY}'",
+        "mem_limit: '${KEY}'",
+        "network_mode: '${KEY}'",
+        "networks: ['${KEY}']",
+        "healthcheck: { interval: '${KEY}' }",
+        "ulimits: { nofile: '${KEY}' }",
+        "sysctls: ['${KEY}=1']",
+        "devices: ['${KEY}']",
+        "build: { context: '../${KEY}' }",
+    ] {
+        let text = format!("services: {{ app: {{ image: x, {line} }} }}");
+        let said = match read_with(&text, &env) {
+            Err(error) => error.public_message().to_lowercase(),
+            Ok(project) => project.notes.join(" ").to_lowercase(),
+        };
+        for part in ["hunter", "first-half", "second-half"] {
+            assert!(!said.contains(part), "{line}: {said}");
+        }
+    }
+    let said = read_with("services: { app: { image: x, cap_add: [NET_ADMIN] } }", &env);
+    assert!(said.unwrap_err().public_message().contains("NET_ADMIN"));
+}
+
+#[test]
+fn a_long_message_is_not_searched_for_values() {
+    let value = "abcdefg,".repeat(12_000);
+    let text = format!(
+        "services: {{ a: {{ image: x, command: '$A$B$C$D' }}, b: {{ image: x, cap_add: ['{}'] }} }}",
+        "Z".repeat(40_000)
+    );
+    let env = ["A", "B", "C", "D"].map(|name| (name, value.as_str()));
+    let start = std::time::Instant::now();
+    let said = read_with(&text, &env).unwrap_err().public_message();
+    assert!(said.len() < 200, "{} letters", said.len());
+    assert!(start.elapsed().as_millis() < 500, "{:?}", start.elapsed());
+}

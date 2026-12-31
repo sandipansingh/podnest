@@ -6,27 +6,35 @@ import type { GithubForm } from '../../api/schema'
 import { Button, Empty, Field, Load, Problem, Screen } from '../../ui'
 import { Select } from '../../ui/fields'
 import { rememberBack } from './back'
+import { Way } from './Way'
 
 /** `?team=` chooses the team, and `?next=` is the page to go on with afterwards. */
 export default function Start() {
   const me = api.useQuery('get', '/me')
   return (
-    <Screen title="Connect GitHub">
-      <Load query={me}>
-        {({ teams: roles }) => {
-          const teams = new Map(
-            roles
-              .filter(({ id }) => allows(roles, 'connections.create', { team_id: id }))
-              .map(({ id, name }) => [id, name]),
-          )
-          return teams.size === 0 ? (
+    <Load query={me}>
+      {({ teams: roles }) => {
+        const teams = new Map(
+          roles
+            .filter(({ id }) => allows(roles, 'connections.create', { team_id: id }))
+            .map(({ id, name }) => [id, name]),
+        )
+        return teams.size === 0 ? (
+          <Screen title="Connect GitHub">
             <Empty>Only an Owner of the team can connect GitHub.</Empty>
-          ) : (
-            <StartForm teams={[...teams]} />
-          )
-        }}
-      </Load>
-    </Screen>
+          </Screen>
+        ) : (
+          <Way
+            make={<StartForm teams={[...teams]} />}
+            choose={
+              <p className="text-muted">
+                You say which ones Podnest may read. New pushes can deploy by themselves.
+              </p>
+            }
+          />
+        )
+      }}
+    </Load>
   )
 }
 
@@ -44,7 +52,7 @@ function StartForm({ teams }: { teams: [id: string, name: string][] }) {
   })
   return (
     <form
-      className="flex max-w-lg flex-col gap-4"
+      className="flex flex-col gap-5"
       onSubmit={(event) => {
         event.preventDefault()
         const form = new FormData(event.currentTarget)
@@ -55,10 +63,7 @@ function StartForm({ teams }: { teams: [id: string, name: string][] }) {
         })
       }}
     >
-      <p>
-        GitHub makes an app that belongs to you and works only for this Podnest. Then you choose
-        which repositories it may read. New pushes can deploy by themselves.
-      </p>
+      <p className="text-muted">It belongs to you and works only for this Podnest.</p>
       {teams.length > 1 && (
         <Select label="Team" name="team_id" defaultValue={query.get('team') ?? undefined}>
           {teams.map(([id, name]) => (

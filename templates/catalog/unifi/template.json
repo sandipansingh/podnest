@@ -18,12 +18,18 @@
   "needs": [
     "ports"
   ],
-  "variables": [],
+  "variables": [
+    {
+      "name": "MONGO_PASS",
+      "make": "password",
+      "length": 32
+    }
+  ],
   "web": [],
   "files": [
     {
       "path": "init-mongo.sh",
-      "content": "#!/bin/bash\nmongo <<EOF\nuse unifi\ndb.createUser({\nuser: \"unifi\",\npwd: \"unifi_password\",\nroles: [\n    { db: \"unifi\", role: \"dbOwner\" },\n    { db: \"unifi_stat\", role: \"dbOwner\" }\n]\n})\nEOF \n"
+      "content": "#!/bin/bash\nmongo <<EOF\nuse unifi\ndb.createUser({\nuser: \"unifi\",\npwd: \"${MONGO_PASS}\",\nroles: [\n    { db: \"unifi\", role: \"dbOwner\" },\n    { db: \"unifi_stat\", role: \"dbOwner\" }\n]\n})\nEOF \n"
     }
   ]
 }

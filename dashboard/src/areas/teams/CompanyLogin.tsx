@@ -3,14 +3,18 @@ import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api, client } from '../../api/client'
 import type { SsoConnection, Team } from '../../api/schema'
-import { Button, Empty, Field, Load, Problem } from '../../ui'
+import { Button, Empty, Field, Load, Panel, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { focus, Select, TextArea } from '../../ui/fields'
+import { Status } from '../../ui/Status'
+import { List, Row } from '../../ui/Table'
+import { Tile } from '../../ui/Tile'
+import { BarActions } from '../../ui/Trail'
 import { AskAgain, useAgain } from '../account/again'
 import { readAll, useRefresh } from '../projects/data'
 import { openLoginPage } from '../sign-in/leave'
 import { domainsIn, filledIn } from './connection'
-import { Copy, List, Section } from './parts'
+import { Copy, FormWindow, Section } from './parts'
 import UserSync from './UserSync'
 
 type Kind = SsoConnection['kind']
@@ -70,19 +74,13 @@ function Connections({ team }: { team: Team }) {
   return (
     <Section
       title="Company login"
-      actions={
-        mayConnect &&
-        !adding && (
-          <Button look="plain" onClick={() => setAdding(true)}>
-            Add company login
-          </Button>
-        )
-      }
+      about="People of this team sign in with their account at Okta, Microsoft Entra ID, Google Workspace, Keycloak or another provider."
     >
-      <p className="text-muted">
-        People of this team sign in with their account at Okta, Microsoft Entra ID, Google
-        Workspace, Keycloak or another provider.
-      </p>
+      {mayConnect && (
+        <BarActions>
+          <Button onClick={() => setAdding(true)}>Add company login</Button>
+        </BarActions>
+      )}
       {adding && (
         <NewConnection
           team={team}
@@ -99,15 +97,9 @@ function Connections({ team }: { team: Team }) {
         {(items) => {
           const here = items.filter((one) => one.team_id === team.id)
           if (here.length === 0) return <Empty>There is no company login yet.</Empty>
-          return (
-            <List>
-              {here.map((connection) => (
-                <li key={connection.id} className="px-4 py-3">
-                  <Connection connection={connection} team={team} />
-                </li>
-              ))}
-            </List>
-          )
+          return here.map((connection) => (
+            <Connection key={connection.id} connection={connection} team={team} />
+          ))
         }}
       </Load>
     </Section>
@@ -131,11 +123,15 @@ function NewConnection(props: {
 }) {
   const [kind, setKind] = useState<Kind>('oidc')
   return (
-    <form
-      className="flex max-w-xl flex-col gap-4"
-      onSubmit={(event) => {
-        event.preventDefault()
-        const form = new FormData(event.currentTarget)
+    <FormWindow
+      title="Add company login"
+      action="Add company login"
+      wide
+      pending={props.pending}
+      error={props.error}
+      fields={FIELDS}
+      close={props.close}
+      send={(form) =>
         props.send({
           team_id: props.team.id,
           kind,
@@ -143,7 +139,7 @@ function NewConnection(props: {
           domains: domainsIn(String(form.get('domains'))),
           settings: filledIn(form, kind, {}),
         })
-      }}
+      }
     >
       <Select
         label="Kind"
@@ -162,24 +158,7 @@ function NewConnection(props: {
           After this, you get the addresses for your provider, and can add its metadata.
         </p>
       )}
-      <Buttons {...props} action="Add company login" />
-    </form>
-  )
-}
-
-function Buttons(props: { action: string; pending: boolean; error: unknown; close: () => void }) {
-  return (
-    <>
-      <Problem error={props.error} fields={FIELDS} />
-      <div className="flex gap-2">
-        <Button type="submit" disabled={props.pending}>
-          {props.action}
-        </Button>
-        <Button look="plain" onClick={props.close}>
-          Cancel
-        </Button>
-      </div>
-    </>
+    </FormWindow>
   )
 }
 
@@ -320,88 +299,95 @@ function Connection({ connection, team }: { connection: SsoConnection; team: Tea
     onSuccess: ({ url }) => openLoginPage(url),
   })
 
-  if (open === 'change') {
-    return (
-      <form
-        className="flex max-w-xl flex-col gap-4"
-        onSubmit={(event) => {
-          event.preventDefault()
-          const form = new FormData(event.currentTarget)
-          const settings = filledIn(form, kind, connection.settings)
-          change.mutate({
-            params,
-            body: {
-              name: String(form.get('name')),
-              domains: domainsIn(String(form.get('domains'))),
-              ...(Object.keys(settings).length > 0 && { settings }),
-            },
-          })
-        }}
-      >
-        <Basics connection={connection} error={change.error} />
-        {kind === 'oidc' ? (
-          <OidcFields connection={connection} error={change.error} />
-        ) : (
-          <SamlFields connection={connection} error={change.error} />
-        )}
-        <p className="text-muted">
-          With another issuer or certificate, people who connected their account to more than one
-          team have to connect it again.
-        </p>
-        <Buttons
+  return (
+    <Panel>
+      <div className="flex flex-col gap-5">
+        <div className="flex flex-wrap items-center gap-3">
+          <Tile name={name} />
+          <div className="mr-auto min-w-0">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h3 className="text-base font-semibold wrap-anywhere">{name}</h3>
+              <State enabled={enabled} ready={ready} />
+            </div>
+            <p className="text-muted wrap-anywhere">
+              {KINDS[kind]} for {connection.domains.join(', ')}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {enabled && ready && (
+              <Button
+                look="plain"
+                aria-label={`Connect my account to ${name}`}
+                disabled={link.isPending}
+                onClick={() => link.mutate()}
+              >
+                Connect my account
+              </Button>
+            )}
+            {mayConnect && (
+              <>
+                <Button
+                  look="plain"
+                  aria-label={`Change ${name}`}
+                  onClick={() => setOpen('change')}
+                >
+                  Change
+                </Button>
+                <Button
+                  look="plain"
+                  aria-label={`Switch ${name} ${enabled ? 'off' : 'on'}`}
+                  disabled={change.isPending}
+                  onClick={() =>
+                    enabled ? setOpen('off') : change.mutate({ params, body: { enabled: true } })
+                  }
+                >
+                  Switch {enabled ? 'off' : 'on'}
+                </Button>
+              </>
+            )}
+            {can('sso.delete', { team_id: team.id }) && (
+              <Button look="plain" aria-label={`Delete ${name}`} onClick={() => setOpen('delete')}>
+                Delete
+              </Button>
+            )}
+          </div>
+        </div>
+        <Problem error={link.error ?? (open ? undefined : change.error)} />
+        {mayConnect && <Addresses connection={connection} />}
+      </div>
+      {open === 'change' && (
+        <FormWindow
+          title={`Change the company login ${name}`}
           action="Save company login"
+          wide
           pending={change.isPending}
           error={change.error}
+          fields={FIELDS}
           close={close}
-        />
-      </form>
-    )
-  }
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="min-w-0 flex-1 basis-60">
-          <h3 className="font-medium break-words">{name}</h3>
-          <p className="break-words text-muted">
-            {KINDS[kind]} for {connection.domains.join(', ')}
+          send={(form) => {
+            const settings = filledIn(form, kind, connection.settings)
+            change.mutate({
+              params,
+              body: {
+                name: String(form.get('name')),
+                domains: domainsIn(String(form.get('domains'))),
+                ...(Object.keys(settings).length > 0 && { settings }),
+              },
+            })
+          }}
+        >
+          <Basics connection={connection} error={change.error} />
+          {kind === 'oidc' ? (
+            <OidcFields connection={connection} error={change.error} />
+          ) : (
+            <SamlFields connection={connection} error={change.error} />
+          )}
+          <p className="text-muted">
+            With another issuer or certificate, people who connected their account to more than one
+            team have to connect it again.
           </p>
-          <State enabled={enabled} ready={ready} />
-        </div>
-        {enabled && ready && (
-          <Button
-            look="plain"
-            aria-label={`Connect my account to ${name}`}
-            disabled={link.isPending}
-            onClick={() => link.mutate()}
-          >
-            Connect my account
-          </Button>
-        )}
-        {mayConnect && (
-          <>
-            <Button look="plain" aria-label={`Change ${name}`} onClick={() => setOpen('change')}>
-              Change
-            </Button>
-            <Button
-              look="plain"
-              aria-label={`Switch ${name} ${enabled ? 'off' : 'on'}`}
-              disabled={change.isPending}
-              onClick={() =>
-                enabled ? setOpen('off') : change.mutate({ params, body: { enabled: true } })
-              }
-            >
-              Switch {enabled ? 'off' : 'on'}
-            </Button>
-          </>
-        )}
-        {can('sso.delete', { team_id: team.id }) && (
-          <Button look="plain" aria-label={`Delete ${name}`} onClick={() => setOpen('delete')}>
-            Delete
-          </Button>
-        )}
-      </div>
-      <Problem error={link.error ?? (open ? undefined : change.error)} />
-      {mayConnect && <Addresses connection={connection} />}
+        </FormWindow>
+      )}
       {open === 'off' && (
         <Confirm
           title={`Switch the company login ${name} off?`}
@@ -426,14 +412,14 @@ function Connection({ connection, team }: { connection: SsoConnection; team: Tea
           <p>Nobody can sign in with it any more.</p>
         </Confirm>
       )}
-    </div>
+    </Panel>
   )
 }
 
 function State({ enabled, ready }: { enabled: boolean; ready: boolean }) {
-  if (!enabled) return <p className="text-asleep">Off</p>
-  if (!ready) return <p className="text-building">Needs the metadata of your provider</p>
-  return <p className="text-live">On</p>
+  if (!enabled) return <Status look="asleep">Off</Status>
+  if (!ready) return <Status look="building">Needs the metadata of your provider</Status>
+  return <Status look="live">On</Status>
 }
 
 function Addresses({ connection }: { connection: SsoConnection }) {
@@ -445,9 +431,11 @@ function Addresses({ connection }: { connection: SsoConnection }) {
     )
   }
   return (
-    <details open={!connection.ready}>
-      <summary className="cursor-pointer text-muted">Addresses for your provider</summary>
-      <div className="mt-3 flex max-w-xl flex-col gap-3">
+    <details open={!connection.ready} className="border-t border-line pt-4">
+      <summary className="cursor-pointer text-muted hover:text-text">
+        Addresses for your provider
+      </summary>
+      <div className="mt-4 grid gap-4 xl:grid-cols-2">
         <Copy
           label={connection.kind === 'saml' ? 'Answer address (ACS)' : 'Redirect address'}
           text={connection.callback_url}
@@ -477,16 +465,24 @@ function OnlyThis({ team }: { team: Team }) {
     change.mutate({ params: { path: { id: team.id } }, body: { require_sso: !strict } })
   return (
     <Section title="Company login only">
-      <p className="text-muted">
-        {strict
-          ? 'People of this team must use the company login. Owners can still sign in another way.'
-          : 'People of this team can also sign in with a password or a passkey.'}
-      </p>
-      {can('teams.update', place) && can('sso.update', place) && (
-        <Button look="plain" className="self-start" onClick={() => setAsking(true)}>
-          {strict ? 'Allow other ways to sign in' : 'Allow only company login'}
-        </Button>
-      )}
+      <List>
+        <Row
+          title={<Status look={strict ? 'live' : 'asleep'}>{strict ? 'On' : 'Off'}</Status>}
+          about={
+            <p className="mt-2">
+              {strict
+                ? 'People of this team must use the company login. Owners can still sign in another way.'
+                : 'People of this team can also sign in with a password or a passkey.'}
+            </p>
+          }
+        >
+          {can('teams.update', place) && can('sso.update', place) && (
+            <Button look="plain" onClick={() => setAsking(true)}>
+              {strict ? 'Allow other ways to sign in' : 'Allow only company login'}
+            </Button>
+          )}
+        </Row>
+      </List>
       {asking && (
         <Confirm
           title={

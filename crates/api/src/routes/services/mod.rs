@@ -2,31 +2,36 @@
 
 mod domains;
 mod logs;
+mod usage;
+mod volumes;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use axum::{
     Json,
     extract::{Path, State},
-    http::Method,
 };
 use podnest_actions::{
     Ref, Target,
     areas::{
-        compose::{RestartCompose, StackSettings, StartCompose, StopCompose},
+        compose::{
+            ChangeCompose, DeleteCompose, RestartCompose, StackSettings, StartCompose, StopCompose,
+        },
         databases::{
             DeleteDatabase, Overview, RestartDatabase, StartDatabase, StopDatabase, overviews,
         },
-        deploys::scopes,
+        deploys::{RestartApp, StartApp, StopApp, scopes, stopped_apps},
         domains::{ChangeDomain, CreateDomain, DeleteDomain},
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, open},
+        moves::MoveService as Move,
         services::{AppSettings, ChangeService, CreateService, DeleteService, Found, SourceSpec},
+        templates::{DeleteTemplateService, RenameTemplateService},
     },
 };
 use podnest_core::{Error, Secret, created_at_ms};
 use podnest_db::{
     entities::{env_vars, services},
-    kinds::{ScopeType, ServiceKind, VolumeKind},
+    kinds::{ScopeType, ServiceKind},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize};
@@ -37,7 +42,7 @@ use utoipa_axum::routes;
 use crate::{
     Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, Places, PlanOnly, Query,
     Routes,
-    later::{self, Id},
+    later::Id,
     list::{Order, PageQuery},
     routes::databases::{self, DatabaseChoice, DatabaseOverview, MadeService},
 };
@@ -61,6 +66,11 @@ pub struct Service {
     pub settings: Value,
     pub source: Option<SourceSpec>,
     pub live_deploy_id: Option<String>,
+    /// The version of a one-click service that is installed
+    pub version: Option<String>,
+    /// A person stopped it
+    #[serde(default)]
+    pub stopped: bool,
     /// Set after going back to an earlier deploy: new ones do not go live by themselves.
     pub auto_deploy_paused_at: Option<i64>,
     pub created_at: i64,
@@ -94,6 +104,9 @@ pub struct EditService {
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct MoveService {
     pub server_id: String,
+    /// How long the old server also serves the app, until its addresses lead to the new one. 24 if
+    /// left out
+    pub old_server_hours: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -129,73 +142,19 @@ pub struct EditEnvVar {
     pub build_time: Option<bool>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct Volume {
-    pub id: String,
-    pub name: String,
-    pub mount_path: String,
-    pub kind: VolumeKind,
-    pub deleted_at: Option<i64>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct NewVolume {
-    pub name: String,
-    pub mount_path: String,
-    pub kind: VolumeKind,
-    /// Only for a file
-    pub content: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct EditVolume {
-    pub name: Option<String>,
-    pub mount_path: Option<String>,
-    pub content: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct FileEntry {
-    pub path: String,
-    pub folder: bool,
-    pub size_bytes: i64,
-    pub changed_at: Option<i64>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct NewFile {
-    pub path: String,
-    pub content_base64: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct Usage {
-    pub at: i64,
-    pub cpu_milli: i64,
-    pub memory_bytes: i64,
-    pub disk_bytes: i64,
-    pub net_in: i64,
-    pub net_out: i64,
-}
-
 pub fn routes() -> Routes {
-    let base = "/services/{id}";
-    let at = |end: &str| format!("{base}{end}");
-    Routes::new()
+    volumes::add(Routes::new())
         .read(routes!(list))
         .read(routes!(read))
         .read(routes!(logs::logs))
+        .read(routes!(usage::usage))
         .change::<CreateService>(routes!(create))
         .change::<ChangeService>(routes!(change))
         .change::<DeleteService>(routes!(delete))
+        .change::<Move>(routes!(move_service))
         .change::<RestartDatabase>(routes!(restart))
         .change::<StopDatabase>(routes!(stop))
         .change::<StartDatabase>(routes!(start))
-        .planned([
-            later::change::<MoveService, Id>(Method::POST, &at("/move"), "Move to another server"),
-            later::list::<Usage>(&at("/usage"), "Memory, CPU, disk and network over time"),
-            later::read::<serde_json::Value>(&at("/terminal"), "A terminal, as a WebSocket"),
-        ])
         .read(routes!(list_env_vars))
         .read(routes!(read_env_var))
         .change::<CreateEnvVar>(routes!(create_env_var))
@@ -206,12 +165,6 @@ pub fn routes() -> Routes {
         .change::<CreateDomain>(routes!(domains::create))
         .change::<ChangeDomain>(routes!(domains::change))
         .change::<DeleteDomain>(routes!(domains::delete))
-        .planned(later::crud::<Volume, NewVolume, EditVolume>(&at("/volumes"), "volumes"))
-        .planned([
-            later::list::<FileEntry>(&at("/files"), "Files in a folder of the service"),
-            later::change::<NewFile, Id>(Method::POST, &at("/files"), "Upload a file"),
-            later::act::<Id>(Method::DELETE, &at("/files"), "Delete a file"),
-        ])
 }
 
 impl Service {
@@ -220,15 +173,16 @@ impl Service {
         found: Found,
         source: Option<SourceSpec>,
         database: Option<Overview>,
+        stopped: &HashSet<String>,
     ) -> Self {
         let Found { service, place } = found;
+        // Those that are no app keep it in their settings.
+        let is_stopped = stopped.contains(&service.id) || service.settings.0["stopped"] == true;
         let settings = match service.kind {
             ServiceKind::App => AppSettings::read(&service.settings.0).map(|all| json!(all)),
             // Without the sealed file.
-            ServiceKind::Compose | ServiceKind::Template => {
-                StackSettings::read(&service.settings.0).map(|all| all.shown())
-            }
-            ServiceKind::Database => Ok(service.settings.0.clone()),
+            ServiceKind::Compose => StackSettings::read(&service.settings.0).map(|all| all.shown()),
+            ServiceKind::Database | ServiceKind::Template => Ok(service.settings.0.clone()),
         };
         let domain = state.config.apps_domain.as_ref();
         Self {
@@ -247,6 +201,8 @@ impl Service {
             source,
             database: database.map(Into::into),
             live_deploy_id: service.live_deploy_id,
+            version: service.version,
+            stopped: is_stopped,
             auto_deploy_paused_at: service.auto_deploy_paused_at,
         }
     }
@@ -286,13 +242,14 @@ async fn list(
     };
     let id_of = |row: &services::Model| row.id.clone();
     let page = page.read(db, rows, services::Column::Id, Order::OldestFirst, id_of, show).await?;
+    let stopped = stopped_apps(db).await?;
     let all: Vec<_> = page.items.iter().map(|found| &found.service).collect();
     let mut databases = overviews(db, &all).await?;
     let mut items = Vec::new();
     for found in page.items {
         let source = SourceSpec::find(db, &found.service.id).await?;
         let database = databases.remove(&found.service.id);
-        items.push(Service::new(&state, found, source, database));
+        items.push(Service::new(&state, found, source, database, &stopped));
     }
     Ok(Json(Page { items, next: page.next }))
 }
@@ -309,8 +266,9 @@ async fn read(
     let found = Found::find_active(db, &id).await?;
     caller.require("services.read", &found.target())?;
     let source = SourceSpec::find(db, &id).await?;
+    let stopped = stopped_apps(db).await?;
     let database = overviews(db, &[&found.service]).await?.remove(&id);
-    Ok(Json(Service::new(&state, found, source, database)))
+    Ok(Json(Service::new(&state, found, source, database, &stopped)))
 }
 
 /// Create a service. Only apps and databases for now
@@ -338,6 +296,14 @@ async fn create(
     Ok(databases::made(caller.change(&state, plan, action).await?))
 }
 
+/// Which action fits a service. Whoever may not see it gets the same answer as for one that does not
+/// exist, whatever kind it is.
+async fn kind_of(state: &AppState, caller: &Caller, id: &str) -> Result<ServiceKind, ApiError> {
+    let found = Found::find_active(state.cx.db.read(), id).await?;
+    caller.require("services.read", &found.target())?;
+    Ok(found.service.kind)
+}
+
 /// Change a service. The next deploy uses it
 #[utoipa::path(patch, path = "/services/{id}", operation_id = "change_service",
     params(("id" = String, Path)), request_body = EditService,
@@ -351,6 +317,20 @@ async fn change(
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     if let Some(database) = databases::find(&state, &caller, &id).await? {
         return databases::change(&state, &caller, plan, &database, edit).await;
+    }
+    let kind = kind_of(&state, &caller, &id).await?;
+    if matches!(kind, ServiceKind::Compose | ServiceKind::Template) {
+        if edit.source.is_some() || edit.settings.is_some() {
+            let message = "Only the name of this service can be changed here.";
+            return Err(Error::invalid("settings", message).into());
+        }
+        if kind == ServiceKind::Template {
+            let name = edit.name.unwrap_or_default();
+            return caller.change(&state, plan, RenameTemplateService { id, name }).await;
+        }
+        let mut action = ChangeCompose::new(id);
+        action.name = edit.name;
+        return caller.change(&state, plan, action).await;
     }
     let mut action = ChangeService::new(id);
     action.name = edit.name;
@@ -368,10 +348,30 @@ async fn delete(
     Path(id): Path<String>,
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    if databases::find(&state, &caller, &id).await?.is_some() {
-        return caller.change(&state, plan, DeleteDatabase { id }).await;
+    match kind_of(&state, &caller, &id).await? {
+        ServiceKind::App => caller.change(&state, plan, DeleteService { id }).await,
+        ServiceKind::Database => caller.change(&state, plan, DeleteDatabase { id }).await,
+        ServiceKind::Compose => caller.change(&state, plan, DeleteCompose { id }).await,
+        ServiceKind::Template => caller.change(&state, plan, DeleteTemplateService { id }).await,
     }
-    caller.change(&state, plan, DeleteService { id }).await
+}
+
+/// Move an app to another server. It stays where it is until it works there
+#[utoipa::path(post, path = "/services/{id}/move", operation_id = "move_service",
+    params(("id" = String, Path)), request_body = MoveService,
+    responses((status = 200, body = Changed<Id>)))]
+async fn move_service(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(to): Body<MoveService>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let mut action = Move::new(id, to.server_id);
+    if let Some(hours) = to.old_server_hours {
+        action.old_server_hours = hours;
+    }
+    caller.change(&state, plan, action).await
 }
 
 /// Whether it is a Compose project or a one-click service. The action checks who may change it.
@@ -381,7 +381,7 @@ async fn is_stack(state: &AppState, id: &str) -> podnest_core::Result<bool> {
     Ok(matches!(kind, Some(ServiceKind::Compose | ServiceKind::Template)))
 }
 
-/// Restart without a deploy. Not for apps yet
+/// Restart without a deploy
 #[utoipa::path(post, path = "/services/{id}/restart", operation_id = "restart_service",
     params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
 async fn restart(
@@ -396,10 +396,10 @@ async fn restart(
     if is_stack(&state, &id).await? {
         return caller.change(&state, plan, RestartCompose { id }).await;
     }
-    Err(Error::NotBuiltYet.into())
+    caller.change(&state, plan, RestartApp { id }).await
 }
 
-/// Stop. Not for apps yet
+/// Stop. Its visitors see that it is stopped, until someone starts it or goes back to a version. A new version does not start it
 #[utoipa::path(post, path = "/services/{id}/stop", operation_id = "stop_service",
     params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
 async fn stop(
@@ -414,10 +414,10 @@ async fn stop(
     if is_stack(&state, &id).await? {
         return caller.change(&state, plan, StopCompose { id }).await;
     }
-    Err(Error::NotBuiltYet.into())
+    caller.change(&state, plan, StopApp { id }).await
 }
 
-/// Start again. Not for apps yet
+/// Start again
 #[utoipa::path(post, path = "/services/{id}/start", operation_id = "start_service",
     params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
 async fn start(
@@ -432,7 +432,7 @@ async fn start(
     if is_stack(&state, &id).await? {
         return caller.change(&state, plan, StartCompose { id }).await;
     }
-    Err(Error::NotBuiltYet.into())
+    caller.change(&state, plan, StartApp { id }).await
 }
 
 impl EnvVar {

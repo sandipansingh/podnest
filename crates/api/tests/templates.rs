@@ -3,7 +3,9 @@
 mod common;
 
 use common::Web;
-use podnest_actions::areas::templates::template_id;
+use podnest_actions::{areas::templates::template_id, testing::Team};
+use podnest_api::{EngineClient, app};
+use podnest_core::Config;
 use podnest_db::{
     Db,
     entities::templates,
@@ -11,6 +13,8 @@ use podnest_db::{
     testing::both,
 };
 use serde_json::{Value, json};
+
+const COMPOSE: &str = "services:\n  app:\n    image: app:1.2\n    environment: [KEY]\n";
 
 async fn add(db: &Db, slug: &str, name: &str, category: &str) {
     let definition = json!({
@@ -26,7 +30,7 @@ async fn add(db: &Db, slug: &str, name: &str, category: &str) {
             { "name": "ZONE", "make": "input", "value": "UTC" },
         ],
         "web": [{ "service": "app", "port": 80, "domain": "HOST" }],
-        "compose": "services:\n  app:\n    image: app:1.2\n",
+        "compose": COMPOSE,
     });
     let tx = db.begin_write().await.unwrap();
     templates::Entity::insert(templates::ActiveModel {
@@ -91,7 +95,7 @@ async fn a_template_says_what_it_asks_for() {
         let member = web.session(&team.member).await;
         let one = web.call(&member, "GET /templates/ghost", Value::Null).await.is(200);
         assert_eq!(one["license"], "MIT");
-        assert_eq!(one["compose"], "services:\n  app:\n    image: app:1.2\n");
+        assert_eq!(one["compose"], COMPOSE);
         assert_eq!(
             one["variables"],
             json!([
@@ -101,6 +105,80 @@ async fn a_template_says_what_it_asks_for() {
             ])
         );
         web.call(&member, "GET /templates/nothing", Value::Null).await.fails(404, "not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_template_is_installed_and_updated() {
+    both(|db| async move {
+        let (mut web, team) = Web::with_team(db.clone()).await;
+        add(&db, "ghost", "Ghost", "cms").await;
+        let admin = web.session(&team.admin).await;
+        let project = web.new_project(&admin, &team, "Shop").await;
+        let line = format!("GET /environments?project_id={project}");
+        let all = web.call(&admin, &line, Value::Null).await.is(200);
+        let environment = all["items"][0]["id"].as_str().unwrap().to_owned();
+        let install = "POST /templates/ghost/install";
+        let new = json!({ "environment_id": environment, "name": "Blog" });
+
+        let with_domain = web.router.clone();
+        let config = Config { apps_domain: None, ..common::config(web.folder.path()) };
+        let engine = EngineClient::new(&config.engine_socket);
+        web.router = app(web.cx.clone(), engine, &config).0;
+        let answer = web.call(&admin, install, new.clone()).await;
+        assert!(answer.fails(409, "conflict").contains("no domain for its apps"));
+        web.router = with_domain;
+
+        let answer = web.call(&admin, install, new.clone()).await;
+        assert_eq!(answer.fails(400, "invalid"), "Please fill in: MAIL.");
+        let mut new = new;
+        new["variables"] = json!({ "MAIL": "me@example.com" });
+        let plan = web.call(&admin, &format!("{install}?plan=true"), new.clone()).await.is(200);
+        assert!(plan.to_string().contains("blog.apps.example.com"), "{plan}");
+
+        let done = web.call(&admin, install, new).await.is(200);
+        assert_eq!(done["made"]["KEY"].as_str().unwrap().len(), 32);
+        assert_eq!(done["made"].as_object().unwrap().len(), 1);
+        let id = done["id"].as_str().unwrap();
+        // It is shown only that once.
+        for line in [format!("GET /services/{id}"), format!("GET /services/{id}/env-vars")] {
+            let text = web.call(&admin, &line, Value::Null).await.is(200).to_string();
+            assert!(!text.contains(done["made"]["KEY"].as_str().unwrap()), "{text}");
+        }
+        let update = format!("POST /services/{id}/update");
+        let busy = web.call(&admin, &update, Value::Null).await.fails(409, "conflict");
+        assert_eq!(busy, "It is still being installed or updated.");
+        let line = format!("PATCH /services/{id}");
+        web.call(&admin, &line, json!({ "settings": {} })).await.fails(400, "invalid");
+        web.call(&admin, &line, json!({ "name": "News" })).await.is(200);
+        let service = web.call(&admin, &format!("GET /services/{id}"), Value::Null).await.is(200);
+        assert_eq!((&service["name"], &service["version"]), (&json!("News"), &json!("1.2")));
+        assert_eq!(service["url"], "https://blog.apps.example.com");
+        assert_eq!(service["settings"]["template"], "ghost");
+        assert_eq!(service["settings"]["total_memory_mb"], 1024);
+        // Strangers get the same answer as for one that does not exist, whatever kind it is.
+        let stranger = web.session(&Team::add(&web.cx, "other").await.owner).await;
+        let git = json!({ "kind": "git", "repo": "https://example.com/a.git" });
+        let app = json!({ "environment_id": environment, "kind": "app", "name": "App",
+            "source": git });
+        let app = web.call(&admin, "POST /services", app).await.is(200);
+        for (method, end) in [("PATCH", ""), ("DELETE", ""), ("POST", "/update")] {
+            let mut answers = Vec::new();
+            for id in [id, app["id"].as_str().unwrap(), "svc_none"] {
+                let line = format!("{method} /services/{id}{end}");
+                let answer = web.call(&stranger, &line, json!({ "name": "Mine" })).await;
+                answers.push((answer.status, answer.text));
+            }
+            assert_eq!(answers[0].0, 404);
+            assert!(answers.iter().all(|one| *one == answers[2]), "{method} {end}: {answers:?}");
+        }
+        web.call(&admin, &format!("DELETE /services/{id}"), Value::Null).await.is(200);
+        web.call(&admin, &update, Value::Null).await.fails(404, "not_found");
+        let member = web.session(&team.member).await;
+        web.call(&member, "POST /services/svc_none/update", Value::Null)
+            .await
+            .fails(404, "not_found");
     })
     .await;
 }

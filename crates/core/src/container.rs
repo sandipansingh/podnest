@@ -16,6 +16,9 @@ pub struct ContainerSpec {
     pub command: Option<Vec<String>>,
     /// Decides the network. Containers of different environments cannot reach each other.
     pub environment_id: String,
+    /// Gives it no network at all, so that it reaches nothing and nothing reaches it, not even in
+    /// its own environment. It must have no `aliases` and no `ports`.
+    pub offline: bool,
     /// Extra names it answers to inside its environment's network.
     pub aliases: Vec<String>,
     pub mounts: Vec<Mount>,
@@ -71,6 +74,9 @@ pub struct Extras {
     pub stop_seconds: Option<u32>,
     /// With `restart`: not after it ended well.
     pub only_after_failure: bool,
+    /// The IDs of NVIDIA cards that it may use, such as `GPU-18a3e86f-…`. Set them only for an app
+    /// of the server's own team, because a card gives code a way to the server's kernel.
+    pub gpus: Vec<String>,
 }
 
 /// A file or folder of a volume, which must be there already.
@@ -91,6 +97,27 @@ pub struct HealthTest {
     pub timeout_ms: u64,
     pub start_ms: u64,
     pub retries: u32,
+}
+
+/// A command for inside a container.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ContainerCommand {
+    /// The program and its arguments. Never put a secret here: everyone on the server can read the
+    /// arguments of a running program, and Docker writes them to its events.
+    pub args: Vec<String>,
+    /// Here is the place for secrets.
+    pub env: BTreeMap<String, Secret>,
+}
+
+impl ContainerCommand {
+    pub fn new<T: Into<String>>(args: impl IntoIterator<Item = T>) -> Self {
+        Self { args: args.into_iter().map(Into::into).collect(), env: BTreeMap::new() }
+    }
+
+    pub fn env(mut self, name: &str, value: impl Into<Secret>) -> Self {
+        self.env.insert(name.to_owned(), value.into());
+        self
+    }
 }
 
 /// A TCP port of a container that is opened on all addresses of the server.

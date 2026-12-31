@@ -3,7 +3,9 @@
 use std::{path::Path, process::Command, sync::Arc, time::Duration};
 
 use podnest_actions::areas::databases::password_place;
-use podnest_core::{Config, ContainerSpec, Secret, SecretBox, new_id};
+use podnest_core::{
+    Config, ContainerCommand, ContainerSpec, Error, Result as Answer, Secret, SecretBox, new_id,
+};
 use podnest_db::{
     Db,
     entities::{
@@ -17,6 +19,7 @@ use podnest_db::{
 use podnest_engine::{
     databases::Databases,
     host::{ENVIRONMENT, Host, LocalHost},
+    monitoring::Hosts,
 };
 use podnest_integrations::{
     Label, Provider,
@@ -172,11 +175,11 @@ inventory::submit! {
 struct Strict(Box<dyn DatabaseEngine>);
 
 impl Strict {
-    fn query(db: &DbSpec, sql: &str) -> Vec<String> {
-        let script = r#"PGPASSWORD="$1" exec psql -Xq -h "$(hostname -i)" -U "$2" -d "$3" -c "$4""#;
-        ["sh", "-c", script, "query", db.password.expose(), &db.username, &db.database, sql]
-            .map(String::from)
-            .into()
+    fn query(db: &DbSpec, sql: &str) -> ContainerCommand {
+        let script = r#"printf '%s' "$SQL" | psql -Xq -h "$(hostname -i)" -U "$1" -d "$2""#;
+        ContainerCommand::new(["sh", "-c", script, "query", &db.username, &db.database])
+            .env("PGPASSWORD", db.password.clone())
+            .env("SQL", sql)
     }
 }
 
@@ -193,20 +196,20 @@ impl DatabaseEngine for Strict {
     fn container(&self, db: &DbSpec) -> podnest_core::Result<ContainerSpec> {
         self.0.container(db)
     }
-    fn ready(&self, db: &DbSpec) -> Vec<String> {
+    fn ready(&self, db: &DbSpec) -> ContainerCommand {
         Self::query(db, "SELECT 1")
     }
-    fn dump(&self, db: &DbSpec) -> Vec<String> {
+    fn dump(&self, db: &DbSpec) -> ContainerCommand {
         self.0.dump(db)
     }
-    fn restore(&self, db: &DbSpec) -> Vec<String> {
+    fn restore(&self, db: &DbSpec) -> ContainerCommand {
         self.0.restore(db)
     }
-    fn check(&self, db: &DbSpec) -> Vec<String> {
+    fn check(&self, db: &DbSpec) -> ContainerCommand {
         self.0.check(db)
     }
-    fn set_password(&self, db: &DbSpec, new: &Secret) -> Vec<String> {
-        Self::query(db, self.0.set_password(db, new).last().unwrap())
+    fn set_password(&self, db: &DbSpec, new: &Secret) -> ContainerCommand {
+        Self::query(db, self.0.set_password(db, new).env["PODNEST_SQL"].expose())
     }
     fn url(&self, db: &DbSpec) -> Secret {
         self.0.url(db)
@@ -516,6 +519,36 @@ async fn closing_always_closes() {
 }
 
 #[tokio::test]
+async fn closing_also_closes_a_database_that_keeps_crashing() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.open_to_internet(free_port(), false).await;
+        shop.apply().await.unwrap();
+        let break_it = r#"rm "$PGDATA/global/pg_control"; kill -QUIT 1"#;
+        docker(&["exec", &shop.name, "sh", "-c", break_it]).ok();
+        let start = Instant::now();
+        while shop.host.state(&shop.name).await.unwrap().unwrap().restarts < 2 {
+            assert!(start.elapsed() < Duration::from_secs(60), "it does not crash");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        while shop.container().await.is_some() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        let image = "postgres:there-is-no-such-tag";
+        shop.settings(json!({ "memory_mb": 512, "image": image })).await;
+        let tx = shop.db.begin_write().await.unwrap();
+        let mut row = shop.row().await.into_active_model();
+        row.public_port = Set(None);
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        shop.apply().await.unwrap_err();
+        assert!(shop.host.state(&shop.name).await.unwrap().is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_database_keeps_its_data() {
     both(|db| async move {
         let shop = Shop::new(db, &POSTGRES).await;
@@ -596,7 +629,7 @@ async fn interrupt_password_change(db: Db, remove: bool) {
     // engine was killed after the database had changed it and before that was saved.
     let open = shop.databases.open(&shop.service).await.unwrap();
     let command = open.engine.set_password(&open.spec, &Secret::from(SECOND));
-    assert_eq!(shop.host.exec(&shop.name, &command).await.unwrap().exit_code, 0);
+    assert_eq!(shop.host.exec_with(&shop.name, &command).await.unwrap().exit_code, 0);
     shop.read(FIRST).await.unwrap_err();
     if remove {
         docker(&["rm", "-f", &shop.name]).unwrap();
@@ -702,6 +735,16 @@ async fn an_unknown_service_is_not_found() {
     .await;
 }
 
+/// Knows the server of the database, and no other.
+struct OneServer(Arc<LocalHost>);
+
+#[async_trait::async_trait]
+impl Hosts for OneServer {
+    async fn host(&self, server_id: &str) -> Answer<Arc<dyn Host>> {
+        if server_id == "srv_b" { Ok(self.0.clone()) } else { Err(Error::not_found("server")) }
+    }
+}
+
 /// An open tunnel, or the refusal.
 async fn tunnel(socket: &Path, path: &str) -> Result<UnixStream, String> {
     let mut stream = UnixStream::connect(socket).await.unwrap();
@@ -745,6 +788,42 @@ fn greet(sample: &Sample, port: u16, ca: &str) {
     assert!(text.contains("Verify return code: 0 (ok)"), "{text}{error}");
 }
 
+/// Signs in from outside, once through the server's own address and once through 127.0.0.1, which
+/// Docker treats differently.
+#[tokio::test]
+async fn postgres_refuses_plain_connections_from_outside() {
+    let own = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    // It sends nothing, and only asks Linux which address it would use.
+    own.connect("192.0.2.1:9").unwrap();
+    let own = own.local_addr().unwrap().ip().to_string();
+    for image in ["postgres:17-alpine", "postgres:17"] {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("podnest.db");
+        let db = Db::connect(&format!("sqlite://{}", file.display())).await.unwrap();
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.settings(json!({ "memory_mb": 512, "image": image })).await;
+        let port = free_port();
+        shop.open_to_internet(port, true).await;
+        shop.apply().await.unwrap();
+        let sign_in = |network: &str, address: &str, mode: &str| {
+            let password = format!("PGPASSWORD={FIRST}");
+            let url = format!("postgres://shop@{address}:{port}/shop?sslmode={mode}");
+            let sql = "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()";
+            let run = ["run", "--rm", "--network", network, "-e", &password, POSTGRES.image];
+            docker(&[&run[..], &["psql", "-XAt", &url, "-c", sql]].concat())
+        };
+        for (network, address) in [("host", "127.0.0.1"), ("host", &*own), ("bridge", &*own)] {
+            let encrypted = sign_in(network, address, "require");
+            assert_eq!(encrypted.unwrap(), "t", "{network} {address}");
+            let plain = sign_in(network, address, "disable").unwrap_err();
+            assert!(plain.contains("pg_hba.conf"), "{network} {address}: {plain}");
+        }
+        // Apps inside go on as before.
+        shop.write(FIRST).await;
+        assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+    }
+}
+
 /// A port that is taken must not cost the database its running container.
 #[tokio::test]
 async fn a_taken_port_leaves_the_database_running() {
@@ -753,6 +832,12 @@ async fn a_taken_port_leaves_the_database_running() {
         shop.apply().await.unwrap();
         shop.write(FIRST).await;
         let first = shop.container().await.unwrap();
+        // As a database called "port shop" is named.
+        let similar = format!("port-{}", shop.name);
+        let managed = "dev.podnest.managed=true";
+        let sleep = ["busybox:1.37", "sleep", "300"];
+        docker(&[&["run", "-d", "--name", &similar, "--label", managed][..], &sleep].concat())
+            .unwrap();
         let other = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
         let port = other.local_addr().unwrap().port();
         shop.open_to_internet(port, true).await;
@@ -767,10 +852,60 @@ async fn a_taken_port_leaves_the_database_running() {
         shop.settings(json!({ "memory_mb": 300 })).await;
         shop.apply().await.unwrap();
         assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
-        let left = docker(&["ps", "-aq", "--filter", &format!("name=port-{}", shop.name)]);
-        assert_eq!(left.unwrap(), "");
+        let left = docker(&["ps", "--format", "{{.Names}}", "--filter", "name=^port"]).unwrap();
+        docker(&["rm", "-f", &similar]).ok();
+        let left: Vec<&str> = left.lines().filter(|name| name.ends_with(&*shop.name)).collect();
+        assert_eq!(left, [&similar]);
     })
     .await;
+}
+
+/// Sees what others on the server can see of a container: Docker's events, and the arguments of the
+/// programs that run in it.
+struct Neighbour {
+    events: std::process::Child,
+    programs: std::thread::JoinHandle<Vec<(String, String)>>,
+    stop: CancellationToken,
+}
+
+impl Neighbour {
+    fn of(container: &str) -> Self {
+        let events = Command::new("docker")
+            .args(["events", "--filter", &format!("container={container}")])
+            .stdout(std::process::Stdio::piped())
+            .spawn();
+        let stop = CancellationToken::new();
+        let stopped = stop.clone();
+        let programs = std::thread::spawn(move || {
+            let mut seen = std::collections::BTreeSet::new();
+            while !stopped.is_cancelled() {
+                for program in std::fs::read_dir("/proc").unwrap().flatten() {
+                    let read = |file| std::fs::read(program.path().join(file)).unwrap_or_default();
+                    let group = String::from_utf8_lossy(&read("cgroup")).into_owned();
+                    if group.contains("docker") {
+                        let args = String::from_utf8_lossy(&read("cmdline")).replace('\0', " ");
+                        seen.insert((group, args));
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            seen.into_iter().collect()
+        });
+        Self { events: events.unwrap(), programs, stop }
+    }
+
+    /// Everything seen: the events, and the programs of the containers in them.
+    fn tell(mut self) -> (String, Vec<String>) {
+        self.stop.cancel();
+        self.events.kill().unwrap();
+        let events = self.events.wait_with_output().unwrap().stdout;
+        let events = String::from_utf8(events).unwrap();
+        let is_id = |word: &&str| word.len() == 64 && word.bytes().all(|b| b.is_ascii_hexdigit());
+        let ids: Vec<_> = events.split_whitespace().filter(is_id).collect();
+        let mut programs = self.programs.join().unwrap();
+        programs.retain(|(group, _)| ids.iter().any(|id| group.contains(id)));
+        (events, programs.into_iter().map(|(_, args)| args).collect())
+    }
 }
 
 async fn whole_life(sample: &'static Sample) {
@@ -778,6 +913,7 @@ async fn whole_life(sample: &'static Sample) {
     let file = folder.path().join("podnest.db");
     let db = Db::connect(&format!("sqlite://{}", file.display())).await.unwrap();
     let shop = Shop::new(db, sample).await;
+    let neighbour = Neighbour::of(&shop.name);
     shop.apply().await.unwrap();
     shop.write(FIRST).await;
     let first = shop.container().await.unwrap();
@@ -802,7 +938,7 @@ async fn whole_life(sample: &'static Sample) {
     shop.ask_for_password(FIRST).await;
     let open = shop.databases.open(&shop.service).await.unwrap();
     let command = open.engine.set_password(&open.spec, &Secret::from(FIRST));
-    assert_eq!(shop.host.exec(&shop.name, &command).await.unwrap().exit_code, 0);
+    assert_eq!(shop.host.exec_with(&shop.name, &command).await.unwrap().exit_code, 0);
     let repaired = shop.databases.repair(&shop.server).await.unwrap();
     assert!(repaired.failed.is_empty(), "{repaired:?}");
     assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
@@ -826,14 +962,52 @@ async fn whole_life(sample: &'static Sample) {
     // Apps go on as before.
     assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
 
+    let open = shop.databases.open(&shop.service).await.unwrap();
+    let mut copy = Vec::new();
+    let dump = open.engine.dump(&open.spec);
+    let mut read = shop.host.exec_stream_with(&shop.name, &dump, None).await.unwrap();
+    read.read_to_end(&mut copy).await.unwrap();
+    let input: podnest_engine::host::BoxRead = Box::pin(std::io::Cursor::new(copy));
+    let restore = open.engine.restore(&open.spec);
+    let mut read = shop.host.exec_stream_with(&shop.name, &restore, Some(input)).await.unwrap();
+    read.read_to_end(&mut Vec::new()).await.unwrap();
+    // Some restart to take the copy, and until then the old one answers.
+    let ready = open.engine.ready(&open.spec);
+    for _ in 0..300 {
+        if shop.host.exec_with(&shop.name, &ready).await.is_ok_and(|out| out.exit_code == 0) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let check = open.engine.check(&open.spec);
+    assert_eq!(shop.host.exec_with(&shop.name, &check).await.unwrap().exit_code, 0);
+    assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+
+    let (events, programs) = neighbour.tell();
+    assert!(events.contains("exec_create"), "{events}");
+    assert!(!programs.is_empty());
+    let url = url::Url::parse(open.engine.url(&open.spec).expose()).unwrap();
+    let token = url.query_pairs().find(|(name, _)| name == "authToken");
+    let mut secrets = vec![FIRST.to_owned(), SECOND.to_owned(), SECOND.replace('\'', "''")];
+    secrets.extend(token.map(|(_, token)| token.into_owned()));
+    for secret in &secrets {
+        assert!(!events.contains(secret), "a secret is in Docker's events");
+        let shown = programs.iter().find(|args| args.contains(secret));
+        assert_eq!(shown, None, "a secret is in the arguments of a program");
+    }
+
     let socket = folder.path().join("engine.sock");
     let listener = UnixListener::bind(&socket).unwrap();
-    let routes = podnest_engine::databases::tunnel::routes(shop.host.clone(), Default::default());
+    let routes = podnest_engine::databases::tunnel::routes(
+        Arc::new(OneServer(shop.host.clone())),
+        Default::default(),
+    );
     tokio::spawn(axum::serve(listener, routes).into_future());
     let Shop { service, name, environment, .. } = &shop;
     let port = open.engine.port();
-    let path =
-        format!("/databases/{service}/tunnel?name={name}&environment_id={environment}&port={port}");
+    let path = format!(
+        "/servers/srv_b/databases/{service}/tunnel?name={name}&environment_id={environment}&port={port}"
+    );
     tunnel(&socket, &path).await.unwrap();
 }
 
@@ -871,11 +1045,16 @@ async fn a_tunnel_reaches(sample: &'static Sample) {
     let socket = folder.path().join("engine.sock");
     let listener = UnixListener::bind(&socket).unwrap();
     let stop = CancellationToken::new();
-    let routes = podnest_engine::databases::tunnel::routes(shop.host.clone(), stop.clone());
+    let routes = podnest_engine::databases::tunnel::routes(
+        Arc::new(OneServer(shop.host.clone())),
+        stop.clone(),
+    );
     tokio::spawn(axum::serve(listener, routes).into_future());
     let path = |environment: &str, port: u16| {
         let Shop { service, name, .. } = &shop;
-        format!("/databases/{service}/tunnel?name={name}&environment_id={environment}&port={port}")
+        format!(
+            "/servers/srv_b/databases/{service}/tunnel?name={name}&environment_id={environment}&port={port}"
+        )
     };
     let right = path(&shop.environment, 5432);
 
@@ -919,6 +1098,9 @@ async fn a_tunnel_reaches(sample: &'static Sample) {
     assert!(refusal.contains(" 404 ") && refusal.contains("not_found"), "{refusal}");
     let refusal = tunnel(&socket, &path(&shop.environment, 5433)).await.unwrap_err();
     assert!(refusal.contains(" 409 ") && refusal.contains("does not answer"), "{refusal}");
+
+    let refusal = tunnel(&socket, &right.replace("srv_b", "srv_a")).await.unwrap_err();
+    assert!(refusal.contains(" 404 ") && refusal.contains("not_found"), "{refusal}");
 
     // engine can stop although somebody is connected.
     let mut open = tunnel(&socket, &right).await.unwrap();

@@ -1,7 +1,7 @@
 {
   "slug": "mattermost",
   "name": "Mattermost",
-  "description": "Mattermost is a team chat platform and an alternative to Slack. Self-host it on your own server with Dokploy, which deploys Mattermost as a Docker Compose service in a few clicks.",
+  "description": "Mattermost is a team chat platform and an alternative to Slack.",
   "category": "chat",
   "tags": [
     "chat",

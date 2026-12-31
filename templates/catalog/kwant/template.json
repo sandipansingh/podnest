@@ -39,7 +39,7 @@
     },
     {
       "name": "KWNT_SIGNIN_HINT",
-      "value": "Copy KWNT_API_TOKEN from this service's Environment tab in Dokploy."
+      "value": "Use the api_token that Podnest showed when this service was installed."
     }
   ],
   "web": [
@@ -50,5 +50,6 @@
       "path": "/"
     }
   ],
-  "files": []
+  "files": [],
+  "fixed": true
 }

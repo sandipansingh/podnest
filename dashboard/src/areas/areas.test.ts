@@ -14,6 +14,14 @@ test('every folder exports a valid area', () => {
   }
 })
 
+test('every link in the menus has an icon, and a group in the settings', () => {
+  for (const { nav, icon, group, path } of areas) {
+    if (nav === 'none') continue
+    expect(icon, path).toBeTruthy()
+    if (nav === 'settings') expect(group, path).toBeTruthy()
+  }
+})
+
 test('no two pages share a path', () => {
   const paths = pages.map((page) => page.path)
   expect(new Set(paths).size).toBe(paths.length)

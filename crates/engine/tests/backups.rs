@@ -1,5 +1,8 @@
 //! Backups with a real Docker and real databases. Everything a test makes is removed when it ends.
 
+#[path = "backups/verify.rs"]
+mod verify;
+
 use std::{fs, path::PathBuf, process::Command, sync::Arc, time::Duration};
 
 use podnest_actions::{
@@ -12,7 +15,7 @@ use podnest_actions::{
     run,
     testing::Team,
 };
-use podnest_core::{Config, ContainerSpec, Result, Secret, new_id};
+use podnest_core::{Config, ContainerCommand, ContainerSpec, Result, Secret, new_id};
 use podnest_db::{
     Db,
     entities::{backup_plans, backups, databases as database_rows, environments, jobs, services},
@@ -165,22 +168,22 @@ impl DatabaseEngine for Fragile {
     fn container(&self, db: &DbSpec) -> Result<ContainerSpec> {
         self.0.container(db)
     }
-    fn ready(&self, db: &DbSpec) -> Vec<String> {
+    fn ready(&self, db: &DbSpec) -> ContainerCommand {
         self.0.ready(db)
     }
-    fn dump(&self, db: &DbSpec) -> Vec<String> {
+    fn dump(&self, db: &DbSpec) -> ContainerCommand {
         self.0.dump(db)
     }
-    fn restore(&self, db: &DbSpec) -> Vec<String> {
-        let mut command =
-            ["sh", "-c", BREAK, "break", &db.username, &db.database].map(String::from).to_vec();
-        command.extend(self.0.restore(db));
+    fn restore(&self, db: &DbSpec) -> ContainerCommand {
+        let mut command = self.0.restore(db);
+        let first = ["sh", "-c", BREAK, "break", &db.username, &db.database].map(String::from);
+        command.args.splice(0..0, first);
         command
     }
-    fn check(&self, db: &DbSpec) -> Vec<String> {
+    fn check(&self, db: &DbSpec) -> ContainerCommand {
         self.0.check(db)
     }
-    fn set_password(&self, db: &DbSpec, new: &Secret) -> Vec<String> {
+    fn set_password(&self, db: &DbSpec, new: &Secret) -> ContainerCommand {
         self.0.set_password(db, new)
     }
     fn url(&self, db: &DbSpec) -> Secret {
@@ -241,6 +244,8 @@ impl Shop {
             server_id: LOCAL_SERVER.into(),
             name,
             engine: sample.engine.into(),
+            // Long, because a short name can turn up in an encrypted file by chance.
+            username: Some("shop_owner".into()),
             password: Some(Secret::from(PASSWORD)),
             ..Default::default()
         };
@@ -313,7 +318,7 @@ impl Shop {
         let (cx, mut last) = (&self.engine.cx, None);
         loop {
             let mut claimed = None;
-            for kind in [JobKind::Backup, JobKind::Restore] {
+            for kind in [JobKind::Backup, JobKind::Restore, JobKind::Verify] {
                 if claimed.is_none() {
                     let worker = &self.engine.worker;
                     claimed = queue::claim(&cx.db, &*cx.clock, worker, LOCAL_SERVER, kind, 9)
@@ -322,14 +327,14 @@ impl Shop {
                 }
             }
             let Some(job) = claimed else { return last };
-            let id = job.id.clone();
+            let (id, tries) = (job.id.clone(), job.tries);
             let handler = inventory::iter::<Handler>
                 .into_iter()
                 .find(|one| one.kind == job.kind && job.payload["handler"] == one.name)
                 .expect("a handler");
             let done = (handler.run)(self.engine.clone(), job, CancellationToken::new()).await;
             last = done.err().map(|error| error.public_message());
-            queue::finish(&cx.db, &*cx.clock, &id, &self.engine.worker, last.clone())
+            queue::finish(&cx.db, &*cx.clock, &id, &self.engine.worker, tries, last.clone())
                 .await
                 .unwrap();
         }

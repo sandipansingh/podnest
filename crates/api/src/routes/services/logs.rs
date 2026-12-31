@@ -1,4 +1,4 @@
-//! The log of an app, from the container that visitors see.
+//! The log of an app, from the container that visitors see, or of one service of a Compose project.
 
 use std::{
     pin::Pin,
@@ -15,14 +15,21 @@ use axum::{
 };
 use futures_util::{Stream, StreamExt, stream};
 use podnest_actions::areas::{
+    compose::StackSettings,
     deploys::{Hidden, hidden_of_deploy},
     services::Found,
 };
 use podnest_core::{Error, LogLine, OrInternal, Result};
-use podnest_db::kinds::ServiceKind;
+use podnest_db::{
+    entities::{deploys, services},
+    kinds::{DeployState, ServiceKind},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
+};
+use serde::Deserialize;
 use tokio::time::{sleep, timeout};
+use utoipa::IntoParams;
 
-use crate::{ApiError, AppState, Caller};
+use crate::{ApiError, AppState, Caller, Query};
 
 const FIRST_LINES: u32 = 1000;
 /// How soon a new version is followed, or a container that was away.
@@ -30,31 +37,44 @@ const LOOK_EVERY: Duration = Duration::from_secs(2);
 /// Someone who may not read the log any more must not go on reading it.
 const ASK_AGAIN_EVERY: Duration = Duration::from_secs(15);
 
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct Which {
+    /// Only for a Compose project, and needed there: the name of the service in its file
+    service: Option<String>,
+}
+
 /// The log of an app as it is written
 ///
 /// Server-sent events, each with a `LogLine` and an `id`. It starts with about the last 1,000
 /// lines, or after the one in `Last-Event-ID`, and goes on with the next version after a deploy.
 #[utoipa::path(get, path = "/services/{id}/logs", operation_id = "get_services_id_logs",
-    params(("id" = String, Path)),
+    params(("id" = String, Path), Which),
     responses((status = 200, body = LogLine, content_type = "text/event-stream")))]
 pub async fn logs(
     State(state): State<AppState>,
     caller: Caller,
     Path(id): Path<String>,
+    Query(which): Query<Which>,
     parts: Parts,
 ) -> Result<Sse<impl Stream<Item = Result<Event>>>, ApiError> {
     let place = parts.headers.get("last-event-id");
     let place = place.and_then(|id| Position::read(id.to_str().ok()?)).unwrap_or_default();
     let found = Found::find_active(state.cx.db.read(), &id).await?;
     caller.require("logs.read", &found.target())?;
-    if found.service.kind != ServiceKind::App {
-        return Err(Error::NotBuiltYet.into());
-    }
+    let part = match found.service.kind {
+        ServiceKind::App => None,
+        ServiceKind::Compose | ServiceKind::Template => {
+            Some(which.service.ok_or_else(|| choose_one(&state, &found.service))?)
+        }
+        ServiceKind::Database => return Err(Error::NotBuiltYet.into()),
+    };
     let mut log = Log {
         state,
         parts,
         id,
-        source: found.service.slug,
+        source: part.clone().unwrap_or(found.service.slug),
+        part,
         server_id: found.service.server_id,
         place,
         lines: None,
@@ -62,7 +82,7 @@ pub async fn logs(
         looked: Instant::now(),
     };
     // A person learns at once that engine does not answer. Later, it may only be restarting.
-    log.open(found.service.live_deploy_id).await?;
+    log.open(log.container(found.service.live_deploy_id)).await?;
 
     let events = stream::unfold(Some(log), |log| async move {
         let mut log = log?;
@@ -80,10 +100,19 @@ pub async fn logs(
     Ok(Sse::new(events).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))))
 }
 
-/// Where a reader is: how many lines of one moment they have, in the log of one deploy.
+fn choose_one(state: &AppState, service: &services::Model) -> Error {
+    let settings = StackSettings::read(&service.settings.0);
+    let names = settings.and_then(|settings| settings.names(&state.cx, &service.id));
+    let names = names.unwrap_or_default();
+    let which = if names.is_empty() { String::new() } else { format!(": {}", names.join(", ")) };
+    Error::invalid("service", format!("Choose one of the services in the Compose file{which}."))
+}
+
+/// Where a reader is: how many lines of one moment they have, in the log of one container.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Position {
-    deploy: String,
+    /// An app's has the ID of its deploy. One of a project is the same in every version.
+    container: String,
     at_ms: i64,
     count: usize,
 }
@@ -92,7 +121,7 @@ impl Position {
     fn read(id: &str) -> Option<Self> {
         let mut parts = id.split('.');
         let place = Self {
-            deploy: parts.next()?.to_owned(),
+            container: parts.next()?.to_owned(),
             at_ms: parts.next()?.parse().ok()?,
             count: parts.next()?.parse().ok()?,
         };
@@ -100,7 +129,7 @@ impl Position {
     }
 
     fn id(&self) -> String {
-        format!("{}.{}.{}", self.deploy, self.at_ms, self.count)
+        format!("{}.{}.{}", self.container, self.at_ms, self.count)
     }
 
     fn add(&mut self, line: &LogLine) {
@@ -119,7 +148,7 @@ struct Lines {
     /// How many lines of the moment in `place` the reader has already.
     skip: usize,
     /// The secret values that this version was started with.
-    hidden: Hidden,
+    hidden: Vec<Hidden>,
 }
 
 struct Log {
@@ -127,6 +156,8 @@ struct Log {
     parts: Parts,
     /// The service.
     id: String,
+    /// The name in the Compose file, for one service of a project.
+    part: Option<String>,
     /// The name people know, instead of the container's.
     source: String,
     server_id: String,
@@ -148,9 +179,9 @@ impl Log {
             }
             if self.looked.elapsed() >= LOOK_EVERY {
                 let service = self.find().await?.service;
-                let live = service.live_deploy_id;
+                let live = self.container(service.live_deploy_id);
                 self.server_id = service.server_id;
-                let same = live.as_ref().is_none_or(|live| *live == self.place.deploy);
+                let same = live.as_ref().is_none_or(|live| *live == self.place.container);
                 if (self.lines.is_none() || !same)
                     && let Err(error) = self.open(live).await
                 {
@@ -172,7 +203,9 @@ impl Log {
                     lines.skip = 0;
                     self.place.add(&line);
                     line.source.clone_from(&self.source);
-                    line.text = lines.hidden.hide(&line.text);
+                    for hidden in &lines.hidden {
+                        line.text = hidden.hide(&line.text);
+                    }
                     return Event::default().id(self.place.id()).json_data(line).internal();
                 }
                 Ok(end) => {
@@ -181,8 +214,8 @@ impl Log {
                     // The new lines, right after the old ones. If the container stopped or engine
                     // is away, the next look tries again.
                     if old && end.is_none() {
-                        let deploy = self.place.deploy.clone();
-                        if let Err(error) = self.open(Some(deploy)).await {
+                        let container = self.place.container.clone();
+                        if let Err(error) = self.open(Some(container)).await {
                             tracing::debug!("the log of {} waits: {error}", self.id);
                         }
                     }
@@ -195,23 +228,59 @@ impl Log {
         Found::find_active(self.state.cx.db.read(), &self.id).await
     }
 
-    /// Goes on where the reader is, or starts with the last lines of another deploy. Without a
-    /// container there is nothing to read yet.
-    async fn open(&mut self, live: Option<String>) -> Result<()> {
+    /// What to read, if something is live.
+    fn container(&self, live_deploy_id: Option<String>) -> Option<String> {
+        live_deploy_id.map(|live| match &self.part {
+            Some(part) => format!("{}-{part}", self.id),
+            None => live,
+        })
+    }
+
+    async fn hidden(&mut self, container: &str) -> Result<Vec<Hidden>> {
+        let cx = &self.state.cx;
+        if self.part.is_none() {
+            return Ok(vec![hidden_of_deploy(cx, container).await?]);
+        }
+        // A container can be of the live version, or already of one that is about to go live or
+        // just failed. So the values of all of these are hidden.
+        let db = cx.db.read();
+        let live = Found::find_active(db, &self.id).await?.service.live_deploy_id;
+        let own = || {
+            deploys::Entity::find()
+                .filter(deploys::Column::ServiceId.eq(&self.id))
+                .order_by_desc(deploys::Column::Number)
+        };
+        let moving = [DeployState::Building, DeployState::Starting, DeployState::Checking];
+        let moving = own().filter(deploys::Column::State.is_in(moving)).all(db).await?;
+        let newest = own().one(db).await?;
+        let mut ids: Vec<_> = moving.into_iter().chain(newest).map(|deploy| deploy.id).collect();
+        ids.extend(live);
+        ids.sort();
+        ids.dedup();
+        let mut all = Vec::new();
+        for id in ids {
+            all.push(hidden_of_deploy(cx, &id).await?);
+        }
+        Ok(all)
+    }
+
+    /// Goes on where the reader is, or starts with the last lines of another container. Without
+    /// one there is nothing to read yet.
+    async fn open(&mut self, container: Option<String>) -> Result<()> {
         self.lines = None;
-        let Some(live) = live else { return Ok(()) };
+        let Some(container) = container else { return Ok(()) };
         // Without them, no line may be shown.
-        let hidden = hidden_of_deploy(&self.state.cx, &live).await?;
+        let hidden = self.hidden(&container).await?;
         let engine = &self.state.engine;
-        let known = live == self.place.deploy;
+        let known = container == self.place.container;
         let stream: Result<Pin<Box<dyn Stream<Item = _> + Send>>> = if known {
             engine
-                .logs(&self.server_id, &live, self.place.at_ms)
+                .logs(&self.server_id, &container, self.place.at_ms)
                 .await
                 .map(|lines| Box::pin(lines) as _)
         } else {
             engine
-                .last_logs(&self.server_id, &live, FIRST_LINES)
+                .last_logs(&self.server_id, &container, FIRST_LINES)
                 .await
                 .map(|lines| Box::pin(lines) as _)
         };
@@ -221,7 +290,7 @@ impl Log {
             Err(error) => return Err(error),
         };
         if !known {
-            self.place = Position { deploy: live, ..Position::default() };
+            self.place = Position { container, ..Position::default() };
         }
         self.lines = Some(Lines { stream, old: !known, skip: self.place.count, hidden });
         Ok(())
@@ -234,7 +303,7 @@ mod tests {
 
     #[test]
     fn a_position_is_read_back() {
-        let place = Position { deploy: "dep_1".into(), at_ms: 12, count: 3 };
+        let place = Position { container: "dep_1".into(), at_ms: 12, count: 3 };
         assert_eq!(Position::read(&place.id()), Some(place));
         for wrong in ["", "dep_1", "dep_1.x.1", "dep_1.1.1.1"] {
             assert_eq!(Position::read(wrong), None, "{wrong}");

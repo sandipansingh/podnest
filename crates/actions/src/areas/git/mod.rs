@@ -24,7 +24,8 @@ pub const HANDLER: &str = "git.push";
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PushJob {
     pub service_id: String,
-    /// Empty means the repository's main branch.
+    /// Empty means the repository's main branch. A tag is written with its whole name, such as
+    /// `refs/tags/v1`.
     pub branch: Option<String>,
     /// Empty if Podnest looks by itself, without a push it knows of.
     pub commit: Option<String>,
@@ -38,9 +39,36 @@ pub struct PushJob {
 #[derive(Clone, Debug)]
 pub struct Pushed {
     pub repo: String,
+    /// A tag is written with its whole name, such as `refs/tags/v1`.
     pub branch: String,
     pub commit: String,
     pub message: Option<String>,
+}
+
+/// The start of a tag's whole name.
+pub const TAGS: &str = "refs/tags/";
+
+/// Whether a tag fits a pattern, in which `*` is any text and `?` is one character.
+pub fn fits(pattern: &str, tag: &str) -> bool {
+    let (pattern, tag): (Vec<_>, Vec<_>) = (pattern.chars().collect(), tag.chars().collect());
+    let (mut p, mut t) = (0, 0);
+    // The last `*`, and how much of the tag it takes so far.
+    let mut star = None;
+    while t < tag.len() {
+        match pattern.get(p) {
+            Some('*') => {
+                star = Some((p, t));
+                p += 1;
+            }
+            Some(&c) if c == '?' || c == tag[t] => (p, t) = (p + 1, t + 1),
+            _ => {
+                let Some((at, taken)) = star else { return false };
+                star = Some((at, taken + 1));
+                (p, t) = (at + 1, taken + 1);
+            }
+        }
+    }
+    pattern[p..].iter().all(|c| *c == '*')
 }
 
 /// These tell about all branches of a push in one message, but `read_hook` gives only the first. So
@@ -69,8 +97,12 @@ pub async fn received(
         // The hosts do not care about upper and lower case in names.
         let same = source.repo.is_some_and(|repo| repo.eq_ignore_ascii_case(&pushed.repo));
         // Without a branch it is the main one, which only `engine` can find out.
-        let follows = source.branch.as_ref().is_none_or(|branch| *branch == pushed.branch);
-        if !same || !(follows || several) || source.tag_pattern.is_some() {
+        let follows = match (&source.tag_pattern, pushed.branch.strip_prefix(TAGS)) {
+            (Some(pattern), Some(tag)) => fits(pattern, tag),
+            (None, None) => source.branch.as_ref().is_none_or(|branch| *branch == pushed.branch),
+            _ => false,
+        };
+        if !same || !(follows || several) {
             continue;
         }
         let Ok(found) = Found::find_active(cx.db.read(), &source.service_id).await else {

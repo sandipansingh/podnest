@@ -103,10 +103,22 @@ async fn data_comes_back_as_it_was() {
     assert_eq!(docker(&["volume", "ls", "-q", "--filter", &label]), place.volume);
 }
 
+/// Some databases make files that are mostly holes. The copy has no holes, so it needs all of it.
+#[tokio::test]
+async fn the_room_for_a_copy_counts_whole_files_once() {
+    let place = Place::new("10.211.240.192/26").await;
+    let copies = place.copies();
+    let mb = 1024 * 1024;
+    place.sh("truncate -s 300M holes && head -c 5242880 /dev/zero > full && ln full again");
+    let size = copies.size(std::slice::from_ref(&place.volume)).await.unwrap();
+    assert!((305 * mb..306 * mb).contains(&size), "{size}");
+}
+
 #[tokio::test]
 async fn a_service_without_volumes_has_nothing_to_copy() {
     let place = Place::new("10.211.240.64/26").await;
     let copies = place.copies();
+    assert_eq!(copies.size(&[]).await.unwrap(), 0);
     copies.check_room(&[]).await.unwrap();
     copies.save(&[]).await.unwrap();
     copies.put_back(&[]).await.unwrap();

@@ -9,7 +9,9 @@ use std::collections::{HashMap, HashSet};
 
 use futures_util::future::join_all;
 use podnest_actions::areas::{
-    deploys::RUNNING,
+    backups::is_going_back,
+    deploys::{RUNNING, is_stopped},
+    moves::left,
     servers::{OFFLINE, WAITING},
     services::Found,
 };
@@ -24,8 +26,11 @@ use podnest_db::{
 };
 
 use crate::{
-    Engine, compose, deploy,
+    Engine,
+    backups::with_deploy,
+    compose, deploy,
     host::ENVIRONMENT,
+    server_moves,
     sites::live,
     swarm,
     work::{Every, Handler},
@@ -83,12 +88,18 @@ inventory::submit! {
         run: |engine, job, _| Box::pin(async move {
             // The job itself always runs here, but the app's Caddy is on the app's server.
             let id = job.payload["service_id"].as_str().unwrap_or_default();
+            let left = left(engine.cx.db.read(), id).await?;
             let service = services::Entity::find_by_id(id).one(engine.cx.db.read()).await?;
             let server = service.map_or(job.server_id, |service| service.server_id);
             let own = engine.apply_routes(&server).await;
             // A login or a blocked address counts on every server that visitors can come through.
-            swarm::lead_visitors(&engine, id).await?;
-            own
+            let others = swarm::lead_visitors(&engine, id).await;
+            own?;
+            // Those that the app has just left still send visitors to it.
+            for left in left {
+                engine.apply_routes(&left.server_id).await?;
+            }
+            others
         }),
     }
 }
@@ -122,6 +133,7 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
     let mut report =
         RepairReport { failed: give_up(engine, server_id).await?, ..Default::default() };
 
+    with_deploy::end_given_up(engine).await?;
     // The containers first, so that one that goes live in the meantime is not taken for an old one.
     let all = host.list().await?;
     deploy::end_forgotten(engine, &*host, &all).await?;
@@ -140,10 +152,18 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
             continue;
         }
         // A person may have switched since the list was made.
-        let found = Found::find_active(db, &service.id).await?;
-        if found.service.live_deploy_id.as_ref() != Some(&row.id) {
+        let mut found = Found::find_active(db, &service.id).await?;
+        let moved = found.service.server_id != server_id;
+        if (!moved && found.service.live_deploy_id.as_ref() != Some(&row.id))
+            || is_stopped(db, &service.id).await?
+        {
             continue;
         }
+        // Its database is being restored, and nothing may write to it meanwhile.
+        if is_going_back(db, &service.id).await? {
+            continue;
+        }
+        found.service.server_id = server_id.to_owned();
         match deploy::start(engine, &found, row).await {
             Ok(()) => report.started.push(row.id.clone()),
             // The other sites still need their repair.
@@ -163,6 +183,10 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
         match rows.get(name.as_str()) {
             Some(row) if RUNNING.contains(&row.state) => {}
             Some(row) if row.state == DeployState::Ready => {
+                if server_moves::remove_lost(engine, &*host, server_id, row, state).await? {
+                    report.removed.push(name.clone());
+                    continue;
+                }
                 let awake = state.running || state.restarting;
                 if awake && stop_later(engine, row).await? {
                     report.stopped.push(name.clone());
@@ -208,7 +232,9 @@ async fn stop_later(engine: &Engine, row: &deploys::Model) -> Result<bool> {
         .any(|job| job.payload.0["deploy_id"] == *row.id);
     let service = services::Entity::find_by_id(&row.service_id).one(&*tx).await?;
     let Some(service) = service.filter(|_| !decided) else { return Ok(false) };
-    let live = service.live_deploy_id.as_ref() == Some(&row.id) && service.deleted_at.is_none();
+    let live = service.live_deploy_id.as_ref() == Some(&row.id)
+        && service.deleted_at.is_none()
+        && !is_stopped(&*tx, &service.id).await?;
     if live {
         return Ok(false);
     }
@@ -233,8 +259,9 @@ async fn give_up(engine: &Engine, server_id: &str) -> Result<Vec<String>> {
         if service.is_none_or(|service| service.server_id != server_id) {
             continue;
         }
+        // One-click services start with a job of another kind.
         let jobs = jobs::Entity::find()
-            .filter(jobs::Column::Kind.eq(JobKind::Deploy))
+            .filter(jobs::Column::Kind.is_in([JobKind::Deploy, JobKind::Update]))
             .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
             .all(&*tx)
             .await?;

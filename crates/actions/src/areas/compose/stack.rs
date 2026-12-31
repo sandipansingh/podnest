@@ -391,6 +391,13 @@ impl StackSettings {
         let Some(sealed) = &self.sealed else { return Ok(Content::default()) };
         serde_json::from_slice(&cx.secrets.open(sealed, &place(service_id))?).internal()
     }
+
+    /// The services in the file, sorted. Empty if the file is not known yet.
+    pub fn names(&self, cx: &Cx, service_id: &str) -> Result<Vec<String>> {
+        let content = self.open(cx, service_id)?;
+        let project = Project::read(content.compose.expose(), &|_| Some("1".to_owned()));
+        Ok(project.map(|project| project.services.into_keys().collect()).unwrap_or_default())
+    }
 }
 
 fn place(service_id: &str) -> String {

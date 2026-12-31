@@ -1,17 +1,21 @@
 //! Projects, their environments, and tags.
 
+mod compose_files;
 mod copies;
+mod export;
+mod podnest_file;
 mod tags;
 
 use axum::{
     Json,
     extract::{Path, State},
-    http::Method,
 };
 use podnest_actions::{
     Ref, Target,
+    areas::compose_export::ExportProject,
     areas::copies::{ChangeEnvironment, DuplicateEnvironment, DuplicateProject, DuplicateService},
     areas::environments::{CreateEnvironment, DeleteEnvironment, Place, RenameEnvironment},
+    areas::imports::RunImport,
     areas::projects::{CreateProject, DeleteProject, RenameProject},
     areas::tags::{ChangeTag, CreateTag, DeleteTag, SetServiceTags},
 };
@@ -22,14 +26,13 @@ use podnest_db::{
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::routes;
 
 use crate::{
     Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, Places, PlanOnly, Query,
     Routes,
-    later::{self, Id},
+    later::Id,
     list::{Order, PageQuery},
 };
 
@@ -44,14 +47,9 @@ pub fn routes() -> Routes {
         .change::<DuplicateEnvironment>(routes!(copies::environment))
         .change::<DuplicateService>(routes!(copies::service))
         .change::<ChangeEnvironment>(routes!(copies::change_environment))
-        .planned([
-            later::read::<Value>("/projects/{id}/export", "Export for Podnest or Docker Compose"),
-            later::change::<ImportProject, Id>(
-                Method::POST,
-                "/projects/import",
-                "Import an export",
-            ),
-        ])
+        .read(routes!(export::export))
+        .change::<ExportProject>(routes!(compose_files::export_everything))
+        .change::<RunImport>(routes!(export::import))
         .read(routes!(list_environments))
         .read(routes!(read_environment))
         .change::<CreateEnvironment>(routes!(create_environment))
@@ -183,14 +181,6 @@ async fn delete(
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     caller.change(&state, plan, DeleteProject { id }).await
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct ImportProject {
-    pub team_id: String,
-    pub name: Option<String>,
-    /// What `GET /projects/{id}/export` gave.
-    pub export: Value,
 }
 
 #[derive(Debug, Serialize, ToSchema)]

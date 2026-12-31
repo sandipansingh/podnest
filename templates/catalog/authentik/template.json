@@ -1,7 +1,7 @@
 {
   "slug": "authentik",
   "name": "Authentik",
-  "description": "Authentik is an identity provider for single sign-on (SSO) authorization and authentication, with support for SAML, OAuth2, OIDC, and more. Self-host it on your own server with Dokploy, which deploys Authentik as a Docker Compose service in a few clicks.",
+  "description": "Authentik is an identity provider for single sign-on (SSO) authorization and authentication, with support for SAML, OAuth2, OIDC, and more.",
   "category": "authentication",
   "tags": [
     "authentication",

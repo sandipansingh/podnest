@@ -1,9 +1,13 @@
 //! Turns a Dokploy project into what Podnest creates, with a note for everything that is
 //! different here or cannot come over. A note never holds a value of an env var or a password.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
 
 use podnest_actions::areas::{
+    compose::{Stack, Web, project_path},
     databases::Limits,
     imports::{
         Found, FoundDomain, FoundEnvironment, FoundMount, FoundProject, FoundService, FoundVar,
@@ -13,6 +17,7 @@ use podnest_actions::areas::{
 };
 use podnest_core::{Error, Result};
 use podnest_db::kinds::SourceKind;
+use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -113,6 +118,7 @@ pub fn describe(export: &Export) -> Result<Found> {
         found.notes.push("Tags are not brought over.".into());
     }
     Ok(Found {
+        from_podnest: false,
         from: "Dokploy".into(),
         projects: vec![found],
         notes: vec![
@@ -152,11 +158,17 @@ fn service(row: &Row, scopes: &Scopes, room: &mut Room) -> Result<FoundService> 
     found.notes = notes;
     found.old_address = row.owned("appName");
     found.mounts = row.rows("mounts").iter().filter_map(mount).collect();
+    if let What::Compose { stack, source: None, .. } = &mut found.what {
+        stack_files(stack, row, &mut found.mounts);
+    }
     if matches!(found.what, What::App { .. } | What::Compose { .. }) {
         found.env = env(row, scopes, room, &mut found.notes)?;
         found.domains = domains(row, &mut found.notes);
         found.protected = !row.rows("security").is_empty()
-            || row.rows("domains").iter().any(|domain| domain.yes("forwardAuthEnabled"));
+            || row
+                .rows("domains")
+                .iter()
+                .any(|domain| domain.yes("forwardAuthEnabled") || has_rules(domain));
     }
     Ok(found)
 }
@@ -360,20 +372,22 @@ fn source(row: &Row, notes: &mut Vec<String>) -> Option<SourceSpec> {
 /// goes too, because some servers take a token there. An SSH address keeps its user name, which is
 /// needed and no secret.
 pub(in crate::routes::imports) fn without_login(address: &str) -> (String, bool) {
-    let plain = address.split(['?', '#']).next().unwrap_or_default();
-    let (scheme, rest) =
-        plain.split_once("://").map_or(("", plain), |(scheme, rest)| (scheme, rest));
+    let (scheme, rest) = address.split_once("://").unwrap_or(("", address));
     let start = &rest[..rest.find('/').unwrap_or(rest.len())];
-    let port = start.split_once(':').map_or("", |(_, port)| port);
-    let at = match start.find('@') {
-        // Such as `git@example.com:shop.git`, where the path may have an `@` as well.
-        Some(at) if !start[..at].contains(':') => Some(at),
-        Some(_) => start.rfind('@'),
-        // No port, so it is a password that has a `/` in it.
-        None if !port.chars().all(|c| c.is_ascii_digit()) => rest.rfind('@'),
-        None => None,
+    // Such as `git@example.com:shop.git`, where the path may have an `@` as well.
+    let usual = !scheme.starts_with("http") && start.matches('@').count() == 1;
+    let at = if usual && start.starts_with("git@") {
+        start.find('@')
+    } else if start.contains(['@', ':']) {
+        // Perhaps the last `@` is in the path. But a name or a password can hold an `@`, `:` or `/`
+        // too, and a wrong address does less harm than a password that everyone can read.
+        rest.rfind('@')
+    } else {
+        None
     };
     let (login, host) = at.map_or(("", rest), |at| (&rest[..at], &rest[at + 1..]));
+    // Only now, because a password can hold these as well.
+    let host = host.split(['?', '#']).next().unwrap_or_default();
     let (user, password) = login.split_once(':').unwrap_or((login, ""));
     let keeps_user = scheme == "ssh" || (scheme.is_empty() && password.is_empty());
     let user = if keeps_user && !user.is_empty() { format!("{user}@") } else { String::new() };
@@ -558,15 +572,65 @@ fn compose(row: &Row, notes: &mut Vec<String>) -> What {
         let reason = "It is a stack for Docker Swarm, which Podnest does not use.".into();
         return What::LeftOut { kind: "compose".into(), reason };
     }
+    let mut stack = Stack::new("");
     if row.text("command").is_some() {
         notes.push("Its own Docker Compose command is not brought over.".into());
     }
-    let mut from = None;
-    if row.text("sourceType") != Some("raw") {
-        from = source(row, notes);
+    for domain in row.rows("domains") {
+        if domain.0.get("enabled") == Some(&Value::Bool(false)) {
+            continue;
+        }
+        if let (Some(part), Some(port)) = (domain.text("serviceName"), domain.port("port")) {
+            stack.web.push(Web::new(part, port));
+        }
     }
-    let file = row.text("composeFile").unwrap_or_default().to_owned();
-    What::Compose { compose: file.into(), source: from }
+    let auto_deploy = auto_deploy(row);
+    if row.text("sourceType") == Some("raw") {
+        let text = row.text("composeFile").unwrap_or_default();
+        stack.compose = own_folder(text).into();
+        return What::Compose { stack, source: None, auto_deploy };
+    }
+    let mut about_source = Vec::new();
+    let Some(source) = source(row, &mut about_source) else {
+        let reason = "The file does not say where its code is. Add it by hand.".into();
+        return What::LeftOut { kind: "compose".into(), reason };
+    };
+    notes.extend(about_source);
+    // Its path starts at the top of the repository.
+    let source = SourceSpec { root_dir: String::new(), ..source };
+    let path = row.text("composePath").unwrap_or("docker-compose.yml");
+    stack.path = Some(path.trim_start_matches("./").trim_start_matches('/').to_owned());
+    What::Compose { stack, source: Some(source), auto_deploy }
+}
+
+/// Dokploy keeps the files of a stack in the folder `files` beside the one with the Compose file.
+/// Here it is inside.
+fn own_folder(text: &str) -> String {
+    static FILES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(^|[^./\w-])\.\./files($|[^\w.-])").expect("the pattern is right")
+    });
+    FILES.replace_all(text, "$1./files$2").into_owned()
+}
+
+/// Moves the files of a stack from its mounts to the place where its Compose file looks for them.
+fn stack_files(stack: &mut Stack, row: &Row, mounts: &mut Vec<FoundMount>) {
+    mounts.retain(|mount| !matches!(mount.what, MountKind::File { .. }));
+    for row in row.rows("mounts") {
+        let Some(mut file) = mount(&row) else { continue };
+        let MountKind::File { content } = &mut file.what else { continue };
+        let path = row.text("filePath").and_then(|path| project_path(path.trim_start_matches('/')));
+        match path.filter(|path| !path.is_empty()) {
+            Some(path) => {
+                stack.files.insert(format!("files/{path}"), std::mem::take(content));
+            }
+            None => mounts.push(file),
+        }
+    }
+}
+
+/// The file only has their names, not what they do.
+fn has_rules(domain: &Row) -> bool {
+    !domain.texts("middlewares").is_empty()
 }
 
 fn domains(row: &Row, notes: &mut Vec<String>) -> Vec<FoundDomain> {
@@ -583,7 +647,15 @@ fn domains(row: &Row, notes: &mut Vec<String>) -> Vec<FoundDomain> {
             continue;
         }
         let inner = domain.text("internalPath").is_some_and(|path| path != "/");
-        if inner || domain.yes("stripPath") || !domain.texts("middlewares").is_empty() {
+        if has_rules(&domain) {
+            notes.push(format!(
+                "Its address {host} is not brought over, because it has rules of its own there, and \
+                 they may keep strangers out. Set up such rules here first, then add it under \
+                 Domains."
+            ));
+            continue;
+        }
+        if inner || domain.yes("stripPath") {
             notes.push(format!("Special rules for its address {host} are not brought over."));
         }
         found.push(FoundDomain {

@@ -1,7 +1,7 @@
 {
   "slug": "joplin-server",
   "name": "Joplin Server",
-  "description": "Joplin Server is the sync backend for the Joplin note-taking app. Self-host it on your own server with Dokploy, which deploys Joplin Server as a Docker Compose service in a few clicks.",
+  "description": "Joplin Server is the sync backend for the Joplin note-taking app.",
   "category": "notes",
   "tags": [
     "notes",

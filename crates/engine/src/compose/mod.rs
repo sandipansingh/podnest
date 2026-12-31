@@ -11,6 +11,7 @@ mod prepare;
 mod repair;
 mod run;
 mod sites;
+mod state;
 mod version;
 
 use std::{
@@ -41,7 +42,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Engine,
     deploy::{
-        advance, find, log,
+        advance, find, log, stopped,
         switch::{self, Who},
         until, values,
     },
@@ -49,11 +50,13 @@ use crate::{
 };
 
 pub(crate) use plan::{MADE_FROM, Planned, container_name, plan};
+pub(crate) use prepare::own_image;
 pub use repair::repair;
 pub(crate) use repair::repair_server;
 pub(crate) use run::{Mode, about, containers, problem, remove, say};
 pub(crate) use sites::{addresses, own_domains};
 pub(crate) use version::Version;
+pub use state::routes;
 
 /// The label with the name of the service in the Compose file.
 pub const COMPOSE: &str = "dev.podnest.compose";
@@ -130,7 +133,7 @@ async fn go_live(
         bring_back(engine, &row.service_id).await;
     }
     if result? {
-        now_live(engine, &row.service_id).await?;
+        now_live(engine, &row.service_id).await;
         if was_stopped {
             started(engine, &row.service_id).await?;
         }
@@ -227,7 +230,7 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who) -
         run::check(engine, &found, &version, end).await?;
         let live = switch::change(engine, row, who).await?;
         if live {
-            now_live(engine, &row.service_id).await?;
+            now_live(engine, &row.service_id).await;
         }
         if live && now.stopped {
             started(engine, &row.service_id).await?;
@@ -284,13 +287,22 @@ pub async fn up(engine: &Engine, service_id: &str, version_id: &str) -> Result<(
     };
     log.finish().await;
     if row.state != DeployState::Ready {
+        // A version that no job knows is saved as canceled.
+        let started = row.state != DeployState::Canceled;
         let mut change = row.into_active_model();
         change.state = Set(if result.is_ok() { DeployState::Ready } else { DeployState::Failed });
         change.reason = Set(result.as_ref().err().map(Error::public_message));
         if result.is_ok() {
             change.ready_at = Set(Some(engine.cx.clock.now_ms()));
         }
-        save(engine, change).await?;
+        let tx = engine.cx.db.begin_write().await?;
+        let now = deploys::Entity::find_by_id(version_id).one(&*tx).await?.map(|row| row.state);
+        if started && now == Some(DeployState::Canceled) {
+            // A person was faster. What they chose stays.
+            return Err(stopped());
+        }
+        change.update(&*tx).await?;
+        tx.commit().await?;
     }
     result
 }
@@ -300,7 +312,7 @@ pub async fn make_live(engine: &Engine, service_id: &str, version_id: &str) -> R
     let row = version_of(engine, service_id, version_id).await?;
     let was_stopped = is_stopped(engine, service_id).await?;
     switch::change(engine, &row, Who::Chosen).await?;
-    now_live(engine, service_id).await?;
+    now_live(engine, service_id).await;
     if was_stopped { started(engine, service_id).await } else { Ok(()) }
 }
 
@@ -338,13 +350,18 @@ async fn count(engine: &Engine, service_id: &str, settings: &StackSettings) -> R
 }
 
 /// The version before does not count in the limits any more.
-async fn now_live(engine: &Engine, service_id: &str) -> Result<()> {
-    let tx = engine.cx.db.begin_write().await?;
-    count_live(&tx, service_id).await?;
-    tx.commit().await?;
+async fn now_live(engine: &Engine, service_id: &str) {
+    let saved = async {
+        let tx = engine.cx.db.begin_write().await?;
+        count_live(&tx, service_id).await?;
+        tx.commit().await
+    };
+    // The new version is live all the same. Until the next deploy, too much counts.
+    if let Err(error) = saved.await {
+        tracing::warn!("the limits of {service_id} still count the version before: {error}");
+    }
     // It works on the project's own server. Repair tries again for another one that is away.
     swarm::lead_visitors(engine, service_id).await.ok();
-    Ok(())
 }
 
 async fn save(engine: &Engine, change: deploys::ActiveModel) -> Result<()> {

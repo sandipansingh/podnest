@@ -23,7 +23,7 @@ use crate::{
     deploy::{
         SERVICE,
         check::{SCRIPT, Seen, explain_crash},
-        log,
+        log, source,
     },
     host::{ContainerState, Health, Host},
     network,
@@ -108,7 +108,7 @@ pub(super) async fn apply(
                     plan.name
                 )));
             };
-            host.take_image(image, &plan.spec.image).await?;
+            source::take_image(engine, found, &*host, image, &plan.spec.image).await?;
         }
         network::ensure(&engine.cx.db, &*host, &found.service.environment_id).await?;
     }

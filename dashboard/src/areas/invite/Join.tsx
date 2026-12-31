@@ -1,8 +1,10 @@
-import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { useRef, useState } from 'react'
 import { api, client, codeOf } from '../../api/client'
 import type { InviteDetails } from '../../api/schema'
-import { Button, Field, Load, Problem } from '../../ui'
+import { Button, buttonLook, Field, Load, Problem } from '../../ui'
+import { openLoginPage } from '../sign-in/leave'
+import { keepNext } from '../sign-in/next'
 import { SignedOutFrame } from '../../ui/SignedOutFrame'
 
 export default function Join() {
@@ -79,6 +81,7 @@ function Ask({ token, invite }: { token: string; invite: InviteDetails }) {
           return (
             <>
               <NewAccount
+                token={token}
                 email={invite.email}
                 pending={join.isPending}
                 error={join.error}
@@ -106,7 +109,7 @@ function CompanyLogins({ token, email }: { token: string; email: string }) {
     <a
       key={id}
       href={`/api/v1/sso/${encodeURIComponent(id)}/start?invite=${encodeURIComponent(token)}`}
-      className="rounded-sm border border-line-strong px-3 py-1.5 text-center font-medium"
+      className={buttonLook('plain')}
     >
       Join with {name}
     </a>
@@ -128,21 +131,27 @@ function SignOut({ to }: { to: string }) {
 }
 
 function NewAccount(props: {
+  token: string
   email: string
   pending: boolean
   error: unknown
   send: (name: string, password: string) => void
 }) {
+  const element = useRef<HTMLFormElement>(null)
+  const [error, setError] = useState<unknown>()
+  const wrong = error ?? props.error
   return (
     <form
+      ref={element}
       className="flex flex-col gap-4"
       onSubmit={(event) => {
         event.preventDefault()
+        setError(undefined)
         const form = new FormData(event.currentTarget)
         props.send(String(form.get('name')), String(form.get('password')))
       }}
     >
-      <Field label="Your name" name="name" autoComplete="name" required error={props.error} />
+      <Field label="Your name" name="name" autoComplete="name" required error={wrong} />
       <Field
         label="Email"
         name="username"
@@ -159,12 +168,55 @@ function NewAccount(props: {
         required
         minLength={10}
         hint="At least 10 characters."
-        error={props.error}
+        error={wrong}
       />
-      <Problem error={props.error} fields={['name', 'password']} />
+      <Problem error={wrong} fields={['name', 'password']} />
       <Button type="submit" disabled={props.pending}>
         Create account and join
       </Button>
+      <OtherAccounts
+        token={props.token}
+        disabled={props.pending}
+        failed={setError}
+        name={() => {
+          const field = element.current?.elements.namedItem('name')
+          return field instanceof HTMLInputElement && field.reportValidity() ? field.value : ''
+        }}
+      />
     </form>
   )
+}
+
+/** Google, GitHub and others, instead of a password. The name is still the one that is typed in. */
+function OtherAccounts(props: {
+  token: string
+  disabled: boolean
+  /** Empty if it is missing. Then the field says so. */
+  name: () => string
+  failed: (error: unknown) => void
+}) {
+  const providers = api.useQuery('get', '/sign-in/providers')
+  const join = useMutation({
+    mutationFn: async ({ provider, name }: { provider: string; name: string }) => {
+      const body = { token: props.token, provider, name }
+      const { url } = (await client.POST('/sign-in/invite/with', { body })).data!
+      keepNext('?next=/teams')
+      openLoginPage(url)
+    },
+    onMutate: () => props.failed(undefined),
+    onError: props.failed,
+  })
+  return providers.data?.items.map(({ id, name }) => (
+    <Button
+      key={id}
+      look="plain"
+      disabled={props.disabled || join.isPending}
+      onClick={() => {
+        const typed = props.name()
+        if (typed) join.mutate({ provider: id, name: typed })
+      }}
+    >
+      Join with {name}
+    </Button>
+  ))
 }
