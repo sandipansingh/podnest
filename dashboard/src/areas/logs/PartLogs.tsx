@@ -2,7 +2,7 @@ import { useNavigate, useSearch } from '@tanstack/react-router'
 import type { ComposeService, Service } from '../../api/schema'
 import { Empty } from '../../ui'
 import { Select } from '../../ui/fields'
-import { LiveLog } from './LiveLog'
+import { Logs } from '../old-logs/Logs'
 
 type Props = {
   service: Service
@@ -38,12 +38,7 @@ export function PartLogs({ service, parts, to }: Props) {
           </Select>
         </div>
       )}
-      <LiveLog
-        // Another container starts with an empty log.
-        key={chosen.name}
-        of={{ service: service.id, part: chosen.name }}
-        name={`${service.slug}-${chosen.name}`}
-      />
+      <Logs service={service} part={chosen.name} name={`${service.slug}-${chosen.name}`} />
     </div>
   )
 }

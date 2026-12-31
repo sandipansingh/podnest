@@ -20,6 +20,7 @@ use podnest_actions::{
     areas::{
         password::strict_teams,
         sso::{Settings, account_names, open, target},
+        two_factor::team::{before_joining, required_of},
     },
     instance_team, record,
 };
@@ -45,7 +46,10 @@ use super::{
 };
 use crate::{
     ApiError, AppState, Query, guard,
-    routes::auth::password::{Fresh, Visitor, clean_email, start_session},
+    routes::auth::{
+        password::{Fresh, Visitor, clean_email, start_session},
+        two_factor::after_company_login,
+    },
 };
 
 /// `__Host-` stops the apps on other subdomains, which belong to other people, from setting it.
@@ -360,8 +364,12 @@ async fn finish(
         admitted.map_err(|problem| (problem, None))
     };
     let (problem, reason) = match result.await {
-        Ok(None) => return go_to("/", vec![done_with_it]),
-        Ok(Some(session)) => return go_to("/", vec![session, done_with_it]),
+        Ok(Admitted::Connected) => return go_to("/", vec![done_with_it]),
+        Ok(Admitted::In(session)) => return go_to("/", vec![session, done_with_it]),
+        Ok(Admitted::NeedsCode(ticket)) => {
+            // After the #, so that it does not get into the log of any server.
+            return go_to(&format!("/sign-in#ticket={ticket}"), vec![done_with_it]);
+        }
         Err(failed) => failed,
     };
     let nobody = Actor { kind: ActorKind::Person, id: String::new(), ip: ip.known() };
@@ -436,7 +444,17 @@ fn subject(settings: &Settings, issuer: &str, id: &str) -> String {
     format!("{} {id}", settings.get(issuer).map(Secret::expose).unwrap_or_default())
 }
 
-/// Lets the person in, or connects their account. Returns the cookie of a new session.
+enum Admitted {
+    /// The account of a signed-in person.
+    Connected,
+    /// With the cookie of a new session.
+    In(String),
+    /// A team of the person requires two-factor codes, and they have them. This is the ticket for
+    /// the second step.
+    NeedsCode(String),
+}
+
+/// Lets the person in, or connects their account.
 async fn admit(
     state: &AppState,
     row: &sso_connections::Model,
@@ -444,7 +462,7 @@ async fn admit(
     purpose: Purpose,
     ip: Option<IpAddr>,
     visitor: &Visitor,
-) -> Result<Option<String>, Problem> {
+) -> Result<Admitted, Problem> {
     let now = state.cx.clock.now_ms();
     let tx = state.cx.db.begin_write().await?;
     let session = match purpose {
@@ -459,7 +477,7 @@ async fn admit(
             let actor = Actor::person(&user_id, ip);
             let change = Change { after: json!({ "connection": row.name }), ..Default::default() };
             record(&tx, &actor, "sso.link", &about(row, &user_id), &change).await?;
-            None
+            Admitted::Connected
         }
         Purpose::SignIn { invite } => {
             let user_id = recognize(&tx, row, who, invite, ip, now).await?;
@@ -474,8 +492,15 @@ async fn admit(
                 tx.commit().await?;
                 return Err(Problem::CompanyLoginNeeded);
             }
-            record(&tx, &actor, "sign_in", &about(row, &user_id), &change).await?;
-            Some(start_session(&tx, &user_id, visitor, now).await?)
+            let user = users::Entity::find_by_id(&user_id).one(&*tx).await?;
+            let user = user.ok_or(Problem::Unknown)?;
+            // Without codes they get in, but only as far as setting them up.
+            if user.totp_sealed.is_some() && !required_of(&*tx, &user_id).await?.is_empty() {
+                Admitted::NeedsCode(after_company_login(state, &user, &row.team_id)?)
+            } else {
+                record(&tx, &actor, "sign_in", &about(row, &user_id), &change).await?;
+                Admitted::In(start_session(&tx, &user_id, visitor, now).await?)
+            }
         }
     };
     tx.commit().await?;
@@ -624,6 +649,7 @@ async fn join(
     ip: Option<IpAddr>,
     now: i64,
 ) -> Result<(), Problem> {
+    before_joining(tx, &invite.team_id, user_id).await?;
     members::Entity::insert(members::ActiveModel {
         id: Set(new_id("mbr")),
         team_id: Set(invite.team_id.clone()),

@@ -1,11 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Download, Pause, Play, Search } from 'lucide-react'
-import { useEffect, useReducer, useState } from 'react'
+import { type ReactNode, useEffect, useReducer, useState } from 'react'
 import { client, codeOf } from '../../api/client'
 import type { Stream } from '../../api/schema'
 import { Button, Planned, Problem } from '../../ui'
-import { Dropdown } from '../../ui/Dropdown'
+import { Choice, control } from './Choice'
 import { forFile } from './clean'
+import { download } from './download'
 import { type Connection, follow, type Open } from './follow'
 import { type Filter, LogLines } from './lines'
 import { LogRows } from './LogRows'
@@ -20,6 +21,8 @@ type Props = {
   name: string
   /** Takes the height of the box around it. */
   fill?: boolean
+  /** How many copies of an app run. Each has its own log. */
+  copies?: number
 }
 
 /** How often new lines are drawn at most. */
@@ -50,11 +53,30 @@ const TIMES: [value: string, text: string][] = [
 /** A live log with search, filters, pause and download. Its text is never read as HTML. */
 export function LiveLog(props: Props) {
   // Another log starts with an empty view.
-  return <View key={JSON.stringify(props.of)} {...props} />
+  return <Copies key={JSON.stringify(props.of)} {...props} />
 }
 
+function Copies({ copies = 1, ...props }: Props) {
+  const [chosen, choose] = useState(1)
+  // It may be gone, because the app is quiet now.
+  const copy = chosen > copies ? 1 : chosen
+  const choice = copies > 1 && (
+    <Choice
+      label="Copy"
+      all="Copy 1"
+      value={copy === 1 ? null : `${copy}`}
+      options={Array.from({ length: copies - 1 }, (_, at) => [`${at + 2}`, `Copy ${at + 2}`])}
+      onChoose={(value) => choose(Number(value ?? 1))}
+    />
+  )
+  const name = copy === 1 ? props.name : `${props.name}-copy-${copy}`
+  return <View key={copy} {...props} name={name} copy={copy} choice={choice} />
+}
+
+type ViewProps = Omit<Props, 'copies'> & { copy: number; choice: ReactNode }
+
 const opener =
-  (of: Props['of']): Open =>
+  (of: Props['of'], copy: number): Open =>
   async ({ lastId, signal }) => {
     const options = {
       parseAs: 'stream',
@@ -65,7 +87,10 @@ const opener =
       'service' in of
         ? await client.GET('/services/{id}/logs', {
             ...options,
-            params: { path: { id: of.service }, query: { service: of.part } },
+            params: {
+              path: { id: of.service },
+              query: { service: of.part, ...(copy > 1 && { copy }) },
+            },
           })
         : await client.GET('/deploys/{id}/logs', {
             ...options,
@@ -76,10 +101,10 @@ const opener =
   }
 
 /** Reads the log as long as it is on screen. */
-function useLog(of: Props['of']) {
+function useLog(of: Props['of'], copy: number) {
   const queries = useQueryClient()
   const [lines] = useState(() => new LogLines())
-  const [open, setOpen] = useState(() => opener(of))
+  const [open, setOpen] = useState(() => opener(of, copy))
   const [connection, setConnection] = useState<Connection>({ state: 'connecting' })
   const [, draw] = useReducer((count: number) => count + 1, 0)
 
@@ -112,11 +137,11 @@ function useLog(of: Props['of']) {
     })
   }, [lines, open, queries])
 
-  return { lines, connection, tryAgain: () => setOpen(() => opener(of)), draw }
+  return { lines, connection, tryAgain: () => setOpen(() => opener(of, copy)), draw }
 }
 
-function View({ of, name, fill }: Props) {
-  const { lines, connection, tryAgain, draw } = useLog(of)
+function View({ of, name, fill, copy, choice }: ViewProps) {
+  const { lines, connection, tryAgain, draw } = useLog(of, copy)
   const [filter, setFilter] = useState<Filter>({
     search: '',
     stream: null,
@@ -152,6 +177,7 @@ function View({ of, name, fill }: Props) {
             options={Object.entries(STREAMS)}
             onChoose={(stream) => change({ stream: stream as Stream | null })}
           />
+          {choice}
           <div className="relative min-w-48 flex-1 max-md:order-first max-md:basis-full">
             <Search
               size={16}
@@ -253,43 +279,4 @@ function countText(lines: LogLines) {
   ]
     .filter(Boolean)
     .join(' · ')
-}
-
-function download(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = `${name}-${new Date().toISOString().slice(0, 19).replaceAll(':', '-')}.txt`
-  link.click()
-  // The browser reads it a moment later.
-  setTimeout(() => URL.revokeObjectURL(url), 60_000)
-}
-
-const control =
-  'h-9 rounded-md border border-line-strong/80 bg-page transition-colors group-hover/dropdown:border-line-strong hover:border-line-strong'
-
-function Choice(props: {
-  label: string
-  /** The choice for "no filter". */
-  all: string
-  value: string | null
-  options: [value: string, text: string][]
-  onChoose: (value: string | null) => void
-}) {
-  return (
-    <Dropdown
-      place="max-w-48"
-      aria-label={props.label}
-      value={props.value === null ? '' : `=${props.value}`}
-      onChange={({ target }) => props.onChoose(target.value === '' ? null : target.value.slice(1))}
-      className={`pl-3 font-medium ${control}`}
-    >
-      <option value="">{props.all}</option>
-      {props.options.map(([value, text]) => (
-        <option key={value} value={`=${value}`}>
-          {text}
-        </option>
-      ))}
-    </Dropdown>
-  )
 }

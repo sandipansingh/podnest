@@ -5,6 +5,7 @@ import type { Project, Service } from '../../api/schema'
 import { Button, Field, Load, Problem } from '../../ui'
 import { Confirm } from '../../ui/changes'
 import { focus, Select, TextArea } from '../../ui/fields'
+import { Bots } from './Bots'
 import { Certificates } from './Certificates'
 import { Compression } from './Compression'
 import { Redirects } from './Redirects'
@@ -36,6 +37,7 @@ export default function SiteRules({ app, project }: { app: Service; project: Pro
               <Maintenance {...part} />
               <Password key={`password ${saved(rules.login)}`} {...part} />
               <Addresses key={`ips ${saved([rules.allow_ips, rules.block_ips])}`} {...part} />
+              <Bots key={`bots ${saved(rules.bots)}`} {...part} />
               <Redirects key={`redirects ${saved(rules.redirects)}`} {...part} />
               <Compression {...part} />
               <Headers key={`headers ${saved(rules.headers)}`} {...part} />

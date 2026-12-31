@@ -17,6 +17,20 @@ Under **Two-factor codes**, choose **Switch on** and scan the QR code with an au
 After your password, Podnest then asks for a code. You also get 10 recovery codes for a lost phone.
 Keep them somewhere safe.
 
+### For a whole team
+
+An owner who has codes can require them from everyone: in the team's **Settings**, under **Two-factor
+codes for everyone**, choose **Require codes**. This comes after version 0.1.5-preview.4, and is
+experimental.
+
+- People without codes can still sign in, but reach nothing of the team until they set codes up.
+  Their API keys for the team stop too, so tell them first, or their scripts stop.
+- Everyone who has codes is signed out, and signs in again with one. That is also so after a company
+  login. A passkey needs no code, but the account must have codes.
+- Tokens for [user sync](/docs/teams/user-sync/) and deploy hooks go on.
+- For a new phone, switch codes off and on again. For a lost phone without recovery codes, use the
+  command on the server below.
+
 ## Passkeys
 
 Add a passkey to sign in with your fingerprint, face or security key. A passkey works for one

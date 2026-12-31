@@ -10,6 +10,8 @@ sidebar:
 real servers in different places.
 :::
 
+To run several copies on one server, see [copies of an app](/docs/apps/copies/).
+
 ## Add a server
 
 1. [Add the server](/docs/servers/add-a-server/) to Podnest first.

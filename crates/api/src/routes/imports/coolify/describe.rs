@@ -12,7 +12,7 @@ use podnest_actions::areas::{
         Found, FoundDomain, FoundEnvironment, FoundMount, FoundProject, FoundService, FoundVar,
         MountKind, What, asks_for_login, list_volumes,
     },
-    services::SourceSpec,
+    services::{PASTED_FILE, SourceSpec},
 };
 use podnest_core::Secret;
 use podnest_db::kinds::SourceKind;
@@ -23,7 +23,7 @@ use super::{
     client::{Install, Row},
     env,
 };
-use crate::routes::imports::{BUILT_BY_RAILPACK, dokploy::without_login};
+use crate::routes::imports::{BUILT_BY_RAILPACK, add_copies, add_stage, dokploy::without_login};
 
 /// One long text could otherwise be copied into hundreds of services or domains.
 const LONGEST_ADDRESS: usize = 2_000;
@@ -173,7 +173,8 @@ fn app(row: &Row, git: &[Row], shared: &mut bool) -> FoundService {
         What::Compose { stack, source, auto_deploy }
     } else {
         let settings = app_settings(row, &settings, kind, &mut env, &mut notes);
-        What::App { source, settings, auto_deploy }
+        let dockerfile = written_dockerfile(row, kind).map(Secret::from);
+        What::App { source, settings, dockerfile, auto_deploy }
     };
     around(row, &settings, &mut notes);
 
@@ -215,14 +216,15 @@ fn app_settings(
     match kind {
         "dockerimage" => {}
         "dockerfile" => {
-            if row.text("dockerfile_target_build").is_some() {
-                notes.push(
-                    "It built one stage of its Dockerfile. Podnest builds the last one.".into(),
-                );
-            }
-            let path =
-                folder_in_repo(Some(row.text("dockerfile_location").unwrap_or("Dockerfile")));
-            found.insert("build".to_owned(), json!({ "method": "dockerfile", "path": path }));
+            let path = match written_dockerfile(row, kind) {
+                Some(_) => PASTED_FILE.to_owned(),
+                None => {
+                    folder_in_repo(Some(row.text("dockerfile_location").unwrap_or("Dockerfile")))
+                }
+            };
+            let mut build = json!({ "method": "dockerfile", "path": path });
+            add_stage(&mut build, row.text("dockerfile_target_build"), notes);
+            found.insert("build".to_owned(), build);
         }
         "static" => {
             let folder = if publish.is_empty() { "." } else { &publish };
@@ -292,6 +294,9 @@ fn app_settings(
     if let Some(cpu) = cpu {
         found.insert("cpu_milli".to_owned(), json!(cpu));
     }
+    let has_ports = row.text("ports_mappings").is_some();
+    let there = row.number("swarm_replicas").and_then(|there| there.try_into().ok());
+    add_copies(there, has_ports, &mut found, notes);
     found
 }
 
@@ -324,9 +329,12 @@ fn around(row: &Row, settings: &Row, notes: &mut Vec<String>) {
         ),
     ];
     notes.extend(all.into_iter().filter(|(yes, _)| *yes).map(|(_, note)| note.to_owned()));
-    if let Some(copies) = row.number("swarm_replicas").filter(|copies| *copies > 1) {
-        notes.push(format!("It could run {copies} times there. It runs once here."));
-    }
+}
+
+/// The text of a Dockerfile that a person wrote in Coolify itself. It is then the source, and what
+/// the row says about a repository does not count.
+fn written_dockerfile<'a>(row: &'a Row, kind: &str) -> Option<&'a str> {
+    row.text("dockerfile").filter(|_| kind == "dockerfile")
 }
 
 fn source(row: &Row, git: &[Row], kind: &str, notes: &mut Vec<String>) -> Option<SourceSpec> {
@@ -344,12 +352,7 @@ fn source(row: &Row, git: &[Row], kind: &str, notes: &mut Vec<String>) -> Option
         };
         return Some(SourceSpec { repo: Some(image), ..SourceSpec::of(SourceKind::Image) });
     }
-    if kind == "dockerfile" && row.text("dockerfile").is_some() {
-        notes.push(
-            "Its Dockerfile was written in Coolify itself. Put it into a Git repository, and \
-             choose that as its source before the first deploy."
-                .into(),
-        );
+    if written_dockerfile(row, kind).is_some() {
         return None;
     }
     let Some(repo) = row.owned("git_repository") else {

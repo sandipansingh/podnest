@@ -1,4 +1,4 @@
-import type { Deploy, Service, Template, TemplateVariable } from '../../api/schema'
+import type { Deploy, Service, TeamTemplate, Template, TemplateVariable } from '../../api/schema'
 import { summaryOf } from '../deploys/words'
 
 /** Only the first install and the version that runs are known. Others say how they began. */
@@ -118,9 +118,23 @@ export function groupOf({ category }: { category?: string | null }): string {
   return Object.keys(GROUPS).find((group) => GROUPS[group]!.includes(wanted)) ?? 'Other'
 }
 
+/** A team's own template goes by its ID, and one from Podnest's list by its name. */
+export const isOwn = (template: string) => template.startsWith('otpl_')
+
+const wordsOf = (words: string) => words.toLowerCase().split(/\s+/).filter(Boolean)
+
+/** The team's own, which the API gives in the order of their names. */
+export function findOwn(all: TeamTemplate[], words: string): TeamTemplate[] {
+  const wanted = wordsOf(words)
+  return all.filter(({ name, description }) => {
+    const text = `${name} ${description}`.toLowerCase()
+    return wanted.every((word) => text.includes(word))
+  })
+}
+
 /** The same rules as the search of the API, but without waiting for it. */
 export function find(all: Template[], words: string, group: string): Template[] {
-  const wanted = words.toLowerCase().split(/\s+/).filter(Boolean)
+  const wanted = wordsOf(words)
   return all
     .filter((one) => !group || groupOf(one) === group)
     .filter(({ slug, name, description, tags }) => {
