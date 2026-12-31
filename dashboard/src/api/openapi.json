@@ -310,6 +310,29 @@
       },
       "Backup": {
         "properties": {
+          "check": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BackupTask",
+                "description": "The newest check, also one that waits or runs"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "description": "When it was started. It holds the data of this moment",
+            "format": "int64",
+            "type": "integer"
+          },
+          "error": {
+            "description": "Why it failed",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "expires_at": {
             "format": "int64",
             "type": [
@@ -320,6 +343,13 @@
           "id": {
             "type": "string"
           },
+          "made_from": {
+            "description": "The address of the service it was made from, also after that is gone. Empty until the\nbackup starts",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "plan_id": {
             "type": [
               "string",
@@ -329,7 +359,19 @@
           "reason": {
             "$ref": "#/components/schemas/BackupReason"
           },
+          "restore": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BackupTask",
+                "description": "The newest restore, also one that waits or runs"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "service_id": {
+            "description": "Empty means that the service was removed for good",
             "type": [
               "string",
               "null"
@@ -349,6 +391,7 @@
             "type": "string"
           },
           "verified_at": {
+            "description": "When a copy of it was last restored to check it",
             "format": "int64",
             "type": [
               "integer",
@@ -356,6 +399,7 @@
             ]
           },
           "verify_result": {
+            "description": "What was wrong with it. Empty if the check passed",
             "type": [
               "string",
               "null"
@@ -364,6 +408,7 @@
         },
         "required": [
           "id",
+          "created_at",
           "store_id",
           "state",
           "reason"
@@ -379,6 +424,7 @@
             "type": "string"
           },
           "keep_count": {
+            "description": "Empty means that the number of backups has no limit",
             "format": "int64",
             "type": [
               "integer",
@@ -386,6 +432,15 @@
             ]
           },
           "keep_days": {
+            "description": "Empty means that their age has no limit",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "next_run_at": {
+            "description": "Empty while it is switched off",
             "format": "int64",
             "type": [
               "integer",
@@ -393,6 +448,7 @@
             ]
           },
           "schedule": {
+            "description": "Five cron fields: minute, hour, day of the month, month, day of the week",
             "type": "string"
           },
           "service_id": {
@@ -406,6 +462,7 @@
             "type": "string"
           },
           "time_zone": {
+            "description": "Such as `Asia/Kolkata`",
             "type": "string"
           }
         },
@@ -448,6 +505,13 @@
           "name": {
             "type": "string"
           },
+          "settings": {
+            "description": "The fields that are filled in",
+            "items": {
+              "$ref": "#/components/schemas/BackupStoreField"
+            },
+            "type": "array"
+          },
           "team_id": {
             "type": "string"
           }
@@ -456,7 +520,56 @@
           "id",
           "team_id",
           "kind",
-          "name"
+          "name",
+          "settings"
+        ],
+        "type": "object"
+      },
+      "BackupStoreField": {
+        "properties": {
+          "name": {
+            "description": "The `id` of the field in `GET /providers`, where the kind is `backup_stores`",
+            "type": "string"
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "value": {
+            "description": "Empty for a secret one, which is never shown again",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "secret"
+        ],
+        "type": "object"
+      },
+      "BackupTask": {
+        "properties": {
+          "error": {
+            "description": "Why it could not finish",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finished_at": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/JobState"
+          }
+        },
+        "required": [
+          "state"
         ],
         "type": "object"
       },
@@ -1149,6 +1262,17 @@
             "format": "int64",
             "type": "integer"
           },
+          "failed_step": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeployState",
+                "description": "The state it was in when it failed: `queued`, `building`, `starting` or `checking`"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "type": "string"
           },
@@ -1337,6 +1461,7 @@
             ]
           },
           "keep_count": {
+            "description": "`0` takes the limit away",
             "format": "int64",
             "type": [
               "integer",
@@ -1344,6 +1469,7 @@
             ]
           },
           "keep_days": {
+            "description": "`0` takes the limit away",
             "format": "int64",
             "type": [
               "integer",
@@ -1379,7 +1505,9 @@
               "null"
             ]
           },
-          "settings": {}
+          "settings": {
+            "description": "Only the fields that change. The others keep their values, and `null` empties one. If a\nfield that is not secret changes, the secret ones must be filled in again"
+          }
         },
         "type": "object"
       },
@@ -2200,6 +2328,16 @@
         ],
         "type": "object"
       },
+      "JobState": {
+        "enum": [
+          "waiting",
+          "running",
+          "done",
+          "failed",
+          "canceled"
+        ],
+        "type": "string"
+      },
       "Limit": {
         "description": "Empty means no limit.",
         "properties": {
@@ -2544,16 +2682,14 @@
       "NewBackup": {
         "properties": {
           "service_id": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "store_id": {
             "type": "string"
           }
         },
         "required": [
+          "service_id",
           "store_id"
         ],
         "type": "object"
@@ -2575,18 +2711,17 @@
             ]
           },
           "schedule": {
+            "description": "Five cron fields, such as `0 3 * * *` for every day at 3",
             "type": "string"
           },
           "service_id": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "store_id": {
             "type": "string"
           },
           "time_zone": {
+            "description": "Such as `Asia/Kolkata`. UTC if it is left out",
             "type": [
               "string",
               "null"
@@ -2594,6 +2729,7 @@
           }
         },
         "required": [
+          "service_id",
           "store_id",
           "schedule"
         ],
@@ -3606,6 +3742,258 @@
         ],
         "type": "object"
       },
+      "Page_Backup": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "check": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/BackupTask",
+                      "description": "The newest check, also one that waits or runs"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "created_at": {
+                  "description": "When it was started. It holds the data of this moment",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "error": {
+                  "description": "Why it failed",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "expires_at": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "made_from": {
+                  "description": "The address of the service it was made from, also after that is gone. Empty until the\nbackup starts",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "plan_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reason": {
+                  "$ref": "#/components/schemas/BackupReason"
+                },
+                "restore": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/BackupTask",
+                      "description": "The newest restore, also one that waits or runs"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "service_id": {
+                  "description": "Empty means that the service was removed for good",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "size_bytes": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "state": {
+                  "$ref": "#/components/schemas/BackupState"
+                },
+                "store_id": {
+                  "type": "string"
+                },
+                "verified_at": {
+                  "description": "When a copy of it was last restored to check it",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "verify_result": {
+                  "description": "What was wrong with it. Empty if the check passed",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "created_at",
+                "store_id",
+                "state",
+                "reason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_BackupPlan": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "keep_count": {
+                  "description": "Empty means that the number of backups has no limit",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "keep_days": {
+                  "description": "Empty means that their age has no limit",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "next_run_at": {
+                  "description": "Empty while it is switched off",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "schedule": {
+                  "description": "Five cron fields: minute, hour, day of the month, month, day of the week",
+                  "type": "string"
+                },
+                "service_id": {
+                  "description": "Empty means Podnest's own data",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "store_id": {
+                  "type": "string"
+                },
+                "time_zone": {
+                  "description": "Such as `Asia/Kolkata`",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "store_id",
+                "schedule",
+                "time_zone",
+                "enabled"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_BackupStore": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/StoreKind"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "settings": {
+                  "description": "The fields that are filled in",
+                  "items": {
+                    "$ref": "#/components/schemas/BackupStoreField"
+                  },
+                  "type": "array"
+                },
+                "team_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "team_id",
+                "kind",
+                "name",
+                "settings"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_Deploy": {
         "properties": {
           "items": {
@@ -3638,6 +4026,17 @@
                 "created_at": {
                   "format": "int64",
                   "type": "integer"
+                },
+                "failed_step": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DeployState",
+                      "description": "The state it was in when it failed: `queued`, `building`, `starting` or `checking`"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "id": {
                   "type": "string"
@@ -4773,6 +5172,66 @@
                 "name",
                 "slug",
                 "require_sso"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_Template": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "category": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "needs": {
+                  "description": "What it asks for on the server, such as `ports`",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "tags": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "version": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slug",
+                "name",
+                "description",
+                "category",
+                "tags",
+                "version",
+                "needs"
               ],
               "type": "object"
             },
@@ -5940,64 +6399,28 @@
       },
       "Template": {
         "properties": {
-          "check_result": {
-            "type": [
-              "string",
-              "null"
-            ]
+          "category": {
+            "type": "string"
           },
-          "checked_at": {
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "license": {
+          "description": {
             "type": "string"
           },
           "name": {
             "type": "string"
           },
-          "slug": {
-            "type": "string"
-          },
-          "source": {
-            "type": "string"
-          },
-          "version": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "slug",
-          "name",
-          "version",
-          "source",
-          "license"
-        ],
-        "type": "object"
-      },
-      "TemplateDetails": {
-        "properties": {
-          "definition": {
-            "type": "string"
-          },
-          "license": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "slug": {
-            "type": "string"
-          },
-          "source": {
-            "type": "string"
-          },
-          "variables": {
+          "needs": {
+            "description": "What it asks for on the server, such as `ports`",
             "items": {
-              "$ref": "#/components/schemas/TemplateVariable"
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
             },
             "type": "array"
           },
@@ -6008,13 +6431,63 @@
         "required": [
           "slug",
           "name",
+          "description",
+          "category",
+          "tags",
           "version",
-          "source",
-          "license",
-          "definition",
-          "variables"
+          "needs"
         ],
         "type": "object"
+      },
+      "TemplateDetails": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Template"
+          },
+          {
+            "properties": {
+              "checked_at": {
+                "description": "When it was last started and tested",
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "compose": {
+                "description": "Its Docker Compose file",
+                "type": "string"
+              },
+              "docs": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "license": {
+                "type": "string"
+              },
+              "source": {
+                "description": "The page it was made from",
+                "type": "string"
+              },
+              "variables": {
+                "description": "What a person can fill in. Passwords and addresses are made by Podnest",
+                "items": {
+                  "$ref": "#/components/schemas/TemplateVariable"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "source",
+              "license",
+              "compose",
+              "variables"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "TemplateVariable": {
         "properties": {
@@ -6027,12 +6500,17 @@
           "name": {
             "type": "string"
           },
+          "required": {
+            "type": "boolean"
+          },
           "secret": {
+            "description": "Hide it while it is typed",
             "type": "boolean"
           }
         },
         "required": [
           "name",
+          "required",
           "secret"
         ],
         "type": "object"
@@ -6938,19 +7416,31 @@
     },
     "/backup-plans": {
       "get": {
-        "operationId": "get_backup_plans",
+        "operationId": "list_backup_plans",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "service_id",
             "required": false,
             "schema": {
               "type": "string"
@@ -6962,39 +7452,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/BackupPlan"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_BackupPlan"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "List: backup schedules",
-        "x-podnest-planned": true
+        "summary": "Backup plans"
       },
       "post": {
-        "operationId": "post_backup_plans",
+        "operationId": "create_backup_plan",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -7021,26 +7488,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -7087,13 +7538,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create: backup schedules",
-        "x-podnest-planned": true
+        "summary": "Back up regularly",
+        "x-podnest-action": "backups.plans.create",
+        "x-podnest-permission": "backups.create"
       }
     },
     "/backup-plans/{id}": {
       "delete": {
-        "operationId": "delete_backup_plans_id",
+        "operationId": "delete_backup_plan",
         "parameters": [
           {
             "in": "path",
@@ -7118,26 +7570,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -7184,11 +7620,12 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete: backup schedules",
-        "x-podnest-planned": true
+        "summary": "Delete a backup plan. Its backups stay",
+        "x-podnest-action": "backups.plans.delete",
+        "x-podnest-permission": "backups.delete"
       },
       "get": {
-        "operationId": "get_backup_plans_id",
+        "operationId": "read_backup_plan",
         "parameters": [
           {
             "in": "path",
@@ -7207,15 +7644,13 @@
                   "$ref": "#/components/schemas/BackupPlan"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Read: backup schedules",
-        "x-podnest-planned": true
+        "summary": "One backup plan"
       },
       "patch": {
-        "operationId": "patch_backup_plans_id",
+        "operationId": "change_backup_plan",
         "parameters": [
           {
             "in": "path",
@@ -7250,26 +7685,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -7316,23 +7735,28 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change: backup schedules",
-        "x-podnest-planned": true
+        "summary": "Change a backup plan",
+        "x-podnest-action": "backups.plans.change",
+        "x-podnest-permission": "backups.update"
       }
     },
     "/backup-stores": {
       "get": {
-        "operationId": "get_backup_stores",
+        "operationId": "list_backup_stores",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -7346,39 +7770,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/BackupStore"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_BackupStore"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "List: places for backups",
-        "x-podnest-planned": true
+        "summary": "Places for backups"
       },
       "post": {
-        "operationId": "post_backup_stores",
+        "operationId": "create_backup_store",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -7405,26 +7806,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -7471,13 +7856,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create: places for backups",
-        "x-podnest-planned": true
+        "summary": "Add a place for backups",
+        "x-podnest-action": "backups.stores.create",
+        "x-podnest-permission": "backups.create"
       }
     },
     "/backup-stores/{id}": {
       "delete": {
-        "operationId": "delete_backup_stores_id",
+        "operationId": "delete_backup_store",
         "parameters": [
           {
             "in": "path",
@@ -7502,26 +7888,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -7568,11 +7938,12 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete: places for backups",
-        "x-podnest-planned": true
+        "summary": "Remove a place for backups that is no longer used",
+        "x-podnest-action": "backups.stores.delete",
+        "x-podnest-permission": "backups.delete"
       },
       "get": {
-        "operationId": "get_backup_stores_id",
+        "operationId": "read_backup_store",
         "parameters": [
           {
             "in": "path",
@@ -7591,15 +7962,13 @@
                   "$ref": "#/components/schemas/BackupStore"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Read: places for backups",
-        "x-podnest-planned": true
+        "summary": "One place for backups"
       },
       "patch": {
-        "operationId": "patch_backup_stores_id",
+        "operationId": "change_backup_store",
         "parameters": [
           {
             "in": "path",
@@ -7634,26 +8003,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -7700,25 +8053,54 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change: places for backups",
-        "x-podnest-planned": true
+        "summary": "Change a place for backups",
+        "x-podnest-action": "backups.stores.change",
+        "x-podnest-permission": "backups.update"
       }
     },
     "/backups": {
       "get": {
-        "operationId": "get_backups",
+        "operationId": "list_backups",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "service_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "plan_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "store_id",
             "required": false,
             "schema": {
               "type": "string"
@@ -7730,39 +8112,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Backup"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Backup"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Backups, newest first",
-        "x-podnest-planned": true
+        "summary": "Backups, newest first"
       },
       "post": {
-        "operationId": "post_backups",
+        "operationId": "create_backup",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -7789,26 +8148,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -7856,12 +8199,13 @@
           }
         },
         "summary": "Back up now",
-        "x-podnest-planned": true
+        "x-podnest-action": "backups.create",
+        "x-podnest-permission": "backups.create"
       }
     },
-    "/backups/{id}/restore": {
-      "post": {
-        "operationId": "post_backups_id_restore",
+    "/backups/{id}": {
+      "delete": {
+        "operationId": "delete_backup",
         "parameters": [
           {
             "in": "path",
@@ -7886,26 +8230,127 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
                       "properties": {
-                        "audit_event_id": {
-                          "type": "string"
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
                         }
                       },
                       "required": [
-                        "audit_event_id"
+                        "before",
+                        "after",
+                        "warnings"
                       ],
                       "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
                     }
-                  ]
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
                 }
               }
             },
-            "description": "OK"
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Delete a backup for good",
+        "x-podnest-action": "backups.delete",
+        "x-podnest-permission": "backups.delete"
+      },
+      "get": {
+        "operationId": "read_backup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Backup"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One backup"
+      }
+    },
+    "/backups/{id}/restore": {
+      "post": {
+        "description": "The data that is there now is saved first, as a backup with the reason `before_restore`.",
+        "operationId": "restore_backup",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Do not save the data that is there now first. Only for a database that is too broken to be\ncopied, because this restore cannot be undone.",
+            "in": "query",
+            "name": "without_copy",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
           },
           "202": {
             "content": {
@@ -7953,7 +8398,8 @@
           }
         },
         "summary": "Restore a backup",
-        "x-podnest-planned": true
+        "x-podnest-action": "backups.restore_data",
+        "x-podnest-permission": "backups.restore"
       }
     },
     "/backups/{id}/verify": {
@@ -9171,6 +9617,7 @@
     },
     "/deploys/{id}/logs": {
       "get": {
+        "description": "Server-sent events, each with a `LogLine` and an `id`. `Last-Event-ID` continues after a line.\nWhen the log is complete, the event `end` follows.",
         "operationId": "get_deploys_id_logs",
         "parameters": [
           {
@@ -9190,12 +9637,10 @@
                   "$ref": "#/components/schemas/LogLine"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "The build log as it is written",
-        "x-podnest-planned": true
+        "summary": "The build log as it is written"
       }
     },
     "/deploys/{id}/rollback": {
@@ -17846,6 +18291,7 @@
     },
     "/services/{id}/logs": {
       "get": {
+        "description": "Server-sent events, each with a `LogLine` and an `id`. It starts with about the last 1,000\nlines, or after the one in `Last-Event-ID`, and goes on with the next version after a deploy.",
         "operationId": "get_services_id_logs",
         "parameters": [
           {
@@ -17865,12 +18311,10 @@
                   "$ref": "#/components/schemas/LogLine"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Log lines as they come",
-        "x-podnest-planned": true
+        "summary": "The log of an app as it is written"
       }
     },
     "/services/{id}/move": {
@@ -20763,19 +21207,41 @@
     },
     "/templates": {
       "get": {
-        "operationId": "get_templates",
+        "description": "Only those that were started and tested in this version. They are the same for everyone.",
+        "operationId": "list_templates",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Words that its name, description or tags must hold.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
             "required": false,
             "schema": {
               "type": "string"
@@ -20787,41 +21253,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Template"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Template"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "All one-click services",
-        "x-podnest-planned": true
+        "summary": "One-click services you can install"
       }
     },
     "/templates/{slug}": {
       "get": {
-        "operationId": "get_templates_slug",
+        "operationId": "read_template",
         "parameters": [
           {
             "in": "path",
@@ -20840,12 +21283,10 @@
                   "$ref": "#/components/schemas/TemplateDetails"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "One of them",
-        "x-podnest-planned": true
+        "summary": "One one-click service, with what it asks for"
       }
     },
     "/templates/{slug}/install": {
