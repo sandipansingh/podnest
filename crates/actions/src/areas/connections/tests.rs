@@ -7,7 +7,13 @@ use podnest_db::{
 };
 
 use super::*;
-use crate::{Actor, ActorKind, LOCAL_SERVER, Outcome, preview, run, testing::Team, undo};
+use crate::{
+    Actor, ActorKind, LOCAL_SERVER, Outcome,
+    areas::domains::{DnsAccount, MadeRecord, Records, save_records},
+    preview, run,
+    testing::Team,
+    undo,
+};
 
 fn fields(values: &[(&str, &str)]) -> Fields {
     values.iter().map(|(name, value)| ((*name).to_owned(), Some(Secret::from(*value)))).collect()
@@ -242,6 +248,57 @@ async fn a_connection_in_use_is_not_deleted() {
         tx.commit().await.unwrap();
         let error = run(&cx, &team.owner, DeleteConnection { id }).await.unwrap_err();
         assert!(error.public_message().contains("1 service"), "{error}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn whoever_deletes_a_dns_account_learns_which_records_stay_there() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let (kind, provider) = (ConnectionKind::Dns, "cloudflare".to_owned());
+        let settings = fields(&[("api_token", "secret-token")]);
+        let new =
+            CreateConnection::new(team.id.clone(), kind, provider, "Our DNS".into(), settings);
+        let (id, _) = done(run(&cx, &team.owner, new).await);
+        let made = async |domain: &str, connection_id: &str, records: &[String]| {
+            let account = DnsAccount {
+                connection_id: connection_id.to_owned(),
+                name: "Our DNS".into(),
+                zone_id: "z1".into(),
+                zone: "shop.com".into(),
+            };
+            let made = |record: &String| MadeRecord {
+                record: record.clone(),
+                account: account.clone(),
+                sure: true,
+            };
+            let made = Records { made: records.iter().map(made).collect(), ..Default::default() };
+            let tx = cx.db.begin_write().await.unwrap();
+            save_records(&tx, domain, &made).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        let warnings = async || {
+            let delete = DeleteConnection { id: id.clone() };
+            preview(&cx, &team.owner, delete).await.unwrap().warnings
+        };
+        made("dom_1", "con_other", &["A other.com 203.0.113.7".into()]).await;
+        assert!(warnings().await.is_empty(), "those are at another account");
+
+        made("dom_2", &id, &["A shop.com 203.0.113.7".into()]).await;
+        let said = warnings().await;
+        assert_eq!(said.len(), 1);
+        assert!(said[0].starts_with("Podnest made 1 DNS record through"), "{said:?}");
+        assert!(said[0].contains("A shop.com 203.0.113.7") && !said[0].contains("other.com"));
+
+        let many: Vec<_> = (1..=9).map(|n| format!("A app{n}.shop.com 203.0.113.7")).collect();
+        made("dom_3", &id, &many).await;
+        let said = warnings().await.remove(0);
+        assert!(said.starts_with("Podnest made 10 DNS records through"), "{said}");
+        assert!(said.contains("app1.shop.com") && said.contains("and 5 more"), "{said}");
+
+        // It is only a warning.
+        done(run(&cx, &team.owner, DeleteConnection { id: id.clone() }).await);
     })
     .await;
 }

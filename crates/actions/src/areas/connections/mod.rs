@@ -26,12 +26,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    Action, Change, Cx, Risk, Target, Undo, areas::servers::cloud::rented_through, instance_team,
-    mark, register_action,
+    Action, Change, Cx, Risk, Target, Undo,
+    areas::{domains::all_records, servers::cloud::rented_through},
+    instance_team, mark, register_action,
 };
 
 /// Nobody has tried it yet. Whoever uses a connection may write something better.
 pub const UNCHECKED: &str = "unchecked";
+
+/// How many DNS records a warning names.
+const MOST_NAMED: usize = 5;
 
 /// What a person filled in, by the field's id. In a change, empty removes a field.
 pub type Fields = BTreeMap<String, Option<Secret>>;
@@ -330,14 +334,18 @@ impl Action for DeleteConnection {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let before = describe(&find(tx, &self.id).await?);
+        let row = find(tx, &self.id).await?;
+        let before = describe(&row);
         // The database would forget which ones they are, so nothing could bring it back.
         let used = sources::Entity::find()
             .filter(sources::Column::ConnectionId.eq(&self.id))
             .count(&**tx)
             .await?;
         let services = match used {
-            0 => return Ok(Change { before, ..Default::default() }),
+            0 => {
+                let warnings = records_left(tx, &row).await?.into_iter().collect();
+                return Ok(Change { before, warnings, ..Default::default() });
+            }
             1 => "1 service still gets".to_owned(),
             count => format!("{count} services still get"),
         };
@@ -373,6 +381,35 @@ impl Action for DeleteConnection {
         };
         Ok((ConnectionRef { id: self.id.clone() }, undo))
     }
+}
+
+/// What to know before a DNS account goes through which Podnest made records for domains.
+async fn records_left(tx: &WriteTx, row: &connections::Model) -> Result<Option<String>> {
+    if row.kind != ConnectionKind::Dns {
+        return Ok(None);
+    }
+    let mut left: Vec<String> = all_records(&**tx)
+        .await?
+        .into_values()
+        .flat_map(|records| records.made)
+        .filter(|made| made.sure && made.account.connection_id == row.id)
+        .map(|made| made.record)
+        .collect();
+    left.sort();
+    let (count, them) = match left.len() {
+        0 => return Ok(None),
+        1 => ("1 DNS record".to_owned(), "It stays"),
+        count => (format!("{count} DNS records"), "They stay"),
+    };
+    let mut names = left.iter().take(MOST_NAMED).map(String::as_str).collect::<Vec<_>>().join(", ");
+    if left.len() > MOST_NAMED {
+        names += &format!(" and {} more", left.len() - MOST_NAMED);
+    }
+    Ok(Some(format!(
+        "Podnest made {count} through this connection: {names}. {them} at the provider, and \
+         Podnest can no longer remove what it made there. To have that done, remove the records \
+         on the pages of their domains first."
+    )))
 }
 
 fn find_provider(kind: ConnectionKind, id: &str) -> Result<ProviderInfo> {
