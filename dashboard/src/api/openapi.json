@@ -37251,7 +37251,7 @@
     },
     "/services/{id}/terminal": {
       "get": {
-        "description": "Only for signed-in people in the dashboard, not for keys and not for an AI. Send what is typed as\nbinary messages, and `{\"columns\": 80, \"rows\": 24}` as text when the size changes. The output comes\nback as binary messages. If it cannot be opened, `{\"error\": \"...\"}` comes as text. That somebody\nopened it is in the history, but not what they did.",
+        "description": "Only for signed-in people in the dashboard, not for keys and not for an AI. Send what is typed as\nbinary messages, and `{\"columns\": 80, \"rows\": 24}` as text when the size changes. The output comes\nback as binary messages. If it cannot be opened, `{\"error\": \"...\"}` comes as text. That somebody\nopened it is in the history, but not what they did.\n\nWith `keep`, a terminal in which something was typed goes on for 2 minutes after the connection is\nlost. Only the same person in the same browser session can join it again, with the same `keep` and\n`join=true`. Then `{\"history\": true}` comes as text, and the next binary message is what was shown\nlast. Close with the code 4000 to end it at once. There is room for 5 such terminals per person and\n8 per team.",
         "operationId": "open_terminal",
         "parameters": [
           {
@@ -37291,6 +37291,24 @@
               "format": "int32",
               "minimum": 0,
               "type": "integer"
+            }
+          },
+          {
+            "description": "A name of 16 to 64 random letters and digits, to keep the terminal for 2 minutes when the\nconnection is lost",
+            "in": "query",
+            "name": "keep",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Join the kept terminal with this name again, instead of opening a new one",
+            "in": "query",
+            "name": "join",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],

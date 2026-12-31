@@ -4,7 +4,10 @@
 mod common;
 
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
@@ -39,7 +42,11 @@ use tokio::{
 };
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream,
-    tungstenite::{self, Message, client::IntoClientRequest},
+    tungstenite::{
+        self, Message,
+        client::IntoClientRequest,
+        protocol::{CloseFrame, frame::coding::CloseCode},
+    },
 };
 use tower::ServiceExt;
 
@@ -105,6 +112,8 @@ impl App {
 #[derive(Clone, Default)]
 struct Stand {
     asked: Arc<Mutex<Vec<String>>>,
+    /// How many of its terminals have ended.
+    ended: Arc<AtomicUsize>,
     /// What it answers, by the end of the address.
     answers: Vec<(&'static str, Value)>,
     status: u16,
@@ -113,6 +122,21 @@ struct Stand {
 impl Stand {
     fn asked(&self) -> Vec<String> {
         std::mem::take(&mut *self.asked.lock().unwrap())
+    }
+
+    fn ended(&self) -> usize {
+        self.ended.load(Ordering::SeqCst)
+    }
+
+    /// Waits until this many of its terminals have ended, and not more.
+    async fn ends(&self, wanted: usize) {
+        let there = async {
+            while self.ended() < wanted {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        timeout(Duration::from_secs(10), there).await.expect("a terminal is still open");
+        assert_eq!(self.ended(), wanted);
     }
 }
 
@@ -138,6 +162,7 @@ fn stand_in(web: &Web, status: u16, answers: Vec<(&'static str, Value)>) -> Stan
                 let stream = TokioIo::new(upgrade.await.unwrap());
                 let (mut from, mut to) = tokio::io::split(stream);
                 tokio::io::copy(&mut from, &mut to).await.ok();
+                stand.ended.fetch_add(1, Ordering::SeqCst);
             });
             let headers = [(header::CONNECTION, "upgrade"), (header::UPGRADE, "tcp")];
             return (StatusCode::SWITCHING_PROTOCOLS, headers).into_response();
@@ -751,6 +776,284 @@ async fn a_terminal_on_podnests_own_server_needs_every_right() {
         tx.commit().await.unwrap();
         after_the_next_check().await;
         closes(&mut socket).await;
+    })
+    .await;
+}
+
+const KEEP: &str = "0123456789abcdef0123456789abcdef";
+
+/// Opens a terminal that may be kept, or joins it again.
+async fn kept(web: &Web, id: &str, cookie: &str, keep: &str, join: bool) -> Socket {
+    let path = format!(
+        "/services/{id}/terminal?container=a&columns=100&rows=30&keep={keep}&join={join}"
+    );
+    terminal_at(web, &path, &[("cookie", cookie)], Some("own")).await.expect("allowed")
+}
+
+async fn next(socket: &mut Socket) -> Message {
+    timeout(Duration::from_secs(10), socket.next()).await.expect("an answer").unwrap().unwrap()
+}
+
+/// Types something and waits until it comes back.
+async fn types(socket: &mut Socket, text: &str) {
+    socket.send(Message::binary(text.to_owned())).await.unwrap();
+    let mut back = Vec::new();
+    while !contains(&back, text) {
+        back.extend(next(socket).await.into_data());
+    }
+}
+
+fn contains(bytes: &[u8], text: &str) -> bool {
+    bytes.windows(text.len()).any(|part| part == text.as_bytes())
+}
+
+/// Opens one, types in it and leaves it.
+async fn leaves(web: &Web, id: &str, cookie: &str, keep: &str) {
+    let mut socket = kept(web, id, cookie, keep, false).await;
+    types(&mut socket, "x").await;
+    drop(socket);
+    // Until `web` has noticed it.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+}
+
+/// What was shown before, for somebody who joins again.
+async fn history(socket: &mut Socket) -> Vec<u8> {
+    assert_eq!(next(socket).await, Message::text(r#"{"history":true}"#));
+    let Message::Binary(shown) = next(socket).await else { panic!("no history") };
+    shown.to_vec()
+}
+
+/// Joins one that must not be there for this person.
+async fn is_gone(web: &Web, id: &str, cookie: &str, keep: &str) {
+    let mut socket = kept(web, id, cookie, keep, true).await;
+    let Message::Text(why) = next(&mut socket).await else { panic!("it joined") };
+    assert!(why.contains(r#""code":"ended""#), "{why}");
+    assert!(next(&mut socket).await.is_close());
+}
+
+async fn time_passes(seconds: u64) {
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(seconds)).await;
+    tokio::time::resume();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+}
+
+#[tokio::test]
+async fn a_terminal_that_was_left_is_there_again() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let app = App::new(&web, &team, ServiceKind::App).await;
+        let stand = stand_in(&web, 200, vec![]);
+        let admin = by(&web, &team.admin).await;
+        let mut socket = kept(&web, &app.id, &admin, KEEP, false).await;
+        types(&mut socket, "sleep 60").await;
+        drop(socket);
+        time_passes(100).await;
+
+        let mut socket = kept(&web, &app.id, &admin, KEEP, true).await;
+        assert!(contains(&history(&mut socket).await, "sleep 60"));
+        // Full-screen programs only draw again when the size changes.
+        let sizes = b"\x01\0\0\0\x04\0\x64\0\x1d\x01\0\0\0\x04\0\x64\0\x1e";
+        let mut back = Vec::new();
+        while back.len() < sizes.len() {
+            back.extend(next(&mut socket).await.into_data());
+        }
+        assert_eq!(back, sizes);
+        types(&mut socket, "more").await;
+
+        // Each time is a new 2 minutes. After them it ends.
+        drop(socket);
+        time_passes(100).await;
+        let mut socket = kept(&web, &app.id, &admin, KEEP, true).await;
+        assert!(contains(&history(&mut socket).await, "more"));
+        assert_eq!(stand.ended(), 0);
+        drop(socket);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        time_passes(125).await;
+        stand.ends(1).await;
+        is_gone(&web, &app.id, &admin, KEEP).await;
+
+        assert_eq!(stand.asked().len(), 1);
+        assert_eq!(records(&web.cx.db, "services.terminal").await.len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn nobody_else_joins_a_terminal() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let app = App::new(&web, &team, ServiceKind::App).await;
+        let neighbour = App::new(&web, &team, ServiceKind::App).await;
+        let stand = stand_in(&web, 200, vec![]);
+        let owner = by(&web, &team.owner).await;
+        leaves(&web, &app.id, &owner, KEEP).await;
+
+        is_gone(&web, &app.id, &by(&web, &team.admin).await, KEEP).await;
+        // The same person who signed in on another computer.
+        is_gone(&web, &app.id, &by(&web, &team.owner).await, KEEP).await;
+        is_gone(&web, &neighbour.id, &owner, KEEP).await;
+        is_gone(&web, &app.id, &owner, &KEEP.replace('0', "1")).await;
+        // Another website in the same browser, and somebody who has no right to it.
+        let path = format!("/services/{}/terminal?container=a&keep={KEEP}&join=true", app.id);
+        let member = by(&web, &team.member).await;
+        for (cookie, origin) in [(&owner, "https://shop.example.com"), (&member, "own")] {
+            let refused = terminal_at(&web, &path, &[("cookie", cookie)], Some(origin)).await;
+            assert_eq!(refused.expect_err("it opened").0, 403);
+        }
+        for wrong in ["short", "0123456789abcdef%2F..%2Fabcdef", &"a".repeat(65)] {
+            let path = format!("/services/{}/terminal?container=a&keep={wrong}", app.id);
+            let refused = terminal_at(&web, &path, &[("cookie", &owner)], Some("own")).await;
+            assert_eq!(refused.expect_err("it opened").0, 400, "{wrong}");
+        }
+        assert_eq!(stand.asked().len(), 1);
+
+        let mut first = kept(&web, &app.id, &owner, KEEP, true).await;
+        history(&mut first).await;
+        // A second new one cannot take its name.
+        let path = path.replace("&join=true", "");
+        let refused = terminal_at(&web, &path, &[("cookie", &owner)], Some("own")).await;
+        assert_eq!(refused.expect_err("it opened").0, 409);
+
+        // The newest page of the same person gets it, also while the old connection hangs.
+        let mut second = kept(&web, &app.id, &owner, KEEP, true).await;
+        history(&mut second).await;
+        let mut said = String::new();
+        while let Some(Ok(message)) = first.next().await {
+            if let Message::Text(text) = message {
+                said.push_str(&text);
+            }
+        }
+        assert!(said.contains(r#""code":"taken""#), "{said}");
+        types(&mut second, "still here").await;
+        assert_eq!(stand.ended(), 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_terminal_that_was_left_ends_without_the_right_to_it() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let app = App::new(&web, &team, ServiceKind::App).await;
+        let stand = stand_in(&web, 200, vec![]);
+        let (owner, admin) = (by(&web, &team.owner).await, by(&web, &team.admin).await);
+        leaves(&web, &app.id, &owner, KEEP).await;
+        leaves(&web, &app.id, &admin, KEEP).await;
+
+        let tx = web.cx.db.begin_write().await.unwrap();
+        members::Entity::update_many()
+            .col_expr(
+                members::Column::RoleId,
+                podnest_db::sea_orm::sea_query::Expr::value(podnest_actions::ROLE_MEMBER),
+            )
+            .filter(members::Column::UserId.eq(&team.admin.id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        time_passes(16).await;
+        stand.ends(1).await;
+
+        // Signing out does not wait for the next check of the rights.
+        web.call(&owner, "POST /sign-out", json!({})).await.is(204);
+        time_passes(3).await;
+        stand.ends(2).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_terminal_ends_at_once_when_nobody_wants_it_back() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let app = App::new(&web, &team, ServiceKind::App).await;
+        let stand = stand_in(&web, 200, vec![]);
+        let owner = by(&web, &team.owner).await;
+
+        // "Close terminal".
+        let mut socket = kept(&web, &app.id, &owner, KEEP, false).await;
+        types(&mut socket, "x").await;
+        let code = CloseCode::Library(4000);
+        socket.close(Some(CloseFrame { code, reason: "".into() })).await.unwrap();
+        stand.ends(1).await;
+        is_gone(&web, &app.id, &owner, KEEP).await;
+
+        // Nothing was typed, so nothing can run in it.
+        let socket = kept(&web, &app.id, &owner, KEEP, false).await;
+        drop(socket);
+        stand.ends(2).await;
+
+        // It did not ask to be kept.
+        let headers = [("cookie", &*owner)];
+        let mut socket = terminal(&web, &app.id, &headers, Some("own")).await.unwrap();
+        types(&mut socket, "x").await;
+        drop(socket);
+        stand.ends(3).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_a_few_terminals_are_kept() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let app = App::new(&web, &team, ServiceKind::App).await;
+        let stand = stand_in(&web, 200, vec![]);
+        let (owner, admin) = (by(&web, &team.owner).await, by(&web, &team.admin).await);
+        let second = by(&web, &team.owner).await;
+        let name = |number: usize| format!("{number:020}");
+        for number in 0..5 {
+            leaves(&web, &app.id, &owner, &name(number)).await;
+        }
+        assert_eq!(stand.ended(), 0);
+        // The one that was left first makes room, also for another sign-in of the same person.
+        leaves(&web, &app.id, &second, &name(5)).await;
+        stand.ends(1).await;
+        is_gone(&web, &app.id, &owner, &name(0)).await;
+        let mut back = kept(&web, &app.id, &owner, &name(1), true).await;
+        history(&mut back).await;
+        // One that is in use does not count.
+        leaves(&web, &app.id, &owner, &name(6)).await;
+        assert_eq!(stand.ended(), 1);
+
+        // Colleagues never end each other's. This team has 5 of the owner and 3 of the admin.
+        for number in 0..3 {
+            leaves(&web, &app.id, &admin, &name(number)).await;
+        }
+        assert_eq!(stand.ended(), 1);
+        // Another team has its own room.
+        let other = Team::add(&web.cx, "other").await;
+        let theirs = App::new(&web, &other, ServiceKind::App).await;
+        leaves(&web, &theirs.id, &by(&web, &other.owner).await, KEEP).await;
+        assert_eq!(stand.ended(), 1);
+        leaves(&web, &app.id, &admin, &name(3)).await;
+        stand.ends(2).await;
+        is_gone(&web, &app.id, &admin, &name(0)).await;
+        history(&mut kept(&web, &app.id, &owner, &name(2), true).await).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn what_a_terminal_said_meanwhile_has_a_limit() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let app = App::new(&web, &team, ServiceKind::App).await;
+        stand_in(&web, 200, vec![]);
+        let owner = by(&web, &team.owner).await;
+        let mut socket = kept(&web, &app.id, &owner, KEEP, false).await;
+        types(&mut socket, "the first\n").await;
+        let lines = "a line\n".repeat(60_000) + "the last\n";
+        socket.send(Message::binary(lines)).await.unwrap();
+        while !contains(&next(&mut socket).await.into_data(), "the last") {}
+        drop(socket);
+        let mut socket = kept(&web, &app.id, &owner, KEEP, true).await;
+        let shown = history(&mut socket).await;
+        assert!(contains(&shown, "the last") && !contains(&shown, "the first"));
+        assert!(shown.len() <= 64 * 1024, "{}", shown.len());
+        // Not from the middle of a line, or of a color.
+        assert!(shown.starts_with(b"a line") || shown.starts_with(b"\0"));
     })
     .await;
 }

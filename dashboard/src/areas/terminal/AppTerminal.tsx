@@ -6,6 +6,7 @@ import type { Container, Project, Service } from '../../api/schema'
 import { Button, Empty, Load } from '../../ui'
 import { Select } from '../../ui/fields'
 import { Frame, Middle } from './Frame'
+import { keep, keptOf, newName, type Kept } from './kept'
 import { Shell } from './Shell'
 import { nextOf, nounOf } from '../projects/noun'
 
@@ -27,6 +28,7 @@ export default function AppTerminal({ app, project }: { app: Service; project: P
     <Load query={containers}>
       {({ items }) => (
         <Choice
+          key={app.id}
           serviceId={app.id}
           appName={app.name}
           noun={nounOf(app)}
@@ -53,17 +55,31 @@ type ChoiceProps = {
 
 function Choice({ serviceId, appName, noun, next, containers, refresh }: ChoiceProps) {
   const [chosen, setChosen] = useState('')
-  const [open, setOpen] = useState<string>()
+  const [open, setOpen] = useState<(Kept & { again: boolean }) | undefined>(() => {
+    const kept = keptOf(serviceId)
+    return kept && { ...kept, again: true }
+  })
   const [error, setError] = useState<Error>()
 
   if (open) {
     const end = (reason?: Error) => {
+      keep(serviceId)
       setOpen(undefined)
       setError(reason)
       refresh()
     }
     const path = `/services/${encodeURIComponent(serviceId)}/terminal`
-    return <Shell path={path} container={open} title={open} end={end} />
+    return (
+      <Shell
+        path={path}
+        container={open.container}
+        title={open.container}
+        name={open.name}
+        again={open.again}
+        onTyped={() => keep(serviceId, { name: open.name, container: open.container })}
+        end={end}
+      />
+    )
   }
   const container = containers.find(({ name }) => name === chosen) ?? containers[0]
   if (!container) {
@@ -107,7 +123,7 @@ function Choice({ serviceId, appName, noun, next, containers, refresh }: ChoiceP
           look="plain"
           onClick={() => {
             setError(undefined)
-            setOpen(container.name)
+            setOpen({ name: newName(), container: container.name, again: false })
           }}
         >
           <SquareTerminal size={16} />

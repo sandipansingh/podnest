@@ -3,13 +3,20 @@ import type { RefObject } from 'react'
 import { Button, buttonLook } from '../../ui'
 import { Window } from '../../ui/Window'
 
+type Props = {
+  typed: RefObject<boolean>
+  /** Whether it goes on for a moment without its page. */
+  kept: boolean
+}
+
 /** Asks before the page of an open terminal is left, if somebody `typed` in it. */
-export function Leave({ typed }: { typed: RefObject<boolean> }) {
+export function Leave({ typed, kept }: Props) {
   const router = useRouter()
   const question = useBlocker({
     // After signing out, the server ends the terminal anyway.
     shouldBlockFn: ({ current, next }) =>
-      typed.current && next.pathname !== current.pathname && next.pathname !== '/sign-in',
+      !kept && typed.current && next.pathname !== current.pathname && next.pathname !== '/sign-in',
+    // Nobody comes back to a closed browser tab, so this one asks for a kept one too.
     enableBeforeUnload: () => typed.current,
     withResolver: true,
   })
