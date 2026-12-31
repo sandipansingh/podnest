@@ -36,7 +36,7 @@ use podnest_engine::{
 };
 use tokio::io::AsyncReadExt;
 
-use machine::{IMAGE, Machine, config, docker, there};
+use machine::{CADDY, IMAGE, Machine, config, docker, there};
 
 /// An environment on the second machine, removed at the end.
 struct Env(String);
@@ -469,6 +469,26 @@ async fn half_a_dump_is_never_taken_for_a_whole_one() {
             assert!(format!("{error:?}").contains("broke off"), "{error:?}");
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn half_an_image_is_never_taken_for_a_whole_one() {
+    let machine = Machine::start(&[]).await;
+    if there(&["image", "inspect", CADDY]).is_err() {
+        there(&["pull", "-q", CADDY]).unwrap();
+    }
+    let host = machine.host("root").await;
+    let mut image = host.save_image(CADDY).await.unwrap();
+    image.read_exact(&mut [0; 1024]).await.unwrap();
+    machine.signal_connections("KILL");
+    let error = image.read_to_end(&mut Vec::new()).await.expect_err("half an image passed");
+    assert!(format!("{error:?}").contains("broke off"), "{error:?}");
+    // The next try is on a new connection.
+    let mut whole = Vec::new();
+    host.save_image(CADDY).await.unwrap().read_to_end(&mut whole).await.unwrap();
+    assert!(whole.len() > 10_000_000);
+    let missing = host.save_image("podnest-app/nothing:here").await.err().unwrap();
+    assert!(matches!(missing, Error::NotFound { .. }), "{missing:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

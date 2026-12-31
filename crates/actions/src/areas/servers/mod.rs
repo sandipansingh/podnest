@@ -26,7 +26,9 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Action, Change, Cx, Risk, Target, Undo, instance_team, register_action};
+use crate::{
+    Action, Change, Cx, Risk, Target, Undo, areas::moves::left_on, instance_team, register_action,
+};
 
 use credentials::check_fingerprint;
 pub use credentials::{Credentials, fingerprint};
@@ -297,6 +299,12 @@ impl Action for DeleteServer {
             .filter(service_servers::Column::ServerId.eq(&self.id))
             .count(&**tx)
             .await?;
+        if left_on(&**tx, &self.id).await? > 0 {
+            return Err(Error::conflict(
+                "Apps that moved away are still served from here, for a day if nobody chose \
+                 otherwise. Delete the server after that.",
+            ));
+        }
         let services = match std::cmp::max(main, copies) {
             0 => return Ok(Change { before: describe(&server), ..Default::default() }),
             1 => "1 service".to_owned(),

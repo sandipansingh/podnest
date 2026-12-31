@@ -32,6 +32,13 @@ pub async fn run(docker: &Docker, id: &str, name: &str, command: &[String]) -> R
     }
     // A new name each time, because the last one may only be removed in a moment.
     let beside = Beside { docker: docker.clone(), name: new_id(&start) };
+    let result = ask(docker, id, &beside.name, command).await;
+    // Not left to `drop`: on another server, the connection may end before that is done.
+    remove(docker, &beside.name).await;
+    result
+}
+
+async fn ask(docker: &Docker, id: &str, name: &str, command: &[String]) -> Result<ExecOutput> {
     let body = ContainerCreateBody {
         image: Some(IMAGE.into()),
         cmd: Some(command.to_vec()),
@@ -49,12 +56,12 @@ pub async fn run(docker: &Docker, id: &str, name: &str, command: &[String]) -> R
         }),
         ..Default::default()
     };
-    let options = CreateContainerOptionsBuilder::default().name(&beside.name).build();
+    let options = CreateContainerOptionsBuilder::default().name(name).build();
     docker.create_container(Some(options), body).await.internal()?;
-    docker.start_container(&beside.name, None).await.internal()?;
+    docker.start_container(name, None).await.internal()?;
 
     let options = LogsOptionsBuilder::default().follow(true).stdout(true).stderr(true).build();
-    let mut output = docker.logs(&beside.name, Some(options));
+    let mut output = docker.logs(name, Some(options));
     let mut result = ExecOutput::default();
     while let Some(part) = output.try_next().await.internal()? {
         match part {
@@ -62,7 +69,7 @@ pub async fn run(docker: &Docker, id: &str, name: &str, command: &[String]) -> R
             part => result.out.extend_from_slice(&part.into_bytes()),
         }
     }
-    let ended = docker.inspect_container(&beside.name, None).await.internal()?.state;
+    let ended = docker.inspect_container(name, None).await.internal()?.state;
     result.exit_code = ended.and_then(|state| state.exit_code).context("it was cut off")?;
     Ok(result)
 }

@@ -17,16 +17,17 @@ use bollard::{
         NetworkingConfig, PortBinding, RestartPolicy, RestartPolicyNameEnum, VolumeCreateRequest,
     },
     query_parameters::{
-        CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ImportImageOptions,
-        InspectImageOptions, InspectNetworkOptions, ListContainersOptionsBuilder,
-        LogsOptionsBuilder, RemoveContainerOptionsBuilder, RemoveImageOptions, RemoveVolumeOptions,
-        StatsOptionsBuilder, StopContainerOptionsBuilder, TagImageOptionsBuilder,
+        CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ExportImageOptions,
+        ImportImageOptions, InspectImageOptions, InspectNetworkOptions,
+        ListContainersOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
+        RemoveImageOptions, RemoveVolumeOptions, StatsOptionsBuilder, StopContainerOptionsBuilder,
+        TagImageOptionsBuilder,
     },
 };
 use futures_util::{StreamExt, TryStreamExt, stream, stream::BoxStream};
 use podnest_core::{Config, ContainerSpec, Error, LogLine, OrInternal, Port, Result, Stream};
 use tokio::sync::OnceCell;
-use tokio_util::io::ReaderStream;
+use tokio_util::io::{ReaderStream, StreamReader};
 
 use super::{
     BoxRead, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Host, MANAGED,
@@ -370,6 +371,19 @@ impl Host for LocalHost {
         input: Option<BoxRead>,
     ) -> Result<BoxRead> {
         Ok(self.run_command(id, command, input.is_some()).await?.into_read(input))
+    }
+
+    async fn save_image(&self, image: &str) -> Result<BoxRead> {
+        let docker = self.docker().await?;
+        // Otherwise a missing one would only show while it is read.
+        docker
+            .inspect_image(image, None::<InspectImageOptions>)
+            .await
+            .map_err(|error| explain(error, "image"))?;
+        let docker = docker.clone().with_timeout(LOAD_TIMEOUT);
+        let tar =
+            docker.export_image(image, None::<ExportImageOptions>).map_err(std::io::Error::other);
+        Ok(Box::pin(StreamReader::new(Box::pin(tar))))
     }
 
     async fn load_image(&self, tar: BoxRead) -> Result<String> {

@@ -6,6 +6,7 @@ pub mod deploy;
 mod engine;
 pub mod host;
 pub mod monitoring;
+pub mod moves;
 pub mod network;
 mod patches;
 pub mod repair;

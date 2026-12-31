@@ -5,7 +5,7 @@
 
 mod before;
 pub mod check;
-mod log;
+pub(crate) mod log;
 mod rollback;
 mod sleep;
 mod source;
@@ -207,7 +207,7 @@ async fn build(
 }
 
 /// The own name of a deploy's image. Only this deploy uses it, so it can be removed with it.
-fn image_name(row: &deploys::Model) -> String {
+pub(crate) fn image_name(row: &deploys::Model) -> String {
     format!("podnest-app/{}:{}", row.service_id, row.id)
 }
 
@@ -277,7 +277,7 @@ pub(crate) async fn find(engine: &Engine, id: &str) -> Result<deploys::Model> {
     row.ok_or_else(|| Error::not_found("deploy"))
 }
 
-fn values(env: &DeployEnv) -> BTreeMap<String, Secret> {
+pub(crate) fn values(env: &DeployEnv) -> BTreeMap<String, Secret> {
     env.iter().map(|(name, value)| (name.clone(), value.value.clone())).collect()
 }
 
@@ -285,7 +285,10 @@ fn stopped() -> Error {
     Error::conflict("The deploy was stopped.")
 }
 
-async fn until<T>(stop: &CancellationToken, work: impl Future<Output = Result<T>>) -> Result<T> {
+pub(crate) async fn until<T>(
+    stop: &CancellationToken,
+    work: impl Future<Output = Result<T>>,
+) -> Result<T> {
     tokio::select! {
         biased;
         () = stop.cancelled() => Err(stopped()),
