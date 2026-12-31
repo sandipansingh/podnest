@@ -29,7 +29,7 @@ use utoipa_axum::routes;
 
 use crate::{
     Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, PlanOnly, Query, Routes,
-    later::{self, Id},
+    later::Id,
     list::{Order, PageQuery},
 };
 
@@ -43,10 +43,6 @@ pub fn routes() -> Routes {
         .change::<DeleteServer>(routes!(delete))
         .change::<CheckServer>(routes!(check))
         .change::<TrustNewKey>(routes!(trust_new_key))
-        .planned([later::read::<serde_json::Value>(
-            "/servers/{id}/terminal",
-            "A terminal, as a WebSocket",
-        )])
 }
 
 /// Other teams see a shared server too, but its address stays empty for them.

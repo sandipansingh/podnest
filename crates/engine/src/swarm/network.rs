@@ -135,9 +135,14 @@ pub(super) fn explain(error: DockerError) -> Error {
     match error {
         // It takes a moment until the last manager knows, and until then it gives other errors.
         DockerError::DockerResponseServerError { status_code: 500 | 503, message }
-            if ["does not have a leader", "deadline exceeded", "too few managers"]
-                .iter()
-                .any(|text| message.contains(text)) =>
+            if [
+                "does not have a leader",
+                "lost leader status",
+                "deadline exceeded",
+                "too few managers",
+            ]
+            .iter()
+            .any(|text| message.contains(text)) =>
         {
             Error::conflict(NO_MAJORITY)
         }
@@ -162,6 +167,9 @@ mod tests {
         assert!(explain(error(lost)).public_message().contains("too many of its managers"));
         let late = "rpc error: code = DeadlineExceeded desc = context deadline exceeded";
         assert!(explain(error(late)).public_message().contains("too many of its managers"));
+        let first = "rpc error: code = Unknown desc = raft: failed to process the request: node lost \
+                     leader status";
+        assert!(explain(error(first)).public_message().contains("too many of its managers"));
         assert_eq!(explain(error("something else")).code(), "internal");
     }
 

@@ -2,6 +2,7 @@
 
 mod engine;
 mod files;
+mod on_server;
 mod terminal;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -11,7 +12,7 @@ use axum::{
     extract::{Path, State},
 };
 use podnest_actions::areas::{
-    inspect::{DeleteFile, WriteFile},
+    inspect::{DeleteFile, WriteFile, on_server::SetServerTerminal},
     services::Found,
 };
 use podnest_core::{Error, Result as CoreResult};
@@ -35,6 +36,9 @@ pub fn routes() -> Routes {
         .change::<WriteFile>(files::write_route())
         .change::<DeleteFile>(routes!(files::delete))
         .read(routes!(terminal::open))
+        .read(routes!(on_server::read))
+        .change::<SetServerTerminal>(routes!(on_server::set))
+        .read(routes!(on_server::open))
 }
 
 /// What `engine` says about a container.

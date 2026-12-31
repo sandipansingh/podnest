@@ -1,12 +1,13 @@
 import { RefreshCw, SquareTerminal } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Container, Project, Service } from '../../api/schema'
-import { Button, Empty, Load, Problem } from '../../ui'
+import { Button, Empty, Load } from '../../ui'
 import { Select } from '../../ui/fields'
-import { Frame } from './Frame'
+import { Frame, Middle } from './Frame'
 import { Shell } from './Shell'
+import { nounOf } from '../projects/noun'
 
 /** A terminal in a container of one app, inside the app's page. */
 export default function AppTerminal({ app, project }: { app: Service; project: Project }) {
@@ -28,6 +29,7 @@ export default function AppTerminal({ app, project }: { app: Service; project: P
         <Choice
           serviceId={app.id}
           appName={app.name}
+          noun={nounOf(app)}
           containers={items
             .filter(({ running }) => running)
             // The newest first, which is the live one after a deploy.
@@ -42,11 +44,12 @@ export default function AppTerminal({ app, project }: { app: Service; project: P
 type ChoiceProps = {
   serviceId: string
   appName: string
+  noun: string
   containers: Container[]
   refresh: () => void
 }
 
-function Choice({ serviceId, appName, containers, refresh }: ChoiceProps) {
+function Choice({ serviceId, appName, noun, containers, refresh }: ChoiceProps) {
   const [chosen, setChosen] = useState('')
   const [open, setOpen] = useState<string>()
   const [error, setError] = useState<Error>()
@@ -57,15 +60,16 @@ function Choice({ serviceId, appName, containers, refresh }: ChoiceProps) {
       setError(reason)
       refresh()
     }
-    return <Shell serviceId={serviceId} container={open} end={end} />
+    const path = `/services/${encodeURIComponent(serviceId)}/terminal`
+    return <Shell path={path} container={open} title={open} end={end} />
   }
   const container = containers.find(({ name }) => name === chosen) ?? containers[0]
   if (!container) {
     return (
       <Frame title={appName}>
-        <Middle title="This app is not running" error={error}>
+        <Middle title={`This ${noun} is not running`} error={error}>
           <p className="text-muted">
-            There is nothing to open a terminal in. Deploy or start the app first.
+            There is nothing to open a terminal in. Deploy or start the {noun} first.
           </p>
           <Button look="plain" onClick={refresh}>
             <RefreshCw size={16} />
@@ -109,17 +113,5 @@ function Choice({ serviceId, appName, containers, refresh }: ChoiceProps) {
         </Button>
       </Middle>
     </Frame>
-  )
-}
-
-function Middle(props: { title: string; error?: Error; children: ReactNode }) {
-  return (
-    <div className="flex h-full flex-col items-center justify-center overflow-y-auto bg-dots p-5">
-      <div className="flex w-full max-w-md flex-col items-center gap-4 rounded-lg border border-line bg-raised p-6 text-center shadow-card">
-        <h2 className="text-base font-semibold">{props.title}</h2>
-        {props.children}
-        <Problem error={props.error} />
-      </div>
-    </div>
   )
 }

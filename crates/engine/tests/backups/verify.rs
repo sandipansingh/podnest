@@ -376,3 +376,28 @@ async fn trouble_with_the_server_does_not_make_a_backup_broken() {
     })
     .await;
 }
+
+/// The server can have an image that only another team may download.
+#[tokio::test]
+async fn a_check_never_uses_an_image_that_is_only_on_the_server() {
+    let private = "podnest-test-private-check:17";
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.write("first");
+        let made = shop.backup().await;
+        let real = docker(&["inspect", "--format", "{{.Image}}", &shop.name]).unwrap();
+        docker(&["tag", &real, private]).unwrap();
+        shop.settings(json!({ "memory_mb": 512, "image": private })).await;
+        let (backups, stop) = (shop.backups(), CancellationToken::new());
+        let error = backups.verify(&made.id, &stop).await.unwrap_err().to_string();
+        docker(&["rmi", private]).unwrap();
+        assert!(error.contains("was not found"), "{error}");
+        assert_eq!(checked(&shop.row(&made.id).await), (false, None));
+
+        shop.settings(json!({ "memory_mb": 512, "image": "postgres:17-alpine" })).await;
+        backups.verify(&made.id, &stop).await.unwrap();
+        assert_eq!(checked(&shop.row(&made.id).await), (true, None));
+        shop.is_tidy();
+    })
+    .await;
+}

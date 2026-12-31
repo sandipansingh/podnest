@@ -21,7 +21,7 @@ fn pages(deploy: &deploys::Model) -> Vec<Web> {
     StackSettings::read(&deploy.settings.0).map(|settings| settings.web).unwrap_or_default()
 }
 
-fn target(service: &services::Model, deploy: &deploys::Model, web: &Web) -> SiteTarget {
+fn target(service: &services::Model, live: &deploys::Model, web: &Web) -> SiteTarget {
     if StackSettings::read(&service.settings.0).is_ok_and(|settings| settings.stopped) {
         return SiteTarget::Page(StaticPage {
             status: 503,
@@ -30,14 +30,16 @@ fn target(service: &services::Model, deploy: &deploys::Model, web: &Web) -> Site
             refresh_seconds: None,
         });
     }
-    // On a Docker Swarm, a project has a network of its own.
-    let on_swarm = StackSettings::read(&deploy.settings.0).is_ok_and(|settings| settings.swarm);
-    let network = if on_swarm { &service.id } else { &service.environment_id };
-    SiteTarget::App {
-        environment_id: network.clone(),
-        container: container_name(&service.id, &web.service),
-        port: web.port,
-    }
+    let settings = StackSettings::read(&live.settings.0).unwrap_or_default();
+    let name = || container_name(&service.id, &web.service);
+    // On a Docker Swarm, a project has a network of its own, and one name for all copies.
+    let (network, container) = if settings.swarm {
+        (&service.id, name())
+    } else {
+        let door = settings.doors.get(&web.service).cloned();
+        (&service.environment_id, door.unwrap_or_else(name))
+    };
+    SiteTarget::App { environment_id: network.clone(), container, port: web.port }
 }
 
 /// The page a domain leads to: the one that names it, then the one with its port, then the first.

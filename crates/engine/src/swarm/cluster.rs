@@ -16,7 +16,10 @@ use podnest_db::{
 use tokio::time::timeout;
 
 use super::network::{NO_MAJORITY, explain, node_label, status};
-use crate::{Engine, host::Host};
+use crate::{
+    Engine,
+    host::{self, Host},
+};
 
 /// A server that is away must not hold up the others.
 const LONGEST_LOOK: Duration = Duration::from_secs(15);
@@ -64,7 +67,7 @@ struct Seen {
 /// With it, any container could take every graphics card with an env var, and a Swarm cannot be told
 /// to use another one.
 fn is_nvidia(runtime: Option<&str>) -> bool {
-    runtime.is_some_and(|name| name.starts_with("nvidia"))
+    host::runtime(runtime).is_some()
 }
 
 /// Why a server must not get containers, if so.

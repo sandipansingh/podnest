@@ -10,7 +10,7 @@ use axum::{
 };
 use podnest_actions::areas::compose::{PartNow, PartState};
 
-use super::{COMPOSE, run::containers};
+use super::{COMPOSE, plan::is_beside, run::containers};
 use crate::{
     host::{ContainerState, Health},
     monitoring::Hosts,
@@ -36,6 +36,10 @@ async fn parts(
 }
 
 fn part(container: &ContainerState) -> Option<PartNow> {
+    if is_beside(container) {
+        // Until it takes over, the one that visitors see counts.
+        return None;
+    }
     Some(PartNow {
         name: container.labels.get(COMPOSE)?.clone(),
         state: state(container),

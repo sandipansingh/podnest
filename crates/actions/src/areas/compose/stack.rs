@@ -76,6 +76,9 @@ pub struct Stack {
     /// The folders of the server that it may use, such as `/mnt/films`, or `/mnt/films:ro` to only
     /// read it. Needs `servers.mount`.
     pub server_folders: Vec<String>,
+    /// The connections to registries that its private images come from.
+    #[serde(default)]
+    pub registries: Vec<String>,
     /// For each service that sets no limit itself.
     pub memory_mb: u64,
     pub timeout_seconds: u32,
@@ -92,6 +95,7 @@ impl Stack {
             path: None,
             open_ports: false,
             server_folders: Vec::new(),
+            registries: Vec::new(),
             memory_mb,
             timeout_seconds,
         }
@@ -113,6 +117,7 @@ impl Stack {
             web: self.web.clone(),
             open_ports: self.open_ports,
             server_folders: self.server_folders.clone(),
+            registries: self.registries.clone(),
             memory_mb: self.memory_mb,
             timeout_seconds: self.timeout_seconds,
             ..Default::default()
@@ -236,6 +241,9 @@ pub struct StackSettings {
     pub open_ports: bool,
     /// What the owner of the install agreed to. Any other folder in the file is refused.
     pub server_folders: Vec<String>,
+    /// Connections. An image gets the login of the one that is for its registry.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub registries: Vec<String>,
     pub memory_mb: u64,
     pub timeout_seconds: u32,
     /// What the whole file may use, for the limits of a team. Empty until it is known: a file from
@@ -260,6 +268,10 @@ pub struct StackSettings {
     /// still the same keeps running.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub image_ids: BTreeMap<String, String>,
+    /// The network name by which visitors reach a service that replaced another without a stop.
+    /// The others have the name of their container.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub doors: BTreeMap<String, String>,
 }
 
 impl Default for StackSettings {
@@ -270,6 +282,7 @@ impl Default for StackSettings {
             web: Vec::new(),
             open_ports: false,
             server_folders: Vec::new(),
+            registries: Vec::new(),
             memory_mb: 1024,
             // Many ready-made services prepare their database at the first start.
             timeout_seconds: 300,
@@ -280,6 +293,7 @@ impl Default for StackSettings {
             restarted_at: None,
             images: BTreeMap::new(),
             image_ids: BTreeMap::new(),
+            doors: BTreeMap::new(),
         }
     }
 }

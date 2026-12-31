@@ -15,6 +15,7 @@ import { otherWww } from './host'
 import { LoginGate } from './LoginGate'
 import { Address, Certificate, RowButtons, State } from './parts'
 import { useTunnel } from './tunnel'
+import { nounOf } from '../projects/noun'
 
 /** The domains of one app, inside the app's page. */
 export default function AppDomains({ app, project }: { app: Service; project: Project }) {
@@ -51,8 +52,14 @@ export default function AppDomains({ app, project }: { app: Service; project: Pr
                 label="Your domains"
                 rows={items}
                 id={({ id }) => id}
-                empty="This app has no domain of its own yet."
-                {...partsOf({ tunnel: Boolean(tunnel), mayChange, mayRemove, setOpened })}
+                empty={`This ${nounOf(app)} has no domain of its own yet.`}
+                {...partsOf({
+                  noun: nounOf(app),
+                  tunnel: Boolean(tunnel),
+                  mayChange,
+                  mayRemove,
+                  setOpened,
+                })}
               />
               {mayAdd && <Twins app={app} all={items} />}
             </>
@@ -63,7 +70,7 @@ export default function AppDomains({ app, project }: { app: Service; project: Pr
       <Section title="Address from Podnest">
         <List>
           <Row
-            title={app.url ?? 'This app has no address of its own'}
+            title={app.url ?? `This ${nounOf(app)} has no address of its own`}
             about={
               app.url
                 ? 'It always shows the live deploy, also without a domain of your own.'
@@ -103,13 +110,14 @@ export default function AppDomains({ app, project }: { app: Service; project: Pr
 }
 
 type PartsProps = {
+  noun: string
   tunnel: boolean
   mayChange: boolean
   mayRemove: boolean
   setOpened: (opened: Opened) => void
 }
 
-function partsOf({ tunnel, mayChange, mayRemove, setOpened }: PartsProps) {
+function partsOf({ noun, tunnel, mayChange, mayRemove, setOpened }: PartsProps) {
   const state = (domain: Domain) => (
     <State domain={domain} open={() => setOpened({ what: 'set-up', domain: domain.id })} />
   )
@@ -128,7 +136,7 @@ function partsOf({ tunnel, mayChange, mayRemove, setOpened }: PartsProps) {
     },
     {
       title: 'Goes to',
-      cell: (domain) => detailsOf(domain).join(' · ') || 'This app',
+      cell: (domain) => detailsOf(domain).join(' · ') || `This ${noun}`,
       wideOnly: true,
     },
     {

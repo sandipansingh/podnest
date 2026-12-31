@@ -17,6 +17,8 @@ pub(crate) struct Version {
     /// Of its deploy.
     pub id: String,
     pub settings: StackSettings,
+    /// Those of the version that the project may still use.
+    pub registries: Vec<String>,
     pub project: Project,
     /// The files of the project's folder, by path.
     pub files: BTreeMap<String, Vec<u8>>,
@@ -32,7 +34,10 @@ impl Version {
         let content = settings.open(&engine.cx, &found.service.id)?;
         let env = values(&open_env(&engine.cx, row)?);
         let now = StackSettings::read(&found.service.settings.0)?;
-        Ok(Self { restarted_at: now.restarted_at, ..Self::read(&row.id, settings, &content, env)? })
+        let mut version = Self::read(&row.id, settings, &content, env)?;
+        version.restarted_at = now.restarted_at;
+        version.registries.retain(|id| now.registries.contains(id));
+        Ok(version)
     }
 
     pub fn read(
@@ -60,7 +65,9 @@ impl Version {
         for (path, text) in &project.files {
             files.insert(path.clone(), text.expose().as_bytes().to_vec());
         }
-        Ok(Self { id: id.to_owned(), settings, project, files, env, restarted_at: None })
+        let registries = settings.registries.clone();
+        let id = id.to_owned();
+        Ok(Self { id, settings, registries, project, files, env, restarted_at: None })
     }
 
     /// What `env_file` gives a service.

@@ -152,13 +152,13 @@ pub(crate) async fn apply(
 
     let (ready, wrong) =
         prepare(engine, found, version, &cluster, &images, &volumes, mode, log).await?;
-    if ready.is_empty() && mode == Mode::Deploy {
+    if ready.is_empty() && mode != Mode::Repair {
         return Err(Error::conflict("No server of the Docker Swarm is ready for this project."));
     }
     let stays =
         version.project.services.values().any(podnest_actions::areas::compose::Service::stays);
     let own_is_ready = ready.iter().any(|member| member.node_id == cluster.own_node);
-    if stays && !own_is_ready && mode == Mode::Deploy {
+    if stays && !own_is_ready && mode != Mode::Repair {
         return Err(Error::conflict(
             "The project keeps data on its own server, and that server is not ready.",
         ));
@@ -222,7 +222,7 @@ pub(crate) async fn apply(
         let old = there.get(&plan.spec.name);
         let same = old.is_some_and(|old| made_from(old) == made_from_of(&wanted.labels));
         // Tasks that ended run again with a deploy, like with `docker compose up`.
-        if same && !(is_task && mode == Mode::Deploy) {
+        if same && !(is_task && mode != Mode::Repair) {
             continue;
         }
         for (name, after) in &plan.after {
@@ -300,7 +300,7 @@ async fn prepare<'a>(
         if !network::check_way_out(&member.docker).await? {
             return Ok(Some(WAY_OUT_IS_WRONG));
         }
-        let guarded = firewall::ensure(engine, &member.server_id, mode == Mode::Deploy).await?;
+        let guarded = firewall::ensure(engine, &member.server_id, mode != Mode::Repair).await?;
         Ok::<_, Error>((!guarded).then_some(
             "Podnest's firewall could not be put on its Docker Swarm network. Check the server \
              again, then deploy",

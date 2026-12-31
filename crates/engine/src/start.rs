@@ -8,10 +8,7 @@ use std::{
     io::ErrorKind,
     os::unix::fs::PermissionsExt,
     path::Path as FilePath,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 
@@ -35,7 +32,7 @@ use tokio::{
     sync::Notify,
     time::{Instant, sleep, timeout},
 };
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::{compose, databases::tunnel, host::Host, inspect, monitoring::Hosts, swarm};
 
@@ -45,6 +42,8 @@ const RECOVER_EVERY: Duration = Duration::from_secs(10);
 const RETRY_DATABASE: Duration = Duration::from_secs(2);
 /// Somebody waits for the answer, so a Docker that hangs counts as unreachable.
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
+/// Docker kills engine 10 seconds after it asked it to stop.
+const TERMINALS_END_WITHIN: Duration = Duration::from_secs(8);
 
 /// Looks for waiting jobs and starts them. Interrupted ones were already put back. It must not wait for a job to finish, because only one
 /// look runs at a time. It is called once the database is open, then every 3 seconds and right
@@ -55,7 +54,8 @@ struct Engine {
     host: Arc<dyn Host>,
     servers: Arc<dyn Hosts>,
     wake: Notify,
-    database: AtomicBool,
+    /// Empty until it opens.
+    database: Arc<OnceLock<Db>>,
     stop: CancellationToken,
 }
 
@@ -76,14 +76,11 @@ pub async fn run(
     let tunnels = tunnel::routes(servers.clone(), stop.clone());
     let compose = compose::routes(servers.clone());
     let swarm = swarm::routes(servers.clone(), stop.clone());
-    let inspect = inspect::routes(servers.clone(), stop.clone());
-    let engine = Arc::new(Engine {
-        host,
-        servers,
-        wake: Notify::new(),
-        database: AtomicBool::new(false),
-        stop: stop.clone(),
-    });
+    let (database, terminals) = (Arc::new(OnceLock::new()), TaskTracker::new());
+    let inspect =
+        inspect::routes(servers.clone(), database.clone(), terminals.clone(), stop.clone());
+    let engine =
+        Arc::new(Engine { host, servers, wake: Notify::new(), database, stop: stop.clone() });
     let app = Router::new()
         .route("/health", get(health))
         .route("/servers/{server}/containers/{id}/logs", get(logs))
@@ -99,10 +96,16 @@ pub async fn run(
         tokio::select! {
             () = stop.cancelled() => {}
             () = look_for_jobs(&engine, &config.database_url, look) => {}
+            () = inspect::end_lost_shells(&*engine.host) => {}
         }
     };
     let serve = axum::serve(listener, app).with_graceful_shutdown(stop.clone().cancelled_owned());
     let (served, ()) = tokio::join!(serve.into_future(), jobs);
+    // Otherwise the shells in open terminals would go on without engine.
+    terminals.close();
+    if timeout(TERMINALS_END_WITHIN, terminals.wait()).await.is_err() {
+        tracing::warn!("some terminals did not end in time");
+    }
     std::fs::remove_file(socket).ok();
     Ok(served?)
 }
@@ -140,7 +143,7 @@ async fn look_for_jobs(engine: &Engine, database_url: &str, look: Look) {
         }
         sleep(RETRY_DATABASE).await;
     };
-    engine.database.store(true, Ordering::Relaxed);
+    engine.database.set(db.clone()).ok();
     let mut recovered: Option<Instant> = None;
     loop {
         if recovered.is_none_or(|last| last.elapsed() >= RECOVER_EVERY) {
@@ -186,7 +189,7 @@ async fn health(State(engine): State<Arc<Engine>>) -> Response {
             tracing::warn!("Docker cannot be reached: {error}");
             (503, "docker_unreachable", Some("Docker does not answer. Is it running?".into()))
         }
-        _ if !engine.database.load(Ordering::Relaxed) => {
+        _ if engine.database.get().is_none() => {
             (503, "database_unreachable", Some("Podnest's database does not open.".into()))
         }
         Ok(disk) => match disk.check_room_for_build() {

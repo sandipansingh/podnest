@@ -102,6 +102,8 @@ pub struct Project {
 
 #[derive(Debug, Default)]
 pub struct Service {
+    /// `deploy.update_config.order`: two of it must never run at the same time.
+    pub stop_first: bool,
     pub image: Option<String>,
     pub build: Option<Build>,
     pub entrypoint: Option<Vec<String>>,
@@ -1008,6 +1010,10 @@ impl Reader<'_> {
                         Some("on-failure") => Restart::OnFailure,
                         _ => Restart::Always,
                     }
+                }
+                "update_config" => {
+                    service.stop_first =
+                        value.get("order").is_some_and(|order| order == "stop-first");
                 }
                 // For a cluster.
                 _ => {}
