@@ -150,6 +150,15 @@ async fn a_template_is_installed_and_updated() {
         let update = format!("POST /services/{id}/update");
         let busy = web.call(&admin, &update, Value::Null).await.fails(409, "conflict");
         assert_eq!(busy, "It is still being installed or updated.");
+        let line = format!("PATCH /services/{id}");
+        web.call(&admin, &line, json!({ "settings": {} })).await.fails(400, "invalid");
+        web.call(&admin, &line, json!({ "name": "News" })).await.is(200);
+        let service = web.call(&admin, &format!("GET /services/{id}"), Value::Null).await.is(200);
+        assert_eq!((&service["name"], &service["version"]), (&json!("News"), &json!("1.2")));
+        assert_eq!(service["url"], "https://blog.apps.example.com");
+        assert_eq!(service["settings"], json!({ "template": "ghost" }));
+        web.call(&admin, &format!("DELETE /services/{id}"), Value::Null).await.is(200);
+        web.call(&admin, &update, Value::Null).await.fails(404, "not_found");
         let member = web.session(&team.member).await;
         web.call(&member, "POST /services/svc_none/update", Value::Null)
             .await

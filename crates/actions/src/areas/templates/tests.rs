@@ -349,10 +349,19 @@ async fn an_update_asks_for_new_information() {
 }
 
 #[tokio::test]
-async fn a_service_goes_to_the_bin_and_back() {
+async fn a_service_is_renamed_deleted_and_restored() {
     both(|db| async move {
         let install = Install::new(db).await;
         let id = install.installed().await.0.id;
+        let rename = RenameTemplateService { id: id.clone(), name: " News ".into() };
+        let (_, event) = done(run(&install.cx, &install.team.admin, rename).await);
+        assert_eq!(
+            (&*install.service().await.name, &*install.service().await.slug),
+            ("News", "my-blog")
+        );
+        done(undo(&install.cx, &install.team.admin, &event).await);
+        assert_eq!(install.service().await.name, "My Blog");
+
         let delete = DeleteTemplateService { id: id.clone() };
         let (_, event) = done(run(&install.cx, &install.team.admin, delete).await);
         assert!(install.service().await.deleted_at.is_some());

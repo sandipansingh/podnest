@@ -13,7 +13,7 @@ mod stack;
 mod tests;
 mod update;
 
-pub use bin::{DeleteTemplateService, RestoreTemplateService};
+pub use bin::{DeleteTemplateService, RenameTemplateService, RestoreTemplateService};
 pub use definition::{Definition, File, Make, Origin, Variable, WebPort};
 pub use install::{InstallTemplate, Installed, START, is_busy};
 pub use render::{Fill, Rendered, Values};

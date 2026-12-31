@@ -1,6 +1,10 @@
 use async_trait::async_trait;
-use podnest_core::{Error, Result};
-use podnest_db::{WriteTx, kinds::ServiceKind};
+use podnest_core::{Error, Result, clean_name};
+use podnest_db::{
+    WriteTx,
+    kinds::ServiceKind,
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, IntoActiveModel},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -92,5 +96,43 @@ impl Action for RestoreTemplateService {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         move_to(cx, tx, &self.id, None, DeleteTemplateService::NAME).await
+    }
+}
+
+/// Changes the name of a one-click service. Its address stays.
+#[derive(Serialize, Deserialize)]
+pub struct RenameTemplateService {
+    pub id: String,
+    pub name: String,
+}
+
+register_action!(RenameTemplateService);
+
+#[async_trait]
+impl Action for RenameTemplateService {
+    const NAME: &'static str = "templates.rename";
+    const PERMISSION: &'static str = "services.update";
+    const RISK: Risk = Risk::Safe;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        Ok(find(tx, &self.id, false).await?.target())
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let before = describe(&find(tx, &self.id, false).await?);
+        let mut after = before.clone();
+        after["name"] = json!(clean_name(&self.name)?);
+        Ok(Change { before, after, warnings: Vec::new() })
+    }
+
+    async fn apply(&self, _: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        let service = find(tx, &self.id, false).await?.service;
+        let args = json!({ "id": self.id, "name": service.name });
+        let mut row = service.into_active_model();
+        row.name = Set(clean_name(&self.name)?);
+        row.update(&**tx).await?;
+        let expects = describe(&find(tx, &self.id, false).await?);
+        Ok((Ref { id: self.id.clone() }, Undo::Run { action: Self::NAME, args, expects }))
     }
 }

@@ -77,15 +77,17 @@ struct Start<'a> {
 impl<'a> Start<'a> {
     /// `None` if the service is gone or in the bin.
     async fn find(engine: &'a Engine, service_id: &str, deploy_id: &str) -> Result<Option<Self>> {
-        let db = engine.cx.db.read();
-        let found = match Found::find_active(db, service_id).await {
-            Err(Error::NotFound { .. }) => return Ok(None),
-            found => found?,
-        };
-        let deploy = deploys::Entity::find_by_id(deploy_id).one(db).await?;
+        match Found::find_active(engine.cx.db.read(), service_id).await {
+            Err(Error::NotFound { .. }) => Ok(None),
+            found => Self::new(engine, found?, deploy_id).await.map(Some),
+        }
+    }
+
+    async fn new(engine: &'a Engine, found: Found, deploy_id: &str) -> Result<Self> {
+        let deploy = deploys::Entity::find_by_id(deploy_id).one(engine.cx.db.read()).await?;
         let deploy = deploy.ok_or_else(|| Error::not_found("version"))?;
         let settings = TemplateSettings::of(&found.service)?;
-        Ok(Some(Self { engine, found, settings, deploy }))
+        Ok(Self { engine, found, settings, deploy })
     }
 
     fn id(&self) -> &str {
@@ -99,7 +101,12 @@ impl<'a> Start<'a> {
             return self.end(Some(version)).await;
         }
         let Some(live) = live else { return self.first(version).await };
-        let again = self.settings.update.is_some();
+        let mark = self.settings.update.as_ref();
+        if mark.is_some_and(|mark| mark.over) {
+            // It went back already, and only the copies are left.
+            return self.end(None).await;
+        }
+        let again = mark.is_some();
         if again && self.deploy.state == DeployState::Failed {
             return self.go_back(&live).await;
         }
@@ -143,7 +150,7 @@ impl<'a> Start<'a> {
             compose::stop(engine, &id).await?;
             return self.put_back().await;
         }
-        let host = engine.host(&self.found.service.server_id)?;
+        let host = engine.host(&self.found.service.server_id).await?;
         let volumes: Vec<_> = self.volumes().await?.into_iter().map(|row| row.id).collect();
         self.copies(&*host).check_room(&volumes).await?;
         // While the old version still runs, so that it is offline for a shorter time.
@@ -151,7 +158,7 @@ impl<'a> Start<'a> {
         compose::stop(engine, &id).await?;
         self.copies(&*host).save(&volumes).await?;
         let (deploy_id, version) = (self.deploy.id.clone(), version.to_owned());
-        self.settings.update = Some(UpdateMark { deploy_id, version, volumes });
+        self.settings.update = Some(UpdateMark { deploy_id, version, volumes, over: false });
         self.save(None).await
     }
 
@@ -183,7 +190,7 @@ impl<'a> Start<'a> {
 
     /// How often Docker had to start each container again.
     async fn restarts(&self) -> Result<BTreeMap<String, u32>> {
-        let host = self.engine.host(&self.found.service.server_id)?;
+        let host = self.engine.host(&self.found.service.server_id).await?;
         let own = host.list().await?.into_iter().filter_map(|state| {
             let own = state.labels.get(SERVICE).is_some_and(|id| id == self.id());
             let name = state.labels.get(compose::COMPOSE)?.clone();
@@ -196,7 +203,11 @@ impl<'a> Start<'a> {
     async fn go_back(mut self, live: &str) -> Result<()> {
         compose::stop(self.engine, self.id()).await?;
         self.put_back().await?;
-        let result = compose::up(self.engine, self.id(), live).await;
+        let result = if self.found.service.deleted_at.is_none() && self.found.place.is_active() {
+            compose::up(self.engine, self.id(), live).await
+        } else {
+            Ok(())
+        };
         // The data is back in place, also if the old version has a problem of its own. Repair goes
         // on with that one.
         self.end(None).await?;
@@ -205,7 +216,7 @@ impl<'a> Start<'a> {
 
     async fn put_back(&self) -> Result<()> {
         let Some(mark) = &self.settings.update else { return Ok(()) };
-        let host = self.engine.host(&self.found.service.server_id)?;
+        let host = self.engine.host(&self.found.service.server_id).await?;
         for volume in self.volumes().await? {
             if !mark.volumes.contains(&volume.id) {
                 host.remove_volume(&volume.id).await?;
@@ -217,13 +228,18 @@ impl<'a> Start<'a> {
         self.copies(&*host).put_back(&mark.volumes).await
     }
 
-    /// Removes the mark first: without it, nobody uses the copies any more.
+    /// Removes the copies. The mark first says that nobody may use them any more, and goes last, so
+    /// that no copy can be left behind after a crash.
     async fn end(&mut self, version: Option<&str>) -> Result<()> {
-        let mark = self.settings.update.take();
+        if let Some(mark) = &mut self.settings.update {
+            mark.over = true;
+        }
         self.save(version).await?;
-        if let Some(mark) = mark {
-            let host = self.engine.host(&self.found.service.server_id)?;
+        if let Some(mark) = &self.settings.update {
+            let host = self.engine.host(&self.found.service.server_id).await?;
             self.copies(&*host).remove(&mark.volumes).await?;
+            self.settings.update = None;
+            self.save(None).await?;
         }
         Ok(())
     }
@@ -265,11 +281,11 @@ impl<'a> Start<'a> {
     }
 }
 
-/// Takes back updates that nobody works on any more.
+/// Takes back updates that nobody works on any more, also in the bin: the copies must be gone
+/// before the bin is emptied, because it only knows the volumes themselves.
 async fn unfinished(engine: &Engine) -> Result<()> {
     let all = services::Entity::find()
         .filter(services::Column::Kind.eq(ServiceKind::Template))
-        .filter(services::Column::DeletedAt.is_null())
         .all(engine.cx.db.read())
         .await?;
     for service in all {
@@ -286,19 +302,21 @@ async fn take_back(engine: &Engine, service_id: &str, mark: &UpdateMark) -> Resu
         return Ok(());
     }
     let _lock = compose::lock(service_id).await;
-    let start = Start::find(engine, service_id, &mark.deploy_id).await?;
-    let Some(mut start) = start else { return Ok(()) };
+    let found = Found::find(engine.cx.db.read(), service_id).await?;
+    let mut start = Start::new(engine, found, &mark.deploy_id).await?;
     // The job may have ended while this waited for the lock.
-    if start.settings.update.as_ref() != Some(mark) {
+    if start.settings.update.as_ref().is_none_or(|now| now.deploy_id != mark.deploy_id) {
         return Ok(());
     }
     match start.found.service.live_deploy_id.clone() {
-        Some(live) if live != mark.deploy_id => {
+        Some(live) if live != mark.deploy_id && !mark.over => {
             if start.deploy.state != DeployState::Failed {
                 start.fail(&Error::conflict("Podnest was interrupted during the update.")).await?;
             }
             start.go_back(&live).await
         }
+        // The version was saved together with this.
+        _ if mark.over => start.end(None).await,
         _ => start.end(Some(&mark.version)).await,
     }
 }

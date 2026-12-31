@@ -28,6 +28,9 @@ pub struct UpdateMark {
     pub version: String,
     /// The volumes that were copied. All others belong to the new version alone.
     pub volumes: Vec<String>,
+    /// The update has ended, and only the copies are still to be removed.
+    #[serde(default)]
+    pub over: bool,
 }
 
 impl TemplateSettings {

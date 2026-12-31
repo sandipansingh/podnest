@@ -2,7 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use podnest_actions::areas::compose::{StackSettings, Web, address};
+use podnest_actions::areas::{
+    compose::{StackSettings, Web, address},
+    gate,
+};
 use podnest_core::Result;
 use podnest_db::{
     entities::{deploys, domains, services},
@@ -45,6 +48,7 @@ pub(crate) async fn own_domains(engine: &Engine, server_id: &str) -> Result<Vec<
         .filter(domains::Column::Status.eq("active"))
         .all(engine.cx.db.read())
         .await?;
+    let gated = gate::all_on(engine.cx.db.read()).await?;
     let mut sites = Vec::new();
     for domain in rows {
         let Some((service, deploy)) = live.iter().find(|(s, _)| s.id == domain.service_id) else {
@@ -58,7 +62,8 @@ pub(crate) async fn own_domains(engine: &Engine, server_id: &str) -> Result<Vec<
             },
         };
         let headers = serde_json::from_value(domain.headers.0).unwrap_or_default();
-        sites.push(Site { host: domain.host, to, headers });
+        let gate = gated.get(&service.id).cloned();
+        sites.push(Site { host: domain.host, to, headers, gate });
     }
     Ok(sites)
 }
@@ -66,12 +71,15 @@ pub(crate) async fn own_domains(engine: &Engine, server_id: &str) -> Result<Vec<
 /// The addresses below the apps domain. Every page has one, also if it has a domain too.
 pub(crate) async fn addresses(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
     let Some(apps_domain) = &engine.config.apps_domain else { return Ok(Vec::new()) };
+    let gated = gate::all_on(engine.cx.db.read()).await?;
     let mut sites = Vec::new();
     for (service, deploy) in live(engine, server_id).await? {
         for (number, web) in pages(&deploy).into_iter().enumerate() {
             let web = Web { host: None, ..web };
             if let Some(host) = address(&service.slug, apps_domain, &web, number) {
-                sites.push(Site { host, to: target(&service, &web), headers: BTreeMap::new() });
+                let gate = gated.get(&service.id).cloned();
+                let to = target(&service, &web);
+                sites.push(Site { host, to, headers: BTreeMap::new(), gate });
             }
         }
     }

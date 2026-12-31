@@ -8,7 +8,8 @@ use std::time::Duration;
 use podnest_actions::{
     LOCAL_SERVER,
     areas::templates::{
-        Definition, InstallTemplate, TemplateSettings, UpdateTemplateService, template_id,
+        Definition, DeleteTemplateService, InstallTemplate, RestoreTemplateService,
+        TemplateSettings, UpdateTemplateService, template_id,
     },
 };
 use podnest_db::{
@@ -300,5 +301,40 @@ fn an_update_nobody_works_on_goes_back() {
         assert_eq!(blog.last().await.state, DeployState::Failed);
         assert_eq!(blog.service().await.version.as_deref(), Some("1"));
         blog.is_tidy().await;
+    });
+}
+
+/// The bin only knows the volumes themselves, so the copies must not wait until it is emptied.
+#[test]
+fn a_service_deleted_during_its_update_leaves_no_copies() {
+    run(async {
+        let mut world = World::new().await;
+        let id = {
+            let blog = Blog::install(&world, &self::blog("1", WORKS, DATA)).await;
+            world.finish().await;
+            blog.update(&self::blog("2", WORKS, DATA)).await;
+            blog.id
+        };
+        crash(&world, &id).await;
+        world.act(DeleteTemplateService { id: id.clone() }).await;
+        assert_eq!(recover(&world).await.again.len(), 1);
+        world.restart_engine();
+        world.finish().await;
+        // The job had nothing to do, so the next look at what is unfinished takes the update back.
+        world.restart_engine();
+        world.work.look().await.unwrap();
+        let blog = Blog { world: &world, id: id.clone() };
+        for _ in 0..300 {
+            if TemplateSettings::of(&blog.service().await).unwrap().update.is_none() {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        blog.is_tidy().await;
+        assert_eq!(runs(&format!("{id}-app")), None);
+
+        world.act(RestoreTemplateService { id }).await;
+        world.finish().await;
+        assert_eq!(blog.page().await, "1 1");
     });
 }
