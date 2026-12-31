@@ -1,15 +1,14 @@
 //! The audit log, undo, and the bin.
 
+mod bin;
 mod export;
 mod history;
 
 use axum::{
     Json,
     extract::{Path, State},
-    http::Method,
 };
 use podnest_actions::first_broken_record;
-use podnest_core::Error;
 use podnest_db::{
     entities::audit_events,
     sea_orm::{EntityTrait, PaginatorTrait},
@@ -18,15 +17,17 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::Mutex;
 use utoipa::ToSchema;
-use utoipa_axum::routes;
+use utoipa_axum::{router::UtoipaMethodRouter, routes};
 
 use self::{
+    bin::{__path_bin, __path_restore, bin, restore},
     export::{__path_export, export},
     history::{AuditEvent, Search, describe, install_log},
 };
 use crate::{
     Answer, ApiError, AppState, Caller, ChangeAnswer, Changed, Page, PlanOnly, Query, Routes,
-    later::{self, Id},
+    answer::describe_change,
+    guard::operations_mut,
     list::{Order, PageQuery},
 };
 
@@ -35,22 +36,9 @@ pub fn routes() -> Routes {
         .read(routes!(list))
         .read(routes!(export))
         .read(routes!(check))
-        .read(routes!(undo))
-        .planned([
-            later::list::<BinItem>("/bin", "What was deleted in the last 7 days"),
-            later::act::<Id>(Method::POST, "/bin/{id}/restore", "Take something out of the bin"),
-        ])
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-pub struct BinItem {
-    pub id: String,
-    /// `project`, `environment`, `service` or `volume`.
-    pub kind: String,
-    pub name: String,
-    pub deleted_at: i64,
-    /// When it is gone for good.
-    pub purged_at: i64,
+        .read(opposite(routes!(undo)))
+        .read(routes!(bin))
+        .read(opposite(routes!(restore)))
 }
 
 /// The audit log, newest first
@@ -108,11 +96,28 @@ async fn undo(
     Path(id): Path<String>,
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Value>, ApiError> {
+    take_back(&state, &caller, plan, &id).await
+}
+
+async fn take_back(
+    state: &AppState,
+    caller: &Caller,
+    plan: PlanOnly,
+    event_id: &str,
+) -> Result<ChangeAnswer<Value>, ApiError> {
     if plan.plan {
-        // Whoever asks only for a look must never get the change instead.
-        return Err(Error::NotBuiltYet.into());
+        let change = podnest_actions::preview_undo(&state.cx, &caller.actor, event_id).await?;
+        return Ok(ChangeAnswer::Preview(change));
     }
-    let outcome = podnest_actions::undo(&state.cx, &caller.actor, &id).await?;
+    let outcome = podnest_actions::undo(&state.cx, &caller.actor, event_id).await?;
     state.engine.wake();
     Ok(outcome.into())
+}
+
+/// Describes a route that runs whichever action takes a change back, so it has no fixed name.
+fn opposite(mut route: UtoipaMethodRouter<AppState>) -> UtoipaMethodRouter<AppState> {
+    for item in route.1.paths.values_mut() {
+        operations_mut(item).for_each(describe_change);
+    }
+    route
 }
