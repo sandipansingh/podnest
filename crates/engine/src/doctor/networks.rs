@@ -71,7 +71,7 @@ pub async fn look(engine: &Engine, docker: &Docker) -> Result<Finding> {
 
 pub async fn fix(engine: &Engine, docker: &Docker) -> Result<()> {
     let broken = find(engine, docker).await?;
-    let (host, caddy) = (engine.host(LOCAL_SERVER)?, engine.caddy(LOCAL_SERVER)?);
+    let (host, caddy) = (engine.host(LOCAL_SERVER).await?, engine.caddy(LOCAL_SERVER).await?);
     let of_apps = broken.apps.iter().map(|app| &app.environment);
     for environment in broken.caddy.iter().chain(of_apps).collect::<BTreeSet<_>>() {
         network::ensure(&engine.cx.db, &*host, environment).await?;
@@ -159,7 +159,7 @@ async fn running(docker: &Docker, label: &str) -> Result<Vec<Running>> {
 async fn find(engine: &Engine, docker: &Docker) -> Result<Broken> {
     let live = live(engine, LOCAL_SERVER).await?;
     let mut broken = Broken::default();
-    let container = engine.caddy(LOCAL_SERVER)?.container().to_owned();
+    let container = engine.caddy(LOCAL_SERVER).await?.container().to_owned();
     // Without Caddy, there is another finding.
     if let Some(caddy) = inspect(docker, &container).await? {
         let networks = caddy.network_settings.and_then(|settings| settings.networks);

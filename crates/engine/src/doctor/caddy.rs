@@ -26,7 +26,7 @@ const ANSWER: Duration = Duration::from_secs(10);
 const TRIES: usize = 60;
 
 pub async fn look(engine: &Engine, docker: &Docker) -> Result<Finding> {
-    let container = engine.caddy(LOCAL_SERVER)?.container().to_owned();
+    let container = engine.caddy(LOCAL_SERVER).await?.container().to_owned();
     let restart = format!("On the server, run \"docker restart {container}\".");
     let Some(found) = inspect(docker, &container).await? else {
         let message = "Caddy's container is gone, so nobody can open a site.";
@@ -64,7 +64,7 @@ pub async fn look(engine: &Engine, docker: &Docker) -> Result<Finding> {
 }
 
 pub async fn fix(engine: &Engine, docker: &Docker) -> Result<()> {
-    let container = engine.caddy(LOCAL_SERVER)?.container().to_owned();
+    let container = engine.caddy(LOCAL_SERVER).await?.container().to_owned();
     let gone = || Error::conflict(format!("Caddy's container is gone. {REMAKE}"));
     let state = inspect(docker, &container).await?.ok_or_else(gone)?.state.unwrap_or_default();
     if state.running != Some(true) {

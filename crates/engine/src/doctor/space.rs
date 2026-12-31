@@ -22,7 +22,7 @@ const AT_ONCE: usize = 500;
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 
 pub async fn fix(engine: &Engine) -> Result<()> {
-    let host = engine.host(LOCAL_SERVER)?;
+    let host = engine.host(LOCAL_SERVER).await?;
     let before = host.disk().await?;
     // Somebody may have made room since the fix was asked for.
     if !before.is_full() {
@@ -52,7 +52,7 @@ async fn remove_failed(engine: &Engine, docker: &Docker) -> Result<()> {
         .filter_map(|name| Some((name.strip_prefix(IMAGES)?.split_once(':')?.1, name.as_str())))
         .collect();
     let ids: Vec<&str> = by_deploy.keys().copied().collect();
-    let host = engine.host(LOCAL_SERVER)?;
+    let host = engine.host(LOCAL_SERVER).await?;
     for ids in ids.chunks(AT_ONCE) {
         let failed = deploys::Entity::find()
             .filter(deploys::Column::Id.is_in(ids.iter().copied()))
