@@ -30,8 +30,6 @@ pub fn routes() -> Routes {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ServerSafety {
-    /// Whether Podnest can look after this server. Its own is still to come.
-    pub available: bool,
     /// What the last look found. Empty if nobody looked yet.
     pub report: Option<Report>,
     /// A look or a change was ordered and has not ended.
@@ -73,12 +71,7 @@ async fn read(
     let db = state.cx.db.read();
     caller.require(PERMISSION, &server_safety::target(db, &id).await?)?;
     let (working, problem) = jobs_of(&state, server_safety::group(&id)).await?;
-    Ok(Json(ServerSafety {
-        available: server_safety::check_server(&id).is_ok(),
-        report: server_safety::read(db, &id).await?,
-        working,
-        problem,
-    }))
+    Ok(Json(ServerSafety { report: server_safety::read(db, &id).await?, working, problem }))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

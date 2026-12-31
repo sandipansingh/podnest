@@ -7,6 +7,7 @@
 #   install/tests/on-server.sh [sqlite|postgres]   # without an argument, both
 #   install/tests/on-server.sh to-postgres         # moves an install from SQLite to PostgreSQL
 #   install/tests/on-server.sh damaged-database    # puts a copy of the database back
+#   install/tests/on-server.sh lost-server         # fills a new install from a recovery file
 #   install/tests/on-server.sh before-restart      # cuts an update off half way. Then restart the server
 #   install/tests/on-server.sh after-restart       # checks that everything came back, then cleans up
 set -uo pipefail
@@ -228,7 +229,7 @@ scenario() {
   echo "== $db: updates from the dashboard, and terminal commands"
   check "web cannot ask for an update by itself" no docker exec podnest-web sh -c "echo latest >$run_dir/update-request"
   check "engine can" ask_for_update latest
-  check "the answer is valid JSON" python3 -m json.tool "$work/out"
+  check "the answer is valid JSON" bash -c "docker exec -i podnest-web python3 -m json.tool <$work/out"
   check "and says it is done" said '"state":"done","version":"0\.2\.0"'
   check "the request is gone" test ! -e $run_dir/update-request
   ask_for_update 'x"; touch /tmp/podnest-bad; "'
@@ -476,6 +477,44 @@ damaged_database() {
   remove_all
 }
 
+lost_server() {
+  local file=$work/recovery
+  echo "== a server that is lost for good"
+  newest 0.2.0; forget
+  check "installs" install_podnest
+  check "prints the recovery file" admin recovery-file
+  check "with its text only" said "^recovery"
+  check "or saves it" admin recovery-file "$file"
+  check "for root only" is "$(mode "$file") $(grep -c '^recovery' "$file")" "600 1"
+  check "never over another file" no admin recovery-file "$file"
+  ln -s "$work/elsewhere" "$work/link"
+  check "nor through a link" no admin recovery-file "$work/link"
+  check "really not" test ! -e "$work/elsewhere"
+  check "not while another command works on Podnest" no flock /opt/podnest/.lock podnest-admin recovery-file "$work/busy"
+  check "and leaves no file then" test ! -e "$work/busy"
+  echo "switching nothing" >/var/lib/podnest/updates/in-progress
+  check "not after an update that was cut off" no admin recovery-file "$work/busy"
+  check "but says what to do" said "podnest-admin recover"
+  rm -f /var/lib/podnest/updates/in-progress
+  echo nonsense >"$work/wrong"
+  check "a wrong file is refused" no admin restore-server "$work/wrong" --yes
+  check "with the program's own words, and nothing changed" said "not a recovery file"
+  check "Podnest runs again" is "$(version) $(notes)" '0.2.0 []'
+  check "asks first" no admin restore-server "$file"
+  check "fills the empty Podnest" admin restore-server "$file" --yes
+  check "says to delete the recovery file here" said "delete $file"
+  check "with the data" is "$(notes)" '["restored"]'
+  check "not a second time" no admin restore-server "$file" --yes
+  remove_all
+  check "refuses a missing file before it installs anything" no install_podnest --restore /nowhere
+  check "really" test ! -e /opt/podnest
+  check "refuses PostgreSQL there" no install_podnest --restore "$file" --database postgres
+  check "installs and restores with one command" install_podnest --restore "$file"
+  check "shows no setup link" no said "setup\?token"
+  check "with the data" is "$(notes)" '["restored"]'
+  remove_all
+}
+
 before_restart() {
   echo "== before the restart"
   newest 0.2.0
@@ -539,12 +578,17 @@ case ${1:-all} in
     prepare
     damaged_database
     ;;
+  lost-server)
+    trap cleanup EXIT
+    prepare
+    lost_server
+    ;;
   sqlite | postgres | all)
     trap cleanup EXIT
     prepare
     version_order
     for db in sqlite postgres; do case ${1:-all} in all | "$db") scenario "$db" ;; esac; done
-    [ "${1:-all}" != all ] || { to_postgres; damaged_database; }
+    [ "${1:-all}" != all ] || { to_postgres; damaged_database; lost_server; }
     ;;
   *) echo "Unknown: $1"; exit 2 ;;
 esac

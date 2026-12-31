@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::{services::Found, spread::copies_of},
+    areas::{databases, services::Found, spread::copies_of},
     register_action,
 };
 
@@ -122,12 +122,12 @@ fn target(found: &Found, id: &str) -> Target {
     found.place.target("volume", id)
 }
 
-fn describe(row: &volumes::Model) -> Value {
+pub(super) fn describe(row: &volumes::Model) -> Value {
     json!({ "name": row.name, "mount_path": row.mount_path, "in_bin": row.deleted_at.is_some() })
 }
 
 /// Checks a place in the app, and writes it the way Docker does.
-fn clean_path(path: &str) -> Result<String> {
+pub(super) fn clean_path(path: &str) -> Result<String> {
     let wrong = |message: &str| Err(Error::invalid("mount_path", message));
     let path = path.trim();
     if !path.starts_with('/') {
@@ -152,7 +152,7 @@ fn clean_path(path: &str) -> Result<String> {
 }
 
 /// Fails if the app cannot have this volume, such as if another one has the same name or place.
-async fn check_free(tx: &WriteTx, row: &volumes::Model) -> Result<()> {
+pub(super) async fn check_free(tx: &WriteTx, row: &volumes::Model) -> Result<()> {
     if !copies_of(&**tx, &row.service_id).await?.is_empty() {
         return Err(Error::conflict(
             "This app runs on several servers. A volume is on one server only, so each copy would \
@@ -298,9 +298,14 @@ impl Action for DeleteVolume {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let before = describe(&find(tx, &self.service_id, &self.id).await?.1);
+        let (_, row) = find(tx, &self.service_id, &self.id).await?;
+        let before = describe(&row);
         let mut after = before.clone();
         after["in_bin"] = json!(true);
+        if row.kind == VolumeKind::Database {
+            let stays = "The database and its data stay.".to_owned();
+            return Ok(Change { before, after, warnings: vec![WHEN.to_owned(), stays] });
+        }
         let warnings = vec![
             WHEN.to_owned(),
             "Then it does not see these files any more. They are deleted for good after 7 days in \
@@ -332,13 +337,22 @@ impl Action for RestoreVolume {
         Ok(target(&find_any(tx, &self.id).await?.0, &self.id))
     }
 
-    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+    /// The folder of a database gives an app all its data again.
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let (_, row) = find_any(tx, &self.id).await?;
+        databases::needs_for(tx, &row).await
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let (found, row) = find_any(tx, &self.id).await?;
         if row.deleted_at.is_none() {
             return Err(Error::conflict("This volume is not in the bin."));
         }
         // Something new can be there by now.
         check_free(tx, &row).await?;
+        if row.kind == VolumeKind::Database {
+            databases::volume_of(&**tx, &found.service, &row).await?;
+        }
         let before = describe(&row);
         let mut after = before.clone();
         after["in_bin"] = json!(false);

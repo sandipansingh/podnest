@@ -145,6 +145,17 @@ elif mode == "engine":
     server.serve_forever()
 elif mode == "admin" and sys.argv[2:] == ["copy-database"]:
     copy_database()
+elif mode == "admin" and sys.argv[2:] == ["recovery-file"]:
+    print("recovery", open(DATA + "/secret.key").read().strip())
+elif mode == "admin" and sys.argv[2:] == ["restore-server"]:
+    text = sys.stdin.read()
+    if not text.startswith("recovery "):
+        sys.exit("stand-in: this is not a recovery file")
+    if not os.path.exists(TOKEN):
+        sys.exit("stand-in: this Podnest is already set up")
+    sql(f"INSERT INTO notes ({'body' if SCHEMA == 1 else 'words'}) VALUES ('restored')")
+    os.remove(TOKEN)
+    print("stand-in: restored")
 elif mode == "admin":
     print("admin", json.dumps(sys.argv[2:]), "stdin:", sys.stdin.read())
 else:

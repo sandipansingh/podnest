@@ -4,6 +4,7 @@ import { Terminal } from '@xterm/xterm'
 import { useEffect, useEffectEvent, useRef } from 'react'
 import { ApiError } from '../../api/client'
 import { Button } from '../../ui'
+import { Frame } from './Frame'
 import { applyStyles } from './styles'
 
 type Props = { serviceId: string; container: string; end: (reason?: Error) => void }
@@ -78,16 +79,17 @@ export function Shell({ serviceId, container, end }: Props) {
   }, [serviceId, container])
 
   return (
-    <section aria-label="Terminal" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="font-mono text-muted wrap-anywhere">{container}</p>
+    <Frame
+      title={container}
+      actions={
         <Button look="plain" onClick={() => end()}>
           Close terminal
         </Button>
+      }
+    >
+      <div className="h-full p-4">
+        <div ref={place} className="h-full overflow-hidden font-mono tracking-normal" />
       </div>
-      <div className="rounded-md border border-line bg-panel p-3">
-        <div ref={place} className="h-[60vh] min-h-64 overflow-hidden font-mono tracking-normal" />
-      </div>
-    </section>
+    </Frame>
   )
 }

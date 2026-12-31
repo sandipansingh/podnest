@@ -5,11 +5,12 @@ use axum::{
     extract::{Path, State},
 };
 use podnest_actions::{
-    Ref,
+    Ref, Target,
     areas::site_rules::certificates::{
         CreateCertificate, DeleteCertificate, OF_DATABASES, ReplaceCertificate, facts, find,
         target_of,
     },
+    instance_team,
 };
 use podnest_core::{Error, Secret};
 use podnest_db::{
@@ -109,6 +110,30 @@ pub async fn read(
     Ok(Json(Certificate::new(row, used)))
 }
 
+/// Caddy uses a certificate for every site whose name is in it. One of the first team can so take
+/// the place of the dashboard's own, and that is a setting of the whole install.
+async fn may_replace_ours(
+    state: &AppState,
+    caller: &Caller,
+    team_id: &str,
+    chain: &str,
+) -> Result<(), Error> {
+    let Some(dashboard) = &state.config.dashboard_domain else { return Ok(()) };
+    // The action says what is wrong with one that cannot be read.
+    let covers = facts(chain).is_ok_and(|facts| facts.covers(&dashboard.to_ascii_lowercase()));
+    if !covers || team_id != instance_team(state.cx.db.read()).await? {
+        return Ok(());
+    }
+    let target = Target {
+        team_id: team_id.to_owned(),
+        project_id: None,
+        environment_id: None,
+        kind: "setting",
+        id: None,
+    };
+    caller.require("settings.update", &target)
+}
+
 /// Add a certificate. A domain uses it once it is chosen there
 #[utoipa::path(post, path = "/certificates", operation_id = "create_certificate",
     request_body = NewCertificate, responses((status = 200, body = Changed<Id>)))]
@@ -118,6 +143,7 @@ pub async fn create(
     Query(plan): Query<PlanOnly>,
     Body(new): Body<NewCertificate>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
+    may_replace_ours(&state, &caller, &new.team_id, &new.chain).await?;
     let action = CreateCertificate::new(new.team_id, new.name, new.chain, new.key);
     caller.change(&state, plan, action).await
 }
@@ -133,6 +159,9 @@ pub async fn replace(
     Query(plan): Query<PlanOnly>,
     Body(new): Body<NewerCertificate>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
+    if let Some(row) = find(state.cx.db.read(), &id).await? {
+        may_replace_ours(&state, &caller, &row.team_id, &new.chain).await?;
+    }
     caller.change(&state, plan, ReplaceCertificate::new(id, new.chain, new.key)).await
 }
 

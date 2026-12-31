@@ -3,7 +3,7 @@
 FROM debian:12
 RUN apt-get update -qq \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends systemd systemd-sysv \
-      dbus openssh-server nftables iproute2 python3-minimal fail2ban python3-systemd unattended-upgrades >/dev/null \
+      dbus openssh-server procps nftables iproute2 python3-minimal fail2ban python3-systemd unattended-upgrades >/dev/null \
  && systemctl disable -q fail2ban \
  && ssh-keygen -q -t ed25519 -N '' -f /podnest && ssh-keygen -q -t ed25519 -N '' -f /owner \
  && mkdir -p /root/.ssh && cat /podnest.pub /owner.pub >/root/.ssh/authorized_keys \

@@ -10,10 +10,13 @@ use podnest_db::{
     entities::projects,
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-use super::podnest_file::{self, PodnestFile};
+use super::{
+    compose_files::{self, ComposeFiles},
+    podnest_file::{self, PodnestFile},
+};
 use crate::{
     Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, PlanOnly, Query, later::Id,
 };
@@ -29,33 +32,44 @@ pub enum ExportFormat {
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ExportQuery {
-    /// `podnest` for another Podnest, which is the default.
+    /// `podnest` for another Podnest, which is the default. `compose` for plain Docker Compose files.
     #[serde(default)]
     #[param(inline)]
     format: ExportFormat,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(untagged)]
+pub enum Export {
+    Podnest(PodnestFile),
+    Compose(ComposeFiles),
 }
 
 /// Export a project
 ///
 /// Secret env vars are in it by name, without their value. Data, domains and previews are not in it.
 #[utoipa::path(get, path = "/projects/{id}/export", operation_id = "export_project",
-    params(("id" = String, Path), ExportQuery), responses((status = 200, body = PodnestFile)))]
+    params(("id" = String, Path), ExportQuery), responses((status = 200, body = Export)))]
 pub async fn export(
     State(state): State<AppState>,
     caller: Caller,
     Path(id): Path<String>,
     Query(query): Query<ExportQuery>,
-) -> Answer<PodnestFile> {
+) -> Answer<Export> {
     let project = projects::Entity::find_by_id(id)
         .filter(projects::Column::DeletedAt.is_null())
         .one(state.cx.db.read())
         .await?
         .ok_or_else(|| Error::not_found("project"))?;
     caller.require("projects.read", &super::target(&project))?;
-    match query.format {
-        ExportFormat::Podnest => Ok(Json(podnest_file::write(&state, &caller, project).await?)),
-        ExportFormat::Compose => Err(Error::NotBuiltYet.into()),
-    }
+    Ok(Json(match query.format {
+        ExportFormat::Podnest => {
+            Export::Podnest(podnest_file::write(&state, &caller, project).await?)
+        }
+        ExportFormat::Compose => {
+            Export::Compose(compose_files::write(&state, &caller, project).await?)
+        }
+    }))
 }
 
 #[derive(Deserialize, ToSchema)]
