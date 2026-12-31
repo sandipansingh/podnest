@@ -16,7 +16,7 @@ use podnest_actions::areas::{
 };
 use podnest_core::Secret;
 use podnest_db::{
-    entities::{deploys, previews, volumes},
+    entities::{deploys, jobs, previews, volumes},
     kinds::{DeployState, ScopeType, SourceKind},
     sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder},
 };
@@ -226,7 +226,15 @@ fn a_whole_project_follows_its_pull_request() {
         assert_eq!(volumes_of(&world, &site.id).await, live);
 
         // Nothing is left to do, and nothing comes back by itself.
+        let (row, details) = site.preview().await;
+        assert!(row.closed_at.is_some() && details.cleaned == row.closed_at);
+        let cleans = async || {
+            let all = jobs::Entity::find().all(world.cx.db.read()).await.unwrap();
+            all.iter().filter(|job| job.payload.0["handler"] == "previews.clean").count()
+        };
+        let before = cleans().await;
         site.shop.wait().await;
+        assert_eq!(cleans().await, before);
         assert_eq!(left(&copy, &own), ["", "", ""]);
 
         // Opened again, it starts from nothing.

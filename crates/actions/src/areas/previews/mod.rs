@@ -41,8 +41,8 @@ pub use data::{
     all_copied, copied, data_done, hidden_data, newest_backup,
 };
 pub use state::{
-    Branches, CLEAN, Details, NUMBER, OF_BRANCH, Wanted, all_details, clean_later, comment_on,
-    forget_lost, is_fork, save_comment,
+    Branches, CLEAN, Details, NUMBER, OF_BRANCH, Wanted, all_details, clean_later, cleaned,
+    comment_on, forget_lost, is_fork, save_comment,
 };
 pub(crate) use state::{check_commit, is_of_branch, number_of, open_copies};
 

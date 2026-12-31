@@ -10,7 +10,9 @@ use podnest_actions::{
     Actor,
     areas::{
         compose::StackSettings,
-        previews::{CLEAN, ClosePreview, Details, Wanted, all_details, clean_later, forget_lost},
+        previews::{
+            CLEAN, ClosePreview, Details, Wanted, all_details, clean_later, cleaned, forget_lost,
+        },
         services::Found,
     },
     run,
@@ -61,8 +63,10 @@ async fn clean(engine: &Engine, job: &Job) -> Result<()> {
         _ => None,
     };
     // Read first, so that a version that comes after it is open again keeps its images.
-    let (versions, data) =
-        (with_image(engine, &details).await?, own_volumes(engine, copy.as_ref()).await?);
+    let (versions, data) = (
+        with_image(engine, &details, copy.as_ref()).await?,
+        own_volumes(engine, copy.as_ref()).await?,
+    );
     // The pull request may be open again, or a person took the copy out of the bin.
     if row.closed_at.is_none() || !in_bin(engine, &row).await? {
         return Ok(());
@@ -99,13 +103,13 @@ async fn clean(engine: &Engine, job: &Job) -> Result<()> {
     // Its range of addresses is free for another environment only when the network is gone.
     if engine.caddy(&job.server_id).await?.leave(&row.environment_id).await? {
         let tx = engine.cx.db.begin_write().await?;
-        let id = Set(row.environment_id);
+        let id = Set(row.environment_id.clone());
         environments::ActiveModel { id, network_subnet: Set(None), ..Default::default() }
             .update(&*tx)
             .await?;
         tx.commit().await?;
     }
-    Ok(())
+    cleaned(&engine.cx, &row).await
 }
 
 async fn in_bin(engine: &Engine, row: &previews::Model) -> Result<bool> {
@@ -115,11 +119,22 @@ async fn in_bin(engine: &Engine, row: &previews::Model) -> Result<bool> {
 }
 
 /// The versions of a preview that may still have images on its server.
-async fn with_image(engine: &Engine, details: &Details) -> Result<Vec<deploys::Model>> {
-    let rows = deploys::Entity::find().filter(deploys::Column::ServiceId.eq(&details.copy_id));
+async fn with_image(
+    engine: &Engine,
+    details: &Details,
+    copy: Option<&services::Model>,
+) -> Result<Vec<deploys::Model>> {
+    let mut rows = deploys::Entity::find().filter(deploys::Column::ServiceId.eq(&details.copy_id));
+    if !is_compose(copy) {
+        rows = rows.filter(deploys::Column::Image.is_not_null());
+    }
     let mut rows = rows.all(engine.cx.db.read()).await?;
     rows.retain(|row| row.image.is_some() || images_of(row).is_ok_and(|all| !all.is_empty()));
     Ok(rows)
+}
+
+fn is_compose(copy: Option<&services::Model>) -> bool {
+    copy.is_some_and(|copy| copy.kind == ServiceKind::Compose)
 }
 
 /// What was made for a version of a Compose project. An app has only `image`.
@@ -166,8 +181,13 @@ async fn look(engine: &Engine) -> Result<()> {
         let environment = environments::Entity::find_by_id(&row.environment_id).one(db).await?;
         let network = environment.is_some_and(|row| row.network_subnet.is_some());
         let copy = services::Entity::find_by_id(&details.copy_id).one(db).await?;
-        let data = !own_volumes(engine, copy.as_ref()).await?.is_empty();
-        if network || data || !with_image(engine, &details).await?.is_empty() {
+        let left = if is_compose(copy.as_ref()) {
+            // Its versions hold whole files, too much to read them again and again.
+            details.cleaned != row.closed_at
+        } else {
+            !with_image(engine, &details, copy.as_ref()).await?.is_empty()
+        };
+        if network || left {
             let waits = jobs::Entity::find()
                 .filter(jobs::Column::Kind.eq(JobKind::Update))
                 .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));
