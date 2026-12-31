@@ -82,10 +82,3 @@ export function openFrom(form: FormData): PublicAccess {
   const port = number(form, 'port')
   return { enabled: true, ...(port !== undefined && { port }), tls: form.get('tls') !== null }
 }
-
-/** The whole address, if the password has its usual place in it. */
-export function urlWith(urlWithoutPassword: string, password: string): string | undefined {
-  const place = ':PASSWORD@'
-  if (!urlWithoutPassword.includes(place)) return undefined
-  return urlWithoutPassword.replace(place, () => `:${encodeURIComponent(password)}@`)
-}

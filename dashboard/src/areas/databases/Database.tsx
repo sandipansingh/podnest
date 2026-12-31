@@ -17,7 +17,7 @@ import {
 } from './data'
 import { editFrom, limitsOf } from './form'
 import { LimitFields, limitNames } from './LimitFields'
-import { MadePassword, Part, StateLabel, Values, Waits } from './parts'
+import { hasSecret, OnlyOnce, Part, StateLabel, Values, Waits } from './parts'
 
 export default function Database() {
   const { serviceId = '' } = useParams({ strict: false })
@@ -94,7 +94,10 @@ function Details({
             <>
               <p className="text-muted">
                 Apps {place ? `in ${nameOf(place)}` : 'in the same environment'} can use this
-                address. Put the password where it says PASSWORD.
+                address.{' '}
+                {found.url_without_password.includes('PASSWORD')
+                  ? 'Put the password where it says PASSWORD.'
+                  : 'It also needs its token. A new password makes a new token, which you see once.'}
               </p>
               <Values
                 of={[
@@ -111,7 +114,7 @@ function Details({
       </Part>
       {may('databases.update') && (
         <>
-          <Password id={id} name={name} url={connection.data?.url_without_password} />
+          <Password id={id} name={name} />
           <Access database={database} connection={connection} engine={engine} />
           <Settings database={database} least={engine?.least_memory_mb} />
         </>
@@ -220,7 +223,7 @@ function Actions(props: { database: Saved; mayUpdate: boolean; mayDelete: boolea
   )
 }
 
-function Password({ id, name, url }: { id: string; name: string; url: string | undefined }) {
+function Password({ id, name }: { id: string; name: string }) {
   const [own, setOwn] = useState<string>()
   const changed = useChanged()
   const change = api.useMutation('post', '/databases/{id}/password', {
@@ -232,12 +235,12 @@ function Password({ id, name, url }: { id: string; name: string; url: string | u
   const made = change.data
   return (
     <Part title="Password">
-      {made && 'id' in made && made.password && (
-        <MadePassword password={made.password} url={url}>
+      {made && 'id' in made && hasSecret(made) && (
+        <OnlyOnce made={made}>
           <Button look="plain" onClick={change.reset}>
             I copied it
           </Button>
-        </MadePassword>
+        </OnlyOnce>
       )}
       {made && !('id' in made) && <Waits />}
       <form

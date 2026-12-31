@@ -1,7 +1,6 @@
 import { type ReactNode, useId, useState } from 'react'
 import { Button, Panel } from '../../ui'
 import type { State } from './data'
-import { urlWith } from './form'
 
 /** A link that looks like the main button. */
 export const linkButton = 'rounded-sm bg-button px-3 py-1.5 font-medium text-button-text'
@@ -74,18 +73,22 @@ function Copy({ name, value }: { name: string; value: string }) {
   )
 }
 
-/** The only time a password that Podnest made can be seen. */
-export function MadePassword(props: { password: string; url?: string; children?: ReactNode }) {
+/** What a change answers about a password. All of it can only be seen this once. */
+type Once = { password?: string | null; connection_url?: string | null }
+
+export const hasSecret = (made: Once) => Boolean(made.password || made.connection_url)
+
+export function OnlyOnce({ made, children }: { made: Once; children?: ReactNode }) {
   return (
     <output className="flex w-full flex-col items-start gap-3">
-      <p>Copy the password now. Podnest does not show it again.</p>
+      <p>Copy this now. Podnest does not show it again.</p>
       <Values
         of={[
-          ['Password', props.password],
-          ['Address with it', props.url && urlWith(props.url, props.password)],
+          ['Password', made.password],
+          ['Address for apps', made.connection_url],
         ]}
       />
-      {props.children}
+      {children}
     </output>
   )
 }

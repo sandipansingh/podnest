@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { editFrom, limitsOf, newFrom, openFrom, urlWith } from './form'
+import { editFrom, limitsOf, newFrom, openFrom } from './form'
 
 const form = (values: Record<string, string>) => {
   const data = new FormData()
@@ -83,11 +83,4 @@ test('an edit sends only what is different', () => {
 test('opening asks for TLS as chosen, and for a free port when none is given', () => {
   expect(openFrom(form({ port: '', tls: 'on' }))).toEqual({ enabled: true, tls: true })
   expect(openFrom(form({ port: '15432' }))).toEqual({ enabled: true, port: 15432, tls: false })
-})
-
-test('a new password takes its place in the address, and nothing else changes', () => {
-  const url = 'postgres://PASSWORD:PASSWORD@shop-db:5432/PASSWORD'
-  expect(urlWith(url, 'a/b')).toBe('postgres://PASSWORD:a%2Fb@shop-db:5432/PASSWORD')
-  expect(urlWith('redis://:PASSWORD@cache:6379', 'x$&y')).toBe('redis://:x%24%26y@cache:6379')
-  expect(urlWith('http://db:8080', 'secret')).toBeUndefined()
 })

@@ -2,22 +2,20 @@ import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
-import type { Service } from '../../api/schema'
 import { Button, Empty, Field, Load, Problem, Screen } from '../../ui'
+import { Select } from '../../ui/fields'
 import {
   type Engine,
   nameOf,
   type Place,
   targetOf,
   useChanged,
-  useConnection,
   useEngines,
   usePlaces,
 } from './data'
 import { newFrom } from './form'
 import { LimitFields, limitNames } from './LimitFields'
-import { linkButton, MadePassword, Part, Waits } from './parts'
-import { Pick } from './Pick'
+import { linkButton, hasSecret, OnlyOnce, Part, Waits } from './parts'
 
 export default function NewDatabase() {
   const places = usePlaces()
@@ -60,7 +58,16 @@ function Form({ places, engines }: { places: Place[]; engines: Engine[] }) {
   const made = create.data
 
   if (made && !('id' in made)) return <Waits />
-  if (made) return <Created id={made.id} password={made.password} />
+  if (made) {
+    return (
+      <Part title="Your database is being started">
+        {hasSecret(made) && <OnlyOnce made={made} />}
+        <Link to="/databases/$serviceId" params={{ serviceId: made.id }} className={linkButton}>
+          Open the database
+        </Link>
+      </Part>
+    )
+  }
   return (
     <form
       className="flex max-w-sm flex-col gap-4"
@@ -76,7 +83,7 @@ function Form({ places, engines }: { places: Place[]; engines: Engine[] }) {
         hint="Apps reach it under this name, so its address stays the same later."
         error={create.error}
       />
-      <Pick
+      <Select
         label="Project"
         name="environment_id"
         defaultValue={places.find((one) => one.environment.id === wanted)?.environment.id}
@@ -87,8 +94,8 @@ function Form({ places, engines }: { places: Place[]; engines: Engine[] }) {
             {nameOf(place)}
           </option>
         ))}
-      </Pick>
-      <Pick
+      </Select>
+      <Select
         label="Kind"
         name="engine"
         value={engineId}
@@ -100,13 +107,13 @@ function Form({ places, engines }: { places: Place[]; engines: Engine[] }) {
             {experimental && ' (experimental)'}
           </option>
         ))}
-      </Pick>
+      </Select>
       {/* The versions belong to the kind, so another kind starts with its own default. */}
-      <Pick key={engineId} label="Version" name="version" hint="It cannot be changed later.">
+      <Select key={engineId} label="Version" name="version" hint="It cannot be changed later.">
         {engine?.versions.map((version) => (
           <option key={version}>{version}</option>
         ))}
-      </Pick>
+      </Select>
       {/* A field with a problem must not stay hidden. */}
       <details
         open={more}
@@ -163,15 +170,3 @@ const shown = (engine: Engine | undefined) => [
   ...(engine?.has_username ? ['username'] : []),
   ...(engine?.has_database_name ? ['database_name'] : []),
 ]
-
-function Created({ id, password }: { id: Service['id']; password: string | null | undefined }) {
-  const connection = useConnection(id)
-  return (
-    <Part title="Your database is being started">
-      {password && <MadePassword password={password} url={connection.data?.url_without_password} />}
-      <Link to="/databases/$serviceId" params={{ serviceId: id }} className={linkButton}>
-        Open the database
-      </Link>
-    </Part>
-  )
-}

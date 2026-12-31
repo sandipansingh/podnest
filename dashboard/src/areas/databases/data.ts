@@ -1,60 +1,21 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, client } from '../../api/client'
-import type { Environment, Project, Service } from '../../api/schema'
+import type {
+  DatabaseOverview,
+  DatabaseState,
+  EngineChoice,
+  Environment,
+  Project,
+  Service,
+} from '../../api/schema'
 import { offerUndo } from '../../ui/changes'
+import { readAll } from '../projects/data'
 
-export type State = 'starting' | 'running' | 'stopped' | 'failed'
+export type State = DatabaseState
+export type Engine = EngineChoice
+export type Database = Service & { database: DatabaseOverview }
 
-/** Not yet in the API description. */
-export type DatabaseInfo = {
-  engine: string
-  engine_name: string
-  version: string
-  state: State
-  /** Why it does not run, in plain words. */
-  problem?: string | null
-}
-
-export type Engine = {
-  id: string
-  name: string
-  /** The default first. */
-  versions: string[]
-  tls: boolean
-  least_memory_mb: number
-  has_username: boolean
-  has_database_name: boolean
-  experimental: boolean
-}
-
-export type Connection = {
-  host: string
-  port: number
-  username?: string | null
-  database_name?: string | null
-  /** Empty while it is closed to the internet. */
-  public_host?: string | null
-  public_port?: number | null
-  url_without_password: string
-}
-
-export type Database = Service & { database: DatabaseInfo }
-
-type Page<T> = { items: T[]; next?: string | null }
-
-/** Reads a list to its end, because it comes in pages of 100. */
-export async function everyPage<T>(read: (after?: string) => Promise<Page<T>>): Promise<T[]> {
-  const all: T[] = []
-  let after: string | undefined
-  do {
-    // Each page names the next one.
-    // oxlint-disable-next-line no-await-in-loop
-    const page = await read(after)
-    all.push(...page.items)
-    after = page.next ?? undefined
-  } while (after)
-  return all
-}
+const limit = 100
 
 /** While something starts, a person waits for it. */
 const pace = (states: State[]) => (states.includes('starting') ? 2_000 : 15_000)
@@ -63,9 +24,9 @@ export const useDatabases = () =>
   useQuery({
     queryKey: ['get', '/services', 'databases'],
     queryFn: async () => {
-      const services = await everyPage(async (after) => {
-        const { data } = await client.GET('/services', { params: { query: { after } } })
-        return data as Page<Service>
+      const services = await readAll(async (after) => {
+        const { data } = await client.GET('/services', { params: { query: { limit, after } } })
+        return data!
       })
       return services.filter((service) => service.kind === 'database') as Database[]
     },
@@ -85,12 +46,7 @@ export const useDatabase = (id: string) =>
   )
 
 export const useConnection = (id: string) =>
-  api.useQuery(
-    'get',
-    '/databases/{id}/connection',
-    { params: { path: { id } } },
-    { select: (found) => found as unknown as Connection },
-  )
+  api.useQuery('get', '/databases/{id}/connection', { params: { path: { id } } })
 
 export type Place = { project: Project; environment: Environment }
 
@@ -100,13 +56,15 @@ export const usePlaces = () =>
     queryKey: ['get', '/environments', 'places'],
     queryFn: async () => {
       const [projects, environments] = await Promise.all([
-        everyPage(async (after) => {
-          const { data } = await client.GET('/projects', { params: { query: { after } } })
-          return data as Page<Project>
+        readAll(async (after) => {
+          const { data } = await client.GET('/projects', { params: { query: { limit, after } } })
+          return data!
         }),
-        everyPage(async (after) => {
-          const { data } = await client.GET('/environments', { params: { query: { after } } })
-          return data as Page<Environment>
+        readAll(async (after) => {
+          const { data } = await client.GET('/environments', {
+            params: { query: { limit, after } },
+          })
+          return data!
         }),
       ])
       return placesOf(projects, environments)
@@ -145,15 +103,15 @@ export function useChanged() {
   }
 }
 
-/** Every kind of database that this install can run, by name. */
+/** Every kind of database that this install can run. */
 export const useEngines = () =>
-  useQuery({
-    queryKey: ['get', '/databases/engines'],
-    queryFn: async () => {
-      const { data } = await client.GET('/databases/engines' as never)
-      return (data as unknown as Page<Engine>).items.toSorted((a, b) =>
-        a.name.localeCompare(b.name),
-      )
+  api.useQuery(
+    'get',
+    '/databases/engines',
+    {},
+    {
+      select: ({ items }) => items.toSorted((a, b) => a.name.localeCompare(b.name)),
+      // It only changes with an update of Podnest.
+      staleTime: Number.POSITIVE_INFINITY,
     },
-    staleTime: Number.POSITIVE_INFINITY,
-  })
+  )
