@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { expect, setUp, test } from './podnest.ts'
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
@@ -68,4 +68,34 @@ test('the cabinet above the sign-in form is whole at its lower edge', async ({ p
     expect(cabinet).toBeLessThan(place)
     expect(place).toBeLessThan(logo)
   }
+})
+
+test('before signing in, the name, the title and the links stand in the middle', async ({
+  page,
+  podnest,
+}) => {
+  /** How far the middle of these is from the middle of the phone. Of a text, only its letters count. */
+  const off = (what: Locator) =>
+    what.evaluate((element) => {
+      const range = document.createRange()
+      if (element instanceof HTMLImageElement) range.selectNode(element)
+      else range.selectNodeContents(element)
+      const { left, right } = range.getBoundingClientRect()
+      return Math.round(Math.abs((left + right) / 2 - window.innerWidth / 2))
+    })
+  const expectCentered = async (title: string) => {
+    const heading = page.getByRole('heading', { name: title, level: 1 })
+    await expect(heading).toBeVisible()
+    for (const part of [page.getByAltText('Podnest'), heading, page.getByRole('contentinfo')])
+      expect(await off(part)).toBeLessThanOrEqual(1)
+  }
+  await page.goto(`${podnest.url}/setup?token=${podnest.token}`)
+  await expectCentered('Set up Podnest')
+  expect(await off(page.getByText('Create the first account.'))).toBeLessThanOrEqual(1)
+  await setUp(page, podnest)
+  await page.context().clearCookies()
+  await page.goto(`${podnest.url}/sign-in`)
+  await expectCentered('Sign in')
+  await page.goto(`${podnest.url}/invite?token=too-old`)
+  await expectCentered('Join a team')
 })
