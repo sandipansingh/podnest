@@ -3038,6 +3038,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "totp-rs",
+ "url",
  "utoipa",
 ]
 
