@@ -1,7 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
+import { useEffect } from 'react'
 import { api, client } from '../../api/client'
 import type { Deploy } from '../../api/schema'
 import { readAll } from '../projects/data'
+import { stateOf } from './words'
 
 /** The list only changes with a new Podnest. */
 const staleTime = 10 * 60_000
@@ -38,11 +40,21 @@ export function useInstalled(id: string) {
       },
     },
   )
+  const deploy = newest.data?.items[0]
   const service = api.useQuery(
     'get',
     '/services/{id}',
     { params: { path: { id } } },
-    { refetchInterval: 5_000 },
+    {
+      refetchInterval: ({ state }) =>
+        state.data && stateOf(state.data, deploy).busy ? 2_000 : 5_000,
+    },
   )
-  return { service, newest: newest.data?.items[0] }
+  // Both belong together: a deploy that just failed is followed by going back.
+  const { refetch } = service
+  const step = deploy && `${deploy.id} ${deploy.state}`
+  useEffect(() => {
+    if (step) void refetch()
+  }, [step, refetch])
+  return { service, newest: deploy }
 }
