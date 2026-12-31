@@ -1,11 +1,14 @@
 //! Servers that Podnest orders from a cloud. Orders cost a person's money, so each one is sent at
 //! most once: what is not certain is left to the person.
+//!
+//! Known limit: if a copy of the database from before an order is put back within
+//! `ORDER_LASTS_MS`, Podnest does not know that the order was sent, and sends it again.
 
 use async_trait::async_trait;
 use podnest_core::{Error, Result, clean_name, new_id};
 use podnest_db::{
     WriteTx,
-    entities::servers,
+    entities::{servers, settings},
     kinds::{ConnectionKind, ServerKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
@@ -29,6 +32,10 @@ use crate::{
 /// The `handler` in the job that gives a server back to its cloud.
 pub const REMOVE: &str = "servers.remove_from_cloud";
 
+/// An order that was not sent by then is dropped. The person no longer waits for it, or the
+/// database is an old copy.
+pub const ORDER_LASTS_MS: i64 = 15 * 60 * 1000;
+
 /// What was ordered, and how far the order is. Kept with the server's keys.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rented {
@@ -41,9 +48,15 @@ pub struct Rented {
     /// The price that a person agreed to, as in `Offer::monthly_price`. Empty if the provider did
     /// not tell it.
     pub monthly_price: Option<String>,
-    /// See `Wanted::order_key`.
-    pub order_key: String,
+    /// When a person agreed to it.
+    pub agreed_at_ms: i64,
     pub order: Order,
+}
+
+impl Rented {
+    pub fn is_too_old(&self, now_ms: i64) -> bool {
+        now_ms - self.agreed_at_ms > ORDER_LASTS_MS
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,8 +149,8 @@ impl Action for RentServer {
         if connection.kind != ConnectionKind::Cloud {
             return Err(Error::invalid("connection_id", "This connection is not to a cloud."));
         }
-        if self.what.order_key.trim().len() < 8 {
-            let message = "Make up a new text of at least 8 characters for each order.";
+        if !(8..=100).contains(&self.what.order_key.trim().len()) {
+            let message = "Make up a new text of 8 to 100 characters for each order.";
             return Err(Error::invalid("order_key", message));
         }
         // Somebody may have pressed the button twice.
@@ -179,12 +192,24 @@ impl Action for RentServer {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(ServerRef, Undo)> {
-        // For example, because the answer got lost and the browser asked again.
-        if all_rented(cx, tx).await?.iter().any(|(_, it)| it.order_key == self.what.order_key) {
+        // For example, because the answer got lost and the browser asked again. The key stays, also
+        // when the server is long gone.
+        let key = format!("server_order:{}:{}", self.payer(tx).await?, self.what.order_key.trim());
+        let used = settings::Entity::find().filter(settings::Column::Key.eq(&key));
+        if used.count(&**tx).await? > 0 {
             return Err(Error::conflict(
-                "This order was sent already. Look in the list of servers.",
+                "This order was sent already. Look in the list of servers, or start a new order.",
             ));
         }
+        let now = cx.clock.now_ms();
+        settings::Entity::insert(settings::ActiveModel {
+            id: Set(new_id("set")),
+            key: Set(key),
+            value: Set(Some(Json(json!(now)))),
+            value_sealed: Set(None),
+        })
+        .exec_without_returning(&**tx)
+        .await?;
         let rented = Rented {
             connection_id: self.what.connection_id.clone(),
             name: self.cloud_name(),
@@ -192,7 +217,7 @@ impl Action for RentServer {
             size: self.what.size.clone(),
             image: self.what.image.clone(),
             monthly_price: self.what.monthly_price.clone(),
-            order_key: self.what.order_key.clone(),
+            agreed_at_ms: now,
             order: Order::Waiting,
         };
         let credentials = Credentials { rented: Some(rented), ..self.credentials.clone() };
@@ -266,6 +291,9 @@ impl Action for SaveOrder {
         if self.step == Step::Send && server.host.is_some() {
             return Err(Error::conflict("This server has an address already."));
         }
+        if self.step == Step::Send && rented.is_too_old(cx.clock.now_ms()) {
+            return Err(Error::conflict("This order is too old."));
+        }
         let mut row = server.into_active_model();
         match (&self.step, &rented.order) {
             (Step::Send, Order::Waiting) => rented.order = Order::Sent,
@@ -303,8 +331,11 @@ impl Action for RemoveFromCloud {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let change = DeleteServer { id: self.id.clone() }.preview(tx).await?;
-        let warnings =
-            vec!["The server and everything on its disk are deleted forever.".to_owned()];
+        let warnings = vec![
+            "The server and everything on its disk are deleted forever. Some clouds, such as \
+             Hostinger, only stop the renewal, and it runs until the paid time is over."
+                .to_owned(),
+        ];
         Ok(Change { warnings, ..change })
     }
 
@@ -319,6 +350,37 @@ impl Action for RemoveFromCloud {
         }
         enqueue_check(cx, tx, &self.id, REMOVE).await?;
         let reason = "The cloud deletes the server with everything on it.".to_owned();
+        Ok((ServerRef { id: self.id.clone() }, Undo::Impossible { reason }))
+    }
+}
+
+/// How `engine` forgets a server that its cloud has deleted. Unlike with `DeleteServer`, there is no
+/// way back: the address may belong to a stranger by now.
+#[derive(Serialize, Deserialize)]
+pub struct ForgetGivenBack {
+    pub id: String,
+}
+
+register_action!(ForgetGivenBack);
+
+#[async_trait]
+impl Action for ForgetGivenBack {
+    const NAME: &'static str = "servers.forget_given_back";
+    const PERMISSION: &'static str = "servers.delete";
+    const RISK: Risk = Risk::Risky;
+    type Output = ServerRef;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        target_of(tx, &self.id).await
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        DeleteServer { id: self.id.clone() }.preview(tx).await
+    }
+
+    async fn apply(&self, _: &Cx, tx: &WriteTx) -> Result<(ServerRef, Undo)> {
+        servers::Entity::delete_by_id(&self.id).exec(&**tx).await?;
+        let reason = "The cloud has deleted the server.".to_owned();
         Ok((ServerRef { id: self.id.clone() }, Undo::Impossible { reason }))
     }
 }

@@ -12,8 +12,8 @@ use podnest_actions::{
     areas::{
         connections::{find_in_team, open},
         servers::{
-            Credentials, DeleteServer,
-            cloud::{Order, Rented, SaveOrder, Step},
+            Credentials,
+            cloud::{ForgetGivenBack, Order, Rented, SaveOrder, Step},
         },
     },
     instance_team, preview, run,
@@ -29,6 +29,9 @@ use super::{Servers, address, first_contact};
 const ASK_EVERY: Duration = Duration::from_secs(5);
 /// Most clouds need less than two minutes. After this, a person can order another check.
 const LONGEST_START: Duration = Duration::from_secs(15 * 60);
+/// About 20 seconds in all.
+const SAVE_TRIES: u32 = 5;
+const SAVE_AGAIN: Duration = Duration::from_secs(5);
 /// From the first start to the first answer over SSH.
 const LONGEST_SSH_START: Duration = Duration::from_secs(5 * 60);
 
@@ -68,10 +71,14 @@ impl Servers {
             return Err(Error::conflict("Podnest does not know this server's ID in its cloud."));
         };
         // Someone may have put a service there since.
-        let (engine, delete) = (Actor::system("engine"), || DeleteServer { id: row.id.clone() });
-        preview(&self.cx, &engine, delete()).await?;
-        self.cloud(&row, &rented).await?.remove(&id).await?;
-        run(&self.cx, &engine, delete()).await?;
+        let (engine, forget) = (Actor::system("engine"), || ForgetGivenBack { id: row.id.clone() });
+        preview(&self.cx, &engine, forget()).await?;
+        let cloud = self.cloud(&row, &rented).await?;
+        // The connection may lead to another account by now, where nobody knows this server.
+        // Deleting it there would seem to work.
+        cloud.state(&id).await.map_err(|error| unknown(&rented, error))?;
+        cloud.remove(&id).await?;
+        run(&self.cx, &engine, forget()).await?;
         Ok(())
     }
 
@@ -96,7 +103,12 @@ impl Servers {
         rented: &Rented,
         public_key: &str,
     ) -> Result<String> {
-        let cloud = match self.offer(row, rented).await {
+        let offer = if rented.is_too_old(self.cx.clock.now_ms()) {
+            Err(Error::conflict("The order waited too long. Rent the server again."))
+        } else {
+            self.offer(row, rented).await
+        };
+        let cloud = match offer {
             Ok(cloud) => cloud,
             Err(error) => {
                 self.save_order(&row.id, Step::Drop).await?;
@@ -119,8 +131,26 @@ impl Servers {
             Err(error) => return Err(self.unclear(row, rented, &error.public_message()).await),
         };
         tracing::info!("the server {} was ordered and has the ID {}", row.name, server.id);
-        self.save_order(&row.id, Step::Place(server.id.clone())).await?;
+        self.save_id(row, &server.id).await?;
         Ok(server.id)
+    }
+
+    /// Tries more than once, because without the ID Podnest could never give the server back.
+    async fn save_id(&self, row: &servers::Model, id: &str) -> Result<()> {
+        for _ in 1..SAVE_TRIES {
+            match self.save_order(&row.id, Step::Place(id.to_owned())).await {
+                Ok(()) => return Ok(()),
+                Err(error) => tracing::error!("the ID {id} of {} is not saved: {error}", row.name),
+            }
+            sleep(SAVE_AGAIN).await;
+        }
+        self.save_order(&row.id, Step::Place(id.to_owned())).await.map_err(|error| {
+            tracing::error!("the ID {id} of {} is not saved: {error}", row.name);
+            Error::conflict(format!(
+                "The server was bought and has the ID {id} at the cloud, but Podnest could not \
+                 save that. Look in your account for it."
+            ))
+        })
     }
 
     /// Opens the cloud and makes sure that it still asks for the price that a person agreed to.
@@ -197,12 +227,7 @@ impl Servers {
                     }
                 }
                 Ok(_) => {}
-                Err(Error::NotFound { .. }) => {
-                    return Err(Error::conflict(format!(
-                        "The server {} is gone from your account at the cloud. Remove it here.",
-                        rented.name
-                    )));
-                }
+                Err(error @ Error::NotFound { .. }) => return Err(unknown(rented, error)),
                 // The cloud may only be busy.
                 Err(error) if started.elapsed() > LONGEST_START => return Err(error),
                 Err(error) => tracing::warn!("the state of {}: {error}", row.name),
@@ -221,4 +246,17 @@ impl Servers {
         run(&self.cx, &Actor::system("engine"), save).await?;
         Ok(())
     }
+}
+
+/// A better error for a server that the cloud does not know.
+fn unknown(rented: &Rented, error: Error) -> Error {
+    if !matches!(error, Error::NotFound { .. }) {
+        return error;
+    }
+    Error::conflict(format!(
+        "The cloud knows no server {} in the account of this connection. Maybe it was deleted \
+         there, or the connection was changed to another account. Look in your account: while the \
+         server is there, you pay for it. If it is gone, remove it here.",
+        rented.name
+    ))
 }

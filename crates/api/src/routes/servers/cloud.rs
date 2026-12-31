@@ -164,7 +164,7 @@ pub struct NewCloudServer {
     /// Exactly as `GET /connections/{id}/servers-to-rent` shows it. If the cloud asks for another
     /// price when the server is ordered, nothing is bought.
     pub monthly_price: Option<String>,
-    /// Any text of at least 8 characters, made up once for each order. Sending the same one again
+    /// Any text of 8 to 100 characters, made up once for each order. Sending the same one again
     /// orders nothing.
     pub order_key: String,
 }

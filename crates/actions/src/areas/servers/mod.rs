@@ -405,8 +405,21 @@ async fn is_checked(tx: &WriteTx, server_id: &str) -> Result<bool> {
     Ok(running.count(&**tx).await? > 0)
 }
 
-/// The work of `handler` for one server. A newer one replaces one that has not started.
+/// Whether a rented server waits to be given back to its cloud.
+async fn is_going(tx: &WriteTx, server_id: &str) -> Result<bool> {
+    let waiting = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.eq(check_group(server_id)))
+        .filter(jobs::Column::State.eq(JobState::Waiting));
+    let waiting = waiting.all(&**tx).await?;
+    Ok(waiting.iter().any(|job| job.payload.0["handler"] == cloud::REMOVE))
+}
+
+/// The work of `handler` for one server. A newer one replaces one that has not started, but
+/// nothing replaces giving the server back, or it would be paid for on and on.
 async fn enqueue_check(cx: &Cx, tx: &WriteTx, server_id: &str, handler: &str) -> Result<()> {
+    if is_going(tx, server_id).await? {
+        return Ok(());
+    }
     let group = check_group(server_id);
     queue::cancel_waiting(tx, &group).await?;
     let job = NewJob {
@@ -443,6 +456,9 @@ impl Action for CheckServer {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let server = find(tx, &self.id).await?;
+        if is_going(tx, &self.id).await? {
+            return Err(Error::conflict("This server is being given back to its cloud."));
+        }
         Ok(Change { after: json!({ "checked": server.name }), ..Default::default() })
     }
 

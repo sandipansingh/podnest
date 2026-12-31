@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use podnest_actions::{
     Cx, Outcome,
     areas::{
-        connections::CreateConnection,
+        connections::{ChangeConnection, CreateConnection},
         servers::{
             Credentials, UpdateServer,
             cloud::{Order, RentServer, Wanted},
@@ -21,10 +21,15 @@ use podnest_actions::{
     },
     run,
     testing::Team,
+    undo,
 };
 use podnest_core::{Config, Error, Result, Secret, new_id};
 use podnest_db::{
-    Db, entities::servers, kinds::ConnectionKind, sea_orm::EntityTrait, testing::both,
+    Db,
+    entities::{audit_events, connections, servers},
+    kinds::ConnectionKind,
+    sea_orm::{ConnectionTrait, EntityTrait},
+    testing::both,
 };
 use podnest_engine::{host::LocalHost, routes::Caddy, servers::Servers};
 use podnest_integrations::{
@@ -52,6 +57,14 @@ struct Cloud {
     unreachable: AtomicBool,
     gone: AtomicBool,
     names: Mutex<Vec<String>>,
+    /// This database can't save anything for a second after the order.
+    breaks: Mutex<Option<Db>>,
+}
+
+async fn rename(db: &Db, from: &str, to: &str) {
+    let tx = db.begin_write().await.unwrap();
+    tx.execute_unprepared(&format!("ALTER TABLE {from} RENAME TO {to}")).await.unwrap();
+    tx.commit().await.unwrap();
 }
 
 struct Account(Arc<Cloud>);
@@ -109,6 +122,14 @@ impl CloudProvider for Account {
         }
         if yes(&self.0.fails) {
             return Err(Error::conflict("Stand-in gave no answer."));
+        }
+        let breaks = self.0.breaks.lock().unwrap().take();
+        if let Some(db) = breaks {
+            rename(&db, "audit_events", "audit_events_away").await;
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                rename(&db, "audit_events_away", "audit_events").await;
+            });
         }
         Ok(answer(CloudState::Starting, None))
     }
@@ -329,6 +350,71 @@ async fn a_server_is_given_back() {
         install.servers.remove_from_cloud(&install.id).await.unwrap();
         assert!(install.row().await.is_none());
         assert!(install.cloud.gone.load(Ordering::SeqCst));
+    })
+    .await;
+}
+
+/// The person has long stopped waiting for it, or the database is a copy from before the order.
+#[tokio::test]
+async fn an_order_that_waited_too_long_is_not_sent() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        install.team.clock.advance(Duration::from_secs(16 * 60));
+        let problem = install.problem().await;
+        assert!(problem.contains("Nothing was ordered"), "{problem}");
+        assert_eq!((install.sold(), install.order().await), (0, Order::Dropped));
+    })
+    .await;
+}
+
+/// Its address may belong to a stranger by then.
+#[tokio::test]
+async fn giving_a_server_back_is_not_undone() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        install.servers.rent(&install.id).await.unwrap();
+        install.servers.remove_from_cloud(&install.id).await.unwrap();
+        let events = audit_events::Entity::find().all(install.cx.db.read()).await.unwrap();
+        for event in events {
+            undo(&install.cx, &install.team.owner, &event.id).await.ok();
+        }
+        assert!(install.row().await.is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_server_of_another_account_is_not_forgotten() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        install.servers.rent(&install.id).await.unwrap();
+        // The token now leads to another account. Clouds answer there that the server is gone.
+        let other = Arc::new(Cloud::default());
+        other.gone.store(true, Ordering::SeqCst);
+        let token = new_id("token");
+        CLOUDS.lock().unwrap().insert(token.clone(), other);
+        let row = connections::Entity::find().one(install.cx.db.read()).await.unwrap().unwrap();
+        let change = ChangeConnection {
+            id: row.id,
+            name: None,
+            settings: [("token".to_owned(), Some(Secret::from(token)))].into(),
+        };
+        done(run(&install.cx, &install.team.owner, change).await);
+        let error = install.servers.remove_from_cloud(&install.id).await.unwrap_err();
+        assert!(error.public_message().contains("Look in your account"), "{error}");
+        assert!(install.row().await.is_some());
+    })
+    .await;
+}
+
+/// Without its ID, Podnest could never give the server back.
+#[tokio::test]
+async fn the_id_of_a_bought_server_is_saved_after_a_short_failure() {
+    both(|db| async move {
+        let install = Install::new(db.clone()).await;
+        *install.cloud.breaks.lock().unwrap() = Some(db);
+        install.servers.rent(&install.id).await.unwrap();
+        assert_eq!((install.sold(), install.order().await), (1, Order::Placed("42".into())));
     })
     .await;
 }

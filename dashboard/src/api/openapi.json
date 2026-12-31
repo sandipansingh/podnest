@@ -2911,7 +2911,7 @@
             "type": "string"
           },
           "order_key": {
-            "description": "Any text of at least 8 characters, made up once for each order. Sending the same one again\norders nothing.",
+            "description": "Any text of 8 to 100 characters, made up once for each order. Sending the same one again\norders nothing.",
             "type": "string"
           },
           "size": {

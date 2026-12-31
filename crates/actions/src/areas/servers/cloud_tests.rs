@@ -256,3 +256,45 @@ async fn a_form_that_is_sent_twice_orders_once() {
     })
     .await;
 }
+
+/// Otherwise the server would be paid for on and on.
+#[tokio::test]
+async fn a_check_does_not_replace_giving_a_server_back() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let cloud = connect(&cx, &team, ConnectionKind::Cloud, "hetzner").await;
+        let (ServerRef { id }, _) = done(run(&cx, &team.owner, rent(None, &cloud)).await);
+        done(save(&cx, &id, Step::Send).await);
+        done(save(&cx, &id, Step::Place("7".into())).await);
+        done(save(&cx, &id, Step::Address("203.0.113.7".into())).await);
+        set_job(&cx, JobState::Done).await;
+        done(run(&cx, &team.owner, RemoveFromCloud { id: id.clone() }).await);
+        assert!(run(&cx, &team.owner, super::CheckServer { id: id.clone() }).await.is_err());
+        // A new address asks for a check too.
+        let port = Some(2222);
+        done(run(&cx, &team.owner, UpdateServer { id, port, ..Default::default() }).await);
+        let jobs = jobs::Entity::find().all(cx.db.read()).await.unwrap();
+        let gone = jobs.iter().find(|j| j.payload.0["handler"] == super::cloud::REMOVE).unwrap();
+        assert_eq!(gone.state, JobState::Waiting, "the give back job was dropped");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_order_key_works_once_even_after_the_server_was_removed() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let cloud = connect(&cx, &team, ConnectionKind::Cloud, "hetzner").await;
+        let what = rent(None, &cloud).what;
+        let again = || RentServer::new(None, "Paris 1", what.clone()).unwrap();
+        let (ServerRef { id }, _) = done(run(&cx, &team.owner, again()).await);
+        done(save(&cx, &id, Step::Send).await);
+        set_job(&cx, JobState::Failed).await;
+        done(run(&cx, &team.owner, DeleteServer { id }).await);
+        assert!(run(&cx, &team.owner, again()).await.is_err(), "the same key orders again");
+        let mut other = again();
+        other.what.order_key = new_id("order");
+        done(run(&cx, &team.owner, other).await);
+    })
+    .await;
+}
