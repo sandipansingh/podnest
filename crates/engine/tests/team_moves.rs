@@ -402,6 +402,21 @@ fn everything_is_back_in_the_old_range_after_a_failure() {
     run(async {
         let world = World::new().await;
         let client = Client::new(&world).await;
+        // The last range. Other tests on this Docker take the first free ones, also in the moment in
+        // which this one is free.
+        let (mut taken, mut last) = (Vec::new(), String::new());
+        while let Ok(subnet) = next_subnet(&taken, Reach::PrivateNetwork) {
+            taken.push(subnet.clone());
+            last = subnet;
+        }
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let row = environments::ActiveModel {
+            id: Set(world.environment.clone()),
+            network_subnet: Set(Some(last.clone())),
+            ..Default::default()
+        };
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
         let app = world.app("shop").await;
         app.push_text("one");
         app.deploy().await;
@@ -409,6 +424,7 @@ fn everything_is_back_in_the_old_range_after_a_failure() {
         world.finish().await;
         // Another environment takes each range as soon as this one uses it, so it can't be saved.
         let old = range(&world);
+        assert_eq!(old, last);
         let thief = new_id("env");
         let tx = world.cx.db.begin_write().await.unwrap();
         let mut row = environment(&world).await;
