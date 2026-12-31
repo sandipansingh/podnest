@@ -61,7 +61,12 @@ async fn check(
 }
 
 #[derive(Serialize, Deserialize)]
-pub struct CreatePlan(backup_plan::Row);
+pub struct CreatePlan {
+    #[serde(flatten)]
+    row: backup_plan::Row,
+    #[serde(default)]
+    offline: bool,
+}
 
 /// The table's row, as it is saved for plans and undo.
 mod backup_plan {
@@ -107,7 +112,7 @@ impl CreatePlan {
         keep_count: Option<i64>,
         keep_days: Option<i64>,
     ) -> Self {
-        Self(backup_plan::Row {
+        let row = backup_plan::Row {
             id: new_id("bpl"),
             service_id,
             store_id,
@@ -116,12 +121,19 @@ impl CreatePlan {
             keep_count,
             keep_days,
             enabled: true,
-        })
+        };
+        Self { row, offline: false }
     }
 
-    async fn row(&self, tx: &WriteTx) -> Result<(backup_plans::Model, Vec<String>)> {
-        let thing = Thing::find(&**tx, &self.0.service_id).await?;
-        let mut row = self.0.clone().into();
+    /// What `goes_offline` says about the service. A wrong answer is refused.
+    pub fn offline(self, offline: bool) -> Self {
+        Self { offline, ..self }
+    }
+
+    async fn checked(&self, tx: &WriteTx) -> Result<(backup_plans::Model, Vec<String>)> {
+        let thing = Thing::find(&**tx, &self.row.service_id).await?;
+        thing.check_told(self.offline)?;
+        let mut row = self.row.clone().into();
         let store = check(tx, &mut row, &thing).await?;
         Ok((row, thing.warnings(&store)))
     }
@@ -136,22 +148,30 @@ impl Action for CreatePlan {
     const RISK: Risk = Risk::Safe;
     type Output = Ref;
 
+    fn risk(&self) -> Risk {
+        if self.offline { Risk::Risky } else { Self::RISK }
+    }
+
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
-        let thing = Thing::find(&**tx, &self.0.service_id).await?;
-        Ok(thing.target("backup plan", &self.0.id))
+        let thing = Thing::find(&**tx, &self.row.service_id).await?;
+        Ok(thing.target("backup plan", &self.row.id))
+    }
+
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        Ok(Thing::find(&**tx, &self.row.service_id).await?.needs_to_stop())
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let (row, warnings) = self.row(tx).await?;
+        let (row, warnings) = self.checked(tx).await?;
         Ok(Change { after: describe(&row), warnings, ..Default::default() })
     }
 
     async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        let (row, _) = self.row(tx).await?;
+        let (row, _) = self.checked(tx).await?;
         let expects = describe(&row);
         backup_plans::Entity::insert(row.into_active_model()).exec_without_returning(&**tx).await?;
-        let args = json!({ "id": self.0.id });
-        Ok((Ref { id: self.0.id.clone() }, Undo::Run { action: DeletePlan::NAME, args, expects }))
+        let args = json!({ "id": self.row.id });
+        Ok((Ref { id: self.row.id.clone() }, Undo::Run { action: DeletePlan::NAME, args, expects }))
     }
 }
 
@@ -169,8 +189,16 @@ impl Action for PutBackPlan {
     const RISK: Risk = Risk::Safe;
     type Output = Ref;
 
+    fn risk(&self) -> Risk {
+        self.0.risk()
+    }
+
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         self.0.target(tx).await
+    }
+
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        self.0.needs(tx).await
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -234,6 +262,10 @@ impl Action for ChangePlan {
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         Ok(find(tx, &self.id).await?.1.target("backup plan", &self.id))
+    }
+
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        Ok(find(tx, &self.id).await?.1.needs_to_stop())
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -309,7 +341,7 @@ impl Action for DeletePlan {
 
     async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let (plan, thing) = find(tx, &self.id).await?;
-        let again = PutBackPlan(CreatePlan(backup_plan::Row {
+        let row = backup_plan::Row {
             id: plan.id.clone(),
             service_id: thing.service_id().unwrap_or(PODNEST).to_owned(),
             store_id: plan.store_id.clone(),
@@ -318,7 +350,8 @@ impl Action for DeletePlan {
             keep_count: plan.keep_count,
             keep_days: plan.keep_days,
             enabled: plan.enabled,
-        }));
+        };
+        let again = PutBackPlan(CreatePlan { row, offline: thing.has_files() });
         plan.delete(&**tx).await?;
         let undo = Undo::Run {
             action: PutBackPlan::NAME,

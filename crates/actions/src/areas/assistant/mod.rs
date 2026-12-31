@@ -16,31 +16,89 @@ use podnest_db::{
     },
     values::Json,
 };
+use podnest_integrations::{ai::AiProvider, open_with};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use url::Url;
 
 use crate::{
-    Action, Change, Cx, Risk, Target, Undo, areas::connections::UNCHECKED, instance_team, mark,
-    register_action,
+    Action, Change, Cx, Risk, Target, Undo,
+    areas::connections::{self as team_connections, UNCHECKED, find_in_team, read_settings},
+    instance_team, mark, register_action,
 };
 
 const PROVIDER: &str = "assistant";
 /// A plan waits for a day, and can only be approved while the key that asked for it is valid.
 const KEY_LASTS_MS: i64 = 2 * 24 * 60 * 60 * 1000;
 
-/// The account that a team's assistant uses.
+/// The account that a team's assistant uses. It is saved like the settings of any connection, so all
+/// its fields are texts.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Account {
     /// Without `/chat/completions`.
     pub url: String,
     pub model: String,
+    /// Empty while saved, if the key is in a connection. Also if the provider needs none.
     #[serde(with = "podnest_core::secret::for_sealing")]
     pub key: Secret,
+    /// The team's connection with the key. The address stays the one that was approved here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection_id: Option<String>,
 }
 
-/// The team's assistant, if it is on.
+/// The team's assistant with its key, if it is on.
+///
+/// It is off while its connection is gone, or leads to an address that nobody approved for it.
 pub async fn read(
+    db: &impl ConnectionTrait,
+    secrets: &SecretBox,
+    team_id: &str,
+) -> Result<Option<Account>> {
+    let Some(saved) = saved(db, secrets, team_id).await? else { return Ok(None) };
+    let Some(id) = &saved.connection_id else { return Ok(Some(saved)) };
+    match through(db, secrets, team_id, id, &saved.model).await {
+        Ok(account) => Ok(Some(account).filter(|account| account.url == saved.url)),
+        Err(error @ Error::Internal(_)) => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
+/// An account with the address and the key of one of the team's connections.
+pub async fn through(
+    db: &impl ConnectionTrait,
+    secrets: &SecretBox,
+    team_id: &str,
+    connection_id: &str,
+    model: &str,
+) -> Result<Account> {
+    let row = ai_connection(db, team_id, connection_id).await?;
+    let first_team = instance_team(db).await? == team_id;
+    let settings = read_settings(secrets, &row)?;
+    let chat = open_with::<dyn AiProvider>(&row.provider, settings, first_team)?.chat();
+    let account = Account {
+        url: chat.url.into(),
+        model: model.to_owned(),
+        key: chat.key.unwrap_or_else(|| Secret::from("")),
+        connection_id: Some(row.id),
+    };
+    account.checked(first_team)
+}
+
+/// Not the row of an assistant itself.
+async fn ai_connection(
+    db: &impl ConnectionTrait,
+    team_id: &str,
+    id: &str,
+) -> Result<connections::Model> {
+    let row = find_in_team(db, team_id, id).await?;
+    if row.kind != ConnectionKind::Ai || row.provider == PROVIDER {
+        return Err(Error::invalid("connection_id", "This connection is not to an AI provider."));
+    }
+    Ok(row)
+}
+
+/// As it was saved, without the key if that is in a connection.
+pub async fn saved(
     db: &impl ConnectionTrait,
     secrets: &SecretBox,
     team_id: &str,
@@ -96,10 +154,26 @@ impl Action for ChangeAssistant {
         Ok(target_of(&self.team_id))
     }
 
+    /// Its key costs the team money.
+    async fn needs(&self, _tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let connection = self.account.as_ref().and_then(|account| account.connection_id.as_ref());
+        let need = |id: &String| {
+            ("connections.read".to_owned(), team_connections::target_of(&self.team_id, id))
+        };
+        Ok(connection.map(need).into_iter().collect())
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let mut warnings = Vec::new();
         let after = match self.checked(tx).await? {
-            Some(Account { url, model, .. }) => {
+            Some(Account { url, model, connection_id, .. }) => {
+                let key = match connection_id {
+                    Some(id) => {
+                        let row = ai_connection(&**tx, &self.team_id, &id).await?;
+                        format!("the one of the connection {}", row.name)
+                    }
+                    None => "a new one".to_owned(),
+                };
                 warnings.push(format!(
                     "Everything the assistant reads goes to {url}, such as names, settings and \
                      logs. So does the key."
@@ -107,7 +181,7 @@ impl Action for ChangeAssistant {
                 if url.starts_with("http:") {
                     warnings.push("It goes there without encryption.".to_owned());
                 }
-                json!({ "url": url, "model": model, "key": "a new one" })
+                json!({ "url": url, "model": model, "key": key })
             }
             None => shown(None),
         };
@@ -116,12 +190,20 @@ impl Action for ChangeAssistant {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<((), Undo)> {
-        let before = read(&**tx, &cx.secrets, &self.team_id).await?;
+        let before = saved(&**tx, &cx.secrets, &self.team_id).await?;
         if let Some(row) = find(&**tx, &self.team_id).await? {
             row.delete(&**tx).await?;
         }
         let mut row = None;
         if let Some(account) = &self.checked(tx).await? {
+            if let Some(id) = &account.connection_id {
+                let now = through(&**tx, &cx.secrets, &self.team_id, id, &account.model).await?;
+                if now.url != account.url {
+                    return Err(Error::conflict(
+                        "This connection has another address by now. Choose it again.",
+                    ));
+                }
+            }
             let id = new_id("con");
             let sealed = cx.secrets.seal(&serde_json::to_vec(account).internal()?, &place(&id))?;
             let new = connections::ActiveModel {
@@ -164,7 +246,11 @@ impl ChangeAssistant {
     async fn checked(&self, tx: &WriteTx) -> Result<Option<Account>> {
         let Some(account) = &self.account else { return Ok(None) };
         let first_team = instance_team(&**tx).await? == self.team_id;
-        account.checked(first_team).map(Some)
+        let mut account = account.checked(first_team)?;
+        if account.connection_id.is_some() {
+            account.key = Secret::from("");
+        }
+        Ok(Some(account))
     }
 }
 
@@ -203,14 +289,17 @@ impl Account {
             ));
         }
         let key = self.key.expose().trim();
-        if key.is_empty() || !key.bytes().all(|byte| byte.is_ascii_graphic()) {
+        if (key.is_empty() && self.connection_id.is_none())
+            || !key.bytes().all(|byte| byte.is_ascii_graphic())
+        {
             return Err(Error::invalid("key", "Enter the key from the provider."));
         }
         let url = url.as_str().trim_end_matches('/').to_owned();
         if url.len() > 500 {
             return wrong("This address is too long.");
         }
-        Ok(Self { url, model: model.to_owned(), key: key.into() })
+        let connection_id = self.connection_id.clone();
+        Ok(Self { url, model: model.to_owned(), key: key.into(), connection_id })
     }
 }
 

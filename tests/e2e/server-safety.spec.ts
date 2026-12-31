@@ -20,6 +20,7 @@ const report = {
   ],
   firewall: { on: false, ports: [], other: null },
   guard: { on: true, blocked: ['198.51.100.7'] },
+  crowdsec: { on: false, other: false, blocked: [] as string[] },
   updates: {
     checked_at: 1_798_678_000_000,
     known: true,
@@ -56,6 +57,9 @@ async function play(page: Page) {
       state.firewall = { on: true, ports: step.ports, other: null }
       state.pending = { kind: 'firewall', since: report.at, until: report.at + 600_000 }
     }
+    if (step.what === 'crowd_sec') {
+      state.crowdsec = { on: step.on, other: false, blocked: ['203.0.113.77'] }
+    }
     if (step.what === 'keep') state.pending = null
     return route.fulfill({ json: { audit_event_id: 'evt_1' } })
   })
@@ -86,6 +90,21 @@ test('a firewall is switched on after a warning, and then kept', async ({ page, 
   await expect(keep).toBeHidden()
   const named = [{ port: 51820, protocol: 'udp' }]
   expect(sent).toEqual([{ what: 'firewall', on: true, ports: named }, { what: 'keep' }])
+})
+
+test('CrowdSec is switched on and an address is let in again', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const sent = await play(page)
+  await page.goto(`${podnest.url}/server-safety/srv_paris`)
+  const part = page.getByRole('region', { name: 'CrowdSec' })
+  const dialog = page.getByRole('dialog')
+  await part.getByRole('button', { name: 'Switch on' }).click()
+  await dialog.getByRole('button', { name: 'Switch it on' }).click()
+  await part.getByRole('button', { name: 'Let 203.0.113.77 in again' }).click()
+  await dialog.getByRole('button', { name: 'Let it in' }).click()
+  await expect(dialog).toBeHidden()
+  const unblocked = { what: 'unblock', address: '203.0.113.77' }
+  expect(sent).toEqual([{ what: 'crowd_sec', on: true }, unblocked])
 })
 
 test('a scan of images is ordered and its result is shown', async ({ page, podnest }) => {
