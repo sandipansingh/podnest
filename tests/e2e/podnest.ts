@@ -1,75 +1,71 @@
-import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { createInterface } from "node:readline";
-import { fileURLToPath } from "node:url";
-import { test as base, expect, type Page } from "@playwright/test";
+import { spawn } from 'node:child_process'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
+import { test as base, expect, type Page } from '@playwright/test'
 
-const program = fileURLToPath(
-  new URL("../../target/debug/podnest-server", import.meta.url),
-);
+const program = fileURLToPath(new URL('../../target/debug/podnest-server', import.meta.url))
 
 export const owner = {
-  name: "Ada",
-  email: "ada@example.com",
-  password: "a long enough password",
-};
+  name: 'Ada',
+  email: 'ada@example.com',
+  password: 'a long enough password',
+}
 
-export type Podnest = { url: string; token: string };
+export type Podnest = { url: string; token: string }
 
 /** Gives each test its own fresh install: only `web`, with SQLite and no owner yet. */
 export const test = base.extend<{ podnest: Podnest }>({
   podnest: async ({}, use) => {
-    const folder = await mkdtemp(join(tmpdir(), "podnest-e2e-"));
-    const token = "a-setup-token-for-tests";
-    await writeFile(join(folder, "setup-token"), token);
-    const web = spawn(program, ["web"], {
+    const folder = await mkdtemp(join(tmpdir(), 'podnest-e2e-'))
+    const token = 'a-setup-token-for-tests'
+    await writeFile(join(folder, 'setup-token'), token)
+    const web = spawn(program, ['web'], {
       env: {
         PATH: process.env.PATH,
         PODNEST_DATA_DIR: folder,
-        PODNEST_WEB_ADDR: "127.0.0.1:0",
-        PODNEST_ENGINE_SOCKET: join(folder, "engine.sock"),
+        PODNEST_WEB_ADDR: '127.0.0.1:0',
+        PODNEST_ENGINE_SOCKET: join(folder, 'engine.sock'),
       },
-      stdio: ["ignore", "ignore", "pipe"],
-    });
-    const stopped = new Promise<void>((done) => web.on("exit", () => done()));
-    const lines: string[] = [];
+      stdio: ['ignore', 'ignore', 'pipe'],
+    })
+    const stopped = new Promise<void>((done) => web.on('exit', () => done()))
+    const lines: string[] = []
     try {
       const port = await new Promise<string>((found, failed) => {
-        web.on("error", failed);
-        web.on("exit", () =>
-          failed(new Error(`web stopped:\n${lines.join("\n")}`)),
-        );
-        createInterface(web.stderr).on("line", (line) => {
-          lines.push(line);
-          const port = /listens on .*:(\d+)/.exec(line)?.[1];
-          if (port) found(port);
-        });
-      });
-      await use({ url: `http://localhost:${port}`, token });
+        web.on('error', failed)
+        web.on('exit', () => failed(new Error(`web stopped:\n${lines.join('\n')}`)))
+        createInterface(web.stderr).on('line', (line) => {
+          lines.push(line)
+          const port = /listens on .*:(\d+)/.exec(line)?.[1]
+          if (port) found(port)
+        })
+      })
+      await use({ url: `http://localhost:${port}`, token })
     } finally {
-      web.kill();
-      await stopped;
-      await rm(folder, { recursive: true, force: true });
+      web.kill()
+      await stopped
+      await rm(folder, { recursive: true, force: true })
     }
   },
-});
+})
 
 /** Creates the owner through the setup link, as the installer shows it. Ends on the projects. */
 export async function setUp(page: Page, podnest: Podnest) {
-  await page.goto(`${podnest.url}/setup?token=${podnest.token}`);
-  await page.getByLabel("Your name").fill(owner.name);
-  await page.getByLabel("Email").fill(owner.email);
-  await page.getByLabel("Password").fill(owner.password);
-  await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
+  await page.goto(`${podnest.url}/setup?token=${podnest.token}`)
+  await page.getByLabel('Your name').fill(owner.name)
+  await page.getByLabel('Email').fill(owner.email)
+  await page.getByLabel('Password').fill(owner.password)
+  await page.getByRole('button', { name: 'Create account' }).click()
+  await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
 }
 
 export async function signIn(page: Page, password = owner.password) {
-  await page.getByLabel("Email").fill(owner.email);
-  await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByLabel('Email').fill(owner.email)
+  await page.getByLabel('Password').fill(password)
+  await page.getByRole('button', { name: 'Sign in' }).click()
 }
 
-export { expect };
+export { expect }
