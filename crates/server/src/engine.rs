@@ -37,7 +37,7 @@ async fn ready(db: &Db, config: Config, host: Arc<LocalHost>) -> Result<(Work, s
     if let Err(error) = builder.stop_leftovers().await {
         tracing::warn!("a build that a crash left behind may still run: {error}");
     }
-    let saml = saml::Helper::new(saml::NAME, &saml::image(), &config)?;
+    let saml = saml::Helper::new(saml::NAME, &saml::image(), &config);
     let caddy = Caddy::new(config.caddy_socket.clone());
     let engine = Engine::new(cx, config, host, caddy, Arc::new(builder));
     Ok((Work::new(Arc::new(engine)), saml))
