@@ -293,7 +293,8 @@ impl Found {
         let busy = open.all(db).await?.iter().any(|job| {
             let group = job.group_key.as_deref().unwrap_or_default();
             group != preparing
-                && (group.split(':').any(|part| own.contains(part)) || held(&job.payload.0, &own).is_some())
+                && (group.split(':').any(|part| own.contains(part))
+                    || held(&job.payload.0, &own).is_some())
         });
         let building = deploys::Entity::find()
             .filter(deploys::Column::ServiceId.is_in(services()))

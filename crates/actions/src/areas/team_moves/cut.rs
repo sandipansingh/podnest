@@ -4,8 +4,8 @@ use podnest_core::Result;
 use podnest_db::{
     WriteTx,
     entities::{
-        alerts, api_keys, backup_plans, backups, cron_runs, crons, deploy_hooks, deploys, invites, members, plans,
-        service_tags, services, settings, sources,
+        alerts, api_keys, backup_plans, backups, cron_runs, crons, deploy_hooks, deploys, invites,
+        members, plans, service_tags, services, settings, sources,
     },
     kinds::{PlanState, SourceKind},
     sea_orm::{

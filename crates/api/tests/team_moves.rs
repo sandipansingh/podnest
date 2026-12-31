@@ -71,7 +71,11 @@ async fn a_project_moves_and_the_old_team_sees_nothing_of_it() {
         for list in ["deploys", "domains", "backups"] {
             let line = format!("GET /{list}?service_id={app}");
             let seen = web.call(&old, &line, Value::Null).await;
-            assert!(seen.status == 404 || seen.json()["items"] == json!([]), "{list}: {}", seen.text);
+            assert!(
+                seen.status == 404 || seen.json()["items"] == json!([]),
+                "{list}: {}",
+                seen.text
+            );
         }
         web.call(&theirs, &format!("GET /services/{app}"), Value::Null).await.is(200);
         let list = web.call(&old, "GET /projects", Value::Null).await.is(200);

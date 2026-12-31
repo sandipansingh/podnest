@@ -5,8 +5,8 @@ use podnest_db::{
     Db,
     entities::{limits, *},
     kinds::{
-        BackupReason, BackupState, ConnectionKind, CronReason, CronState, DeployState, DeployTrigger, JobKind, JobState,
-        ScopeType, ServerKind, SourceKind, StoreKind, VolumeKind,
+        BackupReason, BackupState, ConnectionKind, CronReason, CronState, DeployState,
+        DeployTrigger, JobKind, JobState, ScopeType, ServerKind, SourceKind, StoreKind, VolumeKind,
     },
     queue::{self, NewJob},
     sea_orm::{
