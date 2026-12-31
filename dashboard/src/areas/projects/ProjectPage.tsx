@@ -29,12 +29,20 @@ function Page({ project }: { project: Project }) {
         title={project.name}
         actions={
           mayAdd && (
-            <Link
-              to={`${base}/new-app`}
-              className="rounded-sm bg-button px-3 py-1.5 font-medium text-button-text"
-            >
-              New app
-            </Link>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Link
+                to="/templates"
+                className="rounded-sm border border-line-strong px-3 py-1.5 font-medium"
+              >
+                One-click service
+              </Link>
+              <Link
+                to={`${base}/new-app`}
+                className="rounded-sm bg-button px-3 py-1.5 font-medium text-button-text"
+              >
+                New app
+              </Link>
+            </div>
           )
         }
       >
@@ -103,13 +111,13 @@ const KINDS = {
   template: 'One-click service',
 }
 
-/** Compose stacks and one-click services get their pages with their own areas. */
+/** Compose stacks get their page with their own area. */
 function Name({ service }: { service: Service }) {
   const to = {
     app: `/projects/${service.project_id}/apps/${service.id}`,
     database: `/databases/${service.id}`,
     compose: undefined,
-    template: undefined,
+    template: `/templates/installed/${service.id}`,
   }[service.kind]
   if (!to) return <span className="break-words">{service.name}</span>
   return (
