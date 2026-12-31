@@ -110,7 +110,9 @@ async fn held_job(db: &impl ConnectionTrait, service_id: &str) -> Result<Option<
 
 /// Whether this is the job of a deploy that waits for the end of a quiet time.
 pub fn is_held(job: &jobs::Model) -> bool {
+    // One that a restart interrupted waits again, but it has begun.
     job.state == JobState::Waiting
+        && job.tries == 0
         && job.payload.0["handler"] == START
         && job.payload.0["at_any_time"] != true
 }

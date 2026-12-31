@@ -9,7 +9,7 @@ use podnest_db::{
 
 use super::*;
 use crate::{
-    Outcome,
+    LOCAL_SERVER, Outcome,
     areas::{
         copies::ChangeEnvironment,
         deploys::{
@@ -513,6 +513,25 @@ async fn a_deploy_that_waits_does_not_keep_the_app_from_moving() {
         let tx = shop.cx.db.begin_write().await.unwrap();
         let error = MoveService::new(&shop.app, "two").preview(&tx).await.err().unwrap();
         assert!(error.public_message().contains("running deploy"), "{error}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_deploy_that_a_restart_interrupted_does_not_wait_for_its_time() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.set(Some(shop.now_quiet())).await;
+        shop.deploy_as(&shop.team.owner).await;
+        shop.pass(3 * HOUR);
+        let clock = &*shop.cx.clock;
+        let taken = queue::claim(&shop.cx.db, clock, "engine", LOCAL_SERVER, JobKind::Deploy, 1);
+        assert!(taken.await.unwrap().is_some());
+        shop.pass(HOUR);
+        queue::recover(&shop.cx.db, clock, LOCAL_SERVER).await.unwrap();
+        assert_eq!(shop.due().await, [START]);
+        assert_eq!(shop.held().await, None);
+        assert!(is_deploying(shop.cx.db.read(), &shop.app).await.unwrap());
     })
     .await;
 }
