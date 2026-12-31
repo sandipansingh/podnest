@@ -23,11 +23,14 @@ use podnest_actions::{
             DeleteDatabase, Overview, RestartDatabase, StartDatabase, StopDatabase, overviews,
         },
         deploys::{RestartApp, StartApp, StopApp, scopes, stopped_apps, went_back},
-        domains::{ChangeDomain, CreateDomain, CreateRecords, DeleteDomain, RemoveRecords},
-        env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, FromStore, open},
+        domains::{
+            ChangeDomain, CreateDomain, CreateRecords, DeleteDomain, GetCertificate, RemoveRecords,
+            StopCertificate,
+        },
+        env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, FromDatabase, FromStore, open},
         moves::{LastMove, MoveService as Move, last_move},
         services::{
-            AppSettings, ChangeService, CreateService, DeleteService, Found, ShowDockerfile,
+            AppSettings, ChangeService, CreateService, DeleteService, Found, Reach, ShowDockerfile,
             ShownDockerfile, SourceSpec,
         },
         templates::{DeleteTemplateService, RenameTemplateService},
@@ -61,7 +64,7 @@ pub struct Service {
     pub kind: ServiceKind,
     pub name: String,
     pub slug: String,
-    /// The address that always shows the live deploy
+    /// The address that always shows the live deploy. Empty if visitors may not open it
     pub url: Option<String>,
     /// Only for a database
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -149,6 +152,9 @@ pub struct EnvVar {
     /// Where the value is, if it is in a secret store
     #[serde(skip_serializing_if = "Option::is_none")]
     pub store: Option<FromStore>,
+    /// Where the value is, if it comes from a database
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub database: Option<FromDatabase>,
     pub secret: bool,
     pub build_time: bool,
     pub scope_type: ScopeType,
@@ -158,15 +164,18 @@ pub struct EnvVar {
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct NewEnvVar {
     pub name: String,
-    /// Left out if it comes from a store
+    /// Left out if it comes from a store or a database
     #[schema(value_type = Option<String>)]
     pub value: Option<Secret>,
     /// For a value that is read from a secret store at each deploy. It is always secret, and takes
     /// the permission to read the connection
     pub store: Option<FromStore>,
-    /// On by default
+    /// For a part of the address of a database in the same environment, which is read at each deploy.
+    /// Only for the service itself. Takes the permission to change the database
+    pub database: Option<FromDatabase>,
+    /// On by default. From a database, only the address and the password are secret
     pub secret: Option<bool>,
-    /// On by default
+    /// On by default, but not from a database. The builds of a Compose project get all of them
     pub build_time: Option<bool>,
     /// The service by default. Its project or team shares the env var with all services in it
     pub scope_type: Option<ScopeType>,
@@ -178,6 +187,8 @@ pub struct EditEnvVar {
     pub value: Option<Secret>,
     /// Takes the place of the value, and a new value takes the place of it
     pub store: Option<FromStore>,
+    /// The same, from a database
+    pub database: Option<FromDatabase>,
     pub secret: Option<bool>,
     pub build_time: Option<bool>,
 }
@@ -211,6 +222,8 @@ pub fn routes() -> Routes {
         .change::<DeleteDomain>(routes!(domains::delete))
         .change::<CreateRecords>(routes!(domains::create_records))
         .change::<RemoveRecords>(routes!(domains::remove_records))
+        .change::<GetCertificate>(routes!(domains::get_certificate))
+        .change::<StopCertificate>(routes!(domains::stop_certificate))
 }
 
 impl Service {
@@ -241,6 +254,7 @@ impl Service {
             created_at: created_at_ms(&service.id).unwrap_or_default(),
             url: domain
                 .filter(|_| service.kind != ServiceKind::Database)
+                .filter(|_| Reach::of(&service) == Reach::Public)
                 .map(|domain| format!("https://{}.{domain}", service.slug)),
             id: service.id,
             environment_id: service.environment_id,
@@ -535,11 +549,12 @@ async fn start(
 impl EnvVar {
     fn new(state: &AppState, row: env_vars::Model) -> podnest_core::Result<Self> {
         let value = if row.secret { None } else { open(&state.cx, &row)? };
-        let store = FromStore::of(&row);
+        let (store, database) = (FromStore::of(&row), FromDatabase::of(&row));
         Ok(Self {
             id: row.id,
             name: row.name,
             store,
+            database,
             value: value.map(|value| value.expose().to_owned()),
             secret: row.secret,
             build_time: row.build_time,
@@ -616,15 +631,18 @@ async fn create_env_var(
     let wanted = new.scope_type.unwrap_or(ScopeType::Service);
     let scope_id = scopes(&found).into_iter().find(|(kind, _)| *kind == wanted);
     let scope_id = scope_id.map(|(_, id)| id.to_owned()).unwrap_or(id);
-    let value = match (new.value, &new.store) {
-        (Some(value), _) => value,
-        (None, Some(_)) => Secret::from(""),
-        (None, None) => return Err(Error::invalid("value", "Enter a value.").into()),
+    let elsewhere = new.store.is_some() || new.database.is_some();
+    let value = match new.value {
+        Some(value) => value,
+        None if elsewhere => Secret::from(""),
+        None => return Err(Error::invalid("value", "Enter a value.").into()),
     };
     let mut action = CreateEnvVar::new(wanted, scope_id, new.name, value);
     action.store = new.store;
-    action.secret = new.secret.unwrap_or(true);
-    action.build_time = new.build_time.unwrap_or(true);
+    let is_secret = new.database.as_ref().is_none_or(|from| from.part.is_secret());
+    action.secret = new.secret.unwrap_or(is_secret);
+    action.build_time = new.build_time.unwrap_or(new.database.is_none());
+    action.database = new.database;
     caller.change(&state, plan, action).await
 }
 
@@ -642,6 +660,7 @@ async fn change_env_var(
     let mut action = ChangeEnvVar::new(item);
     action.value = edit.value;
     action.store = edit.store;
+    action.database = edit.database;
     action.secret = edit.secret;
     action.build_time = edit.build_time;
     caller.change(&state, plan, action).await

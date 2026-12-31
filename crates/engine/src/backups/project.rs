@@ -10,7 +10,7 @@ use podnest_actions::areas::{
     compose::APPLY,
     deploys::{self, POWER, switch_group},
 };
-use podnest_core::{ContainerSpec, Error, Extras, Mount, OrInternal, Result};
+use podnest_core::{ContainerCommand, ContainerSpec, Error, Extras, Mount, OrInternal, Result};
 use podnest_db::{
     WriteTx,
     entities::{services, volumes},
@@ -21,9 +21,12 @@ use podnest_db::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader, copy, sink};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
-use super::{Backups, BoxRead};
+use super::{
+    Backups, BoxRead,
+    feed::{Fed, feed},
+};
 use crate::{
     Engine,
     compose::{self, COMPOSE},
@@ -207,19 +210,19 @@ impl Backups<'_> {
         let helper = project.helper(&mounts, false).await?;
         let mut command = ["sh", "-c", UNPACK, "sh"].map(String::from).to_vec();
         command.extend(mounts.keys().map(|&id| id.to_owned()));
-        let result = async {
-            let mut output = project.host.exec_stream(&helper, &command, Some(files)).await?;
-            let done = copy(&mut output, &mut sink()).await;
-            done.map(drop).map_err(|error| Error::conflict(error.to_string()))
-        };
-        let result = result.await;
+        let command = ContainerCommand::new(command);
+        let fed = feed(&*project.host, &helper, &command, files, self.limits).await;
         project.host.remove(&helper).await?;
-        result
+        match fed? {
+            Fed::Done => Ok(()),
+            Fed::Failed(error) => Err(Error::conflict(error.to_string())),
+            Fed::Overdue(error) => Err(error),
+        }
     }
 
     /// After a lost server: the files are back, so what `recover` had stopped may run.
-    pub(super) async fn let_run(&self, backup_id: &str) -> Result<()> {
-        let id = self.find(backup_id).await?.service_id.unwrap_or_default();
+    pub(super) async fn let_run(&self, backup_id: &str, into: Option<&str>) -> Result<()> {
+        let id = self.goes_to(backup_id, into).await?;
         let service = self.service(&id).await?;
         let tx = self.engine.cx.db.begin_write().await?;
         set_stopped(service, false).update(&*tx).await?;

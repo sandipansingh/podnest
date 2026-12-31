@@ -28,7 +28,12 @@ use serde_json::{Value, json};
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
     areas::{
-        environments::Place, projects::move_services, spread::refuse_several, teams::limits,
+        environments::Place,
+        gate, ports,
+        previews::open_copies,
+        projects::move_services,
+        spread::{copies_of, refuse_several},
+        teams::limits,
         volumes::beside_folders,
     },
     mark, register_action,
@@ -37,7 +42,7 @@ use crate::{
 pub use docker::{DockerOptions, Ulimit};
 pub(crate) use dockerfile::seal_dockerfile;
 pub use dockerfile::{FILE as PASTED_FILE, ShowDockerfile, ShownDockerfile, open_dockerfile};
-pub use settings::{AppSettings, BaseImage, BuildMethod, BuildPlace, MOST_COPIES, copies};
+pub use settings::{AppSettings, BaseImage, BuildMethod, BuildPlace, MOST_COPIES, Reach, copies};
 pub use source::SourceSpec;
 
 /// A service with everything around it.
@@ -293,7 +298,7 @@ impl Action for ChangeService {
         if let Some(source) = &source {
             source.check(tx, &found.place.project.team_id).await?;
         }
-        let mut after = json!({});
+        let (mut after, mut warnings) = (json!({}), Vec::new());
         if let Some(name) = &self.name {
             after["name"] = json!(clean_name(name)?);
         }
@@ -326,9 +331,10 @@ impl Action for ChangeService {
                 refuse_several(tx, &self.id).await?;
             }
             after["settings"] = json!(self.settings);
+            warnings.extend(self.check_reach(tx, &found, settings.reach).await?);
         }
         let before = self.current(tx, &found).await?;
-        Ok(Change { before, after, warnings: Vec::new() })
+        Ok(Change { before, after, warnings })
     }
 
     fn hidden(&self) -> Vec<(&'static str, Secret)> {
@@ -361,7 +367,13 @@ impl Action for ChangeService {
         }
         let grows = limits::grows(&found.service.settings.0, &settings);
         row.settings = Set(Json(settings));
-        row.update(&**tx).await?;
+        let changed = row.update(&**tx).await?;
+        if Reach::of(&changed) != Reach::of(&found.service) {
+            if Reach::of(&changed) != Reach::Public {
+                close_previews(tx, &changed).await?;
+            }
+            gate::apply_routes(cx, tx, &self.id).await?;
+        }
         if grows {
             limits::hold(tx, &found.service.environment_id, Some(&self.id)).await?;
         }
@@ -375,7 +387,60 @@ impl Action for ChangeService {
     }
 }
 
+/// The open previews of an app show the same app, so they close with it. After it is open again, each
+/// follows with its next commit.
+async fn close_previews(tx: &WriteTx, app: &services::Model) -> Result<()> {
+    for copy in open_copies(&**tx, &app.id).await? {
+        let Some(copy) = services::Entity::find_by_id(copy).one(&**tx).await? else { continue };
+        if Reach::of(&copy) == Reach::Public {
+            let mut settings = copy.settings.0.clone();
+            settings["reach"] = app.settings.0["reach"].clone();
+            let mut copy = copy.into_active_model();
+            copy.settings = Set(Json(settings));
+            copy.update(&**tx).await?;
+        }
+    }
+    Ok(())
+}
+
 impl ChangeService {
+    /// What to say before other people can open the app, or no longer can.
+    async fn check_reach(&self, tx: &WriteTx, found: &Found, new: Reach) -> Result<Vec<String>> {
+        let old = Reach::of(&found.service);
+        if old == new {
+            return Ok(Vec::new());
+        }
+        if new != Reach::Public && !copies_of(&**tx, &self.id).await?.is_empty() {
+            return Err(Error::conflict(
+                "This app runs on several servers, which share its visitors. Choose only its own \
+                 server first.",
+            ));
+        }
+        let warning = match (old, new) {
+            (Reach::Public, _) => {
+                "Its addresses, own domains and open previews stop answering at once."
+            }
+            (Reach::Private, Reach::Public) => "Everyone on the internet can open it at once.",
+            (_, Reach::Public) => {
+                "Everyone on the internet can open it after its next deploy, which must answer \
+                 over HTTP."
+            }
+            _ => "This counts from its next deploy.",
+        };
+        let mut warnings = vec![warning.to_owned()];
+        if new != Reach::Public {
+            let open = ports::of(&**tx, &self.id).await?;
+            let open: Vec<_> = open.iter().map(|port| port.server.to_string()).collect();
+            if !open.is_empty() {
+                warnings.push(format!(
+                    "The ports that it opens on the server stay open to everyone: {}.",
+                    open.join(", ")
+                ));
+            }
+        }
+        Ok(warnings)
+    }
+
     /// What the service has now, only for the parts that this changes.
     async fn current(&self, tx: &WriteTx, found: &Found) -> Result<Value> {
         let mut now = json!({});

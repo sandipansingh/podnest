@@ -43,7 +43,7 @@ use super::{
     deploys::scopes,
     env_vars::open,
     environments::Place,
-    services::{AppSettings, Found, SourceSpec},
+    services::{AppSettings, Found, Reach, SourceSpec},
 };
 use crate::Cx;
 
@@ -271,9 +271,19 @@ impl<'a> Writer<'a> {
         let settings = AppSettings::read(&live.settings.0)?;
         // The engine saves the real port with each deploy.
         let inside = settings.port.unwrap_or(APP_PORT);
-        let outside = self.next_port();
+        let outside = (settings.reach == Reach::Public).then(|| self.next_port());
 
-        let _ = writeln!(self.about, "- `{}` answers on http://127.0.0.1:{outside}", service.slug);
+        let _ = match (outside, settings.reach) {
+            (Some(outside), _) => {
+                writeln!(self.about, "- `{}` answers on http://127.0.0.1:{outside}", service.slug)
+            }
+            (None, Reach::Nobody) => writeln!(self.about, "- `{}` opens no port", service.slug),
+            _ => writeln!(
+                self.about,
+                "- `{0}` answers only the other services here, on http://{0}:{inside}",
+                service.slug
+            ),
+        };
         let mut entries = vec![("image".to_owned(), Yaml::text(plain(&image)))];
         if image.starts_with(OWN_IMAGES) {
             self.own_image(&mut entries, &image, &service.slug);
@@ -310,11 +320,16 @@ impl<'a> Writer<'a> {
         }
         let mut env = self.env_of(&service).await?;
         env.retain(|(name, _)| name != "PORT");
-        env.push(("PORT".to_owned(), Yaml::text(inside.to_string())));
+        if settings.reach != Reach::Nobody {
+            env.push(("PORT".to_owned(), Yaml::text(inside.to_string())));
+        }
         entries.push(("environment".to_owned(), Yaml::Map(env)));
-        let mut ports = vec![format!("127.0.0.1:{outside}:{inside}")];
+        let mut ports: Vec<_> =
+            outside.map(|outside| format!("127.0.0.1:{outside}:{inside}")).into_iter().collect();
         ports.extend(self.open_ports(&service).await?);
-        entries.push(("ports".to_owned(), Yaml::texts(ports)));
+        if !ports.is_empty() {
+            entries.push(("ports".to_owned(), Yaml::texts(ports)));
+        }
         self.storage(&service, &mut entries).await?;
         entries.extend(limits(settings.memory_mb, settings.cpu_milli));
         entries.extend(protection(&settings.docker.extras().drop_rights));
@@ -363,9 +378,12 @@ impl<'a> Writer<'a> {
                 .all(self.cx.db.read())
                 .await?;
             for row in rows {
-                // One from a secret store stays empty, like all secrets that are left out.
-                let value = open(self.cx, &row)?.unwrap_or_else(|| "".into());
-                let var = Var { id: row.id, scope: scope_type, secret: row.secret, value };
+                // One from a secret store or a database stays empty, like all secrets that are left
+                // out.
+                let value = open(self.cx, &row)?;
+                let secret = row.secret || value.is_none();
+                let value = value.unwrap_or_else(|| "".into());
+                let var = Var { id: row.id, scope: scope_type, secret, value };
                 vars.insert(row.name, var);
             }
         }

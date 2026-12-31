@@ -4,7 +4,7 @@
 use podnest_actions::areas::{
     backups::{is_going_back, refuse_while_going_back},
     deploys::{RUNNING, holds, is_stopped, open_env, set_stopped},
-    services::Found,
+    services::{Found, Reach},
     spread::{ask, copies_of},
 };
 use podnest_core::{Error, Result};
@@ -170,7 +170,10 @@ async fn save(engine: &Engine, tx: &WriteTx, id: &str, who: Who<'_>) -> Result<(
         sleep_later(engine, tx, service, id, 0).await?;
     } else if last.as_ref().is_none_or(|last| last.id != id) {
         if let Some(last) = last {
-            sleep_later(engine, tx, service, &last.id, super::sleep::GRACE_MS).await?;
+            // It has no visitors who could still wait for an answer, and two chat bots would both
+            // write one.
+            let grace = if Reach::opens_no_port(&last) { 0 } else { super::sleep::GRACE_MS };
+            sleep_later(engine, tx, service, &last.id, grace).await?;
         }
         let mut change: services::ActiveModel = service.clone().into_active_model();
         change.live_deploy_id = Set(Some(id.to_owned()));

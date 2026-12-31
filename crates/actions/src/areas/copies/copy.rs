@@ -296,6 +296,19 @@ impl Copy {
         Ok(())
     }
 
+    /// Which database the copy of an env var points to: the copied one, or the same one if the copy
+    /// can reach it. `None` if neither works.
+    async fn database(&self, tx: &WriteTx, id: &str, app: &str) -> Result<Option<String>> {
+        if let Some(copied) = self.scopes.iter().find(|scope| scope.from == id) {
+            return Ok(Some(copied.to.clone()));
+        }
+        let place = async |id: &str| -> Result<Option<String>> {
+            let row = services::Entity::find_by_id(id).one(&**tx).await?;
+            Ok(row.map(|row| row.environment_id))
+        };
+        Ok((place(id).await? == place(app).await?).then(|| id.to_owned()))
+    }
+
     /// Copies the env vars, with the addresses of the copied services.
     pub async fn finish(self, cx: &Cx, tx: &WriteTx) -> Result<()> {
         self.folders(tx).await?;
@@ -306,6 +319,14 @@ impl Copy {
                 .all(&**tx)
                 .await?;
             for old in vars {
+                let database_id = match &old.database_id {
+                    Some(database) => match self.database(tx, database, to).await? {
+                        Some(database) => Some(database),
+                        // It would stop every deploy. The preview says that it is left out.
+                        None => continue,
+                    },
+                    None => None,
+                };
                 let id = new_id("var");
                 let value = open(cx, &old)?;
                 let value = value.as_ref().map_or("", Secret::expose);
@@ -321,6 +342,8 @@ impl Copy {
                     build_time: Set(old.build_time),
                     connection_id: Set(old.connection_id),
                     store_path: Set(old.store_path),
+                    database_id: Set(database_id),
+                    database_part: Set(old.database_part),
                 })
                 .exec_without_returning(&**tx)
                 .await?;
