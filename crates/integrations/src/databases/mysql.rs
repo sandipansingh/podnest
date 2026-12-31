@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use podnest_core::{ContainerCommand, ContainerSpec, Mount, Result, Secret};
 use url::Url;
 
-use super::{DatabaseEngine, DbSpec, Rules};
+use super::{DatabaseEngine, DbSpec, LOCK_LIMIT, Rules};
 use crate::{Label, Provider, http::set_login};
 
 inventory::submit! {
@@ -63,6 +63,17 @@ pub(super) struct Server {
 /// `$1` is the user and `$2` the database. The programs read the password from `MYSQL_PWD`.
 const BEGIN: &str = "set -eo pipefail\n";
 
+/// Opens every table once, so that one which an app keeps locked is an error with its reason. MariaDB's
+/// dump program has no limit of its own for that. `sql` runs SQL.
+fn all_open(sql: &str) -> String {
+    format!(
+        r#"{sql} -Nr -e "SELECT CONCAT('SELECT 1 FROM \`', REPLACE(table_name, '\`', '\`\`'), '\` LIMIT 0;')
+    FROM information_schema.tables
+    WHERE table_schema = DATABASE() AND table_type NOT IN ('VIEW', 'SYSTEM VIEW')" "$2" | {sql} "$2"
+"#
+    )
+}
+
 /// Only `root` sees everything. The image makes it without a password, for connections from inside.
 /// If somebody gave it one, nobody can look, and the new version would not have that password.
 const LEFT_OUT: &str = r#"
@@ -106,6 +117,7 @@ impl Server {
         let script = format!("{BEGIN}{script}");
         ContainerCommand::new(["bash", "-c", &script, name, &db.username, &db.database])
             .env("MYSQL_PWD", db.password.clone())
+            .env("LOCK_LIMIT", LOCK_LIMIT)
     }
 
     /// The program that writes a copy of everything in the database.
@@ -131,7 +143,11 @@ impl Server {
 
     /// The program that runs SQL. `--binary-mode` stops a copy from running programs through it.
     fn sql(&self) -> String {
-        format!("{} -u \"$1\" --binary-mode --default-character-set=utf8mb4", self.client)
+        format!(
+            "{} -u \"$1\" --binary-mode --default-character-set=utf8mb4 \
+             --init-command=\"SET SESSION lock_wait_timeout = $LOCK_LIMIT\"",
+            self.client
+        )
     }
 }
 
@@ -248,7 +264,7 @@ impl DatabaseEngine for Server {
 
     fn dump(&self, db: &DbSpec) -> ContainerCommand {
         // Compressed, because that also adds a checksum which `restore` can test.
-        self.script(&format!("{} | gzip", self.copy()), "dump", db)
+        self.script(&format!("{}{} | gzip", all_open(&self.sql()), self.copy()), "dump", db)
     }
 
     /// The whole copy is tested before anything is removed: its checksum, and the line that the
@@ -272,11 +288,19 @@ gzip -dc "$file" | {sql} "$2"
     }
 
     fn check(&self, db: &DbSpec) -> ContainerCommand {
-        self.script(&format!("exec {} > /dev/null", self.copy()), "check", db)
+        self.script(
+            &format!("{}exec {} > /dev/null", all_open(&self.sql()), self.copy()),
+            "check",
+            db,
+        )
     }
 
     fn structure(&self, db: &DbSpec) -> Option<ContainerCommand> {
-        Some(self.script(&self.structure_only(), "structure", db))
+        Some(self.script(
+            &format!("{}{}", all_open(&self.sql()), self.structure_only()),
+            "structure",
+            db,
+        ))
     }
 
     fn left_out(&self, db: &DbSpec) -> Option<ContainerCommand> {
@@ -306,11 +330,11 @@ pub(super) mod tests {
     use std::{
         process::{Command, Output},
         thread::sleep,
-        time::Duration,
+        time::{Duration, Instant},
     };
 
     use super::*;
-    use crate::databases::{Tls, sample};
+    use crate::databases::{Tls, sample, soon};
 
     /// A real database server, removed at the end.
     struct Container<'a>(String, &'a Server);
@@ -472,6 +496,39 @@ pub(super) mod tests {
             assert!(error.contains("missing"), "{error}");
             assert!(!error.contains(db.password.expose()));
         }
+    }
+
+    pub fn does_not_wait_forever_for_a_locked_table(server: &Server, version: &str) {
+        let db = sample(version);
+        let container = Container::start(server, &db);
+        let query = |sql: &str| container.ask(&db, db.password.expose(), "", sql).unwrap();
+        query(
+            "CREATE TABLE `a``b` (id int); INSERT INTO `a``b` VALUES (1); CREATE VIEW seen AS SELECT 1",
+        );
+        let copy = container.ok(&server.dump(&db), b"");
+        let password = format!("MYSQL_PWD={}", db.password.expose());
+        let sql = "LOCK TABLES `a``b` WRITE; SELECT sleep(25)";
+        let client = [server.client, "-u", &db.username, &db.database, "-e", sql];
+        docker(&[&["exec", "-d", "-e", &password, &container.0][..], &client].concat());
+        sleep(Duration::from_secs(1));
+        let commands = [server.dump(&db), server.check(&db), server.structure(&db).unwrap()];
+        for command in commands.into_iter().chain([server.restore(&db)]) {
+            let start = Instant::now();
+            let out = container.run(&soon(command), &copy);
+            let error = text(&out.stderr);
+            assert!(!out.status.success() && error.contains("Lock wait timeout"), "{error}");
+            assert!(start.elapsed() < Duration::from_secs(10));
+        }
+        assert_eq!(query("SHOW FULL PROCESSLIST").matches("sleep(25)").count(), 1, "still locked");
+        // Nothing was changed.
+        sleep(Duration::from_secs(25));
+        assert_eq!(query("SELECT count(*) FROM `a``b`"), "1");
+        container.ok(&server.restore(&db), &copy);
+    }
+
+    #[test]
+    fn mysql_does_not_wait_forever_for_a_locked_table() {
+        does_not_wait_forever_for_a_locked_table(&MYSQL, "8.4");
     }
 
     /// A certificate that signs itself, only for this test.

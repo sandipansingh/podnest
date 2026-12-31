@@ -124,6 +124,10 @@ pub struct Tls {
 }
 
 /// A database for the tests of all engines. Its password breaks careless quoting.
+/// How many seconds a command waits for a table that an app has locked. Then the database says what is
+/// wrong, before `engine` gives up without knowing why.
+const LOCK_LIMIT: &str = "600";
+
 #[cfg(test)]
 pub(crate) fn sample(version: &str) -> DbSpec {
     DbSpec {
@@ -167,6 +171,13 @@ pub(crate) fn exec(
         stdin.write_all(input).ok();
     }
     child.wait_with_output().unwrap()
+}
+
+/// The same command with 2 seconds in place of `LOCK_LIMIT`, so that a test sees its end.
+#[cfg(test)]
+pub(crate) fn soon(command: ContainerCommand) -> ContainerCommand {
+    assert!(command.env.contains_key("LOCK_LIMIT"));
+    command.env("LOCK_LIMIT", "2")
 }
 
 #[cfg(test)]

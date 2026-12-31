@@ -32,11 +32,19 @@ const MARIADB: Server = Server {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::databases::mysql::tests::{answers_with_tls_and_without, explains_a_failure, works};
+    use crate::databases::mysql::tests::{
+        answers_with_tls_and_without, does_not_wait_forever_for_a_locked_table, explains_a_failure,
+        works,
+    };
 
     #[test]
     fn mariadb_works() {
         works(&MARIADB, "12.3");
+    }
+
+    #[test]
+    fn mariadb_does_not_wait_forever_for_a_locked_table() {
+        does_not_wait_forever_for_a_locked_table(&MARIADB, "12.3");
     }
 
     #[test]
