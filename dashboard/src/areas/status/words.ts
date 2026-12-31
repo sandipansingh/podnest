@@ -12,6 +12,7 @@ export const nowWords: Record<AppNow, { look: Look; word: string }> = {
   up: { look: 'live', word: 'Works' },
   down: { look: 'failed', word: 'Down' },
   not_measured: { look: 'asleep', word: 'Not measured' },
+  stopped: { look: 'asleep', word: 'Not running' },
 }
 
 /** The sentence on top. It never says more than what was measured. */
@@ -26,7 +27,13 @@ export function headline(status: Pick<PublicStatus, 'state' | 'apps'>): {
     return number === 1 ? `Down: ${names[0]}` : `${number} parts are down`
   }
   const say: Record<PageState, () => { look: Look; text: string }> = {
-    up: () => ({ look: 'live', text: 'Everything works' }),
+    up: () => ({
+      look: 'live',
+      text:
+        count('up') === status.apps.length
+          ? 'Everything works'
+          : 'Everything that is measured works',
+    }),
     down: () => ({
       look: 'failed',
       text: status.apps.length === 1 ? some(1) : 'Everything is down',
@@ -36,7 +43,12 @@ export function headline(status: Pick<PublicStatus, 'state' | 'apps'>): {
     work: () => ({ look: 'building', text: 'Planned work is going on' }),
     not_measured: () => ({
       look: 'asleep',
-      text: count('up') > 0 ? 'Some parts are not measured' : 'Not measured right now',
+      text:
+        count('up') > 0
+          ? 'Some parts are not measured'
+          : count('stopped') > 0 && count('stopped') === status.apps.length
+            ? 'Nothing is running right now'
+            : 'Not measured right now',
     }),
   }
   return say[status.state]()
