@@ -219,7 +219,8 @@ lost_server() {
 }
 
 change_domain() {
-  local environment domain=$domain old=$domain
+  local environment old=$domain
+  local domain=$old
   echo; echo "== other domains for Podnest"
   newest "$first"
   check "installs" bash "$root/install/install.sh" --domain $domain --apps-domain apps.podnest.test --image $image --tls internal \
