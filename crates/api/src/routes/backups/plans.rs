@@ -4,12 +4,12 @@ use axum::{
 };
 use podnest_actions::{
     Ref,
-    areas::backups::{ChangePlan, CreatePlan, DeletePlan, PlanEdit, Schedule, Subject},
+    areas::backups::{ChangePlan, CreatePlan, DeletePlan, PODNEST, PlanEdit, Schedule, Thing},
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
     entities::backup_plans,
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -86,8 +86,13 @@ async fn list_plans(
     let db = state.cx.db.read();
     let places = Places::load(db, &caller.access).await?;
     let ids = places.with(&caller.access, "backups.read", "backup plan");
-    let mut rows = backup_plans::Entity::find()
-        .filter(backup_plans::Column::ServiceId.in_subquery(Places::services(ids)));
+    let mut allowed =
+        Condition::any().add(backup_plans::Column::ServiceId.in_subquery(Places::services(ids)));
+    let own = Thing::find(db, PODNEST).await?.target("backup plan", "");
+    if caller.access.allows("backups.read", &own) {
+        allowed = allowed.add(backup_plans::Column::ServiceId.is_null());
+    }
+    let mut rows = backup_plans::Entity::find().filter(allowed);
     if let Some(id) = only.service_id {
         rows = rows.filter(backup_plans::Column::ServiceId.eq(id));
     }
@@ -109,14 +114,14 @@ async fn read_plan(
     let missing = || Error::not_found("backup plan");
     let db = state.cx.db.read();
     let row = backup_plans::Entity::find_by_id(&id).one(db).await?.ok_or_else(missing)?;
-    let service_id = row.service_id.as_deref().ok_or_else(missing)?;
-    let subject = Subject::find(db, service_id).await?;
-    caller.require("backups.read", &subject.target("backup plan", &id))?;
+    let thing = Thing::find_saved(db, row.service_id.as_deref()).await?;
+    caller.require("backups.read", &thing.target("backup plan", &id))?;
     Ok(Json(BackupPlan::show(row, state.cx.clock.now_ms())))
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct NewBackupPlan {
+    /// `podnest` for Podnest's own data
     pub service_id: String,
     pub store_id: String,
     /// Five cron fields, such as `0 3 * * *` for every day at 3

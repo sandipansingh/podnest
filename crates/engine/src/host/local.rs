@@ -28,7 +28,8 @@ use bollard::{
 use futures_util::{StreamExt, TryStreamExt, stream, stream::BoxStream};
 use podnest_actions::areas::gpu::ServerGpus;
 use podnest_core::{
-    Config, ContainerSpec, Error, HealthTest, LogLine, OrInternal, Port, Result, Stream, VolumePart,
+    Config, ContainerCommand, ContainerSpec, Error, HealthTest, LogLine, OrInternal, Port, Result,
+    Stream, VolumePart,
 };
 use tokio::sync::OnceCell;
 use tokio_util::io::ReaderStream;
@@ -48,6 +49,9 @@ use crate::{
     network::{self, network_name},
 };
 
+/// Of `exec`, which keeps it in memory. The app decides which program answers, and it may be one
+/// that never stops.
+pub(super) const MOST_OUTPUT: usize = 32 * 1024 * 1024;
 const DEFAULT_SOCKET: &str = "/var/run/docker.sock";
 /// For everything that Docker should answer quickly.
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -142,14 +146,20 @@ impl LocalHost {
         Ok(self.inspect(id).await?.filter(|found| is_managed(labels_of(found))))
     }
 
-    async fn run_command(&self, id: &str, command: &[String], input: bool) -> Result<Running> {
+    async fn run_command(
+        &self,
+        id: &str,
+        command: &ContainerCommand,
+        input: bool,
+    ) -> Result<Running> {
         let (id, _) = self.find_id(id).await?;
         let docker = self.docker().await?.clone();
         let options = CreateExecOptions {
             attach_stdin: Some(input),
             attach_stdout: Some(true),
             attach_stderr: Some(true),
-            cmd: Some(command.to_vec()),
+            cmd: Some(command.args.clone()),
+            env: Some(command.env.iter().map(|(k, v)| format!("{k}={}", v.expose())).collect()),
             ..Default::default()
         };
         let exec = docker.create_exec(&id, options).await.map_err(container_error)?;
@@ -396,12 +406,19 @@ impl Host for LocalHost {
     }
 
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
+        self.exec_with(id, &ContainerCommand::new(command)).await
+    }
+
+    async fn exec_with(&self, id: &str, command: &ContainerCommand) -> Result<ExecOutput> {
         let mut running = self.run_command(id, command, false).await?;
         let mut result = ExecOutput::default();
         while let Some(part) = running.next().await.map_err(container_error)? {
             match part {
                 LogOutput::StdErr { message } => result.err.extend_from_slice(&message),
                 part => result.out.extend_from_slice(&part.into_bytes()),
+            }
+            if result.out.len() + result.err.len() > MOST_OUTPUT {
+                return Err(Error::conflict("The command wrote too much, so it was given up."));
             }
         }
         result.exit_code = running.exit_code().await?;
@@ -431,6 +448,15 @@ impl Host for LocalHost {
         &self,
         id: &str,
         command: &[String],
+        input: Option<BoxRead>,
+    ) -> Result<BoxRead> {
+        self.exec_stream_with(id, &ContainerCommand::new(command), input).await
+    }
+
+    async fn exec_stream_with(
+        &self,
+        id: &str,
+        command: &ContainerCommand,
         input: Option<BoxRead>,
     ) -> Result<BoxRead> {
         Ok(self.run_command(id, command, input.is_some()).await?.into_read(input))

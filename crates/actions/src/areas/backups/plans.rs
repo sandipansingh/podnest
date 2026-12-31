@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, created_at_ms, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{backup_plans, backups},
+    entities::{backup_plans, backup_stores, backups},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, ModelTrait,
         QueryFilter,
@@ -13,7 +13,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{DAY_MS, Schedule, Subject, store_of_team};
+use super::{DAY_MS, PODNEST, Schedule, Thing, store_of_team};
 use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, register_action};
 
 const MOST_KEPT: i64 = 10_000;
@@ -39,22 +39,25 @@ fn describe(plan: &backup_plans::Model) -> Value {
 }
 
 /// A plan and what it protects. A plan of a service in the bin counts as missing.
-async fn find(tx: &WriteTx, id: &str) -> Result<(backup_plans::Model, Subject)> {
+async fn find(tx: &WriteTx, id: &str) -> Result<(backup_plans::Model, Thing)> {
     let missing = || Error::not_found("backup plan");
     let plan = backup_plans::Entity::find_by_id(id).one(&**tx).await?.ok_or_else(missing)?;
-    let service_id = plan.service_id.as_deref().ok_or_else(missing)?;
-    let subject = Subject::find(&**tx, service_id).await?;
-    Ok((plan, subject))
+    let thing = Thing::find_saved(&**tx, plan.service_id.as_deref()).await?;
+    Ok((plan, thing))
 }
 
 /// Checks everything a person filled in.
-async fn check(tx: &WriteTx, plan: &mut backup_plans::Model, subject: &Subject) -> Result<()> {
-    store_of_team(&**tx, &plan.store_id, &subject.place.project.team_id).await?;
+async fn check(
+    tx: &WriteTx,
+    plan: &mut backup_plans::Model,
+    thing: &Thing,
+) -> Result<backup_stores::Model> {
+    let store = store_of_team(&**tx, &plan.store_id, thing.team_id()).await?;
     plan.schedule = plan.schedule.trim().to_owned();
     Schedule::parse(&plan.schedule, &plan.time_zone)?;
     plan.keep_count = limit("keep_count", plan.keep_count)?;
     plan.keep_days = limit("keep_days", plan.keep_days)?;
-    Ok(())
+    Ok(store)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -68,6 +71,7 @@ mod backup_plan {
     #[derive(Clone, Serialize, Deserialize)]
     pub struct Row {
         pub id: String,
+        /// Or `PODNEST`.
         pub service_id: String,
         pub store_id: String,
         pub schedule: String,
@@ -81,7 +85,7 @@ mod backup_plan {
         fn from(row: Row) -> Self {
             Self {
                 id: row.id,
-                service_id: Some(row.service_id),
+                service_id: Some(row.service_id).filter(|id| id != super::super::PODNEST),
                 store_id: row.store_id,
                 schedule: row.schedule,
                 time_zone: row.time_zone,
@@ -115,11 +119,11 @@ impl CreatePlan {
         })
     }
 
-    async fn row(&self, tx: &WriteTx) -> Result<backup_plans::Model> {
-        let subject = Subject::find(&**tx, &self.0.service_id).await?;
+    async fn row(&self, tx: &WriteTx) -> Result<(backup_plans::Model, Vec<String>)> {
+        let thing = Thing::find(&**tx, &self.0.service_id).await?;
         let mut row = self.0.clone().into();
-        check(tx, &mut row, &subject).await?;
-        Ok(row)
+        let store = check(tx, &mut row, &thing).await?;
+        Ok((row, thing.warnings(&store)))
     }
 }
 
@@ -133,16 +137,17 @@ impl Action for CreatePlan {
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
-        let subject = Subject::find(&**tx, &self.0.service_id).await?;
-        Ok(subject.target("backup plan", &self.0.id))
+        let thing = Thing::find(&**tx, &self.0.service_id).await?;
+        Ok(thing.target("backup plan", &self.0.id))
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        Ok(Change { after: describe(&self.row(tx).await?), ..Default::default() })
+        let (row, warnings) = self.row(tx).await?;
+        Ok(Change { after: describe(&row), warnings, ..Default::default() })
     }
 
     async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        let row = self.row(tx).await?;
+        let (row, _) = self.row(tx).await?;
         let expects = describe(&row);
         backup_plans::Entity::insert(row.into_active_model()).exec_without_returning(&**tx).await?;
         let args = json!({ "id": self.0.id });
@@ -195,8 +200,11 @@ pub struct ChangePlan {
 }
 
 impl ChangePlan {
-    async fn rows(&self, tx: &WriteTx) -> Result<(backup_plans::Model, backup_plans::Model)> {
-        let (old, subject) = find(tx, &self.id).await?;
+    async fn rows(
+        &self,
+        tx: &WriteTx,
+    ) -> Result<(backup_plans::Model, backup_plans::Model, Vec<String>)> {
+        let (old, thing) = find(tx, &self.id).await?;
         let edit = self.edit.clone();
         let mut new = backup_plans::Model {
             id: old.id.clone(),
@@ -208,8 +216,9 @@ impl ChangePlan {
             keep_days: edit.keep_days.or(old.keep_days),
             enabled: edit.enabled.unwrap_or(old.enabled),
         };
-        check(tx, &mut new, &subject).await?;
-        Ok((old, new))
+        let store = check(tx, &mut new, &thing).await?;
+        let moved = old.store_id != new.store_id;
+        Ok((old, new, if moved { thing.warnings(&store) } else { Vec::new() }))
     }
 }
 
@@ -228,11 +237,10 @@ impl Action for ChangePlan {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let (old, new) = self.rows(tx).await?;
+        let (old, new, mut warnings) = self.rows(tx).await?;
         let less = |old: Option<i64>, new: Option<i64>| {
             new.is_some_and(|new| old.is_none_or(|old| new < old))
         };
-        let mut warnings = Vec::new();
         if less(old.keep_count, new.keep_count) || less(old.keep_days, new.keep_days) {
             warnings.push("Older backups that are over the new limit are deleted.".to_owned());
         }
@@ -243,7 +251,7 @@ impl Action for ChangePlan {
     }
 
     async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        let (old, new) = self.rows(tx).await?;
+        let (old, new, _) = self.rows(tx).await?;
         if old.keep_days != new.keep_days {
             let made = backups::Entity::find().filter(backups::Column::PlanId.eq(&self.id));
             for backup in made.all(&**tx).await? {
@@ -300,10 +308,10 @@ impl Action for DeletePlan {
     }
 
     async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        let (plan, subject) = find(tx, &self.id).await?;
+        let (plan, thing) = find(tx, &self.id).await?;
         let again = PutBackPlan(CreatePlan(backup_plan::Row {
             id: plan.id.clone(),
-            service_id: subject.service.id,
+            service_id: thing.service_id().unwrap_or(PODNEST).to_owned(),
             store_id: plan.store_id.clone(),
             schedule: plan.schedule.clone(),
             time_zone: plan.time_zone.clone(),

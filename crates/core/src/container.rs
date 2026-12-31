@@ -99,6 +99,27 @@ pub struct HealthTest {
     pub retries: u32,
 }
 
+/// A command for inside a container.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ContainerCommand {
+    /// The program and its arguments. Never put a secret here: everyone on the server can read the
+    /// arguments of a running program, and Docker writes them to its events.
+    pub args: Vec<String>,
+    /// Here is the place for secrets.
+    pub env: BTreeMap<String, Secret>,
+}
+
+impl ContainerCommand {
+    pub fn new<T: Into<String>>(args: impl IntoIterator<Item = T>) -> Self {
+        Self { args: args.into_iter().map(Into::into).collect(), env: BTreeMap::new() }
+    }
+
+    pub fn env(mut self, name: &str, value: impl Into<Secret>) -> Self {
+        self.env.insert(name.to_owned(), value.into());
+        self
+    }
+}
+
 /// A TCP port of a container that is opened on all addresses of the server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Port {

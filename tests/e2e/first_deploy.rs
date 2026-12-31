@@ -68,7 +68,16 @@ async fn from_git_to_live_and_back() {
 
         let one = podnest.deploy(&app).await;
         assert_eq!(one["commit_sha"], *first);
-        assert_eq!(podnest.visit().await.unwrap(), "version one");
+        // A new address goes to Caddy about a second later, see `Caddy::apply`.
+        let mut seen = podnest.visit().await;
+        for _ in 0..100 {
+            if seen.is_ok() {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+            seen = podnest.visit().await;
+        }
+        assert_eq!(seen.unwrap(), "version one");
         let one = text(&one["id"]);
         let inside = docker(&["exec", &one, "printenv", "SHOP_KEY"]);
         assert_eq!(inside, SECRET);
