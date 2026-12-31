@@ -37,7 +37,9 @@ pub async fn rollback(engine: &Engine, service_id: &str, deploy_id: &str) -> Res
     if row.service_id == service_id && is_stack(engine, service_id).await? {
         return crate::compose::switch_to(engine, &row, Who::Chosen).await;
     }
-    wake(engine, deploy_id, "go live again").await?;
+    let row = wake(engine, deploy_id, "go live again").await?;
+    let found = Found::find_active(engine.cx.db.read(), service_id).await?;
+    spread::wake(engine, &found, &row).await?;
     switch_to(engine, service_id, deploy_id).await
 }
 
@@ -47,7 +49,7 @@ pub(super) async fn is_stack(engine: &Engine, service_id: &str) -> Result<bool> 
     Ok(matches!(service.kind, ServiceKind::Compose | ServiceKind::Template))
 }
 
-/// Makes sure that a ready deploy runs and answers. Why it does not is added to its log.
+/// Makes sure that a ready deploy runs and answers on the app's own server. Why it does not is added to its log.
 /// `goal` completes "It could not …".
 pub(super) async fn wake(engine: &Engine, deploy_id: &str, goal: &str) -> Result<deploys::Model> {
     let row = find(engine, deploy_id).await?;
@@ -61,8 +63,7 @@ pub(super) async fn wake(engine: &Engine, deploy_id: &str, goal: &str) -> Result
         if !awake {
             start(engine, &found, &row).await?;
         }
-        check::check(&*host, &row).await?;
-        spread::wake(engine, &found, &row).await
+        check::check(&*host, &row).await
     }
     .await;
     let Err(error) = result else { return Ok(row) };

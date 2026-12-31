@@ -2311,6 +2311,13 @@
           },
           "trigger": {
             "$ref": "#/components/schemas/DeployTrigger"
+          },
+          "url": {
+            "description": "Its own address, such as `https://shop-k3x9q2mf7a.apps.example.com`. Empty without a\ncertificate for all addresses of the apps domain, and once its image is removed",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -7239,6 +7246,13 @@
                 },
                 "trigger": {
                   "$ref": "#/components/schemas/DeployTrigger"
+                },
+                "url": {
+                  "description": "Its own address, such as `https://shop-k3x9q2mf7a.apps.example.com`. Empty without a\ncertificate for all addresses of the apps domain, and once its image is removed",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -16547,6 +16561,12 @@
           },
           "403": {
             "description": "No"
+          },
+          "404": {
+            "description": "There is no deploy at this address"
+          },
+          "410": {
+            "description": "This deploy is expired"
           }
         },
         "summary": "Whether a visitor may open an app. Caddy asks this before every request"
@@ -16592,6 +16612,24 @@
           }
         },
         "summary": "Go back to an app after signing in"
+      }
+    },
+    "/gate/waking": {
+      "get": {
+        "description": "Always after `check` let the same request through, so it does not ask who the visitor is.",
+        "operationId": "wake_deploy",
+        "responses": {
+          "404": {
+            "description": "There is no deploy at this address"
+          },
+          "502": {
+            "description": "It is live and does not answer"
+          },
+          "503": {
+            "description": "It wakes up, or it cannot start"
+          }
+        },
+        "summary": "Wake up a deploy that sleeps. Caddy asks this when the deploy at an address does not answer"
       }
     },
     "/git/build-place": {

@@ -23,7 +23,7 @@ use podnest_actions::{
     areas::{
         backups::GO_BACK,
         copies::ChangeEnvironment,
-        deploys::{RestartApp, Rollback, StartApp, StopApp},
+        deploys::{RestartApp, Rollback, StartApp, StopApp, WAKE},
         environments::CreateEnvironment,
         servers::{AddServer, CheckServer},
         spread::{CopyState, Spread, State, ask, is_leaving, keys, states},
@@ -243,6 +243,27 @@ fn an_app_runs_on_three_servers() {
         assert!(servers.iter().all(|server| server.runs(&one.id) == Some(true)));
         name_copies(&servers, &one.id);
         until_answers(&app, &["own", "b", "c"]).await;
+
+        // Who opens the address of an old version gets it from the app's own server.
+        world.team.clock.advance(Duration::from_secs(31));
+        world.finish().await;
+        assert!(
+            runs(&two.id) == Some(false)
+                && servers.iter().all(|it| it.runs(&two.id) == Some(false))
+        );
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let visit = NewJob {
+            kind: JobKind::Check,
+            payload: json!({ "handler": WAKE, "deploy_id": two.id }),
+            server_id: LOCAL_SERVER.into(),
+            group_key: None,
+            run_at_ms: 0,
+        };
+        enqueue(&tx, visit).await.unwrap();
+        tx.commit().await.unwrap();
+        world.finish().await;
+        assert_eq!(runs(&two.id), Some(true));
+        assert!(servers.iter().all(|server| server.runs(&two.id) == Some(false)));
 
         // Somebody removes one by hand.
         b.elsewhere.docker(&["rm", "-f", &one.id]).unwrap();

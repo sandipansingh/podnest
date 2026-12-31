@@ -227,7 +227,9 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
         handle.extend(request_logs::steps(service_id, GATE));
     }
     // So that nothing about the site shows without a sign-in.
-    if let Some(service_id) = &site.gate {
+    if let SiteTarget::Deploys = site.to {
+        handle.extend(gate(BY_ADDRESS, tls, places.web));
+    } else if let Some(service_id) = &site.gate {
         check_name(service_id)?;
         handle.extend(gate(service_id, tls, places.web));
     }
@@ -239,7 +241,7 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
             "response": { "deferred": true, "set": headers(&site.headers)? }
         }));
     }
-    if let SiteTarget::App { .. } = site.to {
+    if let SiteTarget::App { .. } | SiteTarget::Deploys = site.to {
         handle.push(keep_apart());
     }
     let maintenance = site_rules::maintenance(&site.rules);
@@ -259,6 +261,9 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
             // Only the gate may name a service, so `web` can trust the name.
             remove(&mut dashboard, SERVICE);
             dashboard
+        }
+        SiteTarget::Deploys => {
+            or_wake(proxy(&format!("{{http.vars.{DEPLOY}}}"), tls), tls, places.web)
         }
         SiteTarget::Redirect(to) => {
             check_host(to)?;
@@ -319,6 +324,36 @@ fn remove(proxy: &mut Value, header: &str) {
 
 /// The header in which the gate tells `web` which service a visitor wants.
 const SERVICE: &str = "X-Podnest-Service";
+/// Stands for the service at the addresses of single deploys. `web` finds it by the address.
+const BY_ADDRESS: &str = "by-address";
+/// Where a request to a single deploy goes. A name of Caddy, which no visitor can set.
+const DEPLOY: &str = "podnest_deploy";
+
+/// Asks `web` to wake up a deploy that does not answer. It sends the page for the visitor. This is
+/// not in `errors` of the whole server, because Caddy then says nothing about any app that is down.
+fn or_wake(deploy: Value, tls: &Tls, web: &str) -> Value {
+    json!({
+        "handler": "subroute",
+        "routes": [{ "handle": [deploy] }],
+        "errors": { "routes": [{ "handle": [ask(BY_ADDRESS, "waking", tls, web)] }] }
+    })
+}
+
+/// Asks `web` about a request. It gets no part of its content.
+fn ask(service_id: &str, path: &str, tls: &Tls, web: &str) -> Value {
+    let mut ask = proxy(web, tls);
+    ask["rewrite"] = json!({ "method": "GET", "uri": format!("/api/v1/gate/{path}") });
+    // Waits while `web` restarts, such as during an update.
+    ask["load_balancing"] = json!({ "try_duration": "5s", "try_interval": "100ms" });
+    ask["transport"] = json!({ "protocol": "http", "response_header_timeout": "10s" });
+    let request = &mut ask["headers"]["request"];
+    request["set"][SERVICE] = json!([service_id]);
+    request["set"]["X-Forwarded-Method"] = json!(["{http.request.method}"]);
+    request["set"]["X-Forwarded-Uri"] = json!(["{http.request.uri}"]);
+    // Meant for the app.
+    remove(&mut ask, "Authorization");
+    ask
+}
 
 /// On every site with a gate.
 const GATE: &str = "/.podnest/gate";
@@ -326,25 +361,18 @@ const GATE: &str = "/.podnest/gate";
 /// Asks `web` before every request, and goes on only if it says yes. Any other answer, such as the
 /// way to the sign-in, goes to the visitor. The other side is `crates/api/src/routes/auth/gate`.
 fn gate(service_id: &str, tls: &Tls, web: &str) -> [Value; 3] {
-    let ask = |path: &str| {
-        let mut ask = proxy(web, tls);
-        ask["rewrite"] = json!({ "method": "GET", "uri": format!("/api/v1/gate/{path}") });
-        // Waits while `web` restarts, such as during an update.
-        ask["load_balancing"] = json!({ "try_duration": "5s", "try_interval": "100ms" });
-        ask["transport"] = json!({ "protocol": "http", "response_header_timeout": "10s" });
-        let request = &mut ask["headers"]["request"];
-        request["set"][SERVICE] = json!([service_id]);
-        request["set"]["X-Forwarded-Method"] = json!(["{http.request.method}"]);
-        request["set"]["X-Forwarded-Uri"] = json!(["{http.request.uri}"]);
-        // Meant for the app.
-        remove(&mut ask, "Authorization");
-        ask
-    };
+    let ask = |path| ask(service_id, path, tls, web);
     let mut check = ask("check");
-    // The step that does nothing leads on to the site.
+    // This step leads on to the site. At the address of a single deploy, `web` says which one.
+    let mut go_on = json!({ "handler": "vars" });
+    if service_id == BY_ADDRESS {
+        let said = |name| format!("{{http.reverse_proxy.header.X-Podnest-{name}}}");
+        let network = network_name(&said("Environment"));
+        go_on[DEPLOY] = json!(format!("{}.{network}:{}", said("Deploy"), said("Port")));
+    }
     check["handle_response"] = json!([{
         "match": { "status_code": [204] },
-        "routes": [{ "handle": [{ "handler": "vars" }] }]
+        "routes": [{ "handle": [go_on] }]
     }]);
     [
         json!({ "handler": "subroute", "routes": [{

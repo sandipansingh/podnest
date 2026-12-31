@@ -76,6 +76,7 @@ pub fn config(folder: &Path) -> Config {
         engine_socket: folder.join("engine.sock"),
         dashboard_domain: Some("deploy.example.com".to_owned()),
         apps_domain: Some("apps.example.com".to_owned()),
+        tls_internal: true,
         ..Config::default()
     }
 }
