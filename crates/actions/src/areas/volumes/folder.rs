@@ -2,16 +2,14 @@
 //! owner of the install can give it to an app.
 
 use podnest_core::{container::is_private_folder, created_at_ms};
-use podnest_db::{
-    entities::{deploys, jobs},
-    kinds::JobState,
-};
+use podnest_db::{entities::jobs, kinds::JobState};
 
 use super::*;
 use crate::areas::{
     backups::refuse_while_going_back,
     compose::{check_server_folders, folders_warning, mount_needed, server_folder},
-    deploys::{RUNNING, switch_group},
+    deploy_times::refuse_any_deploy,
+    deploys::switch_group,
     moves::is_moving,
 };
 
@@ -134,9 +132,9 @@ impl AddServerFolder {
 /// would get the folder.
 pub(super) async fn check_no_version_comes(tx: &WriteTx, service_id: &str) -> Result<()> {
     refuse_while_going_back(&**tx, service_id).await?;
-    let running = deploys::Entity::find()
-        .filter(deploys::Column::ServiceId.eq(service_id))
-        .filter(deploys::Column::State.is_in(RUNNING));
+    let message = "Another version of this app is on its way, and it would get the folder too. Try \
+                   again when it is there.";
+    refuse_any_deploy(&**tx, service_id, message).await?;
     let switches = jobs::Entity::find()
         .filter(jobs::Column::GroupKey.eq(switch_group(service_id)))
         .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
@@ -146,11 +144,8 @@ pub(super) async fn check_no_version_comes(tx: &WriteTx, service_id: &str) -> Re
     let goes_live = |job: &jobs::Model| {
         ["rollback", "switch"].iter().any(|handler| job.payload.0["handler"] == *handler)
     };
-    if running.one(&**tx).await?.is_some() || switches.iter().any(goes_live) {
-        return Err(Error::conflict(
-            "Another version of this app is on its way, and it would get the folder too. Try again \
-             when it is there.",
-        ));
+    if switches.iter().any(goes_live) {
+        return Err(Error::conflict(message));
     }
     Ok(())
 }

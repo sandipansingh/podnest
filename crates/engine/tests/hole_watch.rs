@@ -13,6 +13,7 @@ use podnest_actions::{
     Cx, LOCAL_SERVER, Outcome,
     areas::{
         hole_watch::{self, SetHoleWatch, TellAbout, Watch},
+        notifications::only,
         projects::CreateProject,
         server_safety::{Hole, Severity},
         services::CreateService,
@@ -196,6 +197,17 @@ async fn a_team_hears_about_each_hole_once_and_nothing_is_lost_when_a_check_fail
         let sent = messages(&cx).await;
         assert_eq!(sent[0]["title"], "Shop has a known security hole");
         assert!(!sent[0]["text"].as_str().unwrap().contains("CVE-1"), "{sent:?}");
+
+        // A place that hears only about one app.
+        let other = app(&cx, &team, &home, "Other").await;
+        let place = notification_targets::Entity::find().one(cx.db.read()).await.unwrap().unwrap();
+        for (only, heard) in [(&other, 0), (&shop, 1)] {
+            let tx = cx.db.begin_write().await.unwrap();
+            only::save(&tx, &place.id, std::slice::from_ref(only)).await.unwrap();
+            tx.commit().await.unwrap();
+            found(Ok(holes(&[&format!("CVE-only-{heard}")]))).await;
+            assert_eq!(messages(&cx).await.len(), heard);
+        }
     })
     .await;
 }
@@ -241,9 +253,13 @@ fn django(version: &str) -> Made {
 }
 
 fn start(image: &str, service_id: &str) -> Made {
+    start_with(image, service_id, "dev.podnest.test=1")
+}
+
+fn start_with(image: &str, service_id: &str, label: &str) -> Made {
     let container = Made("rm", new_id("podnest-test-watched"));
     let service = format!("dev.podnest.service={service_id}");
-    let labels = ["--label", "dev.podnest.managed=true", "--label", &service];
+    let labels = ["--label", "dev.podnest.managed=true", "--label", &service, "--label", label];
     let run = ["run", "-d", "--name", &container.1];
     docker(&[&run[..], &labels, &[image, "sleep", "600"]].concat());
     container
@@ -324,6 +340,8 @@ async fn a_running_app_with_an_old_program_is_found_and_told_once() {
 
         drop(first);
         let _second = start(&new.1, &shop);
+        // Somebody's command in the old version is not the app.
+        let _command = start_with(&old.1, &shop, "dev.podnest.command=run_1");
         again().await;
         look().await;
         let found = known().await.unwrap();

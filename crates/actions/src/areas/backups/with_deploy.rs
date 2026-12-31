@@ -28,7 +28,8 @@ use crate::{
     areas::{
         copies::MOVED,
         databases::{self, folders},
-        deploys::{RUNNING, switch_group},
+        deploy_times::refuse_any_deploy,
+        deploys::switch_group,
         moves::{is_moving, left},
         services::Found,
         spread::{copies_of, is_leaving},
@@ -460,16 +461,8 @@ impl Action for GoBackWithDatabase {
         let Way { app, database, copy, .. } = self.find(tx).await?;
         database.check_ready(&**tx).await?;
         // A new version that starts meanwhile could change the restored database again.
-        let running = deploys::Entity::find()
-            .filter(deploys::Column::ServiceId.eq(&app.service.id))
-            .filter(deploys::Column::State.is_in(RUNNING))
-            .one(&**tx)
-            .await?;
-        if running.is_some() {
-            return Err(Error::conflict(
-                "A deploy of this app is running. Wait for it, or stop it.",
-            ));
-        }
+        let message = "A deploy of this app is running. Wait for it, or stop it.";
+        refuse_any_deploy(&**tx, &app.service.id, message).await?;
         refuse_while_going_back(&**tx, &app.service.id).await?;
         // Its version there would go on writing to the database, and only one server is stopped.
         if is_moving(&**tx, &app.service.id).await?
