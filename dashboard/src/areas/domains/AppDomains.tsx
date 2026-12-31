@@ -3,12 +3,13 @@ import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Project, Service } from '../../api/schema'
-import { Button, Empty, Load, Planned, Problem } from '../../ui'
+import { Button, Empty, Load, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { type Domain, stateOf } from './domain'
 import { AddDomain, ChangeDomain } from './DomainForms'
 import { DomainHelp } from './DomainHelp'
 import { otherWww } from './host'
+import { LoginGate } from './LoginGate'
 import { useTunnel } from './tunnel'
 
 /** The domains of one app, inside the app's page. */
@@ -25,12 +26,12 @@ export default function AppDomains({ app, project }: { app: Service; project: Pr
     },
   )
   const can = useCan()
-  const may = (verb: 'create' | 'update' | 'delete') =>
-    can(`domains.${verb}`, {
-      team_id: project.team_id,
-      project_id: app.project_id,
-      environment_id: app.environment_id,
-    })
+  const place = {
+    team_id: project.team_id,
+    project_id: app.project_id,
+    environment_id: app.environment_id,
+  }
+  const may = (verb: 'create' | 'update' | 'delete') => can(`domains.${verb}`, place)
 
   return (
     <div className="flex flex-col gap-8">
@@ -80,14 +81,7 @@ export default function AppDomains({ app, project }: { app: Service; project: Pr
         </Load>
       </section>
 
-      <section className="flex flex-col gap-3">
-        <h2 className="font-medium">Login gate</h2>
-        <p className="text-muted">
-          Only people who can see this app in Podnest will be able to open it. Until this is built,
-          everyone with the address can.
-        </p>
-        <Planned />
-      </section>
+      <LoginGate app={app} mayChange={can('services.update', place)} />
     </div>
   )
 }
