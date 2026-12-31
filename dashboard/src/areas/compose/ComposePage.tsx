@@ -1,21 +1,26 @@
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
-import { type ReactNode, useEffect, useState } from 'react'
+import { Rocket } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { ComposeService, Deploy, Project, Service } from '../../api/schema'
-import { Button, Empty, Load, Panel, Problem, Screen } from '../../ui'
-import { Status } from '../../ui/Status'
+import { Button, buttonLook, Empty, Load, Problem, Screen } from '../../ui'
+import { Section } from '../../ui/Card'
 import { Confirm } from '../../ui/changes'
 import { Select } from '../../ui/fields'
+import { useNow } from '../../ui/now'
+import { Status } from '../../ui/Status'
+import { type Column, Table } from '../../ui/Table'
+import { Tile } from '../../ui/Tile'
 import { useStartDeploy } from '../deploys/parts'
-import { isRunning, statusOf } from '../deploys/words'
+import { ago, isRunning, lasted, statusOf, summaryOf } from '../deploys/words'
 import { LiveLog } from '../logs/LiveLog'
 import { useRefresh } from '../projects/data'
 import { sourceName } from '../projects/source'
 import { appTabs, TabLinks, Trail } from '../projects/tabs'
 import { settingsOf } from './form'
 import Settings from './Settings'
-import { partOf } from './words'
+import { partOf, stateOf } from './words'
 
 /** Tabs of apps that work for a project too, if their area is there. */
 const SHARED = ['deploys', 'env-vars', 'domains', 'files', 'terminal']
@@ -68,7 +73,7 @@ type Props = {
 }
 
 /** The newest deploy and what each service does. Both are read often while something moves. */
-function useNow(service: Service) {
+function useWhatRuns(service: Service) {
   const newest = api.useQuery(
     'get',
     '/deploys',
@@ -98,9 +103,10 @@ function useNow(service: Service) {
 
 function Page({ service, project }: { service: Service; project: Project }) {
   const { tab } = useParams({ strict: false }) as { tab?: string }
-  const { newest, parts } = useNow(service)
+  const { newest, parts } = useWhatRuns(service)
   const other = shared.find(({ path }) => path === tab)
   const props = { service, project, newest, parts: parts.data?.items }
+  const { word, look } = stateOf(service, newest, props.parts ?? [])
   return (
     <div>
       <Trail
@@ -109,13 +115,16 @@ function Page({ service, project }: { service: Service; project: Project }) {
           { to: `/projects/${project.id}`, title: project.name },
         ]}
       />
-      <Screen title={service.name} actions={<Actions {...props} />}>
+      <Screen
+        title={service.name}
+        icon={<Tile size="large" of={['compose']} />}
+        status={<Status look={look}>{word}</Status>}
+        about={<About service={service} />}
+        actions={<Actions {...props} />}
+      >
         <TabLinks base={`/compose/${service.id}`} first="Overview" tabs={tabs} />
         {tab === undefined ? (
-          <>
-            <Load query={parts}>{() => <Overview {...props} />}</Load>
-            {service.live_deploy_id && <Power {...props} />}
-          </>
+          <Load query={parts}>{() => <Overview {...props} />}</Load>
         ) : tab === 'logs' ? (
           <Load query={parts}>{({ items }) => <Logs service={service} parts={items} />}</Load>
         ) : tab === 'settings' ? (
@@ -136,21 +145,27 @@ const placeOf = ({ service, project }: { service: Service; project: Project }) =
   environment_id: service.environment_id,
 })
 
+/** Where its file comes from. */
+function About({ service: { source } }: { service: Service }) {
+  const inGit = source?.kind === 'git' || source?.kind === 'github'
+  return (
+    <>
+      Docker Compose · {inGit ? sourceName(source) : 'Pasted in'}
+      {inGit && source.branch && ` · ${source.branch}`}
+    </>
+  )
+}
+
 function Actions(props: Props) {
   const { service, parts } = props
   const can = useCan()
   const deploy = useStartDeploy()
   const page = parts?.find(({ url }) => url)?.url
   return (
-    <div className="flex flex-wrap items-center justify-end gap-2">
+    <>
       <Problem error={deploy.error} />
       {page && (
-        <a
-          href={page}
-          target="_blank"
-          rel="noreferrer"
-          className="rounded-sm border border-line-strong px-3 py-1.5 font-medium"
-        >
+        <a href={page} target="_blank" rel="noreferrer" className={buttonLook('plain')}>
           Visit
         </a>
       )}
@@ -159,61 +174,89 @@ function Actions(props: Props) {
           disabled={deploy.isPending}
           onClick={() => deploy.mutate({ params: { path: { id: service.id } }, body: {} })}
         >
+          <Rocket size={16} />
           Deploy
         </Button>
       )}
-    </div>
+    </>
   )
 }
 
-function Overview({ service, newest, parts = [] }: Props) {
-  const { source, live_deploy_id } = service
-  const inGit = source?.kind === 'git' || source?.kind === 'github'
+const COLUMNS: Column<ComposeService>[] = [
+  {
+    title: 'Service',
+    cell: ({ name }) => (
+      <span className="flex items-center gap-3">
+        <span className="max-md:hidden">
+          <Tile size="small" />
+        </span>
+        <span className="min-w-16">{name}</span>
+      </span>
+    ),
+  },
+  {
+    title: 'State',
+    cell: (part) => (
+      <Status quiet look={partOf(part).look}>
+        {partOf(part).word}
+      </Status>
+    ),
+  },
+  {
+    title: 'Address',
+    wideOnly: true,
+    cell: ({ url }) =>
+      url ? (
+        <a
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          className="font-mono wrap-anywhere hover:underline"
+        >
+          {url.replace(/^https?:\/\//, '')}
+        </a>
+      ) : (
+        <span className="text-muted">Only inside the project</span>
+      ),
+  },
+]
+
+const logLinkOf =
+  (serviceId: string) =>
+  ({ name }: ComposeService) => (
+    <Link
+      to={`/compose/${serviceId}/logs`}
+      search={{ service: name } as never}
+      aria-label={`Log of ${name}`}
+      className={buttonLook('plain')}
+    >
+      Log
+    </Link>
+  )
+
+function Overview(props: Props) {
+  const { service, newest, parts = [] } = props
+  const { live_deploy_id } = service
+  const { stopped } = settingsOf(service)
   const noPage = live_deploy_id && service.url && !parts.some(({ url }) => url)
   return (
     <>
-      <Panel>
-        <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-[10rem_1fr]">
-          <Item title="Compose file">
-            <span className="break-all">{inGit ? sourceName(source) : 'Pasted in'}</span>
-          </Item>
-          {source?.branch && <Item title="Branch">{source.branch}</Item>}
-          <Item title="Newest deploy">
-            {newest ? (
-              <div className="flex flex-col items-start gap-1">
-                <p className="flex flex-wrap items-center gap-3">
-                  <Status look={statusOf(newest).look}>{statusOf(newest).word}</Status>
-                  <Link
-                    to="/deploys/$deployId"
-                    params={{ deployId: newest.id }}
-                    className="underline"
-                  >
-                    Number {newest.number}
-                  </Link>
-                </p>
-                {newest.reason && (
-                  <p className="wrap-anywhere whitespace-pre-wrap text-muted">{newest.reason}</p>
-                )}
-              </div>
-            ) : (
-              'Not deployed yet'
-            )}
-          </Item>
-        </dl>
-      </Panel>
-      <section aria-labelledby="services" className="flex flex-col gap-3">
-        <h2 id="services" className="font-medium">
-          Services
-        </h2>
-        {parts.length === 0 ? (
-          <Empty>They are known after the first deploy.</Empty>
-        ) : (
-          <ul className="divide-y divide-line rounded-md border border-line bg-panel">
-            {parts.map((part) => (
-              <Part key={part.name} service={service} part={part} />
-            ))}
-          </ul>
-        )}
+      <Section title="Newest deploy">
+        {newest ? <Newest deploy={newest} /> : <Empty>Not deployed yet.</Empty>}
+      </Section>
+      <Section
+        title="Services"
+        about={stopped && live_deploy_id ? 'It is stopped. Its data is still there.' : undefined}
+        actions={live_deploy_id && <Power {...props} />}
+      >
+        <Table
+          label="Services"
+          rows={parts}
+          id={({ name }) => name}
+          empty="They are known after the first deploy."
+          columns={COLUMNS}
+          actions={logLinkOf(service.id)}
+        />
         {noPage && (
           <p className="text-muted">
             It has no page for visitors, because the file does not say which service is the website.{' '}
@@ -222,47 +265,41 @@ function Overview({ service, newest, parts = [] }: Props) {
             </Link>
           </p>
         )}
-      </section>
+      </Section>
     </>
   )
 }
 
-function Item({ title, children }: { title: string; children: ReactNode }) {
+/** The newest one, with the way to its log. A failed one says why. */
+function Newest({ deploy }: { deploy: Deploy }) {
+  const { word, look } = statusOf(deploy)
+  const now = useNow(isRunning(deploy) ? 1_000 : 30_000)
+  const took = lasted(deploy, now)
+  const facts = [ago(deploy.created_at, now), took, deploy.commit_sha?.slice(0, 7)].filter(Boolean)
   return (
-    <div className="contents">
-      <dt className="text-muted">{title}</dt>
-      <dd className="min-w-0">{children}</dd>
-    </div>
-  )
-}
-
-const COLORS = {
-  live: 'text-live',
-  building: 'text-building',
-  failed: 'text-failed',
-  asleep: 'text-asleep',
-}
-
-function Part({ service, part }: { service: Service; part: ComposeService }) {
-  const { word, look } = partOf(part)
-  return (
-    <li className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3">
-      <span className="min-w-0 font-medium break-words">{part.name}</span>
-      <span className={COLORS[look]}>{word}</span>
-      {part.url && (
-        <a href={part.url} target="_blank" rel="noreferrer" className="min-w-0 break-all underline">
-          {part.url}
-        </a>
+    <div className="rounded-lg border border-line bg-raised shadow-card">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-3 px-5 py-4">
+        <Status look={look}>{word}</Status>
+        <div className="min-w-48 flex-1">
+          <p className="font-medium wrap-anywhere">{summaryOf(deploy)}</p>
+          <p className="text-muted" title={new Date(deploy.created_at).toLocaleString()}>
+            Number {deploy.number} · {facts.join(' · ')}
+          </p>
+        </div>
+        <Link
+          to="/deploys/$deployId"
+          params={{ deployId: deploy.id }}
+          className={buttonLook('plain')}
+        >
+          View log
+        </Link>
+      </div>
+      {deploy.reason && (
+        <p className="border-t border-line px-5 py-3 wrap-anywhere whitespace-pre-wrap text-muted">
+          {deploy.reason}
+        </p>
       )}
-      <Link
-        to={`/compose/${service.id}/logs`}
-        search={{ service: part.name } as never}
-        aria-label={`Log of ${part.name}`}
-        className="ml-auto underline"
-      >
-        Log
-      </Link>
-    </li>
+    </div>
   )
 }
 
@@ -323,26 +360,23 @@ function Power(props: Props) {
   const { stopped } = settingsOf(service)
   const chosen = asking === 'stop' ? stop : restart
   return (
-    <div className="flex flex-col items-start gap-3">
-      {stopped && <p>It is stopped. Its data is still there.</p>}
-      <div className="flex flex-wrap gap-2">
-        {stopped && can('services.update', place) && (
-          <Button disabled={start.isPending} onClick={() => start.mutate(path)}>
-            Start
-          </Button>
-        )}
-        {!stopped && can('services.restart', place) && (
-          <Button look="plain" onClick={() => setAsking('restart')}>
-            Restart
-          </Button>
-        )}
-        {!stopped && can('services.update', place) && (
-          <Button look="plain" onClick={() => setAsking('stop')}>
-            Stop
-          </Button>
-        )}
-      </div>
+    <div className="flex flex-wrap items-center gap-2">
       <Problem error={start.error} />
+      {stopped && can('services.update', place) && (
+        <Button look="plain" disabled={start.isPending} onClick={() => start.mutate(path)}>
+          Start
+        </Button>
+      )}
+      {!stopped && can('services.restart', place) && (
+        <Button look="plain" onClick={() => setAsking('restart')}>
+          Restart
+        </Button>
+      )}
+      {!stopped && can('services.update', place) && (
+        <Button look="plain" onClick={() => setAsking('stop')}>
+          Stop
+        </Button>
+      )}
       {asking && (
         <Confirm
           title={`${asking === 'stop' ? 'Stop' : 'Restart'} ${service.name}?`}

@@ -11,6 +11,7 @@ import { AppTags } from '../tags/AppTags'
 import { AppFields, DeployWhen, GIT, GitFields, SETTINGS } from './AppFields'
 import { BuildPlace } from './BuildPlace'
 import { useRefresh } from './data'
+import { DeletePart, FieldGroup } from './parts'
 import { editOf, formOf } from './settings'
 
 type Props = { app: Service; project: Project }
@@ -44,45 +45,61 @@ function SettingsForm({ app, mayEdit }: { app: Service; mayEdit: boolean }) {
     },
   })
   const { error } = save
+  const [same, setSame] = useState(false)
+  const [changed, setChanged] = useState(false)
   const kind = app.source?.kind
   const connected = kind === 'github' && Boolean(app.source?.connection_id)
   const settings = app.settings as Settings
   const git = kind === 'git' || kind === 'github'
   return (
     <form
+      onChange={(event) => {
+        setChanged(Boolean(editOf(app, formOf(event.currentTarget))))
+        setSame(false)
+      }}
       onSubmit={(event) => {
         event.preventDefault()
         const body = editOf(app, formOf(event.currentTarget))
+        setSame(!body)
         if (body) save.mutate({ params: { path: { id: app.id } }, body })
       }}
     >
-      <fieldset disabled={!mayEdit} className="flex max-w-lg flex-col gap-4">
-        <Field label="Name" name="name" required defaultValue={app.name} error={error} />
-        {(git || kind === 'image') && (
-          <Field
-            label={git ? 'Repository' : 'Image'}
-            name="repo"
-            required
-            autoCapitalize="none"
-            defaultValue={app.source?.repo ?? ''}
-            error={error}
-          />
-        )}
-        {git && <GitFields source={app.source ?? undefined} error={error} />}
-        {git && app.source && <DeployWhen source={app.source} error={error} />}
-        {(connected || settings.build_on === 'github') && (
-          <BuildPlace
-            saved={settings.build_on ?? 'server'}
-            appId={connected ? app.id : undefined}
-            error={error}
-          />
-        )}
+      <fieldset disabled={!mayEdit} className="flex min-w-0 flex-col gap-6">
+        <FieldGroup title="General">
+          <Field label="Name" name="name" required defaultValue={app.name} error={error} />
+          {(git || kind === 'image') && (
+            <Field
+              label={git ? 'Repository' : 'Image'}
+              name="repo"
+              required
+              autoCapitalize="none"
+              defaultValue={app.source?.repo ?? ''}
+              error={error}
+            />
+          )}
+          {git && <GitFields source={app.source ?? undefined} error={error} />}
+          {git && app.source && <DeployWhen source={app.source} error={error} />}
+          {(connected || settings.build_on === 'github') && (
+            <div className="@xl:col-span-2">
+              <BuildPlace
+                saved={settings.build_on ?? 'server'}
+                appId={connected ? app.id : undefined}
+                error={error}
+              />
+            </div>
+          )}
+        </FieldGroup>
         <AppFields settings={settings} error={error} builds={kind !== 'image'} />
-        <Problem error={error} fields={['name', 'repo', ...GIT, ...SETTINGS]} />
         {mayEdit && (
-          <Button type="submit" disabled={save.isPending} className="self-start">
-            Save settings
-          </Button>
+          <div className="sticky bottom-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-line-strong bg-raised px-5 py-3 shadow-over">
+            <output className="text-muted">
+              {same ? 'Nothing is different.' : 'The next deploy uses what you save.'}
+            </output>
+            <Button type="submit" look={changed ? 'main' : 'plain'} disabled={save.isPending}>
+              Save settings
+            </Button>
+            <Problem error={error} fields={['name', 'repo', ...GIT, ...SETTINGS]} />
+          </div>
         )}
       </fieldset>
     </form>
@@ -102,14 +119,13 @@ function Delete({ app }: { app: Service }) {
     },
   })
   return (
-    <section aria-labelledby="delete" className="flex flex-col items-start gap-3">
-      <h2 id="delete" className="font-medium">
-        Delete this app
-      </h2>
-      <p className="text-muted">It stops, and its address no longer answers.</p>
-      <Button look="plain" onClick={() => setOpen(true)}>
-        Delete app
-      </Button>
+    <>
+      <DeletePart
+        title="Delete this app"
+        what="It stops, and its address no longer answers."
+        action="Delete app"
+        onClick={() => setOpen(true)}
+      />
       {open && (
         <Confirm
           title={`Delete the app ${app.name}?`}
@@ -125,6 +141,6 @@ function Delete({ app }: { app: Service }) {
           <p>It stops, and its address no longer answers. You can bring it back for 7 days.</p>
         </Confirm>
       )}
-    </section>
+    </>
   )
 }
