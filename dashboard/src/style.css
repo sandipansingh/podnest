@@ -120,3 +120,19 @@ input:is(
     font-size: 16px;
   }
 }
+
+/*
+ * A text field in use gets no line around it. Its ground gets a
+ * little lighter. Not in a layer, so that no class can bring the line back. Choices and buttons
+ * have no cursor that blinks, so they keep the line of `:focus-visible`.
+ */
+input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']),
+textarea {
+  &:focus {
+    outline: none;
+    background-color: var(--raised);
+  }
+  &[aria-invalid='true'] {
+    border-color: var(--failed);
+  }
+}

@@ -4,7 +4,7 @@ import { ApiError } from '../api/client'
 
 /** The look of everything that takes text or a choice. */
 export const box =
-  'w-full rounded-md border border-line-strong/80 bg-page px-3 transition-colors placeholder:text-asleep/60 hover:border-line-strong focus:border-muted focus:outline-2 focus:outline-offset-0 focus:outline-text/15 disabled:opacity-60'
+  'w-full rounded-md border border-line-strong/80 bg-page px-3 transition-colors placeholder:text-asleep/60 hover:border-line-strong disabled:opacity-60'
 
 /** `ref={focus}` for the first field of a form that a click has opened. */
 export const focus = (element: HTMLElement | null) => element?.focus()
