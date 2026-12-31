@@ -37,7 +37,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::{databases::tunnel, host::Host};
+use crate::{databases::tunnel, host::Host, monitoring::Hosts};
 
 /// A lost wake-up delays a job by this much at most.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
@@ -53,15 +53,19 @@ pub type Look = Arc<dyn Fn(Db) -> BoxFuture<'static, Result<()>> + Send + Sync>;
 
 struct Engine {
     host: Arc<dyn Host>,
+    servers: Arc<dyn Hosts>,
     wake: Notify,
     database: AtomicBool,
     stop: CancellationToken,
 }
 
+/// `host` is the server Podnest runs on, and `servers` finds all of them by ID.
+///
 /// Runs until `stop` is canceled. Fails only if the socket cannot be opened.
 pub async fn run(
     config: &Config,
     host: Arc<dyn Host>,
+    servers: Arc<dyn Hosts>,
     look: Look,
     stop: CancellationToken,
 ) -> Result<()> {
@@ -72,13 +76,14 @@ pub async fn run(
     let tunnels = tunnel::routes(host.clone(), stop.clone());
     let engine = Arc::new(Engine {
         host,
+        servers,
         wake: Notify::new(),
         database: AtomicBool::new(false),
         stop: stop.clone(),
     });
     let app = Router::new()
         .route("/health", get(health))
-        .route("/containers/{id}/logs", get(logs))
+        .route("/servers/{server}/containers/{id}/logs", get(logs))
         .route("/wake", post(wake))
         .with_state(engine.clone())
         .merge(tunnels);
@@ -203,10 +208,12 @@ struct LogQuery {
 /// One `LogLine` as JSON per line. If reading fails halfway, the answer is cut off.
 async fn logs(
     State(engine): State<Arc<Engine>>,
-    Path(id): Path<String>,
+    Path((server, id)): Path<(String, String)>,
     Query(query): Query<LogQuery>,
 ) -> Response {
-    let lines = match engine.host.logs(&id, query.since_ms, query.follow).await {
+    let lines =
+        async { engine.servers.host(&server).await?.logs(&id, query.since_ms, query.follow).await };
+    let lines = match lines.await {
         Ok(lines) => lines,
         Err(error) => return refusal(&error),
     };

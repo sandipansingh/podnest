@@ -28,6 +28,7 @@ use podnest_engine::{
         BoxRead, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Host,
         LocalHost, MANAGED, ServerUsage,
     },
+    monitoring::Hosts,
     network::{network_name, next_subnet},
     start::{self, Look},
 };
@@ -908,7 +909,9 @@ impl Engine {
         let (config, stop) = (config(folder), CancellationToken::new());
         let socket = config.engine_socket.clone();
         let token = stop.clone();
-        let task = tokio::spawn(async move { start::run(&config, host, look, token).await });
+        let task = tokio::spawn(async move {
+            start::run(&config, host.clone(), Arc::new(OneServer(host)), look, token).await
+        });
         eventually("the socket opens", 5, async || UnixStream::connect(&socket).await.is_ok())
             .await;
         Self { socket, stop, task }
@@ -939,6 +942,15 @@ impl Engine {
         self.stop.cancel();
         tokio::time::timeout(Duration::from_secs(5), self.task).await.unwrap().unwrap().unwrap();
         assert!(!self.socket.exists());
+    }
+}
+
+struct OneServer(Arc<dyn Host>);
+
+#[async_trait]
+impl Hosts for OneServer {
+    async fn host(&self, server_id: &str) -> Result<Arc<dyn Host>> {
+        if server_id == "srv_a" { Ok(self.0.clone()) } else { Err(Error::not_found("server")) }
     }
 }
 
@@ -1120,7 +1132,7 @@ async fn engine_streams_logs_of_apps_only() {
     let env = Env::new(&host).await;
     let engine = Engine::start(folder.path(), host.clone(), no_jobs()).await;
     let id = host.start(&env.spec("app", "echo one; echo two; sleep 300")).await.unwrap();
-    let path = format!("/containers/{id}/logs");
+    let path = format!("/servers/srv_a/containers/{id}/logs");
     eventually("both lines", 10, async || engine.ask("GET", &path).await.1.lines().count() == 2)
         .await;
     let (code, body) = engine.ask("GET", &path).await;
@@ -1129,7 +1141,8 @@ async fn engine_streams_logs_of_apps_only() {
 
     let foreign = docker(&["run", "-d", IMAGE, "sh", "-c", "echo private; sleep 300"]);
     let _foreign = Foreign(&["rm", "-f"], foreign.clone());
-    let (code, body) = engine.ask("GET", &format!("/containers/{foreign}/logs")).await;
+    let (code, body) =
+        engine.ask("GET", &format!("/servers/srv_a/containers/{foreign}/logs")).await;
     assert!(code == 404 && !body.contains("private"), "{code} {body}");
 
     // Somebody still following a log does not keep the engine from stopping.
@@ -1145,7 +1158,11 @@ async fn a_second_engine_does_not_take_over() {
     let folder = tempfile::tempdir().unwrap();
     let engine = Engine::start(folder.path(), Arc::new(local()), no_jobs()).await;
     let config = config(folder.path());
-    let second = start::run(&config, Arc::new(local()), no_jobs(), CancellationToken::new()).await;
+    let second = {
+        let host = Arc::new(local());
+        let servers = Arc::new(OneServer(host.clone()));
+        start::run(&config, host, servers, no_jobs(), CancellationToken::new()).await
+    };
     assert!(second.unwrap_err().to_string().contains("already"));
     assert_eq!(engine.ask("POST", "/wake").await.0, 204);
     engine.stop().await;

@@ -7,11 +7,13 @@ use http_body_util::{BodyExt, BodyStream, Empty, Limited};
 use hyper::{Method, Request, Response, body::Bytes, body::Incoming, client::conn::http1};
 use hyper_util::rt::TokioIo;
 use podnest_core::{Error, LogLine, OrInternal, Result};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::{net::UnixStream, time::timeout};
 use utoipa::ToSchema;
 
 const WAIT: Duration = Duration::from_secs(3);
+/// The first connection to another server takes longer.
+const WAIT_FOR_SERVER: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Debug)]
 pub struct EngineClient {
@@ -46,10 +48,7 @@ impl EngineClient {
     pub async fn health(&self) -> EngineHealth {
         let health = async {
             let answer = self.send(Method::GET, "/health").await?;
-            let body = Limited::new(answer.into_body(), 64 * 1024).collect();
-            let body = timeout(WAIT, body).await.internal()?;
-            let body = body.map_err(|error| anyhow::anyhow!(error))?.to_bytes();
-            serde_json::from_slice(&body).internal()
+            read(answer).await
         };
         health.await.unwrap_or_else(|error: Error| {
             tracing::warn!("engine does not answer: {error}");
@@ -63,23 +62,42 @@ impl EngineClient {
     /// The log lines of a container from `since_ms` on, and new ones as they come.
     pub async fn logs(
         &self,
+        server_id: &str,
         container: &str,
         since_ms: i64,
     ) -> Result<impl Stream<Item = Result<LogLine>> + Send + use<>> {
-        // The name goes into an address, so nothing else may be in it.
-        if !container.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) {
+        // They go into an address, so nothing else may be in them.
+        let safe = |name: &str| name.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c));
+        if !safe(container) || !safe(server_id) {
             return Err(Error::not_found("container"));
         }
-        let path = format!("/containers/{container}/logs?since_ms={since_ms}&follow=true");
-        let answer = self.send(Method::GET, &path).await?;
+        let path = format!(
+            "/servers/{server_id}/containers/{container}/logs?since_ms={since_ms}&follow=true"
+        );
+        let answer = self.send_and_wait(Method::GET, &path, WAIT_FOR_SERVER).await?;
         match answer.status().as_u16() {
             200 => Ok(lines(answer.into_body())),
             404 => Err(Error::not_found("container")),
+            // Such as a server that cannot be reached. The message is written for people.
+            409 => {
+                let refusal: serde_json::Value = read(answer).await?;
+                let message = refusal["error"]["message"].as_str().unwrap_or_default();
+                Err(Error::conflict(message))
+            }
             status => Err(anyhow::anyhow!("engine answered {status} for logs").into()),
         }
     }
 
     async fn send(&self, method: Method, path: &str) -> Result<Response<Incoming>> {
+        self.send_and_wait(method, path, WAIT).await
+    }
+
+    async fn send_and_wait(
+        &self,
+        method: Method,
+        path: &str,
+        wait: Duration,
+    ) -> Result<Response<Incoming>> {
         let answer = async {
             let stream = UnixStream::connect(&*self.socket).await?;
             let (mut sender, connection) =
@@ -94,8 +112,15 @@ impl EngineClient {
                 .internal()?;
             sender.send_request(request).await.internal()
         };
-        timeout(WAIT, answer).await.internal()?
+        timeout(wait, answer).await.internal()?
     }
+}
+
+async fn read<T: DeserializeOwned>(answer: Response<Incoming>) -> Result<T> {
+    let body = Limited::new(answer.into_body(), 64 * 1024).collect();
+    let body = timeout(WAIT, body).await.internal()?;
+    let body = body.map_err(|error| anyhow::anyhow!(error))?.to_bytes();
+    serde_json::from_slice(&body).internal()
 }
 
 /// Every line of the body is one `LogLine` as JSON.
