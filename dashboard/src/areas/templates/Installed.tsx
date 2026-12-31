@@ -10,7 +10,7 @@ import EnvVars from '../projects/EnvVars'
 import { useRefresh } from '../projects/data'
 import { TabLinks, Trail } from '../projects/tabs'
 import { useInstalled, useTemplate } from './data'
-import { stateOf, templateOf } from './words'
+import { isStopped, stateOf, templateOf } from './words'
 
 export default function Installed() {
   const { serviceId = '' } = useParams({ strict: false }) as { serviceId?: string }
@@ -45,7 +45,12 @@ const TABS = [
   { path: 'settings', title: 'Settings' },
 ]
 
-const COLORS = { live: 'text-live', building: 'text-building', failed: 'text-failed' }
+const COLORS = {
+  live: 'text-live',
+  building: 'text-building',
+  failed: 'text-failed',
+  asleep: 'text-asleep',
+}
 
 function Page(props: Props) {
   const { service, project, newest } = props
@@ -145,6 +150,7 @@ function Overview(props: Props) {
           <dd>{service.version ?? 'Not installed yet'}</dd>
         </dl>
       </Panel>
+      {!busy && runs && <Power {...props} />}
       {!busy && !runs && (
         <Start {...props} action="Try again" text="Podnest starts it once more." />
       )}
@@ -156,6 +162,68 @@ function Overview(props: Props) {
         />
       )}
     </>
+  )
+}
+
+/** Stop, start and restart without a new version. */
+function Power(props: Props) {
+  const { service } = props
+  const [asking, setAsking] = useState<'stop' | 'restart'>()
+  const can = useCan()
+  const refresh = useRefresh()
+  const place = placeOf(props)
+  const done = {
+    onSuccess: async () => {
+      setAsking(undefined)
+      await refresh()
+    },
+  }
+  const start = api.useMutation('post', '/services/{id}/start', done)
+  const stop = api.useMutation('post', '/services/{id}/stop', done)
+  const restart = api.useMutation('post', '/services/{id}/restart', done)
+  const path = { params: { path: { id: service.id } } }
+  const stopped = isStopped(service)
+  const chosen = asking === 'stop' ? stop : restart
+  return (
+    <div className="flex flex-col items-start gap-3">
+      <div className="flex flex-wrap gap-2">
+        {stopped && can('services.update', place) && (
+          <Button disabled={start.isPending} onClick={() => start.mutate(path)}>
+            Start
+          </Button>
+        )}
+        {!stopped && can('services.restart', place) && (
+          <Button look="plain" onClick={() => setAsking('restart')}>
+            Restart
+          </Button>
+        )}
+        {!stopped && can('services.update', place) && (
+          <Button look="plain" onClick={() => setAsking('stop')}>
+            Stop
+          </Button>
+        )}
+      </div>
+      <Problem error={start.error} />
+      {asking && (
+        <Confirm
+          title={`${asking === 'stop' ? 'Stop' : 'Restart'} ${service.name}?`}
+          action={asking === 'stop' ? 'Stop service' : 'Restart service'}
+          pending={chosen.isPending}
+          error={chosen.error}
+          onConfirm={() => chosen.mutate(path)}
+          close={() => {
+            chosen.reset()
+            setAsking(undefined)
+          }}
+        >
+          <p>
+            {asking === 'stop'
+              ? 'Its address no longer answers until someone starts it again. Its data stays.'
+              : 'It does not answer for a moment.'}
+          </p>
+        </Confirm>
+      )}
+    </div>
   )
 }
 

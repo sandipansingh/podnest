@@ -47,13 +47,15 @@ export function valuesOf(asked: TemplateVariable[], form: FormData): Record<stri
 export const webAddress = (text: string | null | undefined) =>
   text && /^https?:\/\//i.test(text) ? text : undefined
 
-type Settings = { template?: string; update?: object }
+type Settings = { template?: string; update?: object; stopped?: boolean }
 
 const settingsOf = (service: Service) => (service.settings ?? {}) as Settings
 
 export const templateOf = (service: Service) => settingsOf(service).template ?? ''
 
-export type State = { word: string; look: 'live' | 'building' | 'failed'; busy: boolean }
+export const isStopped = (service: Service) => settingsOf(service).stopped === true
+
+export type State = { word: string; look: 'live' | 'building' | 'failed' | 'asleep'; busy: boolean }
 
 /** What a person sees first about an installed service. */
 export function stateOf(service: Service, newest: Deploy | undefined): State {
@@ -67,6 +69,7 @@ export function stateOf(service: Service, newest: Deploy | undefined): State {
   if (waiting || between || !newest) {
     return { word: runs ? 'Updating' : 'Installing', look: 'building', busy: true }
   }
+  if (runs && isStopped(service)) return { word: 'Stopped', look: 'asleep', busy: false }
   if (runs) return { word: 'Running', look: 'live', busy: false }
   return { word: 'Not running', look: 'failed', busy: false }
 }

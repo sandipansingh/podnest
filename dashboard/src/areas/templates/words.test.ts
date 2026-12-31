@@ -50,6 +50,16 @@ test('an unknown need is still shown', () => {
   expect(needText('something_new')).toBe('something_new')
 })
 
+test('a stopped service says so, but not while it is updated', () => {
+  const service = {
+    live_deploy_id: '1',
+    settings: { template: 'blog', stopped: true },
+  } as unknown as Service
+  const deploy = (id: string, state: string) => ({ id, state }) as Deploy
+  expect(stateOf(service, deploy('1', 'ready')).word).toBe('Stopped')
+  expect(stateOf(service, deploy('2', 'starting')).word).toBe('Updating')
+})
+
 test('the state follows the newest deploy and the update', () => {
   const service = (live: string | null, update?: object) =>
     ({ live_deploy_id: live, settings: { template: 'blog', update } }) as Service

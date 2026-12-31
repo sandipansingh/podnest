@@ -198,6 +198,22 @@ test('an installation that did not work can be tried again', async ({ page, podn
   await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible()
 })
 
+test('a service is stopped after a question, and started again', async ({ page, podnest }) => {
+  const { service } = await installed(page, await start(page, podnest))
+  await page.route(/\/api\/v1\/services\/svc_1\/(stop|start)$/, (route) => {
+    service.settings = { template: 'blog', stopped: route.request().url().endsWith('/stop') }
+    return route.fulfill({ json: { id: 'svc_1', audit_event_id: 'evt_3' } })
+  })
+  await page.goto(`${podnest.url}/templates/installed/svc_1`)
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  const question = page.getByRole('dialog', { name: 'Stop Our blog?' })
+  await question.getByRole('button', { name: 'Stop service' }).click()
+  await expect(state(page)).toHaveText('Stopped')
+  await expect(page.getByRole('button', { name: 'Restart' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  await expect(state(page)).toHaveText('Running')
+})
+
 test('a service is deleted after a question, and Undo is offered', async ({ page, podnest }) => {
   const { calls } = await installed(page, await start(page, podnest))
   await page.goto(`${podnest.url}/templates/installed/svc_1/settings`)
