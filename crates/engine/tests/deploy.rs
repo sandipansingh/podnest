@@ -181,6 +181,37 @@ fn a_first_version_is_ready_although_caddy_is_silent() {
     });
 }
 
+/// Two at once would write to the same file, and one app could get the visitors of another.
+#[test]
+fn a_deploy_that_stops_waiting_for_caddy_breaks_nothing_off() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        // The script in Caddy's container waits before it moves a file to its place.
+        let slow = "rm /bin/mv && cat > /bin/mv <<'END' && chmod +x /bin/mv && touch /tmp/hold\n\
+                    #!/bin/sh\n\
+                    while [ -e /tmp/hold ]; do sleep 0.1; done\n\
+                    exec /bin/busybox mv \"$@\"\n\
+                    END\n";
+        docker(&["exec", "-u", "0", &world.caddy(), "sh", "-c", slow]);
+        let id = app.queue().await;
+        let look = async {
+            while world.deploy(&id).await.state != DeployState::Ready {
+                sleep(Duration::from_millis(100)).await;
+            }
+            // Time for a second one to start.
+            sleep(Duration::from_secs(3)).await;
+            let all = docker(&["exec", &world.caddy(), "ps", "-o", "args"]);
+            docker(&["exec", "-u", "0", &world.caddy(), "rm", "/tmp/hold"]);
+            all.lines().filter(|line| line.contains("/bin/mv .new")).count()
+        };
+        let (writing, ()) = tokio::join!(look, world.finish());
+        assert_eq!(writing, 1);
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+    });
+}
+
 #[test]
 fn a_first_version_stopped_in_the_last_moment_has_no_address() {
     run(async {

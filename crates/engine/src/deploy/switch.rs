@@ -6,6 +6,7 @@
 
 use std::{
     collections::HashMap,
+    pin::pin,
     sync::{MutexGuard, PoisonError},
     time::Duration,
 };
@@ -91,7 +92,35 @@ pub async fn finish(engine: &Engine, row: &deploys::Model) -> Result<bool> {
 }
 
 pub(crate) async fn change(engine: &Engine, row: &deploys::Model, who: Who<'_>) -> Result<bool> {
-    let first = First::lead(engine, row, who).await?;
+    let Some(first) = First::find(engine, row, who).await? else {
+        return save_and_lead(engine, row, who, None).await;
+    };
+    let server_id = first.server_id.clone();
+    let mut leading = pin!(engine.apply_routes(&server_id));
+    // A deploy does not wait for ever for a Caddy that does not answer. It is told again later.
+    match timeout(FOR_CADDY, &mut leading).await {
+        Ok(led) => {
+            if let Err(error) = led {
+                tracing::warn!("Caddy does not know {} yet: {error}", row.id);
+            }
+            save_and_lead(engine, row, who, Some(first)).await
+        }
+        Err(_) => {
+            tracing::warn!("Caddy does not know {} yet: it is slow", row.id);
+            // It must not be broken off: what it started in Caddy's container would go on, next to
+            // that of the next change, and both write the same files.
+            tokio::join!(leading, save_and_lead(engine, row, who, Some(first))).1
+        }
+    }
+}
+
+/// Saves the change, and then tells Caddy what the database says.
+async fn save_and_lead(
+    engine: &Engine,
+    row: &deploys::Model,
+    who: Who<'_>,
+    first: Option<First<'_>>,
+) -> Result<bool> {
     let saved = async {
         let tx = engine.cx.db.begin_write().await?;
         let saved = save(engine, &tx, &row.id, who).await?;
@@ -99,18 +128,19 @@ pub(crate) async fn change(engine: &Engine, row: &deploys::Model, who: Who<'_>) 
         Ok(saved)
     }
     .await;
-    let not_yet = first.map(|first| first.server_id.clone());
+    // From here on, only the database counts.
+    let was_led = first.map(|first| first.server_id.clone());
     let (live, server_id) = match saved {
         Ok(saved) => saved,
         Err(error) => {
             // Such as one that a person stopped in the last moment.
-            if let Some(server_id) = not_yet {
+            if let Some(server_id) = was_led {
                 engine.apply_routes(&server_id).await.ok();
             }
             return Err(error);
         }
     };
-    if (live || not_yet.is_some())
+    if (live || was_led.is_some())
         && let Err(error) = engine.apply_routes(&server_id).await
     {
         // The choice is saved, so repair finishes this within a minute.
@@ -119,8 +149,8 @@ pub(crate) async fn change(engine: &Engine, row: &deploys::Model, who: Who<'_>) 
     Ok(live)
 }
 
-/// The first version of a service, while Caddy leads visitors to it and the database does not say so
-/// yet.
+/// The first version of a service, which Caddy may lead visitors to although the database does not
+/// say so yet.
 struct First<'a> {
     engine: &'a Engine,
     service_id: String,
@@ -129,7 +159,7 @@ struct First<'a> {
 
 impl<'a> First<'a> {
     /// `None` if this is not the first one, or does not go live.
-    async fn lead(engine: &'a Engine, row: &deploys::Model, who: Who<'_>) -> Result<Option<Self>> {
+    async fn find(engine: &'a Engine, row: &deploys::Model, who: Who<'_>) -> Result<Option<Self>> {
         let found = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
         let waits = who == Who::Automatic && holds(&found.service, row);
         if found.service.live_deploy_id.is_some() || waits || matches!(who, Who::InsteadOf(_)) {
@@ -137,14 +167,7 @@ impl<'a> First<'a> {
         }
         let (service_id, server_id) = (found.service.id, found.service.server_id);
         soon(engine).insert(service_id.clone(), row.id.clone());
-        let first = Self { engine, service_id, server_id };
-        // A deploy does not wait for ever for a Caddy that does not answer. It is told again later.
-        match timeout(FOR_CADDY, engine.apply_routes(&first.server_id)).await {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => tracing::warn!("Caddy does not know {} yet: {error}", row.id),
-            Err(_) => tracing::warn!("Caddy does not know {} yet: it is slow", row.id),
-        }
-        Ok(Some(first))
+        Ok(Some(Self { engine, service_id, server_id }))
     }
 }
 

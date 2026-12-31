@@ -2,12 +2,13 @@
 //! a DNS record that a person made, so such an address stops working with the tunnel until somebody
 //! removes its record. People have to know that before.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::{Json, Router, extract::State, response::IntoResponse, routing::get};
 use futures_util::{StreamExt, stream};
 use podnest_core::{Error, Result};
 use serde::Serialize;
+use tokio::time::{Instant, timeout_at};
 
 use crate::{Engine, inspect::Refusal, monitoring::Hosts};
 
@@ -16,6 +17,8 @@ const ANY: &str = "podnest-check";
 const AT_ONCE: usize = 10;
 /// Somebody waits for the answer, and each of them asks the DNS.
 const MOST: usize = 100;
+/// For all of them together. `web` waits a little longer.
+const LONGEST: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Address {
@@ -38,13 +41,15 @@ async fn answer(State(servers): State<Arc<dyn Hosts>>) -> Result<impl IntoRespon
 
 /// Every address that visitors would reach only through the tunnel.
 pub async fn find(engine: &Engine) -> Result<Vec<Address>> {
+    let end = Instant::now() + LONGEST;
     let look = async |host: String| {
         let name = match host.strip_prefix("*.") {
             Some(parent) => format!("{ANY}.{parent}"),
             None => host.clone(),
         };
-        let found = engine.outside.dns.addresses(&name).await;
-        let known = found.is_ok();
+        let found = timeout_at(end, engine.outside.dns.addresses(&name)).await;
+        let found = found.ok().and_then(Result::ok);
+        let known = found.is_some();
         let leads_to = found.unwrap_or_default().iter().map(ToString::to_string).collect();
         Address { host, leads_to, known }
     };
