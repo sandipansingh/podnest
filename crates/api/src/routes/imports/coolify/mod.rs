@@ -8,12 +8,14 @@ mod client;
 mod describe;
 mod env;
 
+use std::time::Duration;
+
 use axum::extract::State;
 use podnest_actions::{
     areas::imports::{Imported, RunImport},
     instance_team,
 };
-use podnest_core::{Error, Result, Secret};
+use podnest_core::{Error, OrInternal, Result, Secret};
 use podnest_integrations::network::Reach;
 use serde::Deserialize;
 use tokio::sync::Semaphore;
@@ -23,7 +25,8 @@ use super::team_target;
 use crate::{ApiError, AppState, Body, Caller, ChangeAnswer, Changed, PlanOnly, Query, later::Id};
 
 /// An install can be large and slow, and all of it is in memory while it is read.
-static AT_ONCE: Semaphore = Semaphore::const_new(2);
+static AT_ONCE: Semaphore = Semaphore::const_new(4);
+const LONGEST_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Deserialize, ToSchema)]
 pub struct CoolifyInstall {
@@ -57,9 +60,12 @@ pub async fn from_coolify(
     caller.require("projects.create", &team_target(&new.team_id))?;
     let first_team = new.team_id == instance_team(state.cx.db.read()).await?;
     let install = {
-        let _turn = AT_ONCE.try_acquire().map_err(|_| {
-            Error::conflict("Other imports are being read right now. Try again in a minute.")
-        })?;
+        let turn = tokio::time::timeout(LONGEST_WAIT, AT_ONCE.acquire()).await;
+        let _turn = turn
+            .map_err(|_| {
+                Error::conflict("Other imports are being read right now. Try again in a minute.")
+            })?
+            .internal()?;
         client::read(&new.url, &new.token, &new.projects, Reach::new(first_team)).await?
     };
     let mut run = RunImport::new(new.team_id, describe::describe(&install));

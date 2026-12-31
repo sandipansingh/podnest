@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 use url::Url;
 
 /// Every answer together, while it is read.
-const MOST_BYTES: usize = 64 * 1024 * 1024;
+const MOST_BYTES: usize = 32 * 1024 * 1024;
 /// As many as one import may create.
 const MOST_SERVICES: usize = 500;
 const AT_ONCE: usize = 6;
