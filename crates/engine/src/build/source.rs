@@ -1,6 +1,7 @@
 //! The app's source code: getting it from Git, and reading it without leaving its folder.
 
 use std::{
+    collections::{HashMap, HashSet},
     fs::File,
     io::{Read, Seek, Write},
     net::IpAddr,
@@ -35,7 +36,7 @@ pub struct Commit {
     pub id: String,
     /// The first line of its message. Only known after `fetch`.
     pub message: String,
-    /// Only known after `newest`.
+    /// Or its tag. Only known after `newest` and `tags`.
     pub branch: String,
 }
 
@@ -79,30 +80,105 @@ pub async fn newest(url: &Secret, branch: Option<&str>, reach: Reach) -> Result<
     ))
 }
 
+/// The commits of all tags, the highest version first. `v2-rc1` comes after `v2`.
+pub async fn tags(url: &Secret, reach: Reach) -> Result<Vec<Commit>> {
+    let remote = Remote::parse(url)?;
+    let folder = tempfile::tempdir()?;
+    let git = Git::new(&remote, folder.path(), reach).await?;
+    let args = ["-c", "versionsort.suffix=-", "ls-remote", "--tags", "--sort=-version:refname"];
+    let args = [&args[..], &["--", &remote.address]].concat();
+    let listed = tokio::time::timeout(LONGEST_LIST, git.run(&args))
+        .await
+        .map_err(|_| Error::invalid("source", "The Git server did not answer within a minute."))?;
+    let listed = listed.map_err(|failure| failure.explain(None))?;
+    let (mut tags, mut inner) = (Vec::new(), HashMap::new());
+    for line in listed.lines() {
+        let Some((id, name)) = line.split_once('\t') else { continue };
+        let Some(name) = name.strip_prefix("refs/tags/") else { continue };
+        // A tag with a message is an object of its own. This line names the commit inside.
+        match name.strip_suffix("^{}") {
+            Some(name) => drop(inner.insert(name, id)),
+            None => tags.push((name, id)),
+        }
+    }
+    let commit = |(name, id): (&str, &str)| Commit {
+        id: inner.get(name).copied().unwrap_or(id).to_owned(),
+        branch: name.to_owned(),
+        ..Default::default()
+    };
+    Ok(tags.into_iter().map(commit).collect())
+}
+
 /// Whether a branch, or the repository's main branch, holds a commit.
 ///
 /// Git servers such as GitHub also give out the commits of forks under the address of the original
 /// repository, so a commit that can be fetched may come from a stranger.
 pub async fn is_on(url: &Secret, branch: Option<&str>, commit: &str, reach: Reach) -> Result<bool> {
     let newest = newest(url, branch, reach).await?;
-    if newest.id == commit {
-        return Ok(true);
-    }
+    Ok(newest.id == commit || history(url, &newest.id, reach).await?.contains(commit))
+}
+
+/// All commits of a branch, or of the repository's main branch.
+pub async fn commits(url: &Secret, branch: Option<&str>, reach: Reach) -> Result<HashSet<String>> {
+    history(url, &newest(url, branch, reach).await?.id, reach).await
+}
+
+/// This commit and all before it.
+async fn history(url: &Secret, newest: &str, reach: Reach) -> Result<HashSet<String>> {
     let remote = Remote::parse(url)?;
     let folder = tempfile::tempdir()?;
     let git = Git::new(&remote, folder.path(), reach).await?;
     let steps = async {
-        git.run(&["init", "-q", "--bare"]).await?;
-        git.run(&["remote", "add", "origin", &remote.address]).await?;
+        empty(&git).await?;
         // Only the commits and no files, where the Git server can do that.
-        let args = ["fetch", "-q", "--no-tags", "--filter=tree:0", "origin", &newest.id];
+        let args = ["fetch", "-q", "--no-tags", "--filter=tree:0", "origin", newest];
         git.run(&args).await.map_err(|failure| failure.explain(None))?;
         let all = git.run(&["rev-list", "FETCH_HEAD"]).await?;
-        Ok::<_, Error>(all.lines().any(|line| line == commit))
+        Ok::<_, Error>(all.lines().map(str::to_owned).collect())
     };
     tokio::time::timeout(LONGEST_FETCH, steps).await.map_err(|_| {
         Error::invalid("source", "Reading the history of the branch took over 15 minutes.")
     })?
+}
+
+/// Whether the files of two commits differ in one of these places. They are written as in Git, and
+/// a `!` in front leaves one out. A `/` in front changes nothing, because all start at the top.
+pub async fn differ(
+    url: &Secret,
+    old: &str,
+    new: &str,
+    places: &[String],
+    reach: Reach,
+) -> Result<bool> {
+    let places: Vec<_> = places
+        .iter()
+        .map(|place| match place.strip_prefix('!') {
+            Some(place) => format!(":(exclude,glob){}", place.trim_start_matches('/')),
+            None => format!(":(glob){}", place.trim_start_matches('/')),
+        })
+        .collect();
+    let remote = Remote::parse(url)?;
+    let folder = tempfile::tempdir()?;
+    let git = Git::new(&remote, folder.path(), reach).await?;
+    let steps = async {
+        empty(&git).await?;
+        // Only the lists of files, where the Git server can do that.
+        let args = ["fetch", "-q", "--depth=1", "--no-tags", "--filter=blob:none", "origin"];
+        let args = [&args[..], &[old, new]].concat();
+        git.run(&args).await.map_err(|failure| failure.explain(None))?;
+        let args = ["diff", "--name-only", "--no-renames", old, new, "--"];
+        let args = args.into_iter().chain(places.iter().map(String::as_str)).collect::<Vec<_>>();
+        Ok::<_, Error>(!git.run(&args).await?.is_empty())
+    };
+    tokio::time::timeout(LONGEST_FETCH, steps)
+        .await
+        .map_err(|_| Error::invalid("source", "Comparing two commits took over 15 minutes."))?
+}
+
+/// An empty repository without files, which only knows where the other one is.
+async fn empty(git: &Git<'_>) -> Result<(), GitFailure> {
+    git.run(&["init", "-q", "--bare"]).await?;
+    git.run(&["remote", "add", "origin", &git.remote.address]).await.map(drop)
 }
 
 /// Gets the files of one commit, without its history. `into` is an empty folder.
