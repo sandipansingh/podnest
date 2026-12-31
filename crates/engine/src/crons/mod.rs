@@ -3,6 +3,7 @@
 //! `start_due` looks for jobs whose time has come, and saves a run for each. A run is a job in the
 //! queue, so it survives a restart. How a run goes is in `run`, and the command itself in `place`.
 
+mod alert;
 pub(crate) mod output;
 mod place;
 mod run;
@@ -19,6 +20,7 @@ use podnest_db::{
     },
 };
 
+use self::alert::News;
 use crate::{Engine, work::Every};
 
 /// A run that starts this much later is still on time, such as after an update of Podnest.
@@ -35,6 +37,7 @@ inventory::submit! {
 /// Starts what is due, and says what was missed.
 pub async fn start_due(engine: &Engine) -> Result<()> {
     end_lost(engine).await?;
+    alert::forget(engine).await?;
     let due = crons::Entity::find()
         .filter(crons::Column::Enabled.eq(true))
         .filter(crons::Column::NextAt.lte(engine.cx.clock.now_ms()))
@@ -66,6 +69,7 @@ async fn start(engine: &Engine, cron: &crons::Model) -> Result<()> {
             if missed && !cron.run_if_missed {
                 let why = "It was skipped, because Podnest was not running at this time.";
                 skip(&tx, &cron, due_at, now, why).await?;
+                alert::tell(engine, &tx, &cron, &owner, News::Missed(why)).await?;
             } else if missed && busy {
                 // The one before was cut off by the same restart. It is cleared up first.
                 return Ok(());
@@ -76,6 +80,7 @@ async fn start(engine: &Engine, cron: &crons::Model) -> Result<()> {
                     "It was skipped, because the run before was not done yet."
                 };
                 skip(&tx, &cron, due_at, now, why).await?;
+                alert::tell(engine, &tx, &cron, &owner, News::Skipped(why)).await?;
             } else {
                 let reason = if missed { CronReason::Missed } else { CronReason::Schedule };
                 enqueue(&tx, &cron, &owner, reason, due_at, now).await?;
@@ -135,19 +140,22 @@ impl Ended {
     }
 }
 
-/// Saves how a run ended. The first one to say so counts.
+/// Saves how a run ended, and tells the team. The first one to say so counts.
 async fn end(engine: &Engine, run: &cron_runs::Model, ended: Ended) -> Result<()> {
     let tx = engine.cx.db.begin_write().await?;
-    cron_runs::Entity::update_many()
+    let first = cron_runs::Entity::update_many()
         .col_expr(cron_runs::Column::State, Expr::value(ended.state))
         .col_expr(cron_runs::Column::ExitCode, Expr::value(ended.exit_code))
-        .col_expr(cron_runs::Column::Message, Expr::value(ended.message))
-        .col_expr(cron_runs::Column::Output, Expr::value(ended.output))
+        .col_expr(cron_runs::Column::Message, Expr::value(ended.message.clone()))
+        .col_expr(cron_runs::Column::Output, Expr::value(ended.output.clone()))
         .col_expr(cron_runs::Column::FinishedAt, Expr::value(engine.cx.clock.now_ms()))
         .filter(cron_runs::Column::Id.eq(&run.id))
         .filter(cron_runs::Column::State.is_in(OPEN))
         .exec(&*tx)
         .await?;
+    if first.rows_affected == 1 {
+        alert::ended(engine, &tx, run, &ended).await?;
+    }
     remove_old(&tx, &run.cron_id).await?;
     tx.commit().await
 }

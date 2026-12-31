@@ -13,8 +13,8 @@ use podnest_actions::{
 };
 use podnest_core::{ContainerSpec, new_id};
 use podnest_db::{
-    entities::{cron_runs, crons, jobs, services},
-    kinds::{CronReason, CronState, JobState, ServiceKind},
+    entities::{alerts, cron_runs, crons, jobs, services},
+    kinds::{AlertState, CronReason, CronState, JobState, ServiceKind},
     queue,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
@@ -31,6 +31,7 @@ use podnest_engine::{
     routes::Caddy,
     work::Work,
 };
+use serde_json::Value;
 use tokio::time::{Instant, sleep};
 use world::{App, World, docker, run};
 
@@ -82,6 +83,37 @@ impl World {
         self.act(RunServerCron::new(cron)).await;
         self.finish().await;
         self.last(cron).await
+    }
+
+    async fn change(&self, cron: &str, change: impl FnOnce(&mut ChangeCron)) {
+        let mut new = ChangeCron::new(cron);
+        change(&mut new);
+        self.act(new).await;
+    }
+
+    /// Every message about scheduled jobs, the oldest first.
+    async fn told(&self) -> Vec<Value> {
+        let jobs = jobs::Entity::find().order_by_asc(jobs::Column::Id);
+        let jobs = jobs.all(self.cx.db.read()).await.unwrap().into_iter().map(|job| job.payload.0);
+        jobs.filter(|job| job["handler"] == "notify" && job["failed_tries"] == 0)
+            .map(|job| job["notice"].clone())
+            .filter(|notice| notice["event"].as_str().unwrap().starts_with("cron."))
+            .collect()
+    }
+
+    async fn events(&self) -> Vec<String> {
+        let told = self.told().await;
+        told.iter().map(|notice| notice["event"].as_str().unwrap().to_owned()).collect()
+    }
+
+    /// The alerts about scheduled jobs.
+    async fn alerts(&self) -> Vec<alerts::Model> {
+        alerts::Entity::find()
+            .filter(alerts::Column::Rule.starts_with("cron.failed:"))
+            .order_by_asc(alerts::Column::Id)
+            .all(self.cx.db.read())
+            .await
+            .unwrap()
     }
 
     /// Starts a run and comes back while its command goes on.
@@ -525,6 +557,15 @@ fn a_job_runs_on_the_server_itself() {
         assert_eq!((run.state, run.exit_code), (CronState::Failed, Some(4)));
         assert_eq!(docker(&["exec", &server.0, "cat", "/tmp/ran"]), "/root");
 
+        // The first team hears that it failed at its time, but not what it wrote.
+        world.wants_messages().await;
+        world.due(&cron, Duration::ZERO).await;
+        let told = world.told().await;
+        let [notice] = &*told else { panic!("{told:?}") };
+        assert!(notice["title"].as_str().unwrap().starts_with("The job \"Job\" on "));
+        assert!(notice["text"].as_str().unwrap().contains("code 4"));
+        assert!(!notice.to_string().contains("machine"), "{notice}");
+
         // It ends with its job, and nothing of it is left behind.
         let cron = world.act(on_server("echo x >> /tmp/ran; sleep 300")).await.id;
         world.act(RunServerCron::new(&cron)).await;
@@ -569,5 +610,232 @@ fn only_the_newest_runs_are_kept() {
             .await
             .unwrap();
         assert_eq!(left, 0, "their jobs go with them");
+    }));
+}
+
+#[test]
+fn a_job_that_fails_is_told_once_and_again_when_it_works() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        world.wants_messages().await;
+        let app = world.app("shop").await;
+        app.env("API_KEY", "hunter2-hunter2").await;
+        deploy(&app).await;
+        // Whoever hears only about this app hears about its jobs too.
+        world.hears_only_about(&app.id).await;
+        let spec = CronSpec { name: "Send invoices".into(), ..hourly("echo key $API_KEY; exit 3") };
+        let cron = world.cron(&app.id, spec).await;
+
+        world.due(&cron, Duration::ZERO).await;
+        let told = world.told().await;
+        let [notice] = &*told else { panic!("{told:?}") };
+        assert_eq!((&notice["event"], &notice["level"]), (&"cron.failed".into(), &"error".into()));
+        assert_eq!(notice["title"], "The job \"Send invoices\" of shop failed");
+        let text = notice["text"].as_str().unwrap();
+        assert!(text.starts_with("The command ended with code 3."), "{text}");
+        let all = notice.to_string();
+        assert!(!all.contains("hunter2") && !all.contains("key ") && !all.contains("API_KEY"));
+        let open = world.alerts().await.remove(0);
+        assert_eq!(open.rule, format!("cron.failed:{cron}"));
+        assert_eq!((open.service_id.as_ref(), open.state), (Some(&app.id), AlertState::Open));
+
+        world.due(&cron, Duration::ZERO).await;
+        assert_eq!(world.events().await, ["cron.failed"]);
+
+        world.change(&cron, |change| change.command = Some("true".into())).await;
+        world.due(&cron, Duration::ZERO).await;
+        world.due(&cron, Duration::ZERO).await;
+        let told = world.told().await;
+        assert_eq!(world.events().await, ["cron.failed", "cron.recovered"]);
+        assert_eq!(told[1]["title"], "The job \"Send invoices\" of shop works again");
+        assert_eq!(told[1]["level"], "success");
+        let all = world.alerts().await;
+        assert_eq!((all.len(), all[0].state), (1, AlertState::Closed));
+        assert!(all[0].closed_at.is_some());
+    }));
+}
+
+#[test]
+fn a_job_that_fails_now_and_then_sends_no_flood() {
+    run(async {
+        let world = World::new().await;
+        world.wants_messages().await;
+        let app = world.app("shop").await;
+        deploy(&app).await;
+        let command = "n=$(cat /tmp/n || echo 1); echo $((n + 1)) > /tmp/n; exit $((n % 2))";
+        let cron = world.cron(&app.id, CronSpec::new("Job", "* * * * *", command)).await;
+        for _ in 0..12 {
+            world.due(&cron, Duration::ZERO).await;
+        }
+        let states: Vec<_> = world.runs(&cron).await.iter().map(|run| run.state).collect();
+        assert_eq!(states, [CronState::Failed, CronState::Done].repeat(6));
+        // The third stays open, because the one before ended only a moment ago.
+        assert_eq!(world.events().await, ["cron.failed", "cron.recovered", "cron.failed"]);
+
+        // It is good again for real.
+        world.change(&cron, |change| change.command = Some("true".into())).await;
+        world.due(&cron, Duration::ZERO).await;
+        assert_eq!(world.events().await.len(), 3);
+        world.change(&cron, |change| change.schedule = Some("0 * * * *".into())).await;
+        world.due(&cron, Duration::ZERO).await;
+        world.due(&cron, Duration::ZERO).await;
+        assert_eq!(world.events().await[3..], ["cron.recovered"]);
+    });
+}
+
+#[test]
+fn a_job_that_did_not_run_is_told() {
+    run(async {
+        let mut world = World::new().await;
+        world.config.dashboard_domain = Some("podnest.test".into());
+        world.restart_engine();
+        world.wants_messages().await;
+        let app = world.app("shop").await;
+        let service = app.id.clone();
+        let live = deploy(&app).await;
+        let nightly = world.cron(&service, CronSpec::new("Night", "0 3 * * *", "true")).await;
+        // Nobody needs to hear about one that comes again in a minute.
+        let often = world.cron(&service, CronSpec::new("Often", "* * * * *", "true")).await;
+        world.due(&nightly, HOUR).await;
+        assert_eq!(world.runs(&often).await[0].state, CronState::Skipped);
+        let told = world.told().await;
+        let [notice] = &*told else { panic!("{told:?}") };
+        assert_eq!(notice["title"], "The job \"Night\" of shop did not run");
+        assert!(notice["text"].as_str().unwrap().contains("Podnest was not running"));
+        let url = notice["url"].as_str().unwrap();
+        assert!(url.starts_with("https://podnest.test/projects/"), "{url}");
+        assert!(url.ends_with(&format!("/apps/{service}/scheduled-jobs")), "{url}");
+        world.act(DeleteCron::new(often)).await;
+
+        // The server goes off right after the run was saved.
+        world.due(&nightly, Duration::ZERO).await;
+        assert_eq!(world.events().await, ["cron.failed", "cron.recovered"]);
+        world.go_to(&nightly, Duration::ZERO).await;
+        start_due(&world.engine).await.unwrap();
+        world.team.clock.advance(HOUR);
+        world.finish().await;
+        assert_eq!(world.events().await.len(), 3);
+        world.act(DeleteCron::new(nightly)).await;
+
+        let command = "echo x >> /tmp/ran; while ! [ -e /tmp/go ]; do sleep 0.2; done";
+        let slow = world.cron(&service, hourly(command)).await;
+        world.start_now(&slow, &live).await;
+        world.go_to(&slow, Duration::ZERO).await;
+        start_due(&world.engine).await.unwrap();
+        let told = world.told().await;
+        assert_eq!(told.len(), 4);
+        assert_eq!(told[3]["title"], "The job \"Job\" of shop did not run");
+        assert!(told[3]["text"].as_str().unwrap().contains("not done yet"));
+        docker(&["exec", &live, "touch", "/tmp/go"]);
+        world.finish().await;
+    });
+}
+
+#[test]
+fn a_job_that_is_cut_off_or_takes_too_long_is_told() {
+    run(async {
+        let mut world = World::new().await;
+        world.wants_messages().await;
+        let app = world.app("shop").await;
+        let service = app.id.clone();
+        let live = deploy(&app).await;
+        let long = CronSpec::new("Long", "0 3 * * *", "echo x >> /tmp/ran; sleep 300");
+        let long = world.cron(&service, long).await;
+        world.go_to(&long, Duration::ZERO).await;
+        start_due(&world.engine).await.unwrap();
+        world.work.look().await.unwrap();
+        until("the start", || count(&live) == 1).await;
+        world.work.kill();
+        world.restart_engine();
+        world.team.clock.advance(Duration::from_secs(3601));
+        queue::recover(&world.cx.db, &*world.cx.clock, LOCAL_SERVER).await.unwrap();
+        world.finish().await;
+        let told = world.told().await;
+        assert_eq!(told.len(), 1);
+        assert!(told[0]["text"].as_str().unwrap().contains("longer than 60 minutes"));
+
+        let cut = CronSpec::new("Cut", "30 3 * * *", "echo x >> /tmp/ran; sleep 300");
+        let cut = world.cron(&service, cut).await;
+        world.go_to(&cut, Duration::ZERO).await;
+        start_due(&world.engine).await.unwrap();
+        world.work.look().await.unwrap();
+        // The long one runs as well by then.
+        until("the start", || count(&live) >= 2).await;
+        docker(&["kill", &live]);
+        world.finish().await;
+        let told = world.told().await;
+        let texts: Vec<_> = told.iter().map(|notice| notice["title"].as_str().unwrap()).collect();
+        assert_eq!(texts, ["The job \"Long\" of shop failed", "The job \"Cut\" of shop failed"]);
+        assert!(told[1]["text"].as_str().unwrap().contains("cut off"));
+    });
+}
+
+#[test]
+fn who_starts_a_job_by_hand_gets_no_message_about_a_failure() {
+    run(async {
+        let world = World::new().await;
+        world.wants_messages().await;
+        let app = world.app("shop").await;
+        deploy(&app).await;
+        let cron = world.cron(&app.id, hourly("false")).await;
+        assert_eq!(world.run_now(&cron).await.state, CronState::Failed);
+        assert!(world.told().await.is_empty() && world.alerts().await.is_empty());
+
+        // But if the team was told, a run by hand can show that it is good again.
+        world.due(&cron, Duration::ZERO).await;
+        world.change(&cron, |change| change.command = Some("true".into())).await;
+        world.run_now(&cron).await;
+        assert_eq!(world.events().await, ["cron.failed", "cron.recovered"]);
+    });
+}
+
+#[test]
+fn the_alert_ends_quietly_when_the_job_is_gone() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        world.wants_messages().await;
+        let app = world.app("shop").await;
+        // Nothing is deployed, so its jobs cannot run.
+        let off = world.cron(&app.id, hourly("true")).await;
+        let gone = world.cron(&app.id, hourly("true")).await;
+        let stays = world.cron(&app.id, hourly("true")).await;
+        world.due(&off, Duration::ZERO).await;
+        assert_eq!(world.events().await, ["cron.failed"; 3]);
+        world.change(&off, |change| change.enabled = Some(false)).await;
+        world.act(DeleteCron::new(&gone)).await;
+        start_due(&world.engine).await.unwrap();
+        let open: Vec<_> = world
+            .alerts()
+            .await
+            .into_iter()
+            .filter(|alert| alert.state == AlertState::Open)
+            .map(|alert| alert.rule)
+            .collect();
+        assert_eq!(open, [format!("cron.failed:{stays}")]);
+        assert_eq!(world.events().await.len(), 3);
+
+        // Switched on again, it is news again.
+        world.change(&off, |change| change.enabled = Some(true)).await;
+        world.due(&off, Duration::ZERO).await;
+        assert_eq!(world.events().await.len(), 4);
+    }));
+}
+
+#[test]
+fn a_job_on_a_server_is_told_to_the_first_team() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        world.wants_messages().await;
+        let spec = CronSpec::new("Tidy", "0 3 * * *", "true");
+        let cron = world.act(CreateServerCron::new(LOCAL_SERVER, spec)).await.id;
+        // Too late, so nothing runs on this machine.
+        world.due(&cron, HOUR).await;
+        let told = world.told().await;
+        let [notice] = &*told else { panic!("{told:?}") };
+        let title = notice["title"].as_str().unwrap();
+        assert!(title.starts_with("The job \"Tidy\" on ") && title.ends_with(" did not run"));
+        let alert = world.alerts().await.remove(0);
+        assert_eq!(alert.team_id, world.team.id);
+        assert_eq!((alert.service_id, alert.server_id.as_deref()), (None, Some(LOCAL_SERVER)));
     }));
 }

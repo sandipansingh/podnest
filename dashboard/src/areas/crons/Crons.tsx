@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { api } from '../../api/client'
 import { Button, Empty, Load, Problem } from '../../ui'
@@ -45,11 +46,20 @@ export function Crons(props: Props) {
           items.length === 0 ? (
             !adding && <Empty>This {placeOf(at)} has no scheduled jobs yet.</Empty>
           ) : (
-            <ul className="divide-y divide-line rounded-md border border-line bg-panel">
-              {items.map((cron) => (
-                <Row key={cron.id} cron={cron} {...props} />
-              ))}
-            </ul>
+            <>
+              <ul className="divide-y divide-line rounded-md border border-line bg-panel">
+                {items.map((cron) => (
+                  <Row key={cron.id} cron={cron} {...props} />
+                ))}
+              </ul>
+              <p className="max-w-prose text-muted">
+                If a job fails at its time, the team gets one message, and another when it works
+                again.{' '}
+                <Link to="/servers/alert-places" className="underline">
+                  Where alerts go
+                </Link>
+              </p>
+            </>
           )
         }
       </Load>
