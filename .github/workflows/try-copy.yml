@@ -21,4 +21,6 @@ jobs:
           }
           for n in 1 2 3 4; do try "gb$n" 1024m 'cp -a /from0/. /to0/; sync'; done
           docker run --rm -v from:/f busybox:1.37 truncate -s 12G /f/large
+          # Only about 1 GB is left for everything else.
+          docker run -d --shm-size 16g busybox:1.37 sh -c 'dd if=/dev/zero of=/dev/shm/x bs=1M count=13600; sleep 3000'; sudo swapoff -a; sleep 25; free -m
           for n in 5 6; do try "gb$n" 1024m 'cp -a /from0/. /to0/; sync'; done
