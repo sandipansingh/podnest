@@ -206,3 +206,11 @@ test('no bar at the side of notes, cards and menu entries', () => {
   const css = readFileSync(join(root, 'src/styles/theme.css'), 'utf8');
   assert.doesNotMatch(css, /border-(left|inline-start)/);
 });
+
+test('every script to install something is served as text', () => {
+  const headers = readFileSync(join(root, 'public/_headers'), 'utf8');
+  for (const name of ['install.sh', 'cli.sh', 'cli.ps1']) {
+    assert.ok(headers.includes(`/${name}\n  Content-Type: text/plain; charset=utf-8\n`), name);
+    assert.ok(readFileSync(join(dist, name)).equals(readFileSync(join(root, 'public', name))), name);
+  }
+});
