@@ -1,0 +1,8 @@
+{
+  "variables": [
+    {
+      "name": "COPYPARTY_ADMIN_PASSWORD",
+      "value": "${admin_password}"
+    }
+  ]
+}

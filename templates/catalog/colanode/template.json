@@ -36,7 +36,7 @@
     },
     {
       "name": "POSTGRES_PASSWORD",
-      "value": "your_postgres_password"
+      "value": "${POSTGRES_PASSWORD_2}"
     },
     {
       "name": "POSTGRES_DB",
@@ -44,7 +44,7 @@
     },
     {
       "name": "VALKEY_PASSWORD",
-      "value": "your_valkey_password"
+      "value": "${VALKEY_PASSWORD_2}"
     },
     {
       "name": "MINIO_ROOT_USER",
@@ -52,7 +52,7 @@
     },
     {
       "name": "MINIO_ROOT_PASSWORD",
-      "value": "your_minio_password"
+      "value": "${MINIO_ROOT_PASSWORD_2}"
     },
     {
       "name": "SMTP_ENABLED",
@@ -81,6 +81,21 @@
     {
       "name": "SMTP_EMAIL_FROM_NAME",
       "value": "Colanode"
+    },
+    {
+      "name": "POSTGRES_PASSWORD_2",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "VALKEY_PASSWORD_2",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "MINIO_ROOT_PASSWORD_2",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [

@@ -54,11 +54,14 @@ async fn a_dokploy_export_moves_over_and_can_be_undone() {
         assert_eq!(item(items, "production", "Shop DB")["state"], "new");
         assert_eq!(item(items, "production", "Cache")["state"], "new");
         assert_eq!(item(items, "staging", "Web")["state"], "new");
+        let stack = item(items, "production", "Analytics");
+        assert_eq!((&stack["kind"], &stack["state"]), (&json!("compose"), &json!("new")));
+        assert_eq!(stack["env_vars"], json!(["KEY"]));
         let rows = services::Entity::find().all(db.read()).await.unwrap();
         let web_row = rows.iter().find(|row| row.slug == made["address"]).unwrap();
         assert_eq!(web_row.settings.0["port"], 3000);
         assert_eq!(web_row.settings.0["memory_mb"], 1024);
-        assert_eq!(sources::Entity::find().count(db.read()).await.unwrap(), 4);
+        assert_eq!(sources::Entity::find().count(db.read()).await.unwrap(), 5);
 
         let undo = format!("POST /audit-events/{}/undo", done["audit_event_id"].as_str().unwrap());
         web.call(&owner, &undo, Value::Null).await.is(200);

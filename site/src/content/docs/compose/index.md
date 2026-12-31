@@ -1,0 +1,73 @@
+---
+title: Docker Compose projects
+description: Run several services from one Compose file, pasted in or from Git.
+---
+
+A Compose project runs the services of one Compose file together. Use it when your app needs more
+than one container.
+
+No release of Podnest is published yet. These pages describe what is in the main branch.
+
+## Create one
+
+1. Open your project and choose **New Compose project**.
+2. Give it a **name** and pick the **environment**.
+3. Choose where the file comes from:
+   - **I paste it in**, or
+   - **Git repository**: an address, or `owner/name` for GitHub, with the branch and the path of the
+     file. Leave the path empty if the file has one of the usual names.
+4. Under **Values**, give each `${NAME}` in the file a value, one `NAME=value` on each line. They
+   are saved as secret environment variables.
+5. Choose **Create and deploy**, or **Create without deploying**.
+
+For example:
+
+```yaml
+services:
+  web:
+    image: nginx:1.29
+    ports: ["80"]
+```
+
+For a private repository, [connect your Git account](/docs/git/) first.
+
+## Web addresses
+
+Podnest gives a web address to the services that visitors should see. In **More settings** or the
+**Settings** tab, say which service and port each page uses. You can also set a health check path: a
+deploy goes live when it answers. Without any pages listed, Podnest takes the only service with an
+open port, if there is just one.
+
+The first page is `name.` followed by your apps domain. Others are `name--service.` followed by it.
+You can add your own domain on the **Domains** tab.
+
+`ports` in the file are **not** opened on the server. Turn on **Open its ports on the server** only
+for things that are not websites, such as a game server. Everyone on the internet can then reach
+them. UDP ports are not supported.
+
+## Services talk to each other
+
+Inside the project, services reach each other by their names in the file. Other services in the same
+environment use `project--service`.
+
+## Deploys
+
+Each deploy is a version of the whole project. For a file from a connected Git repository, a push
+deploys it. **An update has a short downtime**, because changed containers stop before the new ones
+start. A container whose image did not change keeps running.
+
+Changes to the settings or environment variables are used by the next deploy. You can go back to an
+earlier deploy that worked. The data in the volumes does not go back with it.
+
+## Stop, restart and delete
+
+You can stop, start and restart the whole project. Its data stays. Deleting it stops all services,
+and its addresses no longer answer. You can restore it from the bin for a while.
+
+## Not there yet
+
+- Private images from a registry.
+- Scheduled jobs for a Compose project.
+- Backups of volumes, including a database that runs inside the project. For data that matters, use
+  a [Podnest database](/docs/databases/).
+- Switching a project between a pasted file and Git.

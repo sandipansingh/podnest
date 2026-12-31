@@ -46,6 +46,7 @@ enum Way {
     Database,
     Preview,
     Copy,
+    CopyOfCompose,
     CopyOfEnvironment,
     CopyOfProject,
     Import,
@@ -53,20 +54,26 @@ enum Way {
 }
 
 impl Way {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::App,
         Self::Compose,
         Self::Database,
         Self::Preview,
         Self::Copy,
+        Self::CopyOfCompose,
         Self::CopyOfEnvironment,
         Self::CopyOfProject,
         Self::Import,
         Self::Template,
     ];
     /// What makes a service from another one.
-    const COPIES: [Self; 4] =
-        [Self::Preview, Self::Copy, Self::CopyOfEnvironment, Self::CopyOfProject];
+    const COPIES: [Self; 5] = [
+        Self::Preview,
+        Self::Copy,
+        Self::CopyOfCompose,
+        Self::CopyOfEnvironment,
+        Self::CopyOfProject,
+    ];
 
     /// The folder in `areas` that makes them.
     fn area(self) -> &'static str {
@@ -75,7 +82,9 @@ impl Way {
             Self::Compose => "compose",
             Self::Database => "databases",
             Self::Preview => "previews",
-            Self::Copy | Self::CopyOfEnvironment | Self::CopyOfProject => "copies",
+            Self::Copy | Self::CopyOfCompose | Self::CopyOfEnvironment | Self::CopyOfProject => {
+                "copies"
+            }
             Self::Import => "imports",
             Self::Template => "templates",
         }
@@ -92,12 +101,12 @@ struct Shop {
     cx: Cx,
     team: Team,
     environment: String,
-    /// An app with previews, from a private repository.
+    /// An app with previews, from a private repository. For `CopyOfCompose` a Compose project.
     app: String,
 }
 
 impl Shop {
-    async fn new(db: Db) -> Self {
+    async fn new(db: Db, way: Way) -> Self {
         let (cx, team) = Team::new(db).await;
         let mut shop = Self { cx, team, environment: String::new(), app: String::new() };
         shop.environment = shop.place(&shop.team, "Shop").await;
@@ -115,6 +124,11 @@ impl Shop {
         .await
         .unwrap();
         tx.commit().await.unwrap();
+        if way == Way::CopyOfCompose {
+            let new = CreateCompose::new(&shop.environment, "Site", Stack::new(FILE));
+            shop.app = made(run(&shop.cx, &shop.team.owner, new).await).id;
+            return shop;
+        }
         let mut new = CreateService::new(&shop.environment, ServiceKind::App, "Site");
         new.source = Some(private());
         shop.app = made(run(&shop.cx, &shop.team.owner, new).await).id;
@@ -203,7 +217,7 @@ impl Shop {
                 };
                 run(&self.cx, actor, UpdatePreview::new(&self.app, "gitea", pull)).await
             }
-            Way::Copy => {
+            Way::Copy | Way::CopyOfCompose => {
                 let mut copy = DuplicateService::new(&self.app, "New");
                 copy.environment_id = Some(wish.environment);
                 run(&self.cx, actor, copy).await
@@ -417,7 +431,7 @@ fn every_area_that_makes_services_is_tested_here() {
 async fn each(ways: &[Way], test: impl AsyncFn(Shop, Way)) {
     for way in ways {
         eprintln!("way: {way:?}");
-        both(|db| async { test(Shop::new(db).await, *way).await }).await;
+        both(|db| async { test(Shop::new(db, *way).await, *way).await }).await;
     }
 }
 
@@ -427,7 +441,7 @@ async fn no_way_gets_around_the_limits() {
         shop.limit(Some(1), None).await;
         let error = refused(shop.make(way, &shop.team.owner, shop.wish()).await);
         assert_eq!(error.code(), "conflict", "{error}");
-        // The app itself has 512 MB.
+        // What is there has 512 MB.
         shop.limit(None, Some(600)).await;
         let error = refused(shop.make(way, &shop.team.owner, shop.wish()).await);
         assert_eq!(error.code(), "conflict", "{error}");

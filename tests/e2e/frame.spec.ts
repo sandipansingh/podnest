@@ -48,3 +48,15 @@ test('squares move behind the sign-in, but not for people who want less motion',
   await page.waitForTimeout(1500)
   expect(await squares()).toBe(still)
 })
+
+test('on a phone, the chosen tab is in view', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await openSettings(page, 'Teams')
+  await page.getByRole('main').getByRole('link', { name: 'Ada' }).first().click()
+  await page.getByRole('main').getByRole('link', { name: 'Settings', exact: true }).click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.reload()
+  const chosen = page.getByRole('main').getByRole('link', { name: 'Settings', exact: true })
+  await expect(chosen).toHaveAttribute('aria-current', 'page')
+  await expect(chosen).toBeInViewport({ ratio: 1 })
+})

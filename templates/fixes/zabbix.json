@@ -1,0 +1,8 @@
+{
+  "variables": [
+    {
+      "name": "ZBX_SERVER_NAME",
+      "value": "Zabbix"
+    }
+  ]
+}

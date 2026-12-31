@@ -6,7 +6,7 @@ services:
       - 8000
     volumes:
       - ./files/surreal_data:/mydata
-    command: start --user root --pass root rocksdb:/mydata/mydatabase.db
+    command: start --user root --pass ${SURREAL_PASSWORD_2} rocksdb:/mydata/mydatabase.db
     pull_policy: always
     user: root
     restart: unless-stopped
@@ -15,11 +15,11 @@ services:
     expose:
       - 8502
     environment:
-      - SURREAL_URL=ws://surrealdb:8000/rpc
-      - SURREAL_USER=root
-      - SURREAL_PASSWORD=root
-      - SURREAL_NAMESPACE=open_notebook
-      - SURREAL_DATABASE=staging
+      SURREAL_URL: ws://surrealdb:8000/rpc
+      SURREAL_USER: root
+      SURREAL_PASSWORD: ${SURREAL_PASSWORD_2}
+      SURREAL_NAMESPACE: open_notebook
+      SURREAL_DATABASE: staging
     depends_on:
       - surrealdb
     pull_policy: always

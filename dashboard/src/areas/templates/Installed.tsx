@@ -1,16 +1,24 @@
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
+import { ExternalLink, RotateCw, Square } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Deploy, Project, Service } from '../../api/schema'
-import { Button, Empty, Field, Load, Panel, Problem, Screen } from '../../ui'
+import { Button, buttonLook, Empty, Field, Load, Problem, Screen } from '../../ui'
+import { Facts, Section } from '../../ui/Card'
 import { Confirm, offerUndo } from '../../ui/changes'
-import { DeployList } from '../deploys/parts'
+import { useNow } from '../../ui/now'
+import { Status } from '../../ui/Status'
+import { Tile } from '../../ui/Tile'
+import { ago } from '../deploys/words'
+import { PanelDeploys } from '../map/PanelDeploys'
 import EnvVars from '../projects/EnvVars'
 import { useRefresh } from '../projects/data'
 import { TabLinks, Trail } from '../projects/tabs'
 import { useInstalled, useTemplate } from './data'
-import { isStopped, stateOf, templateOf } from './words'
+import { markFor } from './marks'
+import { Parts } from './Parts'
+import { isStopped, stateOf, templateOf, titleOf } from './words'
 
 export default function Installed() {
   const { serviceId = '' } = useParams({ strict: false }) as { serviceId?: string }
@@ -40,17 +48,9 @@ export default function Installed() {
 type Props = { service: Service; project: Project; newest: Deploy | undefined }
 
 const TABS = [
-  { path: 'deploys', title: 'Deploys' },
   { path: 'env-vars', title: 'Env vars' },
   { path: 'settings', title: 'Settings' },
 ]
-
-const COLORS = {
-  live: 'text-live',
-  building: 'text-building',
-  failed: 'text-failed',
-  asleep: 'text-asleep',
-}
 
 function Page(props: Props) {
   const { service, project, newest } = props
@@ -66,17 +66,21 @@ function Page(props: Props) {
       />
       <Screen
         title={service.name}
-        actions={
-          <output aria-label="State of the service" className={COLORS[look]}>
+        icon={<Tile size="large" mark={markFor(templateOf(service))} name={service.name} />}
+        status={
+          <Status look={look} announce="State of the service">
             {word}
-          </output>
+          </Status>
         }
+        about={<Address service={service} />}
+        actions={<Actions {...props} />}
       >
+        <div className="flex flex-wrap gap-2 empty:hidden md:hidden">
+          <Extras {...props} />
+        </div>
         <TabLinks base={`/templates/installed/${service.id}`} first="Overview" tabs={TABS} />
-        {tab === undefined ? (
+        {tab === undefined || tab === 'deploys' ? (
           <Overview {...props} />
-        ) : tab === 'deploys' ? (
-          <DeployList serviceId={service.id} />
         ) : tab === 'env-vars' ? (
           <>
             <Restart {...props} />
@@ -98,69 +102,130 @@ const placeOf = ({ service, project }: Props) => ({
   environment_id: service.environment_id,
 })
 
-function Overview(props: Props) {
+function Address({ service: { url, live_deploy_id } }: { service: Service }) {
+  if (!url) return null
+  const short = url.replace(/^https?:\/\//, '')
+  return live_deploy_id ? (
+    <a href={url} target="_blank" rel="noreferrer" className="hover:text-text hover:underline">
+      {short}
+    </a>
+  ) : (
+    <>{short} (when it runs)</>
+  )
+}
+
+const hasUpdate = (service: Service, next: string | undefined) =>
+  next !== undefined && next !== service.version
+
+function Open({ service, look }: { service: Service; look: 'main' | 'plain' }) {
+  if (!service.url || isStopped(service)) return null
+  return (
+    <a href={service.url} target="_blank" rel="noreferrer" className={buttonLook(look)}>
+      <ExternalLink size={16} />
+      Open
+    </a>
+  )
+}
+
+/** On a phone the bar only has room for one button, so the others are under the title. */
+function Extras(props: Props) {
   const { service, newest } = props
-  const { busy } = stateOf(service, newest)
-  const template = useTemplate(templateOf(service))
-  const runs = Boolean(service.live_deploy_id)
-  const failed = newest?.state === 'failed' && newest.id !== service.live_deploy_id
-  const next = template.data?.version
-  const newer = runs && next !== undefined && next !== service.version
+  const next = useTemplate(templateOf(service)).data?.version
+  if (stateOf(service, newest).busy || !service.live_deploy_id) return null
   return (
     <>
-      {failed && (
-        <Panel>
-          <p className="font-medium">
-            {runs ? 'The last update did not work' : 'The installation did not work'}
-          </p>
-          {newest.reason && (
-            <p className="mt-2 wrap-anywhere whitespace-pre-wrap text-failed">{newest.reason}</p>
-          )}
-          {runs && !busy && (
-            <p className="mt-2 text-muted">The version before runs again, with its data.</p>
-          )}
-          <Link
-            to="/deploys/$deployId"
-            params={{ deployId: newest.id }}
-            className="mt-2 inline-block underline"
-          >
-            Open the log
-          </Link>
-        </Panel>
-      )}
-      <Panel>
-        <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-[10rem_1fr]">
-          {service.url && (
-            <>
-              <dt className="text-muted">Address</dt>
-              <dd className="min-w-0 break-all">
-                {runs ? (
-                  <a href={service.url} target="_blank" rel="noreferrer" className="underline">
-                    {service.url}
-                  </a>
-                ) : (
-                  `${service.url} (when it runs)`
-                )}
-              </dd>
-            </>
-          )}
-          <dt className="text-muted">Service</dt>
-          <dd>{template.data?.name ?? templateOf(service)}</dd>
-          <dt className="text-muted">Version</dt>
-          <dd>{service.version ?? 'Not installed yet'}</dd>
-        </dl>
-      </Panel>
-      {!busy && runs && <Power {...props} />}
-      {!busy && !runs && (
-        <Start {...props} action="Try again" text="Podnest starts it once more." />
-      )}
-      {!busy && newer && (
+      <Power {...props} />
+      {hasUpdate(service, next) && <Open service={service} look="plain" />}
+    </>
+  )
+}
+
+/** The buttons of the page. The most likely next step is the white one. */
+function Actions(props: Props) {
+  const { service, newest } = props
+  const next = useTemplate(templateOf(service)).data?.version
+  if (stateOf(service, newest).busy) return null
+  if (!service.live_deploy_id) return <Start {...props} action="Try again" />
+  const newer = hasUpdate(service, next)
+  return (
+    <div className="flex items-center gap-2">
+      <div className="flex gap-2 max-md:hidden">
+        <Power {...props} />
+      </div>
+      <div className={newer ? 'max-md:hidden' : 'contents'}>
+        <Open service={service} look={newer ? 'plain' : 'main'} />
+      </div>
+      {newer && (
         <Start
           {...props}
           action={`Update to ${next}`}
-          text={`Version ${next} is tested and ready.`}
+          look={isStopped(service) ? 'plain' : 'main'}
         />
       )}
+    </div>
+  )
+}
+
+function Overview(props: Props) {
+  const { service, newest } = props
+  const { busy } = stateOf(service, newest)
+  const now = useNow()
+  const template = useTemplate(templateOf(service)).data
+  const runs = Boolean(service.live_deploy_id)
+  const failed = newest?.state === 'failed' && newest.id !== service.live_deploy_id
+  const next = template?.version
+  // The list only knows the newest version, and an older one may have other parts.
+  const parts = next === service.version ? template?.compose : undefined
+  return (
+    <>
+      {failed && (
+        <div className="flex flex-wrap items-start justify-between gap-4 rounded-lg border border-failed/35 bg-failed/6 px-5 py-4">
+          <div className="min-w-0">
+            <p className="font-medium">
+              {runs ? 'The last update did not work' : 'The installation did not work'}
+            </p>
+            {newest.reason && (
+              <p className="mt-1 wrap-anywhere whitespace-pre-wrap text-failed">{newest.reason}</p>
+            )}
+            {runs && !busy && (
+              <p className="mt-1 text-muted">The version before runs again, with its data.</p>
+            )}
+          </div>
+          <Link
+            to="/deploys/$deployId"
+            params={{ deployId: newest.id }}
+            className={buttonLook('plain')}
+          >
+            Open the log
+          </Link>
+        </div>
+      )}
+      <Facts
+        facts={[
+          { title: 'Service', value: template?.name ?? templateOf(service) },
+          { title: 'Version', value: service.version ?? 'Not installed yet' },
+          { title: 'Newest tested version', value: next ?? '–' },
+          {
+            title: 'Added',
+            value: (
+              <time
+                dateTime={new Date(service.created_at).toISOString()}
+                title={new Date(service.created_at).toLocaleString()}
+              >
+                {ago(service.created_at, now)}
+              </time>
+            ),
+          },
+        ]}
+      />
+      <div
+        className={`grid items-start gap-6 ${parts ? 'lg:grid-cols-[minmax(0,1fr)_24rem]' : ''}`}
+      >
+        <Section title="Installs and updates">
+          <PanelDeploys app={service} titleOf={(deploy) => titleOf(deploy, service.version)} />
+        </Section>
+        {parts && <Parts compose={parts} />}
+      </div>
     </>
   )
 }
@@ -185,25 +250,25 @@ function Power(props: Props) {
   const stopped = isStopped(service)
   const chosen = asking === 'stop' ? stop : restart
   return (
-    <div className="flex flex-col items-start gap-3">
-      <div className="flex flex-wrap gap-2">
-        {stopped && can('services.update', place) && (
-          <Button disabled={start.isPending} onClick={() => start.mutate(path)}>
-            Start
-          </Button>
-        )}
-        {!stopped && can('services.restart', place) && (
-          <Button look="plain" onClick={() => setAsking('restart')}>
-            Restart
-          </Button>
-        )}
-        {!stopped && can('services.update', place) && (
-          <Button look="plain" onClick={() => setAsking('stop')}>
-            Stop
-          </Button>
-        )}
-      </div>
+    <>
       <Problem error={start.error} />
+      {stopped && can('services.update', place) && (
+        <Button disabled={start.isPending} onClick={() => start.mutate(path)}>
+          Start
+        </Button>
+      )}
+      {!stopped && can('services.restart', place) && (
+        <Button look="plain" onClick={() => setAsking('restart')}>
+          <RotateCw size={16} />
+          Restart
+        </Button>
+      )}
+      {!stopped && can('services.update', place) && (
+        <Button look="plain" onClick={() => setAsking('stop')}>
+          <Square size={16} />
+          Stop
+        </Button>
+      )}
       {asking && (
         <Confirm
           title={`${asking === 'stop' ? 'Stop' : 'Restart'} ${service.name}?`}
@@ -223,21 +288,21 @@ function Power(props: Props) {
           </p>
         </Confirm>
       )}
-    </div>
+    </>
   )
 }
 
 const Restart = (props: Props) =>
   props.service.live_deploy_id && !stateOf(props.service, props.newest).busy ? (
-    <Start
-      {...props}
-      action="Start with these env vars"
-      text="Changes here are used after the next start."
-    />
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-panel px-4 py-3">
+      <p className="text-muted">Changes here are used after the next start.</p>
+      <Start {...props} action="Start with these env vars" look="plain" />
+    </div>
   ) : null
 
 /** An update, a second try, or a start with changed env vars. The API has one route for all. */
-function Start({ action, text, ...props }: Props & { action: string; text: string }) {
+function Start(own: Props & { action: string; look?: 'main' | 'plain' }) {
+  const { action, look = 'main', ...props } = own
   const { service } = props
   const [asking, setAsking] = useState(false)
   const can = useCan()
@@ -252,9 +317,12 @@ function Start({ action, text, ...props }: Props & { action: string; text: strin
   const go = () => start.mutate({ params: { path: { id: service.id } } })
   const runs = Boolean(service.live_deploy_id)
   return (
-    <div className="flex flex-col items-start gap-3">
-      <p className="text-muted">{text}</p>
-      <Button disabled={start.isPending} onClick={() => (runs ? setAsking(true) : go())}>
+    <>
+      <Button
+        look={look}
+        disabled={start.isPending}
+        onClick={() => (runs ? setAsking(true) : go())}
+      >
         {action}
       </Button>
       {!asking && <Problem error={start.error} />}
@@ -276,7 +344,7 @@ function Start({ action, text, ...props }: Props & { action: string; text: strin
           </p>
         </Confirm>
       )}
-    </div>
+    </>
   )
 }
 
@@ -302,7 +370,7 @@ function Rename({ service, may }: { service: Service; may: boolean }) {
   })
   return (
     <form
-      className="flex max-w-lg flex-col items-start gap-4"
+      className="flex max-w-120 flex-col gap-4 rounded-lg border border-line bg-panel p-5"
       onSubmit={(event) => {
         event.preventDefault()
         const name = String(new FormData(event.currentTarget).get('name'))
@@ -320,7 +388,7 @@ function Rename({ service, may }: { service: Service; may: boolean }) {
       />
       <Problem error={save.error} fields={['name']} />
       {may && (
-        <Button type="submit" disabled={save.isPending}>
+        <Button type="submit" look="plain" className="self-start" disabled={save.isPending}>
           Save
         </Button>
       )}
@@ -341,11 +409,16 @@ function Delete({ service }: { service: Service }) {
     },
   })
   return (
-    <section aria-labelledby="delete" className="flex flex-col items-start gap-3">
-      <h2 id="delete" className="font-medium">
-        Delete this service
-      </h2>
-      <p className="text-muted">It stops, and its address no longer answers.</p>
+    <section
+      aria-labelledby="delete"
+      className="flex max-w-120 flex-col items-start gap-3 rounded-lg border border-line bg-panel p-5"
+    >
+      <div>
+        <h2 id="delete" className="font-medium">
+          Delete this service
+        </h2>
+        <p className="text-muted">It stops, and its address no longer answers.</p>
+      </div>
       <Button look="plain" onClick={() => setAsking(true)}>
         Delete service
       </Button>

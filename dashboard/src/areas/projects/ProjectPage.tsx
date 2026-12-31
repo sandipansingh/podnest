@@ -103,6 +103,7 @@ function Page({ project, data }: { project: Project; data: Data }) {
           {mayAddEnvironment && (
             <Link
               to={`${base}/settings`}
+              search={{ new: 'environment' }}
               className="flex h-9 shrink-0 items-center gap-2 rounded-md px-3 font-medium whitespace-nowrap text-muted transition-colors hover:bg-raised hover:text-text"
             >
               <Plus size={16} />
