@@ -1,4 +1,5 @@
 import { Link, useNavigate } from '@tanstack/react-router'
+import { Plus } from 'lucide-react'
 import { useState } from 'react'
 import { api } from '../../api/client'
 import type { Project, Service } from '../../api/schema'
@@ -7,6 +8,7 @@ import { Card, Cards } from '../../ui/Card'
 import { focus, Select } from '../../ui/fields'
 import { Status } from '../../ui/Status'
 import { Tile } from '../../ui/Tile'
+import { Window } from '../../ui/Window'
 import { marksOf } from '../map/more'
 import { useProjects, useRefresh, useServices, useTeamsForNew } from './data'
 
@@ -28,8 +30,11 @@ export default function Projects() {
               Import
             </Link>
           )}
-          {!adding && teams.length > 0 && (
-            <Button onClick={() => setAdding(true)}>New project</Button>
+          {teams.length > 0 && (
+            <Button onClick={() => setAdding(true)}>
+              <Plus size={16} />
+              New project
+            </Button>
           )}
         </div>
       }
@@ -99,34 +104,36 @@ function NewProject({ teams, close }: NewProjectProps) {
     },
   })
   return (
-    <form
-      className="flex max-w-sm flex-col gap-4"
-      onSubmit={(event) => {
-        event.preventDefault()
-        const form = new FormData(event.currentTarget)
-        const team_id = String(form.get('team_id') ?? teams[0]?.id)
-        create.mutate({ body: { team_id, name: String(form.get('name')) } })
-      }}
-    >
-      <Field label="Name" name="name" required ref={focus} error={create.error} />
-      {teams.length > 1 && (
-        <Select label="Team" name="team_id" error={create.error}>
-          {teams.map((team) => (
-            <option key={team.id} value={team.id}>
-              {team.name}
-            </option>
-          ))}
-        </Select>
-      )}
-      <Problem error={create.error} fields={['name']} />
-      <div className="flex gap-2">
-        <Button type="submit" disabled={create.isPending}>
-          Create project
-        </Button>
-        <Button look="plain" onClick={close}>
-          Cancel
-        </Button>
-      </div>
-    </form>
+    <Window title="New project" close={close}>
+      <form
+        className="flex flex-col gap-5"
+        onSubmit={(event) => {
+          event.preventDefault()
+          const form = new FormData(event.currentTarget)
+          const team_id = String(form.get('team_id') ?? teams[0]?.id)
+          create.mutate({ body: { team_id, name: String(form.get('name')) } })
+        }}
+      >
+        <Field label="Name" name="name" required ref={focus} error={create.error} />
+        {teams.length > 1 && (
+          <Select label="Team" name="team_id" error={create.error}>
+            {teams.map((team) => (
+              <option key={team.id} value={team.id}>
+                {team.name}
+              </option>
+            ))}
+          </Select>
+        )}
+        <Problem error={create.error} fields={['name']} />
+        <div className="flex justify-end gap-2">
+          <Button look="quiet" onClick={close}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={create.isPending}>
+            Create project
+          </Button>
+        </div>
+      </form>
+    </Window>
   )
 }

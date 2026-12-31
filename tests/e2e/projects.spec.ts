@@ -55,20 +55,20 @@ test('environments are added, renamed and deleted, but production stays', async 
   await environments.getByRole('button', { name: 'New environment' }).click()
   await environments.getByLabel('Name', { exact: true }).fill('staging')
   await environments.getByRole('button', { name: 'Create environment' }).click()
-  await expect(environments.getByText('staging')).toBeVisible()
+  await expect(environments.getByRole('row', { name: /staging/ })).toBeVisible()
 
   await environments.getByRole('button', { name: 'Rename staging' }).click()
   await environments.getByLabel('Name', { exact: true }).fill('testing')
   await environments.getByRole('button', { name: 'Save' }).click()
-  await expect(environments.getByText('testing', { exact: true })).toBeVisible()
+  await expect(environments.getByRole('row', { name: /testing/ })).toBeVisible()
 
   await expect(environments.getByRole('button', { name: 'Delete production' })).toHaveCount(0)
   await environments.getByRole('button', { name: 'Delete testing' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete environment' }).click()
-  await expect(environments.getByText('testing', { exact: true })).toBeHidden()
+  await expect(environments.getByRole('row', { name: /testing/ })).toBeHidden()
 
   await page.getByRole('button', { name: 'Undo' }).click()
-  await expect(environments.getByText('testing', { exact: true })).toBeVisible()
+  await expect(environments.getByRole('row', { name: /testing/ })).toBeVisible()
 })
 
 test('an app from Git is created with its env vars and deployed', async ({ page, podnest }) => {
@@ -86,9 +86,9 @@ test('an app from Git is created with its env vars and deployed', async ({ page,
   await page.getByRole('button', { name: 'Create and deploy' }).click()
 
   await expect(page.getByRole('heading', { name: 'Web', level: 1 })).toBeVisible()
-  await expect(page.getByText('acme/web')).toBeVisible()
+  await expect(page.getByText('acme/web').first()).toBeVisible()
   // Only `web` runs in this test, so nothing takes the deploy out of the queue.
-  await expect(page.getByText('Waiting')).toBeVisible()
+  await expect(page.getByText('Waiting').first()).toBeVisible()
   await tab(page, 'Env vars').click()
   await expect(page.getByRole('row', { name: /API_URL/ })).toBeVisible()
   await expect(page.getByRole('row', { name: /TOKEN/ })).toBeVisible()
@@ -137,8 +137,11 @@ test('a private repo is read with a connection', async ({ page, podnest }) => {
   await page.getByRole('link', { name: 'New app' }).click()
   await page.getByLabel('Name', { exact: true }).fill('Web')
   await page.getByLabel('Read it with').selectOption('Our GitLab')
-  await expect(page.locator('datalist option')).toHaveCount(1)
-  await page.getByLabel('Repository', { exact: true }).fill('acme/web')
+  await page
+    .getByRole('list', { name: 'Repositories' })
+    .getByRole('button', { name: 'acme/web' })
+    .click()
+  await expect(page.getByLabel('Repository', { exact: true })).toHaveValue('acme/web')
   await page.getByRole('button', { name: 'Create and deploy' }).click()
   await expect(page.getByRole('alert')).toContainText('Podnest does not answer')
   expect(sent).toEqual({
@@ -162,8 +165,8 @@ test('an app can come from a Docker image', async ({ page, podnest }) => {
   await page.getByRole('button', { name: 'Create without deploying' }).click()
 
   await expect(page.getByRole('heading', { name: 'Proxy', level: 1 })).toBeVisible()
-  await expect(page.getByText('nginx:1.29')).toBeVisible()
-  await expect(page.getByText('Not deployed yet')).toBeVisible()
+  await expect(page.getByText('nginx:1.29').first()).toBeVisible()
+  await expect(page.getByText('Not deployed', { exact: true })).toBeVisible()
   await tab(page, 'Settings').click()
   await expect(page.getByLabel('Port')).toHaveValue('80')
 })
@@ -223,13 +226,14 @@ test('env vars are added, replaced and deleted, and secrets are never shown', as
   await page.getByRole('button', { name: 'Add env vars' }).click()
   await page.getByLabel('Env vars', { exact: true }).fill('PLAIN=hello')
   await page.getByLabel('Secret').uncheck()
+  await page.getByLabel('The build sees it too').uncheck()
   await page.getByRole('button', { name: 'Add', exact: true }).click()
-  await expect(page.getByRole('row', { name: /PLAIN.*hello/ })).toBeVisible()
+  await expect(page.getByRole('row', { name: /PLAIN.*hello.*Only the app/ })).toBeVisible()
 
   await page.getByRole('button', { name: 'Add env vars' }).click()
   await page.getByLabel('Env vars', { exact: true }).fill('KEY=first')
   await page.getByRole('button', { name: 'Add', exact: true }).click()
-  await expect(page.getByRole('row', { name: /KEY.*Saved, hidden/ })).toBeVisible()
+  await expect(page.getByRole('row', { name: /KEY.*Saved, hidden.*Build and app/ })).toBeVisible()
 
   // The same name again is refused, and the message says which one.
   await page.getByRole('button', { name: 'Add env vars' }).click()
@@ -239,9 +243,11 @@ test('env vars are added, replaced and deleted, and secrets are never shown', as
   await page.getByRole('button', { name: 'Cancel' }).click()
 
   await page.getByRole('button', { name: 'Change PLAIN' }).click()
+  await expect(page.getByLabel('The build sees it too')).not.toBeChecked()
+  await page.getByLabel('The build sees it too').check()
   await page.getByLabel('New value').fill('bye')
   await page.getByRole('button', { name: 'Save' }).click()
-  await expect(page.getByRole('row', { name: /PLAIN.*bye/ })).toBeVisible()
+  await expect(page.getByRole('row', { name: /PLAIN.*bye.*Build and app/ })).toBeVisible()
 
   await page.getByRole('button', { name: 'Delete KEY' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete env var' }).click()
