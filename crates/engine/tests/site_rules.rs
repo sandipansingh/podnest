@@ -464,12 +464,17 @@ async fn a_secret_does_not_get_small_for_another_site(shop: &Shop<'_>) {
     for from in ["same-origin", "none"] {
         assert!(shop.is_small(html, &[("sec-fetch-site", from), cookie, basic]).await, "{from}");
     }
+    // An old browser does not say who asks. Only a program sends a token by itself.
+    assert!(!shop.is_small(html, &[cookie]).await);
+    assert!(!shop.is_small(html, &[("authorization", "Basic YTpi")]).await);
+    assert!(shop.is_small(html, &[basic]).await);
     // Here the password itself opens the page, and the app never sees it.
     let login = Login::new("guest", &Secret::from(PASSWORD)).unwrap();
     shop.rules(|rules| rules.login = Some(Some(login))).await;
     let basic = format!("Basic {}", BASE64_STANDARD.encode(format!("guest:{PASSWORD}")));
     let basic = ("authorization", &*basic);
     assert!(!shop.is_small(html, &[basic, ("sec-fetch-site", "cross-site")]).await);
+    assert!(!shop.is_small(html, &[basic]).await);
     assert!(shop.is_small(html, &[basic, ("sec-fetch-site", "same-origin")]).await);
     shop.rules(|rules| rules.login = Some(None)).await;
 }
