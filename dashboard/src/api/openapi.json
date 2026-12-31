@@ -2969,7 +2969,7 @@
       "NewCron": {
         "properties": {
           "command": {
-            "description": "Runs in `/bin/sh`. Do not write a secret here, use an env var of the service.",
+            "description": "Runs in `/bin/sh`. Everyone who may see the service can read it and what it writes, so do not\nwrite a secret here, use an env var. What it leaves in the background is stopped when it\nends. A program that it starts without its env vars, such as with `env -i` or `sudo`, cannot\nbe found, so neither the time limit nor deleting the job stops that one.",
             "type": "string"
           },
           "enabled": {
@@ -2991,7 +2991,7 @@
             "type": "string"
           },
           "overlap": {
-            "description": "Whether it may start while the last run still goes on. Empty means no.",
+            "description": "Whether it may start while the last run still goes on, up to 4 at once. Empty means no.",
             "type": [
               "boolean",
               "null"

@@ -7,7 +7,7 @@ mod output;
 mod place;
 mod run;
 
-use podnest_actions::areas::crons::{OPEN, Owner, Schedule, enqueue, is_busy};
+use podnest_actions::areas::crons::{OPEN, Owner, Schedule, enqueue, is_full};
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
@@ -62,7 +62,7 @@ async fn start(engine: &Engine, cron: &crons::Model) -> Result<()> {
         Err(Error::NotFound { .. }) => {}
         Err(error) => return Err(error),
         Ok(owner) => {
-            let busy = !cron.overlap && is_busy(&tx, &cron.id).await?;
+            let busy = is_full(&tx, &cron).await?;
             if missed && !cron.run_if_missed {
                 let why = "It was skipped, because Podnest was not running at this time.";
                 skip(&tx, &cron, due_at, now, why).await?;
@@ -70,7 +70,11 @@ async fn start(engine: &Engine, cron: &crons::Model) -> Result<()> {
                 // The one before was cut off by the same restart. It is cleared up first.
                 return Ok(());
             } else if busy {
-                let why = "It was skipped, because the run before was not done yet.";
+                let why = if cron.overlap {
+                    "It was skipped, because too many runs before were not done yet."
+                } else {
+                    "It was skipped, because the run before was not done yet."
+                };
                 skip(&tx, &cron, due_at, now, why).await?;
             } else {
                 let reason = if missed { CronReason::Missed } else { CronReason::Schedule };

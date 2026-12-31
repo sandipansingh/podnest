@@ -96,6 +96,11 @@ Named `<thing>.<verb>`, such as `deploys.create`. The built-in roles are lists o
 | Admin | Member, plus create, change and delete for projects, environments, services, env vars, domains, volumes, databases, backups, members and invites, and `plans.approve` |
 | Owner | Everything, including `settings.*`, `servers.*` (with `servers.run`: commands on a server itself, only from the first team), `roles.*`, `sso.*` and other owners |
 
+`servers.run` makes someone root on the servers. An own role with `servers.*` has it too, and so has
+a normal API key of the first team's Owner, which does not ask before it acts. Scheduled jobs on a
+server itself are planned and still switched off. A scheduled job in a database needs
+`databases.update` as well as `services.update`.
+
 `*.read` never includes secret values, for any role. Approving a plan needs `plans.approve` and the
 permission for the change itself.
 

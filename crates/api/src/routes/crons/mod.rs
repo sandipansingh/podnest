@@ -91,11 +91,14 @@ pub struct NewCron {
     pub schedule: String,
     /// Such as `Asia/Kolkata`. Empty means UTC.
     pub time_zone: Option<String>,
-    /// Runs in `/bin/sh`. Do not write a secret here, use an env var of the service.
+    /// Runs in `/bin/sh`. Everyone who may see the service can read it and what it writes, so do not
+    /// write a secret here, use an env var. What it leaves in the background is stopped when it
+    /// ends. A program that it starts without its env vars, such as with `env -i` or `sudo`, cannot
+    /// be found, so neither the time limit nor deleting the job stops that one.
     pub command: String,
     /// The service inside a Compose project that runs the command. Others have none.
     pub part: Option<String>,
-    /// Whether it may start while the last run still goes on. Empty means no.
+    /// Whether it may start while the last run still goes on, up to 4 at once. Empty means no.
     pub overlap: Option<bool>,
     /// Whether it runs once, late, when its time passed while the server was off. Empty means no.
     pub run_if_missed: Option<bool>,

@@ -361,6 +361,19 @@ fn deleting_a_job_stops_its_command() {
 }
 
 #[test]
+fn what_a_command_leaves_in_the_background_ends_with_the_run() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        let live = deploy(&app).await;
+        let cron = world.cron(&app.id, hourly("sleep 300 & echo started")).await;
+        let run = world.run_now(&cron).await;
+        assert_eq!((run.state, run.output.as_deref()), (CronState::Done, Some("started")));
+        assert!(!sleeps(&live));
+    });
+}
+
+#[test]
 fn a_run_that_was_cut_off_does_not_stay_open() {
     run(async {
         let world = World::new().await;

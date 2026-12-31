@@ -34,6 +34,8 @@ pub use schedule::Schedule;
 pub const RUN: &str = "crons.run";
 /// Changes a job in a service, or runs it.
 pub const IN_SERVICE: &str = "services.update";
+/// Needed as well when the service is a database.
+pub const IN_DATABASE: &str = "databases.update";
 /// Whoever has it can do everything on a server. A role gets it from the first team only.
 pub const ON_SERVER: &str = "servers.run";
 /// Jobs on a server itself are written, but switched off. They need a container with full rights on
@@ -42,6 +44,8 @@ pub const SERVER_JOBS: bool = false;
 /// The states of a run that has not ended.
 pub const OPEN: [CronState; 2] = [CronState::Waiting, CronState::Running];
 
+/// Runs of one job that may go on at once, with `overlap`. A server has room for 20 of all jobs.
+const MOST_AT_ONCE: u64 = 4;
 const KIND: &str = "scheduled job";
 const LONGEST_COMMAND: usize = 10_000;
 const DAY_MINUTES: i64 = 24 * 60;
@@ -244,6 +248,16 @@ impl Owner {
         }
     }
 
+    /// A command in a database can do everything to its data.
+    fn needs(&self, cron_id: &str) -> Vec<(String, Target)> {
+        match self {
+            Self::Service(found) if found.service.kind == ServiceKind::Database => {
+                vec![(IN_DATABASE.to_owned(), self.target(cron_id))]
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// Several containers are one service, so somebody has to choose.
     fn has_parts(&self) -> bool {
         matches!(self, Self::Service(found)
@@ -290,6 +304,10 @@ impl<P: Place> Action for CreateAt<P> {
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         Ok(self.owner(tx).await?.target(&self.id))
+    }
+
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        Ok(self.owner(tx).await?.needs(&self.id))
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -396,6 +414,10 @@ impl<P: Place> Action for ChangeAt<P> {
         Ok(find::<P>(tx, &self.id).await?.1.target(&self.id))
     }
 
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        Ok(find::<P>(tx, &self.id).await?.1.needs(&self.id))
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         P::ready()?;
         let (row, owner) = find::<P>(tx, &self.id).await?;
@@ -466,13 +488,17 @@ impl<P: Place> Action for DeleteAt<P> {
         Ok(find::<P>(tx, &self.id).await?.1.target(&self.id))
     }
 
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        Ok(find::<P>(tx, &self.id).await?.1.needs(&self.id))
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let mut warnings = vec![
             "What its runs wrote is deleted too, and undo does not bring it \
                                  back."
                 .to_owned(),
         ];
-        if is_busy(tx, &self.id).await? {
+        if open_runs(tx, &self.id).await? > 0 {
             warnings.push("It is running now, and is stopped.".to_owned());
         }
         let before = describe_row(&find::<P>(tx, &self.id).await?.0);
@@ -536,10 +562,14 @@ impl<P: Place> Action for RunAt<P> {
         Ok(find::<P>(tx, &self.id).await?.1.target(&self.id))
     }
 
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        Ok(find::<P>(tx, &self.id).await?.1.needs(&self.id))
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         P::ready()?;
         let (row, _) = find::<P>(tx, &self.id).await?;
-        if !row.overlap && is_busy(tx, &row.id).await? {
+        if is_full(tx, &row).await? {
             return Err(Error::conflict("It is running already. Wait until it is done."));
         }
         let after = json!({ "name": row.name, "command": row.command, "part": row.part });
@@ -557,7 +587,7 @@ impl<P: Place> Action for RunAt<P> {
 }
 
 /// Saves a run together with its job, and returns the ID of the run. Only for `RunCron` and for
-/// `engine`, which must check [`is_busy`] before.
+/// `engine`, which must check [`is_full`] before.
 pub async fn enqueue(
     tx: &WriteTx,
     cron: &crons::Model,
@@ -589,14 +619,20 @@ pub async fn enqueue(
     Ok(id)
 }
 
-/// Whether a run waits or goes on.
-pub async fn is_busy(tx: &WriteTx, cron_id: &str) -> Result<bool> {
+/// Whether no other run may start now. One job must not take the places of all others.
+pub async fn is_full(tx: &WriteTx, cron: &crons::Model) -> Result<bool> {
+    let most = if cron.overlap { MOST_AT_ONCE } else { 1 };
+    Ok(open_runs(tx, &cron.id).await? >= most)
+}
+
+/// How many wait or go on.
+async fn open_runs(tx: &WriteTx, cron_id: &str) -> Result<u64> {
     let open = cron_runs::Entity::find()
         .filter(cron_runs::Column::CronId.eq(cron_id))
         .filter(cron_runs::Column::State.is_in(OPEN))
         .count(&**tx)
         .await?;
-    Ok(open > 0)
+    Ok(open)
 }
 
 /// A job of the other kind is not found, or the weaker permission would do for a server.

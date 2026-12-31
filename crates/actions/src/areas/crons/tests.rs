@@ -3,12 +3,14 @@
 use podnest_core::{Error, Result};
 use podnest_db::{
     Db,
-    entities::{cron_runs, crons, environments, jobs, services},
+    entities::{cron_runs, crons, environments, jobs, members, roles, services},
     kinds::{CronReason, CronState, JobKind, JobState, ServiceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        sea_query::Expr,
     },
     testing::both,
+    values::Json,
 };
 use serde_json::json;
 
@@ -196,7 +198,12 @@ async fn a_person_can_start_it_but_not_twice_at_once() {
         change.overlap = Some(true);
         done(run(&cx, &team.owner, change).await);
         done(run(&cx, &team.admin, RunCron::new(&made.id)).await);
-        assert_eq!(runs(&cx).await.len(), 2);
+        done(run(&cx, &team.admin, RunCron::new(&made.id)).await);
+        done(run(&cx, &team.admin, RunCron::new(&made.id)).await);
+        // One job must not take the places of all others.
+        let fifth = run(&cx, &team.admin, RunCron::new(&made.id)).await;
+        assert!(matches!(fifth, Err(Error::Conflict { .. })), "{fifth:?}");
+        assert_eq!(runs(&cx).await.len(), 4);
     })
     .await;
 }
@@ -284,6 +291,46 @@ async fn members_and_other_teams_cannot_change_a_job() {
         done(run(&cx, &team.owner, DeleteService { id: service }).await);
         let gone = run(&cx, &team.owner, RunCron::new(&made.id)).await;
         assert!(matches!(gone, Err(Error::NotFound { .. })));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_command_in_a_database_needs_the_right_to_change_databases() {
+    both(|db| async move {
+        let (cx, team, service) = shop(db).await;
+        let (made, _) = done(run(&cx, &team.owner, CreateCron::new(&service, hourly())).await);
+        let tx = cx.db.begin_write().await.unwrap();
+        let row = services::Entity::find_by_id(&service).one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        row.kind = Set(ServiceKind::Database);
+        row.update(&*tx).await.unwrap();
+        roles::Entity::insert(roles::ActiveModel {
+            id: Set("role_custom".into()),
+            team_id: Set(Some(team.id.clone())),
+            name: Set("Custom".into()),
+            permissions: Set(Json(json!(["*.read", "services.*"]))),
+            built_in: Set(false),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        members::Entity::update_many()
+            .col_expr(members::Column::RoleId, Expr::value("role_custom"))
+            .filter(members::Column::UserId.eq(&team.member.id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        for refused in [
+            run(&cx, &team.member, CreateCron::new(&service, hourly())).await,
+            run(&cx, &team.member, ChangeCron::new(&made.id)).await,
+            run(&cx, &team.member, RunCron::new(&made.id)).await,
+            run(&cx, &team.member, DeleteCron::new(&made.id)).await,
+        ] {
+            assert!(matches!(refused, Err(Error::Forbidden { .. })), "{refused:?}");
+        }
+        done(run(&cx, &team.admin, CreateCron::new(&service, hourly())).await);
     })
     .await;
 }

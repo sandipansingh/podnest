@@ -150,6 +150,12 @@ async fn first_time(
         }
     };
     let output = Some(output.finish(&hidden));
+    if code.is_some() {
+        // What it left in the background would run beside the next one, and nobody could stop it.
+        if let Err(error) = place.stop(&run.id).await {
+            tracing::warn!("what the run {} left behind could not be stopped: {error}", run.id);
+        }
+    }
     Ok(Some(match code {
         Some(0) => Ended { state: CronState::Done, exit_code: Some(0), message: None, output },
         Some(code) => {
