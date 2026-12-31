@@ -265,39 +265,47 @@ pub(super) async fn check(
 
 async fn settle(host: &dyn Host, found: &Found, version: &Version, end: Instant) -> Result<()> {
     let mut good_since: Option<Instant> = None;
-    let mut before = BTreeMap::new();
+    let mut before: BTreeMap<&String, u32> = BTreeMap::new();
+    // One that crashes again and again may be running just when the time is over.
+    let mut crashed = None;
     loop {
-        let mut waits = None;
-        let mut crashes = BTreeMap::new();
+        let mut unhealthy = None;
+        let mut steady = !before.is_empty();
         for name in version.project.services.keys() {
             let container = container_name(&found.service.id, name);
-            if let Now::Waits(why) = look(host, version, name, &container).await? {
-                waits = Some((name, container.clone(), why));
+            let now = look(host, version, name, &container).await?;
+            let state = host.state(&container).await?;
+            let restarts = state.map(|state| state.restarts).unwrap_or_default();
+            let again = before.insert(name, restarts).is_some_and(|last| last != restarts);
+            if again || now == Now::Waits(Waits::Crashed) {
+                crashed = Some((name, container));
+                steady = false;
+            } else if now == Now::Waits(Waits::Unhealthy) {
+                unhealthy = Some(name);
+                steady = false;
             }
-            let restarts = host.state(&container).await?.map(|state| state.restarts);
-            crashes.insert(name, restarts);
         }
-        if waits.is_some() || crashes != before {
+        if !steady {
             good_since = None;
         }
-        before = crashes;
         let since = *good_since.get_or_insert_with(Instant::now);
-        if waits.is_none() && since.elapsed() >= STEADY {
+        if steady && since.elapsed() >= STEADY {
             return Ok(());
         }
         if Instant::now() >= end {
-            let seconds = version.settings.timeout_seconds;
-            return Err(match waits {
-                Some((name, container, Waits::Crashed)) => match host.state(&container).await? {
+            break Err(match (crashed, unhealthy) {
+                (Some((name, container)), _) => match host.state(&container).await? {
                     Some(state) => {
                         about(name, explain_crash(host, &state, version.settings.memory_mb).await)
                     }
                     None => Error::conflict(format!("The container of {name} is gone.")),
                 },
-                Some((name, ..)) => {
+                (None, Some(name)) => {
+                    let seconds = version.settings.timeout_seconds;
                     Error::conflict(format!("{name} was not healthy within {seconds} seconds."))
                 }
-                None => Error::conflict(format!("Something kept crashing for {seconds} seconds.")),
+                // Everything works, but there was no time left to be sure.
+                (None, None) => return Ok(()),
             });
         }
         sleep(LOOK_EVERY).await;
