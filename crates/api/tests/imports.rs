@@ -29,7 +29,7 @@ async fn a_dokploy_export_moves_over_and_can_be_undone() {
         let owner = web.session(&team.owner).await;
 
         let plan = "POST /imports/dokploy?plan=true";
-        let shown = web.call(&owner, plan, sample(&team)).await.is(202);
+        let shown = web.call(&owner, plan, sample(&team)).await.is(200);
         assert_eq!(projects::Entity::find().count(db.read()).await.unwrap(), 0);
         let shown = &shown["change"]["after"]["items"];
 

@@ -1287,6 +1287,33 @@
         ],
         "type": "string"
       },
+      "DokployExport": {
+        "properties": {
+          "export": {
+            "description": "What is in the `.dokploy` file, as text or as JSON"
+          },
+          "passphrase": {
+            "description": "The one that was chosen when the file was made",
+            "type": "string"
+          },
+          "server_id": {
+            "description": "Where the services will run. Empty means the server Podnest is on.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id",
+          "export",
+          "passphrase"
+        ],
+        "type": "object"
+      },
       "Domain": {
         "properties": {
           "access_rules": {},
@@ -2073,48 +2100,83 @@
       },
       "Import": {
         "properties": {
-          "found": {
+          "from": {
+            "description": "The platform, such as `Dokploy`",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "items": {
             "items": {
               "$ref": "#/components/schemas/ImportItem"
             },
             "type": "array"
           },
-          "id": {
-            "type": "string"
-          },
           "state": {
+            "description": "`waiting` until a person approves it, `done`, or `undone`",
             "type": "string"
           }
         },
         "required": [
           "id",
           "state",
-          "found"
+          "from",
+          "items"
         ],
         "type": "object"
       },
       "ImportItem": {
+        "description": "One thing that was found, with what is different here.",
         "properties": {
-          "kind": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "note": {
+          "address": {
+            "description": "Its host name for other services in the same environment",
             "type": [
               "string",
               "null"
             ]
           },
+          "env_vars": {
+            "description": "Only the names",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "`project`, `environment`, `app`, `database` or `compose`",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "project": {
+            "type": "string"
+          },
           "state": {
+            "description": "`new` or `left_out`",
             "type": "string"
           }
         },
         "required": [
           "kind",
           "name",
-          "state"
+          "project",
+          "state",
+          "env_vars",
+          "notes"
         ],
         "type": "object"
       },
@@ -10509,7 +10571,8 @@
     },
     "/imports/dokploy": {
       "post": {
-        "operationId": "post_imports_dokploy",
+        "description": "Creates the project of an export with its environments, apps and databases. Nothing is deployed.\nWith `plan=true` it only shows what it would create and what cannot come over.",
+        "operationId": "import_from_dokploy",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -10525,7 +10588,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NewImport"
+                "$ref": "#/components/schemas/DokployExport"
               }
             }
           },
@@ -10536,26 +10599,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -10603,12 +10650,13 @@
           }
         },
         "summary": "Move over from Dokploy",
-        "x-podnest-planned": true
+        "x-podnest-action": "imports.run",
+        "x-podnest-permission": "projects.create"
       }
     },
     "/imports/{id}": {
       "get": {
-        "operationId": "get_imports_id",
+        "operationId": "read_import",
         "parameters": [
           {
             "in": "path",
@@ -10627,12 +10675,10 @@
                   "$ref": "#/components/schemas/Import"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "How far it is",
-        "x-podnest-planned": true
+        "summary": "What an import created and what it left out"
       }
     },
     "/invites": {

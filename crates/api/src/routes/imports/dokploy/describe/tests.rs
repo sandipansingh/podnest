@@ -128,6 +128,7 @@ fn a_login_in_the_address_is_taken_out() {
         ("https://a:b@git.example.com/x.git", "https://git.example.com/x.git"),
         ("http://t@git.example.com/x@y", "http://git.example.com/x@y"),
         ("https://a:p@ss@git.example.com", "https://git.example.com"),
+        ("ssh://git:secret@example.com:22/x", "ssh://git@example.com:22/x"),
     ] {
         assert_eq!(without_login(address), (clean.to_owned(), true), "{address}");
     }

@@ -1,8 +1,8 @@
 //! Moving over from Dokploy, with the file that its project export gives.
 //!
 //! The file format and how env vars refer to each other are taken over from Dokploy
-//! (<https://github.com/Dokploy/dokploy>, Apache License 2.0, see THIRD_PARTY.md) and rewritten in
-//! Rust.
+//! (<https://github.com/Dokploy/dokploy>, Copyright 2026-present Dokploy Technology, Inc., Apache
+//! License 2.0, see THIRD_PARTY.md) and rewritten in Rust.
 
 mod bundle;
 mod describe;

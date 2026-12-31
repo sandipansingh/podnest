@@ -9,9 +9,8 @@ use regex::{Captures, Regex};
 /// The pattern of `dotenv`, so that every text is read exactly as Dokploy reads it.
 static LINE: LazyLock<Regex> = LazyLock::new(|| {
     let value = r#"\s*'(?:\\'|[^'])*'|\s*"(?:\\"|[^"])*"|\s*`(?:\\`|[^`])*`|[^#\r\n]+"#;
-    let line = format!(
-        r"(?m)^\s*(?:export\s+)?([A-Za-z0-9_.-]+)(?:\s*=\s*?|:\s+?)({value})?\s*(?:#.*)?$"
-    );
+    let line =
+        format!(r"(?m)^\s*(?:export\s+)?([A-Za-z0-9_.-]+)(?:\s*=\s*?|:\s+?)({value})?\s*(?:#.*)?$");
     Regex::new(&line).expect("the pattern is right")
 });
 static REFERENCE: LazyLock<Regex> =
@@ -135,8 +134,7 @@ mod tests {
         let own = "SECRET=s\nA=${{project.NAME}}-${{environment.HOST}}\nB=${{A}}\nC=${{project.X}}\n\
                    D=${{vault.x}}\nE=${{project.TRICK}}\nF=$${{NOPE\nG=${{NOPE}}";
         let (vars, notes) = Env::read(Some(own)).resolve(&project, &environment);
-        let vars: Vec<_> =
-            vars.iter().map(|var| (var.name.as_str(), var.value.expose())).collect();
+        let vars: Vec<_> = vars.iter().map(|var| (var.name.as_str(), var.value.expose())).collect();
         let expected = [
             ("SECRET", "s"),
             ("A", "shop-db"),

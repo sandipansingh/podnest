@@ -241,7 +241,8 @@ fn app(row: &Row, notes: &mut Vec<String>) -> What {
         notes.push("Previews of pull requests are not switched on.".into());
     }
     if row.0.iter().any(|(name, value)| name.ends_with("Swarm") && !value.is_null()) {
-        notes.push("Its Docker Swarm settings, such as health checks, are not brought over.".into());
+        notes
+            .push("Its Docker Swarm settings, such as health checks, are not brought over.".into());
     }
     if from_image && (row.text("username").is_some() || row.text("password").is_some()) {
         notes.push("Its image needs a login. Connect the registry before the first deploy.".into());
@@ -334,21 +335,27 @@ fn source(row: &Row, notes: &mut Vec<String>) -> Option<SourceSpec> {
         let tags = row.texts("triggerTags");
         source.tag_pattern = Some(tags.first().cloned().unwrap_or_else(|| "*".into()));
         if tags.len() > 1 {
-            notes.push("Several tag patterns deployed it. Only the first one is brought over.".into());
+            notes.push(
+                "Several tag patterns deployed it. Only the first one is brought over.".into(),
+            );
         }
     }
     Some(source)
 }
 
-/// `https://name:token@host/…` without the login, and whether there was one.
+/// `https://name:token@host/…` without the login, and whether there was one. An SSH address keeps
+/// its user name, which is needed and no secret.
 fn without_login(address: &str) -> (String, bool) {
-    let web = ["https://", "http://"].into_iter().find(|start| address.starts_with(start));
-    let Some(start) = web else { return (address.to_owned(), false) };
-    let rest = &address[start.len()..];
-    let end = rest.find('/').unwrap_or(rest.len());
-    match rest[..end].rfind('@') {
-        Some(at) => (format!("{start}{}", &rest[at + 1..]), true),
-        None => (address.to_owned(), false),
+    let Some((scheme, rest)) = address.split_once("://") else {
+        return (address.to_owned(), false);
+    };
+    let (login, host) = rest[..rest.find('/').unwrap_or(rest.len())]
+        .rsplit_once('@')
+        .map_or(("", rest), |(login, _)| (login, &rest[login.len() + 1..]));
+    match login.split_once(':') {
+        Some((user, _)) if scheme == "ssh" => (format!("ssh://{user}@{host}"), true),
+        None if scheme == "ssh" => (address.to_owned(), false),
+        _ => (format!("{scheme}://{host}"), !login.is_empty()),
     }
 }
 
@@ -382,7 +389,9 @@ fn build(row: &Row, source: Option<&mut SourceSpec>, notes: &mut Vec<String>) ->
             let file = folder_in_repo(Some(&format!("{root}/{written}")));
             let context = match row.text("dockerContextPath") {
                 Some(path) => folder_in_repo(Some(path)),
-                None => file.rsplit_once('/').map(|(folder, _)| folder.to_owned()).unwrap_or_default(),
+                None => {
+                    file.rsplit_once('/').map(|(folder, _)| folder.to_owned()).unwrap_or_default()
+                }
             };
             let inside = match context.as_str() {
                 "" => Some(file.as_str()),

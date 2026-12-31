@@ -144,8 +144,7 @@ mod tests {
         scrypt::scrypt(PASSPHRASE.as_bytes(), b"salt", &params, &mut key).unwrap();
         let payload = Payload { msg: &packed, aad: b"dokploy-project-export:1" };
         let nonce = Nonce::try_from(&[0; 12][..]).unwrap();
-        let mut sealed =
-            Aes256Gcm::new_from_slice(&key).unwrap().encrypt(&nonce, payload).unwrap();
+        let mut sealed = Aes256Gcm::new_from_slice(&key).unwrap().encrypt(&nonce, payload).unwrap();
         let tag = sealed.split_off(sealed.len() - 16);
         let mut file = sample();
         file["kdf"]["salt"] = BASE64_STANDARD.encode(b"salt").into();
