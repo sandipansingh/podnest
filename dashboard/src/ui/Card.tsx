@@ -115,7 +115,7 @@ export function Checklist(props: {
   return (
     <Section title={props.title} actions={props.close}>
       <Meter
-        label="Steps"
+        label="In any order"
         part={done / props.steps.length}
         text={`${done} of ${props.steps.length} done`}
       />
