@@ -61,7 +61,7 @@ export function DeletePart(props: {
             <p>{props.what}</p>
             <p className="text-muted">You can bring it back for 7 days.</p>
           </div>
-          <Button look="plain" onClick={props.onClick}>
+          <Button look="danger" onClick={props.onClick}>
             {props.action}
           </Button>
         </div>

@@ -273,7 +273,7 @@ function NewForm({ project, environments }: { project: Project; environments: En
         <Problem error={error} fields={[...shown, ...settings]} />
         <div className="flex flex-wrap gap-2">
           {mayDeploy && (
-            <Button type="submit" disabled={create.isPending}>
+            <Button look="go" type="submit" disabled={create.isPending}>
               Create and deploy
             </Button>
           )}

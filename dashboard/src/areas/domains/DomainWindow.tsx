@@ -29,6 +29,7 @@ function RemoveDomain({ app, domain, close }: Omit<Props, 'what'>) {
   })
   return (
     <Confirm
+      look="danger"
       title={`Remove ${domain.host}?`}
       action="Remove domain"
       pending={remove.isPending}

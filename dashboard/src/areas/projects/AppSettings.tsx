@@ -130,6 +130,7 @@ function Delete({ app }: { app: Service }) {
       />
       {open && (
         <Confirm
+          look="danger"
           title={`Delete the app ${app.name}?`}
           action="Delete app"
           pending={remove.isPending}
