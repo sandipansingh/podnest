@@ -7,9 +7,12 @@ use std::time::Duration;
 
 use podnest_actions::{
     LOCAL_SERVER,
-    areas::templates::{
-        Definition, DeleteTemplateService, InstallTemplate, RestoreTemplateService,
-        TemplateSettings, UpdateTemplateService, template_id,
+    areas::{
+        deploys::CancelDeploy,
+        templates::{
+            Definition, DeleteTemplateService, InstallTemplate, RestoreTemplateService,
+            TemplateSettings, UpdateTemplateService, template_id,
+        },
     },
 };
 use podnest_db::{
@@ -120,6 +123,10 @@ impl<'a> Blog<'a> {
         assert_eq!(runs(&format!("copy-{}", self.id)), None);
     }
 
+    async fn is_over(&self) -> bool {
+        TemplateSettings::of(&self.service().await).unwrap().update.is_none()
+    }
+
     fn docker_volumes(&self) -> String {
         let label = format!("label=dev.podnest.environment={}", self.world.environment);
         docker(&["volume", "ls", "-q", "--filter", &label])
@@ -214,6 +221,11 @@ fn an_install_that_does_not_work_can_be_tried_again() {
 
 /// Waits until the new version has changed the data, and stops `engine` right there.
 async fn crash(world: &World, id: &str) {
+    until_changed(world, id).await;
+    world.work.kill();
+}
+
+async fn until_changed(world: &World, id: &str) {
     let app = format!("{id}-app");
     world.work.look().await.unwrap();
     for _ in 0..600 {
@@ -226,7 +238,6 @@ async fn crash(world: &World, id: &str) {
                 .status
                 .success();
         if found {
-            world.work.kill();
             return;
         }
         sleep(Duration::from_millis(50)).await;
@@ -304,6 +315,29 @@ fn an_update_nobody_works_on_goes_back() {
     });
 }
 
+#[test]
+fn a_canceled_update_goes_back() {
+    run(async {
+        let world = World::new().await;
+        let blog = Blog::install(&world, &self::blog("1", WORKS, DATA)).await;
+        world.finish().await;
+        blog.update(&self::blog("2", WORKS, DATA)).await;
+        until_changed(&world, &blog.id).await;
+        world.act(CancelDeploy { id: blog.last().await.id }).await;
+        for _ in 0..600 {
+            // The worker hears of it with its next heartbeat.
+            if runs(&format!("{}-app", blog.id)) == Some(true) && blog.is_over().await {
+                break;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(blog.page().await, "1 1");
+        assert_eq!(blog.last().await.state, DeployState::Canceled);
+        assert_eq!(blog.service().await.version.as_deref(), Some("1"));
+        blog.is_tidy().await;
+    });
+}
+
 /// The bin only knows the volumes themselves, so the copies must not wait until it is emptied.
 #[test]
 fn a_service_deleted_during_its_update_leaves_no_copies() {
@@ -325,7 +359,7 @@ fn a_service_deleted_during_its_update_leaves_no_copies() {
         world.work.look().await.unwrap();
         let blog = Blog { world: &world, id: id.clone() };
         for _ in 0..300 {
-            if TemplateSettings::of(&blog.service().await).unwrap().update.is_none() {
+            if blog.is_over().await {
                 break;
             }
             sleep(Duration::from_millis(100)).await;

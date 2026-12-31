@@ -186,7 +186,7 @@ async fn installing_saves_a_version_and_a_job() {
         assert_eq!(vars, [("HOST", false), ("KEY", true), ("MAIL", false), ("URL", true)]);
 
         let deploy = deploys::Entity::find().one(install.cx.db.read()).await.unwrap().unwrap();
-        assert_eq!((deploy.number, deploy.state), (1, DeployState::Canceled));
+        assert_eq!((deploy.number, deploy.state), (1, DeployState::Queued));
         let settings = StackSettings::read(&deploy.settings.0).unwrap();
         assert!(settings.open_ports && !settings.server_folders);
         assert_eq!((settings.web.len(), settings.web[0].port), (1, 80));

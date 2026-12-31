@@ -240,7 +240,7 @@ pub(crate) fn values(env: &DeployEnv) -> BTreeMap<String, Secret> {
     env.iter().map(|(name, value)| (name.clone(), value.value.clone())).collect()
 }
 
-fn stopped() -> Error {
+pub(crate) fn stopped() -> Error {
     Error::conflict("The deploy was stopped.")
 }
 

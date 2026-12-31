@@ -42,9 +42,10 @@ inventory::submit! {
         name: START,
         run: |engine, job, stop| Box::pin(async move {
             tokio::select! {
-                result = run(&engine, &job) => result,
-                () = stop.cancelled() => Ok(()),
+                result = run(&engine, &job) => return result,
+                () = stop.cancelled() => {}
             }
+            canceled(&engine, &job).await
         }),
     }
 }
@@ -58,12 +59,35 @@ inventory::submit! {
     }
 }
 
+fn text<'j>(job: &'j Job, name: &str) -> Result<&'j str> {
+    job.payload[name].as_str().ok_or_else(|| Error::not_found(START))
+}
+
 async fn run(engine: &Engine, job: &Job) -> Result<()> {
-    let text = |name: &str| job.payload[name].as_str().ok_or_else(|| Error::not_found(START));
-    let (service_id, deploy_id) = (text("service_id")?, text("deploy_id")?);
+    let (service_id, deploy_id) = (text(job, "service_id")?, text(job, "deploy_id")?);
     let _lock = compose::lock(service_id).await;
     let Some(start) = Start::find(engine, service_id, deploy_id).await? else { return Ok(()) };
-    start.run(text("version")?).await
+    start.run(text(job, "version")?).await
+}
+
+/// A person canceled the deploy. What ran before runs again.
+async fn canceled(engine: &Engine, job: &Job) -> Result<()> {
+    let (service_id, deploy_id) = (text(job, "service_id")?, text(job, "deploy_id")?);
+    let _lock = compose::lock(service_id).await;
+    let Some(mut start) = Start::find(engine, service_id, deploy_id).await? else { return Ok(()) };
+    if start.deploy.state != DeployState::Canceled {
+        // Another worker has the job now, and goes on with it.
+        return Ok(());
+    }
+    let Some(live) = start.found.service.live_deploy_id.clone() else {
+        return compose::stop(engine, service_id).await;
+    };
+    if start.settings.update.as_ref().is_some_and(|mark| !mark.over) {
+        return start.go_back(&live).await;
+    }
+    // The new version never ran, or is taken back already.
+    start.end(None).await?;
+    compose::up(engine, service_id, &live).await
 }
 
 /// One start of one version. The caller holds `compose::lock`.
@@ -107,7 +131,7 @@ impl<'a> Start<'a> {
             return self.end(None).await;
         }
         let again = mark.is_some();
-        if again && self.deploy.state == DeployState::Failed {
+        if again && matches!(self.deploy.state, DeployState::Failed | DeployState::Canceled) {
             return self.go_back(&live).await;
         }
         if let Err(error) = self.prepare(again, version).await {
@@ -260,6 +284,11 @@ impl<'a> Start<'a> {
 
     async fn fail(&self, error: &Error) -> Result<()> {
         let tx = self.engine.cx.db.begin_write().await?;
+        let now = deploys::Entity::find_by_id(&self.deploy.id).one(&*tx).await?;
+        if now.is_none_or(|now| now.state == DeployState::Canceled) {
+            // A person stopped it, and that is what they should read.
+            return Ok(());
+        }
         let mut row = self.deploy.clone().into_active_model();
         row.state = Set(DeployState::Failed);
         row.reason = Set(Some(error.public_message()));
@@ -310,7 +339,7 @@ async fn take_back(engine: &Engine, service_id: &str, mark: &UpdateMark) -> Resu
     }
     match start.found.service.live_deploy_id.clone() {
         Some(live) if live != mark.deploy_id && !mark.over => {
-            if start.deploy.state != DeployState::Failed {
+            if !matches!(start.deploy.state, DeployState::Failed | DeployState::Canceled) {
                 start.fail(&Error::conflict("Podnest was interrupted during the update.")).await?;
             }
             start.go_back(&live).await

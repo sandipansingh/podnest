@@ -26,6 +26,7 @@ use podnest_actions::areas::{
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
+    WriteTx,
     entities::{deploys, volumes},
     kinds::{DeployState, ServiceKind},
     sea_orm::{
@@ -40,7 +41,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Engine,
     deploy::{
-        advance, find, log,
+        advance, find, log, stopped,
         switch::{self, Who},
         until, values,
     },
@@ -251,9 +252,19 @@ pub async fn up(engine: &Engine, service_id: &str, version_id: &str) -> Result<(
         if result.is_ok() {
             change.ready_at = Set(Some(engine.cx.clock.now_ms()));
         }
-        save(engine, change).await?;
+        let tx = engine.cx.db.begin_write().await?;
+        if version_state(&tx, version_id).await? == Some(DeployState::Canceled) {
+            // A person was faster. What they chose stays.
+            return Err(stopped());
+        }
+        change.update(&*tx).await?;
+        tx.commit().await?;
     }
     result
+}
+
+async fn version_state(tx: &WriteTx, id: &str) -> Result<Option<DeployState>> {
+    Ok(deploys::Entity::find_by_id(id).one(&**tx).await?.map(|row| row.state))
 }
 
 /// Leads visitors to a version that `up` started. The caller holds `lock`.

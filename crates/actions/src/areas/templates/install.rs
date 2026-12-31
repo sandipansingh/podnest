@@ -2,10 +2,12 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, Secret, clean_name, new_id, secret::for_sealing};
 use podnest_db::{
     WriteTx,
-    entities::{servers, services},
-    kinds::{JobState, ScopeType, ServiceKind},
+    entities::{deploys, jobs, servers, services},
+    kinds::{DeployState, JobState, ScopeType, ServiceKind},
     queue::{self, JobKind, NewJob},
-    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
+    },
     values::Json,
 };
 use serde::{Deserialize, Serialize};
@@ -20,6 +22,7 @@ use crate::{
     Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo,
     areas::{
         compose::{for_sealing_map, save_version},
+        deploys::deploy_group,
         env_vars::CreateEnvVar,
         environments::Place,
         services::{Found, free_slug},
@@ -192,7 +195,7 @@ impl Action for InstallTemplate {
     }
 }
 
-/// Lets `engine` start a saved version.
+/// Lets `engine` start a saved version. It is a deploy like any other, so it can also be canceled.
 pub(super) async fn start(
     cx: &Cx,
     tx: &WriteTx,
@@ -200,6 +203,13 @@ pub(super) async fn start(
     version_id: &str,
     version: &str,
 ) -> Result<()> {
+    let queued = deploys::ActiveModel {
+        id: Set(version_id.to_owned()),
+        state: Set(DeployState::Queued),
+        reason: Set(None),
+        ..Default::default()
+    };
+    queued.update(&**tx).await?;
     let job = NewJob {
         kind: JobKind::Update,
         payload: json!({
@@ -209,25 +219,17 @@ pub(super) async fn start(
             "version": version,
         }),
         server_id: service.server_id.clone(),
-        group_key: Some(group(&service.id)),
+        group_key: Some(deploy_group(&service.id)),
         run_at_ms: cx.clock.now_ms(),
     };
     queue::enqueue(tx, job).await?;
     Ok(())
 }
 
-fn group(service_id: &str) -> String {
-    format!("templates:{service_id}")
-}
-
 /// Whether a version is being started, or waits for it.
-pub async fn is_busy(
-    db: &impl podnest_db::sea_orm::ConnectionTrait,
-    service_id: &str,
-) -> Result<bool> {
-    use podnest_db::entities::jobs;
+pub async fn is_busy(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
     let job = jobs::Entity::find()
-        .filter(jobs::Column::GroupKey.eq(group(service_id)))
+        .filter(jobs::Column::GroupKey.eq(deploy_group(service_id)))
         .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
         .one(db)
         .await?;

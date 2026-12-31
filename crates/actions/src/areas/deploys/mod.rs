@@ -347,7 +347,7 @@ async fn find(tx: &WriteTx, id: &str) -> Result<(deploys::Model, Found)> {
 }
 
 /// Deploys of one service are built one after the other.
-fn deploy_group(service_id: &str) -> String {
+pub(crate) fn deploy_group(service_id: &str) -> String {
     format!("deploy:{service_id}")
 }
 
