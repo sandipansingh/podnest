@@ -123,7 +123,7 @@ function LogoField({ logo, mayEdit, error, choose }: LogoProps) {
             onChange={read}
             aria-invalid={wrong !== undefined}
             aria-describedby={`${id}-note`}
-            className="max-w-full"
+            className="max-w-full file:mr-3 file:cursor-pointer file:rounded-sm file:border file:border-solid file:border-line-strong file:px-3 file:py-1.5 file:font-medium"
           />
           {logo && (
             <Button look="plain" onClick={() => choose(null)}>
