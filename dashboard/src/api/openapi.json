@@ -751,6 +751,22 @@
         ],
         "type": "object"
       },
+      "BackupStoreCheck": {
+        "properties": {
+          "finished": {
+            "description": "`false` if the place has not answered after 15 seconds",
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "finished"
+        ],
+        "type": "object"
+      },
       "BackupStoreField": {
         "properties": {
           "name": {
@@ -1208,6 +1224,39 @@
             "required": [
               "text",
               "steps"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
+      "Changed_BackupStoreCheck": {
+        "allOf": [
+          {
+            "properties": {
+              "finished": {
+                "description": "`false` if the place has not answered after 15 seconds",
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "finished"
             ],
             "type": "object"
           },
@@ -16457,6 +16506,89 @@
         },
         "summary": "Change a place for backups",
         "x-podnest-action": "backups.stores.change",
+        "x-podnest-permission": "backups.update"
+      }
+    },
+    "/backup-stores/{id}/check": {
+      "post": {
+        "description": "Writes a small file there, reads it and removes it. If that does not work, the error says why.",
+        "operationId": "check_backup_store",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_BackupStoreCheck"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Try a place for backups",
+        "x-podnest-action": "backups.stores.check",
         "x-podnest-permission": "backups.update"
       }
     },
