@@ -179,6 +179,11 @@ impl Follower {
         self.tunnel.tls()
     }
 
+    /// Whether the program is connected now. Asks only this server.
+    pub async fn state(&self) -> Result<TunnelState> {
+        self.tunnel.state().await
+    }
+
     /// Compares what a person wants with what is there, and corrects it. What Cloudflare refuses
     /// is in the status, and is tried again at the next look.
     pub async fn look(&self, cx: &Cx) -> Result<Status> {

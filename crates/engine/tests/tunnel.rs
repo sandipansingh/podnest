@@ -724,6 +724,14 @@ async fn open_alerts(cx: &Cx) -> usize {
     open.all(cx.db.read()).await.unwrap().len()
 }
 
+async fn until(wanted: TunnelState, state: &impl AsyncFn() -> TunnelState) {
+    let start = Instant::now();
+    while state().await != wanted {
+        assert!(start.elapsed() < Duration::from_secs(30), "it is not {wanted:?}");
+        sleep(Duration::from_millis(100)).await;
+    }
+}
+
 /// The whole program: a person switches the tunnel, and visitors come through it.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_program_starts_and_stops_the_tunnel() {
@@ -773,6 +781,18 @@ async fn the_program_starts_and_stops_the_tunnel() {
         assert!(status.is_used && status.state == TunnelState::Connected, "{status:?}");
         // No dashboard runs here, so Caddy's answer is that it cannot reach it.
         assert_eq!(world.edge.visit("panel.shop.test", "/", &[]).await.status, 502);
+
+        // It loses its connection. Podnest says soon that it is back.
+        world.edge.refuse(Some(b"one"));
+        docker(&["restart", "-t", "0", &world.container()]);
+        let later = Work::new(engine.clone());
+        later.look().await.unwrap();
+        let state = async || tunnel::status(cx.db.read()).await.unwrap().state;
+        until(TunnelState::Connecting, &state).await;
+        world.edge.refuse(None);
+        docker(&["restart", "-t", "0", &world.container()]);
+        until(TunnelState::Connected, &state).await;
+        later.kill();
 
         // A new token that is wrong changes nothing for the visitors.
         switch_on(&cx, &team, "wrong").await;
