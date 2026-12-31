@@ -35,4 +35,5 @@ real load on one test machine, not on a real server.
   limit. A chat bot needs one copy, or it answers twice.
 - Not for apps with volumes, config files, server folders or ports of the server.
 - A new version goes live only if all copies work. Previews always have one.
-- Logs and the terminal show the first copy.
+- The live log shows the first copy. After version 0.1.5-preview.4, choose another one under **Copy**.
+- Each copy is a container of its own. The terminal lets you choose which one to open.
