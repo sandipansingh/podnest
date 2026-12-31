@@ -19,7 +19,10 @@ use serde_json::json;
 
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo,
-    areas::crons::{IN_DATABASE, IN_SERVICE},
+    areas::{
+        crons::{IN_DATABASE, IN_SERVICE},
+        site_rules::ChangeSiteRules,
+    },
     register_action,
 };
 
@@ -68,6 +71,9 @@ impl RunImport {
         }
         if crons.any(|service| matches!(service.what, What::Database { .. })) {
             needs.push(IN_DATABASE);
+        }
+        if services().any(|service| service.rules != FoundRules::default()) {
+            needs.push(ChangeSiteRules::PERMISSION);
         }
         let vars = projects.iter().any(|project| !project.env.is_empty())
             || environments().any(|environment| !environment.env.is_empty())
@@ -139,6 +145,7 @@ impl Action for RunImport {
 
     fn hidden(&self) -> Vec<(&'static str, Secret)> {
         let mut vars = Vec::new();
+        let mut pages = Vec::new();
         let mut add = |place: &str, env: &[FoundVar]| {
             vars.extend(
                 env.iter().map(|var| format!("{place}: {}={}", var.name, var.value.expose())),
@@ -150,11 +157,19 @@ impl Action for RunImport {
                 let place = format!("{} / {}", project.name, environment.name);
                 add(&place, &environment.env);
                 for service in &environment.services {
-                    add(&format!("{place} / {}", service.name), &service.env);
+                    let place = format!("{place} / {}", service.name);
+                    add(&place, &service.env);
+                    let own = service.rules.pages.iter();
+                    pages.extend(own.map(|(status, page)| format!("{place}: {status}: {page}")));
                 }
             }
         }
-        if vars.is_empty() { Vec::new() } else { vec![("env_vars", vars.join("\n").into())] }
+        // A page can hold a script, and the record only names it.
+        [("env_vars", vars), ("pages", pages)]
+            .into_iter()
+            .filter(|(_, lines)| !lines.is_empty())
+            .map(|(name, lines)| (name, lines.join("\n").into()))
+            .collect()
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Imported, Undo)> {

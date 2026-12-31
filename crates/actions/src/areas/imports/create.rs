@@ -13,7 +13,9 @@ use podnest_db::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{FoundEnvironment, FoundProject, FoundService, FoundVar, MountKind, RunImport, What};
+use super::{
+    FoundEnvironment, FoundProject, FoundRules, FoundService, FoundVar, MountKind, RunImport, What,
+};
 use crate::{
     Action, Cx,
     areas::{
@@ -25,6 +27,7 @@ use crate::{
         gate,
         projects::CreateProject,
         services::{CreateService, SourceSpec},
+        site_rules::ChangeSiteRules,
         teams::limits,
     },
 };
@@ -58,7 +61,18 @@ pub struct Item {
     /// All of them and all of each command, because whoever approves this has to see what may run.
     /// Notes can be cut.
     pub scheduled_jobs: Vec<ShownJob>,
+    /// Also whole, because it decides who gets in and what they get.
+    pub site_rules: Option<ShownRules>,
     pub notes: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ShownRules {
+    pub allow_ips: Vec<String>,
+    pub block_ips: Vec<String>,
+    pub headers: BTreeMap<String, String>,
+    /// How many bytes each page has. The page itself is among the hidden values.
+    pub pages: BTreeMap<String, usize>,
 }
 
 #[derive(Debug, Serialize)]
@@ -303,6 +317,7 @@ impl Walk<'_> {
                             .to_owned(),
                     );
                 }
+                self.rules(&id, &found.rules, &mut item).await?;
                 self.crons(&id, &found.crons, &mut item).await?;
                 Ok((Some(id), item))
             }
@@ -479,6 +494,40 @@ impl Walk<'_> {
         if !item.scheduled_jobs.is_empty() {
             item.notes.push("Its scheduled jobs are switched off here.".to_owned());
         }
+        Ok(())
+    }
+
+    async fn rules(&self, service_id: &str, rules: &FoundRules, item: &mut Item) -> Result<()> {
+        if *rules == FoundRules::default() {
+            return Ok(());
+        }
+        let FoundRules { pages, allow_ips, block_ips, headers } = rules.clone();
+        let shown = ShownRules {
+            allow_ips: allow_ips.clone(),
+            block_ips: block_ips.clone(),
+            headers: headers.clone(),
+            pages: pages.iter().map(|(status, page)| (status.clone(), page.len())).collect(),
+        };
+        let change = ChangeSiteRules {
+            pages: Some(pages),
+            allow_ips: Some(allow_ips),
+            block_ips: Some(block_ips),
+            headers: Some(headers),
+            ..ChangeSiteRules::new(service_id)
+        };
+        if let Err(error) = change.preview(self.tx).await {
+            gate::save(self.tx, service_id, true).await?;
+            item.notes.push(format!(
+                "Its rules for visitors are left out. {} So its login gate is on: only people of \
+                 this team can open it.",
+                refusal(error)?
+            ));
+            return Ok(());
+        }
+        if let Some(cx) = self.cx {
+            change.apply(cx, self.tx).await?;
+        }
+        item.site_rules = Some(shown);
         Ok(())
     }
 

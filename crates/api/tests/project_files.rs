@@ -201,3 +201,60 @@ async fn a_project_with_a_database_needs_databases_read() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn who_was_kept_out_of_a_site_is_kept_out_of_the_imported_one() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let project = web.new_project(&owner, &team, "Shop").await;
+        let first = async |line: String| {
+            web.call(&owner, &line, Value::Null).await.is(200)["items"][0]["id"].take()
+        };
+        let production = first(format!("GET /environments?project_id={project}")).await;
+        let new = json!({ "environment_id": production, "kind": "app", "name": "web" });
+        let app = web.call(&owner, "POST /services", new).await.is(200);
+        let rules = json!({
+            "maintenance": true, "pages": { "404": "<h1>Gone</h1>" }, "headers": { "X-Own": "1" },
+            "allow_ips": ["10.0.0.0/8"], "block_ips": ["10.0.0.7"],
+            "login": { "username": "guest", "password": "correct horse" },
+        });
+        let line = format!("PATCH /services/{}/site-rules", app["id"].as_str().unwrap());
+        web.call(&owner, &line, rules).await.is(200);
+
+        let line = format!("GET /projects/{project}/export");
+        let mut file = web.call(&owner, &line, Value::Null).await.is(200);
+        assert!(!file.to_string().contains("$2"), "the hash is in {file}");
+        let import = async |file: &Value| {
+            let new = json!({ "team_id": team.id, "name": "Second", "export": file });
+            let look = web.call(&owner, "POST /projects/import?plan=true", new.clone()).await;
+            let made = web.call(&owner, "POST /projects/import", new).await.is(200);
+            let id = first(format!("GET /services?project_id={}", made["id"].as_str().unwrap()));
+            let id = id.await.as_str().unwrap().to_owned();
+            let read = async |what: &str| {
+                web.call(&owner, &format!("GET /services/{id}/{what}"), Value::Null).await.is(200)
+            };
+            (look.is(200).to_string(), read("site-rules").await, read("login-gate").await)
+        };
+
+        let (look, rules, gate) = import(&file).await;
+        assert!(look.contains("Set a new one"), "{look}");
+        let shown = json!({ "allow_ips": ["10.0.0.0/8"], "block_ips": ["10.0.0.7"],
+            "headers": { "X-Own": "1" }, "pages": { "404": 13 } });
+        assert!(look.contains(&format!("\"site_rules\":{shown}")), "{shown} is not in {look}");
+        let expected = json!({
+            "maintenance": false, "pages": { "404": "<h1>Gone</h1>" }, "headers": { "X-Own": "1" },
+            "allow_ips": ["10.0.0.0/8"], "block_ips": ["10.0.0.7"], "login": null,
+        });
+        assert_eq!((rules, &gate["on"]), (expected, &json!(true)));
+
+        // A person has changed the file. What it cannot do must not open the site.
+        let service = &mut file["environments"][0]["services"][0];
+        service["password"] = json!(false);
+        service["site_rules"]["allow_ips"] = json!(["home"]);
+        let (look, rules, gate) = import(&file).await;
+        assert!(look.contains("Its rules for visitors are left out."), "{look}");
+        assert_eq!((&rules["allow_ips"], &gate["on"]), (&json!([]), &json!(true)));
+    })
+    .await;
+}

@@ -58,6 +58,8 @@ pub struct FoundService {
     pub crons: Vec<CronSpec>,
     /// Visitors had to sign in or give a password there. Then the login gate is on here.
     pub protected: bool,
+    #[serde(default)]
+    pub rules: FoundRules,
     pub notes: Vec<String>,
 }
 
@@ -72,9 +74,20 @@ impl FoundService {
             mounts: Vec::new(),
             crons: Vec::new(),
             protected: false,
+            rules: FoundRules::default(),
             notes: Vec::new(),
         }
     }
+}
+
+/// What an app had for its visitors, as in `site_rules`. If Podnest refuses it, the login gate is on
+/// instead, so that nobody gets in who was kept out.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundRules {
+    pub pages: BTreeMap<String, String>,
+    pub allow_ips: Vec<String>,
+    pub block_ips: Vec<String>,
+    pub headers: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

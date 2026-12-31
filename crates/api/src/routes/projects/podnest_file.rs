@@ -12,9 +12,11 @@ use podnest_actions::areas::{
     environments::Place,
     gate,
     imports::{
-        Found, FoundEnvironment, FoundMount, FoundProject, FoundService, FoundVar, MountKind, What,
+        Found, FoundEnvironment, FoundMount, FoundProject, FoundRules, FoundService, FoundVar,
+        MountKind, What,
     },
     services::{AppSettings, SourceSpec},
+    site_rules,
 };
 use podnest_core::{Error, Result, slug};
 use podnest_db::{
@@ -79,6 +81,13 @@ pub struct FileService {
     /// Only people of the team can open it.
     #[serde(default)]
     pub login_gate: bool,
+    /// Visitors need a password, which is not in the file. An import switches the login gate on
+    /// instead.
+    #[serde(default)]
+    pub password: bool,
+    /// Empty if visitors get what the app sends, from everywhere.
+    #[serde(default)]
+    pub site_rules: Option<FileRules>,
     #[serde(default)]
     pub env_vars: Vec<FileVar>,
     #[serde(default)]
@@ -119,6 +128,19 @@ pub enum FileKind {
 pub struct FileVolume {
     pub name: String,
     pub path: String,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct FileRules {
+    /// HTML by the status it is for, such as `404`, or `5xx` or `maintenance`.
+    #[serde(default)]
+    pub pages: BTreeMap<String, String>,
+    #[serde(default)]
+    pub allow_ips: Vec<String>,
+    #[serde(default)]
+    pub block_ips: Vec<String>,
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -217,7 +239,13 @@ async fn write_service(
         run_if_missed: row.run_if_missed,
         limit_minutes: row.limit_minutes,
     };
+    let rules = site_rules::read(db, id).await?;
+    let site_rules::Shown { pages, allow_ips, block_ips, headers, .. } = rules.clone();
+    let without = site_rules::Shown { maintenance: false, login: None, ..rules.clone() };
+    let any = without != site_rules::Shown::default();
     Ok(FileService {
+        password: rules.login.is_some(),
+        site_rules: any.then_some(FileRules { pages, allow_ips, block_ips, headers }),
         what: write_kind(db, &service).await?,
         login_gate: gate::is_on(db, id).await?,
         env_vars: write_vars(state, db, ScopeType::Service, id).await?,
@@ -362,6 +390,11 @@ fn read_service(service: FileService) -> Result<FoundService> {
             What::LeftOut { kind: kind.to_owned(), reason }
         }
     };
+    if service.password {
+        let text = "The password of its site is not in the file. Set a new one, or keep the login \
+                    gate.";
+        notes.push(text.to_owned());
+    }
     let env = read_vars(service.env_vars, &mut notes);
     // The one of a database is made with it.
     let mounts = if matches!(what, What::App { .. }) { service.volumes } else { Vec::new() };
@@ -380,7 +413,11 @@ fn read_service(service: FileService) -> Result<FoundService> {
             .map(|one| FoundMount { path: one.path, what: MountKind::Volume { name: one.name } })
             .collect(),
         crons: service.cron_jobs.into_iter().map(cron).collect(),
-        protected: service.login_gate,
+        protected: service.login_gate || service.password,
+        rules: service.site_rules.map_or_else(FoundRules::default, |rules| {
+            let FileRules { pages, allow_ips, block_ips, headers } = rules;
+            FoundRules { pages, allow_ips, block_ips, headers }
+        }),
         notes,
         ..FoundService::new(service.name, what)
     })
