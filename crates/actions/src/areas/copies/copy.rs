@@ -25,6 +25,7 @@ use crate::{
         env_vars::{open, place},
         gate,
         services::free_slug,
+        site_rules,
     },
 };
 
@@ -166,8 +167,9 @@ impl Copy {
         })
         .exec_without_returning(&**tx)
         .await?;
-        // Without it, everyone could open the copy of an app that asks for a sign-in.
+        // Without these, everyone could open the copy of an app that keeps people out.
         gate::save(tx, id, gate::is_on(&**tx, &old.id).await?).await?;
+        site_rules::copy(cx, tx, &old.id, id).await?;
         self.scope(tx, ScopeType::Service, &old.id, id).await?;
         copy_source(tx, &old.id, id).await?;
         copy_volumes(tx, &old.id, id).await?;

@@ -15,7 +15,7 @@ import {
 } from '../connections/form'
 import { ProviderFields } from '../connections/ProviderFields'
 import { useRefresh } from '../projects/data'
-import { type Choice, choiceOf, describeEvents, eventsOf, eventsToTick } from './alerts'
+import { type Choice, choiceOf, describeEvents, eventsOf, eventsToTick } from './alert'
 import { useAlertPlaces, useNotifiers } from './data'
 import { Buttons, Tabs } from './parts'
 

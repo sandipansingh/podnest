@@ -153,7 +153,7 @@ async fn runs(project: &'static str, engines: &[&str]) {
         let service = services::Entity::find_by_id(&row.service_id).one(db).await.unwrap().unwrap();
         let engine =
             podnest_integrations::open::<dyn DatabaseEngine>(&row.engine, Default::default());
-        let spec = database_area::spec(&service, &row, "", Secret::from(PASSWORD)).unwrap();
+        let spec = database_area::spec(&service, &row, "", Secret::from(PASSWORD), None).unwrap();
         // It signs in as the person's user and reads the person's database.
         let mut args = vec!["exec".to_owned(), "-T".to_owned(), service.slug];
         args.extend(engine.unwrap().check(&spec));

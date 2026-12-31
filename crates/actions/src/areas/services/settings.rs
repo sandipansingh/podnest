@@ -8,6 +8,8 @@ use utoipa::ToSchema;
 #[serde(default, deny_unknown_fields)]
 pub struct AppSettings {
     pub build: BuildMethod,
+    /// The text of a `git diff`, which changes the code before each build. It is not secret.
+    pub patch: Option<String>,
     /// Replaces the command of the image. It runs in a shell.
     pub start_command: Option<String>,
     /// Runs once in each new version before it goes live, such as database migrations. If it fails,
@@ -22,6 +24,9 @@ pub struct AppSettings {
     /// 1000 is one processor core. Empty means no limit.
     pub cpu_milli: Option<u64>,
 }
+
+/// Every answer with the app holds it, and every deploy keeps a copy.
+const LONGEST_PATCH: usize = 64 * 1024;
 
 /// How the code becomes an image.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -44,6 +49,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             build: BuildMethod::Auto,
+            patch: None,
             start_command: None,
             before_live_command: None,
             port: None,
@@ -94,6 +100,12 @@ impl AppSettings {
         }
         if self.before_live_command.as_deref().is_some_and(|command| command.trim().is_empty()) {
             return Err(wrong("before_live_command", "It is empty. Remove it to run nothing."));
+        }
+        if self.patch.as_deref().is_some_and(|patch| patch.trim().is_empty()) {
+            return Err(wrong("patch", "It is empty. Remove it to change nothing."));
+        }
+        if self.patch.as_ref().is_some_and(|patch| patch.len() > LONGEST_PATCH) {
+            return Err(wrong("patch", "It may have at most 64 KB."));
         }
         if let BuildMethod::Dockerfile { path } | BuildMethod::Static { dir: path } = &self.build {
             super::source::inside("build", path)?;
