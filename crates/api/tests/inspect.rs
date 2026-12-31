@@ -25,7 +25,7 @@ use podnest_core::new_id;
 use podnest_db::{
     Db,
     entities::*,
-    kinds::{ServiceKind, VolumeKind},
+    kinds::{ServerKind, ServiceKind, VolumeKind},
     queue::{self, JobKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
@@ -132,7 +132,7 @@ fn stand_in(web: &Web, status: u16, answers: Vec<(&'static str, Value)>) -> Stan
         if path.ends_with("/files/content") {
             return "<script>alert(1)</script>".into_response();
         }
-        if path.ends_with("/terminal") {
+        if path.ends_with("terminal") {
             let upgrade = request.extensions_mut().remove::<OnUpgrade>().unwrap();
             tokio::spawn(async move {
                 let stream = TokioIo::new(upgrade.await.unwrap());
@@ -382,10 +382,20 @@ async fn terminal(
     headers: &[(&str, &str)],
     origin: Option<&str>,
 ) -> Result<Socket, (u16, String)> {
+    let path = format!("/services/{id}/terminal?container=a%26b&columns=100&rows=0");
+    terminal_at(web, &path, headers, origin).await
+}
+
+async fn terminal_at(
+    web: &Web,
+    path: &str,
+    headers: &[(&str, &str)],
+    origin: Option<&str>,
+) -> Result<Socket, (u16, String)> {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(axum::serve(listener, web.router.clone()).into_future());
-    let path = format!("/api/v1/services/{id}/terminal?container=a%26b&columns=100&rows=0");
+    let path = format!("/api/v1{path}");
     let mut request = format!("ws://{address}{path}").into_client_request().unwrap();
     let own = format!("http://{address}");
     let origin = origin.map(|origin| ("origin", if origin == "own" { &*own } else { origin }));
@@ -499,7 +509,8 @@ async fn after_the_next_check() {
 
 async fn closes(socket: &mut Socket) {
     let closed = async { while let Some(Ok(_)) = socket.next().await {} };
-    timeout(Duration::from_secs(10), closed).await.expect("it is still open");
+    // On a busy machine the clock can jump before the next wait of 15 seconds has begun.
+    timeout(Duration::from_secs(40), closed).await.expect("it is still open");
 }
 
 #[tokio::test]
@@ -582,6 +593,164 @@ async fn a_terminal_does_not_lead_to_folders_of_the_server() {
         assert!(terminal(&web, &app.id, &[("cookie", &owner)], Some("own")).await.is_ok());
         after_the_next_check().await;
         closes(&mut open).await;
+    })
+    .await;
+}
+
+/// Another server, which belongs to a team that is not the first one.
+async fn second_server(web: &Web, team_id: &str) {
+    let tx = web.cx.db.begin_write().await.unwrap();
+    servers::Entity::insert(servers::ActiveModel {
+        id: Set("srv_second".to_owned()),
+        team_id: Set(Some(team_id.to_owned())),
+        name: Set("Second".to_owned()),
+        kind: Set(ServerKind::Ssh),
+        host: Set(Some("192.0.2.1".to_owned())),
+        username: Set(Some("root".to_owned())),
+        roles: Set(podnest_db::values::Json(json!([]))),
+        builds_at_once: Set(1),
+        status: Set("online".to_owned()),
+        ..Default::default()
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_terminal_on_a_server_is_only_for_the_owner_of_the_install() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let other = Team::add(&web.cx, "other").await;
+        second_server(&web, &other.id).await;
+        let stand = stand_in(&web, 200, vec![]);
+        let owner = web.fresh_session(&team.owner).await;
+        let admin = web.fresh_session(&team.admin).await;
+        // Even though the server is theirs, because it has parts of Podnest on it.
+        let stranger = web.fresh_session(&other.owner).await;
+        let key = key(&web, &team).await;
+        let path = "/servers/srv_second/terminal?columns=100&rows=30";
+        let switch = "PUT /servers/srv_second/terminal-access";
+        let state = "GET /servers/srv_second/terminal-access";
+        let open = async |headers: &[(&str, &str)], origin| {
+            terminal_at(&web, path, headers, origin).await.map(drop).map_err(|error| error.0)
+        };
+
+        // It is off until somebody switches it on.
+        assert_eq!(web.call(&owner, state, Value::Null).await.is(200)["on"], false);
+        assert_eq!(open(&[("cookie", &owner)], Some("own")).await, Err(409));
+        let on = json!({ "on": true });
+        web.call(&admin, switch, on.clone()).await.fails(403, "forbidden");
+        web.call(&stranger, switch, on.clone()).await.fails(404, "not_found");
+        web.call(&admin, state, Value::Null).await.fails(403, "forbidden");
+        web.call(&stranger, state, Value::Null).await.fails(404, "not_found");
+        let old = by(&web, &team.owner).await;
+        web.call(&old, switch, on.clone()).await.fails(403, "sign_in_again");
+        web.call(&owner, switch, on).await.is(200);
+        assert_eq!(web.call(&owner, state, Value::Null).await.is(200)["on"], true);
+
+        for (status, headers, origin) in [
+            (401, vec![], Some("own")),
+            (403, vec![("cookie", &*admin)], Some("own")),
+            (404, vec![("cookie", &*stranger)], Some("own")),
+            (409, vec![("authorization", key)], Some("own")),
+            (409, vec![("authorization", key), ("x-podnest-client", "mcp")], None),
+            (403, vec![("cookie", &*owner)], Some("https://shop.example.com")),
+            (403, vec![("cookie", &*owner)], None),
+        ] {
+            assert_eq!(open(&headers, origin).await, Err(status), "{headers:?} {origin:?}");
+        }
+        // A session that was left open somewhere is not enough.
+        let mut socket =
+            terminal_at(&web, path, &[("cookie", &old)], Some("own")).await.expect("it says why");
+        let first = socket.next().await.unwrap().unwrap().into_text().unwrap();
+        assert!(first.contains("sign_in_again"), "{first}");
+        assert!(socket.next().await.unwrap().unwrap().is_close());
+        assert!(
+            stand.asked().is_empty() && records(&web.cx.db, "servers.terminal").await.is_empty()
+        );
+
+        let mut socket =
+            terminal_at(&web, path, &[("cookie", &owner)], Some("own")).await.expect("allowed");
+        socket.send(Message::binary("top-secret")).await.unwrap();
+        assert!(socket.next().await.unwrap().unwrap().is_binary());
+        assert_eq!(stand.asked(), ["/inspect/srv_second/server-terminal?columns=100&rows=30"]);
+        let record = &records(&web.cx.db, "servers.terminal").await[0];
+        assert_eq!(record.actor_id.as_deref(), Some(&*team.owner.id));
+        assert!(!format!("{record:?}").contains("top-secret"));
+
+        // Off ends the open ones too, and an undo does not switch it on again.
+        web.call(&owner, switch, json!({ "on": false })).await.is(200);
+        after_the_next_check().await;
+        closes(&mut socket).await;
+        let off = records(&web.cx.db, "servers.terminal.set").await.pop().unwrap();
+        let undo = format!("POST /audit-events/{}/undo", off.id);
+        assert_ne!(web.call(&owner, &undo, Value::Null).await.status, 200);
+        assert_eq!(web.call(&owner, state, Value::Null).await.is(200)["on"], false);
+    })
+    .await;
+}
+
+/// Whoever has it controls Podnest itself, so a role with some rights is not enough there.
+#[tokio::test]
+async fn a_terminal_on_podnests_own_server_needs_every_right() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        second_server(&web, &team.id).await;
+        let stand = stand_in(&web, 200, vec![]);
+        let tx = web.cx.db.begin_write().await.unwrap();
+        roles::Entity::insert(roles::ActiveModel {
+            id: Set("role_servers".to_owned()),
+            team_id: Set(Some(team.id.clone())),
+            name: Set("Servers".to_owned()),
+            permissions: Set(podnest_db::values::Json(json!(["servers.*"]))),
+            built_in: Set(false),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        members::Entity::update_many()
+            .col_expr(
+                members::Column::RoleId,
+                podnest_db::sea_orm::sea_query::Expr::value("role_servers"),
+            )
+            .filter(members::Column::UserId.eq(&team.member.id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let owner = web.fresh_session(&team.owner).await;
+        let helper = web.fresh_session(&team.member).await;
+        let on = json!({ "on": true });
+        let switch = |server: &str| format!("PUT /servers/{server}/terminal-access");
+        web.call(&helper, &switch("srv_second"), on.clone()).await.is(200);
+        web.call(&helper, &switch(LOCAL_SERVER), on.clone()).await.fails(403, "forbidden");
+        web.call(&owner, &switch(LOCAL_SERVER), on).await.is(200);
+
+        let path = format!("/servers/{LOCAL_SERVER}/terminal");
+        let refused = terminal_at(&web, &path, &[("cookie", &helper)], Some("own")).await;
+        assert_eq!(refused.map(drop).unwrap_err().0, 403);
+        assert!(stand.asked().is_empty());
+        let mut socket =
+            terminal_at(&web, &path, &[("cookie", &owner)], Some("own")).await.expect("allowed");
+        socket.send(Message::binary("x")).await.unwrap();
+        assert!(socket.next().await.unwrap().unwrap().is_binary());
+
+        // The owner loses the right to everything while it is open.
+        let tx = web.cx.db.begin_write().await.unwrap();
+        members::Entity::update_many()
+            .col_expr(
+                members::Column::RoleId,
+                podnest_db::sea_orm::sea_query::Expr::value("role_servers"),
+            )
+            .filter(members::Column::UserId.eq(&team.owner.id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        after_the_next_check().await;
+        closes(&mut socket).await;
     })
     .await;
 }

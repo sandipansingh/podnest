@@ -106,7 +106,7 @@ pub enum FileKind {
         #[serde(default)]
         private_source: bool,
         #[serde(default)]
-        settings: AppSettings,
+        settings: Box<AppSettings>,
         #[serde(default = "yes")]
         auto_deploy: bool,
     },
@@ -264,14 +264,16 @@ async fn write_kind(db: &DatabaseConnection, service: &services::Model) -> Resul
             // Other parts of Podnest may keep something of their own in there.
             let own = |(name, value): (&String, &Value)| {
                 let one = json!({ name.as_str(): value });
-                AppSettings::read(&one).is_ok().then(|| (name.clone(), value.clone()))
+                // Its connections belong to one team.
+                let fits = name != "base_images" && AppSettings::read(&one).is_ok();
+                fits.then(|| (name.clone(), value.clone()))
             };
             let settings: Value =
                 service.settings.0.as_object().into_iter().flatten().filter_map(own).collect();
             return Ok(FileKind::App {
                 source,
                 private_source: connection.is_some(),
-                settings: AppSettings::read(&settings)?,
+                settings: Box::new(AppSettings::read(&settings)?),
                 auto_deploy: service.auto_deploy_paused_at.is_none(),
             });
         }
@@ -317,7 +319,7 @@ async fn write_vars(
         .order_by_asc(env_vars::Column::Name);
     let show = |row: env_vars::Model| {
         let value =
-            if row.secret { None } else { Some(open(&state.cx, &row)?.expose().to_owned()) };
+            if row.secret { None } else { open(&state.cx, &row)?.map(|it| it.expose().to_owned()) };
         Ok(FileVar { name: row.name, value, secret: row.secret, build_time: row.build_time })
     };
     rows.all(db).await?.into_iter().map(show).collect()
