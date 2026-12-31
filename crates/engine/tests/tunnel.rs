@@ -87,7 +87,9 @@ impl World {
         let count = COUNT.fetch_add(1, Ordering::Relaxed) + 1;
         let id = format!("tn{}x{count}", std::process::id());
         let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("run")).unwrap();
+        for name in ["run", "config"] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+        }
         let start = r#"{"admin":{"listen":"unix//run/caddy/admin.sock"}}"#;
         std::fs::write(dir.path().join("caddy.json"), start).unwrap();
 
@@ -135,6 +137,8 @@ impl World {
             &format!("{}:{}", owner.uid(), owner.gid()),
             "-v",
             &mount("run", "/run/caddy"),
+            "-v",
+            &mount("config", "/config"),
             "-v",
             &mount("caddy.json", "/caddy.json:ro"),
             CADDY,
