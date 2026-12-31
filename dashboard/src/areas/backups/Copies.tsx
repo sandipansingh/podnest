@@ -19,6 +19,7 @@ import {
   mainStatus,
   reasons,
   restoreProblem,
+  restoredText,
   restoreWarning,
   sizeText,
   timeText,
@@ -96,6 +97,7 @@ function Copy(props: {
   const name = backupName(backup, sources)
   const status = mainStatus(backup)
   const warning = checkWarning(backup)
+  const restored = restoredText(backup)
   const about = [
     reasons[backup.reason],
     store && `kept in ${store.name}`,
@@ -124,6 +126,7 @@ function Copy(props: {
           <div className="min-w-0 wrap-anywhere">
             <p className="font-medium">{ofOne ? time(backup.created_at) : name}</p>
             <p className="text-muted">{about}</p>
+            <div aria-live="polite">{restored && <p className="text-live">{restored}</p>}</div>
           </div>
         </div>
         <div className="text-muted">
