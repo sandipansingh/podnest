@@ -55,3 +55,17 @@ test('no field makes a phone zoom in, and people can still zoom', async ({ page,
   await page.goto(`${podnest.url}/sign-in`)
   await expectNoZoom(page)
 })
+
+test('the cabinet above the sign-in form is whole at its lower edge', async ({ page, podnest }) => {
+  for (const width of [390, 820]) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto(`${podnest.url}/sign-in`)
+    const { cabinet, place, logo } = await page.locator('.cabinet').evaluate((element) => ({
+      cabinet: element.getBoundingClientRect().bottom,
+      place: element.parentElement!.getBoundingClientRect().bottom,
+      logo: document.querySelector('.signed-out img')!.getBoundingClientRect().top,
+    }))
+    expect(cabinet).toBeLessThan(place)
+    expect(place).toBeLessThan(logo)
+  }
+})

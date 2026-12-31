@@ -139,7 +139,7 @@ function Environments({ project }: { project: Project }) {
       )}
       {environment.kind !== 'production' && may('environments.delete', environment) && (
         <Button
-          look="plain"
+          look="danger-soft"
           aria-label={`Delete ${environment.name}`}
           onClick={() => setOpen({ what: 'delete', environment })}
         >
@@ -237,6 +237,7 @@ function DeleteEnvironment({ environment, done, close }: Shared & { environment:
   const remove = api.useMutation('delete', '/environments/{id}', { onSuccess: done })
   return (
     <Confirm
+      look="danger"
       title={`Delete the environment ${environment.name}?`}
       action="Delete environment"
       pending={remove.isPending}
@@ -317,6 +318,7 @@ function Delete({ project }: { project: Project }) {
       />
       {open && (
         <Confirm
+          look="danger"
           title={`Delete the project ${project.name}?`}
           action="Delete project"
           pending={remove.isPending}

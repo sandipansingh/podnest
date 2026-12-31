@@ -44,7 +44,7 @@ export function Prometheus({ on, domain, mayEdit }: Props) {
         >
           {mayEdit && (
             <Button
-              look="plain"
+              look={on ? 'warn-soft' : 'go-soft'}
               aria-label={`Switch the Prometheus page ${on ? 'off' : 'on'}`}
               disabled={save.isPending}
               onClick={() => save.change({ 'metrics.enabled': !on })}

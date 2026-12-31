@@ -12,6 +12,7 @@ import { Tile } from '../../ui/Tile'
 import { domainsOf, placeOf } from './data'
 import { certificateOf, detailsOf, type Domain, problemOf, stateOf } from './domain'
 import { AddDomain } from './DomainForms'
+import { DeployAddresses } from './DeployAddresses'
 import { DomainWindow, type Opened } from './DomainWindow'
 import { Address, Certificate, DomainTabs, RowButtons, State } from './parts'
 import { LOCAL_SERVER, useTunnel } from './tunnel'
@@ -106,6 +107,7 @@ export default function Domains() {
           </div>
         )}
       </Load>
+      <DeployAddresses />
       {adding && (
         <AddDomain
           apps={choices}

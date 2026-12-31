@@ -56,7 +56,7 @@ export function SignedOutFrame({ title, word, welcomes, children }: Props) {
           </footer>
         )}
       </div>
-      <div className="relative overflow-hidden max-lg:h-[43vw] max-lg:max-h-[330px] lg:sticky lg:top-0 lg:h-dvh">
+      <div className="relative max-lg:pb-1 lg:sticky lg:top-0 lg:h-dvh lg:overflow-hidden">
         <Cabinet {...reacts} guest={welcomes ? guest : undefined} />
       </div>
     </div>

@@ -1,4 +1,5 @@
 //! The MCP server against Podnest's real API, on both databases.
+#![cfg(target_os = "linux")] // A whole Podnest runs in here.
 
 mod common;
 

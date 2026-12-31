@@ -1,5 +1,5 @@
 /* Podnest colors and type. Picked by the owner on 31 December 2026: black and white, dark only.
-   Color is used for status and nothing else. */
+   Color is used for a status, and for buttons that delete, interrupt or start something. */
 :root {
   color-scheme: dark;
 
@@ -16,6 +16,14 @@
   --button: #ffffff;
   --button-text: #000000;
   --focus: #ffffff;
+
+  /* Solid buttons, by what they do. The quieter ones use the colors of the status below. */
+  --danger: #d92d2a; /* deletes, or cannot be taken back */
+  --danger-text: #ffffff;
+  --warn: #f0b03c; /* interrupts something that runs */
+  --warn-text: #000000;
+  --go: #3ecf74; /* starts something */
+  --go-text: #000000;
 
   /* Status. Always shown with its word, never by color alone. */
   --live: #6fe394;
