@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use super::{Inside, Inspect, Refusal, docker_error, raw};
 use crate::{
+    compose::COMPOSE,
     deploy::SERVICE,
     host::{ENVIRONMENT, MANAGED},
 };
@@ -30,6 +31,8 @@ pub struct ContainerInfo {
     pub status: String,
     pub environment_id: String,
     pub service_id: Option<String>,
+    /// What the Compose file calls it.
+    pub compose_name: Option<String>,
     /// In milliseconds.
     pub created_at: i64,
 }
@@ -66,6 +69,7 @@ impl Inside {
             let info = ContainerInfo {
                 environment_id: labels.remove(ENVIRONMENT)?,
                 service_id: labels.remove(SERVICE),
+                compose_name: labels.remove(COMPOSE),
                 id: container.id?,
                 name: name.trim_start_matches('/').to_owned(),
                 image: container.image.unwrap_or_default(),

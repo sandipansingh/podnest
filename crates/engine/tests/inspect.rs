@@ -240,6 +240,9 @@ async fn only_what_podnest_made_for_apps_is_listed() {
     let (other, foreign) = (new_id("other"), new_id("foreign"));
     docker(&["run", "-d", "--name", &other, "--stop-timeout", "0", IMAGE, "sleep", "600"]);
     docker(&["volume", "create", &foreign]);
+    let part = new_id("part");
+    let label = ["--label", "dev.podnest.compose=db", IMAGE];
+    shop.start(&part, &shop.service, &label, &["sleep", "600"]);
 
     let containers: Vec<ContainerInfo> = shop.all("containers").await;
     let own = containers.iter().find(|it| it.name == shop.app).unwrap();
@@ -247,6 +250,9 @@ async fn only_what_podnest_made_for_apps_is_listed() {
     assert_eq!((own.service_id.as_ref(), &*own.image), (Some(&shop.service), IMAGE));
     let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as i64;
     assert!((now - own.created_at).abs() < 120_000 && own.status.starts_with("Up"), "{own:?}");
+    assert_eq!(own.compose_name, None);
+    let own = containers.iter().find(|it| it.name == part).unwrap();
+    assert_eq!(own.compose_name.as_deref(), Some("db"));
     assert!(!containers.iter().any(|it| it.name == other));
 
     let images: Vec<ImageInfo> = shop.all("images").await;
@@ -261,7 +267,7 @@ async fn only_what_podnest_made_for_apps_is_listed() {
     assert!(own.size_bytes.unwrap() >= 300_000, "{own:?}");
     assert!(!volumes.iter().any(|it| it.name == foreign));
 
-    docker(&["rm", "-f", &other]);
+    docker(&["rm", "-f", &other, &part]);
     docker(&["volume", "rm", &foreign]);
     let elsewhere = shop.at.replace("srv_a", "srv_b");
     let client = Client::builder().no_proxy().build().unwrap();

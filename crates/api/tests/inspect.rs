@@ -93,7 +93,7 @@ impl App {
         json!({
             "id": "abc", "name": format!("{}-1", self.id), "image": "busybox", "running": true,
             "status": "Up 3 hours", "environment_id": self.environment, "service_id": self.id,
-            "created_at": 5,
+            "created_at": 5, "compose_name": "db",
         })
     }
 
@@ -232,6 +232,7 @@ async fn everyone_sees_only_what_belongs_to_their_projects() {
             (&list[0]["service_id"], &list[0]["service_name"]),
             (&json!(own.id), &json!("Shop"))
         );
+        assert_eq!(list[0]["compose_name"], "db");
         let list = get(&stranger, containers).await.is(200)["items"].clone();
         assert_eq!((list.as_array().unwrap().len(), &list[0]["service_id"]), (1, &json!(other.id)));
 

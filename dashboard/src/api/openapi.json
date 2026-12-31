@@ -1272,6 +1272,13 @@
       },
       "Container": {
         "properties": {
+          "compose_name": {
+            "description": "What the Compose file calls it, for a part of a Compose project",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "created_at": {
             "format": "int64",
             "type": "integer"
@@ -5084,6 +5091,13 @@
           "items": {
             "items": {
               "properties": {
+                "compose_name": {
+                  "description": "What the Compose file calls it, for a part of a Compose project",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "created_at": {
                   "format": "int64",
                   "type": "integer"

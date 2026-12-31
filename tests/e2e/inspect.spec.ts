@@ -215,7 +215,7 @@ test('a terminal shows colors, takes what is typed and says why it ends', async 
 
 test('a server shows its containers and images', async ({ page, podnest }) => {
   await page.route(/\/servers\/[^/]+\/containers$/, (route) => {
-    const items = [{ ...container('web-1', 1), service_name: 'Shop' }]
+    const items = [{ ...container('web-1', 1), service_name: 'Shop', compose_name: 'db' }]
     return route.fulfill({ json: { items, next: null } })
   })
   await page.route(/\/servers\/[^/]+\/images$/, (route) => {
@@ -227,5 +227,6 @@ test('a server shows its containers and images', async ({ page, podnest }) => {
   await page.getByRole('main').getByRole('listitem').getByRole('link').first().click()
   await page.getByRole('button', { name: 'Show them' }).click()
   await expect(page.getByRole('list', { name: 'Containers' })).toContainText('Shop')
+  await expect(page.getByRole('list', { name: 'Containers' })).toContainText('db')
   await expect(page.getByRole('list', { name: 'Images' })).toContainText('Not in use')
 })

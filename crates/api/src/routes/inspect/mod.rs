@@ -49,6 +49,7 @@ struct Seen {
     status: String,
     environment_id: String,
     service_id: Option<String>,
+    compose_name: Option<String>,
     created_at: i64,
 }
 
@@ -63,6 +64,8 @@ pub struct Container {
     pub environment_id: String,
     pub service_id: Option<String>,
     pub service_name: Option<String>,
+    /// What the Compose file calls it, for a part of a Compose project
+    pub compose_name: Option<String>,
     pub created_at: i64,
 }
 
@@ -77,6 +80,7 @@ impl Container {
             environment_id: seen.environment_id,
             service_id: seen.service_id,
             service_name,
+            compose_name: seen.compose_name,
             created_at: seen.created_at,
         }
     }

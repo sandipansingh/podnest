@@ -57,6 +57,12 @@ function Volumes({ app, volumes, ...rights }: { app: Service; volumes: Volume[] 
           ))}
         </Select>
       )}
+      {app.kind === 'compose' && volume.name === 'project files' && (
+        <p className="text-muted">
+          These are the files next to the Compose file. The next deploy writes them again, so
+          changes here do not last.
+        </p>
+      )}
       <Folder key={volume.id} serviceId={app.id} volume={volume} {...rights} />
     </div>
   )

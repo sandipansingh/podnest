@@ -48,7 +48,9 @@ function Containers({ serverId }: { serverId: string }) {
           <ul aria-label="Containers" className={list}>
             {items.map((container) => (
               <li key={container.id} className="flex flex-wrap gap-x-4 gap-y-1 px-4 py-2">
-                <span className="font-mono wrap-anywhere">{container.name}</span>
+                <span className="font-mono wrap-anywhere">
+                  {container.compose_name ?? container.name}
+                </span>
                 {container.service_name && (
                   <span className="wrap-anywhere">{container.service_name}</span>
                 )}

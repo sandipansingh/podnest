@@ -71,9 +71,9 @@ function Choice({ serviceId, containers, refresh }: ChoiceProps) {
           value={container.name}
           onChange={(event) => setChosen(event.target.value)}
         >
-          {containers.map(({ name, image }) => (
+          {containers.map(({ name, compose_name, image }) => (
             <option key={name} value={name}>
-              {name} ({image})
+              {compose_name ?? name} ({image})
             </option>
           ))}
         </Select>
