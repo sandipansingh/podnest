@@ -27,7 +27,7 @@ use url::Url;
 
 use super::{
     Branch, CommitState, CommitStatus, GitHost, HookEvent, JobHost, PullRequest, Push, PushTarget,
-    Repo, StartWorkflow, Workflow, moment,
+    Repo, StartWorkflow, Workflow, WorkflowEnd, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -498,6 +498,10 @@ impl GitHost for GitHub {
 
     async fn start_workflow(&self, start: &StartWorkflow) -> Result<String> {
         self.start(start).await
+    }
+
+    async fn ended_workflow(&self, repo: &str, url: &str) -> Result<Option<WorkflowEnd>> {
+        self.ended(repo, url).await
     }
 
     async fn check_workflow(&self, token: &Secret, audience: &str) -> Result<Workflow> {

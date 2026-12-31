@@ -343,6 +343,21 @@ shapes the deploy steps):
 - Podnest never moves a database back by itself, because that would delete new data.
 - Automatic undo after live errors first starts the old deploy and checks it against today's
   database. If the old one fails too, the new one stays live and the owner is told.
+- It is a switch of each app (`undo_on_errors`), off by default, and needs the app's request log. For
+  10 minutes Podnest compares the server errors (status 500 and above) of the new version with those
+  of the version before in the hour before. "Clearly more" means at least 20 requests and 10 errors,
+  in at least four quarters of a minute and still in the last minute, at least 5% of the requests,
+  more than three times as often as before, and more than chance explains. So an app with few
+  visitors stays as it is. **(call)**
+- It does not go back if the database's structure is not the same any more, or if Podnest cannot read
+  it. Then it only tells the team. Changed data in the same structure is not noticed.
+- This holds only for a database that Podnest runs in the same environment. With any other database it
+  goes back, unless a command ran before going live. So an app with a database elsewhere should leave
+  the switch off if its versions change the structure when they start.
+- Automatic deploys go on afterwards, so the repair goes live as usual. Each deploy is judged once,
+  and a version that somebody chose is never judged.
+- Limits: apps only, not Compose projects. Whoever can cause many server errors in an app on
+  purpose can also cause this, so it is not for apps where one address fails for anybody who asks.
 - Files in volumes are not rolled back with the code. They are restored from a volume backup.
 
 ## Parts
@@ -462,6 +477,9 @@ still start. Sites go on, and what could not run comes back once there is room.
   private URLs.
 - **Custom domains:** add a domain, see the exact DNS record to create, and it goes live
   once DNS points at the server. Optional redirect between `www` and the bare domain.
+- **Creating the DNS record:** if a DNS account of the team manages the domain, Podnest offers to
+  create the record. It never does so without that choice, never changes or deletes a record that
+  it did not make, and removes its own when the domain is deleted.
 
 ## GitHub
 

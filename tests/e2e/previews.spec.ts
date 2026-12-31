@@ -22,7 +22,11 @@ async function openPreviews(page: Page, { url }: Podnest) {
   const me = await get('/me')
   const team_id = me.teams[0].id
   // Nothing calls this host here. It only sends messages, which `pull` does.
-  const settings = { url: 'https://git.example.com', token: 'x', hook_secret: SECRET }
+  const settings = {
+    url: 'https://git.example.com',
+    token: 'x',
+    hook_secret: SECRET,
+  }
   const connection = await post('/connections', {
     team_id,
     kind: 'git',
@@ -36,7 +40,12 @@ async function openPreviews(page: Page, { url }: Podnest) {
     environment_id: environments.items[0].id,
     kind: 'app',
     name: 'Web',
-    source: { kind: 'git', connection_id: connection.id, repo: 'acme/shop', branch: 'main' },
+    source: {
+      kind: 'git',
+      connection_id: connection.id,
+      repo: 'acme/shop',
+      branch: 'main',
+    },
   })
   await page.goto(`${url}/projects/${project.id}/apps/${app.id}`)
   await page.getByRole('link', { name: 'Previews' }).click()
@@ -54,7 +63,11 @@ async function pull(page: Page, { url }: Podnest, connection: string, one: Pull)
     pull_request: {
       title: one.title ?? 'Make it blue',
       state: 'open',
-      head: { ref: 'blue', sha: one.commit, repo: { full_name: one.from ?? 'acme/shop' } },
+      head: {
+        ref: 'blue',
+        sha: one.commit,
+        repo: { full_name: one.from ?? 'acme/shop' },
+      },
       base: { ref: 'main', sha: ONE, repo: { full_name: 'acme/shop' } },
     },
     repository: { full_name: 'acme/shop' },
@@ -72,7 +85,9 @@ async function pull(page: Page, { url }: Podnest, connection: string, one: Pull)
 
 async function switchOn(page: Page) {
   await page.getByRole('button', { name: 'Switch previews on' }).click()
-  const question = page.getByRole('dialog', { name: 'Give pull requests of Web a preview?' })
+  const question = page.getByRole('dialog', {
+    name: 'Give pull requests of Web a preview?',
+  })
   await expect(question).toContainText('live data')
   await question.getByRole('button', { name: 'Switch on' }).click()
   await expect(page.getByText('each pull request gets its own copy')).toBeVisible()
@@ -82,12 +97,18 @@ test('previews are switched on, shown, removed and switched off', async ({ page,
   await setUp(page, podnest)
   const git = await openPreviews(page, podnest)
   await expect(page.getByText('pull requests get no copy of this app.')).toBeVisible()
-  await expect(page.getByText('At most 10 previews run at once.')).toBeVisible()
+  await expect(
+    page.getByText('At most 10 previews run at once, those of branches too.'),
+  ).toBeVisible()
   await switchOn(page)
   await expect(page.getByText('There are no open previews.')).toBeVisible()
 
   await pull(page, podnest, git, { number: 7, commit: ONE })
-  await pull(page, podnest, git, { number: 8, commit: ONE, title: '<b>Bold</b>' })
+  await pull(page, podnest, git, {
+    number: 8,
+    commit: ONE,
+    title: '<b>Bold</b>',
+  })
   const row = page.getByRole('listitem').filter({ hasText: '#7 Make it blue' })
   await expect(row).toContainText('Waiting', SOON)
   await expect(page.getByText('#8 <b>Bold</b>')).toBeVisible(SOON)
@@ -150,10 +171,66 @@ test('long names fit on a phone', async ({ page, podnest }) => {
   const git = await openPreviews(page, podnest)
   await switchOn(page)
   const long = 'x'.repeat(200)
-  await pull(page, podnest, git, { number: 9, commit: ONE, title: long, from: `eve/${long}` })
+  await pull(page, podnest, git, {
+    number: 9,
+    commit: ONE,
+    title: long,
+    from: `eve/${long}`,
+  })
   await page.setViewportSize({ width: 390, height: 800 })
   await page.getByRole('button', { name: 'Approve pull request 9' }).click()
   await expect(page.getByRole('dialog')).toContainText(long)
   const tooWide = () => page.evaluate(() => document.body.scrollWidth > window.innerWidth)
   expect(await tooWide()).toBe(false)
+})
+
+test('branches get previews by their names, up to a limit', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await openPreviews(page, podnest)
+  const part = page.getByRole('region', { name: 'Previews of branches' })
+  await expect(part).toContainText('Off: a branch without a pull request gets no copy')
+  await part.getByRole('button', { name: 'Choose branches' }).click()
+  await expect(part).toContainText('live data')
+  await part.getByLabel('Branch names').fill('x'.repeat(201))
+  await part.getByRole('button', { name: 'Switch on' }).click()
+  await expect(part).toContainText('Each branch name needs 1 to 200 characters.')
+  await part.getByLabel('Branch names').fill('feature/*\n\nfix/*')
+  await part.getByLabel('Most at once').selectOption('3')
+  await part.getByRole('button', { name: 'Switch on' }).click()
+  await expect(part).toContainText('feature/*, fix/*, at most 3 at once.')
+  // The switch for pull requests is another one.
+  await expect(page.getByText('pull requests get no copy of this app.')).toBeVisible()
+
+  await part.getByRole('button', { name: 'Switch branches off' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Switch off' }).click()
+  await expect(part).toContainText('Off:')
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(part).toContainText('feature/*, fix/*, at most 3 at once.')
+
+  // What the list shows for a branch. Making a real one needs a Git host.
+  const row = {
+    id: 'prv_1',
+    service_id: 'svc_1',
+    environment_id: 'env_1',
+    copy_id: 'svc_2',
+    pull_request: null,
+    branch: 'fix/login',
+    title: 'Repair the login',
+    from_fork: false,
+    commit_sha: ONE,
+    needs_approval: false,
+    url: 'https://web-git-fix-login.apps.example.com',
+    created_at: Date.now(),
+  }
+  await page.route('**/previews?*', (route) => route.fulfill({ json: { items: [row] } }))
+  const shown = page.getByRole('listitem').filter({ hasText: 'fix/login' })
+  await expect(shown).toContainText('Repair the login', SOON)
+  await page.getByRole('button', { name: 'Remove the preview of branch fix/login' }).click()
+  await expect(page.getByRole('dialog')).toContainText('The branch itself stays')
+  if (process.env.SHOT) {
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+    await part.getByRole('button', { name: 'Change which branches' }).click()
+    await page.setViewportSize({ width: 1440, height: 1100 })
+    await page.screenshot({ path: process.env.SHOT, fullPage: true })
+  }
 })

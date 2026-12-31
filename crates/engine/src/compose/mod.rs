@@ -6,7 +6,7 @@
 //! work. A page that keeps no data starts next to the one that runs, and visitors move over when
 //! everything works, so they notice nothing.
 
-mod files;
+pub(crate) mod files;
 mod plan;
 mod prepare;
 mod repair;
@@ -23,7 +23,7 @@ use std::{
 
 use podnest_actions::areas::{
     compose::{StackSettings, count_live, count_version},
-    deploys::{DeployEnv, open_env},
+    deploys::{DeployEnv, holds, open_env},
     services::Found,
 };
 use podnest_core::{Error, Result};
@@ -47,21 +47,24 @@ use crate::{
     Engine,
     build_servers::Turn,
     deploy::{
-        advance, find, log, stopped,
+        advance, alert, find, log, stopped,
         switch::{self, Who},
         until, values,
     },
     host::Host,
+    swarm,
 };
-use run::{Beside, Mode};
-use version::Version;
+use run::Beside;
 
-pub(crate) use plan::is_beside;
+pub(crate) use plan::{MADE_FROM, Planned, container_name, is_beside, plan};
 pub(crate) use prepare::own_image;
 pub use repair::repair;
 pub(crate) use repair::repair_server;
+pub(crate) use run::{Mode, about, containers, problem, remove, say};
 pub(crate) use sites::{addresses, own_domains, wrong_page};
 pub use state::routes;
+pub(crate) use state::state as part_state;
+pub(crate) use version::Version;
 
 /// The label with the name of the service in the Compose file.
 pub const COMPOSE: &str = "dev.podnest.compose";
@@ -186,8 +189,13 @@ async fn save_doors(
     version: &mut Version,
     beside: &Beside,
 ) -> Result<()> {
-    let host = engine.host(&found.service.server_id).await?;
-    let doors = run::doors(&*host, found, version, beside).await?;
+    let doors = if version.settings.swarm {
+        // The Swarm has one name for all copies.
+        BTreeMap::new()
+    } else {
+        let host = engine.host(&found.service.server_id).await?;
+        run::doors(&*host, found, version, beside).await?
+    };
     if doors == version.settings.doors {
         return Ok(());
     }
@@ -206,7 +214,7 @@ async fn take_over(engine: &Engine, found: &Found, beside: &Beside) {
 
 async fn may_go_live(engine: &Engine, row: &deploys::Model) -> Result<bool> {
     let found = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
-    Ok(found.service.auto_deploy_paused_at.is_none() && is_newer(engine, &found, row).await?)
+    Ok(!holds(&found.service, row) && is_newer(engine, &found, row).await?)
 }
 
 async fn is_newer(engine: &Engine, found: &Found, row: &deploys::Model) -> Result<bool> {
@@ -231,6 +239,7 @@ async fn started(engine: &Engine, service_id: &str) -> Result<()> {
     change.settings = Set(Json(settings));
     change.update(&*tx).await?;
     tx.commit().await?;
+    swarm::lead_visitors(engine, service_id).await.ok();
     engine.apply_routes(&server).await
 }
 
@@ -257,7 +266,7 @@ pub(crate) async fn bring_back(engine: &Engine, service_id: &str) {
 
 /// Goes back to an earlier version, or on to the newest one when automatic deploys are resumed.
 /// If it does not work, the live one comes back.
-pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who) -> Result<()> {
+pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who<'_>) -> Result<()> {
     if row.state != DeployState::Ready {
         return Err(Error::conflict("Only a deploy that was ready can go live again."));
     }
@@ -274,6 +283,12 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who) -
     let result = async {
         let now = StackSettings::read(&found.service.settings.0)?;
         let mut version = Version::open(engine, &found, row)?;
+        if version.settings.swarm && !now.swarm {
+            return Err(Error::conflict(
+                "This version ran on a Docker Swarm. It was switched off for this project since \
+                 then, and only the owner of this install can switch it on again.",
+            ));
+        }
         let missing = version.project.folders_not_in(&now.server_folders);
         if !missing.is_empty() {
             return Err(Error::conflict(format!(
@@ -360,10 +375,14 @@ pub async fn up(engine: &Engine, service_id: &str, version_id: &str) -> Result<(
             change.ready_at = Set(Some(engine.cx.clock.now_ms()));
         }
         let tx = engine.cx.db.begin_write().await?;
-        let now = deploys::Entity::find_by_id(version_id).one(&*tx).await?.map(|row| row.state);
-        if started && now == Some(DeployState::Canceled) {
+        let now = deploys::Entity::find_by_id(version_id).one(&*tx).await?;
+        if started && now.as_ref().is_some_and(|now| now.state == DeployState::Canceled) {
             // A person was faster. What they chose stays.
             return Err(stopped());
+        }
+        if let Some(now) = now.filter(|_| result.is_err()) {
+            // Silent for a version that no job knows: whoever started it tells about it.
+            alert::failed(engine, &tx, &now).await?;
         }
         change.update(&*tx).await?;
         tx.commit().await?;
@@ -417,6 +436,7 @@ pub(crate) async fn images(
 /// Removes the containers of a project. Its volumes stay. The caller holds `lock`.
 pub async fn stop(engine: &Engine, service_id: &str) -> Result<()> {
     let service = Found::find(engine.cx.db.read(), service_id).await?.service;
+    swarm::stop(engine, &service).await?;
     let host = engine.host(&service.server_id).await?;
     let own = run::containers(&*host).await?.remove(service_id).unwrap_or_default();
     run::remove(&*host, own.into_iter().map(|c| (c.name, Vec::new())).collect(), None).await
@@ -457,6 +477,8 @@ async fn now_live(engine: &Engine, service_id: &str) {
     if let Err(error) = saved.await {
         tracing::warn!("the limits of {service_id} still count the version before: {error}");
     }
+    // It works on the project's own server. Repair tries again for another one that is away.
+    swarm::lead_visitors(engine, service_id).await.ok();
 }
 
 async fn save(engine: &Engine, change: deploys::ActiveModel) -> Result<()> {
@@ -471,6 +493,7 @@ async fn remove_images(engine: &Engine, found: &Found, row: &deploys::Model) {
         let host = engine.host(&found.service.server_id).await?;
         for image in StackSettings::read(&row.settings.0)?.images.values() {
             host.remove_image(image).await?;
+            swarm::remove_image(engine, &row.service_id, image).await?;
         }
         Ok::<_, Error>(())
     };
@@ -504,7 +527,7 @@ async fn remove_old(engine: &Engine, found: &Found) -> Result<()> {
 
 impl Version {
     /// When it must work.
-    fn end(&self) -> Instant {
+    pub(crate) fn end(&self) -> Instant {
         Instant::now() + Duration::from_secs(self.settings.timeout_seconds.into())
     }
 }

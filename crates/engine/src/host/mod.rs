@@ -26,10 +26,13 @@ use crate::inspect::{Inside, ServerShell};
 
 pub use apart::{Apart, FILES, Files, KEPT};
 pub(crate) use beside::IMAGE as HELPER_IMAGE;
+pub(crate) use check::{check, check_labels};
 pub(crate) use exec::Running;
 pub use local::LocalHost;
-pub(crate) use local::runtime;
-pub use on_server::Task;
+pub(crate) use local::{
+    MOST_PROCESSES, RIGHTS_NO_APP_HAS, labels, runtime, to_health, to_mount, to_part, to_ulimits,
+};
+pub use on_server::{Task, kept_out};
 pub(crate) use one_image::{each, only};
 pub(crate) use usage::of_server;
 

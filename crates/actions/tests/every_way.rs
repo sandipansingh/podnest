@@ -12,7 +12,7 @@ use podnest_actions::{
         deploys::{Rollback, switch_group},
         gate,
         imports::{Found, FoundEnvironment, FoundProject, FoundService, RunImport, What},
-        previews::{Pull, SetPreviews, UpdatePreview},
+        previews::{Branches, Pull, SetPreviews, UpdatePreview},
         projects::CreateProject,
         services::{ChangeService, CreateService, DeleteService, RestoreService, SourceSpec},
         templates::{DeleteTemplateService, InstallTemplate, RestoreTemplateService, template_id},
@@ -45,6 +45,7 @@ enum Way {
     Compose,
     Database,
     Preview,
+    PreviewOfBranch,
     Copy,
     CopyOfCompose,
     CopyOfEnvironment,
@@ -54,11 +55,12 @@ enum Way {
 }
 
 impl Way {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::App,
         Self::Compose,
         Self::Database,
         Self::Preview,
+        Self::PreviewOfBranch,
         Self::Copy,
         Self::CopyOfCompose,
         Self::CopyOfEnvironment,
@@ -67,8 +69,9 @@ impl Way {
         Self::Template,
     ];
     /// What makes a service from another one.
-    const COPIES: [Self; 5] = [
+    const COPIES: [Self; 6] = [
         Self::Preview,
+        Self::PreviewOfBranch,
         Self::Copy,
         Self::CopyOfCompose,
         Self::CopyOfEnvironment,
@@ -81,7 +84,7 @@ impl Way {
             Self::App => "services",
             Self::Compose => "compose",
             Self::Database => "databases",
-            Self::Preview => "previews",
+            Self::Preview | Self::PreviewOfBranch => "previews",
             Self::Copy | Self::CopyOfCompose | Self::CopyOfEnvironment | Self::CopyOfProject => {
                 "copies"
             }
@@ -132,7 +135,8 @@ impl Shop {
         let mut new = CreateService::new(&shop.environment, ServiceKind::App, "Site");
         new.source = Some(private());
         shop.app = made(run(&shop.cx, &shop.team.owner, new).await).id;
-        let on = SetPreviews { service_id: shop.app.clone(), on: true };
+        let mut on = SetPreviews::of_pulls(shop.app.clone(), true);
+        on.branches = Some(Branches { on: true, ..Default::default() });
         run(&shop.cx, &shop.team.owner, on).await.unwrap();
         shop
     }
@@ -216,6 +220,11 @@ impl Shop {
                     changed_at: None,
                 };
                 run(&self.cx, actor, UpdatePreview::new(&self.app, "gitea", pull)).await
+            }
+            Way::PreviewOfBranch => {
+                let commit = "1".repeat(40);
+                let new = UpdatePreview::of_branch(&self.app, "acme/shop", "new", &commit, "New");
+                run(&self.cx, actor, new).await
             }
             Way::Copy | Way::CopyOfCompose => {
                 let mut copy = DuplicateService::new(&self.app, "New");
@@ -608,7 +617,7 @@ async fn no_way_reaches_another_team() {
             made(shop.make(way, &small, wish).await);
             assert_eq!(shop.count().await, 1);
         }
-        if way == Way::Preview {
+        if [Way::Preview, Way::PreviewOfBranch].contains(&way) {
             // It is always beside its app, so the app is what a stranger would name.
             let error = refused(shop.make(way, &other.owner, shop.wish()).await);
             assert_eq!(error.code(), "not_found", "{error}");

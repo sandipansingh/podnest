@@ -10,16 +10,25 @@ import { SetUpDomain } from './DomainHelp'
 /** What a person opened from the row of a domain. */
 export type Opened = { what: 'set-up' | 'change' | 'remove'; domain: string }
 
-type Props = { app: Service; domain: Domain; what: Opened['what']; close: () => void }
+type Props = {
+  app: Service
+  domain: Domain
+  what: Opened['what']
+  mayChange: boolean
+  close: () => void
+}
 
-export function DomainWindow({ app, domain, what, close }: Props) {
-  if (what === 'set-up') return <SetUpDomain app={app} domain={domain} close={close} />
+export function DomainWindow({ app, domain, what, mayChange, close }: Props) {
+  if (what === 'set-up') {
+    return <SetUpDomain app={app} domain={domain} mayChange={mayChange} close={close} />
+  }
   if (what === 'change') return <ChangeDomain serviceId={app.id} domain={domain} close={close} />
   return <RemoveDomain app={app} domain={domain} close={close} />
 }
 
-function RemoveDomain({ app, domain, close }: Omit<Props, 'what'>) {
+function RemoveDomain({ app, domain, close }: Omit<Props, 'what' | 'mayChange'>) {
   const queries = useQueryClient()
+  const made = domain.dns_account?.made ?? []
   const remove = api.useMutation('delete', '/services/{id}/domains/{item}', {
     onSuccess: async (answer) => {
       close()
@@ -37,9 +46,11 @@ function RemoveDomain({ app, domain, close }: Omit<Props, 'what'>) {
       onConfirm={() => remove.mutate({ params: { path: { id: app.id, item: domain.id } } })}
       close={close}
     >
-      <p>
-        Visitors of {domain.host} no longer reach {app.name}. The DNS record stays at your provider
-        until you delete it there.
+      <p className="wrap-anywhere">
+        Visitors of {domain.host} no longer reach {app.name}.{' '}
+        {made.length > 0
+          ? `Podnest also removes what it created at ${domain.dns_account?.account}: ${made.join(' and ')}. Any other DNS record stays until you delete it there.`
+          : 'The DNS record stays at your provider until you delete it there.'}
       </p>
     </Confirm>
   )

@@ -1,6 +1,7 @@
 //! What `web` tells `engine` after a push. The deploy itself is the action `deploys.create`.
 
 pub mod deploy_hooks;
+pub mod health;
 #[cfg(test)]
 mod tests;
 
@@ -8,14 +9,18 @@ use podnest_core::{OrInternal, Result};
 use podnest_db::{
     WriteTx,
     entities::{connections, jobs, sources},
-    kinds::{JobState, SourceKind},
+    kinds::{EnvironmentKind, JobState, SourceKind},
     queue::{self, JobKind, NewJob},
     sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::{Actor, Change, Cx, areas::services::Found, record};
+use crate::{
+    Actor, Change, Cx,
+    areas::{previews, services::Found},
+    record,
+};
 
 /// The name of the job's handler.
 pub const HANDLER: &str = "git.push";
@@ -73,7 +78,7 @@ pub fn fits(pattern: &str, tag: &str) -> bool {
 
 /// These tell about all branches of a push in one message, but `read_hook` gives only the first. So
 /// Podnest also looks at the services that follow another branch.
-const SEVERAL_BRANCHES: [&str; 2] = ["azure_devops", "bitbucket"];
+pub(crate) const SEVERAL_BRANCHES: [&str; 2] = ["azure_devops", "bitbucket"];
 
 /// Saves a job for every service that the push is for, and says how many there are. Wake `engine`
 /// afterwards. `actor` is only for the history.
@@ -108,7 +113,10 @@ pub async fn received(
         let Ok(found) = Found::find_active(cx.db.read(), &source.service_id).await else {
             continue;
         };
-        if found.place.project.team_id == connection.team_id {
+        // It first takes over what has changed in its app. See `areas::previews::pushed`.
+        let of_branch = found.place.environment.kind == EnvironmentKind::Preview
+            && previews::is_of_branch(cx.db.read(), &found.place.environment.id).await?;
+        if found.place.project.team_id == connection.team_id && !of_branch {
             services.push((found, source.branch, follows));
         }
     }
@@ -141,7 +149,7 @@ pub async fn received(
     Ok(services.len())
 }
 
-fn first_line(message: &str) -> Option<String> {
+pub(crate) fn first_line(message: &str) -> Option<String> {
     let line = message.lines().next()?.trim();
     (!line.is_empty()).then(|| line.chars().take(500).collect())
 }
