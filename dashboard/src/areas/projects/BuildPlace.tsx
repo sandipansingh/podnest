@@ -22,7 +22,7 @@ type Props = {
 const HINTS: Record<Place, string> = {
   server: 'With less than 4 GB of memory, another place is the better choice.',
   build_server:
-    'Another server does the work. It needs the same kind of processor as the server of the app.',
+    'Another server does the work. It needs the same kind of processor as the server of the app. Its administrators can read the code, the env vars of the build and the logins for private base images.',
   github: 'GitHub limits the free build minutes of private repositories.',
 }
 

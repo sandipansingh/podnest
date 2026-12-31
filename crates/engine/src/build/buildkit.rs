@@ -40,7 +40,7 @@ use super::{
     private, source,
 };
 use crate::{
-    host::{BoxRead, Host, only},
+    host::{BoxRead, Host, RESERVED_BYTES, only},
     network,
 };
 
@@ -51,6 +51,9 @@ pub const IMAGE: &str =
 const CACHE: &str = "2000,5000,20000";
 /// Enough to delete the cache.
 const CLEAR_MEMORY_MB: u64 = 512;
+const LOOK_AT_DISK: Duration = Duration::from_secs(3);
+/// Less than a build needs to begin, because the image takes some of that.
+const KEEP_FREE: u64 = RESERVED_BYTES / 2;
 /// When to try again if a builder could not be stopped.
 const SLEEP_AGAIN: Duration = Duration::from_secs(60);
 const MB: i64 = 1024 * 1024;
@@ -58,6 +61,7 @@ const MB: i64 = 1024 * 1024;
 const LARGEST_ANSWER: usize = 16 * 1024 * 1024;
 /// How many lines at the end of a failed build are searched for the reason.
 const LAST_LINES: usize = 200;
+const LONGEST_REASON: usize = 4 * 1024;
 
 /// A Dockerfile can name an image that reads it instead of BuildKit. Such a reader may use the cache
 /// folders of every app, so only the official one works.
@@ -261,7 +265,10 @@ impl Work {
                     if self.kit.0.away {
                         image = only(image, &req.image);
                     }
-                    host.load_image(image).await.map(Some)
+                    tokio::select! {
+                        loaded = host.load_image(image) => loaded.map(Some),
+                        error = disk_full(host) => Err(error),
+                    }
                 }
                 _ => Ok(None),
             }
@@ -350,7 +357,7 @@ impl Work {
         command.extend(recipe.args.iter().cloned());
 
         let (exec, mut output) = inner.exec(command, env).await?;
-        let mut progress = Progress::default();
+        let mut progress = Progress::new(log);
         let mut lines = Lines::default();
         let mut size = 0;
         let mut last = VecDeque::new();
@@ -724,7 +731,7 @@ impl Inner {
                 log.hide(&address)
             ));
         }
-        let error = log.hide(&error);
+        let error = log.short(&error, LONGEST_REASON);
         let error = ["error: ", "failed to solve: "]
             .iter()
             .fold(error.as_str(), |error, start| error.strip_prefix(start).unwrap_or(error));
@@ -949,6 +956,22 @@ fn labels(part: &str) -> HashMap<String, String> {
 
 fn now_seconds() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+/// Ends when the disk of the app's server is almost full. An image can be much larger there than on
+/// its way.
+async fn disk_full(host: &dyn Host) -> Error {
+    loop {
+        tokio::time::sleep(LOOK_AT_DISK).await;
+        if let Ok(disk) = host.disk().await
+            && disk.free_bytes < KEEP_FREE
+        {
+            return Error::conflict(
+                "The disk of the app's server is almost full, so the new image was not loaded. \
+                 Free some space and try again.",
+            );
+        }
+    }
 }
 
 fn tokio_stream<T>(mut from: mpsc::Receiver<T>) -> impl futures_util::Stream<Item = T> + Unpin {

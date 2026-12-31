@@ -308,6 +308,19 @@ chmod +x /usr/bin/buildctl"#;
         let log = world.log(&three.id).await;
         assert!(log.iter().any(|line| line.contains("Second builds this version")), "{log:?}");
         assert_eq!(app.visit("/").await, (200, "version three".into()));
+
+        let mut stack = Stack::new("services:\n  web:\n    build: .\n    init: true\n");
+        let dockerfile = "FROM busybox:1.37\nCMD sleep 1000\n";
+        stack.files.insert("Dockerfile".into(), dockerfile.into());
+        let id = world.act(CreateCompose::new(&world.environment, "project", stack)).await.id;
+        world.remember_images(&id);
+        let deploy = world.act(CreateDeploy::new(&id, None)).await.id;
+        world.finish().await;
+        let row = world.deploy(&deploy).await;
+        assert_eq!((row.state, row.tries), (DeployState::Ready, 1), "{:?}", row.reason);
+        let log = world.log(&deploy).await;
+        assert!(log.iter().any(|line| line.contains("Second builds this version")), "{log:?}");
+        assert_eq!(runs(&format!("{id}-web")), Some(true));
     }));
 }
 
@@ -323,10 +336,18 @@ fn a_build_server_that_is_lost_ends_only_the_deploy() {
         app.set("build_on", json!("build_server")).await;
         app.push(&[("Dockerfile", "FROM busybox:1.37\nRUN sleep 300\n")]);
         let id = app.queue().await;
+        let other = world.app("other").await;
         let lose = async {
             let start = Instant::now();
             while !world.log(&id).await.iter().any(|line| line.contains("RUN sleep 300")) {
                 assert!(start.elapsed() < Duration::from_secs(100), "the build does not begin");
+                sleep(Duration::from_millis(200)).await;
+            }
+            // Podnest's own server builds one version at a time, but this one is not built there.
+            other.push_text("other");
+            let quick = other.queue().await;
+            while world.deploy(&quick).await.state != DeployState::Ready {
+                assert!(start.elapsed() < Duration::from_secs(150), "it holds up the others");
                 sleep(Duration::from_millis(200)).await;
             }
             docker(&["kill", &second.machine.name]);

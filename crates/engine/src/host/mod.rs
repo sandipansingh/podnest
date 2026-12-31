@@ -30,7 +30,7 @@ pub(crate) use exec::Running;
 pub use local::LocalHost;
 pub(crate) use local::runtime;
 pub use on_server::Task;
-pub(crate) use one_image::only;
+pub(crate) use one_image::{each, only};
 pub(crate) use usage::of_server;
 
 /// On every container, network and volume Podnest makes, with the value `true`. The uninstaller

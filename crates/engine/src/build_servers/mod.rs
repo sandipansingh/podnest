@@ -10,7 +10,7 @@
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
@@ -18,16 +18,22 @@ use std::{
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
+        deploys::{RUNNING, deploy_group},
         servers::{BUILD, ONLINE, RUN, has_role},
         services::Found,
     },
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
-    entities::servers,
-    kinds::ServerKind,
-    sea_orm::{EntityTrait, QueryOrder},
+    entities::{deploys, jobs, servers},
+    kinds::{JobKind, JobState, ServerKind},
+    queue::{self, NewJob},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
+        PaginatorTrait, QueryFilter, QueryOrder,
+    },
 };
+use serde_json::json;
 use tokio::{sync::OnceCell, time::timeout};
 use tokio_util::sync::CancellationToken;
 
@@ -40,8 +46,10 @@ use crate::{
     work::Every,
 };
 
-/// How often a build that waits looks for a free place.
-const LOOK_AGAIN: Duration = Duration::from_secs(3);
+/// In the payload of a deploy's job: the build server that has a place for it.
+pub(crate) const ON: &str = "build_on";
+/// A server that never ends a build must not keep its place.
+const LONGEST_BUILD: Duration = Duration::from_secs(60 * 60);
 /// A server that needs longer than this to say something counts as lost.
 const ANSWER: Duration = Duration::from_secs(45);
 
@@ -53,67 +61,130 @@ inventory::submit! {
 #[derive(Default)]
 pub(crate) struct Builds {
     builder: OnceCell<Builder>,
-    running: Arc<AtomicUsize>,
     /// Whether a builder that an earlier `engine` left running was stopped.
     tidied: AtomicBool,
 }
 
-/// The place of one running build.
-struct Seat(Arc<AtomicUsize>);
-
-impl Builds {
-    fn seat(&self, most: i64) -> Option<Seat> {
-        let most = usize::try_from(most).unwrap_or(1).max(1);
-        let add = |now: usize| (now < most).then_some(now + 1);
-        self.running.try_update(Ordering::SeqCst, Ordering::SeqCst, add).ok()?;
-        Some(Seat(self.running.clone()))
-    }
+/// Whose turn it is to build.
+#[derive(Clone, Copy)]
+pub(crate) enum Turn<'a> {
+    /// The job of a deploy. If it has a place on a build server, this is the server.
+    Job(Option<&'a str>),
+    /// Somebody waits for it, and no job knows the version.
+    Now,
 }
 
-impl Drop for Seat {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
-    }
+/// Where a version is built.
+pub(crate) enum Place {
+    /// On Podnest's own server.
+    Here,
+    There(servers::Model, Arc<SshHost>),
 }
 
-/// Builds an image and loads it into `host`, the server of the app. `elsewhere` means that the app
-/// asks for a build server. Without it, Podnest's own server builds, unless its role says no.
-pub(crate) async fn build(
+/// Finds the place to build a version for `host`, the server of the app. `elsewhere` means that the
+/// app asks for a build server. Without it, Podnest's own server builds, unless its role says no.
+///
+/// `None` means that another job goes on with the deploy. It waits in the queue of the build server,
+/// so that one that is busy or lost holds up nobody else.
+pub(crate) async fn place(
     engine: &Engine,
     found: &Found,
+    deploy: &deploys::Model,
     elsewhere: bool,
     host: &dyn Host,
-    mut request: BuildRequest,
+    turn: Turn<'_>,
     log: &log::Writer,
-    stop: &CancellationToken,
-) -> Result<Built> {
+) -> Result<Option<Place>> {
     if !elsewhere && builds_here(engine).await? {
-        return engine.builder.build(host, &request, log.sender(), stop.clone()).await;
+        return Ok(Some(Place::Here));
     }
-    let find = find(engine, found, elsewhere, host, log);
-    let (server, ssh, _seat) = until(stop, find).await?;
-    let name = &server.name;
-    log.say(&format!("{name} builds this version")).await;
-    let ready = async {
-        ssh.disk().await?.check_room_for_build().map_err(|error| on(name, error))?;
-        request.memory_mb = half_of_memory(ssh.server_usage().await?.memory_total_bytes >> 20);
-        builder(engine, &server.id, &ssh).await
+    let mut fitting = find(engine, found, elsewhere, host).await?;
+    let has_turn = |id: &str| match turn {
+        // The job of the app's own server has its place already.
+        Turn::Job(on) => id == on.unwrap_or(&found.service.server_id),
+        Turn::Now => true,
     };
-    let result = match until(stop, ready).await {
-        Ok(builder) => builder.build(host, &request, log.sender(), stop.clone()).await,
-        Err(error) => Err(error),
+    if let Some(mine) = fitting.iter().position(|(row, _)| has_turn(&row.id))
+        && (mine == 0 || matches!(turn, Turn::Job(Some(_))))
+    {
+        let (row, ssh) = fitting.swap_remove(mine);
+        return Ok(Some(Place::There(row, ssh)));
+    }
+    let (row, _) = fitting.swap_remove(0);
+    log.say(&format!("{} will build this version as soon as it has a free place", row.name)).await;
+    hand_over(engine, found, deploy, &row.id).await?;
+    Ok(None)
+}
+
+/// Lets a job on the build server go on with the deploy, after this one has ended.
+async fn hand_over(
+    engine: &Engine,
+    found: &Found,
+    deploy: &deploys::Model,
+    server_id: &str,
+) -> Result<()> {
+    let tx = engine.cx.db.begin_write().await?;
+    let still = deploys::Entity::find_by_id(&deploy.id).one(&*tx).await?;
+    let Some(still) = still.filter(|row| RUNNING.contains(&row.state)) else { return Ok(()) };
+    // The job that builds counts as the first try.
+    let tries = (still.tries - 1).max(0);
+    let mut change = still.into_active_model();
+    change.tries = Set(tries);
+    change.update(&*tx).await?;
+    let job = NewJob {
+        kind: JobKind::Deploy,
+        payload: json!({ "handler": "deploy", "deploy_id": deploy.id, ON: server_id }),
+        server_id: server_id.to_owned(),
+        group_key: Some(deploy_group(&found.service.id)),
+        run_at_ms: engine.cx.clock.now_ms(),
     };
-    match result {
-        // A lost connection has many faces, such as "BuildKit stopped". This one says what it is.
-        Err(error) if !stop.is_cancelled() && !answers(&ssh).await => {
-            tracing::warn!(%error, "the build server {name} was lost during a build");
+    queue::enqueue(&tx, job).await?;
+    tx.commit().await
+}
+
+impl Place {
+    /// Builds an image and loads it into `host`.
+    pub(crate) async fn build(
+        &self,
+        engine: &Engine,
+        host: &dyn Host,
+        mut request: BuildRequest,
+        log: &log::Writer,
+        stop: &CancellationToken,
+    ) -> Result<Built> {
+        let Self::There(server, ssh) = self else {
+            return engine.builder.build(host, &request, log.sender(), stop.clone()).await;
+        };
+        let name = &server.name;
+        log.say(&format!("{name} builds this version")).await;
+        let work = async {
+            let ready = async {
+                let disk = ssh.disk().await?;
+                disk.check_room_for_build().map_err(|error| on(name, error))?;
+                let memory = ssh.server_usage().await?.memory_total_bytes;
+                request.memory_mb = half_of_memory(memory >> 20);
+                builder(engine, &server.id, ssh).await
+            };
+            let builder = until(stop, ready).await?;
+            builder.build(host, &request, log.sender(), stop.clone()).await
+        };
+        let result = timeout(LONGEST_BUILD, work).await.unwrap_or_else(|_| {
             Err(Error::conflict(format!(
-                "The build server {name} stopped answering, so this version was not built. Check \
-                 the server and deploy again, or choose another place to build in the app's \
-                 settings."
+                "The build server {name} was not done after an hour, so the build was stopped."
             )))
+        });
+        match result {
+            // A lost connection has many faces, such as "BuildKit stopped". This one says what it is.
+            Err(error) if !stop.is_cancelled() && !answers(ssh).await => {
+                tracing::warn!(%error, "the build server {name} was lost during a build");
+                Err(Error::conflict(format!(
+                    "The build server {name} stopped answering, so this version was not built. \
+                     Check the server and deploy again, or choose another place to build in the \
+                     app's settings."
+                )))
+            }
+            result => result,
         }
-        result => result,
     }
 }
 
@@ -145,61 +216,56 @@ async fn builder<'a>(engine: &Engine, id: &str, ssh: &'a SshHost) -> Result<&'a 
     ssh.builds.builder.get_or_try_init(make).await
 }
 
-/// Waits for a server that can build this now.
+/// The servers that can build this, the best one first.
 async fn find(
     engine: &Engine,
     found: &Found,
     elsewhere: bool,
     host: &dyn Host,
-    log: &log::Writer,
-) -> Result<(servers::Model, Arc<SshHost>, Seat)> {
+) -> Result<Vec<(servers::Model, Arc<SshHost>)>> {
     let wanted = host.platform().await?;
     let wanted = wanted.ok_or_else(|| {
         Error::conflict("Docker on the app's server does not say which processor it has.")
     })?;
     let app =
         App { team: &found.place.project.team_id, server: &found.service.server_id, elsewhere };
-    let mut said = false;
-    loop {
-        let rows = servers::Entity::find().order_by_asc(servers::Column::Id);
-        let rows = app.choose(rows.all(engine.cx.db.read()).await?)?;
-        let (mut fitting, mut others, mut silent) = (vec![], vec![], vec![]);
-        for row in rows {
-            let look = async {
-                let ssh = engine.servers.ssh(&row.id).await?;
-                let ssh = ssh.ok_or_else(|| Error::not_found("server"))?;
-                let platform = ssh.platform().await?;
-                Ok::<_, Error>((ssh, platform))
-            };
-            match timeout(ANSWER, look).await {
-                Ok(Ok((ssh, Some(platform)))) if platform == wanted => fitting.push((row, ssh)),
-                Ok(Ok((_, platform))) => others.push((row.name, platform.unwrap_or_default())),
-                Ok(Err(error)) => {
-                    tracing::warn!(%error, "the build server {} cannot be used", row.name);
-                    silent.push(row.name);
-                }
-                Err(_) => silent.push(row.name),
+    let db = engine.cx.db.read();
+    let rows = servers::Entity::find().order_by_asc(servers::Column::Id);
+    let rows = app.choose(rows.all(db).await?)?;
+    let (mut fitting, mut others, mut silent) = (vec![], vec![], vec![]);
+    for row in rows {
+        let look = async {
+            let ssh = engine.servers.ssh(&row.id).await?;
+            let ssh = ssh.ok_or_else(|| Error::not_found("server"))?;
+            let platform = ssh.platform().await?;
+            Ok::<_, Error>((ssh, platform))
+        };
+        match timeout(ANSWER, look).await {
+            Ok(Ok((ssh, Some(platform)))) if platform == wanted => {
+                let jobs = jobs::Entity::find()
+                    .filter(jobs::Column::ServerId.eq(&row.id))
+                    .filter(jobs::Column::Kind.eq(JobKind::Deploy))
+                    .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+                    .count(db)
+                    .await?;
+                fitting.push((jobs, row, ssh));
             }
-        }
-        if fitting.is_empty() {
-            return Err(none_fits(&wanted, &others, &silent));
-        }
-        // Those that run no apps come first, and then the one with the fewest builds.
-        fitting.sort_by_key(|(row, ssh)| {
-            let running = ssh.builds.running.load(Ordering::SeqCst);
-            (row.id == found.service.server_id, has_role(row, RUN), running)
-        });
-        for (row, ssh) in fitting {
-            if let Some(seat) = ssh.builds.seat(row.builds_at_once) {
-                return Ok((row, ssh, seat));
+            Ok(Ok((_, platform))) => others.push((row.name, platform.unwrap_or_default())),
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "the build server {} cannot be used", row.name);
+                silent.push(row.name);
             }
+            Err(_) => silent.push(row.name),
         }
-        if !said {
-            log.say("Every build server is busy, so this build waits for a free place").await;
-            said = true;
-        }
-        tokio::time::sleep(LOOK_AGAIN).await;
     }
+    if fitting.is_empty() {
+        return Err(none_fits(&wanted, &others, &silent));
+    }
+    // Those that run no apps come first, and then the one with the fewest builds.
+    fitting.sort_by_key(|(jobs, row, _)| {
+        (row.id == found.service.server_id, has_role(row, RUN), *jobs)
+    });
+    Ok(fitting.into_iter().map(|(_, row, ssh)| (row, ssh)).collect())
 }
 
 /// The app that is built.
@@ -358,17 +424,5 @@ mod tests {
         assert!(error.contains("has Intel or AMD (amd64). Big has ARM (arm64)."), "{error}");
         let error = none_fits("linux/amd64", &[], &["Far".into()]).to_string();
         assert!(error.contains("cannot reach") && error.contains("Far"), "{error}");
-    }
-
-    #[test]
-    fn a_place_is_free_again_after_the_build() {
-        let builds = Builds::default();
-        let one = builds.seat(1).unwrap();
-        assert!(builds.seat(1).is_none());
-        let two = builds.seat(2).unwrap();
-        drop(one);
-        assert!(builds.seat(1).is_none());
-        drop(two);
-        assert!(builds.seat(1).is_some());
     }
 }
