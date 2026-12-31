@@ -1,5 +1,6 @@
 //! Looking after the install itself: updates, and letting somebody who is locked out back in.
 
+mod copy;
 mod recover;
 mod update;
 
@@ -8,6 +9,7 @@ use podnest_db::sea_orm::ConnectionTrait;
 
 use crate::{Target, instance_team};
 
+pub use copy::DatabaseCopied;
 pub use recover::{ChangeEmail, ResetPassword, ResetTwoFactor};
 pub use update::UpdatePodnest;
 

@@ -14,13 +14,14 @@ use bollard::{
     models::{
         ContainerCreateBody, ContainerInspectResponse, ContainerSummary, EndpointSettings,
         HealthConfig, HealthStatusEnum, HostConfig, HostConfigLogConfig, Mount, MountType,
-        MountVolumeOptions, NetworkingConfig, PortBinding, ResourcesUlimits, RestartPolicy,
-        RestartPolicyNameEnum, VolumeCreateRequest,
+        MountVolumeOptions, NetworkDisconnectRequest, NetworkingConfig, PortBinding,
+        ResourcesUlimits, RestartPolicy, RestartPolicyNameEnum, VolumeCreateRequest,
     },
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ImportImageOptions,
         InspectImageOptions, InspectNetworkOptions, ListContainersOptionsBuilder,
-        LogsOptionsBuilder, RemoveContainerOptionsBuilder, RemoveImageOptions, RemoveVolumeOptions,
+        ListImagesOptionsBuilder, ListVolumesOptionsBuilder, LogsOptionsBuilder,
+        RemoveContainerOptionsBuilder, RemoveImageOptions, RemoveVolumeOptions,
         StatsOptionsBuilder, StopContainerOptionsBuilder, TagImageOptionsBuilder,
     },
 };
@@ -38,6 +39,7 @@ use super::{
     check::{check, check_labels},
     exec::Running,
     logs::Lines,
+    on_server,
     usage::{of_container, of_server},
 };
 use crate::{
@@ -61,6 +63,8 @@ pub struct LocalHost {
     data_dir: PathBuf,
     /// Folders no app may mount.
     private: Vec<PathBuf>,
+    /// The process that commands on the server step into.
+    first_process: u32,
     /// Connected on first use, because Docker may start after engine.
     docker: OnceCell<Docker>,
 }
@@ -72,7 +76,19 @@ impl LocalHost {
         for socket in [&config.engine_socket, &config.caddy_socket] {
             private.extend(socket.parent().map(PathBuf::from));
         }
-        Self { socket, data_dir: config.data_dir.clone(), private, docker: OnceCell::new() }
+        Self {
+            socket,
+            data_dir: config.data_dir.clone(),
+            private,
+            first_process: 1,
+            docker: OnceCell::new(),
+        }
+    }
+
+    /// Tests use a container as the server.
+    #[doc(hidden)]
+    pub fn with_first_process(self, first_process: u32) -> Self {
+        Self { first_process, ..self }
     }
 
     /// Docker's usual socket, or the one in `DOCKER_HOST`.
@@ -401,6 +417,11 @@ impl Host for LocalHost {
         Ok(self.run_command(id, command, input.is_some()).await?.into_read(input))
     }
 
+    async fn run_on_server(&self, command: &[String]) -> Result<BoxRead> {
+        self.pull_image(on_server::IMAGE).await?;
+        on_server::run(self.docker().await?, self.first_process, command).await
+    }
+
     async fn load_image(&self, tar: BoxRead) -> Result<String> {
         let docker = self.docker().await?;
         let mut answers = Box::pin(docker.clone().with_timeout(LOAD_TIMEOUT).import_image_stream(
@@ -481,6 +502,70 @@ impl Host for LocalHost {
         };
         match removed {
             Err(error) if status(&error) != Some(404) => Err(explain(error, "volume")),
+            _ => Ok(()),
+        }
+    }
+
+    async fn volumes(&self, environment_id: &str) -> Result<Vec<String>> {
+        let only_ours = HashMap::from([(
+            "label",
+            vec![format!("{MANAGED}=true"), format!("{ENVIRONMENT}={environment_id}")],
+        )]);
+        let options = ListVolumesOptionsBuilder::default().filters(&only_ours).build();
+        let found = self.docker().await?.list_volumes(Some(options)).await;
+        let found = found.map_err(|error| explain(error, "volume"))?.volumes.unwrap_or_default();
+        Ok(found.into_iter().map(|volume| volume.name).collect())
+    }
+
+    async fn images(&self, name: &str) -> Result<Vec<String>> {
+        // Without a name, Docker would list all.
+        if name.is_empty() {
+            return Ok(Vec::new());
+        }
+        let named = HashMap::from([("reference", vec![name])]);
+        let options = ListImagesOptionsBuilder::default().filters(&named).build();
+        let found = self.docker().await?.list_images(Some(options)).await;
+        let tags = found.map_err(|error| explain(error, "image"))?.into_iter();
+        // The same image may have other names too.
+        let version = |tag: &String| {
+            tag.strip_prefix(name).is_some_and(|rest| rest.starts_with(':') && !rest.contains('/'))
+        };
+        Ok(tags.flat_map(|image| image.repo_tags).filter(version).collect())
+    }
+
+    async fn remove_network(&self, environment_id: &str, caddy: &str) -> Result<()> {
+        let name = network_name(environment_id);
+        let docker = self.docker().await?;
+        match docker.inspect_network(&name, None::<InspectNetworkOptions>).await {
+            Ok(network) if is_managed(network.labels.as_ref()) => {}
+            Ok(_) => return Ok(()),
+            Err(error) if status(&error) == Some(404) => return Ok(()),
+            Err(error) => return Err(explain(error, "network")),
+        }
+        // The network itself names only the containers that run.
+        let in_it = HashMap::from([("network", vec![name.as_str()])]);
+        let options = ListContainersOptionsBuilder::default().all(true).filters(&in_it).build();
+        let found = docker.list_containers(Some(options)).await.map_err(container_error)?;
+        let is_caddy = |container: &ContainerSummary| {
+            let names = container.names.as_deref().unwrap_or_default();
+            names.iter().any(|name| name.trim_start_matches('/') == caddy)
+        };
+        if let Some(other) = found.iter().find(|container| !is_caddy(container)) {
+            let other = other.names.as_deref().unwrap_or_default().join(" ");
+            return Err(Error::conflict(format!(
+                "The network {name} is still used by the container {}.",
+                other.trim_start_matches('/')
+            )));
+        }
+        if !found.is_empty() {
+            let leave = NetworkDisconnectRequest { container: caddy.to_owned(), force: Some(true) };
+            match docker.disconnect_network(&name, leave).await {
+                Err(error) if status(&error) != Some(404) => return Err(explain(error, "network")),
+                _ => {}
+            }
+        }
+        match docker.remove_network(&name).await {
+            Err(error) if status(&error) != Some(404) => Err(explain(error, "network")),
             _ => Ok(()),
         }
     }

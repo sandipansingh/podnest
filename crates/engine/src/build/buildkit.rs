@@ -46,6 +46,8 @@ const IMAGE: &str =
     "moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c";
 /// How much cache is kept, how much disk stays free, and the most the cache may take, in MB.
 const CACHE: &str = "2000,5000,20000";
+/// Enough to delete the cache.
+const CLEAR_MEMORY_MB: u64 = 512;
 const MB: i64 = 1024 * 1024;
 /// How many lines at the end of a failed build are searched for the reason.
 const LAST_LINES: usize = 200;
@@ -101,6 +103,26 @@ impl BuildKit {
             self.0.stop().await?;
         }
         Ok(())
+    }
+
+    pub async fn clear_cache(&self, railpack: &str) -> Result<()> {
+        // Nothing was ever built, so there is no cache, and no reason to download BuildKit.
+        if self.0.inspect().await?.is_none() {
+            return Ok(());
+        }
+        // It counts as a build, so BuildKit stays awake for it and sleeps afterwards.
+        let work = self.work();
+        let result = async {
+            work.start(CLEAR_MEMORY_MB, railpack).await?;
+            let (code, text) = self.0.run(&["buildctl", "prune", "--all"]).await?;
+            match code {
+                Some(0) => Ok(()),
+                _ => Err(anyhow!("the build cache could not be deleted: {text}").into()),
+            }
+        }
+        .await;
+        work.finish().await;
+        result
     }
 
     /// A place for one build. Nothing is started yet.

@@ -36,7 +36,12 @@ kind!(
     DeployState: Queued Building Starting Checking Ready Failed Canceled
 );
 kind!(DeployTrigger: Push Manual Rollback Api Schedule);
+kind!(
+    /// Why a scheduled job ran. `Missed` is a run that is made up for later.
+    CronReason: Schedule Missed Manual
+);
+kind!(CronState: Waiting Running Done Failed Skipped);
 kind!(AlertState: Open Closed);
-kind!(JobKind: Deploy Switch Backup Restore Verify Cron Update Check);
+kind!(JobKind: Deploy Switch Backup Restore Verify Cron Update Check Purge);
 kind!(JobState: Waiting Running Done Failed Canceled);
 kind!(PlanState: Waiting Approved Rejected Expired Failed);

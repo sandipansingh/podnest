@@ -1,0 +1,211 @@
+{
+  "project": {
+    "projectId": "prj_sample",
+    "name": "Corner Shop",
+    "description": "An invented shop",
+    "env": "SUPPORT_EMAIL=help@shop.example.com\nREGION=eu"
+  },
+  "tags": [{ "name": "shop", "color": "#22c55e" }],
+  "environments": [
+    {
+      "environmentId": "env_staging",
+      "name": "staging",
+      "description": null,
+      "env": "",
+      "projectId": "prj_sample",
+      "isDefault": false
+    },
+    {
+      "environmentId": "env_production",
+      "name": "production",
+      "description": null,
+      "env": "PUBLIC_URL=https://shop.example.com",
+      "projectId": "prj_sample",
+      "isDefault": true
+    }
+  ],
+  "services": [
+    {
+      "kind": "application",
+      "applicationId": "app_web",
+      "environmentId": "env_production",
+      "name": "Web",
+      "appName": "shop-web-k3x9q2",
+      "sourceType": "github",
+      "owner": "corner-shop",
+      "repository": "web",
+      "branch": "main",
+      "buildPath": "/apps/web",
+      "triggerType": "push",
+      "watchPaths": ["apps/web/**"],
+      "autoDeploy": true,
+      "buildType": "nixpacks",
+      "dockerfile": "Dockerfile",
+      "env": "# where things are\nDATABASE_URL=\"postgresql://shop:invented-pass-1@shop-db-p7w2c4:5432/shop\"\nREDIS_URL='redis://default:invented-pass-2@shop-cache-m4nd1b:6379'\nCONTACT=${{project.SUPPORT_EMAIL}}\nBASE_URL=${{environment.PUBLIC_URL}}\nLOGIN_URL=${{BASE_URL}}/login\nMOTTO=\"Fresh\\nevery day\" # shown on top\nBROKEN=${{project.NOT_THERE}}",
+      "buildArgs": "",
+      "buildSecrets": "",
+      "memoryLimit": "1073741824",
+      "memoryReservation": null,
+      "cpuLimit": "1500000000",
+      "command": null,
+      "args": [],
+      "replicas": 2,
+      "enableSubmodules": false,
+      "isPreviewDeploymentsActive": true,
+      "applicationStatus": "done",
+      "domains": [
+        {
+          "domainId": "dom_1",
+          "host": "shop.example.com",
+          "https": true,
+          "port": 3000,
+          "path": "/",
+          "internalPath": "/",
+          "stripPath": false,
+          "middlewares": [],
+          "forwardAuthEnabled": false,
+          "certificateType": "letsencrypt",
+          "enabled": true
+        },
+        {
+          "domainId": "dom_2",
+          "host": "shop-web-a1b2c3-203-0-113-10.traefik.me",
+          "https": false,
+          "port": 3000,
+          "path": "/",
+          "enabled": true
+        }
+      ],
+      "mounts": [
+        {
+          "mountId": "mnt_1",
+          "type": "volume",
+          "hostPath": null,
+          "volumeName": "shop-web-uploads",
+          "filePath": null,
+          "content": null,
+          "serviceType": "application",
+          "mountPath": "/app/uploads"
+        }
+      ],
+      "redirects": [],
+      "security": [],
+      "ports": []
+    },
+    {
+      "kind": "application",
+      "applicationId": "app_admin",
+      "environmentId": "env_production",
+      "name": "Admin",
+      "appName": "shop-admin-f8e7d6",
+      "sourceType": "git",
+      "customGitUrl": "https://robot:invented-token@git.example.com/corner-shop/admin.git",
+      "customGitBranch": "release",
+      "customGitBuildPath": "/",
+      "autoDeploy": false,
+      "buildType": "dockerfile",
+      "dockerfile": "docker/Dockerfile.prod",
+      "env": "WEB_URL=http://shop-web-k3x9q2:3000",
+      "buildArgs": "THEME=dark",
+      "buildSecrets": "NPM_TOKEN=invented-npm-token",
+      "command": "node server.js",
+      "args": ["--name", "Corner Shop"],
+      "replicas": 1,
+      "domains": [
+        { "domainId": "dom_3", "host": "admin.shop.example.com", "port": 8080, "path": "/", "https": true, "enabled": true }
+      ],
+      "mounts": [],
+      "redirects": [
+        { "redirectId": "red_1", "regex": "^https?://old", "replacement": "https://shop.example.com", "permanent": true }
+      ],
+      "security": [{ "securityId": "sec_1", "username": "admin", "password": "invented-pass-3" }],
+      "ports": [{ "portId": "por_1", "publishedPort": 9000, "targetPort": 9000, "protocol": "tcp" }]
+    },
+    {
+      "kind": "application",
+      "applicationId": "app_mail",
+      "environmentId": "env_production",
+      "name": "Mail catcher",
+      "appName": "shop-mail-b5a4c3",
+      "sourceType": "docker",
+      "dockerImage": "axllent/mailpit:v1.21",
+      "username": null,
+      "password": null,
+      "buildType": "nixpacks",
+      "env": "",
+      "domains": [],
+      "mounts": [],
+      "redirects": [],
+      "security": [],
+      "ports": []
+    },
+    {
+      "kind": "postgres",
+      "postgresId": "pg_1",
+      "environmentId": "env_production",
+      "name": "Shop DB",
+      "appName": "shop-db-p7w2c4",
+      "databaseName": "shop",
+      "databaseUser": "shop",
+      "databasePassword": "invented-pass-1",
+      "dockerImage": "postgres:17-alpine",
+      "command": null,
+      "env": null,
+      "memoryLimit": "536870912",
+      "cpuLimit": null,
+      "externalPort": 5433,
+      "mounts": [
+        { "mountId": "mnt_2", "type": "volume", "volumeName": "shop-db-p7w2c4-data", "mountPath": "/var/lib/postgresql/data" }
+      ]
+    },
+    {
+      "kind": "redis",
+      "redisId": "red_cache",
+      "environmentId": "env_production",
+      "name": "Cache",
+      "appName": "shop-cache-m4nd1b",
+      "databasePassword": "invented-pass-2",
+      "dockerImage": "redis:8",
+      "mounts": []
+    },
+    {
+      "kind": "compose",
+      "composeId": "cmp_1",
+      "environmentId": "env_production",
+      "name": "Analytics",
+      "appName": "shop-analytics-z9y8x7",
+      "sourceType": "raw",
+      "composeType": "docker-compose",
+      "composeFile": "services:\n  counter:\n    image: nginx:1.29-alpine\n    environment:\n      KEY: ${KEY}\n",
+      "composePath": "./docker-compose.yml",
+      "env": "KEY=invented-key",
+      "command": "",
+      "domains": [
+        { "domainId": "dom_4", "host": "stats.shop.example.com", "port": 80, "path": "/", "serviceName": "counter", "https": true, "enabled": true }
+      ],
+      "mounts": []
+    },
+    {
+      "kind": "application",
+      "applicationId": "app_web_staging",
+      "environmentId": "env_staging",
+      "name": "Web",
+      "appName": "shop-web-staging-q1w2e3",
+      "sourceType": "github",
+      "owner": "corner-shop",
+      "repository": "web",
+      "branch": "next",
+      "buildPath": "/",
+      "buildType": "railpack",
+      "env": "DATABASE_URL=postgresql://shop:invented-pass-1@shop-db-p7w2c4:5432/shop",
+      "domains": [],
+      "mounts": [],
+      "redirects": [],
+      "security": [],
+      "ports": []
+    }
+  ],
+  "warnings": [
+    "Backups, scheduled tasks, volume backups, deployments and the data in volumes and databases are not transferred."
+  ]
+}
