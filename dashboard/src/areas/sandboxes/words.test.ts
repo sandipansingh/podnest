@@ -6,19 +6,16 @@ test('a state is one word', () => {
   expect(stateOf({ state: 'ended' }).look).toBe('asleep')
 })
 
-test('a command that ended with another code than 0 is shown as such', () => {
+test('a command that ended with another code than 0 failed', () => {
   expect(runStateOf({ state: 'done', exit_code: 0 }).word).toBe('Done')
-  expect(runStateOf({ state: 'done', exit_code: 2 })).toEqual({
-    look: 'failed',
-    word: 'Exit code 2',
-  })
+  expect(runStateOf({ state: 'done', exit_code: 2 }).word).toBe('Failed')
   expect(runStateOf({ state: 'failed' }).word).toBe('Failed')
   expect([isOpen({ state: 'running' }), isOpen({ state: 'done' })]).toEqual([true, false])
 })
 
 test('it says whether the kernel is shared', () => {
-  expect(isolationOf({ isolation: 'gvisor' })).toBe('Own kernel (gVisor)')
-  expect(isolationOf({ isolation: 'container' })).toBe("The server's kernel")
+  expect(isolationOf({ isolation: 'gvisor' })).toBe('Strong (gVisor)')
+  expect(isolationOf({ isolation: 'container' })).toBe("Normal (shares the server's kernel)")
   expect(isolationOf({ isolation: null })).toBe('–')
 })
 

@@ -10,7 +10,7 @@ import { TextArea } from '../../ui/fields'
 import { Status } from '../../ui/Status'
 import { Trail } from '../../ui/Trail'
 import { moves, useRefreshSandboxes } from './data'
-import { Ends } from './Sandboxes'
+import { Ends, Time } from './Sandboxes'
 import { Stop } from './Stop'
 import { isolationOf, isOpen, runStateOf, stateOf } from './words'
 
@@ -51,7 +51,13 @@ function Page({ sandbox }: { sandbox: SandboxData }) {
           {word}
         </Status>
       }
-      about={sandbox.message}
+      about={
+        sandbox.message ?? (
+          <>
+            Started <Time at={sandbox.created_at} />
+          </>
+        )
+      }
       actions={
         !over &&
         can('sandboxes.stop', sandbox) && (
@@ -66,7 +72,7 @@ function Page({ sandbox }: { sandbox: SandboxData }) {
           { title: sandbox.ended_at ? 'Ended' : 'Ends', value: <Ends {...sandbox} /> },
           { title: 'Memory', value: `${sandbox.memory_mb} MB` },
           { title: 'Internet', value: sandbox.internet ? 'Yes' : 'No' },
-          { title: 'Runs on', value: isolationOf(sandbox) },
+          { title: 'Separation', value: isolationOf(sandbox) },
         ]}
       />
       {!over && can('sandboxes.run', sandbox) && <Command id={sandbox.id} />}
@@ -166,20 +172,29 @@ function Runs({ id }: { id: string }) {
   )
 }
 
-const what = ({ kind, what: text }: SandboxRun) =>
-  kind === 'command' ? `$ ${text}` : `${kind === 'write' ? 'Write' : 'Read'} ${text}`
+function What({ run: { kind, state, what } }: { run: SandboxRun }) {
+  const code = 'min-w-0 font-mono text-[13px] whitespace-pre-wrap wrap-anywhere'
+  if (kind === 'command') return <code className={code}>$ {what}</code>
+  const word = kind === 'read' ? 'Read' : state === 'done' ? 'Wrote' : 'Write'
+  return (
+    <span className="min-w-0">
+      {word} <code className={code}>{what}</code>
+    </span>
+  )
+}
 
 function Run({ run }: { run: SandboxRun }) {
   const { look, word } = runStateOf(run)
   return (
     <li className="overflow-hidden rounded-lg border border-line bg-panel contain-inline-size">
       <div className="flex items-start justify-between gap-4 bg-raised px-4 py-3">
-        <code className="min-w-0 font-mono text-[13px] whitespace-pre-wrap wrap-anywhere">
-          {what(run)}
-        </code>
+        <What run={run} />
         <Status look={look}>{word}</Status>
       </div>
       {run.message && <p className="border-t border-line px-4 py-3 text-failed">{run.message}</p>}
+      {run.exit_code ? (
+        <p className="border-t border-line px-4 py-3 text-failed">Exit code {run.exit_code}</p>
+      ) : null}
       {run.output && (
         // Keyboards need to reach it to scroll.
         <pre
