@@ -9,5 +9,9 @@ export const area: Area = {
   group: 'This Podnest',
   icon: SlidersHorizontal,
   order: 6,
-  Component: lazy(() => import('./Settings')),
+  Component: lazy(() => import('./General')),
+  pages: [
+    { path: '/settings/sign-in', Component: lazy(() => import('./SignInProviders')) },
+    { path: '/settings/updates', Component: lazy(() => import('./Updates')) },
+  ],
 }

@@ -6,6 +6,7 @@ use futures_util::{Stream, StreamExt, stream};
 use http_body_util::{BodyExt, BodyStream, Empty, Limited};
 use hyper::{Method, Request, Response, body::Bytes, body::Incoming, client::conn::http1};
 use hyper_util::rt::TokioIo;
+use podnest_actions::areas::compose::PartNow;
 use podnest_core::{Error, LogLine, OrInternal, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::{net::UnixStream, time::timeout};
@@ -77,6 +78,16 @@ impl EngineClient {
         lines: u32,
     ) -> Result<impl Stream<Item = Result<LogLine>> + Send + use<>> {
         self.read_logs(server_id, container, &format!("last={lines}")).await
+    }
+
+    /// What the containers of a Compose project do now.
+    pub async fn compose(&self, server_id: &str, service_id: &str) -> Result<Vec<PartNow>> {
+        let path = format!("/compose/{server_id}/{service_id}");
+        let answer = self.send_and_wait(Method::GET, &path, WAIT_FOR_SERVER).await?;
+        match answer.status().as_u16() {
+            200 => read(answer).await,
+            status => Err(anyhow::anyhow!("engine answered {status} for a project").into()),
+        }
     }
 
     async fn read_logs(

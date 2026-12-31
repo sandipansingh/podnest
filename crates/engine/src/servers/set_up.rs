@@ -13,6 +13,13 @@ use super::{
 /// The same version as in install/server/versions.env.
 const IMAGE: &str = "caddy:2.11.9-alpine";
 const SCRIPT: &str = include_str!("set_up.sh");
+/// The same files that the installer puts on Podnest's own server.
+const FIREWALL: [(&str, &str); 4] = [
+    ("FIREWALL", include_str!("../../../../install/server/podnest-firewall")),
+    ("FIREWALL_SERVICE", include_str!("../../../../install/server/podnest-firewall.service")),
+    ("FIREWALL_PATH", include_str!("../../../../install/server/podnest-firewall.path")),
+    ("FIREWALL_TIMER", include_str!("../../../../install/server/podnest-firewall.timer")),
+];
 /// Installing Docker on a slow server takes minutes.
 const LIMIT: Duration = Duration::from_secs(15 * 60);
 
@@ -70,8 +77,11 @@ pub async fn set_up(link: &Link, places: &Places) -> Result<()> {
         ("PORTS", &places.ports),
         ("CHECK_PORTS", &places.check_ports),
     ];
-    let mut script: String =
-        settings.iter().map(|(name, value)| format!("{name}={}\n", quote(value))).collect();
+    let mut script: String = settings
+        .iter()
+        .chain(&FIREWALL)
+        .map(|(name, value)| format!("{name}={}\n", quote(value)))
+        .collect();
     script.push_str(SCRIPT);
 
     let output = link.run("exec sh -s", script.as_bytes(), LIMIT).await?;

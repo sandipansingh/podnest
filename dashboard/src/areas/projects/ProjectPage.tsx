@@ -53,15 +53,23 @@ function Page({ project, data }: { project: Project; data: Data }) {
         actions={
           <>
             {mayAdd && (
-              <Link to="/templates" className={`${buttonLook('plain')} max-md:hidden`}>
+              <Link to="/templates" className={`${buttonLook('plain')} max-lg:hidden`}>
                 One-click service
+              </Link>
+            )}
+            {mayAdd && (
+              <Link
+                to={`/compose/new/${project.id}`}
+                className={`${buttonLook('plain')} max-lg:hidden`}
+              >
+                New Compose project
               </Link>
             )}
             {mayAddDatabase && (
               <Link
                 to="/databases/new"
                 search={{ environment: place.id }}
-                className={`${buttonLook('plain')} max-md:hidden`}
+                className={`${buttonLook('plain')} max-lg:hidden`}
               >
                 New database
               </Link>
