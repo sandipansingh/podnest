@@ -14,7 +14,7 @@ use crate::{
         moves::MoveService,
         projects::CreateProject,
         servers::ONLINE,
-        services::{CreateService, DeleteService},
+        services::{ChangeService, CreateService, DeleteService},
         volumes::AddServerFolder,
     },
     run,
@@ -181,6 +181,30 @@ async fn people_hear_that_nothing_guards_a_port() {
         assert!(shop.warnings(ports()).await.contains("login page"));
         run(&shop.cx, &shop.team.owner, ports()).await.unwrap();
         assert!(shop.warnings(gate()).await.contains("3000"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn people_hear_that_a_port_opens_an_app_without_visitors() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let reach = |value: &str| {
+            let mut change = ChangeService::new(&shop.app);
+            change.settings = [("reach".into(), json!(value))].into();
+            change
+        };
+        let ports = || set(&shop.app, &[(7000, Some(7000))]);
+        assert!(!shop.warnings(reach("private")).await.contains("ports"));
+        assert!(!shop.warnings(ports()).await.contains("visitors cannot open it"));
+        done(run(&shop.cx, &shop.team.owner, ports()).await);
+        for value in ["private", "nobody"] {
+            let warnings = shop.warnings(reach(value)).await;
+            assert!(warnings.contains("stay open to everyone: 7000."), "{warnings}");
+        }
+        done(run(&shop.cx, &shop.team.owner, reach("private")).await);
+        assert!(shop.warnings(ports()).await.contains("visitors cannot open it"));
+        assert!(!shop.warnings(set(&shop.app, &[])).await.contains("visitors cannot open it"));
     })
     .await;
 }

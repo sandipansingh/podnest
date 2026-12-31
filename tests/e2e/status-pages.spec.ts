@@ -91,9 +91,7 @@ test('visitors read the days of each app, on a phone too', async ({ page, podnes
   const days = (bad: Record<number, { checks: number; failed: number }>) =>
     Array.from({ length: 30 }, (_, at) => ({
       at: today - (29 - at) * DAY,
-      checks: 1440,
-      failed: 0,
-      ...bad[at],
+      ...(bad[at] ?? { checks: 1440, failed: 0 }),
     }))
   const long = 'Customer accounts and everything that belongs to them'
   await page.route('**/api/v1/status/shop', (route) =>

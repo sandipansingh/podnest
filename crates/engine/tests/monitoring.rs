@@ -8,7 +8,8 @@ use monitoring_common::{GB, Install, answer};
 use podnest_actions::areas::{deploys::set_stopped, notifications};
 use podnest_db::{
     entities::{
-        alerts, domains, environments, jobs, previews, projects, services, settings, uptime_checks,
+        alerts, deploys, domains, environments, jobs, previews, projects, services, settings,
+        uptime_checks,
     },
     kinds::{AlertState, EnvironmentKind},
     sea_orm::{ActiveValue::Set, EntityTrait, PaginatorTrait, sea_query::Expr},
@@ -254,6 +255,40 @@ async fn an_app_that_a_person_stopped_is_not_down() {
         install.minute().await;
         install.minute().await;
         assert_eq!(install.work().await, 0);
+    })
+    .await;
+}
+
+/// Its uptime needs an answer to a visitor, and there are none.
+#[tokio::test]
+async fn an_app_without_visitors_is_not_down() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        answer(&install.site, 503).await;
+        let visits = async || install.site.received_requests().await.unwrap().len();
+        let save = async |app: serde_json::Value, live: serde_json::Value| {
+            let tx = install.db.begin_write().await.unwrap();
+            let column = services::Column::Settings;
+            let all = services::Entity::update_many().col_expr(column, Expr::value(Json(app)));
+            all.exec(&*tx).await.unwrap();
+            let column = deploys::Column::Settings;
+            let all = deploys::Entity::update_many().col_expr(column, Expr::value(Json(live)));
+            all.exec(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        for app in ["private", "nobody"] {
+            save(json!({ "reach": app }), json!({})).await;
+            install.minute().await;
+        }
+        // Open again, but the live version still opens no port.
+        save(json!({}), json!({ "reach": "nobody" })).await;
+        install.minute().await;
+        install.minute().await;
+        assert_eq!(install.work().await, 0);
+        assert_eq!(visits().await, 0);
+        save(json!({}), json!({})).await;
+        install.minute().await;
+        assert_eq!(visits().await, 1);
     })
     .await;
 }

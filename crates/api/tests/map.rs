@@ -236,6 +236,20 @@ async fn the_address_that_podnest_gives_an_app_counts_too() {
         shop.env(&app, json!({ "name": "API", "value": "https://api.apps.example.com" })).await;
         let map = shop.map(&shop.owner).await;
         assert_eq!(map["links"], json!([{ "from": app, "to": api, "env_vars": ["API"] }]));
+
+        // It has no address once visitors may not open it.
+        let line = format!("PATCH /services/{api}");
+        let show = async || {
+            let line = format!("GET /services/{api}");
+            shop.web.call(&shop.owner, &line, Value::Null).await.is(200)["url"].clone()
+        };
+        assert_eq!(show().await, "https://api.apps.example.com");
+        for reach in ["private", "nobody"] {
+            let change = json!({ "settings": { "reach": reach } });
+            shop.web.call(&shop.owner, &line, change).await.is(200);
+            assert_eq!(show().await, Value::Null);
+            assert_eq!(shop.map(&shop.owner).await["links"], json!([]));
+        }
     })
     .await;
 }
