@@ -36,7 +36,7 @@ needs a file. Write small files in the Dockerfile itself, or get your code from 
 ```dockerfile
 FROM nginx:1.31-alpine
 COPY <<EOF /usr/share/nginx/html/index.html
-<h1>Hello</h1>
+<p>Hello</p>
 EOF
 ```
 
