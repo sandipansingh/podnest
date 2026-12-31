@@ -5,7 +5,7 @@ export const GROUPS = [
   { event: 'site.*', label: 'A site is down, or back' },
   { event: 'app.*', label: 'An app keeps crashing, or runs again' },
   { event: 'backup.*', label: 'A backup failed or cannot be restored, or works again' },
-  { event: 'deploy.*', label: 'A deploy failed, or could not go back' },
+  { event: 'deploy.*', label: 'A deploy failed, or went back by itself' },
   { event: 'server.*', label: 'A server does not answer, is back, or was restarted' },
   { event: 'disk.*', label: 'A disk is almost full, or has space again' },
   { event: 'tunnel.*', label: 'The Cloudflare Tunnel is away, or back' },

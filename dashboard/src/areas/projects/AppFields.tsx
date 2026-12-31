@@ -5,6 +5,7 @@ import { Select, TextArea } from '../../ui/fields'
 import { FieldGroup } from './parts'
 import { BaseImages } from './RegistryChoice'
 import { SaveDatabase } from './SaveDatabase'
+import { type SavedApp, UndoOnErrors } from './UndoOnErrors'
 
 /** The names of the fields here, which show their own errors. */
 export const SETTINGS = [
@@ -27,10 +28,12 @@ type Props = {
   error: unknown
   builds: boolean
   teamId: string
+  /** Only once it is saved. */
+  app?: SavedApp
 }
 
 /** How an app is built and run. `settingsOf` reads what was written. */
-export function AppFields({ settings = {}, error, builds, teamId }: Props) {
+export function AppFields({ settings = {}, error, builds, teamId, app }: Props) {
   const cores = settings.cpu_milli ? settings.cpu_milli / 1000 : undefined
   return (
     <>
@@ -96,6 +99,9 @@ export function AppFields({ settings = {}, error, builds, teamId }: Props) {
         />
         <div className="@xl:col-span-2">
           <SaveDatabase settings={settings} />
+        </div>
+        <div className="@xl:col-span-2">
+          <UndoOnErrors settings={settings} app={app} />
         </div>
       </FieldGroup>
       <FieldGroup title="Limits" about="So that one app cannot take the whole server.">

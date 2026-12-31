@@ -357,3 +357,61 @@ test('a person switches on a copy of the database for each new version', async (
       .toBe(wanted)
   }
 })
+
+test('a new version may go back by itself, which needs the request log', async ({
+  page,
+  podnest,
+}) => {
+  const app = await addApp(page, podnest)
+  const { project_id } = await call(page, 'GET', `/services/${app}`)
+  await call(page, 'PUT', `/services/${app}/request-logs`, { on: false })
+  await page.goto(`${podnest.url}/projects/${project_id}/apps/${app}/settings`)
+  const undo = page.getByRole('checkbox', {
+    name: 'Go back by itself when visitors get errors',
+  })
+  await expect(undo).not.toBeChecked()
+  const off = page.getByText('The request log of this app is off')
+  await expect(off).toHaveCount(0)
+  await undo.check()
+  await expect(off).toBeVisible()
+  await page.getByRole('button', { name: 'Switch the request log on' }).click()
+  await expect(off).toHaveCount(0)
+  expect((await call(page, 'GET', `/services/${app}/request-logs`)).on).toBe(true)
+
+  // Switching the log on kept what was not saved yet.
+  await expect(undo).toBeChecked()
+  const saved = async () => (await call(page, 'GET', `/services/${app}`)).settings.undo_on_errors
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect.poll(saved).toBe(true)
+  await page.reload()
+  await expect(undo).toBeChecked()
+  await undo.uncheck()
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect.poll(saved).toBe(false)
+})
+
+test('the pause says why it is there', async ({ page, podnest }) => {
+  const app = await addApp(page, podnest)
+  const { project_id } = await call(page, 'GET', `/services/${app}`)
+  const why = [
+    ['went_back', 'dep_1', 'Someone went back to an earlier deploy.'],
+    ['from_the_start', 'dep_1', 'New versions are built, but visitors do not see them'],
+    ['from_the_start', null, 'The first one goes live when you press Deploy'],
+  ] as const
+  for (const [auto_deploy_paused_why, live, text] of why) {
+    await standIn(page, live ? [deploy(app, 1, { live: true })] : [])
+    await page.route(/\/api\/v1\/services\/[^/]+$/, async (route) => {
+      const response = await route.fetch()
+      const json = {
+        ...(await response.json()),
+        live_deploy_id: live,
+        auto_deploy_paused_at: Date.now(),
+        auto_deploy_paused_why,
+      }
+      return route.fulfill({ response, json })
+    })
+    await page.goto(`${podnest.url}/projects/${project_id}/apps/${app}/deploys`)
+    await expect(page.getByText('Automatic deploys are paused')).toBeVisible()
+    await expect(page.getByText(text)).toBeVisible()
+  }
+})
