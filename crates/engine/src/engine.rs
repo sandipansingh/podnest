@@ -5,7 +5,7 @@ use std::{
 
 use podnest_actions::{Cx, LOCAL_SERVER, areas::tunnel};
 use podnest_core::{Config, Result, new_id};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, RwLock};
 
 use crate::{
     build::Builder,
@@ -14,6 +14,7 @@ use crate::{
     repair::Memory,
     routes::{Caddy, Site, Tls},
     servers::{Places, Servers},
+    site_rules::certificates,
     sites,
     tunnel::{Follower, Tunnel},
 };
@@ -34,12 +35,18 @@ pub struct Engine {
     /// Podnest's own server and all others.
     pub servers: Servers,
     pub(crate) memory: Memory,
+    /// One move to another server at a time, because each sends a whole image. It also keeps the
+    /// clean-up of old servers from removing what a move back needs. Who only reads where apps are
+    /// shares it.
+    pub(crate) moving: RwLock<()>,
     /// The image that scans others. Only tests set it, before the first scan.
     #[doc(hidden)]
     pub scanner: OnceLock<String>,
     /// For each server, held while its routes are read and sent, so that an older list never
     /// replaces a newer one. A server that does not answer holds up only itself.
     routing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// The certificates that the Caddy of a server refused.
+    pub(crate) refused: Mutex<HashMap<String, Vec<String>>>,
 }
 
 impl Engine {
@@ -64,8 +71,10 @@ impl Engine {
             servers,
             tunnel,
             memory: Memory::default(),
+            moving: RwLock::default(),
             scanner: OnceLock::new(),
             routing: Mutex::default(),
+            refused: Mutex::default(),
         }
     }
 
@@ -99,14 +108,15 @@ impl Engine {
         self.servers.let_ask(server_id, gated).await?;
         let tls = self.tls(server_id).await?;
         let behind = domains::behind_cloudflare(self.cx.db.read(), &sites).await?;
+        let mut certificates = certificates::of(self, &sites).await?;
         let caddy = self.caddy(server_id).await?;
-        let certificates = domains::certificate(self, server_id).await?;
-        let certificates = certificates.filter(|_| self.uses_wildcard(&sites));
-        caddy
-            .with_cloudflare(domains::cloudflare(), behind)
-            .with_certificates(certificates.into_iter().collect())
-            .apply(&sites, &tls)
-            .await
+        // The one for the apps domain is not from a person, but Caddy gets it the same way.
+        let wildcard = domains::certificate(self, server_id).await?;
+        certificates.extend(wildcard.filter(|_| self.uses_wildcard(&sites)));
+        let caddy = caddy.with_cloudflare(domains::cloudflare(), behind);
+        let refused = caddy.apply_with(&sites, &tls, certificates).await?;
+        self.refused.lock().await.insert(server_id.to_owned(), refused);
+        Ok(())
     }
 
     /// The private key goes to no server that does not need it.
@@ -119,7 +129,12 @@ impl Engine {
     /// Whether new names below the apps domain work with HTTPS at once, without a certificate for
     /// each. The address of a single deploy is only given out then.
     pub async fn has_wildcard(&self, server_id: &str) -> Result<bool> {
-        Ok(self.config.tls_internal || domains::certificate(self, server_id).await?.is_some())
+        if self.config.tls_internal {
+            return Ok(true);
+        }
+        let refused = self.refused.lock().await.get(server_id).cloned().unwrap_or_default();
+        let got = domains::certificate(self, server_id).await?;
+        Ok(got.is_some_and(|got| !refused.contains(&got.id)))
     }
 
     pub(crate) async fn tls(&self, server_id: &str) -> Result<Tls> {

@@ -50,7 +50,9 @@ pub use wildcard::{Acme, look_after_wildcard};
 
 use crate::{
     Engine, compose,
-    routes::{HERE, Site, Tls},
+    routes::{Certificate, HERE, Site, Tls},
+    site_rules::certificates,
+    sites,
     work::{Every, Handler},
 };
 
@@ -254,6 +256,8 @@ struct Server<'a> {
     addresses: Vec<IpAddr>,
     /// Empty if no certificates are needed.
     certificates: Option<HashSet<String>>,
+    /// The ones that people brought and that Caddy gets.
+    own: Vec<Certificate>,
     /// Visitors come through Cloudflare's tunnel.
     tunnel: bool,
     /// Then a team has to show that a name is its own.
@@ -285,9 +289,15 @@ impl<'a> Server<'a> {
             },
         };
         let tls = engine.tls(id).await?;
-        let certificates = match tls {
-            Tls::Public { .. } | Tls::Internal => Some(caddy.certificates().await?),
-            Tls::Tunnel { .. } | Tls::Off => None,
+        let (certificates, own) = match tls {
+            Tls::Public { .. } | Tls::Internal => {
+                let mut own = certificates::of(engine, &sites::of(engine, id).await?).await?;
+                if let Some(refused) = engine.refused.lock().await.get(id) {
+                    own.retain(|own| !refused.contains(&own.id));
+                }
+                (Some(caddy.certificates().await?), own)
+            }
+            Tls::Tunnel { .. } | Tls::Off => (None, Vec::new()),
         };
         Ok(Self {
             engine,
@@ -295,6 +305,7 @@ impl<'a> Server<'a> {
             // Behind Cloudflare's proxy, the DNS does not say where the server is.
             addresses: addresses.into_iter().filter(|ip| !place::is_cloudflare(*ip)).collect(),
             certificates,
+            own,
             tunnel: matches!(tls, Tls::Tunnel { .. }),
             several_teams,
         })
@@ -330,7 +341,9 @@ impl<'a> Server<'a> {
             ));
         }
         let active = (right && proven) || row.status == ACTIVE;
-        let ready = active && self.certificates.as_ref().is_none_or(|names| covers(names, host));
+        let brought = self.own.iter().any(|own| own.facts.covers(host));
+        let ready = active
+            && (brought || self.certificates.as_ref().is_none_or(|names| covers(names, host)));
         // Caddy only asks for certificates of names that lead somewhere.
         let live = !matches!(shown, Shown::NotYet | Shown::Nothing(_));
         let since = if live { before.active_since.unwrap_or(now) } else { now };
@@ -361,6 +374,18 @@ impl<'a> Server<'a> {
         if let (true, None, Shown::Another(why)) = (active, &problem, shown) {
             problem = Some(why);
         }
+        let chosen = row.certificate_id.as_ref().filter(|_| self.certificates.is_some());
+        // Before it is active, Caddy gets no certificate for it.
+        let unused = row.status == ACTIVE
+            && chosen.is_some_and(|id| self.own.iter().all(|own| own.id != *id));
+        if problem.is_none() && live && unused {
+            problem = Some(format!(
+                "Podnest does not use the certificate that you chose for {host}. It ended or \
+                 ends in a few hours, it is also for an address that belongs to another team here, \
+                 or it cannot be read. Podnest gets one by itself instead. Choose another \
+                 certificate, or replace this one."
+            ));
+        }
         let cloudflare = if seen.silent {
             before.cloudflare
         } else {
@@ -377,7 +402,9 @@ impl<'a> Server<'a> {
             active_since: active.then_some(since),
             checked_at: now,
         };
-        Ok(self.save(&row, active, check).await? || changed)
+        let new = self.save(&row, active, check).await?;
+        // Caddy may still have the one that ends. It ignores a config that changes nothing.
+        Ok(new || changed || unused)
     }
 
     async fn see(&self, host: &str) -> Seen {

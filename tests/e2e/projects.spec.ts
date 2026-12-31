@@ -196,6 +196,27 @@ test('the settings of an app are checked, saved and put back', async ({ page, po
   await expect(page.getByLabel('Health check path')).toHaveValue('/healthz')
 })
 
+test('chosen folders or tags deploy an app', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await newProject(page)
+  await newApp(page)
+  await tab(page, 'Settings').click()
+  await page.getByLabel('Only if one of these changed').fill('apps/web\n!apps/web/docs')
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(page.getByRole('status')).toContainText('next deploy')
+  await page.reload()
+  await expect(page.getByLabel('Only if one of these changed')).toHaveValue(
+    'apps/web\n!apps/web/docs',
+  )
+
+  await page.getByLabel('Deploy when someone pushes').selectOption('A new tag')
+  await page.getByLabel('Tags that deploy').fill('release-*')
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(page.getByRole('status')).toContainText('next deploy')
+  await page.reload()
+  await expect(page.getByLabel('Tags that deploy')).toHaveValue('release-*')
+})
+
 test('an app is deleted and brought back', async ({ page, podnest }) => {
   await setUp(page, podnest)
   await newProject(page)

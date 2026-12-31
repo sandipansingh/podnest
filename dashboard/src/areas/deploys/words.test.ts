@@ -1,6 +1,17 @@
 import { expect, test } from 'vitest'
 import type { Deploy } from '../../api/schema'
-import { ago, isRunning, lasted, statusOf, stepsOf, summaryOf } from './words'
+import {
+  ago,
+  failedWhere,
+  isRunning,
+  lasted,
+  reasonOf,
+  startedBy,
+  statusOf,
+  stepNow,
+  stepsOf,
+  summaryOf,
+} from './words'
 
 const deploy = (change: Partial<Deploy> = {}): Deploy => ({
   id: 'dep_1',
@@ -37,7 +48,29 @@ test('the steps show what is done, what runs and what is still to come', () => {
   expect(places({ state: 'ready' })).toEqual(['done', 'done', 'done', 'done', 'done'])
 })
 
-test('no step is guessed for a deploy that failed or was stopped', () => {
+test('a failed deploy shows the step at which it failed', () => {
+  const failed = (failed_step: 'building' | 'checking') => deploy({ state: 'failed', failed_step })
+  expect(stepsOf(failed('building'))?.map((step) => step.place)).toEqual([
+    'done',
+    'failed',
+    'next',
+    'next',
+    'next',
+  ])
+  expect(failedWhere(failed('building'))).toBe('The build failed')
+  expect(failedWhere(failed('checking'))).toBe('It did not answer')
+  expect(failedWhere(deploy({ state: 'failed' }))).toBe('This deploy failed')
+  expect(failedWhere(deploy())).toBeUndefined()
+})
+
+test('it says who or what started a deploy', () => {
+  expect(startedBy(deploy(), 'Ada')).toBe('A push')
+  expect(startedBy(deploy({ trigger: 'manual' }), 'Ada')).toBe('Ada')
+  expect(startedBy(deploy({ trigger: 'manual' }))).toBe('A person')
+  expect(startedBy(deploy({ trigger: 'schedule' }))).toBe('A schedule')
+})
+
+test('no step is guessed when the server does not tell it', () => {
   expect(stepsOf(deploy({ state: 'failed' }))).toBeUndefined()
   expect(stepsOf(deploy({ state: 'canceled' }))).toBeUndefined()
 })
@@ -64,4 +97,21 @@ test('times are told in plain words', () => {
   expect(ago(0, 4 * minute)).toBe('4 minutes ago')
   expect(ago(0, 60 * minute)).toBe('1 hour ago')
   expect(ago(0, 50 * 60 * minute)).toBe('2 days ago')
+})
+
+test('a deploy that visitors saw before is called replaced', () => {
+  expect(statusOf(deploy({ live_at: 5 }))).toEqual({ word: 'Replaced', look: 'asleep' })
+})
+
+test('a running deploy says which step it is', () => {
+  expect(stepNow(deploy({ state: 'building' }))).toBe('Step 2 of 5: Build')
+  expect(stepNow(deploy())).toBeUndefined()
+})
+
+test("the reason is apart from the app's own lines", () => {
+  expect(reasonOf('It stopped. Its last lines:\nboom\n  at x')).toEqual({
+    text: 'It stopped. Its last lines:',
+    lines: 'boom\n  at x',
+  })
+  expect(reasonOf('It took\ntoo long.')).toEqual({ text: 'It took\ntoo long.' })
 })

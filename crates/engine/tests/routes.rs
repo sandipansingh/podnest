@@ -909,3 +909,23 @@ async fn joining_uses_the_docker_it_was_given() {
     world.caddy.apply(&[world.app("one.test", "env", "one")], &Tls::Off).await.unwrap();
     assert_eq!(world.get("one.test", "/").await.unwrap(), (StatusCode::OK, "one".into()));
 }
+
+/// Docker refuses a client that asks for a newer version than its own.
+#[tokio::test]
+async fn joining_works_with_an_older_docker() {
+    let folder = tempfile::tempdir().unwrap();
+    let socket = folder.path().join("docker.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let docker = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut asked = Vec::new();
+        while !asked.windows(2).any(|end| end == b"\r\n") {
+            assert_ne!(stream.read_buf(&mut asked).await.unwrap(), 0);
+        }
+        stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n").await.unwrap();
+        String::from_utf8(asked).unwrap().lines().next().unwrap().to_owned()
+    });
+    let caddy = Caddy::new("/nowhere/admin.sock".into()).with_docker(socket);
+    caddy.join("env").await.unwrap();
+    assert_eq!(docker.await.unwrap(), "POST /networks/podnest-env/connect HTTP/1.1");
+}

@@ -70,6 +70,11 @@
     {
       "name": "DEFAULT_WORKSPACE_PLAN",
       "value": "UNLIMITED"
+    },
+    {
+      "name": "POSTGRES_PASSWORD",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [

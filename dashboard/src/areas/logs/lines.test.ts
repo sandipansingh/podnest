@@ -12,7 +12,7 @@ const line = (n: number, more: Partial<LogLine> = {}): LogLine => ({
 const some = (from: number, to: number) =>
   Array.from({ length: to - from }, (_, at) => line(from + at))
 const texts = (lines: LogLines) => lines.shown.map((one) => one.text)
-const all: Filter = { search: '', stream: null, source: null }
+const all: Filter = { search: '', stream: null, source: null, since: null }
 
 test('finds text in any case, also in lines that come later', () => {
   const lines = new LogLines()
@@ -145,4 +145,13 @@ test('the version changes with everything that is seen', () => {
   stop()
   lines.add([line(2)])
   expect(told).toBe(4)
+})
+
+test('only lines since a time', () => {
+  const lines = new LogLines()
+  lines.add([line(1), line(2), line(3)])
+  lines.filter({ ...all, since: 2 })
+  expect(lines.shown.map((one) => one.at_ms)).toEqual([2, 3])
+  lines.add([line(4)])
+  expect(lines.shown).toHaveLength(3)
 })

@@ -19,12 +19,13 @@ use podnest_actions::{
             proof_value, save,
         },
         projects::CreateProject,
+        site_rules::certificates::CreateCertificate,
     },
     run as run_action,
     testing::Team,
 };
 use podnest_db::{
-    entities::{domains, environments, services},
+    entities::{certificates, domains, environments, services},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
@@ -133,6 +134,93 @@ fn a_domain_goes_live_once_its_dns_leads_here() {
         world.act(DeleteDomain { id }).await;
         world.finish().await;
         assert_ne!(world.visit("shop.test", "/").await.map_or(404, |answer| answer.0), 200);
+    });
+}
+
+/// The ID of a new certificate for this name, and what a visitor's browser sees of it.
+async fn bring_certificate(world: &World, host: &str) -> (String, Vec<u8>) {
+    let made = rcgen::generate_simple_self_signed([host.to_owned()]).unwrap();
+    let (chain, key) = (made.cert.pem(), made.signing_key.serialize_pem().into());
+    let new = CreateCertificate::new(world.team.id.clone(), "Shop".into(), chain, key);
+    (world.act(new).await.id, made.cert.der().to_vec())
+}
+
+async fn choose(world: &World, domain: &str, certificate: &str) {
+    let mut change = ChangeDomain::new(domain);
+    change.certificate_id = Some(Some(certificate.to_owned()));
+    world.act(change).await;
+    world.finish().await;
+}
+
+/// The certificate that a visitor gets, once there is one.
+async fn seen(world: &World, host: &str) -> Vec<u8> {
+    let address = world.caddy_at(443);
+    let client = reqwest::Client::builder().no_proxy().resolve(host, address).tls_info(true);
+    let client = client.danger_accept_invalid_certs(true).build().unwrap();
+    for _ in 0..60 {
+        if let Ok(answer) = client.get(format!("https://{host}:{}/", address.port())).send().await {
+            let info = answer.extensions().get::<reqwest::tls::TlsInfo>().unwrap();
+            return info.peer_certificate().unwrap().to_vec();
+        }
+        sleep(Duration::from_millis(250)).await;
+    }
+    panic!("{host} has no certificate");
+}
+
+#[test]
+fn podnest_takes_over_before_a_chosen_certificate_ends() {
+    run(async {
+        let (world, names) = world().await;
+        let app = world.app("shop").await;
+        app.push_text("hello");
+        app.deploy().await;
+        names.leads("shop.test", &[SERVER]);
+        let id = world.act(CreateDomain::new(&app.id, "shop.test")).await.id;
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        assert_eq!(row(&world, &id).await.0, ACTIVE);
+
+        let (certificate, mine) = bring_certificate(&world, "shop.test").await;
+        choose(&world, &id, &certificate).await;
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        let check = row(&world, &id).await.1;
+        assert_eq!((check.ready, check.problem), (true, None));
+        assert!(seen(&world, "shop.test").await == mine, "it does not have the chosen one");
+
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let found = certificates::Entity::find_by_id(&certificate).one(&*tx).await.unwrap();
+        let mut ends = found.unwrap().into_active_model();
+        ends.expires_at = Set(world.cx.clock.now_ms() + 60 * 60 * 1000);
+        ends.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        assert!(seen(&world, "shop.test").await != mine, "it still has the one that ends");
+        look(&world.engine, Some(&app.id)).await.unwrap();
+        let said = row(&world, &id).await.1.problem.unwrap();
+        assert!(said.contains("does not use the certificate"), "{said}");
+    });
+}
+
+#[test]
+fn a_team_that_waits_for_a_name_brings_no_certificate_for_it() {
+    run(async {
+        let (world, names) = world().await;
+        let (squatter, owner) = (world.app("squatter").await, world.app("shop").await);
+        owner.push_text("hello");
+        owner.deploy().await;
+        let team = give_away(&world, &owner).await;
+        let actor = Actor::system("test");
+        let theirs = CreateDomain::new(&owner.id, "shop.test");
+        run_action(&world.cx, &actor, theirs).await.unwrap();
+        let waits = world.act(CreateDomain::new(&squatter.id, "shop.test")).await.id;
+        let (certificate, squatted) = bring_certificate(&world, "shop.test").await;
+        choose(&world, &waits, &certificate).await;
+
+        names.leads("shop.test", &[SERVER]);
+        names.only_text("_podnest.shop.test", &proof_value(&team));
+        look(&world.engine, None).await.unwrap();
+        look(&world.engine, Some(&owner.id)).await.unwrap();
+        assert_eq!(row(&world, &waits).await.0, WAITING);
+        assert!(seen(&world, "shop.test").await != squatted, "it has the one of the other team");
     });
 }
 

@@ -57,7 +57,7 @@ test('a pasted project is created, deployed, deleted and brought back', async ({
   await expect(page.getByText('swordfish')).toHaveCount(0)
 
   await tab(page, 'Deploys').click()
-  await page.getByRole('link', { name: /Deploy 1/ }).click()
+  await page.getByRole('link', { name: /deploy 1$/ }).click()
   // The way back from a deploy leads to this page too.
   await page.getByRole('link', { name: 'Stack', exact: true }).click()
   await expect(tab(page, 'Deploys')).toHaveAttribute('aria-current', 'page')

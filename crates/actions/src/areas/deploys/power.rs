@@ -18,7 +18,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::switch_group;
-use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, areas::services::Found, register_action};
+use crate::{
+    Action, Change, Cx, Ref, Risk, Target, Undo,
+    areas::{backups::refuse_while_going_back, services::Found},
+    register_action,
+};
 
 /// The name of the job's handler in `engine`. The payload also holds the `service_id`, and
 /// `restart` if the app has to stop first.
@@ -96,6 +100,7 @@ async fn live_app(tx: &WriteTx, id: &str) -> Result<Found> {
     if found.service.live_deploy_id.is_none() {
         return Err(Error::conflict("No version of this app is live yet. Deploy it first."));
     }
+    refuse_while_going_back(&**tx, id).await?;
     Ok(found)
 }
 

@@ -31,6 +31,7 @@ use tokio::time::{interval, sleep, timeout};
 
 const CADDY: &str = "podnest-caddy";
 const SITE_HOST: &str = "my-shop.apps.test";
+const OTHER_HOST: &str = "other.apps.test";
 const SECRET: &str = "hunter2";
 
 #[tokio::test(flavor = "multi_thread")]
@@ -68,16 +69,7 @@ async fn from_git_to_live_and_back() {
 
         let one = podnest.deploy(&app).await;
         assert_eq!(one["commit_sha"], *first);
-        // A new address goes to Caddy about a second later, see `Caddy::apply`.
-        let mut seen = podnest.visit().await;
-        for _ in 0..100 {
-            if seen.is_ok() {
-                break;
-            }
-            sleep(Duration::from_millis(100)).await;
-            seen = podnest.visit().await;
-        }
-        assert_eq!(seen.unwrap(), "version one");
+        podnest.shows(&podnest.site, "version one").await;
         let one = text(&one["id"]);
         let inside = docker(&["exec", &one, "printenv", "SHOP_KEY"]);
         assert_eq!(inside, SECRET);
@@ -106,6 +98,7 @@ async fn from_git_to_live_and_back() {
         // Live before the visitors come: a new site replaces Caddy's whole config, which can drop a
         // request of any site (see `Caddy::apply`). This step is about the kill, not about that.
         podnest.deploy(&other).await;
+        podnest.shows(&podnest.site.replace(SITE_HOST, OTHER_HOST), "version two").await;
 
         // Podnest is killed in the middle of a build, while another deploy waits. The site stays,
         // and both deploys go on by themselves.
@@ -226,6 +219,7 @@ impl Podnest {
         let browser = Client::builder()
             .no_proxy()
             .resolve(SITE_HOST, site)
+            .resolve(OTHER_HOST, site)
             .danger_accept_invalid_certs(true)
             // The version of HTTP that loses requests most easily.
             .http1_only()
@@ -369,6 +363,19 @@ impl Podnest {
         visit(&self.browser, &self.site).await
     }
 
+    /// Waits for a new address, which goes to Caddy about a second later, see `Caddy::apply`.
+    async fn shows(&self, site: &str, page: &str) {
+        let start = Instant::now();
+        loop {
+            let seen = visit(&self.browser, site).await;
+            if seen.as_deref() == Ok(page) {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "{site}: {seen:?}");
+            sleep(Duration::from_millis(100)).await;
+        }
+    }
+
     async fn log_lines(&self) -> usize {
         build_logs::Entity::find().all(self.db.read()).await.unwrap().len()
     }
@@ -422,6 +429,7 @@ impl Drop for Podnest {
 /// People who open the site 50 times a second.
 struct Visitors {
     stop: Arc<AtomicBool>,
+    configs: usize,
     seen: tokio::task::JoinHandle<Vec<Result<String, String>>>,
 }
 
@@ -444,7 +452,7 @@ impl Visitors {
             }
             seen
         });
-        Self { stop, seen }
+        Self { stop, configs: configs(), seen }
     }
 
     /// Everybody got a page, and the last ones got this one.
@@ -454,9 +462,19 @@ impl Visitors {
         let failed: Vec<_> = seen.iter().filter(|page| page.is_err()).collect();
         eprintln!("{} visits, {} failed", seen.len(), failed.len());
         assert!(failed.is_empty(), "{failed:?}");
+        // Each new config can cost a request, even if it did not this time.
+        assert_eq!(configs(), self.configs, "Caddy got a new config meanwhile");
         assert!(seen.len() > 50, "only {} visits", seen.len());
         assert_eq!(seen.last().unwrap().as_deref(), Ok(last));
     }
+}
+
+/// How many configs Caddy has taken so far.
+fn configs() -> usize {
+    let out = Command::new("docker").args(["logs", CADDY]).output().unwrap();
+    assert!(out.status.success());
+    let log = String::from_utf8_lossy(&out.stderr);
+    log.lines().filter(|line| line.contains("load complete")).count()
 }
 
 async fn visit(browser: &Client, site: &str) -> Result<String, String> {

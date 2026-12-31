@@ -36,9 +36,11 @@ pub(super) struct Places<'a> {
     /// The addresses that hide who a visitor is, see `site_rules::addresses`.
     pub unknown: &'a [String],
     pub cloudflare: Option<&'a Cloudflare>,
+    /// Those that people brought, and the one for the apps domain.
     pub certificates: &'a [Certificate],
 }
 
+/// The answer holds the keys of the certificates, so it must never be logged.
 pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value> {
     let mut sites: Vec<&Site> = sites.iter().collect();
     // Caddy takes the first match, so exact names come before names with a star.
@@ -103,10 +105,14 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
                 json!({ "certificate_authorities": { "local": { "install_trust": false } } });
         }
     }
-    if matches!(tls, Tls::Public { .. } | Tls::Internal) && !places.certificates.is_empty() {
-        let pair = |one: &Certificate| json!({ "certificate": one.chain, "key": one.key.expose() });
-        let pairs: Vec<Value> = places.certificates.iter().map(pair).collect();
-        config["apps"]["tls"]["certificates"] = json!({ "load_pem": pairs });
+    // Without HTTPS here, nobody would see them. Caddy gets none itself for the names of these.
+    if !places.certificates.is_empty() && matches!(tls, Tls::Public { .. } | Tls::Internal) {
+        let own = |own: &Certificate| json!({ "certificate": own.chain, "key": own.key.expose() });
+        let own: Vec<_> = places.certificates.iter().map(own).collect();
+        config["apps"]["tls"]["certificates"] = json!({ "load_pem": own });
+        // Caddy would ask an address that is written in the certificate, and whoever made it could
+        // name one in the server's own network.
+        config["apps"]["tls"]["disable_ocsp_stapling"] = json!(true);
     }
     // Not on `plain`, which only leads to HTTPS, or each visit there would count twice.
     if let Some(logs) = logs {
@@ -478,17 +484,9 @@ mod tests {
     const HERE_WORD: &str = "abc123";
 
     fn config(sites: &[Site], tls: &Tls) -> Result<Value> {
-        super::config(
-            sites,
-            tls,
-            &Places {
-                web: WEB,
-                here: HERE_WORD,
-                unknown: &[],
-                cloudflare: None,
-                certificates: &[],
-            },
-        )
+        let places =
+            Places { web: WEB, here: HERE_WORD, unknown: &[], cloudflare: None, certificates: &[] };
+        super::config(sites, tls, &places)
     }
 
     fn site(host: &str, to: SiteTarget) -> Site {

@@ -19,6 +19,11 @@
     {
       "name": "main_domain",
       "make": "domain"
+    },
+    {
+      "name": "PASSWORD",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [

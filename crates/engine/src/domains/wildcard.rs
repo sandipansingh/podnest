@@ -18,6 +18,7 @@ use podnest_actions::{
     areas::{
         connections,
         domains::{WILDCARD, Wildcard, wildcard},
+        site_rules::certificates::facts,
     },
     instance_team,
 };
@@ -43,6 +44,8 @@ use crate::{Engine, routes::Certificate, work::Every};
 /// For each answer of Let's Encrypt that takes time.
 const PATIENCE: RetryPolicy = RetryPolicy::new().timeout(Duration::from_secs(120));
 
+/// Next to the certificates that people brought, whose IDs look different.
+const ID: &str = "wildcard";
 const BEFORE_IT_ENDS: i64 = 3 * HOUR;
 /// An old DNS record does no harm, so at some point it may stay.
 const MOST_REMOVALS: u32 = 10;
@@ -231,7 +234,16 @@ pub(crate) async fn certificate(engine: &Engine, server_id: &str) -> Result<Opti
         return Ok(None);
     }
     let made = load(&engine.cx).await?.certificate.filter(|made| made.is_good(domain, now));
-    Ok(made.map(|made| Certificate { chain: made.chain, key: made.key }))
+    let Some(made) = made else { return Ok(None) };
+    match facts(&made.chain) {
+        Ok(facts) => {
+            Ok(Some(Certificate { id: ID.to_owned(), chain: made.chain, key: made.key, facts }))
+        }
+        Err(error) => {
+            tracing::error!("the certificate of the apps domain cannot be used: {error}");
+            Ok(None)
+        }
+    }
 }
 
 /// 15 minutes, then twice as long each time, up to a day.

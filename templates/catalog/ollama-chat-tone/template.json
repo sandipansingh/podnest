@@ -25,7 +25,7 @@
     },
     {
       "name": "session_secret",
-      "value": "change-me......32charsOrMore"
+      "value": "${SESSION_SECRET_2}"
     },
     {
       "name": "ollama_url",
@@ -45,7 +45,7 @@
     },
     {
       "name": "basic_auth_password",
-      "value": "change-me"
+      "value": "${BASIC_AUTH_PASSWORD_2}"
     },
     {
       "name": "APP_NAME",
@@ -86,6 +86,16 @@
     {
       "name": "BASIC_AUTH_PASSWORD",
       "value": "${basic_auth_password}"
+    },
+    {
+      "name": "SESSION_SECRET_2",
+      "make": "password",
+      "length": 32
+    },
+    {
+      "name": "BASIC_AUTH_PASSWORD_2",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [
