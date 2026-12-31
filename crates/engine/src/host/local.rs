@@ -34,7 +34,7 @@ use tokio_util::io::ReaderStream;
 
 use super::{
     Apart, BoxRead, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Files,
-    Health, Host, MANAGED, ServerUsage, apart, beside,
+    Health, Host, MANAGED, ServerUsage, Task, apart, beside,
     check::{check, check_labels},
     exec::Running,
     logs::Lines,
@@ -413,9 +413,14 @@ impl Host for LocalHost {
         Ok(self.run_command(id, command, input.is_some()).await?.into_read(input))
     }
 
-    async fn run_on_server(&self, command: &[String]) -> Result<BoxRead> {
+    async fn run_on_server(&self, task: Task, command: &[String]) -> Result<BoxRead> {
         self.pull_image(on_server::IMAGE).await?;
-        on_server::run(self.docker().await?, self.first_process, command).await
+        on_server::run(self.docker().await?, self.first_process, task, command).await
+    }
+
+    async fn make_on_server(&self, task: Task, command: &[String]) -> Result<String> {
+        self.pull_image(on_server::IMAGE).await?;
+        on_server::make(self.docker().await?, self.first_process, task, command).await
     }
 
     async fn load_image(&self, tar: BoxRead) -> Result<String> {

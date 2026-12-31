@@ -43,7 +43,7 @@ async function play(page: Page) {
     }),
   )
   await page.route('**/api/v1/servers/srv_paris/safety', (route) =>
-    route.fulfill({ json: { available: true, working: false, problem: null, report: state } }),
+    route.fulfill({ json: { working: false, problem: null, report: state } }),
   )
   await page.route('**/api/v1/servers/srv_paris/safety/changes*', (route) => {
     const step = route.request().postDataJSON()
@@ -113,11 +113,13 @@ test('a scan of images is ordered and its result is shown', async ({ page, podne
   await expect(shop.getByText('critical: zlib 1.2, CVE-2026-1, closed in 1.3')).toBeVisible()
 })
 
-test("Podnest's own server is shown as planned", async ({ page, podnest }) => {
+test("Podnest's own server can be looked at too", async ({ page, podnest }) => {
   await setUp(page, podnest)
   await page.goto(`${podnest.url}/server-safety`)
   await page.getByRole('main').getByRole('link').first().click()
-  await expect(page.getByText('Planned: for now, this works only on other servers.')).toBeVisible()
+  await expect(page.getByText('Nobody has looked at this server yet.')).toBeVisible()
+  await page.getByRole('button', { name: 'Look again' }).click()
+  await expect(page.getByText('Podnest is working on this server…')).toBeVisible()
 })
 
 test('the check of new versions is switched on and off', async ({ page, podnest }) => {
