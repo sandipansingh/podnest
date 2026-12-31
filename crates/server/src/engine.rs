@@ -27,6 +27,10 @@ impl Hosts for AllServers {
         let starting = || Error::conflict("Podnest is still starting. Try again in a moment.");
         self.0.get().ok_or_else(starting)?.host(server_id).await
     }
+
+    fn engine(&self) -> Option<Arc<Engine>> {
+        self.0.get().cloned()
+    }
 }
 
 pub async fn run(config: &Config, stop: CancellationToken) -> Result<()> {

@@ -5,6 +5,7 @@
 //! encryption, into the store: it is never written to this server's disk on the way.
 
 mod alert;
+pub mod download;
 mod keep;
 mod make;
 mod own;

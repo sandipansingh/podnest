@@ -34,7 +34,9 @@ use tokio::{
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use crate::{compose, databases::tunnel, host::Host, inspect, monitoring::Hosts};
+use crate::{
+    backups::download, compose, databases::tunnel, host::Host, inspect, monitoring::Hosts,
+};
 
 /// A lost wake-up delays a job by this much at most.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
@@ -75,6 +77,7 @@ pub async fn run(
         .with_context(|| format!("could not open the socket {}", socket.display()))?;
     let tunnels = tunnel::routes(servers.clone(), stop.clone());
     let compose = compose::routes(servers.clone());
+    let downloads = download::routes(servers.clone(), stop.clone());
     let (database, terminals) = (Arc::new(OnceLock::new()), TaskTracker::new());
     let inspect =
         inspect::routes(servers.clone(), database.clone(), terminals.clone(), stop.clone());
@@ -87,7 +90,8 @@ pub async fn run(
         .with_state(engine.clone())
         .merge(tunnels)
         .merge(compose)
-        .merge(inspect);
+        .merge(inspect)
+        .merge(downloads);
 
     tracing::info!("engine listens on {}", socket.display());
     let jobs = async {

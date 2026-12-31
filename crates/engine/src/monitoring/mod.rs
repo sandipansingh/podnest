@@ -27,12 +27,18 @@ use podnest_db::{
 
 pub use usage::Meter;
 
-use crate::{host::Host, routes::Tls};
+use crate::{Engine, host::Host, routes::Tls};
 
 /// Finds the Docker of a server.
 #[async_trait]
 pub trait Hosts: Send + Sync {
     async fn host(&self, server_id: &str) -> Result<Arc<dyn Host>>;
+
+    /// All of engine, for what needs more than Docker. Empty until it has started, and in tests that
+    /// only have servers.
+    fn engine(&self) -> Option<Arc<Engine>> {
+        None
+    }
 }
 
 /// What a check needs.

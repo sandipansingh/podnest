@@ -1,5 +1,6 @@
 //! Backups: where they are kept, when they are made, restoring and checking them.
 
+mod download;
 mod plans;
 mod recovery;
 mod stores;
@@ -42,7 +43,7 @@ pub fn routes() -> Routes {
         .change::<CreateBackup>(routes!(create))
         .change::<RestoreData>(routes!(restore))
         .change::<DeleteBackup>(routes!(delete));
-    recovery::add(verify::add(plans::add(stores::add(routes))))
+    recovery::add(verify::add(plans::add(stores::add(download::add(routes)))))
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
