@@ -11,6 +11,7 @@ use std::{
 };
 
 use podnest_core::{Error, LogLine, Result, Secret};
+use podnest_integrations::registries::Login;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
@@ -62,6 +63,8 @@ pub struct BuildRequest {
     pub args: BTreeMap<String, String>,
     /// Reaches the build as secrets. A Dockerfile gets only those it asks for.
     pub env: BTreeMap<String, Secret>,
+    /// For downloading private images. The steps of the build cannot see it.
+    pub login: Option<Login>,
     /// The name and tag of the new image.
     pub image: String,
     /// Builds that run at the same time share the sum of their limits.
@@ -161,7 +164,9 @@ impl Builder {
         check(req)?;
         let root = source::folder(&req.source, &req.root_dir)?;
         host.disk().await?.check_room_for_build()?;
-        let log = BuildLog::new(log, &req.env);
+        let mut hidden = req.env.clone();
+        hidden.extend(req.login.iter().map(|login| ("login".to_owned(), login.password.clone())));
+        let log = BuildLog::new(log, &hidden);
         let work = self.kit.work();
         let result = tokio::select! {
             biased;

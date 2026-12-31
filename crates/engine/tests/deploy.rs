@@ -18,22 +18,29 @@ use podnest_actions::{
             UploadDeploy, upload_file, uploads,
         },
         gate::SetLoginGate,
-        services::{CreateService, SourceSpec},
+        services::{ChangeService, CreateService, SourceSpec},
         volumes::{CreateVolume, DeleteVolume, RestoreVolume},
     },
     set_instance_team,
 };
 use podnest_core::new_id;
 use podnest_db::{
-    entities::{deploys, domains, jobs, services, settings},
-    kinds::{DeployState, ServiceKind, SourceKind},
-    sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, sea_query::Expr},
+    entities::{connections, deploys, domains, jobs, services, settings},
+    kinds::{ConnectionKind, DeployState, ServiceKind, SourceKind},
+    sea_orm::{
+        ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, sea_query::Expr,
+    },
     testing::both,
 };
 use podnest_engine::{deploy::take_with_builder, repair::repair};
+use podnest_integrations::registries::Login;
 use serde_json::json;
 use tokio::{net::TcpListener, time::sleep};
-use world::{SITE, World, docker, git, registry::Registry, run, runs};
+use world::{
+    SITE, World, docker, git,
+    registry::{PASSWORD, Registry, USERNAME},
+    run, runs,
+};
 
 #[test]
 fn a_good_app_goes_live() {
@@ -692,7 +699,7 @@ fn a_registry_cannot_send_a_download_to_something_inside_the_server() {
         let name = format!("podnest-app/{}:one", world.environment);
         // A normal image arrives whole. This also wakes the builder.
         let hub = "docker.io/library/caddy:2.11.9-alpine";
-        let port = take_with_builder(builder, &*host, hub, &name).await.unwrap();
+        let port = take_with_builder(builder, &*host, hub, None, &name).await.unwrap();
         assert_eq!(port, None, "Caddy names more than one");
         let of = |what: &str| docker(&["image", "inspect", "-f", what, &name]);
         assert!(of("{{json .Config.Cmd}}").contains("Caddyfile"));
@@ -701,7 +708,7 @@ fn a_registry_cannot_send_a_download_to_something_inside_the_server() {
         assert_eq!(of("{{.Os}}/{{.Architecture}}"), server);
         assert_eq!(host.platform().await.unwrap(), Some(server));
         docker(&["rmi", &name]);
-        let odd = take_with_builder(builder, &*host, "a.example/b\nRUN true", &name).await;
+        let odd = take_with_builder(builder, &*host, "a.example/b\nRUN true", None, &name).await;
         assert!(odd.unwrap_err().public_message().contains("not a valid name"));
 
         // Something that only this server can reach.
@@ -718,14 +725,101 @@ fn a_registry_cannot_send_a_download_to_something_inside_the_server() {
         let image = format!("127.0.0.1:{free}/a:1");
         let realm = format!("http://{address}/token");
         let registry = hostile_registry(&format!("container:{}", world.buildkit()), free, &realm);
-        let failed = take_with_builder(builder, &*host, &image, &name).await.unwrap_err();
+        let failed = take_with_builder(builder, &*host, &image, None, &name).await.unwrap_err();
         assert!(registry.was_asked(), "{failed}");
         assert!(!asked.load(Ordering::SeqCst));
 
         // Docker itself does follow it. If this ever changes, it can download all images again.
         let registry = hostile_registry("host", free, &realm);
-        assert!(host.take_image(&image, &name).await.is_err());
+        assert!(host.take_image(&image, None, &name).await.is_err());
         assert!(registry.was_asked() && asked.load(Ordering::SeqCst));
+    });
+}
+
+#[test]
+fn a_private_image_needs_the_login_of_its_connection() {
+    run(async {
+        let world = World::new().await;
+        let registry = Registry::private().await;
+        let image = registry.publish("acme/shop:1", "private");
+        let app = world.image_app("shop", &image).await;
+        let reason = async || app.deploy().await.reason.unwrap();
+        let without = reason().await;
+        assert!(without.contains("connection"), "{without}");
+
+        // Not with the action, because that refuses the address of this machine.
+        let connection = async |address: &str, password: &str| {
+            let id = new_id("con");
+            let settings =
+                json!({ "address": address, "username": USERNAME, "password": password });
+            let settings = settings.to_string();
+            let sealed = world.cx.secrets.seal(settings.as_bytes(), &format!("connections:{id}"));
+            let row = connections::ActiveModel {
+                id: Set(id.clone()),
+                team_id: Set(world.team.id.clone()),
+                kind: Set(ConnectionKind::Registry),
+                provider: Set("plain".into()),
+                name: Set("Our registry".into()),
+                settings_sealed: Set(sealed.unwrap().into()),
+                status: Set("unchecked".into()),
+            };
+            let tx = world.cx.db.begin_write().await.unwrap();
+            connections::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            let mut source = SourceSpec::of(SourceKind::Image);
+            source.repo = Some(image.clone());
+            source.connection_id = Some(id);
+            let mut change = ChangeService::new(&app.id);
+            change.source = Some(source);
+            world.act(change).await;
+        };
+        connection("registry.example.com", PASSWORD).await;
+        let other = reason().await;
+        assert!(other.contains("only for images from registry.example.com"), "{other}");
+        connection(&registry.address, "wrong-password").await;
+        let wrong = reason().await;
+        assert!(!wrong.contains("wrong-password"), "{wrong}");
+
+        connection(&registry.address, PASSWORD).await;
+        let deploy = app.deploy().await;
+        assert_eq!(deploy.state, DeployState::Ready, "{:?}", deploy.reason);
+        assert!(app.visit("/").await.1.contains("private"));
+        assert!(!world.log(&deploy.id).await.join("\n").contains(PASSWORD));
+
+        // What is on the server now is not for those without the login.
+        let thief = world.image_app("thief", &image).await;
+        assert_eq!(thief.deploy().await.state, DeployState::Failed);
+    });
+}
+
+#[test]
+fn the_builder_downloads_a_private_image_with_a_login() {
+    run(async {
+        let world = World::new().await;
+        let host = world.engine.host(LOCAL_SERVER).await.unwrap();
+        let builder = &world.engine.builder;
+        let name = format!("podnest-app/{}:one", world.environment);
+        // It wakes the builder, whose network the registry gets.
+        let hub = "docker.io/library/busybox:1.37";
+        take_with_builder(builder, &*host, hub, None, &name).await.unwrap();
+        let outside = Registry::private().await;
+        outside.publish("acme/shop:1", "private");
+        let free = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+        let registry = outside.private_inside(world.buildkit(), free);
+        let image = format!("{}/acme/shop:1", registry.address);
+        let login = |password: &str| Login {
+            registry: registry.address.clone(),
+            username: USERNAME.into(),
+            password: password.into(),
+        };
+        let take = async |login: Option<Login>| {
+            take_with_builder(builder, &*host, &image, login.as_ref(), &name).await
+        };
+        assert_eq!(take(Some(login(PASSWORD))).await.unwrap(), Some(3000));
+        // Also not from what the builder has kept.
+        assert!(take(None).await.is_err());
+        let wrong = take(Some(login("wrong-password"))).await.unwrap_err();
+        assert!(!format!("{wrong:?}").contains("wrong-password"), "{wrong:?}");
     });
 }
 

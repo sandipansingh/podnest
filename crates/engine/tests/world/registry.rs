@@ -11,14 +11,55 @@ pub struct Registry {
     name: String,
     /// Images here are called `<address>/<name>`.
     pub address: String,
+    /// Where `docker` keeps the login of this test, and not the one of whoever runs it.
+    login: Option<tempfile::TempDir>,
 }
+
+/// The only ones who may use a private registry here.
+pub const USERNAME: &str = "dana";
+pub const PASSWORD: &str = "hunter2";
+/// What `htpasswd -Bbn` makes of both.
+const HTPASSWD: &str = "dana:$2y$05$9LYKOa12Z9oWomv3ye4BJOse67c/3do1V1mY9aWM4Zy0DY6LCpHZi\n";
 
 impl Registry {
     pub async fn start() -> Self {
         let name = new_id("podnest-test-registry");
         docker(&["run", "-d", "--name", &name, "-p", "127.0.0.1::5000", "registry:2"]);
+        Self::ready(name, None).await
+    }
+
+    /// One that answers only those with the login.
+    pub async fn private() -> Self {
+        let name = new_id("podnest-test-registry");
+        create_private(&name, &["-p", "127.0.0.1::5000"]);
+        let registry = Self::ready(name, Some(tempfile::tempdir().unwrap())).await;
+        registry.docker(&["login", &registry.address, "-u", USERNAME, "-p", PASSWORD]);
+        registry
+    }
+
+    /// Another private one with the same images, that only this container reaches.
+    pub fn private_inside(&self, container: &str, port: u16) -> Self {
+        let (name, address) = (new_id("podnest-test-registry"), format!("127.0.0.1:{port}"));
+        let network = format!("container:{container}");
+        let listen = format!("REGISTRY_HTTP_ADDR={address}");
+        create_private(
+            &name,
+            &["--network", &network, "--volumes-from", &self.name, "-e", &listen],
+        );
+        Self { name, address, login: None }
+    }
+
+    /// Runs `docker` with the login, if there is one.
+    pub fn docker(&self, args: &[&str]) -> String {
+        let folder = self.login.as_ref().map(|folder| folder.path().display().to_string());
+        let mut all = folder.as_deref().map_or(vec![], |folder| vec!["--config", folder]);
+        all.extend(args);
+        docker(&all)
+    }
+
+    async fn ready(name: String, login: Option<tempfile::TempDir>) -> Self {
         let address = docker(&["port", &name, "5000/tcp"]);
-        let registry = Self { name, address };
+        let registry = Self { name, address, login };
         for _ in 0..100 {
             let path = format!("http://{}/v2/", registry.address);
             let client = reqwest::Client::builder().no_proxy().build().unwrap();
@@ -41,10 +82,24 @@ impl Registry {
         fs::write(folder.path().join("index.html"), text).unwrap();
         let name = format!("{}/{image}", self.address);
         docker(&["build", "-q", "-t", &name, &folder.path().display().to_string()]);
-        docker(&["push", "-q", &name]);
+        self.docker(&["push", "-q", &name]);
         docker(&["rmi", &name]);
         name
     }
+}
+
+fn create_private(name: &str, place: &[&str]) {
+    let mut args = vec!["create", "--name", name];
+    args.extend(["-e", "REGISTRY_AUTH=htpasswd", "-e", "REGISTRY_AUTH_HTPASSWD_REALM=test"]);
+    args.extend(["-e", "REGISTRY_AUTH_HTPASSWD_PATH=/htpasswd"]);
+    args.extend(place);
+    args.push("registry:2");
+    docker(&args);
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("htpasswd");
+    fs::write(&file, HTPASSWD).unwrap();
+    docker(&["cp", &file.display().to_string(), &format!("{name}:/htpasswd")]);
+    docker(&["start", name]);
 }
 
 impl Drop for Registry {

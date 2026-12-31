@@ -8,6 +8,7 @@ use anyhow::{Context, anyhow};
 use async_trait::async_trait;
 use bollard::{
     API_DEFAULT_VERSION, Docker,
+    auth::DockerCredentials,
     container::LogOutput,
     errors::Error as DockerError,
     exec::{CreateExecOptions, StartExecOptions, StartExecResults},
@@ -29,6 +30,7 @@ use futures_util::{StreamExt, TryStreamExt, stream, stream::BoxStream};
 use podnest_core::{
     Config, ContainerSpec, Error, HealthTest, LogLine, OrInternal, Port, Result, Stream, VolumePart,
 };
+use podnest_integrations::registries::Login;
 use tokio::sync::OnceCell;
 use tokio_util::io::ReaderStream;
 
@@ -464,16 +466,21 @@ impl Host for LocalHost {
     async fn pull_image(&self, image: &str) -> Result<()> {
         not_ours(image)?;
         let docker = self.docker().await?;
-        if has_image(docker, image).await? { Ok(()) } else { download(docker, image).await }
+        if has_image(docker, image).await? { Ok(()) } else { download(docker, image, None).await }
     }
 
-    async fn take_image(&self, image: &str, name: &str) -> Result<Option<u16>> {
+    async fn take_image(
+        &self,
+        image: &str,
+        login: Option<&Login>,
+        name: &str,
+    ) -> Result<Option<u16>> {
         not_ours(image)?;
         let docker = self.docker().await?;
         let (repo, tag) = name.rsplit_once(':').context("the second name has no tag")?;
         for last in [false, true] {
             let there = has_image(docker, image).await?;
-            download(docker, image).await?;
+            download(docker, image, login).await?;
             let options = TagImageOptionsBuilder::default().repo(repo).tag(tag).build();
             match docker.tag_image(image, Some(options)).await {
                 Ok(()) if there => break,
@@ -880,7 +887,7 @@ async fn has_image(docker: &Docker, image: &str) -> Result<bool> {
 }
 
 /// Downloads an image, even if there is one with this name already.
-async fn download(docker: &Docker, image: &str) -> Result<()> {
+async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result<()> {
     if image.is_empty() {
         return Err(refused(image, "has no name."));
     }
@@ -888,7 +895,13 @@ async fn download(docker: &Docker, image: &str) -> Result<()> {
     let last_part = image.rsplit('/').next().unwrap_or(image);
     let tag = if last_part.contains([':', '@']) { "" } else { "latest" };
     let options = CreateImageOptionsBuilder::default().from_image(image).tag(tag).build();
-    let progress = docker.create_image(Some(options), None, None).try_for_each(async |_| Ok(()));
+    let login = login.map(|login| DockerCredentials {
+        username: Some(login.username.clone()),
+        password: Some(login.password.expose().to_owned()),
+        serveraddress: Some(login.registry.clone()),
+        ..Default::default()
+    });
+    let progress = docker.create_image(Some(options), None, login).try_for_each(async |_| Ok(()));
     let Ok(result) = tokio::time::timeout(LONGEST_DOWNLOAD, progress).await else {
         return Err(refused(image, "could not be downloaded within 30 minutes."));
     };
@@ -897,10 +910,12 @@ async fn download(docker: &Docker, image: &str) -> Result<()> {
     if status(&error) == Some(400) {
         return Err(refused(image, "is not a valid name. It looks like postgres:17."));
     }
-    if status(&error) == Some(404) || reason.contains("not found") {
+    let unknown = ["not found", "pull access denied"].iter().any(|text| reason.contains(text));
+    if status(&error) == Some(404) || unknown {
         return Err(refused(
             image,
-            "was not found. Check its name and version. Private images are not supported yet.",
+            "was not found. Check its name and version. A private image needs a connection to its \
+             registry.",
         ));
     }
     tracing::warn!("{image} could not be downloaded: {reason}");
