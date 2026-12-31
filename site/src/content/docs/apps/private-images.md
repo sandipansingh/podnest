@@ -34,3 +34,13 @@ curl -X POST https://deploy.example.com/api/v1/services \
 
 Podnest sends the login only to the registry of the connection. An image from another registry is
 refused. A `Dockerfile` cannot yet start from a private image.
+
+Give the registry a token that can only read images. Podnest does not try the login when you save it.
+
+## Limits
+
+- It works for apps that run a ready image, not for Compose projects or one-click services.
+- A wrong or missing login can show as "was not found".
+- While a private image downloads, a build of another team on the same server that already knows the
+  image's full digest could get it. Do not share a server with teams you do not trust.
+

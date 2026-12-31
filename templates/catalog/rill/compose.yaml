@@ -9,7 +9,6 @@ services:
       - chown -R 1001:1001 /project
     volumes:
       - rill-project:/project
-    restart: unless-stopped
   rill:
     image: rilldata/rill:v0.93.7
     restart: unless-stopped

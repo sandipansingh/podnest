@@ -1,0 +1,8 @@
+{
+  "ok": false,
+  "version": "9.4.0",
+  "checked_at": "2026-12-31T07:43:21.511Z",
+  "seconds": 309,
+  "reason": "mockserver:1080 answers 502",
+  "log": "mockserver-1  |     \"headers\" : {\nmockserver-1  |       \"x-forwarded-proto\" : [ \"https\" ],\nmockserver-1  |       \"host\" : [ \"***\" ],\nmockserver-1  |       \"content-length\" : [ \"0\" ],\nmockserver-1  |       \"Connection\" : [ \"keep-alive\" ]\nmockserver-1  |     },\nmockserver-1  |     \"keepAlive\" : true,\nmockserver-1  |     \"secure\" : false,\nmockserver-1  |     \"protocol\" : \"HTTP_1_1\",\nmockserver-1  |     \"localAddress\" : \"d1d242d6215e/172.18.0.2:1080\",\nmockserver-1  |     \"remoteAddress\" : \"172.18.0.1:33868\"\nmockserver-1  |   }\nmockserver-1  | \nmockserver-1  |  error:\nmockserver-1  | \nmockserver-1  |   upstream refused the connection: check the upstream is running and listening on the port forwarded to\nmockserver-1  | \nmockserver-1  |  returning response:\nmockserver-1  | \nmockserver-1  |   {\nmockserver-1  |     \"statusCode\" : 502,\nmockserver-1  |     \"reasonPhrase\" : \"Bad Gateway\",\nmockserver-1  |     \"body\" : \"upstream refused the connection: check the upstream is running and listening on the port forwarded to\"\nmockserver-1  |   }\nmockserver-1  |  \n"
+}

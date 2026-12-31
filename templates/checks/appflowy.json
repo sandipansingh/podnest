@@ -1,7 +1,6 @@
 {
-  "ok": false,
+  "ok": true,
   "version": "0.9.3",
-  "checked_at": "2026-12-30T23:12:44.724Z",
-  "seconds": 303,
-  "reason": "not tested: appflowy_worker needs IPv6, which the test machine does not have. The other services started"
+  "checked_at": "2026-12-31T09:09:36.374Z",
+  "seconds": 62
 }
