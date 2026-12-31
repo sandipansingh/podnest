@@ -342,24 +342,4 @@ mod tests {
             assert!(message.contains(".github/workflows/podnest.yml"), "{message}");
         }
     }
-
-    /// Only for one try on the real GitHub.
-    #[tokio::test]
-    #[ignore = "needs a token of a running workflow"]
-    async fn the_real_github_is_believed() {
-        let token = Secret::from(std::env::var("TRY_TOKEN").unwrap());
-        let der = AsDer::<Pkcs8V1Der>::as_der(&*KEY).unwrap();
-        let text = BASE64_STANDARD.encode(der.as_ref());
-        let key = format!("-----BEGIN PRIVATE KEY-----\n{text}\n-----END PRIVATE KEY-----\n");
-        let settings = Settings::from([
-            ("app_id".into(), Secret::from("4711")),
-            ("private_key".into(), Secret::from(key)),
-        ]);
-        let git: Box<dyn GitHost> = open("github", settings).unwrap();
-        let workflow = git.check_workflow(&token, FOR).await.unwrap();
-        println!("{workflow:?}");
-        assert_eq!(workflow.repository, "sandipansingh/podnest");
-        assert!(workflow.workflow_ref.contains("/.github/workflows/try.yml@refs/heads/"));
-        git.check_workflow(&token, "https://another.test").await.unwrap_err();
-    }
 }
