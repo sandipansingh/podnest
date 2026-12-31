@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use axum::{
     Json,
     extract::{Path, State},
@@ -5,13 +7,13 @@ use axum::{
 use podnest_actions::{
     Cx, Ref,
     areas::backups::{
-        ChangeStore, CreateStore, DeleteStore, Fields, provider, settings, team_target,
+        ChangeStore, CheckStore, CreateStore, DeleteStore, Fields, provider, settings, team_target,
     },
 };
 use podnest_core::{Error, Result, Secret};
 use podnest_db::{
-    entities::backup_stores,
-    kinds::StoreKind,
+    entities::{backup_stores, jobs},
+    kinds::{JobState, StoreKind},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize};
@@ -31,6 +33,7 @@ pub fn add(routes: Routes) -> Routes {
         .change::<CreateStore>(routes!(create_store))
         .change::<ChangeStore>(routes!(change_store))
         .change::<DeleteStore>(routes!(delete_store))
+        .change::<CheckStore>(routes!(check_store))
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -165,4 +168,58 @@ async fn delete_store(
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     caller.change(&state, plan, DeleteStore { id }).await
+}
+
+/// How long a person waits for the result of a check.
+const WAIT_FOR_CHECK: Duration = Duration::from_secs(15);
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BackupStoreCheck {
+    pub id: String,
+    /// `false` if the place has not answered after 15 seconds
+    pub finished: bool,
+}
+
+/// Try a place for backups
+///
+/// Writes a small file there, reads it and removes it. If that does not work, the error says why.
+#[utoipa::path(post, path = "/backup-stores/{id}/check", operation_id = "check_backup_store",
+    params(("id" = String, Path)), responses((status = 200, body = Changed<BackupStoreCheck>)))]
+async fn check_store(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<BackupStoreCheck>, ApiError> {
+    let done = match caller.change(&state, plan, CheckStore { id }).await? {
+        ChangeAnswer::Done(done) => done,
+        ChangeAnswer::Preview(change) => return Ok(ChangeAnswer::Preview(change)),
+        ChangeAnswer::Waiting { plan_id, change } => {
+            return Ok(ChangeAnswer::Waiting { plan_id, change });
+        }
+    };
+    let wait = wait_for(&state, &done.value.job_id);
+    let finished = match tokio::time::timeout(WAIT_FOR_CHECK, wait).await {
+        Ok(result) => result.map(|()| true)?,
+        Err(_) => false,
+    };
+    let value = BackupStoreCheck { id: done.value.id, finished };
+    Ok(ChangeAnswer::Done(Changed { value, audit_event_id: done.audit_event_id }))
+}
+
+/// Waits until `engine` has finished the check.
+async fn wait_for(state: &AppState, job_id: &str) -> Result<()> {
+    loop {
+        let job = jobs::Entity::find_by_id(job_id).one(state.cx.db.read()).await?;
+        let job = job.ok_or_else(|| Error::not_found("job"))?;
+        match job.state {
+            JobState::Done => return Ok(()),
+            JobState::Failed | JobState::Canceled => {
+                let reason = job.error.unwrap_or_else(|| "It was stopped.".to_owned());
+                return Err(Error::conflict(format!("This place does not work yet. {reason}")));
+            }
+            JobState::Waiting | JobState::Running => {}
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
 }

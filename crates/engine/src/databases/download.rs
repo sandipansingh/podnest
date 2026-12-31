@@ -11,7 +11,7 @@ use std::{
 };
 
 use podnest_actions::areas::databases::DOWNLOADING;
-use podnest_core::{ContainerSpec, Result};
+use podnest_core::{ContainerSpec, Error, Result};
 use podnest_db::{
     Db,
     entities::jobs,
@@ -73,6 +73,18 @@ impl Image {
         }
     }
 
+    /// Starts a container with it, after `get`. Meanwhile, another app or database may have taken the
+    /// same image under a name of its own, which removes the shared one. Then it comes once more.
+    pub async fn start(&self, host: &dyn Host, spec: &ContainerSpec) -> Result<String> {
+        match host.start(spec).await {
+            Err(Error::NotFound { what }) if what == "image" => {
+                self.get(host).await?;
+                host.start(spec).await
+            }
+            done => done,
+        }
+    }
+
     /// Removes those that this database had before. One that is still in use stays.
     pub async fn forget_others(&self, host: &dyn Host, service_id: &str) {
         let result = async {
@@ -81,7 +93,7 @@ impl Image {
                     host.remove_image(&old).await?;
                 }
             }
-            Ok::<_, podnest_core::Error>(())
+            Ok::<_, Error>(())
         };
         if let Err(error) = result.await {
             tracing::warn!("an old image of the database {service_id} stays: {error}");
@@ -128,4 +140,95 @@ async fn show(db: &Db, service_id: &str, downloading: bool) -> Result<()> {
     // Only the payload is saved, so a heartbeat meanwhile is kept.
     job.update(&*tx).await?;
     tx.commit().await
+}
+
+#[cfg(test)]
+mod tests {
+    use async_trait::async_trait;
+    use futures_util::stream::BoxStream;
+
+    use podnest_core::LogLine;
+
+    use super::*;
+    use crate::host::{
+        BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, ServerUsage,
+    };
+
+    /// Docker whose image goes away right after the first downloads.
+    struct Vanishing {
+        left: Mutex<u32>,
+        there: Mutex<bool>,
+    }
+
+    #[async_trait]
+    impl Host for Vanishing {
+        async fn pull_image(&self, _: &str) -> Result<()> {
+            let mut left = self.left.lock().unwrap();
+            *self.there.lock().unwrap() = *left == 0;
+            *left = left.saturating_sub(1);
+            Ok(())
+        }
+        async fn start(&self, _: &ContainerSpec) -> Result<String> {
+            let there = *self.there.lock().unwrap();
+            if there { Ok("id".into()) } else { Err(Error::not_found("image")) }
+        }
+        async fn ensure_network(&self, _: &str, _: &str) -> Result<()> {
+            unimplemented!()
+        }
+        async fn stop(&self, _: &str, _: Duration) -> Result<()> {
+            unimplemented!()
+        }
+        async fn remove(&self, _: &str) -> Result<()> {
+            unimplemented!()
+        }
+        async fn state(&self, _: &str) -> Result<Option<ContainerState>> {
+            unimplemented!()
+        }
+        async fn list(&self) -> Result<Vec<ContainerState>> {
+            unimplemented!()
+        }
+        async fn logs(
+            &self,
+            _: &str,
+            _: i64,
+            _: bool,
+        ) -> Result<BoxStream<'static, Result<LogLine>>> {
+            unimplemented!()
+        }
+        async fn exec(&self, _: &str, _: &[String]) -> Result<ExecOutput> {
+            unimplemented!()
+        }
+        async fn exec_stream(&self, _: &str, _: &[String], _: Option<BoxRead>) -> Result<BoxRead> {
+            unimplemented!()
+        }
+        async fn load_image(&self, _: BoxRead) -> Result<String> {
+            unimplemented!()
+        }
+        async fn remove_image(&self, _: &str) -> Result<()> {
+            unimplemented!()
+        }
+        async fn remove_volume(&self, _: &str) -> Result<()> {
+            unimplemented!()
+        }
+        async fn usage(&self) -> Result<Vec<ContainerUsage>> {
+            unimplemented!()
+        }
+        async fn server_usage(&self) -> Result<ServerUsage> {
+            unimplemented!()
+        }
+        async fn disk(&self) -> Result<DiskSpace> {
+            unimplemented!()
+        }
+    }
+
+    #[tokio::test]
+    async fn an_image_that_somebody_else_took_comes_once_more() {
+        for (left, starts) in [(0, true), (1, true), (2, false)] {
+            let host = Vanishing { left: Mutex::new(left), there: Mutex::new(false) };
+            let mut spec = ContainerSpec { image: "postgres:17".into(), ..Default::default() };
+            let image = Image::set(&mut spec, "svc_1", None);
+            image.get(&host).await.unwrap();
+            assert_eq!(image.start(&host, &spec).await.is_ok(), starts, "{left}");
+        }
+    }
 }
