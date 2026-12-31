@@ -4,7 +4,7 @@ import { api } from '../../api/client'
 import type { Project, Service } from '../../api/schema'
 import { Button } from '../../ui'
 import { Checklist } from '../../ui/Card'
-import { stepsOf } from './first-steps'
+import { isFinished, stepsOf } from './first-steps'
 
 const CLOSED = 'first-steps.closed'
 const FEW = { params: { query: { limit: 100 } } }
@@ -47,14 +47,14 @@ function Open({ projects, services, close }: OpenProps) {
   // It would jump if steps were ticked one after another.
   if (!servers.data || !connections.data || !plans.data || (first && !domains.data)) return null
   const steps = stepsOf({
-    servers: servers.data.items.length,
+    servers: servers.data.items,
     connections: connections.data.items,
     projects,
     apps: first ? [first] : [],
     domains: domains.data?.items.length ?? 0,
     plans: plans.data.items.length,
   })
-  if (steps.every(({ done }) => done)) return null
+  if (isFinished(steps)) return null
   return (
     <Checklist
       title="First steps"

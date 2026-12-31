@@ -1,5 +1,5 @@
 import { useNavigate, useParams } from '@tanstack/react-router'
-import { BookOpen, TriangleAlert } from 'lucide-react'
+import { BookOpen, ChevronRight, TriangleAlert } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
@@ -15,10 +15,10 @@ import { Facts, Section } from '../../ui/Card'
 import { Select } from '../../ui/fields'
 import { useNow } from '../../ui/now'
 import { List, Row } from '../../ui/Table'
+import { Copy, CopyButton } from '../../ui/Copy'
 import { Tile } from '../../ui/Tile'
 import { Trail } from '../../ui/Trail'
 import { ago } from '../deploys/words'
-import { Copy } from '../domains/Copy'
 import { useEnvironments, useProjects, useRefresh } from '../projects/data'
 import { useTemplate } from './data'
 import { markFor } from './marks'
@@ -119,8 +119,12 @@ function Details({ template }: { template: TemplateDetails }) {
         </Section>
       )}
       <Parts compose={template.compose} />
-      <details className="rounded-lg border border-line bg-panel">
-        <summary className="cursor-pointer rounded-lg px-4 py-3 text-muted transition-colors hover:text-text">
+      <details className="group rounded-lg border border-line bg-panel">
+        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-4 py-3 text-muted transition-colors hover:text-text [&::-webkit-details-marker]:hidden">
+          <ChevronRight
+            size={16}
+            className="shrink-0 group-open:rotate-90 motion-safe:transition-transform"
+          />
           Docker Compose file
         </summary>
         <pre className="overflow-x-auto border-t border-line p-4 font-mono contain-inline-size">
@@ -274,7 +278,6 @@ function Asked({ variable }: { variable: TemplateVariable }) {
 
 function Made({ installed }: { installed: InstalledTemplate }) {
   const navigate = useNavigate()
-  const [copied, setCopied] = useState(false)
   const made = Object.entries(installed.made ?? {})
   const all = made.map(([name, value]) => `${name}=${value}`).join('\n')
   return (
@@ -308,21 +311,9 @@ function Made({ installed }: { installed: InstalledTemplate }) {
         >
           I saved them
         </Button>
-        {/* Browsers have no clipboard for pages without HTTPS. */}
-        {navigator.clipboard && (
-          <Button
-            look="plain"
-            onClick={() =>
-              navigator.clipboard.writeText(all).then(
-                () => setCopied(true),
-                () => setCopied(false),
-              )
-            }
-            onBlur={() => setCopied(false)}
-          >
-            <span aria-live="polite">{copied ? 'Copied' : 'Copy all'}</span>
-          </Button>
-        )}
+        <CopyButton text={all} label="all of them">
+          Copy all
+        </CopyButton>
       </div>
     </div>
   )

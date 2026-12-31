@@ -1,10 +1,13 @@
+import { Coins, MessageSquare, Send, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Assistant as State } from '../../api/schema'
-import { Button, Empty, Field, Load, Panel, Problem, Screen } from '../../ui'
+import { Button, Empty, Field, Load, Problem, Screen } from '../../ui'
+import { Section } from '../../ui/Card'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { Select } from '../../ui/fields'
+import { List } from '../../ui/Table'
 import { useRefresh } from '../projects/data'
 import { Chat } from './Chat'
 
@@ -15,10 +18,10 @@ export default function Assistant() {
   const [chosen, setChosen] = useState<string>()
   const team_id = chosen ?? teams[0]?.[0]
   return (
-    <Screen title="Assistant">
-      <p className="text-muted">
-        Experimental: this was not tried with a real AI provider yet. Check what it tells you.
-      </p>
+    <Screen
+      title="Assistant"
+      about="Experimental: this was not tried with a real AI provider yet. Check what it tells you."
+    >
       {teams.length > 1 && (
         <div className="max-w-sm">
           <Select label="Team" value={team_id} onChange={(event) => setChosen(event.target.value)}>
@@ -50,7 +53,7 @@ function OfTeam({ team_id }: { team_id: string }) {
           )
         }
         return (
-          <>
+          <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
             {can('assistant.use', { team_id }) ? (
               <Chat team_id={team_id} />
             ) : (
@@ -60,12 +63,36 @@ function OfTeam({ team_id }: { team_id: string }) {
               </Empty>
             )}
             <Account state={state} team_id={team_id} mayChange={mayChange} />
-          </>
+          </div>
         )
       }}
     </Load>
   )
 }
+
+const FACTS = [
+  {
+    icon: MessageSquare,
+    title: 'What it does',
+    about: 'It answers questions about your projects, and can change them for you.',
+  },
+  {
+    icon: Send,
+    title: 'What it reads goes to the provider',
+    about:
+      'Such as names, settings and logs. Podnest leaves out the secret values it knows. Conversations are not saved here.',
+  },
+  {
+    icon: ShieldCheck,
+    title: 'It can do only what you can do',
+    about: 'Its risky changes wait until a person approves them.',
+  },
+  {
+    icon: Coins,
+    title: 'The provider may ask for money',
+    about: 'For each question. Podnest does not.',
+  },
+]
 
 function SwitchOn({ team_id }: { team_id: string }) {
   const refresh = useRefresh()
@@ -79,9 +106,9 @@ function SwitchOn({ team_id }: { team_id: string }) {
   })
   const { error } = save
   return (
-    <Panel>
+    <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,30rem)_minmax(0,1fr)]">
       <form
-        className="flex max-w-lg flex-col gap-4"
+        className="flex flex-col gap-5 rounded-lg border border-line bg-panel p-6 shadow-card"
         onSubmit={(event) => {
           event.preventDefault()
           const form = new FormData(event.currentTarget)
@@ -91,19 +118,12 @@ function SwitchOn({ team_id }: { team_id: string }) {
           })
         }}
       >
-        <p>
-          The assistant is off. It answers questions about your projects and can change them for
-          you. For that, it needs your own account at an AI provider, or a model that you run
-          yourself.
-        </p>
-        <ul className="flex list-disc flex-col gap-1 pl-5 text-muted">
-          <li>
-            What it reads for an answer goes to this provider, such as names, settings and logs.
-            Podnest leaves out the secret values it knows.
-          </li>
-          <li>The provider may ask for money for each question. Podnest does not.</li>
-          <li>It can do only what you can do, and its risky changes wait for approval.</li>
-        </ul>
+        <div>
+          <h2 className="text-base font-semibold">The assistant is off.</h2>
+          <p className="text-muted">
+            It needs your own account at an AI provider, or a model that you run yourself.
+          </p>
+        </div>
         <Field
           label="Address"
           name="url"
@@ -137,7 +157,20 @@ function SwitchOn({ team_id }: { team_id: string }) {
           Switch on
         </Button>
       </form>
-    </Panel>
+      <Section title="Before you switch it on">
+        <List>
+          {FACTS.map(({ icon: Icon, title, about }) => (
+            <li key={title} className="flex gap-3 px-4 py-3">
+              <Icon size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-muted" />
+              <div>
+                <h3 className="font-medium">{title}</h3>
+                <p className="text-muted">{about}</p>
+              </div>
+            </li>
+          ))}
+        </List>
+      </Section>
+    </div>
   )
 }
 
@@ -153,12 +186,22 @@ function Account(props: { state: State; team_id: string; mayChange: boolean }) {
     },
   })
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
-      <p className="min-w-0 wrap-anywhere text-muted">
-        It uses {state.model} at {state.url}. What it reads goes there.
-      </p>
+    <aside
+      aria-label="What it uses"
+      className="flex flex-col gap-4 rounded-lg border border-line bg-raised p-5 shadow-card"
+    >
+      <dl className="flex flex-col gap-3">
+        <div>
+          <dt className="text-muted">Model</dt>
+          <dd className="wrap-anywhere">{state.model}</dd>
+        </div>
+        <div>
+          <dt className="text-muted">What it reads goes to</dt>
+          <dd className="font-mono wrap-anywhere">{state.url}</dd>
+        </div>
+      </dl>
       {props.mayChange && (
-        <Button look="plain" onClick={() => setAsking(true)}>
+        <Button look="plain" className="self-start" onClick={() => setAsking(true)}>
           Switch off
         </Button>
       )}
@@ -181,6 +224,6 @@ function Account(props: { state: State; team_id: string; mayChange: boolean }) {
           </p>
         </Confirm>
       )}
-    </div>
+    </aside>
   )
 }
