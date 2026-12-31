@@ -32,10 +32,12 @@ export function SignedOutFrame({ title, word, welcomes, children }: Props) {
   return (
     <div className="signed-out relative grid min-h-dvh overflow-x-clip max-lg:grid-rows-[auto_1fr] lg:grid-cols-[minmax(440px,43fr)_57fr]">
       <div className="relative flex min-w-0 flex-col px-6 pt-7 pb-6 max-lg:order-2 sm:px-10 lg:py-9">
-        <Logo className="h-7 self-start" />
+        <div className="max-lg:text-center">
+          <Logo className="h-7 max-lg:mx-auto" />
+        </div>
         <main
           ref={page}
-          className={`signed-out-page mx-auto flex w-full max-w-[368px] flex-1 flex-col justify-center gap-[18px] py-8 max-lg:justify-start max-lg:pt-7 ${reacts.mood === 'no' ? 'shake' : ''}`}
+          className={`signed-out-page mx-auto flex w-full max-w-[368px] flex-1 flex-col justify-center gap-[18px] py-8 max-lg:justify-start max-lg:pt-6 max-lg:[&>h1]:text-center max-lg:[&>p]:text-center ${reacts.mood === 'no' ? 'shake' : ''}`}
         >
           <h1 className="mb-1 text-[27px] leading-[1.15] font-semibold tracking-[-0.022em]">
             {title}
@@ -43,7 +45,7 @@ export function SignedOutFrame({ title, word, welcomes, children }: Props) {
           {children}
         </main>
         {brand === 'Podnest' && (
-          <footer className="flex gap-4 text-[13px] text-muted">
+          <footer className="flex gap-4 text-[13px] text-muted max-lg:justify-center">
             <a href="https://podnest.dev" className="transition-colors hover:text-text">
               podnest.dev
             </a>
