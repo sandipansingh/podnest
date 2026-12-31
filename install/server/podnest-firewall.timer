@@ -1,0 +1,9 @@
+[Unit]
+Description=Put Podnest's firewall rules back if another program removed them
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target

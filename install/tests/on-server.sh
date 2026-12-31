@@ -90,7 +90,7 @@ install_podnest() {
 }
 
 hosted_app() { # what engine will do: an app on a network of its own, and a route to it
-  docker network create --label dev.podnest.managed=true podnest-test-env >/dev/null
+  docker network create --label dev.podnest.managed=true --subnet 10.211.125.0/26 -o com.docker.network.bridge.name=podnest-x500 podnest-test-env >/dev/null
   docker volume create --label dev.podnest.managed=true podnest-test-files >/dev/null
   # Railpack cannot put a label on the image of an app, so this one has none.
   printf 'FROM caddy:2.11.9-alpine\nRUN touch /built\n' | docker build -q -t podnest-test-app:1 - >/dev/null
@@ -111,6 +111,15 @@ saml_helper() { # what engine does when SAML is on: a folder next to its socket,
   for _ in $(seq 20); do docker exec podnest-web cat "$folder/answer" 2>/dev/null && return; sleep 0.2; done
   return 1
 }
+cloud_keys() { # stands for the address where a cloud hands out its keys to whoever asks
+  docker run -d --name podnest-test-cloud --network host --cap-add NET_ADMIN caddy:2.11.9-alpine \
+    sh -c 'ip addr add 169.254.169.254/32 dev lo; exec caddy respond --listen 169.254.169.254:8099 keys' >/dev/null
+  for _ in $(seq 20); do [ "$(curl -s -m 2 --noproxy '*' http://169.254.169.254:8099)" = keys ] && return; sleep 0.3; done
+  return 1
+}
+app_gets() { docker exec podnest-test-app wget -qO- -T 2 "$1"; }
+app_is_kept_out() { ! app_gets http://169.254.169.254:8099; }
+rules() { iptables -t mangle -S | grep -c PODNEST; }
 app_answers() { for _ in $(seq 20); do [ "$(site app.apps.podnest.test / 2>/dev/null)" = "hello from the app" ] && return; sleep 0.5; done; site app.apps.podnest.test /; return 1; }
 visit() { # keeps visiting the app until the file "visiting" is gone
   : >"$work/visiting"; : >"$work/visits"
@@ -154,6 +163,17 @@ scenario() {
   site $domain "/test/add?note=first" >/dev/null
   hosted_app
   check "a hosted app answers" app_answers
+  check "the cloud's keys are there" cloud_keys
+  iptables -t mangle -I FORWARD -j ACCEPT; iptables -t mangle -I INPUT -j ACCEPT
+  check "an app could get them without the rules" is "$(app_gets http://169.254.169.254:8099)" keys
+  iptables -t mangle -D FORWARD -j ACCEPT; iptables -t mangle -D INPUT -j ACCEPT
+  check "but not with them" app_is_kept_out
+  check "the rules never touch other visitors of the server, such as SSH" is "$(iptables -t mangle -S | grep -E '^-A (INPUT|FORWARD|PREROUTING)' | grep -vc -- '-i podnest-+ ')" 0
+  if [ -d /run/systemd/system ]; then
+    check "the rules come back after a restart" systemctl is-enabled podnest-firewall.service podnest-firewall.path podnest-firewall.timer
+    iptables -t mangle -F; systemctl start podnest-firewall.service
+    check "or when another program removes them" app_is_kept_out
+  fi
   before=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' podnest-web)
   check "web publishes no port on the server" is "$(docker inspect -f '{{json .HostConfig.PortBindings}}' podnest-web)" "{}"
   check "a hosted app cannot open web's port" no docker exec podnest-test-app sh -c "for ip in $before 172.17.0.1; do wget -qO- -T 2 http://\$ip:3000/api/v1/system/health && exit 0; done; exit 1"
@@ -178,6 +198,7 @@ scenario() {
   check "still on the new version" is "$(version)" 0.2.0
   check "goes back" admin back --yes
   check "runs the old version" is "$(version)" 0.1.0
+  check "apps are still kept out" app_is_kept_out
   check "with the data from before the update" is "$(notes)" '["first"]'
   check "a hosted app still answers" app_answers
   check "nothing older to go back to" no admin back --yes
@@ -293,6 +314,8 @@ scenario() {
   check "uninstalls" admin uninstall --yes
   check "Podnest is gone" is "$(docker ps -aq --filter name=^podnest-web$ --filter name=^podnest-engine$ --filter name=^podnest-caddy$ --filter name=^podnest-postgres$)$(ls -d /opt/podnest /usr/local/bin/podnest-admin 2>/dev/null)$(docker images -q $image)" ""
   check "the hosted app still runs" is "$(docker inspect -f '{{.State.Running}}' podnest-test-app)" true
+  check "and is still kept out of the private network" app_is_kept_out
+  check "it says that the rules stay" said "podnest-firewall remove"
   check "BuildKit and its cache are gone" is "$(docker ps -aq --filter label=dev.podnest.part)$(docker volume ls -q --filter label=dev.podnest.part)" ""
   check "it says that data was kept, and where" said "/var/lib/podnest"
   check "no note of a cut off update is left" test ! -e /var/lib/podnest/updates/in-progress
@@ -309,6 +332,7 @@ scenario() {
   check "except backups, and says so" said "backups are kept in /var/lib/podnest/backups"
   check "they are still there, and nothing else is" is "$(cat /var/lib/podnest/backups/one) $(ls -A /var/lib/podnest)" "precious backups"
   rm /var/lib/podnest/backups/one; rmdir /var/lib/podnest/backups /var/lib/podnest
+  check "the firewall rules are gone" is "$(rules)" 0
   check "says which volume another program still uses" said "other-test-files"
   check "containers of other Compose projects still run" is "$(docker ps -q --filter name=^shop-of-podnest --filter name=^other-test-program | wc -l)" 3
   docker rm -f shop-of-podnest shop-of-podnest-system other-test-program >/dev/null; docker volume rm other-test-files >/dev/null
@@ -320,14 +344,15 @@ scenario() {
   if [ -d /run/systemd/system ]; then
     check "systemd has forgotten Podnest" is "$(systemctl list-units --all --plain --no-legend 'podnest-*')" ""
   fi
-  check "nothing is left" is "$(docker ps -aq --filter label=dev.podnest.managed)$(docker volume ls -q --filter name=podnest)$(docker network ls -q --filter name=podnest)$(ls -d /opt/podnest /var/lib/podnest /swapfile.podnest /etc/systemd/system/podnest-*.* 2>/dev/null)" ""
+  check "nothing is left" is "$(docker ps -aq --filter label=dev.podnest.managed)$(docker volume ls -q --filter name=podnest)$(docker network ls -q --filter name=podnest)$(ls -d /opt/podnest /var/lib/podnest /swapfile.podnest /etc/systemd/system/podnest-*.* /usr/local/lib/podnest 2>/dev/null)" ""
 }
 
 cleanup() {
   rm -f "$work/visiting"
   docker rm -fv shop-of-podnest shop-of-podnest-system other-test-program >/dev/null 2>&1
   docker volume rm other-test-files >/dev/null 2>&1
-  docker rm -fv podnest-test-registry podnest-test-app podnest-test-buildkit podnest-saml >/dev/null 2>&1
+  docker rm -fv podnest-test-registry podnest-test-app podnest-test-buildkit podnest-saml podnest-test-cloud >/dev/null 2>&1
+  ip addr del 169.254.169.254/32 dev lo 2>/dev/null
   docker images --format '{{.Repository}}:{{.Tag}}' | grep "^$registry/" | xargs -r docker rmi -f >/dev/null 2>&1
   docker volume rm podnest-test-cache >/dev/null 2>&1
   docker rmi podnest-test-app:1 >/dev/null 2>&1
@@ -449,6 +474,7 @@ after_restart() {
   check "the update is no longer half way" test ! -e /var/lib/podnest/updates/in-progress
   check "the version and data from before it are back" is "$(version) $(notes)" '0.2.0 ["first"]'
   check "a hosted app came back by itself" app_answers
+  check "with the firewall rules" test "$(rules)" -gt 10
   check "web reaches engine" is "$(site $domain /test/engine)" '"HTTP/1.0 200 OK"'
   remove_all
 }

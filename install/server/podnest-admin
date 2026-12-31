@@ -12,6 +12,7 @@ request=$data/run/engine/update-request # written by engine, when someone presse
 answer=$data/run/engine/update-status.json # our answer to it
 version_pattern='^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*$'
 swapfile=/swapfile.podnest
+firewall=/usr/local/lib/podnest/podnest-firewall # not in $app, because it stays as long as hosted apps do
 user=10001 # web, engine and Caddy run as this user, see compose.yml
 
 usage() {
@@ -125,10 +126,14 @@ start() {
     "$app/files/caddy.json" >"$app/caddy.json"
   chmod 644 "$app/caddy.json"
   ln -sfn "$app/podnest-admin" /usr/local/bin/podnest-admin
+  # Before any app starts, because these rules keep apps out of the server's private network.
+  install -D -m 755 "$app/files/podnest-firewall" "$firewall"
+  "$firewall" find-old || fail "The firewall rules that keep apps out of this server's private network could not be set. Podnest needs iptables, which comes with Docker."
   if [ -d /run/systemd/system ]; then
-    cp "$app"/files/podnest-*.service "$app"/files/podnest-*.path "$units/"
+    cp "$app"/files/podnest-*.service "$app"/files/podnest-*.path "$app"/files/podnest-*.timer "$units/"
     systemctl daemon-reload
-    systemctl -q enable podnest-recover.service
+    systemctl -q enable podnest-recover.service podnest-firewall.service
+    systemctl -q enable --now podnest-firewall.path podnest-firewall.timer
     systemctl -q enable --now podnest-update.path
   fi
 
@@ -618,6 +623,7 @@ uninstall() {
   # Helpers such as BuildKit, and their volumes. Those hold only caches, never data of apps.
   docker ps -aq --filter label=dev.podnest.part | xargs -r docker rm -fv >/dev/null
   remove_unused volume dev.podnest.part
+  remove_unused network dev.podnest.part
   # This fails when another program joined one of our networks. Our containers must be gone, though.
   if ! compose --progress quiet --profile postgres down -t 30; then
     [ -z "$(docker ps -aq --filter label=com.docker.compose.project=podnest-system --filter name=^podnest-)" ] ||
@@ -647,6 +653,17 @@ uninstall() {
     rm -f "$units"/podnest-recover.service "$units"/podnest-update.service "$units"/podnest-update.path
     systemctl daemon-reload
   fi
+  # The rules stay as long as an app may run.
+  if [ $apps = 1 ]; then
+    if [ -d /run/systemd/system ]; then
+      systemctl -q disable --now podnest-firewall.path podnest-firewall.timer podnest-firewall.service || true
+      systemctl reset-failed podnest-firewall.path podnest-firewall.timer podnest-firewall.service 2>/dev/null || true
+      rm -f "$units"/podnest-firewall.path "$units"/podnest-firewall.timer "$units"/podnest-firewall.service
+      systemctl daemon-reload
+    fi
+    [ ! -x "$firewall" ] || "$firewall" remove || kept+=" firewall rules, in chains named PODNEST-"
+    rm -rf /usr/local/lib/podnest
+  fi
   if [ -e $swapfile ]; then
     if ! grep -q "^$swapfile " /proc/swaps || swapoff $swapfile; then
       sed -i "\|^$swapfile |d" /etc/fstab
@@ -669,6 +686,7 @@ uninstall() {
   say "Podnest is removed. Docker stays, because other programs may use it."
   [ -z "$kept" ] || say "Kept, because another program uses them:$kept"
   [ $apps = 1 ] || say "Hosted apps still run. List them with: docker ps --filter label=dev.podnest.managed"
+  [ $apps = 1 ] || say "The firewall rules that keep them out of this server's private network stay too. When no app is left, remove them with: $firewall remove"
   [ $apps = 0 ] || [ $app_data = 1 ] || say "The apps' data is kept. List it with: docker volume ls --filter label=dev.podnest.managed"
   [ ! -d "$data/backups" ] || say "The backups are kept in $data/backups."
   # Taking away a firewall or allowing passwords for SSH again would make the server less safe.

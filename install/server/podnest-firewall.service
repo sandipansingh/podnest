@@ -1,0 +1,12 @@
+[Unit]
+Description=Keep Podnest's apps out of the server's private network
+Documentation=https://github.com/sandipansingh/podnest
+# The rules are there before the first app starts.
+Before=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/podnest/podnest-firewall
+
+[Install]
+WantedBy=multi-user.target
