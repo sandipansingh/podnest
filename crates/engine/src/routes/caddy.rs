@@ -45,6 +45,7 @@ pub struct Caddy {
     cloudflare: Option<Cloudflare>,
     /// The apps that run on several servers.
     shares: Shares,
+    http3: bool,
 }
 
 /// Long enough for the next request on every busy connection.
@@ -64,6 +65,7 @@ impl Caddy {
             web: None,
             cloudflare: None,
             shares: Shares::default(),
+            http3: std::env::var("PODNEST_HTTP3").is_ok_and(|value| value == "on"),
         }
     }
 
@@ -108,6 +110,13 @@ impl Caddy {
         Self { shares, ..self }
     }
 
+    /// Only for a server that UDP reaches at port 443. Most firewalls of providers let just TCP
+    /// through, so it is off unless `PODNEST_HTTP3` is `on`.
+    #[must_use]
+    pub fn with_http3(self, http3: bool) -> Self {
+        Self { http3, ..self }
+    }
+
     /// Makes these the only sites. If it fails, the sites from before stay as they were.
     ///
     /// Sending a site to another container touches no connection. Any other change, such as a new
@@ -138,6 +147,7 @@ impl Caddy {
                 cloudflare: self.cloudflare.as_ref(),
                 certificates,
                 shares: &self.shares,
+                http3: self.http3,
             };
             config(sites, tls, &places)
         };
