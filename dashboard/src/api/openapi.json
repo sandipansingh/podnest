@@ -9047,7 +9047,7 @@
       "Received": {
         "properties": {
           "accepted": {
-            "description": "Whether something here follows this repository and branch",
+            "description": "Whether something here follows this repository, and this branch or tag",
             "type": "boolean"
           }
         },
@@ -15504,7 +15504,7 @@
             }
           }
         },
-        "summary": "Start a deploy of the newest commit. The secret address is the only thing it needs"
+        "summary": "Start a deploy of the newest commit, also if an older one was chosen before. The secret address\nis the only thing it needs, and it works until someone deletes the hook"
       }
     },
     "/hooks/git/{connection}": {

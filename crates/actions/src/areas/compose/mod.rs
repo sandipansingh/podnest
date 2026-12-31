@@ -152,6 +152,9 @@ impl Action for CreateCompose {
         let team_id = Place::find(&**tx, &self.environment_id).await?.project.team_id;
         let source = self.source.iter().flat_map(|source| source.needs(None, &team_id));
         let mut needs: Vec<_> = source.collect();
+        if !self.stack.env.is_empty() {
+            needs.push(("env_vars.create".to_owned(), self.target(tx).await?));
+        }
         if !self.stack.server_folders.is_empty() {
             needs.extend(mount_needed(&**tx).await?);
         }
