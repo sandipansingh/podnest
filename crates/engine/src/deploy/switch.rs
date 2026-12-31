@@ -2,7 +2,7 @@
 //! between, `repair` brings Caddy to what the database says.
 
 use podnest_actions::areas::{
-    backups::refuse_while_going_back,
+    backups::{is_going_back, refuse_while_going_back},
     deploys::{RUNNING, is_stopped, open_env, set_stopped},
     services::Found,
     spread::{ask, copies_of},
@@ -38,7 +38,9 @@ inventory::submit! {
             }
             refuse_while_going_back(engine.cx.db.read(), &row.service_id).await?;
             let row = wake_to_go_live(&engine, &row.id, "go live").await?;
-            if change(&engine, &row, Who::Newer).await? {
+            let live = change(&engine, &row, Who::Newer).await?;
+            // Going back may have begun meanwhile. It gives the ports to its own version.
+            if live && !is_going_back(engine.cx.db.read(), &row.service_id).await? {
                 take_ports(&engine, &row, None).await;
             }
             Ok(())

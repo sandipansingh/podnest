@@ -361,10 +361,17 @@ fn an_app_gets_its_files_back_and_nothing_starts_it_meanwhile() {
         app.push_text("version one");
         let one = app.deploy().await.id;
         inside(&one, "echo cat > picture");
+        // A container that was left behind, whose deploy is no longer known, is stopped like others.
+        let label = format!("dev.podnest.service={id}");
+        let gone = "dev.podnest.deploy=dep_gone";
+        let labels = ["--label", &label, "--label", gone, "--label", "dev.podnest.managed=true"];
+        let left = [&["run", "-d", "--rm"], &labels[..], &["busybox:1.37", "sleep", "600"]];
+        let left = docker(&left.concat()).trim().to_owned();
         world.act(CreateBackup::new(&id, &store).offline(true)).await;
         world.finish().await;
         let made = newest(&world).await;
         assert_eq!(made.state, BackupState::Done);
+        assert_eq!(runs(&left), None);
         assert_eq!(app.visit("/").await, (200, "version one".into()));
 
         inside(&one, "echo dog > picture; echo x > later");
