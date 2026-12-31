@@ -8,7 +8,7 @@
 //! | 4. Back within 15 seconds | here, by hand |
 //! | 5. Podnest is killed, sites stay | `tests/e2e/first_deploy.rs` |
 //! | 6. `engine` is killed during a deploy | `tests/e2e/first_deploy.rs` |
-//! | 10. A build that needs too much memory | here, by hand |
+//! | 10. Ready-made apps with 1 GB, and a build that needs too much memory | here, by hand |
 //! | 13. A full disk | here, by hand |
 
 mod world;
@@ -146,6 +146,42 @@ fn the_sample_apps_go_live_and_come_back_in_time() {
     });
 }
 
+/// `PODNEST_TEST_IMAGES` names them. Run it, Docker and all containers in one memory cgroup of 1 GB.
+#[test]
+#[ignore = "needs images of apps: PODNEST_TEST_IMAGES"]
+fn ready_made_apps_deploy_switch_and_come_back() {
+    run(async {
+        let world = World::new().await;
+        let images = std::env::var("PODNEST_TEST_IMAGES").unwrap();
+        let mut apps = vec![];
+        for (number, image) in images.split(' ').enumerate() {
+            let name = format!("app{number}");
+            let app = world.image_app(&name, image).await;
+            let first = app.deploy().await;
+            assert_eq!(first.state, DeployState::Ready, "{image}: {:?}", first.reason);
+            apps.push((name, app, first.id));
+        }
+        // All of them stay up while each one gets a new version and goes back.
+        let everybody: Vec<_> = apps
+            .iter()
+            .map(|(name, ..)| Visitors::start(&world, &format!("{name}.apps.test")))
+            .collect();
+        for (name, app, first) in &apps {
+            let second = app.deploy().await;
+            assert_eq!(second.state, DeployState::Ready, "{name}: {:?}", second.reason);
+            assert_eq!(app.live().await, Some(second.id));
+            world.team.clock.advance(Duration::from_secs(31));
+            world.finish().await;
+            world.act(Rollback { deploy_id: first.clone() }).await;
+            world.finish().await;
+            assert_eq!(app.live().await.as_ref(), Some(first));
+        }
+        for visitors in everybody {
+            visitors.stop().await;
+        }
+    });
+}
+
 #[test]
 #[ignore = "fills half of the server's memory"]
 fn a_build_without_enough_memory_leaves_the_site_alone() {
@@ -155,7 +191,8 @@ fn a_build_without_enough_memory_leaves_the_site_alone() {
         app.push_text("version one");
         app.deploy().await;
         let visitors = Visitors::start(&world, "shop.apps.test");
-        app.push(&[("Dockerfile", "FROM busybox:1.37\nRUN tail /dev/zero\n")]);
+        let eats = "FROM busybox:1.37\nRUN awk 'BEGIN { while (1) all[++n] = sprintf(\"%999999s\", n) }'\n";
+        app.push(&[("Dockerfile", eats)]);
         let greedy = app.deploy().await;
         assert_eq!(greedy.state, DeployState::Failed);
         let reason = greedy.reason.unwrap();
