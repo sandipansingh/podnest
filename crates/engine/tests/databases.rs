@@ -21,6 +21,12 @@ use podnest_integrations::{
     databases::{DatabaseEngine, DbSpec},
 };
 use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{UnixListener, UnixStream},
+    time::Instant,
+};
+use tokio_util::sync::CancellationToken;
 
 const FIRST: &str = "p%41s's\"$w/@:#?";
 const SECOND: &str = "n'e\"w\\ $1";
@@ -494,4 +500,98 @@ async fn an_unknown_service_is_not_found() {
         assert_eq!(shop.databases.apply("svc_missing").await.unwrap_err().code(), "not_found");
     })
     .await;
+}
+
+/// An open tunnel, or the refusal.
+async fn tunnel(socket: &Path, path: &str) -> Result<UnixStream, String> {
+    let mut stream = UnixStream::connect(socket).await.unwrap();
+    let ask = format!(
+        "GET {path} HTTP/1.1\r\nHost: engine\r\nConnection: upgrade\r\nUpgrade: tcp\r\n\r\n"
+    );
+    stream.write_all(ask.as_bytes()).await.unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(stream.read_u8().await.unwrap());
+    }
+    let mut head = String::from_utf8(head).unwrap();
+    if head.starts_with("HTTP/1.1 101 ") {
+        return Ok(stream);
+    }
+    let mut body = [0; 1000];
+    let count = stream.read(&mut body).await.unwrap();
+    head.push_str(&String::from_utf8_lossy(&body[..count]));
+    Err(head)
+}
+
+async fn a_tunnel_reaches(sample: &'static Sample) {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("podnest.db");
+    let db = Db::connect(&format!("sqlite://{}", file.display())).await.unwrap();
+    let shop = Shop::new(db, sample).await;
+    shop.apply().await.unwrap();
+    let socket = folder.path().join("engine.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let stop = CancellationToken::new();
+    let routes = podnest_engine::databases::tunnel::routes(shop.host.clone(), stop.clone());
+    tokio::spawn(axum::serve(listener, routes).into_future());
+    let path = |environment: &str, port: u16| {
+        let Shop { service, name, .. } = &shop;
+        format!("/databases/{service}/tunnel?name={name}&environment_id={environment}&port={port}")
+    };
+    let right = path(&shop.environment, 5432);
+
+    // PostgreSQL's own words: "May I use TLS?", "No.", "I am shop.", "Prove it with a password."
+    let sign_in = async |stream: &mut UnixStream| {
+        stream.write_all(&[0, 0, 0, 8, 4, 210, 22, 47]).await.unwrap();
+        assert_eq!(stream.read_u8().await.unwrap(), b'N');
+        let names = b"user\0shop\0database\0shop\0\0";
+        stream.write_u32(8 + names.len() as u32).await.unwrap();
+        stream.write_u32(196_608).await.unwrap();
+        stream.write_all(names).await.unwrap();
+        assert_eq!(stream.read_u8().await.unwrap(), b'R');
+        stream.read_u32().await.unwrap();
+        assert_eq!(stream.read_u32().await.unwrap(), 10, "it must ask for the password");
+    };
+    let mut first = tunnel(&socket, &right).await.unwrap();
+    let mut second = tunnel(&socket, &right).await.unwrap();
+    sign_in(&mut second).await;
+    sign_in(&mut first).await;
+
+    // Nothing stays behind in the container.
+    let helpers = || {
+        let all = docker(&["top", &shop.name, "-eo", "pid,args"]).unwrap();
+        all.lines().filter(|line| line.contains("/dev/tcp") || line.contains(" nc ")).count()
+    };
+    assert!(helpers() >= 2);
+    drop(first);
+    drop(second);
+    let start = Instant::now();
+    while helpers() > 0 {
+        assert!(start.elapsed() < Duration::from_secs(10), "{} are left", helpers());
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    let refusal = tunnel(&socket, &path("env_other", 5432)).await.unwrap_err();
+    assert!(refusal.contains(" 404 ") && refusal.contains("not_found"), "{refusal}");
+    let refusal = tunnel(&socket, &path(&shop.environment, 5433)).await.unwrap_err();
+    assert!(refusal.contains(" 409 ") && refusal.contains("does not answer"), "{refusal}");
+
+    // engine can stop although somebody is connected.
+    let mut open = tunnel(&socket, &right).await.unwrap();
+    stop.cancel();
+    assert_eq!(open.read(&mut [0; 10]).await.unwrap(), 0);
+    shop.settings(json!({ "stopped": true })).await;
+    shop.apply().await.unwrap();
+    let refusal = tunnel(&socket, &right).await.unwrap_err();
+    assert!(refusal.contains(" 409 ") && refusal.contains("not running"), "{refusal}");
+}
+
+#[tokio::test]
+async fn a_tunnel_reaches_the_database_in_a_small_image() {
+    a_tunnel_reaches(&POSTGRES).await;
+}
+
+#[tokio::test]
+async fn a_tunnel_reaches_the_database_in_a_large_image() {
+    a_tunnel_reaches(&Sample { version: "17", image: "postgres:17", ..POSTGRES }).await;
 }

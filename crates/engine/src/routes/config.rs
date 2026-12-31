@@ -118,12 +118,20 @@ fn nothing_here() -> Value {
 fn route(site: &Site, tls: &Tls) -> Result<Value> {
     check_host(&site.host)?;
     let mut handle = Vec::new();
+    // Before everything else, so that nothing about the site shows without a sign-in.
+    if let Some(service_id) = &site.gate {
+        check_name(service_id)?;
+        handle.extend(gate(service_id, tls));
+    }
     if !site.headers.is_empty() {
         handle.push(json!({
             "handler": "headers",
             // Deferred, so that it replaces what the app sends.
             "response": { "deferred": true, "set": headers(&site.headers)? }
         }));
+    }
+    if let SiteTarget::App { .. } = site.to {
+        handle.push(keep_apart());
     }
     handle.push(match &site.to {
         SiteTarget::App { environment_id, container, port } => {
@@ -134,7 +142,12 @@ fn route(site: &Site, tls: &Tls) -> Result<Value> {
             }
             proxy(&placeholder(&site.host), tls)
         }
-        SiteTarget::Dashboard => proxy(DASHBOARD, tls),
+        SiteTarget::Dashboard => {
+            let mut dashboard = proxy(DASHBOARD, tls);
+            // Only the gate may name a service, so `web` can trust the name.
+            dashboard["headers"]["request"]["delete"] = json!([SERVICE]);
+            dashboard
+        }
         SiteTarget::Redirect(to) => {
             check_host(to)?;
             let scheme = if matches!(tls, Tls::Off) { "http" } else { "https" };
@@ -167,6 +180,73 @@ fn proxy(dial: &str, tls: &Tls) -> Value {
         });
     }
     proxy
+}
+
+/// The header in which the gate tells `web` which service a visitor wants.
+const SERVICE: &str = "X-Podnest-Service";
+
+/// Asks `web` before every request, and goes on only if it says yes. Any other answer, such as the
+/// way to the sign-in, goes to the visitor. The other side is `crates/api/src/routes/auth/gate`.
+fn gate(service_id: &str, tls: &Tls) -> [Value; 3] {
+    let ask = |path: &str| {
+        let mut ask = proxy(DASHBOARD, tls);
+        ask["rewrite"] = json!({ "method": "GET", "uri": format!("/api/v1/gate/{path}") });
+        // Waits while `web` restarts, such as during an update.
+        ask["load_balancing"] = json!({ "try_duration": "5s", "try_interval": "100ms" });
+        ask["transport"] = json!({ "protocol": "http", "response_header_timeout": "10s" });
+        let request = &mut ask["headers"]["request"];
+        request["set"][SERVICE] = json!([service_id]);
+        request["set"]["X-Forwarded-Method"] = json!(["{http.request.method}"]);
+        request["set"]["X-Forwarded-Uri"] = json!(["{http.request.uri}"]);
+        // Meant for the app.
+        request["delete"] = json!(["Authorization"]);
+        ask
+    };
+    let mut check = ask("check");
+    // The step that does nothing leads on to the site.
+    check["handle_response"] = json!([{
+        "match": { "status_code": [204] },
+        "routes": [{ "handle": [{ "handler": "vars" }] }]
+    }]);
+    [
+        json!({ "handler": "subroute", "routes": [{
+            "match": [{ "path": ["/.podnest/gate"] }],
+            "handle": [ask("enter?{http.request.uri.query}")],
+            "terminal": true
+        }]}),
+        check,
+        // A CDN in front of Podnest must not show a copy to people who did not sign in. Cloudflare
+        // and Fastly look at a name of their own first.
+        json!({
+            "handler": "headers",
+            "response": { "deferred": true, "set": {
+                "CDN-Cache-Control": ["no-store"],
+                "Cloudflare-CDN-Cache-Control": ["no-store"],
+                "Surrogate-Control": ["no-store"]
+            } }
+        }),
+    ]
+}
+
+/// An app neither gets nor sets Podnest's own cookies, with or without a gate, and never gets a
+/// header that looks like it came from Podnest.
+fn keep_apart() -> Value {
+    json!({
+        "handler": "headers",
+        "request": {
+            "delete": ["X-Podnest-*"],
+            "replace": { "Cookie": [
+                { "search_regexp": r"(?i)(^|;)\s*(__(Host|Secure)-)?podnest_[^;]*", "replace": "" },
+                { "search_regexp": r"^;\s*", "replace": "" }
+            ]}
+        },
+        "response": {
+            "deferred": true,
+            "replace": { "Set-Cookie": [
+                { "search_regexp": r"(?i)^[\s=]*(__(Host|Secure)-)?podnest_.*", "replace": "" }
+            ]}
+        }
+    })
 }
 
 fn static_page(page: &StaticPage) -> Result<Value> {
@@ -251,7 +331,7 @@ mod tests {
     use super::*;
 
     fn site(host: &str, to: SiteTarget) -> Site {
-        Site { host: host.into(), to, headers: BTreeMap::new() }
+        Site { host: host.into(), to, headers: BTreeMap::new(), gate: None }
     }
 
     #[test]
@@ -260,6 +340,7 @@ mod tests {
         let config = config(&sites, &Tls::Public { email: None }).unwrap();
         let route = &config["apps"]["http"]["servers"]["main"]["routes"][0];
         assert_eq!(route["handle"][0]["upstreams"][0]["dial"], "podnest-web.podnest:3000");
+        assert_eq!(route["handle"][0]["headers"]["request"]["delete"][0], SERVICE);
     }
 
     #[test]
@@ -272,6 +353,44 @@ mod tests {
         assert_eq!(made("one"), made("two"));
         let address = "two.podnest-env_1:8080".to_owned();
         assert_eq!(targets(&app("two")), Targets::from([("_.shop.test".into(), address)]));
+    }
+
+    #[test]
+    fn through_a_tunnel_web_learns_the_visitors_address_and_only_the_gate_names_a_service() {
+        let page = SiteTarget::Redirect("shop.test".into());
+        let gated = Site { gate: Some("svc_1".into()), ..site("www.test", page) };
+        let sites = [site("deploy.test", SiteTarget::Dashboard), gated];
+        let made = config(&sites, &Tls::Tunnel { from: Ipv4Addr::LOCALHOST }).unwrap();
+        let handle = |site: usize| made["apps"]["http"]["servers"]["main"]["routes"][site].clone();
+        // The first route leads to HTTPS.
+        let dashboard = handle(1)["handle"][0]["headers"]["request"].clone();
+        let check = handle(2)["handle"][1]["headers"]["request"].clone();
+        for request in [&dashboard, &check] {
+            assert_eq!(request["set"][VISITOR_ADDRESS][0], "{http.vars.client_ip}");
+        }
+        assert_eq!(dashboard["delete"][0], SERVICE);
+        assert!(dashboard["set"][SERVICE].is_null());
+        assert_eq!(check["set"][SERVICE][0], "svc_1");
+    }
+
+    #[test]
+    fn a_gate_comes_first_and_names_only_a_plain_service() {
+        let page = StaticPage {
+            status: 503,
+            title: "Waking up".into(),
+            message: String::new(),
+            refresh_seconds: None,
+        };
+        let mut site = site("shop.test", SiteTarget::Page(page));
+        site.headers.insert("X-Shop".into(), "1".into());
+        site.gate = Some("svc_1".into());
+        let made = config(std::slice::from_ref(&site), &Tls::Off).unwrap();
+        let handle = &made["apps"]["http"]["servers"]["main"]["routes"][0]["handle"];
+        assert_eq!(handle[0]["routes"][0]["match"][0]["path"][0], "/.podnest/gate");
+        assert_eq!(handle[1]["rewrite"]["uri"], "/api/v1/gate/check");
+        assert_eq!(handle[4]["handler"], "static_response");
+        site.gate = Some("{env.HOME}".into());
+        assert!(config(&[site], &Tls::Off).is_err());
     }
 
     #[test]
