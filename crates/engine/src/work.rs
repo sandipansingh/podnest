@@ -221,6 +221,8 @@ mod tests {
             (JobKind::Switch, "sleep"),
             (JobKind::Update, "repair"),
             (JobKind::Update, "routes.apply"),
+            (JobKind::Check, "servers.check"),
+            (JobKind::Check, podnest_actions::areas::servers::cloud::REMOVE),
         ] {
             assert!(seen.contains(&(kind, name)), "nobody does {name}");
         }
