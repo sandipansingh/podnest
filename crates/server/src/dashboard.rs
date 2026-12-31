@@ -24,7 +24,8 @@ const PAGE: &str = "index.html";
 
 /// Only the dashboard's own code may run in it, and no other site may show it in a frame.
 const POLICY: &str = "default-src 'self'; img-src 'self' data:; object-src 'none'; \
-    base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+    base-uri 'none'; form-action 'self' https://github.com/settings/apps/new \
+    https://github.com/organizations/; frame-ancestors 'none'";
 
 pub fn router<F: RustEmbed + 'static>() -> Router {
     Router::new().fallback(get(answer::<F>))
@@ -202,6 +203,8 @@ mod tests {
         let policy = answer.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
         assert!(policy.contains("default-src 'self'") && policy.contains("frame-ancestors 'none'"));
         assert!(!policy.contains("unsafe"));
+        // "Connect GitHub" sends a form there.
+        assert!(policy.contains("form-action 'self' https://github.com/settings/apps/new "));
         assert_eq!(answer.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
         // The setup link holds a token, which no other site may see.
         assert_eq!(answer.headers()[header::REFERRER_POLICY], "same-origin");
