@@ -73,6 +73,8 @@ Ready: https://deploy.example.com/setup?token=...
 The link works once. Open it and fill in your name, email and a password of at least 10 characters.
 This account owns the install.
 
+![The first screen asks for your name, email and password](../../../assets/docs/setup.png)
+
 ## Keep the key safe
 
 Copy the file `/var/lib/podnest/data/secret.key` to a safe place outside the server. Without it,
