@@ -23,7 +23,7 @@ use podnest_core::{Error, OrInternal, Result};
 use russh::{Channel, ChannelMsg, client::Msg};
 use serde::Deserialize;
 use tokio::{
-    io::{AsyncWriteExt, split},
+    io::{AsyncReadExt, AsyncWriteExt, split},
     sync::{Mutex, oneshot},
     time::{sleep, timeout},
 };
@@ -39,7 +39,9 @@ use crate::{
 
 /// The usual shell of root. The settings of the small container around it mean nothing here.
 /// `script` gives it a terminal that the server itself knows, which programs such as tmux need.
+/// The zero byte comes first and tells that the way to the server is open. See `is_there`.
 const OWN_SHELL: &str = r#"
+printf '\0'
 unset HOSTNAME
 export HOME=/root USER=root LOGNAME=root TERM=xterm-256color
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -53,6 +55,7 @@ exec "$SHELL" -l"#;
 /// The longest that a terminal stays open. On Podnest's own server its container has the same limit.
 const LONGEST: Duration = Duration::from_secs(8 * 60 * 60);
 const CHECK_EVERY: Duration = Duration::from_secs(15);
+const STARTS_WITHIN: Duration = Duration::from_secs(30);
 const LOOK_FOR_LOST_EVERY: Duration = Duration::from_secs(60);
 
 /// An open shell on a server.
@@ -82,8 +85,9 @@ impl OwnShell {
         };
         let started = async {
             // Before the start, so that nothing is lost.
-            let stream = raw::attach(&inside.socket, &container).await?;
+            let mut stream = raw::attach(&inside.socket, &container).await?;
             docker.start_container(&container, None).await.internal()?;
+            is_there(&mut stream).await?;
             Ok(stream)
         };
         match started.await {
@@ -97,6 +101,30 @@ impl OwnShell {
             }
         }
     }
+}
+
+/// Waits until the shell starts on the server. Some machines keep every container away from the
+/// server itself, also one with all rights, and then what comes first is the reason.
+async fn is_there(stream: &mut Upgraded) -> Result<()> {
+    let mut stream = TokioIo::new(stream);
+    let mut said = vec![0];
+    let read = async {
+        if stream.read(&mut said).await? == 1 && said[0] != 0 {
+            (&mut stream).take(1000).read_to_end(&mut said).await?;
+        }
+        std::io::Result::Ok(said.as_slice() == [0])
+    };
+    let there = matches!(timeout(STARTS_WITHIN, read).await, Ok(Ok(true)));
+    if there {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&said);
+    let said = said.trim_matches(|c: char| c.is_whitespace() || c == '\0');
+    let reason = if said.is_empty() { "nothing" } else { said };
+    Err(Error::conflict(format!(
+        "Podnest cannot get from its container to this server, so it cannot open a terminal here. \
+         Some cloud machines do not allow that. Use SSH instead. The server said: {reason}"
+    )))
 }
 
 /// The containers with a shell on Podnest's own server that belong to this process.
