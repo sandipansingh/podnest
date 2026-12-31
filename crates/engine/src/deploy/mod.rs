@@ -390,6 +390,9 @@ fn method(method: &BuildMethod) -> Method {
         BuildMethod::Dockerfile { path } => Method::Dockerfile { path },
         BuildMethod::Static { dir } => Method::Static { dir },
         BuildMethod::Railpack => Method::Railpack,
+        BuildMethod::Nixpacks => Method::Nixpacks,
+        BuildMethod::Heroku => Method::Heroku,
+        BuildMethod::Paketo => Method::Paketo,
     }
 }
 

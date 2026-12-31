@@ -43,6 +43,11 @@ pub enum BuildMethod {
         dir: String,
     },
     Railpack,
+    Nixpacks,
+    /// Heroku's buildpacks.
+    Heroku,
+    /// Paketo's buildpacks.
+    Paketo,
 }
 
 impl Default for AppSettings {

@@ -2,6 +2,7 @@
 
 pub mod backups;
 pub mod build;
+pub mod buildpacks;
 pub mod compose;
 pub mod crons;
 pub mod databases;

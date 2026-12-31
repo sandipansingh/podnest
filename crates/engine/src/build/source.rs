@@ -1,6 +1,7 @@
 //! The app's source code: getting it from Git, and reading it without leaving its folder.
 
 use std::{
+    collections::BTreeMap,
     fs::File,
     io::{Read, Seek, Write},
     net::IpAddr,
@@ -437,7 +438,7 @@ pub fn pack(
     prefix: &str,
     app: &str,
     context: &Path,
-    extra: &[(&str, Vec<u8>)],
+    extra: &[(impl AsRef<str>, Vec<u8>)],
 ) -> std::io::Result<()> {
     let mut tar = tar::Builder::new(to);
     add_folder(&mut tar, app, context, Path::new(&format!("{prefix}/app")))?;
@@ -447,7 +448,7 @@ pub fn pack(
         let mut file = header(tar::EntryType::Regular, 0o644);
         file.set_size(bytes.len() as u64);
         file.set_mtime(date_of(app, &bytes[..])?);
-        tar.append_data(&mut file, format!("{prefix}/extra/{name}"), &bytes[..])?;
+        tar.append_data(&mut file, format!("{prefix}/extra/{}", name.as_ref()), &bytes[..])?;
     }
     tar.into_inner()?.flush()
 }
@@ -518,6 +519,24 @@ fn date_of(app: &str, mut content: impl Read) -> std::io::Result<u64> {
     let hash = hash.finalize();
     let number = u32::from_le_bytes([hash[0], hash[1], hash[2], hash[3]]);
     Ok(OLDEST + u64::from(number) % YEARS)
+}
+
+/// All files in a small tar archive.
+pub fn unpack_all(tar: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
+    let mut files = BTreeMap::new();
+    for file in tar::Archive::new(tar).entries().internal()? {
+        let mut file = file.internal()?;
+        if !file.header().entry_type().is_file() {
+            continue;
+        }
+        let path = file.path().internal()?.into_owned();
+        let plain = path.components().all(|part| matches!(part, Component::Normal(_)));
+        let name = path.to_str().filter(|_| plain).context("a file with a strange name")?;
+        let mut bytes = vec![];
+        file.read_to_end(&mut bytes)?;
+        files.insert(name.to_owned(), bytes);
+    }
+    Ok(files)
 }
 
 /// The first file in a tar archive.

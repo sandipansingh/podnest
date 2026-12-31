@@ -526,16 +526,45 @@ fn push(bench: &Bench, folder: &Path, image: &str) {
 }
 
 /// A builder of its own that can build `apps` with Railpack.
-///
+async fn railpack_bench(apps: &[PathBuf]) -> (Bench, Option<Registry>) {
+    let Some((bench, registry)) = bench_with_certificates().await else {
+        return (Bench::new(Duration::from_secs(60 * 60)), None);
+    };
+    let certificates = std::env::var("SSL_CERT_FILE").unwrap();
+    let mut images = BTreeSet::new();
+    for app in apps {
+        let plan = docker_text(&[
+            "run",
+            "--rm",
+            "--entrypoint=/railpack",
+            "-v",
+            &format!("{}:/app:ro", app.display()),
+            "-v",
+            &format!("{certificates}:/etc/ssl/certs/ca-certificates.crt:ro"),
+            &bench.builder.railpack_image,
+            "plan",
+            "/app",
+        ]);
+        find_images(&serde_json::from_str(&plan).unwrap(), &mut images);
+    }
+    for image in images {
+        let path = match image.strip_prefix("ghcr.io/") {
+            Some(path) => path.to_owned(),
+            None if image.contains('/') => image.clone(),
+            None => format!("library/{image}"),
+        };
+        push_with_certificates(&bench, &image, &format!("localhost:5000/{path}"));
+    }
+    (bench, Some(registry))
+}
+
 /// With `SSL_CERT_FILE`, as on a machine whose network has its own certificate, the steps of a
 /// build need that certificate as well, and Podnest cannot give it to them. So the test puts it
-/// into the images that Railpack builds on, and BuildKit gets those from a registry of the test.
-async fn railpack_bench(apps: &[PathBuf]) -> (Bench, Option<Registry>) {
+/// into the images that builds start from, and BuildKit gets those from a registry of the test.
+/// Nothing without `SSL_CERT_FILE`.
+async fn bench_with_certificates() -> Option<(Bench, Registry)> {
+    std::env::var_os("SSL_CERT_FILE").filter(|path| !path.is_empty())?;
     let bench = Bench::new(Duration::from_secs(60 * 60));
-    let Some(certificates) = std::env::var_os("SSL_CERT_FILE").filter(|path| !path.is_empty())
-    else {
-        return (bench, None);
-    };
     bench.build_ok(&bench.request(&app("dockerfile"), Method::Auto)).await;
     let own = docker_text(&["exec", &bench.name, "cat", "/etc/buildkit/buildkitd.toml"]);
     let mirrors = "[registry.\"ghcr.io\"]\nmirrors = [\"localhost:5000\"]\n\
@@ -548,41 +577,21 @@ async fn railpack_bench(apps: &[PathBuf]) -> (Bench, Option<Registry>) {
     docker_ok(&["restart", &bench.name]);
     docker_ok(&["exec", &bench.name, "buildctl", "--wait", "debug", "workers"]);
     let registry = Registry::beside(&bench);
+    Some((bench, registry))
+}
 
-    let mut images = BTreeSet::new();
-    for app in apps {
-        let plan = docker_text(&[
-            "run",
-            "--rm",
-            "--entrypoint=/railpack",
-            "-v",
-            &format!("{}:/app:ro", app.display()),
-            "-v",
-            &format!("{}:/etc/ssl/certs/ca-certificates.crt:ro", certificates.display()),
-            &bench.builder.railpack_image,
-            "plan",
-            "/app",
-        ]);
-        find_images(&serde_json::from_str(&plan).unwrap(), &mut images);
-    }
-    for image in images {
-        let dir = with_dockerfile(&format!(
-            "FROM {image}\n\
-             COPY own.crt /etc/ssl/certs/ca-certificates.crt\n\
-             COPY own.crt /usr/local/share/ca-certificates/own.crt\n\
-             COPY npmrc /root/.npmrc\n"
-        ));
-        fs::copy(&certificates, dir.path().join("own.crt")).unwrap();
-        // Node brings its own list of certificates and does not look at the system's.
-        fs::write(dir.path().join("npmrc"), "cafile=/etc/ssl/certs/ca-certificates.crt\n").unwrap();
-        let path = match image.strip_prefix("ghcr.io/") {
-            Some(path) => path.to_owned(),
-            None if image.contains('/') => image,
-            None => format!("library/{image}"),
-        };
-        push(&bench, dir.path(), &format!("localhost:5000/{path}"));
-    }
-    (bench, Some(registry))
+/// Pushes a copy of `image` that trusts the certificates in `SSL_CERT_FILE`.
+fn push_with_certificates(bench: &Bench, image: &str, to: &str) {
+    let dir = with_dockerfile(&format!(
+        "FROM {image}\n\
+         COPY own.crt /etc/ssl/certs/ca-certificates.crt\n\
+         COPY own.crt /usr/local/share/ca-certificates/own.crt\n\
+         COPY npmrc /root/.npmrc\n"
+    ));
+    fs::copy(std::env::var("SSL_CERT_FILE").unwrap(), dir.path().join("own.crt")).unwrap();
+    // Node brings its own list of certificates and does not look at the system's.
+    fs::write(dir.path().join("npmrc"), "cafile=/etc/ssl/certs/ca-certificates.crt\n").unwrap();
+    push(bench, dir.path(), to);
 }
 
 /// Every `"image"` in one of Railpack's plans.
@@ -649,6 +658,192 @@ fn builds_the_sample_apps_without_a_dockerfile() {
             .collect();
         assert!(failed.is_empty(), "{} failed\n{}", failed.len(), failed.join("\n"));
     });
+}
+
+/// A stand-in for a builder of Heroku or Paketo: the same files at the same places, but small.
+const DETECTOR: &str =
+    "#!/bin/sh\n[ -e /workspace/index.html ] || { echo 'nothing fits'; exit 20; }\n";
+const LIFECYCLE: &str = r#"#!/bin/sh
+set -eu
+pack=/layers/fake_pack
+echo "the word is $(cat /platform/env/WORD)"
+[ "$(id -u)" = 1000 ] || exit 1
+if [ -e $pack/tool/bin/tool ]; then
+    grep -q launch $pack/tool.toml && { echo 'types were kept'; exit 1; }
+    grep -q 'version = "1"' $pack/tool.toml || { echo 'metadata was lost'; exit 1; }
+    echo "found the tool of the last build"
+fi
+[ ! -e $pack/downloads ] || echo "found the downloads of the last build"
+[ ! -e $pack/once ] || { echo 'once came back'; exit 1; }
+mkdir -p $pack/tool/bin $pack/downloads $pack/once /layers/config
+printf '#!/bin/sh\nexec httpd -f -p "$PORT" -h /workspace\n' > $pack/tool/bin/tool
+chmod +x $pack/tool/bin/tool
+# Go's modules look like this.
+touch $pack/downloads/file; chmod 555 $pack/downloads
+printf '[types]\nlaunch = true\nbuild = true\ncache = true\n\n[metadata]\nversion = "1"\n' > $pack/tool.toml
+printf '[metadata]\nlaunch = true\n\n[types]\nlaunch = false\ncache = true\n' > $pack/downloads.toml
+printf 'types = { launch = true, cache = false }\n' > $pack/once.toml
+printf '[metadata]\nwords = 1\n' > $pack/store.toml
+printf 'buildpack-default-process-type = "site"\n\n[[processes]]\n  type = "help"\n[[processes]]\n  type = "site"\n' > /layers/config/metadata.toml
+"#;
+const LAUNCHER: &str = r#"#!/bin/sh
+export PATH="/layers/fake_pack/tool/bin:$PATH" SAYS='a "word" for $5 \ more'
+case "$0" in
+    */process/site) exec tool ;;
+    */lifecycle/launcher) shift; exec "$@" ;;
+    *) exit 1 ;;
+esac
+"#;
+
+#[test]
+fn builds_with_buildpacks() {
+    run(async {
+        let mut bench = Bench::new(IDLE);
+        bench.build_ok(&bench.request(&app("dockerfile"), Method::Auto)).await;
+        let _registry = Registry::beside(&bench);
+        let dir = with_dockerfile(
+            "FROM busybox:1.37\nCOPY cnb /cnb/lifecycle/\n\
+             RUN chmod +x /cnb/lifecycle/* && adduser -D -u 1000 cnb && \
+             mkdir -p /layers /workspace && chown 1000:1000 /layers /workspace\n\
+             ENV CNB_USER_ID=1000 CNB_GROUP_ID=1000\nUSER 1000:1000\n",
+        );
+        fs::create_dir(dir.path().join("cnb")).unwrap();
+        for (name, text) in [("detector", DETECTOR), ("builder", LIFECYCLE), ("launcher", LAUNCHER)]
+        {
+            fs::write(dir.path().join("cnb").join(name), text).unwrap();
+        }
+        push(&bench, dir.path(), "localhost:5000/builder:1");
+        let run_image = with_dockerfile("FROM busybox:1.37\nUSER 1001:1000\n");
+        push(&bench, run_image.path(), "localhost:5000/run:1");
+        bench.builder.heroku.build = "localhost:5000/builder:1".into();
+        bench.builder.heroku.run = "localhost:5000/run:1".into();
+
+        let source = tempfile::tempdir().unwrap();
+        fs::write(source.path().join("index.html"), "one").unwrap();
+        let mut request = bench.request(source.path(), Method::Heroku);
+        request.env.insert("WORD".into(), Secret::from("hunter2-hunter2"));
+        let (built, log) = bench.build(&request).await;
+        built.unwrap_or_else(|error| panic!("{error}\n{}", text(&log)));
+        // Once, although BuildKit is asked twice.
+        assert_eq!(text(&log).matches("the word is ***").count(), 1, "{}", text(&log));
+        assert!(!text(&log).contains("of the last build"), "{}", text(&log));
+        assert!(Site::start(&request.image, 8080).wait().await.ends_with("one"));
+
+        // A command of the user or a scheduled job runs without the launcher.
+        let shell = |script: &str| {
+            docker_text(&["run", "--rm", "--entrypoint=/bin/sh", &request.image, "-c", script])
+        };
+        assert_eq!(shell("command -v tool"), "/layers/fake_pack/tool/bin/tool");
+        assert_eq!(shell("echo \"$SAYS\""), "a \"word\" for $5 \\ more");
+        assert_eq!(shell("id -u"), "1001");
+        assert_eq!(shell("ls /layers/fake_pack | grep -v toml"), "once\ntool");
+        assert!(!image_holds(&request.image, "hunter2-hunter2"));
+
+        // The next build starts with what the buildpacks wanted to keep, and sees new code and values.
+        fs::write(source.path().join("index.html"), "two").unwrap();
+        request.env.insert("WORD".into(), Secret::from("another-word"));
+        let (built, log) = bench.build(&request).await;
+        built.unwrap_or_else(|error| panic!("{error}\n{}", text(&log)));
+        assert!(text(&log).contains("found the tool of the last build"), "{}", text(&log));
+        assert!(text(&log).contains("found the downloads of the last build"), "{}", text(&log));
+        assert!(Site::start(&request.image, 8080).wait().await.ends_with("two"));
+
+        // Another app starts with nothing of it.
+        let mut other = bench.request(source.path(), Method::Heroku);
+        other.env.insert("WORD".into(), Secret::from("another-word"));
+        let (built, log) = bench.build(&other).await;
+        built.unwrap();
+        assert!(!text(&log).contains("of the last build"), "{}", text(&log));
+
+        let empty = tempfile::tempdir().unwrap();
+        let (built, log) = bench.build(&bench.request(empty.path(), Method::Heroku)).await;
+        assert!(message(built).contains("No Heroku buildpack fits"), "{}", text(&log));
+        assert!(text(&log).contains("nothing fits"), "{}", text(&log));
+    });
+}
+
+/// Whether the text is anywhere in the image, looked for in unpacked layers.
+fn image_holds(image: &str, wanted: &str) -> bool {
+    let dir = tempfile::tempdir().unwrap();
+    let find = "docker save \"$1\" | tar -x -C \"$2\" && cd \"$2\" && find . -type f | \
+                while read -r file; do gzip -dc \"$file\" 2>/dev/null || cat \"$file\"; done | \
+                grep -a -c -F \"$3\"";
+    let folder = dir.path().to_str().unwrap();
+    let out = Command::new("sh").args(["-c", find, "sh", image, folder, wanted]).output().unwrap();
+    String::from_utf8(out.stdout).unwrap().trim() != "0"
+}
+
+/// The sample apps that each of them can build. None of them builds the Vite app, which has no
+/// server, and Paketo and Heroku want a lock file or a setting that some samples do not have.
+/// `PODNEST_TEST_SAMPLES="go node"` builds only some.
+async fn builds_samples(method: fn() -> Method, names: &[&str]) {
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples");
+    let some = std::env::var("PODNEST_TEST_SAMPLES").ok();
+    let wanted = |name: &&&str| some.as_ref().is_none_or(|all| all.split(' ').any(|n| n == **name));
+    let names: Vec<_> = names.iter().filter(wanted).collect();
+    assert!(!names.is_empty(), "no such sample app");
+    let (bench, _registry) = buildpacks_bench().await;
+    let mut failed = vec![];
+    for name in names {
+        let mut request = bench.request(&samples.join(name), method());
+        request.memory_mb = 4096;
+        request.env.insert("KEY".into(), Secret::from("hunter2-hunter2"));
+        if std::env::var_os("SSL_CERT_FILE").is_some_and(|path| !path.is_empty()) {
+            for name in ["SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "PIP_CERT", "CURL_CA_BUNDLE"] {
+                let path = Secret::from("/etc/ssl/certs/ca-certificates.crt");
+                request.env.insert(name.into(), path);
+            }
+        }
+        let (built, log) = bench.build(&request).await;
+        let answer = match built {
+            Ok(_) => Site::start(&request.image, 4321).answer().await,
+            Err(error) => Err(error.public_message()),
+        };
+        match answer {
+            Ok(page) if page.contains("Hello from Podnest") => {
+                assert!(!image_holds(&request.image, "hunter2-hunter2"), "{name}");
+            }
+            Ok(page) => failed.push(format!("== {name}\n{page}")),
+            Err(error) => failed.push(format!("== {name}\n{error}\n{}", text(&log))),
+        }
+    }
+    assert!(failed.is_empty(), "{} failed\n{}", failed.len(), failed.join("\n"));
+}
+
+#[test]
+#[ignore = "downloads several GB from ghcr.io and cache.nixos.org"]
+fn builds_the_sample_apps_with_nixpacks() {
+    run(builds_samples(|| Method::Nixpacks, &["go", "nextjs", "node", "php", "python"]));
+}
+
+#[test]
+#[ignore = "downloads 1 GB from Docker Hub"]
+fn builds_the_sample_apps_with_heroku_buildpacks() {
+    run(builds_samples(|| Method::Heroku, &["go", "nextjs", "node", "php", "python"]));
+}
+
+#[test]
+#[ignore = "downloads 2 GB from Docker Hub"]
+fn builds_the_sample_apps_with_paketo_buildpacks() {
+    run(builds_samples(|| Method::Paketo, &["go", "nextjs", "node", "php", "python"]));
+}
+
+/// Without a certificate of the network, the images are used as they are.
+async fn buildpacks_bench() -> (Bench, Option<Registry>) {
+    let base = "ghcr.io/railwayapp/nixpacks:ubuntu-1745885067";
+    let Some((mut bench, registry)) = bench_with_certificates().await else {
+        return (Bench::new(Duration::from_secs(60 * 60)), None);
+    };
+    push_with_certificates(&bench, base, "localhost:5000/railwayapp/nixpacks:ubuntu-1745885067");
+    for (from, to) in [
+        (bench.builder.heroku.build.clone(), "localhost:5000/heroku:build"),
+        (bench.builder.paketo.build.clone(), "localhost:5000/paketo:build"),
+    ] {
+        push_with_certificates(&bench, &from, to);
+    }
+    bench.builder.heroku.build = "localhost:5000/heroku:build".into();
+    bench.builder.paketo.build = "localhost:5000/paketo:build".into();
+    (bench, Some(registry))
 }
 
 #[test]

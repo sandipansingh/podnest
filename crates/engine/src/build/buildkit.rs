@@ -5,7 +5,7 @@
 //! port that anything else could reach, and both are always the same version.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     path::Path,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -49,6 +49,8 @@ const CACHE: &str = "2000,5000,20000";
 /// Enough to delete the cache.
 const CLEAR_MEMORY_MB: u64 = 512;
 const MB: i64 = 1024 * 1024;
+/// The most that a build may answer with, where it gives files instead of an image.
+const LARGEST_ANSWER: usize = 16 * 1024 * 1024;
 /// How many lines at the end of a failed build are searched for the reason.
 const LAST_LINES: usize = 200;
 
@@ -183,6 +185,65 @@ impl Work {
         recipe: &Recipe,
         log: &BuildLog,
     ) -> Result<Built> {
+        let output = format!("--output=type=docker,name={},compression=uncompressed", req.image);
+        let (to_host, for_host) = mpsc::channel::<std::io::Result<Bytes>>(16);
+        let (to_reader, for_reader) = mpsc::channel::<std::io::Result<Bytes>>(16);
+        let follow = self.follow(req, recipe, output, vec![to_reader, to_host], log);
+        let load = async {
+            let mut chunks = tokio_stream(for_host).peekable();
+            // A build that fails writes no image, and then there is nothing to load.
+            match std::pin::Pin::new(&mut chunks).peek().await {
+                Some(Ok(_)) => host.load_image(Box::pin(StreamReader::new(chunks))).await.map(Some),
+                _ => Ok(None),
+            }
+        };
+        let port = tokio::task::spawn_blocking(move || {
+            port_of_image(SyncIoBridge::new(StreamReader::new(tokio_stream(for_reader))))
+        });
+        let (followed, image_id, port) = tokio::join!(follow, load, port);
+        let size_bytes = followed?;
+        let image_id = image_id?.ok_or_else(|| anyhow!("BuildKit gave no image"))?;
+        Ok(Built { image_id, port: port.internal()?.internal()?, size_bytes })
+    }
+
+    /// Runs `buildctl build` for a recipe that ends in a few small files, and returns them.
+    pub async fn files(
+        &self,
+        req: &BuildRequest,
+        recipe: &Recipe,
+        log: &BuildLog,
+    ) -> Result<BTreeMap<String, Vec<u8>>> {
+        let (to, mut from) = mpsc::channel::<std::io::Result<Bytes>>(16);
+        let collect = async {
+            let mut tar = vec![];
+            while let Some(Ok(chunk)) = from.recv().await {
+                // The rest is still read, so that the build can end.
+                if tar.len() <= LARGEST_ANSWER {
+                    tar.extend_from_slice(&chunk);
+                }
+            }
+            tar
+        };
+        let output = "--output=type=tar".to_owned();
+        let (followed, tar) =
+            tokio::join!(self.follow(req, recipe, output, vec![to], log), collect);
+        followed?;
+        if tar.len() > LARGEST_ANSWER {
+            return Err(anyhow!("the build answered with too much").into());
+        }
+        source::unpack_all(&tar)
+    }
+
+    /// Runs `buildctl build`, sends what it writes to everyone in `to`, and its log to `log`.
+    /// Returns how much it wrote, or why it failed.
+    async fn follow(
+        &self,
+        req: &BuildRequest,
+        recipe: &Recipe,
+        output: String,
+        to: Vec<mpsc::Sender<std::io::Result<Bytes>>>,
+        log: &BuildLog,
+    ) -> Result<u64> {
         let inner = &self.kit.0;
         let began = now_seconds();
         inner.upload(&inner.name, "/", &format!("work/{}", self.id), req.app(), recipe).await?;
@@ -198,7 +259,7 @@ impl Work {
         .into();
         command.push(format!("/work/{}", self.id));
         command.push("--progress=rawjson".into());
-        command.push(format!("--output=type=docker,name={},compression=uncompressed", req.image));
+        command.push(output);
         for (index, (name, value)) in req.env.iter().enumerate() {
             // Under names of our own, so that a value called PATH cannot change `buildctl` itself.
             env.push(format!("PODNEST_VALUE_{index}={}", value.expose()));
@@ -207,69 +268,47 @@ impl Work {
         command.extend(recipe.args.iter().cloned());
 
         let (exec, mut output) = inner.exec(command, env).await?;
-        let (to_host, for_host) = mpsc::channel::<std::io::Result<Bytes>>(16);
-        let (to_reader, for_reader) = mpsc::channel::<std::io::Result<Bytes>>(16);
-
-        let follow = async {
-            let mut progress = Progress::default();
-            let mut lines = Lines::default();
-            let mut size = 0;
-            let mut last = VecDeque::new();
-            while let Some(chunk) = output.next().await {
-                match chunk.internal()? {
-                    LogOutput::StdOut { message } => {
-                        size += message.len() as u64;
-                        // Either side may have stopped reading. It reports that by itself.
-                        to_reader.send(Ok(message.clone())).await.ok();
-                        to_host.send(Ok(message)).await.ok();
+        let mut progress = Progress::default();
+        let mut lines = Lines::default();
+        let mut size = 0;
+        let mut last = VecDeque::new();
+        while let Some(chunk) = output.next().await {
+            match chunk.internal()? {
+                LogOutput::StdOut { message } => {
+                    size += message.len() as u64;
+                    for to in &to {
+                        // They may have stopped reading. They report that by themselves.
+                        to.send(Ok(message.clone())).await.ok();
                     }
-                    LogOutput::StdErr { message } => {
-                        for line in lines.push(&message) {
-                            for (source, stream, text) in progress.read(&line) {
-                                log.line(&source, stream, &text).await;
-                                last.push_back(text);
-                            }
-                            last.drain(..last.len().saturating_sub(LAST_LINES));
-                        }
-                    }
-                    _ => {}
                 }
+                LogOutput::StdErr { message } => {
+                    for line in lines.push(&message) {
+                        for (source, stream, text) in progress.read(&line) {
+                            log.line(&source, stream, &text).await;
+                            last.push_back(text);
+                        }
+                        last.drain(..last.len().saturating_sub(LAST_LINES));
+                    }
+                }
+                _ => {}
             }
-            if let Some(line) = lines.rest() {
-                progress.read(&line);
-            }
-            for (source, stream, text) in progress.finish() {
-                log.line(&source, stream, &text).await;
-                last.push_back(text);
-            }
-            let code = inner.exit_code(&exec).await?;
-            if code != Some(0) {
-                // Without this, the host would take half an image for a whole one.
-                let broken = || Err(std::io::Error::other("the build failed"));
-                to_host.send(broken()).await.ok();
-                to_reader.send(broken()).await.ok();
-            }
-            drop((to_host, to_reader));
-            Ok::<_, Error>((code, size, progress.error, last))
-        };
-        let load = async {
-            let mut chunks = tokio_stream(for_host).peekable();
-            // A build that fails writes no image, and then there is nothing to load.
-            match std::pin::Pin::new(&mut chunks).peek().await {
-                Some(Ok(_)) => host.load_image(Box::pin(StreamReader::new(chunks))).await.map(Some),
-                _ => Ok(None),
-            }
-        };
-        let port = tokio::task::spawn_blocking(move || {
-            port_of_image(SyncIoBridge::new(StreamReader::new(tokio_stream(for_reader))))
-        });
-        let (followed, image_id, port) = tokio::join!(follow, load, port);
-        let (code, size_bytes, error, last) = followed?;
-        if code != Some(0) {
-            return Err(inner.explain(began, code, error, last, req, log).await);
         }
-        let image_id = image_id?.ok_or_else(|| anyhow!("BuildKit gave no image"))?;
-        Ok(Built { image_id, port: port.internal()?.internal()?, size_bytes })
+        if let Some(line) = lines.rest() {
+            progress.read(&line);
+        }
+        for (source, stream, text) in progress.finish() {
+            log.line(&source, stream, &text).await;
+            last.push_back(text);
+        }
+        let code = inner.exit_code(&exec).await?;
+        if code == Some(0) {
+            return Ok(size);
+        }
+        for to in &to {
+            // Without this, the host would take half an image for a whole one.
+            to.send(Err(std::io::Error::other("the build failed"))).await.ok();
+        }
+        Err(inner.explain(began, code, progress.error, last, req, log).await)
     }
 
     /// Runs one command on the app's files in a container that can do nothing else, and returns

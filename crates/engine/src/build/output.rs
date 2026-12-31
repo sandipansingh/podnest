@@ -126,9 +126,9 @@ impl Progress {
         let mut said = vec![];
         for vertex in status.vertexes {
             let step = self.steps.entry(vertex.digest).or_default();
-            step.name = vertex.name;
+            step.name = without_flags(&vertex.name);
             // BuildKit's own small steps are of no interest.
-            let own = step.name.starts_with("[internal]");
+            let own = ["[internal]", "[context "].iter().any(|own| step.name.starts_with(own));
             if vertex.started.is_some() && !step.announced && !own {
                 step.announced = true;
                 let cached = if vertex.cached { " (from the cache)" } else { "" };
@@ -165,6 +165,19 @@ impl Step {
             said.extend(lines.rest().map(|text| (self.name.clone(), stream, text)));
         }
     }
+}
+
+/// Leaves out what a `RUN` says about its folders and secrets. It is in front of every line that the
+/// command writes, and with many env vars it is longer than the line.
+fn without_flags(name: &str) -> String {
+    let Some((start, mut command)) = name.split_once("] RUN ") else { return name.into() };
+    while let Some((flag, rest)) = command.split_once(' ') {
+        if !flag.starts_with("--") {
+            break;
+        }
+        command = rest.trim_start();
+    }
+    format!("{start}] RUN {command}")
 }
 
 /// Finds the port in an image that is being saved as a tar archive. Reads it to the end.
@@ -231,6 +244,13 @@ pub(crate) fn port_of<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_name_of_a_step_is_its_command() {
+        let name = "[build 2/3] RUN --mount=type=secret,id=A,env=A --network=none npm ci --quiet";
+        assert_eq!(without_flags(name), "[build 2/3] RUN npm ci --quiet");
+        assert_eq!(without_flags("[1/2] COPY --from=a /b /c"), "[1/2] COPY --from=a /b /c");
+    }
 
     #[test]
     fn lines_can_arrive_in_pieces() {
