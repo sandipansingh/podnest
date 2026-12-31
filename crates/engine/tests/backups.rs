@@ -129,14 +129,15 @@ const SQLITE: Sample = Sample {
     engine: "sqlite",
     write: r#"python3 -c '
 import sqlite3, sys
-db = sqlite3.connect("/data/app.db")
+db = sqlite3.connect("/data/%s.db" % sys.argv[1])
 db.execute("CREATE TABLE IF NOT EXISTS t (v)")
 db.execute("DELETE FROM t")
-db.execute("INSERT INTO t VALUES (?)", sys.argv[1:])
-db.commit()' "$4""#,
+db.execute("INSERT INTO t VALUES (?)", sys.argv[2:])
+db.commit()' "$3" "$4""#,
     read: r#"python3 -c '
-import sqlite3
-print(sqlite3.connect("/data/app.db").execute("SELECT v FROM t").fetchone()[0])'"#,
+import sqlite3, sys
+db = sqlite3.connect("/data/%s.db" % sys.argv[1])
+print(db.execute("SELECT v FROM t").fetchone()[0])' "$3""#,
 };
 
 /// PostgreSQL whose restore destroys everything halfway, once, if it finds the file `/tmp/break`. If
@@ -939,6 +940,7 @@ into_another! {
     clickhouse_goes_into_another: CLICKHOUSE,
     redis_goes_into_another: REDIS,
     mongodb_goes_into_another: MONGODB,
+    sqlite_goes_into_another: SQLITE,
     #[ignore = "needs ghcr.io, which Podnest's older cloud machines block"]
     libsql_goes_into_another: LIBSQL,
     #[ignore = "needs docker.dragonflydb.io, which Podnest's older cloud machines block"]

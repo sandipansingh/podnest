@@ -28,7 +28,10 @@ use podnest_db::{
         backup_plans, backup_stores, backups, deploys, environments, jobs, projects, services,
         volumes,
     },
-    kinds::{BackupReason, BackupState, DeployState, JobKind, JobState, ServiceKind, StoreKind},
+    kinds::{
+        BackupReason, BackupState, DeployState, JobKind, JobState, ServiceKind, StoreKind,
+        VolumeKind,
+    },
     queue::{self, NewJob},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
@@ -415,6 +418,8 @@ async fn clean_up(
     volumes::Entity::update_many()
         .col_expr(volumes::Column::MarkerId, Expr::value(Option::<String>::None))
         .filter(volumes::Column::ServiceId.is_in(ids))
+        // For the folder of a database in an app, this is the ID of the database.
+        .filter(volumes::Column::Kind.ne(VolumeKind::Database))
         .exec(&**tx)
         .await?;
 
