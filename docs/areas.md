@@ -181,8 +181,7 @@ its own Integrator:
    folders. Do not slow the other threads down.
 6. If `main` is broken, only the fix may be merged. Everyone else keeps working on their branches.
 
-**Test minutes on GitHub are limited while the repository is private.** The free plan includes $12 of
-machine time a month, about 2,000 minutes. So GitHub runs only `make quick` on a pull request and
-keeps the full tests for `batch/*` branches. Threads run `make check` on their own machines, which
-costs nothing extra. If the minutes run out, Integrators run the same commands on their own machines
-and paste the result in the pull request.
+**Everything on GitHub.** A pull request gets only `make quick`. A push to a `batch/*` branch runs
+everything that `make check` and `make e2e` run, in parts side by side, and the check `full` is green
+when all parts are. To get the same on a pull request, for example when a test fails only on GitHub,
+give it the label `full check` and push. GitHub's machines are free for public repositories.
