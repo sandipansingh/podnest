@@ -39,7 +39,16 @@ impl Line {
         if !text.contains(LOGGER) {
             return None;
         }
-        serde_json::from_str::<Self>(text).ok().filter(|line| line.logger == LOGGER)
+        let mut line =
+            serde_json::from_str::<Self>(text).ok().filter(|line| line.logger == LOGGER)?;
+        // `%00` in an address becomes a character that PostgreSQL refuses, and one line that cannot
+        // be saved would hold up all others.
+        for text in [&mut line.path, &mut line.method, &mut line.referrer] {
+            if text.contains(char::is_control) {
+                *text = text.replace(char::is_control, "\u{FFFD}");
+            }
+        }
+        Some(line)
     }
 
     pub fn at(&self) -> i64 {

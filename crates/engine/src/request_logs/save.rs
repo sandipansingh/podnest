@@ -422,6 +422,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_odd_address_does_not_hold_up_the_others() {
+        both(|db| async move {
+            let odd = ["/\0", "/a\nb", "/\u{202e}", "/'; --", "/%"];
+            let odd = odd.map(|path| json!({ "path": path, "referrer": "\0" }));
+            save(&db, many(odd)).await.unwrap();
+            let counts = counts(&db).await;
+            assert_eq!((counts["0 requests "], counts["0 page /\u{FFFD}"]), (5, 1));
+        })
+        .await;
+    }
+
+    #[tokio::test]
     async fn made_up_addresses_do_not_fill_the_disk() {
         both(|db| async move {
             let pages = |from: u64| {

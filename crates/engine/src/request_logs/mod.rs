@@ -46,7 +46,7 @@ inventory::submit! {
 }
 
 const SAVE_EVERY: Duration = Duration::from_secs(5);
-/// How many lines wait in memory at most. Each is shorter than 3 KB.
+/// How many lines wait in memory at most. Each is a few KB.
 const BATCH: usize = 500;
 /// After so many new requests, an app may have too many.
 const SHORTEN_AFTER: u64 = 10_000;
