@@ -9,7 +9,8 @@
       },
       {
         "name": "Builds with Railpack, a Dockerfile, a static site or Nixpacks",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; not tried on real servers"
       },
       {
         "name": "Build on your server or on GitHub's machines",
@@ -38,7 +39,8 @@
       },
       {
         "name": "A separate address for every deploy, asleep when idle",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; not tried on real servers"
       },
       {
         "name": "Automatic HTTPS, custom domains and redirects",
@@ -254,7 +256,8 @@
       },
       {
         "name": "Heroku and Paketo buildpacks",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; not tried on real servers"
       },
       {
         "name": "A preview for every pull request or branch, with a masked copy of the database",
@@ -272,7 +275,8 @@
       },
       {
         "name": "One app on several servers with shared traffic",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; not tried on real servers"
       },
       {
         "name": "PostgreSQL as Podnest's own database",
@@ -355,7 +359,8 @@
       },
       {
         "name": "Server safety: firewall, Fail2ban, updates, CrowdSec and image scans",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; not tried on real servers"
       },
       {
         "name": "DNS records at Cloudflare, Route 53 and other providers",
@@ -373,7 +378,8 @@
       },
       {
         "name": "Move an app between servers",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; not tried on real servers"
       },
       {
         "name": "File patches at build time",

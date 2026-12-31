@@ -68,6 +68,6 @@ and its addresses no longer answer. You can restore it from the bin for a while.
 
 - Private images from a registry.
 - Scheduled jobs for a Compose project.
-- Backups of volumes, including a database that runs inside the project. For data that matters, use
-  a [Podnest database](/docs/databases/).
+- Database backups for a database that runs inside the project. Its volumes can be backed up from
+  version 0.1.5-preview.2, but for data that matters use a [Podnest database](/docs/databases/).
 - Switching a project between a pasted file and Git.
