@@ -68,7 +68,7 @@ async function openLogs(page: Page, podnest: Podnest, stand: Stand) {
   await page.goto(`${podnest.url}/logs/${app.id}`)
   await expect(page.getByRole('heading', { name: 'Logs of Shop' })).toBeVisible()
   await expect.poll(() => stand.connections.length).toBeGreaterThan(0)
-  await expect(page.getByRole('status')).toContainText('Live')
+  await expect(page.getByRole('main').getByRole('status')).toContainText('Live')
 }
 const send = (stand: Stand, text: string) => stand.connections.at(-1)?.response.write(text)
 
@@ -154,12 +154,12 @@ test('connects again after a lost connection, without lines twice', async ({
   await expect(page.getByText('3 lines')).toBeVisible()
   const before = stand.connections.length
   stand.connections.at(-1)?.response.end()
-  await expect(page.getByRole('status')).toContainText('Connection lost')
+  await expect(page.getByRole('main').getByRole('status')).toContainText('Connection lost')
   await expect.poll(() => stand.connections.length).toBe(before + 1)
   expect(stand.connections.at(-1)?.lastId).toBe('3')
   send(stand, lines(1, 5) + 'event: end\ndata: {}\n\n')
   await expect(page.getByText('4 lines')).toBeVisible()
-  await expect(page.getByRole('status')).toContainText('The log is complete')
+  await expect(page.getByRole('main').getByRole('status')).toContainText('The log is complete')
 })
 
 test('says why it was refused, and tries again when asked', async ({ page, podnest, stand }) => {
@@ -174,7 +174,7 @@ test('says why it was refused, and tries again when asked', async ({ page, podne
   await expect(page.getByRole('alert')).toHaveText(error.message)
   allowed = true
   await page.getByRole('button', { name: 'Try again' }).click()
-  await expect(page.getByRole('status')).toContainText('Live')
+  await expect(page.getByRole('main').getByRole('status')).toContainText('Live')
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
