@@ -35,6 +35,9 @@ use tokio::{
 const MB: usize = 1024 * 1024;
 /// An answer that is read as a whole, such as a list of all containers.
 const LARGEST_WHOLE: usize = 32 * MB;
+/// How many values it may hold. A value of 2 bytes can take hundreds in memory. A container in a list
+/// has about 100.
+const MOST_VALUES: usize = 300_000;
 /// One piece of what a command or an app writes. Docker's own are at most 1 MB.
 const LARGEST_PIECE: usize = 16 * MB;
 /// One value of a list that goes on, such as the progress of a download.
@@ -129,8 +132,7 @@ async fn carry(
 enum Limit {
     /// Nothing here keeps it.
     None,
-    /// How much may still come.
-    Whole(usize),
+    Whole(Whole),
     Pieces(Pieces),
     Values(Values),
 }
@@ -151,18 +153,20 @@ impl Limit {
             | (&Method::GET, ["events"] | ["containers", _, "stats"]) => {
                 Self::Values(Values::default())
             }
-            _ => Self::Whole(LARGEST_WHOLE),
+            // Also the files of a container, which nobody asks another server for. Whoever does needs
+            // a limit of their own here.
+            _ => Self::Whole(Whole::default()),
         }
     }
 
     fn after<T>(self, answer: &Response<T>) -> Self {
         let status = answer.status();
         match self {
-            Self::Pieces(pieces) if pieces.says && is_raw(answer.headers()) => Self::None,
-            // The library reads an error as a whole.
+            // First, because the library reads an error as a whole, whatever its type is.
             _ if !status.is_success() && status != StatusCode::SWITCHING_PROTOCOLS => {
-                Self::Whole(LARGEST_WHOLE)
+                Self::Whole(Whole::default())
             }
+            Self::Pieces(pieces) if pieces.says && is_raw(answer.headers()) => Self::None,
             limit => limit,
         }
     }
@@ -171,10 +175,7 @@ impl Limit {
     fn pass(&mut self, part: Bytes, broke: &AtomicBool) -> io::Result<Bytes> {
         let passed = match self {
             Self::None => Some(part),
-            Self::Whole(left) => left.checked_sub(part.len()).map(|now| {
-                *left = now;
-                part
-            }),
+            Self::Whole(whole) => whole.fits(&part).then_some(part),
             Self::Pieces(pieces) => pieces.fit(&part).then_some(part),
             Self::Values(values) => values.pass(&part),
         };
@@ -203,6 +204,22 @@ fn version(uri: &Uri) -> Option<(u32, u32)> {
 fn is_raw(headers: &HeaderMap) -> bool {
     let kind = headers.get(CONTENT_TYPE).and_then(|kind| kind.to_str().ok()).unwrap_or_default();
     kind.starts_with("application/vnd.docker.raw-stream")
+}
+
+/// What came of an answer that is kept until its end.
+#[derive(Default)]
+struct Whole {
+    bytes: usize,
+    values: usize,
+}
+
+impl Whole {
+    fn fits(&mut self, part: &[u8]) -> bool {
+        self.bytes += part.len();
+        // Those inside a text count too, which only makes it stricter.
+        self.values += part.iter().filter(|byte| matches!(byte, b',' | b'{' | b'[')).count();
+        self.bytes <= LARGEST_WHOLE && self.values <= MOST_VALUES
+    }
 }
 
 /// An output in pieces: where it comes from in 4 bytes, its size in 4 more, and then the piece. The
@@ -455,11 +472,27 @@ mod tests {
         other.assert_stopped(LARGEST_WHOLE);
     }
 
+    /// Each `{}` is 3 bytes here and hundreds of bytes in memory.
+    #[tokio::test]
+    async fn a_list_of_too_many_values_is_given_up() {
+        let list = async |count: usize| {
+            let body = format!("[{}{{}}]", "{},".repeat(count - 1));
+            let other = Other::new(ok("application/json"), body.into(), vec![], 0);
+            let list = other.docker.list_containers(None::<ListContainersOptions>).await;
+            (list.map(|list| list.len()).ok(), other.broke.load(Ordering::SeqCst))
+        };
+        assert_eq!(list(100_000).await, (Some(100_000), false));
+        assert_eq!(list(1_000_000).await, (None, true));
+    }
+
     #[tokio::test]
     async fn an_error_that_never_ends_is_given_up() {
-        for path in ["logs", "exec", "save"] {
-            let head = "HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\n\r\n";
-            let other = Other::new(head.into(), vec![], vec![b'x'; 64 * 1024], ENDLESS);
+        let asked = ["logs", "exec", "save"];
+        for (path, kind) in
+            asked.iter().flat_map(|path| [PIECES, RAW, ""].map(|kind| (*path, kind)))
+        {
+            let head = ok(kind).replace("200 OK", "500 Internal Server Error");
+            let other = Other::new(head, vec![], vec![b'x'; 64 * 1024], ENDLESS);
             let failed = match path {
                 "logs" => {
                     let options = LogsOptionsBuilder::default().stdout(true).build();
@@ -473,7 +506,7 @@ mod tests {
                     .await
                     .is_err(),
             };
-            assert!(failed, "{path}");
+            assert!(failed, "{path} {kind}");
             other.assert_stopped(LARGEST_WHOLE);
         }
     }
