@@ -97,6 +97,12 @@ const deploy = (service_id: string, number: number, change: Partial<Deploy> = {}
   ...change,
 })
 
+/** What the server answers to `plan=true`. */
+const preview = (after: object, warnings: string[]) => ({
+  plan_id: null,
+  change: { before: {}, after, warnings },
+})
+
 const state = (page: Page) => page.getByRole('status', { name: 'State of the deploy' })
 
 const line = (text: string, stream = 'out') => ({
@@ -160,7 +166,7 @@ test('a person goes back to an earlier deploy', async ({ page, podnest }) => {
   let asked: unknown
   await page.route('**/api/v1/deploys/dep_1/rollback?plan=true', (route) =>
     route.fulfill({
-      json: { after: {}, warnings: ['Shop DB has another structure now.'] },
+      json: preview({}, ['Shop DB has another structure now.']),
     }),
   )
   await page.route('**/api/v1/deploys/dep_1/rollback', (route) => {
@@ -192,7 +198,7 @@ test('a person sees what is lost before the database goes back too', async ({ pa
   await page.route('**/api/v1/deploys/dep_1/rollback?plan=true', (route) =>
     route.request().postDataJSON().with_database
       ? route.fulfill(answer)
-      : route.fulfill({ json: { after: {}, warnings: [] } }),
+      : route.fulfill({ json: preview({}, []) }),
   )
   let asked: unknown
   await page.route('**/api/v1/deploys/dep_1/rollback', (route) => {
@@ -215,10 +221,10 @@ test('a person sees what is lost before the database goes back too', async ({ pa
   const warning = 'A fresh copy of the data that is there now is made first.'
   answer = {
     status: 200,
-    json: {
-      after: { database: 'Shop DB', data_from: Date.UTC(2027, 0, 4, 9), size_bytes: 2_500_000 },
-      warnings: [warning],
-    },
+    json: preview(
+      { database: 'Shop DB', data_from: Date.UTC(2027, 0, 4, 9), size_bytes: 2_500_000 },
+      [warning],
+    ),
   }
   await box.check()
   await expect(question).toContainText('Shop DB gets its data from')
