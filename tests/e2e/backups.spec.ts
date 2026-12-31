@@ -491,8 +491,13 @@ test('the steps for a lost server are shown while the recovery file is missing',
   await page.goto(`${podnest.url}/backups`)
   await page.getByRole('button', { name: 'Make the recovery file' }).click()
   await expect(page.getByRole('textbox', { name: 'Run this on the server, as root' })).toHaveValue(
-    'podnest-admin recovery-file',
+    'podnest-admin recovery-file recovery-file.txt',
   )
+  // The same file, or the second command does not work.
+  await expect(page.getByRole('textbox', { name: 'Run this there, with your file' })).toHaveValue(
+    'podnest-admin restore-server recovery-file.txt',
+  )
+  await expect(page.getByText('Do not create an account on it first')).toBeVisible()
 })
 
 test('the volumes of an app are backed up, with a warning that it is offline', async ({
