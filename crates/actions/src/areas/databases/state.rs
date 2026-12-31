@@ -25,6 +25,7 @@ macro_rules! switch {
             const NAME: &'static str = $name;
             const PERMISSION: &'static str = "databases.update";
             const RISK: Risk = $risk;
+            const AI_MAY_BE_ALLOWED: bool = matches!($risk, Risk::Risky);
             type Output = Ref;
 
             async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -91,6 +92,7 @@ impl Action for RestartDatabase {
     // The same as for every other service.
     const PERMISSION: &'static str = "services.restart";
     const RISK: Risk = Risk::Risky;
+    const AI_MAY_BE_ALLOWED: bool = true;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -129,6 +131,7 @@ impl Action for DeleteDatabase {
     const NAME: &'static str = "databases.delete";
     const PERMISSION: &'static str = "databases.delete";
     const RISK: Risk = Risk::Risky;
+    const AI_MAY_BE_ALLOWED: bool = true;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {

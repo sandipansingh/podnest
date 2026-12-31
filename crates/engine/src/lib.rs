@@ -14,6 +14,7 @@ pub mod servers;
 pub mod sites;
 pub mod start;
 pub mod tunnel;
+pub mod updates;
 pub mod work;
 
 pub use engine::Engine;

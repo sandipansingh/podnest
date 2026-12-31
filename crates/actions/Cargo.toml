@@ -24,6 +24,7 @@ sha2 = "0.11"
 ssh-key = { version = "0.7", features = ["ed25519"] }
 tempfile = "3"
 totp-rs = { version = "6", features = ["otpauth", "gen_secret"] }
+url = "2"
 utoipa = "6"
 
 [dev-dependencies]
