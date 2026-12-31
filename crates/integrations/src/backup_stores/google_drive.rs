@@ -87,7 +87,8 @@ inventory::submit! {
                 "folder_id",
                 "Folder ID",
                 "With a service account: a folder in a shared drive that the account may manage. \
-                 The ID is the last part of the folder's web address.",
+                 The ID is the last part of the folder's web address. Give the account no other \
+                 files.",
             )
             .optional(),
         ],
@@ -349,7 +350,7 @@ impl Account {
     }
 
     async fn read<T: DeserializeOwned>(&self, answer: Response) -> Result<T> {
-        let bytes = answer.bytes().await.map_err(|error| self.http.failed(error))?;
+        let bytes = self.http.body(answer).await?;
         // The error of serde can quote the answer, so it is left out.
         serde_json::from_slice(&bytes).map_err(|_| self.strange())
     }
@@ -379,6 +380,7 @@ impl Account {
                               files(id,name,size,modifiedTime,mimeType)";
         let mut found = Vec::new();
         let mut next: Option<String> = None;
+        let mut pages = 0;
         loop {
             let mut url = self.files()?;
             {
@@ -402,6 +404,8 @@ impl Account {
                 return Err(self.http.error("could not look through all files. Try again later."));
             }
             found.extend(page.files);
+            pages += 1;
+            self.http.check_length(pages, found.len())?;
             match page.next_page_token {
                 Some(token) => next = Some(token),
                 None => return Ok(found),
@@ -780,7 +784,7 @@ impl Account {
         if answer.content_length().is_some_and(|size| size != to - from) {
             return Err(self.http.error("sent another part of the backup than asked for."));
         }
-        let bytes = answer.bytes().await.map_err(|error| self.http.failed(error))?;
+        let bytes = self.http.up_to(answer, (to - from) as usize).await?;
         if bytes.len() as u64 != to - from {
             return Err(self.http.error("sent only a part of the backup."));
         }
@@ -1196,6 +1200,22 @@ mod tests {
         assert!(matches!(&error, Error::Invalid { field, .. } if field == "refresh_token"));
         assert!(error.public_message().contains("Google"), "{error}");
         assert!(!format!("{error:?}").contains("hunter3"));
+    }
+
+    #[tokio::test]
+    async fn a_list_without_an_end_is_an_error() {
+        let server = MockServer::start().await;
+        let answer = |request: &Request| {
+            let body = if request.url.path() == "/token" {
+                json!({ "access_token": "access-1", "expires_in": 3599 })
+            } else {
+                json!({ "files": [], "nextPageToken": "more" })
+            };
+            ResponseTemplate::new(200).set_body_json(body)
+        };
+        Mock::given(any()).respond_with(answer).mount(&server).await;
+        let error = store(&server, person()).list().await.unwrap_err();
+        assert!(error.public_message().contains("too long"), "{error}");
     }
 
     #[test]

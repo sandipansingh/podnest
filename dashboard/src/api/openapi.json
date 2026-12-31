@@ -15875,6 +15875,8 @@
           "s3",
           "sftp",
           "webdav",
+          "azure_blob",
+          "google_drive",
           "local"
         ],
         "type": "string"

@@ -278,7 +278,7 @@ impl Container {
         let answer = self
             .retry(|| async {
                 let answer = self.http.execute(self.request(&ask, SystemTime::now())?).await?;
-                answer.text().await.map_err(|error| self.http.failed(error))
+                self.http.text(answer).await
             })
             .await?;
         quick_xml::de::from_str(&answer).map_err(|_| self.strange())
@@ -401,7 +401,7 @@ impl Container {
             if answer.content_length().is_some_and(|size| size != to - from) {
                 return Err(self.http.error("sent another part of the backup than asked for."));
             }
-            let bytes = answer.bytes().await.map_err(|error| self.http.failed(error))?;
+            let bytes = self.http.up_to(answer, (to - from) as usize).await?;
             if bytes.len() as u64 != to - from {
                 return Err(self.http.error("sent only a part of the backup."));
             }
@@ -492,6 +492,7 @@ impl BackupStore for Azure {
         let container = &self.0;
         let mut files = Vec::new();
         let mut marker = String::new();
+        let (mut pages, mut seen) = (0, 0);
         loop {
             let mut query = vec![
                 ("comp", "list"),
@@ -504,6 +505,9 @@ impl BackupStore for Azure {
             }
             let ask = Ask { method: Method::GET, query: &query, ..Ask::default() };
             let page: Page = container.ask_xml(ask).await.map_err(no_container)?;
+            pages += 1;
+            seen += page.blobs.blob.len();
+            container.http.check_length(pages, seen)?;
             for blob in page.blobs.blob {
                 if blob.metadata.is_some_and(|data| data.podnestunfinished.is_some()) {
                     continue;
@@ -735,6 +739,17 @@ mod tests {
         // The first block three times, the second, and the list.
         assert_eq!(asked.len(), 5);
         assert!(asked[4].url.query() == Some("comp=blocklist"));
+    }
+
+    #[tokio::test]
+    async fn a_list_without_an_end_is_an_error() {
+        let server = MockServer::start().await;
+        let page = "<EnumerationResults><Blobs></Blobs><NextMarker>more</NextMarker>\
+                    </EnumerationResults>";
+        let answer = ResponseTemplate::new(200).set_body_string(page);
+        Mock::given(any()).respond_with(answer).mount(&server).await;
+        let error = store(&server.uri(), 4).list().await.unwrap_err();
+        assert!(error.public_message().contains("too long"), "{error}");
     }
 
     #[test]
