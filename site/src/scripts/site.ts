@@ -25,18 +25,62 @@ function loop(el: Element, round: (seen: () => boolean) => Promise<void>) {
   });
 }
 
-// Titles: light goes over the words, one after another.
-for (const title of all('[data-fall]')) {
+// Titles: each letter rolls up from below when the title comes into view, and again the next time.
+for (const title of all('[data-fall], .part h2.title')) {
   if (calm) break;
-  const words = title.textContent!.split(' ');
-  title.replaceChildren(...words.flatMap((word, i) => {
-    const box = Object.assign(document.createElement('span'), { textContent: word });
-    box.style.setProperty('--n', String(i));
-    return i ? [' ', box] : [box];
-  }));
+  if (title.children.length) continue;
+  let n = 0;
+  title.setAttribute('aria-label', title.textContent!);
+  const make = (name: string, inside: (string | Node)[]) => {
+    const box = Object.assign(document.createElement('span'), { className: name });
+    box.append(...inside);
+    return box;
+  };
+  const words = title.textContent!.split(' ').map((word) => make('word', [...word].map((letter) => {
+    const roll = Object.assign(document.createElement('i'), { textContent: letter });
+    roll.style.setProperty('--n', String(n++));
+    return make('char', [roll]);
+  })));
+  const line = make('', words.flatMap((word, i) => (i ? [' ', word] : [word])));
+  line.setAttribute('aria-hidden', 'true');
+  title.replaceChildren(line);
   title.classList.add('ready');
-  watch(title, (seen) => seen && title.classList.add('in'), 0.4);
+  new IntersectionObserver(([...list]) => {
+    const { intersectionRatio: part, boundingClientRect: box } = list.at(-1)!;
+    if (part >= 0.35 || box.bottom < 0) title.classList.add('in');
+    else if (!part && box.top > 0) title.classList.remove('in');
+  }, { threshold: [0, 0.35] }).observe(title);
 }
+
+/** Runs something once per picture while the page moves. */
+function onScroll(run: () => void) {
+  let asked = false;
+  const ask = () => asked || ((asked = true), requestAnimationFrame(() => ((asked = false), run())));
+  addEventListener('scroll', ask, { passive: true });
+  addEventListener('resize', ask);
+  run();
+}
+
+// Long sentences: the words light up as fast as you scroll.
+for (const text of all('[data-read]')) {
+  if (calm) break;
+  const walk = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+  const parts: Text[] = [];
+  while (walk.nextNode()) parts.push(walk.currentNode as Text);
+  const words = parts.flatMap((part) => {
+    const made = part.data.split(/(\s+)/).filter(Boolean).map((word) => (word.trim() ? Object.assign(document.createElement('span'), { textContent: word }) : word));
+    part.replaceWith(...made);
+    return made.filter((word) => typeof word !== 'string') as HTMLElement[];
+  });
+  onScroll(() => {
+    const { top, bottom } = text.getBoundingClientRect();
+    if (top > innerHeight * 1.2 || bottom < -200) return;
+    const p = (innerHeight * 0.88 - top) / (innerHeight * 0.38 + bottom - top);
+    words.forEach((word, i) => (word.style.opacity = String(Math.min(1, Math.max(0.16, p * (words.length + 5) - i)))));
+  });
+}
+// On the other pages, what lies below the first screen comes in as you scroll.
+for (const el of all('.part :is(.bricks, .facts, .stairs, .also, .states, .services) > li, .part .price li, .invite')) if (el.getBoundingClientRect().top > innerHeight) el.dataset.in = '';
 for (const el of all('[data-in]')) watch(el, (seen) => seen && el.classList.add('in'), 0.1);
 
 // Scenes: their parts appear one after another, stay for a while, and begin again.
@@ -200,32 +244,77 @@ for (const box of all('[data-ask]')) {
   for (const [event, mood] of [['pointerenter', 'afraid'], ['pointerleave', 'look']]) yes.addEventListener(event, () => box.dataset.ask === 'wait' && (box.dataset.mood = mood));
 }
 
-// The wall of services: type to find, and those that fit light up.
-for (const wall of all('[data-wall]')) {
-  const field = document.querySelector<HTMLInputElement>('[data-wall-find]')!;
-  const says = document.querySelector('[data-wall-says]')!;
-  const first = says.textContent!;
-  const bricks = all('a', wall);
-  let last = -1;
-  field.addEventListener('input', () => {
+// The services: the kind in the middle of the screen opens in the cabinet. Typing finds one by name.
+for (const shelf of all('[data-shelf]')) {
+  const kinds = all<HTMLButtonElement>('[data-shelf-kind]', shelf);
+  const bays = all('[data-shelf-bays]', shelf);
+  const field = document.querySelector<HTMLInputElement>('[data-shelf-find]')!;
+  const [says, more, none] = ['says', 'more', 'none'].map((name) => shelf.querySelector<HTMLElement>(`[data-shelf-${name}]`)!);
+  const cabinet = shelf.querySelector('.cabinet')!;
+  const [first, all_] = [says.textContent!, more.firstChild!.textContent!];
+  let open = kinds[0].dataset.shelfKind!;
+  const show = (name: string) => bays.forEach((box) => (box.hidden = box.dataset.shelfBays !== name));
+  const choose = (kind: HTMLButtonElement) => {
+    if (kind.dataset.shelfKind === open) return;
+    open = kind.dataset.shelfKind!;
+    kinds.forEach((other) => (other.classList.toggle('on', other === kind), other.setAttribute('aria-pressed', String(other === kind))));
+    if (!field.value.trim()) show(open);
+  };
+  // Beside the list the middle of the screen counts, and on a phone the middle of what is left under the cabinet.
+  const line = () => {
+    const under = cabinet.getBoundingClientRect();
+    return under.left > kinds[0].getBoundingClientRect().left + 100 ? innerHeight / 2 : under.bottom + (innerHeight - under.bottom) * 0.35;
+  };
+  const middle = (kind: Element) => { const { top, height } = kind.getBoundingClientRect(); return top + height / 2; };
+  onScroll(() => {
+    const { top, bottom } = shelf.getBoundingClientRect();
+    if (top > innerHeight || bottom < 0) return;
+    const at = line();
+    choose(kinds.reduce((best, kind) => (Math.abs(middle(kind) - at) < Math.abs(middle(best) - at) ? kind : best)));
+  });
+  kinds.forEach((kind) => kind.addEventListener('click', () => {
+    field.value = '';
+    find();
+    scrollBy({ top: middle(kind) - line(), behavior: calm ? 'auto' : 'smooth' });
+  }));
+
+  type Found = { slug: string; name: string; words: string; tone: string; ink: string; path: string };
+  let list: Promise<Found[]> | undefined;
+  const load = () => (list ??= fetch('/services.json').then((answer) => answer.json()));
+  const places = all<HTMLAnchorElement>('[data-shelf-bays=found] a', shelf);
+  let turn = 0;
+  async function find() {
     const word = field.value.trim().toLowerCase();
-    let hits = 0;
-    for (const brick of bricks) {
-      const hit = word.length > 1 && `${brick.textContent} ${brick.dataset.k}`.toLowerCase().includes(word);
-      brick.classList.toggle('lit', hit);
-      brick.classList.toggle('dim', word.length > 1 && !hit);
-      hits += Number(hit);
+    const mine = ++turn;
+    shelf.classList.toggle('finds', !!word);
+    if (!word) {
+      [says.textContent, more.firstChild!.textContent, none.hidden] = [first, all_, true];
+      more.setAttribute('href', '/templates/');
+      return show(open);
     }
-    says.textContent = word.length < 2 ? first : hits === 1 ? 'One of them fits.' : `${hits || 'None'} of them fit.`;
-  });
-  // Until somebody types, one brick after another lights up.
-  if (!calm) loop(wall, async () => {
-    await wait(420);
-    if (field.value) return;
-    bricks[last]?.classList.remove('lit');
-    last = Math.floor(Math.random() * bricks.length);
-    bricks[last].classList.add('lit');
-  });
+    const everyone = await load();
+    if (mine !== turn) return;
+    const hits = everyone.filter((one) => word.split(/\s+/).every((part) => one.words.includes(part)));
+    hits.sort((a, b) => Number(!a.name.toLowerCase().startsWith(word)) - Number(!b.name.toLowerCase().startsWith(word)));
+    places.forEach((place, i) => {
+      const hit = hits[i];
+      place.classList.toggle('gone', !hit);
+      if (!hit) return place.removeAttribute('href');
+      place.href = `/templates/${hit.slug}/`;
+      place.style.setProperty('--glow', hit.tone);
+      place.querySelector<HTMLElement>('.pod')!.style.setProperty('--c', hit.tone);
+      place.querySelector('svg')!.setAttribute('fill', hit.ink);
+      place.querySelector('path')!.setAttribute('d', hit.path);
+      place.querySelector('[data-tag]')!.textContent = hit.name;
+    });
+    none.hidden = hits.length > 0;
+    says.textContent = hits.length === 1 ? 'One fits.' : hits.length ? `${hits.length} fit.` : 'Try a shorter word.';
+    more.firstChild!.textContent = hits.length > 12 ? `See all ${hits.length}` : all_;
+    more.setAttribute('href', hits.length > 12 ? `/templates/?q=${encodeURIComponent(word)}` : '/templates/');
+    show('found');
+  }
+  field.addEventListener('focus', load);
+  field.addEventListener('input', find);
 }
 
 for (const table of all('[data-role]')) {

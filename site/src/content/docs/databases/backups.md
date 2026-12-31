@@ -49,6 +49,5 @@ This lets you [go back together with the data](/docs/databases/restore/#go-back-
 The **Backups** page can also back up Podnest itself, with everything you set up in it. Usage numbers
 and request logs are left out.
 
-Restoring that copy on a new server is not available yet. Until it is, do not count on it to bring a
-lost server back. Keep the file `secret.key` of your install safe and private: without it, no backup
-can be opened.
+Together with a recovery file, that copy brings a lost server back. Set it up before you need it:
+[Bring back a lost server](/docs/operate/lost-server/).

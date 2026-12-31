@@ -262,6 +262,21 @@ test('the page follows a deploy until it is live', async ({ page, podnest }) => 
     'aria-current',
     'step',
   )
+  // Only what changes while someone looks answers with a small motion.
+  const popped = () =>
+    page
+      .locator('main span')
+      .evaluateAll(
+        (all) => all.filter((one) => getComputedStyle(one).animationName === 'pop').length,
+      )
+  expect(await popped()).toBe(0)
+  running.state = 'starting'
+  await expect(state(page)).toHaveText('Starting')
+  // The step that is done, the one that began, and the status.
+  expect(await popped()).toBe(3)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  expect(await popped()).toBe(0)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   Object.assign(running, { state: 'ready', live: true, ready_at: Date.now() })
   await expect(state(page)).toHaveText('Live')
   // Read again from its start, without showing a line twice.
