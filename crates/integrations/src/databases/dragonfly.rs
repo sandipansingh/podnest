@@ -193,6 +193,7 @@ impl DatabaseEngine for Dragonfly {
 
 #[cfg(test)]
 mod tests {
+    // Run these before every change here: `scripts/test.sh -p podnest-integrations dragonfly -- --ignored`
     use super::*;
     use crate::databases::{
         Tls,
@@ -201,22 +202,26 @@ mod tests {
     };
 
     #[test]
+    #[ignore = "needs docker.dragonflydb.io, which Podnest's older cloud machines block"]
     fn dragonfly_works() {
         tests::works(&Dragonfly, &sample("v2.2.1"));
     }
 
     #[test]
+    #[ignore = "needs docker.dragonflydb.io, which Podnest's older cloud machines block"]
     fn older_dragonfly_works() {
         tests::works(&Dragonfly, &sample("v1.40.0"));
     }
 
     #[test]
+    #[ignore = "needs docker.dragonflydb.io, which Podnest's older cloud machines block"]
     fn dragonfly_explains_a_failure() {
         tests::explains_a_failure(&Dragonfly, &sample("v2.2.1"));
     }
 
     /// Data that the image's quick checker cannot read is checked by Dragonfly itself.
     #[test]
+    #[ignore = "needs docker.dragonflydb.io, which Podnest's older cloud machines block"]
     fn its_own_kinds_of_data_are_restored() {
         let db = sample("v2.2.1");
         let password = db.password.expose();

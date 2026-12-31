@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "v1.21.2",
+  "checked_at": "2026-12-30T23:07:21.245Z",
+  "seconds": 0,
+  "reason": "not tested: needs a test value for JMAP_SERVER_URL"
+}
