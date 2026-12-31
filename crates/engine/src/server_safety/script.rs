@@ -81,3 +81,31 @@ fn start(id: &str, way: &Way, run: &str, more: &[(&str, &str)]) -> String {
     script += CHANGE;
     settings(&[("ID", id), ("CHANGE", &script)]) + COMMON + START
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rules for containers belong to podnest-firewall and to Docker. Both must stay, also when
+    /// a change here takes itself back.
+    #[test]
+    fn no_script_touches_the_rules_of_others() {
+        for script in [COMMON, REPORT, CHANGE, UNDO, START] {
+            for line in script.lines().filter(|line| !line.trim_start().starts_with('#')) {
+                for word in ["flush", "iptables", "PODNEST-", "podnest-firewall"] {
+                    assert!(!line.contains(word), "{line}");
+                }
+                if line.contains("nft delete") {
+                    let own = line.contains("$TABLE") || line.contains("inet podnest_safety");
+                    assert!(own, "{line}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_a_person_typed_has_no_meaning_for_the_shell() {
+        let way = Way { key: Some("'; reboot; '".into()), ..Default::default() };
+        assert!(report(&way).starts_with(r"OWN_KEY=''\''; reboot; '\'''"));
+    }
+}

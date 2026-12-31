@@ -79,8 +79,7 @@ impl Server {
     async fn only_ssh() -> Self {
         build();
         let server = Self(new_id("podnest-test-safety"));
-        let start = "printf '#!/bin/sh\\ntac /journal\\n' >/usr/local/sbin/journalctl; \
-                     chmod +x /usr/local/sbin/journalctl; mkdir -p /run/sshd; \
+        let start = "cp /sshd-journal /usr/local/sbin/journalctl; mkdir -p /run/sshd; \
                      exec /usr/sbin/sshd -D -E /journal";
         docker(&["run", "-d", "--name", &server.0, IMAGE, "sh", "-c", start]);
         let since = Instant::now();
@@ -396,7 +395,7 @@ async fn only_keys_that_help_the_owner_count() {
 fn work(cx: &Cx) -> Work {
     let config = Config::from_env().unwrap();
     let host = Arc::new(LocalHost::new("/var/run/docker.sock".into(), &config));
-    let caddy = Caddy::new("/nowhere/admin.sock");
+    let caddy = Caddy::new("/nowhere/admin.sock".into());
     // Nothing is built here, so its container is never started.
     let builder = Arc::new(Builder::new(&new_id("podnest-test-none"), IDLE).unwrap());
     Work::new(Arc::new(Engine::new(cx.clone(), config, host, caddy, builder)))
