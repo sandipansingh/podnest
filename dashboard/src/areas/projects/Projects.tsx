@@ -7,6 +7,7 @@ import { Card, Cards } from '../../ui/Card'
 import { focus, Select } from '../../ui/fields'
 import { Status } from '../../ui/Status'
 import { Tile } from '../../ui/Tile'
+import { marksOf } from '../map/more'
 import { useProjects, useRefresh, useServices, useTeamsForNew } from './data'
 
 export default function Projects() {
@@ -51,6 +52,9 @@ export default function Projects() {
   )
 }
 
+/** So many marks fit on a card on a phone. */
+const SHOWN = 6
+
 /** `services` come later than the projects, so the card is there without them first. */
 function ProjectCard(props: { project: Project; services: Service[] | undefined }) {
   const { project } = props
@@ -59,6 +63,14 @@ function ProjectCard(props: { project: Project; services: Service[] | undefined 
   const live = apps.filter((one) => one.live_deploy_id).length
   return (
     <Card to={`/projects/${project.id}`} title={project.name} icon={<Tile name={project.name} />}>
+      {services && services.length > 0 && (
+        <span className="flex w-full items-center gap-2 pb-2">
+          {services.slice(0, SHOWN).map((one) => (
+            <Tile key={one.id} size="small" of={marksOf(one)} />
+          ))}
+          {services.length > SHOWN && `+${services.length - SHOWN}`}
+        </span>
+      )}
       <span>
         {services && `${services.length} ${services.length === 1 ? 'service' : 'services'}`}
       </span>

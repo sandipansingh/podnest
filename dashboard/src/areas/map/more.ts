@@ -45,10 +45,15 @@ export function stateOf(item: Item, { service }: More): { word: string; look: Lo
 /** What the picture before the name shows. */
 export const markOf = (item: Item, { service }: More) => [
   item.engine,
-  /^(https?:\/\/)?(www\.)?github\.com\//.test(service?.source?.repo ?? '')
-    ? 'github'
-    : service?.source?.kind,
+  ...(service ? marksOf(service) : []),
   item.kind,
+]
+
+/** The same for a service alone. */
+export const marksOf = ({ database, source, kind }: Service) => [
+  database?.engine,
+  /^(https?:\/\/)?(www\.)?github\.com\//.test(source?.repo ?? '') ? 'github' : source?.kind,
+  kind,
 ]
 
 /** The second line: the address people open, or else what it is. */

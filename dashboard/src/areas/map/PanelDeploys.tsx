@@ -7,7 +7,7 @@ import { useNow } from '../../ui/now'
 import { Status } from '../../ui/Status'
 import { useDeploys } from '../deploys/data'
 import { ago, isRunning, lasted, statusOf, summaryOf } from '../deploys/words'
-import { StateLine } from './look'
+import { StateLine } from '../../ui/State'
 
 const HISTORY = 8
 

@@ -1,6 +1,6 @@
 import { CircleCheck, CircleDashed, CircleX, LoaderCircle } from 'lucide-react'
 import type { ReactNode } from 'react'
-import type { Look } from '../../ui/Status'
+import type { Look } from './Status'
 
 const LOOKS = {
   live: [CircleCheck, 'text-live'],

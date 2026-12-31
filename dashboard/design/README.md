@@ -26,6 +26,14 @@ Dashboard pages are not designed here. For each page, find reference designs, sh
 owner, and build only what they choose.
 
 What they chose on 31 December 2026 is built as shared parts in `src/ui`. Use them, and do not draw
-your own box, table, tab or label: `Screen`, `Trail`, `Tabs`, `Choices`, `Status`, `Table`, `Tools`,
-`List`, `Section`, `Cards`, `Facts`, `Meter`, `Checklist`, `SidePanel`, `Window` and `Steps`. Icons
-come from `lucide-react`.
+your own box, table, tab or label: `Screen`, `Trail`, `Tile`, `Tabs`, `Choices`, `Status`,
+`StateLine`, `Table`, `Tools`, `List`, `Section`, `Cards`, `Facts`, `Meter`, `Checklist`,
+`SidePanel`, `Window` and `Steps`. The project page (`src/areas/projects/ProjectPage.tsx`) is the
+example to follow.
+
+- Layers go from dark to light: `page`, `panel`, `raised`, `selected`. A card on the page is
+  `raised` with a `line` around it and `shadow-card`. What lies over the page has `shadow-over`.
+- Icons come from `lucide-react`, 16 px. The marks of products, such as PostgreSQL or GitHub, come
+  from `simple-icons` through `Tile`. They keep their own color. Nothing else has one, except a
+  status.
+- Every hover and focus is visible. Nothing moves for people who asked for less motion.

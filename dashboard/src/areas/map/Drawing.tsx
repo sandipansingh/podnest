@@ -6,7 +6,7 @@ import { ago } from '../deploys/words'
 import type { Item } from './facts'
 import { layout } from './layout'
 import { ItemLink } from './links'
-import { StateLine } from './look'
+import { StateLine } from '../../ui/State'
 import { lineOf, markOf, type More, stateOf } from './more'
 
 const PADDING = 40

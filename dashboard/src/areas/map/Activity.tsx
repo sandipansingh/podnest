@@ -5,7 +5,7 @@ import type { Deploy } from '../../api/schema'
 import { ago, isRunning, statusOf, summaryOf } from '../deploys/words'
 import { useNow } from '../../ui/now'
 import type { Item } from './facts'
-import { StateIcon } from './look'
+import { StateIcon } from '../../ui/State'
 
 const said = (deploy: Deploy) => {
   if (deploy.state === 'failed') return 'Deploy failed'
