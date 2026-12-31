@@ -37,7 +37,7 @@ impl Shop {
             id: Set("srv_1".into()),
             name: Set("This server".into()),
             kind: Set(ServerKind::Local),
-            roles: Set(podnest_db::values::Json(json!([]))),
+            roles: Set(podnest_db::values::Json(json!(["run", "build"]))),
             builds_at_once: Set(1),
             status: Set("ok".into()),
             ..Default::default()
@@ -683,7 +683,7 @@ async fn a_file_is_only_for_apps_next_to_it() {
             id: Set("srv_2".into()),
             name: Set("Second".into()),
             kind: Set(ServerKind::Ssh),
-            roles: Set(podnest_db::values::Json(json!([]))),
+            roles: Set(podnest_db::values::Json(json!(["run", "build"]))),
             builds_at_once: Set(1),
             status: Set("ok".into()),
             ..Default::default()
