@@ -5,6 +5,7 @@ services:
     environment:
       SERVICE_URL_ACTUAL_5006: ${SERVICE_URL_ACTUAL_5006}
       ACTUAL_LOGIN_METHOD: password
+      ACTUAL_HOSTNAME: 0.0.0.0
     volumes:
       - actual_data:/data
     healthcheck:

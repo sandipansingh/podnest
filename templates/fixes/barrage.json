@@ -1,0 +1,15 @@
+{
+  "compose": {
+    "services": {
+      "barrage": {
+        "environment": [
+          "NEXTAUTH_SECRET=${NEXTAUTH_SECRET}",
+          "DELUGE_URL=${DELUGE_URL}",
+          "DELUGE_PASSWORD=${DELUGE_PASSWORD}",
+          "BARRAGE_PASSWORD=${BARRAGE_PASSWORD}",
+          "NEXTAUTH_URL=${NEXTAUTH_URL}"
+        ]
+      }
+    }
+  }
+}

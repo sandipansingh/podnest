@@ -222,6 +222,72 @@ async fn a_person_joins_a_whole_team_only_once() {
     .await;
 }
 
+/// A team with a role, two people sent by SCIM, and a group with both of them.
+const SCIM: &str = "
+    INSERT INTO teams (id, name, slug) VALUES ('team_1', 'A', 'a'), ('team_2', 'B', 'b');
+    INSERT INTO roles (id, team_id, name, permissions) VALUES ('role_1', 'team_1', 'Tester', '[]');
+    INSERT INTO users (id, email, name) VALUES
+        ('usr_1', 'a@example.com', 'A'), ('usr_2', 'b@example.com', 'B');
+    INSERT INTO scim_users (id, team_id, user_id, user_name, email) VALUES
+        ('scu_1', 'team_1', 'usr_1', 'a@example.com', 'a@example.com'),
+        ('scu_2', 'team_1', 'usr_2', 'b@example.com', 'b@example.com');
+    INSERT INTO scim_groups (id, team_id, name, role_id) VALUES
+        ('scg_1', 'team_1', 'Testers', 'role_1');
+    INSERT INTO scim_group_members (id, group_id, scim_user_id) VALUES
+        ('sgm_1', 'scg_1', 'scu_1'), ('sgm_2', 'scg_1', 'scu_2');";
+
+#[tokio::test]
+async fn scim_rows_go_with_what_they_belong_to() {
+    both(|db| async move {
+        let tx = db.begin_write().await.unwrap();
+        tx.execute_unprepared(SCIM).await.unwrap();
+
+        // Without its role a group stays, and gives its people nothing.
+        tx.execute_unprepared("DELETE FROM roles WHERE id = 'role_1'").await.unwrap();
+        let group = scim_groups::Entity::find().one(&*tx).await.unwrap().unwrap();
+        assert_eq!(group.role_id, None);
+
+        tx.execute_unprepared("DELETE FROM users WHERE id = 'usr_1'").await.unwrap();
+        let people = scim_users::Entity::find().all(&*tx).await.unwrap();
+        assert_eq!(people.iter().map(|row| &*row.id).collect::<Vec<_>>(), ["scu_2"]);
+        let joined = scim_group_members::Entity::find().all(&*tx).await.unwrap();
+        assert_eq!(joined.iter().map(|row| &*row.id).collect::<Vec<_>>(), ["sgm_2"]);
+
+        // The team takes everything with it, but not the person's account.
+        tx.execute_unprepared("DELETE FROM teams WHERE id = 'team_1'").await.unwrap();
+        assert!(scim_users::Entity::find().one(&*tx).await.unwrap().is_none());
+        assert!(scim_groups::Entity::find().one(&*tx).await.unwrap().is_none());
+        assert!(scim_group_members::Entity::find().one(&*tx).await.unwrap().is_none());
+        assert!(users::Entity::find_by_id("usr_2").one(&*tx).await.unwrap().is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn scim_names_are_unique_in_a_team_and_in_lower_case() {
+    both(|db| async move {
+        let add = |id: &str, team: &str, user: &str, name: &str| {
+            format!(
+                "INSERT INTO scim_users (id, team_id, user_id, user_name, email) \
+                 VALUES ('{id}', '{team}', '{user}', '{name}', 'x@example.com')"
+            )
+        };
+        let tx = db.begin_write().await.unwrap();
+        tx.execute_unprepared(SCIM).await.unwrap();
+        tx.execute_unprepared(&add("scu_3", "team_2", "usr_1", "a@example.com")).await.unwrap();
+        // PostgreSQL ends a transaction at the first error, so each one gets its own.
+        tx.commit().await.unwrap();
+        for (user, name) in [("usr_2", "a@example.com"), ("usr_1", "c@example.com")] {
+            let tx = db.begin_write().await.unwrap();
+            let again = add("scu_4", "team_1", user, name);
+            assert!(tx.execute_unprepared(&again).await.is_err(), "{again}");
+        }
+        let tx = db.begin_write().await.unwrap();
+        assert!(tx.execute_unprepared(&add("scu_5", "team_2", "usr_2", "Bob")).await.is_err());
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn json_choices_and_sealed_values_come_back_the_same() {
     both(|db| async move {
@@ -329,4 +395,36 @@ async fn a_new_sqlite_file_can_be_opened_by_many_at_once() {
             start.await.unwrap().unwrap_or_else(|error| panic!("round {round}: {error}"));
         }
     }
+}
+
+#[tokio::test]
+async fn several_teams_may_wait_for_a_name_but_one_has_it() {
+    both(|db| async move {
+        let tx = db.begin_write().await.unwrap();
+        tx.execute_unprepared(
+            "INSERT INTO teams (id, name, slug) VALUES ('team_1', 'A', 'a'); \
+             INSERT INTO projects (id, team_id, name, slug) VALUES ('prj_1', 'team_1', 'A', 'a'); \
+             INSERT INTO environments (id, project_id, name, kind) \
+                 VALUES ('env_1', 'prj_1', 'A', 'production'); \
+             INSERT INTO servers (id, name, kind, status) VALUES ('srv_1', 'A', 'local', 'ready'); \
+             INSERT INTO services (id, environment_id, server_id, kind, name, slug) \
+                 VALUES ('svc_1', 'env_1', 'srv_1', 'app', 'A', 'a'); \
+             INSERT INTO domains (id, service_id, host, path, port, redirect_to, headers, status) \
+                 VALUES ('dom_1', 'svc_1', 'a.com', '/b', 80, 'b.com', '{\"C\":\"d\"}', 'active'), \
+                        ('dom_2', 'svc_1', 'a.com', '/', NULL, NULL, '{}', 'waiting_for_dns');",
+        )
+        .await
+        .unwrap();
+
+        // The step makes the table again. It must keep every row as it was.
+        let before = domains::Entity::find().all(&*tx).await.unwrap();
+        let step = include_str!("../src/migrations/m0005_domain_claims.sql");
+        tx.execute_unprepared(step).await.unwrap();
+        assert_eq!(domains::Entity::find().all(&*tx).await.unwrap(), before);
+        assert_eq!(before.len(), 2);
+
+        let second = "UPDATE domains SET status = 'active' WHERE id = 'dom_2'";
+        assert!(tx.execute_unprepared(second).await.is_err());
+    })
+    .await;
 }

@@ -1,0 +1,158 @@
+//! Talks to `engine` over its Unix socket. `web` has no other way to reach Docker.
+
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
+use futures_util::{Stream, StreamExt, stream};
+use http_body_util::{BodyExt, BodyStream, Empty, Limited};
+use hyper::{Method, Request, Response, body::Bytes, body::Incoming, client::conn::http1};
+use hyper_util::rt::TokioIo;
+use podnest_core::{Error, LogLine, OrInternal, Result};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use tokio::{net::UnixStream, time::timeout};
+use utoipa::ToSchema;
+
+const WAIT: Duration = Duration::from_secs(3);
+/// The first connection to another server takes longer.
+const WAIT_FOR_SERVER: Duration = Duration::from_secs(20);
+
+#[derive(Clone, Debug)]
+pub struct EngineClient {
+    socket: Arc<PathBuf>,
+}
+
+/// How `engine` is doing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct EngineHealth {
+    /// `ok`, `docker_unreachable`, `disk_full`, `database_unreachable`, or `unreachable` if `engine` does not answer.
+    pub status: String,
+    /// What is wrong, for people.
+    pub message: Option<String>,
+}
+
+impl EngineClient {
+    pub fn new(socket: impl Into<PathBuf>) -> Self {
+        Self { socket: Arc::new(socket.into()) }
+    }
+
+    /// Tells `engine` to look for jobs now. It never fails and never waits: `engine` also looks by
+    /// itself every few seconds, so a job that is saved is never lost.
+    pub fn wake(&self) {
+        let client = self.clone();
+        tokio::spawn(async move {
+            if let Err(error) = client.send(Method::POST, "/wake").await {
+                tracing::debug!("could not wake engine: {error}");
+            }
+        });
+    }
+
+    pub async fn health(&self) -> EngineHealth {
+        let health = async {
+            let answer = self.send(Method::GET, "/health").await?;
+            read(answer).await
+        };
+        health.await.unwrap_or_else(|error: Error| {
+            tracing::warn!("engine does not answer: {error}");
+            EngineHealth {
+                status: "unreachable".to_owned(),
+                message: Some("The part of Podnest that runs apps does not answer.".to_owned()),
+            }
+        })
+    }
+
+    /// The log lines of a container from `since_ms` on, and new ones as they come.
+    pub async fn logs(
+        &self,
+        server_id: &str,
+        container: &str,
+        since_ms: i64,
+    ) -> Result<impl Stream<Item = Result<LogLine>> + Send + use<>> {
+        self.read_logs(server_id, container, &format!("since_ms={since_ms}&follow=true")).await
+    }
+
+    /// The newest log lines of a container that are there now, oldest first.
+    pub async fn last_logs(
+        &self,
+        server_id: &str,
+        container: &str,
+        lines: u32,
+    ) -> Result<impl Stream<Item = Result<LogLine>> + Send + use<>> {
+        self.read_logs(server_id, container, &format!("last={lines}")).await
+    }
+
+    async fn read_logs(
+        &self,
+        server_id: &str,
+        container: &str,
+        query: &str,
+    ) -> Result<impl Stream<Item = Result<LogLine>> + Send + use<>> {
+        // They go into an address, so nothing else may be in them.
+        let safe = |name: &str| name.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c));
+        if !safe(container) || !safe(server_id) {
+            return Err(Error::not_found("container"));
+        }
+        let path = format!("/servers/{server_id}/containers/{container}/logs?{query}");
+        let answer = self.send_and_wait(Method::GET, &path, WAIT_FOR_SERVER).await?;
+        match answer.status().as_u16() {
+            200 => Ok(lines(answer.into_body())),
+            404 => Err(Error::not_found("container")),
+            // Such as a server that cannot be reached. The message is written for people.
+            409 => {
+                let refusal: serde_json::Value = read(answer).await?;
+                let message = refusal["error"]["message"].as_str().unwrap_or_default();
+                Err(Error::conflict(message))
+            }
+            status => Err(anyhow::anyhow!("engine answered {status} for logs").into()),
+        }
+    }
+
+    async fn send(&self, method: Method, path: &str) -> Result<Response<Incoming>> {
+        self.send_and_wait(method, path, WAIT).await
+    }
+
+    async fn send_and_wait(
+        &self,
+        method: Method,
+        path: &str,
+        wait: Duration,
+    ) -> Result<Response<Incoming>> {
+        let answer = async {
+            let stream = UnixStream::connect(&*self.socket).await?;
+            let (mut sender, connection) =
+                http1::handshake(TokioIo::new(stream)).await.internal()?;
+            // Ends by itself as soon as the answer has been read or dropped.
+            tokio::spawn(connection);
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("host", "engine")
+                .body(Empty::<Bytes>::new())
+                .internal()?;
+            sender.send_request(request).await.internal()
+        };
+        timeout(wait, answer).await.internal()?
+    }
+}
+
+async fn read<T: DeserializeOwned>(answer: Response<Incoming>) -> Result<T> {
+    let body = Limited::new(answer.into_body(), 64 * 1024).collect();
+    let body = timeout(WAIT, body).await.internal()?;
+    let body = body.map_err(|error| anyhow::anyhow!(error))?.to_bytes();
+    serde_json::from_slice(&body).internal()
+}
+
+/// Every line of the body is one `LogLine` as JSON.
+fn lines(body: Incoming) -> impl Stream<Item = Result<LogLine>> + Send {
+    let state = (BodyStream::new(body), Vec::<u8>::new());
+    stream::unfold(state, |(mut body, mut waiting)| async move {
+        loop {
+            if let Some(end) = waiting.iter().position(|byte| *byte == b'\n') {
+                let line: Vec<u8> = waiting.drain(..=end).collect();
+                return Some((serde_json::from_slice(&line).internal(), (body, waiting)));
+            }
+            match body.next().await? {
+                Ok(frame) => waiting.extend(frame.into_data().unwrap_or_default()),
+                Err(_) => return None,
+            }
+        }
+    })
+}

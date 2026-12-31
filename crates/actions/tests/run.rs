@@ -2,7 +2,10 @@ use std::time::Duration;
 
 use podnest_actions::{
     Actor, ActorKind, Cx, Outcome, Registry, approve,
-    areas::projects::{CreateProject, DeleteProject, RenameProject, RestoreProject},
+    areas::{
+        projects::{CreateProject, DeleteProject, RenameProject, RestoreProject},
+        settings::ChangeSettings,
+    },
     first_broken_record, preview, reject, run,
     testing::Team,
     undo,
@@ -131,6 +134,9 @@ async fn another_team_does_not_learn_that_it_exists() {
         let missing = run(&cx, &stranger, rename("prj_none", "b")).await.err().unwrap();
         assert_eq!(refused.code(), "not_found");
         assert_eq!(refused.public_message(), missing.public_message());
+        // Their tries do not fill the log of the team they tried to reach.
+        let record = records(&db, 1).await.pop().unwrap();
+        assert_eq!((&*record.action, record.team_id), ("projects.rename.refused", None));
         assert_eq!(row(&db, &id).await.name, "a");
     })
     .await;
@@ -358,6 +364,58 @@ async fn an_ai_can_be_allowed_to_do_one_risky_change() {
     .await;
 }
 
+/// Otherwise it could allow itself everything else.
+#[tokio::test]
+async fn an_ai_can_never_be_allowed_to_change_what_it_may_do() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let id = project(&cx, &team, "a").await;
+        let list = |names: serde_json::Value| ChangeSettings {
+            values: [("mcp.allowed_actions".to_owned(), names)].into(),
+        };
+        for name in ["settings.change", "api_keys.create", "env_vars.create", "nonsense"] {
+            let error = run(&cx, &team.owner, list(json!(["projects.delete", name]))).await;
+            let error = error.expect_err(name);
+            assert_eq!(error.code(), "invalid", "{name}");
+            assert!(error.public_message().contains(name), "{error}");
+        }
+        // Saved by an older version, or by hand.
+        sql(
+            &db,
+            r#"INSERT INTO settings (id, key, value)
+               VALUES ('set_1', 'mcp.allowed_actions', '["settings.change"]')"#,
+        )
+        .await;
+        waiting(run(&cx, &mcp(&team), list(json!(["projects.delete"]))).await.unwrap());
+        waiting(run(&cx, &mcp(&team), delete(&id)).await.unwrap());
+        assert!(row(&db, &id).await.deleted_at.is_none());
+        // A person can still put the list right.
+        done(run(&cx, &team.owner, list(json!(["projects.delete"]))).await.unwrap());
+        done(run(&cx, &mcp(&team), delete(&id)).await.unwrap());
+    })
+    .await;
+}
+
+/// Every action starts as not allowed. Whoever adds one here has to think about what a tricked AI
+/// could do with it, such as reading a secret, running other code or letting someone in.
+#[test]
+fn only_these_risky_actions_can_be_allowed_for_an_ai() {
+    let registry = Registry::collect();
+    let allowed = registry.entries().filter(|entry| entry.ai_may_be_allowed);
+    let allowed: Vec<_> = allowed.map(|entry| entry.name).collect();
+    assert_eq!(
+        allowed,
+        [
+            "databases.delete",
+            "databases.restart",
+            "databases.stop",
+            "environments.delete",
+            "projects.delete",
+            "services.delete",
+        ]
+    );
+}
+
 #[tokio::test]
 async fn an_ai_cannot_use_undo_to_skip_approval() {
     both(|db| async move {
@@ -424,6 +482,29 @@ async fn a_plan_for_something_that_changed_is_not_run() {
         run(&cx, &team.owner, rename(&id, "important")).await.unwrap();
         assert_eq!(approve(&cx, &team.owner, &plan).await.err().unwrap().code(), "conflict");
         assert!(row(&db, &id).await.deleted_at.is_none());
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_decided_twice_at_once_keeps_the_first_decision() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let id = project(&cx, &team, "a").await;
+        let plan = waiting(run(&cx, &mcp(&team), delete(&id)).await.unwrap());
+        let tries: Vec<_> = (0..8)
+            .map(|_| {
+                let (cx, owner, plan) = (cx.clone(), team.owner.clone(), plan.clone());
+                tokio::spawn(async move { approve(&cx, &owner, &plan).await.is_ok() })
+            })
+            .collect();
+        let mut done = 0;
+        for one in tries {
+            done += u32::from(one.await.unwrap());
+        }
+        assert_eq!(done, 1);
+        let plan = plans::Entity::find_by_id(&plan).one(db.read()).await.unwrap().unwrap();
+        assert_eq!(plan.state, PlanState::Approved);
     })
     .await;
 }

@@ -1,0 +1,548 @@
+use podnest_core::{Error, Result, Secret};
+use podnest_db::{
+    Db,
+    entities::*,
+    kinds::{ScopeType, ServerKind},
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+    testing::both,
+};
+use serde_json::{Value, json};
+
+use super::*;
+use crate::{
+    Actor, ActorKind, Outcome,
+    areas::{
+        projects::CreateProject,
+        teams::limits::{Amounts, CreateLimit},
+    },
+    run,
+    testing::Team,
+    undo,
+};
+
+/// A team with a project, and a database in it.
+struct Shop {
+    cx: Cx,
+    team: Team,
+    project: String,
+    environment: String,
+    id: String,
+}
+
+impl Shop {
+    async fn new(db: Db) -> Self {
+        let (cx, team) = Team::new(db).await;
+        let tx = cx.db.begin_write().await.unwrap();
+        servers::Entity::insert(servers::ActiveModel {
+            id: Set("srv_1".into()),
+            name: Set("This server".into()),
+            kind: Set(ServerKind::Local),
+            roles: Set(podnest_db::values::Json(json!([]))),
+            builds_at_once: Set(1),
+            status: Set("ok".into()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let project = CreateProject::new(&team.id, "Shop");
+        let project = done(run(&cx, &team.owner, project).await).0.id;
+        let environment = environments::Entity::find().one(cx.db.read()).await.unwrap().unwrap().id;
+        let mut shop = Self { cx, team, project, environment, id: String::new() };
+        shop.id = done(run(&shop.cx, &shop.team.admin, shop.create("Shop DB")).await).0.id;
+        shop
+    }
+
+    fn create(&self, name: &str) -> CreateDatabase {
+        CreateDatabase::new(NewDatabase {
+            environment_id: self.environment.clone(),
+            server_id: "srv_1".into(),
+            name: name.into(),
+            engine: "postgres".into(),
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    async fn run<A: Action>(&self, action: A) -> (A::Output, String) {
+        done(run(&self.cx, &self.team.admin, action).await)
+    }
+
+    async fn undo(&self, event: &str) -> Result<Outcome<Value>> {
+        undo(&self.cx, &self.team.admin, event).await
+    }
+
+    async fn rows(&self) -> (services::Model, databases::Model, volumes::Model) {
+        let db = self.cx.db.read();
+        let service = services::Entity::find_by_id(&self.id).one(db).await.unwrap().unwrap();
+        let mut found = databases::Entity::find().all(db).await.unwrap();
+        found.retain(|row| row.service_id == self.id);
+        let mut volumes = volumes::Entity::find().all(db).await.unwrap();
+        volumes.retain(|row| row.service_id == self.id);
+        assert_eq!((found.len(), volumes.len()), (1, 1));
+        (service, found.remove(0), volumes.remove(0))
+    }
+
+    /// How many jobs wait for this database.
+    async fn jobs(&self) -> usize {
+        let jobs = jobs::Entity::find().all(self.cx.db.read()).await.unwrap();
+        for job in &jobs {
+            assert_eq!(job.payload.0["handler"], APPLY);
+            assert_eq!(job.server_id, "srv_1");
+            assert_eq!(job.group_key.as_deref(), job.payload.0["service_id"].as_str());
+        }
+        jobs.iter().filter(|job| job.group_key.as_deref() == Some(&self.id)).count()
+    }
+
+    fn password(&self, database: &databases::Model) -> String {
+        let sealed = database.next_password_sealed.as_ref().or(database.password_sealed.as_ref());
+        let place = password_place(&database.id);
+        String::from_utf8(self.cx.secrets.open(sealed.unwrap().as_str(), &place).unwrap()).unwrap()
+    }
+}
+
+fn done<T>(outcome: Result<Outcome<T>>) -> (T, String) {
+    match outcome.unwrap() {
+        Outcome::Done { value, audit_event_id } => (value, audit_event_id),
+        Outcome::Waiting { .. } => panic!("it waits for approval"),
+    }
+}
+
+fn field<T>(result: Result<T>) -> String {
+    match result.err().expect("an error") {
+        Error::Invalid { field, .. } => field,
+        error => panic!("{error}"),
+    }
+}
+
+#[tokio::test]
+async fn a_database_is_created_with_everything_it_needs() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (service, database, volume) = shop.rows().await;
+        assert_eq!((service.name.as_str(), service.slug.as_str()), ("Shop DB", "shop-db"));
+        assert_eq!(service.server_id, "srv_1");
+        assert_eq!((database.engine.as_str(), database.version.as_str()), ("postgres", "18"));
+        assert_eq!(database.username.as_deref(), Some("app"));
+        assert_eq!(database.database_name.as_deref(), Some("app"));
+        assert_eq!(volume.marker_id, None);
+        assert_eq!(shop.password(&database).len(), 48);
+        assert_eq!(shop.jobs().await, 1);
+
+        // Two databases never share an address or a password.
+        let second = shop.run(shop.create("Shop DB")).await.0.id;
+        let second = services::Entity::find_by_id(second).one(shop.cx.db.read()).await.unwrap();
+        assert_eq!(second.unwrap().slug, "shop-db-2");
+        let all = databases::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        assert_ne!(shop.password(&all[0]), shop.password(&all[1]));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_database_never_takes_the_name_of_a_part_of_podnest() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        for name in ["Podnest", "podnest", "podnest web", "Podnest!"] {
+            let id = shop.run(shop.create(name)).await.0.id;
+            let row = services::Entity::find_by_id(id).one(shop.cx.db.read()).await.unwrap();
+            let slug = row.unwrap().slug;
+            assert!(!slug.starts_with("podnest-"), "{slug}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn wrong_input_is_refused() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let refused = async |change: fn(&mut CreateDatabase)| {
+            let mut action = shop.create("Other");
+            change(&mut action);
+            field(run(&shop.cx, &shop.team.admin, action).await)
+        };
+        assert_eq!(refused(|new| new.name = " ".into()).await, "name");
+        assert_eq!(refused(|new| new.engine = "oracle".into()).await, "engine");
+        assert_eq!(refused(|new| new.version = Some("18 --privileged".into())).await, "version");
+        assert_eq!(refused(|new| new.username = Some("a\"b".into())).await, "username");
+        assert_eq!(refused(|new| new.username = Some("root".into())).await, "username");
+        assert_eq!(refused(|new| new.database_name = Some("".into())).await, "database_name");
+        assert_eq!(refused(|new| new.password = Secret::from("short")).await, "password");
+        assert_eq!(refused(|new| new.password = Secret::from("long enough\n")).await, "password");
+        assert_eq!(refused(|new| new.limits.memory_mb = 10).await, "memory_mb");
+        assert_eq!(refused(|new| new.limits.cpu_milli = Some(0)).await, "cpu_milli");
+        assert_eq!(refused(|new| new.limits.image = Some("a b".into())).await, "image");
+        assert_eq!(refused(|new| new.server_id = "srv_2".into()).await, "server_id");
+        assert_eq!(databases::Entity::find().all(shop.cx.db.read()).await.unwrap().len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_password_change_can_be_undone() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (_, before, _) = shop.rows().await;
+        let old = shop.password(&before);
+        let action = SetPassword::new(&shop.id, Some(Secret::from("correct horse"))).unwrap();
+        let event = shop.run(action).await.1;
+        let (_, changed, _) = shop.rows().await;
+        // The database still has the old one, so both are kept until engine has changed it.
+        assert_eq!(changed.password_sealed, before.password_sealed);
+        assert_eq!(shop.password(&changed), "correct horse");
+        assert_eq!(shop.jobs().await, 2);
+
+        // This is what engine saves afterwards.
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let next = changed.next_password_sealed.clone();
+        let mut row = changed.into_active_model();
+        row.password_sealed = Set(next);
+        row.next_password_sealed = Set(None);
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
+        done(shop.undo(&event).await);
+        let (_, undone, _) = shop.rows().await;
+        assert_eq!(shop.password(&undone), old);
+
+        // A random one if none is given.
+        shop.run(SetPassword::new(&shop.id, None).unwrap()).await;
+        let (_, random, _) = shop.rows().await;
+        assert_eq!(shop.password(&random).len(), 48);
+        // Now a newer one is in the way.
+        assert_eq!(shop.undo(&event).await.unwrap_err().code(), "conflict");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn limits_change_and_other_settings_stay() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.run(StopDatabase { id: shop.id.clone() }).await;
+        let limits = Limits { image: None, memory_mb: 2048, cpu_milli: Some(500) };
+        let change = ChangeDatabase { id: shop.id.clone(), name: "Orders".into(), limits };
+        let event = shop.run(change).await.1;
+        let (service, ..) = shop.rows().await;
+        assert_eq!((service.name.as_str(), service.slug.as_str()), ("Orders", "shop-db"));
+        let settings = Settings::read(&service).unwrap();
+        assert_eq!((settings.limits.memory_mb, settings.limits.cpu_milli), (2048, Some(500)));
+        assert!(settings.stopped);
+
+        done(shop.undo(&event).await);
+        let (service, ..) = shop.rows().await;
+        assert_eq!(service.name, "Shop DB");
+        assert_eq!(Settings::read(&service).unwrap().limits, Limits::default());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_database_stops_starts_and_restarts() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.id.clone();
+        let settings = async || Settings::read(&shop.rows().await.0).unwrap();
+        let event = shop.run(StopDatabase { id: id.clone() }).await.1;
+        assert!(settings().await.stopped);
+        let again = run(&shop.cx, &shop.team.admin, StopDatabase { id: id.clone() }).await;
+        assert_eq!(again.unwrap_err().code(), "conflict");
+        done(shop.undo(&event).await);
+        assert!(!settings().await.stopped);
+
+        shop.run(StopDatabase { id: id.clone() }).await;
+        let restart = run(&shop.cx, &shop.team.admin, RestartDatabase { id: id.clone() }).await;
+        assert_eq!(restart.unwrap_err().code(), "conflict");
+        shop.run(StartDatabase { id: id.clone() }).await;
+
+        // Members may restart, but not stop.
+        let before = settings().await.restarted_at;
+        done(run(&shop.cx, &shop.team.member, RestartDatabase { id: id.clone() }).await);
+        assert_ne!(settings().await.restarted_at, before);
+        let stop = run(&shop.cx, &shop.team.member, StopDatabase { id }).await;
+        assert_eq!(stop.unwrap_err().code(), "forbidden");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_deleted_database_comes_back_with_its_volume() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.id.clone();
+        let event = shop.run(DeleteDatabase { id: id.clone() }).await.1;
+        let (service, _, volume) = shop.rows().await;
+        assert!(service.deleted_at.is_some());
+        assert_eq!(volume.deleted_at, service.deleted_at);
+        assert_eq!(shop.jobs().await, 2);
+        for error in [
+            run(&shop.cx, &shop.team.admin, DeleteDatabase { id: id.clone() }).await.unwrap_err(),
+            run(&shop.cx, &shop.team.admin, StopDatabase { id: id.clone() }).await.unwrap_err(),
+        ] {
+            assert_eq!(error.code(), "not_found");
+        }
+
+        done(shop.undo(&event).await);
+        let (service, _, volume) = shop.rows().await;
+        assert_eq!((service.deleted_at, volume.deleted_at), (None, None));
+        assert_eq!(shop.jobs().await, 3);
+
+        // It cannot come back into a project that is gone.
+        shop.run(DeleteDatabase { id: id.clone() }).await;
+        let project = crate::areas::projects::DeleteProject { id: shop.project.clone() };
+        shop.run(project).await;
+        let restore = run(&shop.cx, &shop.team.admin, RestoreDatabase { id }).await;
+        assert_eq!(restore.unwrap_err().code(), "conflict");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_ai_needs_approval_and_strangers_see_nothing() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let ai = Actor { kind: ActorKind::Mcp, ..shop.team.key.clone() };
+        let password = || SetPassword::new(&shop.id, None).unwrap();
+        let outcome = run(&shop.cx, &ai, password()).await.unwrap();
+        assert!(matches!(outcome, Outcome::Waiting { .. }));
+        // What a person threw away stays away until a person wants it back.
+        let id = shop.id.clone();
+        let event = shop.run(DeleteDatabase { id: id.clone() }).await.1;
+        let outcome = run(&shop.cx, &ai, RestoreDatabase { id }).await.unwrap();
+        assert!(matches!(outcome, Outcome::Waiting { .. }));
+        done(shop.undo(&event).await);
+        assert_eq!(shop.rows().await.1.next_password_sealed, None);
+        // The image decides what code runs, also when a database comes back out of the bin.
+        let outcome = run(&shop.cx, &ai, shop.create("Second")).await.unwrap();
+        assert!(matches!(outcome, Outcome::Waiting { .. }));
+        shop.run(DeleteDatabase { id: shop.id.clone() }).await;
+        let restore = || RestoreDatabase { id: shop.id.clone() };
+        let outcome = run(&shop.cx, &ai, restore()).await.unwrap();
+        assert!(matches!(outcome, Outcome::Waiting { .. }));
+        shop.run(restore()).await;
+
+        let other = Team::add(&shop.cx, "other").await;
+        let error = run(&shop.cx, &other.owner, password()).await.unwrap_err();
+        assert_eq!(error.code(), "not_found");
+        let member = run(&shop.cx, &shop.team.member, password()).await.unwrap_err();
+        assert_eq!(member.code(), "forbidden");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn no_password_is_in_a_record() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let first = shop.password(&shop.rows().await.1);
+        shop.run(SetPassword::new(&shop.id, Some(Secret::from("hunter2hunter2"))).unwrap()).await;
+        let records = audit_events::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        let jobs = jobs::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        let text = format!("{records:?}{jobs:?}");
+        assert!(text.contains("databases.set_password"));
+        assert!(!text.contains("hunter2") && !text.contains(&first));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn too_little_memory_for_this_kind_is_refused_at_once() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let new = |memory_mb| {
+            CreateDatabase::new(NewDatabase {
+                environment_id: shop.environment.clone(),
+                server_id: "srv_1".into(),
+                name: "Cache".into(),
+                engine: "dragonfly".into(),
+                limits: Limits { memory_mb, ..Default::default() },
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        let plan = crate::preview(&shop.cx, &shop.team.admin, new(300)).await;
+        assert_eq!(field(plan), "memory_mb");
+        let id = shop.run(new(320)).await.0.id;
+        let limits = Limits { memory_mb: 300, ..Default::default() };
+        let change = ChangeDatabase { id, name: "Cache".into(), limits };
+        let plan = crate::preview(&shop.cx, &shop.team.admin, change).await;
+        assert_eq!(field(plan), "memory_mb");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_database_is_opened_to_the_internet_and_closed() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let open = |port| SetPublicAccess { id: shop.id.clone(), port, enabled: true, tls: None };
+        assert!(SetPublicAccess::RISK == Risk::Risky);
+        let (_, event) = shop.run(open(None)).await;
+        let (_, database, _) = shop.rows().await;
+        assert_eq!((database.public_port, database.tls), (Some(20_000), true));
+        assert_eq!(shop.jobs().await, 2);
+
+        // The key is sealed, and an app can check who it talks to with the certificate.
+        let rows = certificates::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].chain.starts_with("-----BEGIN CERTIFICATE-----"));
+        assert!(!rows[0].key_sealed.as_str().contains("PRIVATE KEY"));
+        let tls = open_certificate(&shop.cx.secrets, &rows[0]).unwrap();
+        assert!(tls.key.expose().contains("PRIVATE KEY"));
+        let records = audit_events::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        assert!(!format!("{records:?}").contains("PRIVATE KEY"));
+
+        // The next one gets the next port, and cannot take this one.
+        let second = shop.run(shop.create("Second")).await.0.id;
+        let other = |port| SetPublicAccess { id: second.clone(), port, enabled: true, tls: None };
+        let taken = run(&shop.cx, &shop.team.admin, other(Some(20_000))).await;
+        assert_eq!(field(taken), "port");
+        shop.run(other(None)).await;
+        let all = databases::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        assert!(all.iter().any(|row| row.public_port == Some(20_001)));
+
+        shop.undo(&event).await.unwrap();
+        let (_, database, _) = shop.rows().await;
+        assert_eq!((database.public_port, database.tls), (None, false));
+        // Opened again, it shows the same certificate, so programs still trust it.
+        shop.run(open(Some(15_432))).await;
+        assert_eq!(shop.rows().await.1.public_port, Some(15_432));
+        let again = certificates::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        assert!(again.contains(&rows[0]) && again.len() == 2);
+
+        for port in [0, 22, 80, 443, 1023, 65_536, -1] {
+            assert_eq!(field(run(&shop.cx, &shop.team.admin, open(Some(port))).await), "port");
+        }
+        let member = run(&shop.cx, &shop.team.member, open(None)).await;
+        assert_eq!(member.unwrap_err().code(), "forbidden");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_certificate_of_somebody_else_is_never_used() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        certificates::Entity::insert(certificates::ActiveModel {
+            id: Set(new_id("crt")),
+            team_id: Set(shop.team.id.clone()),
+            name: Set(format!("database:{}", shop.id)),
+            chain: Set("somebody else's".into()),
+            key_sealed: Set(shop.cx.secrets.seal(b"key", "x").unwrap().into()),
+            expires_at: Set(0),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert!(certificate(shop.cx.db.read(), &shop.id).await.unwrap().is_none());
+        let id = shop.id.clone();
+        shop.run(SetPublicAccess { id, port: None, enabled: true, tls: None }).await;
+        let own = certificate(shop.cx.db.read(), &shop.id).await.unwrap().unwrap();
+        assert!(own.chain.starts_with("-----BEGIN CERTIFICATE-----"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_person_is_told_what_opening_and_restoring_mean() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let open = |id: &str| SetPublicAccess {
+            id: id.into(),
+            port: Some(15_432),
+            enabled: true,
+            tls: None,
+        };
+        // PostgreSQL offers TLS on its usual port, and Redis has one that knows nothing else.
+        let new = CreateDatabase::new(NewDatabase {
+            environment_id: shop.environment.clone(),
+            server_id: "srv_1".into(),
+            name: "Cache".into(),
+            engine: "redis".into(),
+            ..Default::default()
+        });
+        let redis = shop.run(new.unwrap()).await.0.id;
+        for (id, plain) in [(&shop.id, true), (&redis, false)] {
+            let plan = crate::preview(&shop.cx, &shop.team.admin, open(id)).await.unwrap();
+            let warned =
+                plan.warnings.iter().any(|text| text.contains("do not ask for encryption"));
+            assert_eq!(warned, plain, "{plan:?}");
+        }
+
+        shop.run(open(&shop.id)).await;
+        let found = connection(shop.cx.db.read(), &shop.id).await.unwrap().1;
+        assert_eq!((found.tls, found.tls_only), (true, false));
+        shop.run(DeleteDatabase { id: shop.id.clone() }).await;
+        let restore = RestoreDatabase { id: shop.id.clone() };
+        let plan = crate::preview(&shop.cx, &shop.team.admin, restore).await.unwrap();
+        assert!(plan.warnings.iter().any(|text| text.contains("port 15432")), "{plan:?}");
+        shop.run(DeleteDatabase { id: redis.clone() }).await;
+        let restore = RestoreDatabase { id: redis };
+        let plan = crate::preview(&shop.cx, &shop.team.admin, restore).await.unwrap();
+        assert!(plan.warnings.is_empty(), "{plan:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_limits_of_a_team_hold() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let size = |memory_mb, cpu_milli| Limits { image: None, memory_mb, cpu_milli };
+        let change =
+            |id: &str, limits| ChangeDatabase { id: id.into(), name: "Shop DB".into(), limits };
+        shop.run(change(&shop.id, size(600, None))).await;
+        let limit = CreateLimit::new(ScopeType::Team, &shop.team.id, Amounts::memory(1000));
+        done(run(&shop.cx, &shop.team.owner, limit).await);
+
+        let refused = |result: Result<Outcome<Ref>>| {
+            let error = result.unwrap_err();
+            assert_eq!(error.code(), "conflict", "{error}");
+        };
+        let mut second = shop.create("Second");
+        second.limits = size(500, None);
+        refused(run(&shop.cx, &shop.team.admin, second).await);
+        let mut second = shop.create("Second");
+        second.limits = size(400, None);
+        let second = shop.run(second).await.0.id;
+
+        refused(run(&shop.cx, &shop.team.admin, change(&second, size(401, None))).await);
+        refused(run(&shop.cx, &shop.team.admin, change(&shop.id, size(601, None))).await);
+        assert_eq!(shop.jobs().await, 2, "a refused change must not reach engine");
+        // Smaller is always fine, and so is what does not grow.
+        shop.run(change(&second, size(300, None))).await;
+
+        shop.run(DeleteDatabase { id: second.clone() }).await;
+        shop.run(change(&shop.id, size(800, None))).await;
+        let restore = RestoreDatabase { id: second };
+        refused(run(&shop.cx, &shop.team.admin, restore).await);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_database_without_tls_warns_before_it_is_opened() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let new = CreateDatabase::new(NewDatabase {
+            environment_id: shop.environment.clone(),
+            server_id: "srv_1".into(),
+            name: "Cache".into(),
+            engine: "dragonfly".into(),
+            ..Default::default()
+        });
+        let id = shop.run(new.unwrap()).await.0.id;
+        let open = |tls| SetPublicAccess { id: id.clone(), port: None, enabled: true, tls };
+        let plan = crate::preview(&shop.cx, &shop.team.admin, open(None)).await.unwrap();
+        assert!(plan.warnings.iter().any(|text| text.contains("not encrypted")), "{plan:?}");
+        let wrong = crate::preview(&shop.cx, &shop.team.admin, open(Some(true))).await;
+        assert_eq!(field(wrong), "tls");
+        shop.run(open(None)).await;
+        assert!(certificates::Entity::find().one(shop.cx.db.read()).await.unwrap().is_none());
+    })
+    .await;
+}

@@ -1,0 +1,14 @@
+import { lazy } from 'react'
+import type { Area } from '..'
+
+export const area: Area = {
+  path: '/databases',
+  title: 'Databases',
+  nav: 'main',
+  order: 3,
+  Component: lazy(() => import('./Databases')),
+  pages: [
+    { path: '/databases/new', Component: lazy(() => import('./NewDatabase')) },
+    { path: '/databases/$serviceId', Component: lazy(() => import('./Database')) },
+  ],
+}

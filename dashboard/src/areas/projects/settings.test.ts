@@ -1,0 +1,136 @@
+import { expect, test } from 'vitest'
+import type { Service } from '../../api/schema'
+import { editOf, settingsOf, textsOf } from './settings'
+
+const app: Service = {
+  id: 'svc_1',
+  environment_id: 'env_1',
+  project_id: 'prj_1',
+  server_id: 'srv_local',
+  kind: 'app',
+  name: 'Web',
+  slug: 'web',
+  created_at: 0,
+  source: {
+    kind: 'github',
+    repo: 'acme/web',
+    branch: null,
+    root_dir: '',
+    connection_id: 'con_1',
+    watch_paths: ['apps/**'],
+  },
+  settings: {
+    build: { method: 'auto' },
+    patch: null,
+    start_command: null,
+    before_live_command: null,
+    port: null,
+    health_path: '/',
+    health_timeout_seconds: 60,
+    memory_mb: 512,
+    cpu_milli: null,
+  },
+}
+
+const form = {
+  name: 'Web',
+  repo: 'acme/web',
+  branch: '',
+  root_dir: '',
+  method: 'auto',
+  build: '',
+  patch: '',
+  start_command: '',
+  before_live_command: '',
+  port: '',
+  health_path: '/',
+  health_timeout_seconds: '60',
+  memory_mb: '512',
+  cpu_milli: '',
+}
+
+test('nothing changed', () => {
+  expect(editOf(app, form)).toBeUndefined()
+})
+
+test('only what changed is sent', () => {
+  expect(editOf(app, { ...form, port: '3000', cpu_milli: '0.5' })).toEqual({
+    settings: { port: 3000, cpu_milli: 500 },
+  })
+  expect(editOf(app, { ...form, before_live_command: 'npm run migrate' })).toEqual({
+    settings: { before_live_command: 'npm run migrate' },
+  })
+  expect(editOf(app, { ...form, name: 'Shop' })).toEqual({ name: 'Shop' })
+})
+
+test('a patch keeps its spaces and lines, because they have a meaning', () => {
+  const patchOf = (text: string) => {
+    const data = new FormData()
+    data.set('patch', text)
+    return settingsOf(textsOf(data)).patch
+  }
+  const patch = '--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n-a\n+b\n \n'
+  expect(patchOf(patch)).toBe(patch)
+  expect(patchOf(' \n')).toBeNull()
+})
+
+test('an empty field goes back to the default', () => {
+  const saved = { ...app, settings: { ...(app.settings as object), port: 3000, cpu_milli: 500 } }
+  expect(editOf(saved, form)).toEqual({ settings: { port: null, cpu_milli: null } })
+})
+
+test('the way to build has its own path', () => {
+  expect(editOf(app, { ...form, method: 'dockerfile', build: 'a/Dockerfile' })).toEqual({
+    settings: { build: { method: 'dockerfile', path: 'a/Dockerfile' } },
+  })
+  expect(editOf(app, { ...form, method: 'static', build: 'dist' })).toEqual({
+    settings: { build: { method: 'static', dir: 'dist' } },
+  })
+  expect(editOf(app, { ...form, method: 'railpack', build: 'left over' })).toEqual({
+    settings: { build: { method: 'railpack' } },
+  })
+})
+
+test('a changed source keeps what the form does not show', () => {
+  expect(editOf(app, { ...form, branch: 'release' })).toEqual({
+    source: { ...app.source, branch: 'release' },
+  })
+})
+
+test('a connection is kept for another repo of the same host', () => {
+  expect(editOf(app, { ...form, repo: 'other/web' })?.source?.connection_id).toBe('con_1')
+  const source = { ...app.source, kind: 'git' as const, repo: 'https://git.example.com/a' }
+  const elsewhere = (repo: string) => editOf({ ...app, source }, { ...form, repo })?.source
+  expect(elsewhere('https://git.example.com/b')?.connection_id).toBe('con_1')
+  expect(elsewhere('https://bad.example/a')?.connection_id).toBe(null)
+  expect(elsewhere('https://git.example.com:81/a')?.connection_id).toBe(null)
+  expect(elsewhere('https://x:y@bad.example/a')?.connection_id).toBe(null)
+  expect(elsewhere('http://git.example.com/a')?.connection_id).toBe(null)
+})
+
+test('another repo of a connection is chosen by its name', () => {
+  const source = { ...app.source, kind: 'git' as const, repo: 'acme/web' }
+  expect(editOf({ ...app, source }, { ...form, repo: 'acme/api' })).toEqual({
+    source: { ...source, repo: 'acme/api' },
+  })
+})
+
+test('a connection is not kept for a repo of another host', () => {
+  expect(editOf(app, { ...form, repo: 'https://gitlab.com/acme/web' })).toEqual({
+    source: {
+      ...app.source,
+      kind: 'git',
+      repo: 'https://gitlab.com/acme/web',
+      connection_id: null,
+    },
+  })
+})
+
+test('an image has no branch or folder', () => {
+  const image = { ...app, source: { kind: 'image' as const, repo: 'nginx:1', root_dir: '' } }
+  const { branch: _, root_dir: __, ...short } = form
+  expect(editOf(image, { ...short, repo: 'nginx:1' })).toBeUndefined()
+  expect(editOf(image, { ...short, repo: 'nginx:2' })).toEqual({
+    source: { kind: 'image', repo: 'nginx:2', root_dir: '' },
+  })
+})

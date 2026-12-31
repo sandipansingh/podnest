@@ -174,7 +174,7 @@ pub mod testing { pub async fn both<F, Fut>(test: F) where F: Fn(Db) -> Fut, Fut
 - Produces:
 
 ```rust
-pub enum JobKind { Deploy, Switch, Backup, Restore, Verify, Cron, Update, Check }
+pub enum JobKind { Deploy, Switch, Backup, Restore, Verify, Cron, Update, Check, Purge }
 pub struct NewJob { pub kind: JobKind, pub payload: serde_json::Value, pub server_id: String, pub group_key: Option<String>, pub run_at_ms: i64 }
 pub async fn enqueue(tx: &WriteTx, job: NewJob) -> Result<String>;
 pub async fn claim(db: &Db, clock: &dyn Clock, worker: &str, server_id: &str, kind: JobKind, at_once: u32) -> Result<Option<Job>>;
@@ -314,7 +314,7 @@ async fn plan_true_changes_nothing()               // DELETE /projects/{id}?plan
 
 - [ ] **Step 2:** Run `cargo test -p podnest-api`. Expected: FAIL.
 - [ ] **Step 3:** Write every route in `api.md` with its real types, `planned` unless this plan builds it. Built here: setup, sign-in, sign-out, me, projects, environments, services, env vars, deploys, audit and undo, plans, settings.
-- [ ] **Step 4:** Passwords use Argon2id. The session cookie is `podnest_session`, `HttpOnly`, `Secure`, `SameSite=Lax`; only the token's hash is stored. The limit is 10 wrong tries in 15 minutes for one email or one address, kept in memory. `EXEMPT` holds setup, sign-in, sign-out and `/hooks/*`, each calling `record`.
+- [ ] **Step 4:** Passwords use Argon2id. The session cookie is `__Host-podnest_session`, `HttpOnly`, `Secure`, `SameSite=Lax`; only the token's hash is stored. The limit is 10 wrong tries in 15 minutes for one email or one address, kept in memory. `EXEMPT` holds setup, sign-in, sign-out and `/hooks/*`, each calling `record`.
 - [ ] **Step 5:** Run `make check`. Expected: PASS.
 - [ ] **Step 6:** Commit: `add the API for all stages`.
 
@@ -342,7 +342,7 @@ pub fn all() -> Vec<ProviderInfo>;                         // what GET /provider
 | `dns` | `DnsProvider` | `zones() -> Vec<Zone>`, `put(&Zone, &Record)`, `remove(&Zone, &Record)` | `cloudflare` |
 | `secret_stores` | `SecretStore` | `read(path: &str) -> Secret` | `vault` |
 | `log_sinks` | `LogSink` | `send(&[LogLine])` | `loki` |
-| `databases` | `DatabaseEngine` | not async: `container(&DbSpec) -> ContainerSpec`, `ready() / dump() / restore() / check() / set_password() -> Vec<String>`, `url(&DbSpec) -> Secret` | `postgres` |
+| `databases` | `DatabaseEngine` | not async: `supports_tls() -> bool`, `container(&DbSpec) -> Result<ContainerSpec>`, `ready() / dump() / restore() / check() / set_password() -> Vec<String>`, `url(&DbSpec) -> Secret` | `postgres` |
 | `git` | `GitHost` | `repos()`, `branches(repo)`, `clone_url(repo) -> Secret`, `read_hook(headers, body) -> Option<Push>`, `report(&CommitStatus)` | `plain` (any Git address) |
 | `backup_stores` | `BackupStore` | `put(name, stream) -> u64`, `get(name) -> stream`, `remove(name)`, `list() -> Vec<StoredFile>` | `local` |
 | `clouds` | `CloudProvider` | `options() -> CloudOptions`, `create(&NewServer) -> CloudServer`, `state(id) -> CloudServer`, `remove(id)` | `hetzner` |

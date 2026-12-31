@@ -9,13 +9,28 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+async-trait = "0.1"
+axum = "0.8"
 clap = { version = "4.6", features = ["derive"] }
+podnest-actions = { path = "../actions" }
+podnest-api = { path = "../api" }
 podnest-core = { path = "../core" }
+podnest-db = { path = "../db" }
 podnest-engine = { path = "../engine" }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+rpassword = "8"
+rust-embed = "8.14"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
 tokio-util = "0.7"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 
 [dev-dependencies]
+http-body-util = "0.1"
+reqwest = { version = "0.13", features = ["json"] }
+serde_json = "1"
 tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+
+[[test]]
+name = "first_deploy"
+path = "../../tests/e2e/first_deploy.rs"

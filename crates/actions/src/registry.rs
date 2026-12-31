@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use anyhow::Context;
 use async_trait::async_trait;
-use podnest_core::{OrInternal, Result};
+use podnest_core::{OrInternal, Result, Secret};
 use podnest_db::WriteTx;
 use serde_json::Value;
 
@@ -14,12 +14,20 @@ pub struct Entry {
     pub name: &'static str,
     pub permission: &'static str,
     pub risk: Risk,
+    /// Whether the setting `mcp.allowed_actions` may name it.
+    pub ai_may_be_allowed: bool,
     parse: fn(Value) -> Result<Box<dyn AnyAction>>,
 }
 
 impl Entry {
     pub const fn of<A: Action>() -> Self {
-        Self { name: A::NAME, permission: A::PERMISSION, risk: A::RISK, parse: parse::<A> }
+        Self {
+            name: A::NAME,
+            permission: A::PERMISSION,
+            risk: A::RISK,
+            ai_may_be_allowed: A::AI_MAY_BE_ALLOWED,
+            parse: parse::<A>,
+        }
     }
 }
 
@@ -76,7 +84,10 @@ pub(crate) trait AnyAction: Send + Sync {
     fn entry(&self) -> Entry;
     fn args(&self) -> Result<Value>;
     async fn find_target(&self, tx: &WriteTx) -> Result<Target>;
+    async fn find_needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>>;
     async fn show(&self, tx: &WriteTx) -> Result<Change>;
+    fn hidden_values(&self) -> Vec<(&'static str, Secret)>;
+    fn actual_risk(&self) -> Risk;
     async fn make(&self, cx: &Cx, tx: &WriteTx) -> Result<(Value, Undo)>;
 }
 
@@ -94,8 +105,20 @@ impl<A: Action> AnyAction for A {
         self.target(tx).await
     }
 
+    async fn find_needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        self.needs(tx).await
+    }
+
     async fn show(&self, tx: &WriteTx) -> Result<Change> {
         self.preview(tx).await
+    }
+
+    fn hidden_values(&self) -> Vec<(&'static str, Secret)> {
+        self.hidden()
+    }
+
+    fn actual_risk(&self) -> Risk {
+        self.risk()
     }
 
     async fn make(&self, cx: &Cx, tx: &WriteTx) -> Result<(Value, Undo)> {

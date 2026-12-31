@@ -31,6 +31,8 @@ Errors always have one shape:
 | `invalid` | 400 | A field is missing or wrong. `field` names it |
 | `signed_out` | 401 | No valid session or key |
 | `forbidden` | 403 | The permission is missing. The message names it |
+| `sign_in_again` | 403 | Changing how you sign in needs a sign-in from the last 10 minutes. After it, send the same request again |
+| `company_login_needed` | 403 | The password, code or passkey was right, but the person's team allows only company login |
 | `not_found` | 404 | It does not exist, or the caller may not know that it does |
 | `conflict` | 409 | Something newer is in the way. The message says what |
 | `too_many` | 429 | Too many tries |
@@ -38,33 +40,82 @@ Errors always have one shape:
 
 ## Routes
 
-`CRUD` means list, create, read, change and delete.
+`CRUD` means list, create, read, change and delete. Invites, SCIM tokens
+and deploy hooks cannot be changed, only made, listed and deleted. Files have no ID, so they are read,
+saved and deleted with `?path=`.
 
 | Area | Routes |
 |---|---|
-| Setup and sign-in | `POST /setup` · `POST /sign-in` · `POST /sign-out` · `GET /me` · `/me/sessions` · `/me/passkeys` · `/me/two-factor` · `/sso/{connection}/start` and `/callback` |
-| Teams | CRUD `/teams` · `/members` · `/invites` · `/roles` · `/sso-connections` · `/scim-tokens` · `/api-keys` · `/limits` · `/scim/v2/*` |
-| Audit and undo | `GET /audit-events` · `GET /audit-events/export` · `POST /audit-events/{id}/undo` · `GET /bin` · `POST /bin/{id}/restore` |
-| Plans | `GET /plans` · `POST /plans/{id}/approve` · `POST /plans/{id}/reject` |
-| Projects | CRUD `/projects` · `POST /projects/{id}/duplicate` · `GET /projects/{id}/export?format=podnest or compose` · `POST /projects/import` · CRUD `/environments` · CRUD `/tags` |
-| Services | CRUD `/services` · `POST /services/{id}/restart`, `/stop`, `/start`, `/move` · `GET /services/{id}/logs` (live) · `GET /services/{id}/usage` · `/services/{id}/terminal` |
-| Settings of a service | CRUD `/services/{id}/env-vars` · `/domains` · `/volumes` · `/crons` · `/deploy-hooks` · `/files` |
+| Setup and sign-in | `POST /setup` · `POST /sign-in` · `POST /sign-in/invite/check`, `/sign-in/invite` and `/sign-in/invite/with` · `POST /sign-out` · `GET /me` · `POST /me/password` · `/me/sessions` · `/me/passkeys` · `/me/two-factor` · `POST /sign-in/passkey/start` and `/sign-in/passkey` · `POST /sign-in/two-factor` · `GET /sign-in/providers` · `GET /sign-in/with/{provider}/start` and `/callback` · `/me/linked-accounts` · `GET /sso/find` · `GET /sso/{connection}/start` · `GET` and `POST /sso/{connection}/callback` · `POST /sso/{connection}/link` · `GET /sso/{connection}/metadata` |
+| Teams | CRUD `/teams` · `/members` · `/invites` · `/roles` · `/sso-connections` · `/scim-tokens` · `GET /scim-groups` · `PATCH /scim-groups/{id}` · `/api-keys` · `/limits` · `/scim/v2/*` |
+| Audit and undo | `GET /audit-events` · `GET /audit-events/export` · `GET /audit-events/check` · `POST /audit-events/{id}/undo` · `GET /bin` · `POST /bin/{id}/restore` |
+| Plans | `GET /plans` (`?state=waiting`) · `GET /plans/{id}` · `POST /plans/{id}/approve` · `POST /plans/{id}/reject` · `POST /plans/{id}/reveal` |
+| Projects | CRUD `/projects` · `GET /projects/{id}/map` · `POST /projects/{id}/duplicate`, also for `/environments` and `/services` · `POST /services/{id}/change-environment` · `GET /projects/{id}/export?format=podnest or compose` · `POST /projects/import` · CRUD `/environments` · CRUD `/tags` · `GET` and `PUT /services/{id}/tags` |
+| Services | CRUD `/services` · `POST /services/{id}/restart`, `/stop`, `/start` (`stopped` in the service tells whether a person stopped it), `/move` · `GET /services/{id}/logs` (live) · `GET /services/{id}/usage` · `/services/{id}/terminal` · `GET /services/{id}/requests` · `GET /services/{id}/visitors` |
+| Compose projects | `POST /compose` · `PATCH` and `DELETE /compose/{id}` · `POST /compose/{id}/show` (the pasted file, written to the audit log) · everything else as for other services |
+| Settings of a service | CRUD `/services/{id}/env-vars` · `/domains` · `/volumes` · `/crons` (also `/servers/{id}/crons`, with `POST …/{item}/run` and `GET …/{item}/runs`) · `/deploy-hooks` · `/files` · `GET` and `PUT /services/{id}/login-gate` and `/request-logs` · `GET` and `PUT /services/{id}/log-targets` · `GET` and `PATCH /services/{id}/site-rules` |
 | Deploys | `GET /deploys` · `POST /services/{id}/deploys` · `GET /deploys/{id}` · `GET /deploys/{id}/logs` (live) · `POST /deploys/{id}/cancel` · `POST /deploys/{id}/rollback` · `POST /services/{id}/resume` · `POST /services/{id}/upload` |
-| Previews | `GET /services/{id}/previews` · `POST /previews/{id}/close` |
+| Previews | `GET /services/{id}/previews` · `GET` `PATCH /services/{id}/previews/settings` · `POST /previews/{id}/approve` · `POST /previews/{id}/close` |
 | Databases | `POST /databases/{id}/password` · `POST /databases/{id}/public-access` · `GET /databases/{id}/connection` |
 | Backups | CRUD `/backup-stores` · CRUD `/backup-plans` · `GET /backups` · `POST /backups` · `POST /backups/{id}/restore` · `POST /backups/{id}/verify` |
 | Templates | `GET /templates` · `GET /templates/{slug}` · `POST /templates/{slug}/install` · `POST /services/{id}/update` |
-| Git and connections | CRUD `/connections` · `GET /connections/{id}/repos` · `GET /connections/{id}/branches` · `GET /providers` |
-| Servers | CRUD `/servers` · `POST /servers/{id}/check` · `POST /servers/create-in-cloud` · `GET /servers/{id}/usage` · `/containers` · `/images` · `/terminal` |
+| Git and connections | CRUD `/connections` · `GET /connections/{id}/repos` · `GET /connections/{id}/branches?repo=` · `GET /git/github/new` · `POST /git/github/finish` · `GET /providers` |
+| Servers | CRUD `/servers` · `POST /servers/{id}/check` · `POST /servers/{id}/trust-new-key` · `POST /servers/create-in-cloud` · `GET /servers/{id}/usage` · `/containers` · `/images` · `/terminal` · `GET /servers/{id}/safety` · `POST /servers/{id}/safety/look` · `/changes` · `GET /servers/{id}/safety/images` · `POST /servers/{id}/safety/images/scan` |
 | Notifications | CRUD `/notification-targets` · `POST /notification-targets/{id}/test` · `GET /alerts` |
 | Import | `POST /imports/dokploy` · `POST /imports/coolify` · `GET /imports/{id}` |
-| Podnest itself | `GET /settings` · `PATCH /settings` · `GET /system/health` · `GET /system/version` · `POST /system/update` · `GET /system/doctor` |
+| Podnest itself | `GET /settings` · `PATCH /settings` · CRUD `/sign-in-providers` · `GET /branding` · `GET /branding/logo` · `GET /system/health` · `GET /system/version` · `POST /system/update` · `GET /system/doctor` |
 
 `GET /providers` describes every integration and the fields it needs, so the dashboard builds each
 form by itself. Adding an integration needs no dashboard work.
 
 **From outside, checked by their own signature or token:** `POST /hooks/github`,
 `POST /hooks/git/{connection}`, `POST /hooks/deploy/{token}`, `POST /hooks/build/{deploy}`.
+
+**For the login gate:** Caddy asks `GET /gate/check` before each request to a gated app. The visitor's
+browser goes through `GET /gate/start` at the dashboard and `GET /gate/enter` at the app.
+
+## Signing in
+
+- **Password:** `POST /sign-in` answers 200 with the session cookie. If the person uses two-factor
+  codes, it answers 202 with a `ticket` and no cookie. Send the ticket with a code, or a recovery
+  code, to `POST /sign-in/two-factor` within 5 minutes. Each code works once.
+- **Passkey:** `POST /sign-in/passkey/start` gives a challenge for `navigator.credentials.get`. Send
+  the answer to `POST /sign-in/passkey` within 5 minutes. No two-factor code is asked for, because
+  the device has already checked a finger, a face or a PIN.
+- **Two-factor codes:** `POST /me/two-factor` gives the secret and changes nothing. They are on after
+  `POST /me/two-factor/confirm` with a first code, which also gives 10 recovery codes.
+- **Google, GitHub and others:** `GET /sign-in/providers` gives the buttons to show. Send the browser
+  to `/sign-in/with/{provider}/start`. It comes back signed in at `/`. If a two-factor code is
+  needed, it comes back at `/sign-in#ticket=…`, and the ticket goes to `POST /sign-in/two-factor`.
+  Otherwise it comes back at `/sign-in?problem=…`:
+
+  | `problem` | What happened |
+  |---|---|
+  | `off` | Nobody can sign in with this provider here |
+  | `unavailable` | The provider cannot be reached, or its settings are wrong |
+  | `too_many` | Too many tries |
+  | `expired` | It took too long, was used already or began in another browser |
+  | `refused` | The person or the provider said no |
+  | `unknown` | No person here has connected this account |
+  | `taken` | The account belongs to another person here |
+  | `invite` | The invite was used, taken back or is too old |
+  | `has_account` | The invited person has an account here already |
+  | `company_login_needed` | The person's team allows only company login |
+
+- **Joining with such an account:** `POST /sign-in/invite/with` with the `token` of the invite link,
+  the `provider` and the person's `name` gives a `url` to send the browser to. It is for people
+  without an account here. The new account gets the email of the invite, whatever email the provider
+  knows, and has no password. It comes back signed in at `/`, or at `/sign-in?problem=…`.
+- **Connecting such an account:** `POST /me/linked-accounts` with `{"provider": "google"}` gives a
+  `url` to send the browser to. It needs a sign-in from the last 10 minutes. An email is never
+  enough to connect an account, also not one that the provider has checked.
+- **Setting the providers up:** `PUT /sign-in-providers/{provider}` needs every right in the first
+  team. `GET /providers` names the settings of each. `GET /sign-in-providers` also gives the
+  `callback_url` to register at the provider. If anything but the secret changes, people have to
+  connect their accounts again.
+- **Only company login:** if a team allows nothing else, its people cannot sign in with a password, a
+  passkey or an account at one of these providers. Owners of that team still can, so that they can
+  repair a company login that is broken.
 
 ## Permissions
 
@@ -74,7 +125,15 @@ Named `<thing>.<verb>`, such as `deploys.create`. The built-in roles are lists o
 |---|---|
 | Member | `*.read`, `logs.read`, `deploys.create`, `deploys.rollback`, `services.restart` |
 | Admin | Member, plus create, change and delete for projects, environments, services, env vars, domains, volumes, databases, backups, members and invites, and `plans.approve` |
-| Owner | Everything, including `settings.*`, `servers.*`, `roles.*`, `sso.*` and other owners |
+| Owner | Everything, including `settings.*`, `servers.*` (with `servers.run`: commands on a server itself, only from the first team), `roles.*`, `sso.*` and other owners |
+
+`servers.run` makes someone root on the servers. An own role with `servers.*` has it too, and so has
+a normal API key of the first team's Owner, which does not ask before it acts. Scheduled jobs on a
+server itself are planned and still switched off. A scheduled job in a database needs
+`databases.update` as well as `services.update`.
 
 `*.read` never includes secret values, for any role. Approving a plan needs `plans.approve` and the
 permission for the change itself.
+
+A plan never holds the new value of an env var. `POST /plans/{id}/reveal` shows it to a signed-in person
+who may approve that plan, never to a key or an AI, and writes that down without the value.

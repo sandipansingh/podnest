@@ -1,0 +1,184 @@
+//! The list of one-click services.
+
+mod common;
+
+use common::Web;
+use podnest_actions::{areas::templates::template_id, testing::Team};
+use podnest_api::{EngineClient, app};
+use podnest_core::Config;
+use podnest_db::{
+    Db,
+    entities::templates,
+    sea_orm::{ActiveValue::Set, EntityTrait},
+    testing::both,
+};
+use serde_json::{Value, json};
+
+const COMPOSE: &str = "services:\n  app:\n    image: app:1.2\n    environment: [KEY]\n";
+
+async fn add(db: &Db, slug: &str, name: &str, category: &str) {
+    let definition = json!({
+        "slug": slug, "name": name, "version": "1.2", "category": category,
+        "description": format!("{name} is useful."), "tags": ["self-hosted"],
+        "docs": "https://example.com", "needs": ["ports"],
+        "source": { "collection": "dokploy", "path": "p", "commit": "c", "license": "MIT" },
+        "variables": [
+            { "name": "HOST", "make": "domain" },
+            { "name": "KEY", "make": "password" },
+            { "name": "MAIL", "make": "input", "required": true },
+            { "name": "SMTP_PASSWORD", "make": "input" },
+            { "name": "ZONE", "make": "input", "value": "UTC" },
+        ],
+        "web": [{ "service": "app", "port": 80, "domain": "HOST" }],
+        "compose": COMPOSE,
+    });
+    let tx = db.begin_write().await.unwrap();
+    templates::Entity::insert(templates::ActiveModel {
+        id: Set(template_id(slug)),
+        slug: Set(slug.to_owned()),
+        name: Set(name.to_owned()),
+        version: Set("1.2".to_owned()),
+        source: Set("https://example.com/p".to_owned()),
+        license: Set("MIT".to_owned()),
+        definition: Set(definition.to_string()),
+        checked_at: Set(Some(5)),
+        check_result: Set(Some("ok".to_owned())),
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+fn slugs(page: &Value) -> Vec<&str> {
+    page["items"].as_array().unwrap().iter().map(|item| item["slug"].as_str().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn templates_are_listed_and_searched() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        add(&db, "ghost", "Ghost", "cms").await;
+        add(&db, "actual", "Actual Budget", "finance").await;
+        add(&db, "wordpress", "WordPress", "cms").await;
+        let member = web.session(&team.member).await;
+        let get = async |line: &str| web.call(&member, line, Value::Null).await;
+
+        let all = get("GET /templates").await.is(200);
+        assert_eq!(slugs(&all), ["actual", "ghost", "wordpress"]);
+        let one = &all["items"][0];
+        assert_eq!((&one["category"], &one["version"]), (&json!("finance"), &json!("1.2")));
+        assert_eq!(one["needs"], json!(["ports"]));
+
+        assert_eq!(slugs(&get("GET /templates?q=PRESS").await.is(200)), ["wordpress"]);
+        assert_eq!(slugs(&get("GET /templates?q=budget%20actual").await.is(200)), ["actual"]);
+        assert_eq!(
+            slugs(&get("GET /templates?category=cms").await.is(200)),
+            ["ghost", "wordpress"]
+        );
+        let first = get("GET /templates?category=cms&limit=1").await.is(200);
+        assert_eq!(slugs(&first), ["ghost"]);
+        let next = first["next"].as_str().unwrap();
+        let line = format!("GET /templates?category=cms&limit=1&after={next}");
+        assert_eq!(slugs(&get(&line).await.is(200)), ["wordpress"]);
+
+        web.call("", "GET /templates", Value::Null).await.is(401);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_template_says_what_it_asks_for() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        add(&db, "ghost", "Ghost", "cms").await;
+        let member = web.session(&team.member).await;
+        let one = web.call(&member, "GET /templates/ghost", Value::Null).await.is(200);
+        assert_eq!(one["license"], "MIT");
+        assert_eq!(one["compose"], COMPOSE);
+        assert_eq!(
+            one["variables"],
+            json!([
+                { "name": "MAIL", "default": null, "required": true, "secret": false },
+                { "name": "SMTP_PASSWORD", "default": null, "required": false, "secret": true },
+                { "name": "ZONE", "default": "UTC", "required": false, "secret": false },
+            ])
+        );
+        web.call(&member, "GET /templates/nothing", Value::Null).await.fails(404, "not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_template_is_installed_and_updated() {
+    both(|db| async move {
+        let (mut web, team) = Web::with_team(db.clone()).await;
+        add(&db, "ghost", "Ghost", "cms").await;
+        let admin = web.session(&team.admin).await;
+        let project = web.new_project(&admin, &team, "Shop").await;
+        let line = format!("GET /environments?project_id={project}");
+        let all = web.call(&admin, &line, Value::Null).await.is(200);
+        let environment = all["items"][0]["id"].as_str().unwrap().to_owned();
+        let install = "POST /templates/ghost/install";
+        let new = json!({ "environment_id": environment, "name": "Blog" });
+
+        let with_domain = web.router.clone();
+        let config = Config { apps_domain: None, ..common::config(web.folder.path()) };
+        let engine = EngineClient::new(&config.engine_socket);
+        web.router = app(web.cx.clone(), engine, &config).0;
+        let answer = web.call(&admin, install, new.clone()).await;
+        assert!(answer.fails(409, "conflict").contains("no domain for its apps"));
+        web.router = with_domain;
+
+        let answer = web.call(&admin, install, new.clone()).await;
+        assert_eq!(answer.fails(400, "invalid"), "Please fill in: MAIL.");
+        let mut new = new;
+        new["variables"] = json!({ "MAIL": "me@example.com" });
+        let plan = web.call(&admin, &format!("{install}?plan=true"), new.clone()).await.is(200);
+        assert!(plan.to_string().contains("blog.apps.example.com"), "{plan}");
+
+        let done = web.call(&admin, install, new).await.is(200);
+        assert_eq!(done["made"]["KEY"].as_str().unwrap().len(), 32);
+        assert_eq!(done["made"].as_object().unwrap().len(), 1);
+        let id = done["id"].as_str().unwrap();
+        // It is shown only that once.
+        for line in [format!("GET /services/{id}"), format!("GET /services/{id}/env-vars")] {
+            let text = web.call(&admin, &line, Value::Null).await.is(200).to_string();
+            assert!(!text.contains(done["made"]["KEY"].as_str().unwrap()), "{text}");
+        }
+        let update = format!("POST /services/{id}/update");
+        let busy = web.call(&admin, &update, Value::Null).await.fails(409, "conflict");
+        assert_eq!(busy, "It is still being installed or updated.");
+        let line = format!("PATCH /services/{id}");
+        web.call(&admin, &line, json!({ "settings": {} })).await.fails(400, "invalid");
+        web.call(&admin, &line, json!({ "name": "News" })).await.is(200);
+        let service = web.call(&admin, &format!("GET /services/{id}"), Value::Null).await.is(200);
+        assert_eq!((&service["name"], &service["version"]), (&json!("News"), &json!("1.2")));
+        assert_eq!(service["url"], "https://blog.apps.example.com");
+        assert_eq!(service["settings"]["template"], "ghost");
+        assert_eq!(service["settings"]["total_memory_mb"], 1024);
+        // Strangers get the same answer as for one that does not exist, whatever kind it is.
+        let stranger = web.session(&Team::add(&web.cx, "other").await.owner).await;
+        let git = json!({ "kind": "git", "repo": "https://example.com/a.git" });
+        let app = json!({ "environment_id": environment, "kind": "app", "name": "App",
+            "source": git });
+        let app = web.call(&admin, "POST /services", app).await.is(200);
+        for (method, end) in [("PATCH", ""), ("DELETE", ""), ("POST", "/update")] {
+            let mut answers = Vec::new();
+            for id in [id, app["id"].as_str().unwrap(), "svc_none"] {
+                let line = format!("{method} /services/{id}{end}");
+                let answer = web.call(&stranger, &line, json!({ "name": "Mine" })).await;
+                answers.push((answer.status, answer.text));
+            }
+            assert_eq!(answers[0].0, 404);
+            assert!(answers.iter().all(|one| *one == answers[2]), "{method} {end}: {answers:?}");
+        }
+        web.call(&admin, &format!("DELETE /services/{id}"), Value::Null).await.is(200);
+        web.call(&admin, &update, Value::Null).await.fails(404, "not_found");
+        let member = web.session(&team.member).await;
+        web.call(&member, "POST /services/svc_none/update", Value::Null)
+            .await
+            .fails(404, "not_found");
+    })
+    .await;
+}

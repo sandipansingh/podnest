@@ -1,0 +1,20 @@
+{
+  "admin": { "listen": "unix//run/caddy/admin.sock|0600" },
+  "apps": {
+    "http": {
+      "grace_period": "30s",
+      "servers": {
+        "podnest": {
+          "listen": [":443"],
+          "routes": [
+            {
+              "match": [{ "host": ["@DASHBOARD_DOMAIN@"] }],
+              "handle": [{ "handler": "reverse_proxy", "upstreams": [{ "dial": "podnest-web.podnest:3000" }] }]
+            }
+          ]
+        }
+      }
+    },
+    "tls": { "automation": { "policies": [{ "issuers": [@ISSUERS@] }] } }
+  }
+}

@@ -21,5 +21,15 @@ services:
       timeout: 10s
       retries: 15
     restart: unless-stopped
+    configs:
+      - source: ipv4-only
+        target: /custom-cont-init.d/ipv4-only
+        mode: 493
 volumes:
   phpmyadmin-config: null
+configs:
+  ipv4-only:
+    content: |
+      #!/bin/sh
+      # A server without IPv6 cannot open [::] ports, and nginx then does not start.
+      [ -e /proc/net/if_inet6 ] || sed -i '/listen \[::\]/d' /config/nginx/site-confs/*.conf

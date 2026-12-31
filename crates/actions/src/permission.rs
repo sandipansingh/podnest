@@ -1,14 +1,15 @@
-use podnest_core::Result;
+use podnest_core::{Error, Result, new_id};
 use podnest_db::{
-    Db,
-    entities::{api_keys, members, roles, users},
+    Db, WriteTx,
+    entities::{api_keys, members, roles, servers, settings, teams, users},
+    kinds::ServerKind,
     sea_orm::{
-        ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
+        ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
         sea_query::OnConflict,
     },
     values::Json,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{Actor, ActorKind, Target};
 
@@ -42,7 +43,37 @@ pub const BUILT_IN_ROLES: [(&str, &str, &[&str]); 3] = [
     (ROLE_MEMBER, "Member", &["*.read", "deploys.create", "deploys.rollback", "services.restart"]),
 ];
 
-/// Writes the built-in roles. `web` calls this on start, so an update can change them.
+/// The server that Podnest runs on.
+pub const LOCAL_SERVER: &str = "srv_local";
+
+const INSTANCE_TEAM: &str = "install.team_id";
+
+/// The team that things for the whole install belong to, such as the settings: the one that was
+/// made during setup. Its Owner is the owner of the install, so it must never be deleted.
+pub async fn instance_team(db: &impl ConnectionTrait) -> Result<String> {
+    let saved =
+        settings::Entity::find().filter(settings::Column::Key.eq(INSTANCE_TEAM)).one(db).await?;
+    if let Some(Json(Value::String(team_id))) = saved.and_then(|row| row.value) {
+        return Ok(team_id);
+    }
+    Err(Error::conflict("Podnest is not set up yet."))
+}
+
+/// Only for setup. It fails the second time.
+pub async fn set_instance_team(tx: &WriteTx, team_id: &str) -> Result<()> {
+    settings::Entity::insert(settings::ActiveModel {
+        id: Set(new_id("set")),
+        key: Set(INSTANCE_TEAM.to_owned()),
+        value: Set(Some(Json(json!(team_id)))),
+        ..Default::default()
+    })
+    .exec_without_returning(&**tx)
+    .await?;
+    Ok(())
+}
+
+/// Writes the built-in roles, the local server and, once, the team of the install. `web` and
+/// `engine` call this on start, so an update can change the roles.
 pub async fn seed(db: &Db) -> Result<()> {
     let tx = db.begin_write().await?;
     let rows = BUILT_IN_ROLES.map(|(id, name, permissions)| roles::ActiveModel {
@@ -60,6 +91,24 @@ pub async fn seed(db: &Db) -> Result<()> {
         )
         .exec_without_returning(&*tx)
         .await?;
+    // An install that was set up before the team was saved. Only the first team existed then.
+    if matches!(instance_team(&*tx).await, Err(Error::Conflict { .. })) {
+        let first = teams::Entity::find().order_by_asc(teams::Column::Id).one(&*tx).await?;
+        if let Some(first) = first {
+            set_instance_team(&tx, &first.id).await?;
+        }
+    }
+    if servers::Entity::find_by_id(LOCAL_SERVER).one(&*tx).await?.is_none() {
+        servers::Entity::insert(servers::ActiveModel {
+            id: Set(LOCAL_SERVER.to_owned()),
+            name: Set("This server".to_owned()),
+            kind: Set(ServerKind::Local),
+            status: Set("ok".to_owned()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await?;
+    }
     tx.commit().await
 }
 
@@ -67,6 +116,9 @@ pub async fn seed(db: &Db) -> Result<()> {
 #[derive(Clone, Debug, Default)]
 pub struct Access {
     everything: bool,
+    active: bool,
+    /// The person, for `me.…` permissions, which are about their own account.
+    person: Option<String>,
     roles: Vec<Grant>,
     /// A key narrows down what its owner may do.
     key: Option<Grant>,
@@ -86,7 +138,7 @@ impl Access {
     pub async fn load(db: &impl ConnectionTrait, actor: &Actor, now_ms: i64) -> Result<Self> {
         let mut access = Self::default();
         let user_id = match actor.kind {
-            ActorKind::System => return Ok(Self { everything: true, ..access }),
+            ActorKind::System => return Ok(Self { everything: true, active: true, ..access }),
             ActorKind::Person => actor.id.clone(),
             ActorKind::ApiKey | ActorKind::Mcp => {
                 let key = api_keys::Entity::find_by_id(&actor.id).one(db).await?;
@@ -111,6 +163,7 @@ impl Access {
             members::Entity::find().filter(members::Column::UserId.eq(&user_id)).all(db).await?;
         let role_ids = joined.iter().map(|member| member.role_id.as_str());
         let roles = roles::Entity::find().filter(roles::Column::Id.is_in(role_ids)).all(db).await?;
+        access.person = (actor.kind == ActorKind::Person).then_some(user_id);
         for member in joined {
             let role = roles.iter().find(|role| role.id == member.role_id);
             access.roles.push(Grant {
@@ -120,13 +173,39 @@ impl Access {
                 permissions: role.map(|role| list(&role.permissions)).unwrap_or_default(),
             });
         }
+        // A key ends when its owner leaves the team it is for.
+        access.active = access.key.is_none() || !access.team_ids().is_empty();
         Ok(access)
     }
 
     /// Whether `permission`, such as `deploys.create`, is given for this target.
     pub fn allows(&self, permission: &str, target: &Target) -> bool {
+        if permission.starts_with("me.") {
+            let own = self.person.is_some() && self.person == target.id;
+            return self.everything || own && target.kind == "user";
+        }
         let gives = |grant: &Grant| grant.covers(target) && grant.has(permission);
         self.everything || self.roles.iter().any(gives) && self.key.as_ref().is_none_or(gives)
+    }
+
+    /// Whether the actor exists and is not switched off.
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
+    /// The teams the actor belongs to. Empty for Podnest itself, which may see all of them.
+    pub fn team_ids(&self) -> Vec<String> {
+        let key = self.key.as_ref();
+        let mut ids: Vec<_> = self
+            .roles
+            .iter()
+            .map(|grant| &grant.team_id)
+            .filter(|id| key.is_none_or(|key| key.team_id == **id))
+            .cloned()
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
     }
 
     /// Whether the actor belongs to the team. Everyone else is told that nothing was found.
@@ -172,6 +251,21 @@ mod tests {
     }
 
     #[test]
+    fn everyone_may_change_only_their_own_account() {
+        let access = Access { person: Some("usr_1".into()), ..Default::default() };
+        let user = |id: &str| Target {
+            team_id: String::new(),
+            project_id: None,
+            environment_id: None,
+            kind: "user",
+            id: Some(id.into()),
+        };
+        assert!(access.allows("me.update", &user("usr_1")));
+        assert!(!access.allows("me.update", &user("usr_2")));
+        assert!(!Access::default().allows("me.update", &Target { id: None, ..user("") }));
+    }
+
+    #[test]
     fn built_in_roles_are_the_ones_in_api_md() {
         let table = [
             ("projects.read", true, true),
@@ -185,6 +279,7 @@ mod tests {
             ("plans.approve", false, true),
             ("settings.update", false, false),
             ("servers.create", false, false),
+            ("servers.mount", false, false),
             ("roles.update", false, false),
             ("sso.update", false, false),
         ];

@@ -1,0 +1,482 @@
+//! The SSH connection to one server.
+
+use std::{
+    borrow::Cow,
+    sync::{
+        Arc, Mutex as SyncMutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, anyhow};
+use podnest_core::{Error, OrInternal, Result, Secret};
+use russh::{
+    Channel, ChannelMsg, Disconnect, Preferred,
+    client::{self, ChannelOpenHandle, Handle, Msg, Session},
+    keys::{
+        Algorithm, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate,
+    },
+};
+use tokio::{
+    io::AsyncWriteExt,
+    net::UnixStream,
+    sync::{Mutex, Semaphore, mpsc},
+    time::timeout,
+};
+
+use crate::host::ExecOutput;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// For anything that a healthy server answers at once.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
+/// A connection that was used this recently is not tested again.
+const FRESH: Duration = Duration::from_secs(5);
+/// SSH servers drop new connections at random when about 10 sign in at the same time.
+const SIGN_INS_AT_ONCE: usize = 4;
+/// Who connected to a socket there and was not looked at yet.
+const VISITORS_WAITING: usize = 64;
+const KEEPALIVE: Duration = Duration::from_secs(15);
+
+/// How to sign in on a server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Login {
+    pub host: String,
+    pub port: u16,
+    /// `root`, or a user who may use `sudo` without a password.
+    pub user: String,
+    /// In OpenSSH's format, without a password.
+    pub private_key: Secret,
+    /// The key the server must have, from `first_contact`. This is what notices another machine
+    /// that pretends to be this one.
+    pub host_key: String,
+}
+
+/// Asks a server for its own key, such as `ssh-ed25519 AAAA…`, without signing in. Save the answer
+/// the first time a server is added, and never replace it unless a person says so.
+pub async fn first_contact(host: &str, port: u16) -> Result<String> {
+    let seen = Arc::new(SyncMutex::new(None));
+    let check = CheckKey { expected: None, seen: seen.clone(), visitors: None };
+    let result = dial(host, port, check, Preferred::default()).await;
+    let key = seen.lock().map_err(|_| anyhow!("a lock is broken"))?.take();
+    match (key, result) {
+        (Some(key), _) => {
+            let mut key: PublicKey = key;
+            key.set_comment("");
+            Ok(key.to_openssh().internal()?.trim().to_owned())
+        }
+        (None, Err(error)) => Err(silent(host, port, &error)),
+        (None, Ok(_)) => Err(anyhow!("the server showed no key").into()),
+    }
+}
+
+type Connection = Handle<CheckKey>;
+
+struct CheckKey {
+    /// Empty refuses every key, and only remembers it.
+    expected: Option<PublicKey>,
+    seen: Arc<SyncMutex<Option<PublicKey>>>,
+    /// Who connects to a socket that `Link::listen` opened there. Without it, the server may open
+    /// nothing.
+    visitors: Option<mpsc::Sender<Channel<Msg>>>,
+}
+
+impl client::Handler for CheckKey {
+    type Error = russh::Error;
+
+    async fn check_server_key(
+        &mut self,
+        shown: &PublicKeyOrCertificate,
+    ) -> Result<bool, russh::Error> {
+        let PublicKeyOrCertificate::PublicKey { key, .. } = shown else { return Ok(false) };
+        if let Ok(mut seen) = self.seen.lock() {
+            *seen = Some(key.clone());
+        }
+        Ok(self.expected.as_ref().is_some_and(|expected| expected.key_data() == key.key_data()))
+    }
+
+    async fn server_channel_open_forwarded_streamlocal(
+        &mut self,
+        channel: Channel<Msg>,
+        _socket: &str,
+        reply: ChannelOpenHandle,
+        _session: &mut Session,
+    ) -> Result<(), russh::Error> {
+        // Too many at once are refused, by dropping `reply`.
+        if let Some(visitors) = &self.visitors
+            && let Ok(place) = visitors.try_reserve()
+        {
+            reply.accept().await;
+            place.send(channel);
+        }
+        Ok(())
+    }
+}
+
+async fn dial(
+    host: &str,
+    port: u16,
+    check: CheckKey,
+    preferred: Preferred,
+) -> anyhow::Result<Connection> {
+    let mut config = client::Config::default();
+    config.preferred = preferred;
+    // Without it, a server that lost power would look connected for hours.
+    config.keepalive_interval = Some(KEEPALIVE);
+    config.nodelay = true;
+    let connect = client::connect(Arc::new(config), (host, port), check);
+    Ok(timeout(CONNECT_TIMEOUT, connect).await.context("no answer in time")??)
+}
+
+fn silent(host: &str, port: u16, error: &anyhow::Error) -> Error {
+    tracing::debug!("SSH to {host}:{port}: {error:#}");
+    Error::conflict(format!(
+        "The server {host} does not answer on port {port}. Is it running, and does its firewall \
+         let Podnest in?"
+    ))
+}
+
+/// One server. It connects when it is needed, and again after the connection was lost.
+pub struct Link {
+    login: Login,
+    key: Arc<PrivateKey>,
+    host_key: PublicKey,
+    shared: Mutex<Option<Shared>>,
+    sign_ins: Semaphore,
+}
+
+struct Shared {
+    connection: Arc<Connection>,
+    used: Instant,
+}
+
+/// A socket on the server that leads here.
+pub struct Visitors {
+    from: mpsc::Receiver<Channel<Msg>>,
+    /// The socket is gone without it.
+    _connection: Connection,
+}
+
+impl Visitors {
+    /// `None` when the connection was lost.
+    pub async fn next(&mut self) -> Option<Channel<Msg>> {
+        self.from.recv().await
+    }
+}
+
+/// An open way to a program or socket on the server.
+pub struct Way {
+    channel: Channel<Msg>,
+    connection: Arc<Connection>,
+    own: bool,
+}
+
+impl Link {
+    /// Does not connect yet.
+    pub fn new(login: Login) -> Result<Self> {
+        let key = PrivateKey::from_openssh(login.private_key.expose()).map_err(|_| {
+            Error::invalid("private_key", "This is not a private SSH key in OpenSSH's format.")
+        })?;
+        if key.is_encrypted() {
+            return Err(Error::invalid(
+                "private_key",
+                "This key has a password. Podnest needs one without, because nobody can type it.",
+            ));
+        }
+        let host_key = PublicKey::from_openssh(&login.host_key)
+            .with_context(|| format!("the saved key of {}", login.host))?;
+        Ok(Self {
+            login,
+            key: Arc::new(key),
+            host_key,
+            shared: Mutex::new(None),
+            sign_ins: Semaphore::new(SIGN_INS_AT_ONCE),
+        })
+    }
+
+    pub fn login(&self) -> &Login {
+        &self.login
+    }
+
+    /// Makes sure that the server answers. The error says what is wrong in plain words.
+    pub async fn reach(&self) -> Result<()> {
+        self.shared().await.map(drop)
+    }
+
+    async fn shared(&self) -> Result<Arc<Connection>> {
+        let mut shared = self.shared.lock().await;
+        if let Some(now) = &mut *shared
+            && !now.connection.is_closed()
+        {
+            let alive = now.used.elapsed() < FRESH
+                || (matches!(timeout(ANSWER_TIMEOUT, now.connection.send_ping()).await, Ok(Ok(())))
+                    // A ping also ends when the connection does.
+                    && !now.connection.is_closed());
+            if alive {
+                now.used = Instant::now();
+                return Ok(now.connection.clone());
+            }
+        }
+        *shared = None;
+        let connection = Arc::new(self.connect(None).await?);
+        *shared = Some(Shared { connection: connection.clone(), used: Instant::now() });
+        Ok(connection)
+    }
+
+    /// `visitors` is explained at `CheckKey`.
+    async fn connect(&self, visitors: Option<mpsc::Sender<Channel<Msg>>>) -> Result<Connection> {
+        let _turn = self.sign_ins.acquire().await.internal()?;
+        let Login { host, port, user, .. } = &self.login;
+        let seen = Arc::new(SyncMutex::new(None));
+        let check =
+            CheckKey { expected: Some(self.host_key.clone()), seen: seen.clone(), visitors };
+        let dialed = dial(host, *port, check, preferring(&self.host_key)).await;
+        let mut connection = dialed.map_err(|error| {
+            if matches!(error.downcast_ref(), Some(russh::Error::UnknownKey)) {
+                let print = |key: &PublicKey| key.fingerprint(HashAlg::Sha256).to_string();
+                let new = seen.lock().ok().and_then(|seen| seen.as_ref().map(print));
+                return Error::conflict(format!(
+                    "The server at {host} now shows another key than before: {} instead of {}. \
+                     Either it was installed again, or another machine pretends to be it. Podnest \
+                     did not sign in.",
+                    new.unwrap_or_default(),
+                    print(&self.host_key),
+                ));
+            }
+            silent(host, *port, &error)
+        })?;
+        let sign_in = async {
+            let hash = connection.best_supported_rsa_hash().await?.flatten();
+            let key = PrivateKeyWithHashAlg::new(self.key.clone(), hash);
+            connection.authenticate_publickey(user, key).await
+        };
+        match timeout(CONNECT_TIMEOUT, sign_in).await {
+            Ok(Ok(result)) if result.success() => Ok(connection),
+            Ok(Ok(_)) => Err(Error::conflict(format!(
+                "The server {host} does not let {user} sign in with Podnest's key. Add the key to \
+                 the file .ssh/authorized_keys of {user}, and check that SSH allows this user."
+            ))),
+            Ok(Err(error)) => Err(silent(host, *port, &error.into())),
+            Err(error) => Err(silent(host, *port, &error.into())),
+        }
+    }
+
+    /// Runs a shell command as the administrator, and waits for it. Never put a secret in
+    /// `command`, because others on the server can see it. `input` is for that.
+    pub async fn run(&self, command: &str, input: &[u8], limit: Duration) -> Result<ExecOutput> {
+        let connection = self.shared().await?;
+        let work = async {
+            let mut channel = connection.channel_open_session().await?;
+            channel.exec(true, self.as_admin(command)).await?;
+            channel.data(input).await?;
+            channel.eof().await?;
+            let (mut output, mut exit_code) = (ExecOutput::default(), None);
+            while let Some(message) = channel.wait().await {
+                match message {
+                    ChannelMsg::Data { data } => output.out.extend_from_slice(&data),
+                    ChannelMsg::ExtendedData { data, .. } => output.err.extend_from_slice(&data),
+                    ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status.into()),
+                    _ => {}
+                }
+            }
+            output.exit_code = exit_code.context("the command was cut off")?;
+            anyhow::Ok(output)
+        };
+        let output = timeout(limit, work)
+            .await
+            .map_err(|_| anyhow!("no answer in {} seconds", limit.as_secs()))
+            .flatten()
+            .with_context(|| format!("a command on {}", self.login.host))?;
+        self.explain_sudo(&output)?;
+        Ok(output)
+    }
+
+    fn explain_sudo(&self, output: &ExecOutput) -> Result<()> {
+        let user = &self.login.user;
+        let said = String::from_utf8_lossy(&output.err);
+        let refused = said.lines().any(|line| {
+            line.starts_with("sudo: ")
+                || line.contains("sudo: not found")
+                || line.contains("sudo: command not found")
+        });
+        if user == "root" || output.exit_code == 0 || !refused {
+            return Ok(());
+        }
+        Err(Error::conflict(format!(
+            "The user {user} may not use sudo without a password on {}. Allow it, or sign in as \
+             root.",
+            self.login.host
+        )))
+    }
+
+    fn as_admin(&self, command: &str) -> String {
+        // The user's own shell may be another one, so sh is named.
+        let sudo = if self.login.user == "root" { "" } else { "sudo -n " };
+        format!("{sudo}sh -c {}", quote(command))
+    }
+
+    /// Connects to a Unix socket on the server. With `own`, it gets an SSH connection for itself:
+    /// on a shared one, somebody who stops reading would hold up everybody else.
+    pub async fn open(&self, socket: &str, own: bool) -> Result<Way> {
+        // Checks the shared one in any case, because it explains best what is wrong.
+        let shared = self.shared().await?;
+        if !own && let Ok(way) = self.open_on(shared, socket, false).await {
+            return Ok(way);
+        }
+        // SSH servers also limit how much one connection may do at once.
+        let connection = Arc::new(self.connect(None).await?);
+        self.open_on(connection, socket, true).await
+    }
+
+    /// Opens a socket on the server, which only its administrator can use. Everybody who connects
+    /// to it comes out here. It has an SSH connection of its own.
+    pub async fn listen(&self, folder: &str, name: &str) -> Result<Visitors> {
+        let (folder, socket) = (quote(folder), format!("{folder}/{name}"));
+        let user = quote(&self.login.user);
+        // The SSH server opens the socket as the user, and never over an old one.
+        let before = format!(
+            "mkdir -p {folder} && chown {user} {folder} && chmod 711 {folder} && rm -f {}",
+            quote(&socket)
+        );
+        self.succeed(&before).await?;
+        let (to, from) = mpsc::channel(VISITORS_WAITING);
+        let connection = self.connect(Some(to)).await?;
+        let opened = timeout(ANSWER_TIMEOUT, connection.streamlocal_forward(&*socket)).await;
+        match opened {
+            Ok(Ok(())) => {}
+            Ok(Err(russh::Error::RequestDenied)) => {
+                return Err(Error::conflict(format!(
+                    "The SSH server on {} does not allow it. Set AllowStreamLocalForwarding to yes \
+                     in its sshd_config.",
+                    self.login.host
+                )));
+            }
+            Ok(Err(error)) => return Err(anyhow!(error).context("opening a socket").into()),
+            Err(_) => return Err(anyhow!("no answer in time").into()),
+        }
+        // Caddy may not go around the rights of files, although it is root in its container.
+        self.succeed(&format!("chown 0:0 {0} && chmod 600 {0}", quote(&socket))).await?;
+        Ok(Visitors { from, _connection: connection })
+    }
+
+    async fn succeed(&self, command: &str) -> Result<()> {
+        let output = self.run(command, &[], ANSWER_TIMEOUT).await?;
+        if output.exit_code != 0 {
+            let said = String::from_utf8_lossy(&output.err).trim().to_owned();
+            return Err(anyhow!("a command on {}: {said}", self.login.host).into());
+        }
+        Ok(())
+    }
+
+    async fn open_on(&self, connection: Arc<Connection>, socket: &str, own: bool) -> Result<Way> {
+        let work = async {
+            // Only the administrator can open these sockets.
+            if self.login.user == "root" {
+                match connection.channel_open_direct_streamlocal(socket).await {
+                    Ok(channel) => return anyhow::Ok(channel),
+                    // Many servers have forwarding switched off.
+                    Err(russh::Error::ChannelOpenFailure(_)) => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            let channel = connection.channel_open_session().await?;
+            // Docker's own way of doing this. It works with any socket.
+            let relay =
+                format!("exec docker -H {} system dial-stdio", quote(&format!("unix://{socket}")));
+            channel.exec(true, self.as_admin(&relay)).await?;
+            Ok(channel)
+        };
+        let channel = timeout(ANSWER_TIMEOUT, work)
+            .await
+            .map_err(|_| anyhow!("no answer in time"))
+            .flatten()
+            .with_context(|| format!("{socket} on {}", self.login.host))?;
+        Ok(Way { channel, connection, own })
+    }
+}
+
+impl Way {
+    /// Carries everything between `here` and the other end, until both are done. `broke` is set when
+    /// the way was lost, before `here` ends: a Unix socket cannot say so by itself.
+    pub async fn carry(self, here: UnixStream, broke: &AtomicBool) {
+        let (mut from, to) = self.channel.split();
+        let (mut said, mut tell) = here.into_split();
+        let send = async {
+            tokio::io::copy(&mut said, &mut to.make_writer()).await.ok();
+            to.eof().await.ok();
+            // Only the other direction decides when it is over.
+            std::future::pending::<()>().await;
+        };
+        let receive = async {
+            while let Some(message) = from.wait().await {
+                match message {
+                    ChannelMsg::Data { data } => {
+                        // Nobody here wants the rest, such as a log that nobody follows any more.
+                        if tell.write_all(&data).await.is_err() {
+                            return;
+                        }
+                    }
+                    ChannelMsg::Eof => break,
+                    ChannelMsg::Close => return,
+                    ChannelMsg::ExitStatus { exit_status: 0 } => {}
+                    // The program that led to the socket did not end well.
+                    ChannelMsg::ExitStatus { .. } | ChannelMsg::ExitSignal { .. } => {
+                        broke.store(true, Ordering::SeqCst);
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            // The other end has nothing more to say. How it ended comes after that.
+            to.eof().await.ok();
+            let ending = async {
+                while let Some(message) = from.wait().await {
+                    match message {
+                        ChannelMsg::Close => return true,
+                        ChannelMsg::ExitStatus { exit_status } if exit_status != 0 => return false,
+                        ChannelMsg::ExitSignal { .. } => return false,
+                        _ => {}
+                    }
+                }
+                false
+            };
+            if !timeout(ANSWER_TIMEOUT, ending).await.unwrap_or(false) {
+                broke.store(true, Ordering::SeqCst);
+            }
+        };
+        tokio::select! {
+            () = send => {}
+            () = receive => {}
+        }
+        if self.own {
+            self.connection.disconnect(Disconnect::ByApplication, "", "").await.ok();
+        }
+    }
+}
+
+/// A server has one key of each kind, so the saved kind must be asked for.
+fn preferring(key: &PublicKey) -> Preferred {
+    let all = Preferred::default();
+    let same = |other: &Algorithm| match (key.algorithm(), other) {
+        (Algorithm::Rsa { .. }, Algorithm::Rsa { .. }) => true,
+        (saved, other) => saved == *other,
+    };
+    let kinds: Vec<_> = all.key.iter().filter(|kind| same(kind)).cloned().collect();
+    Preferred { key: Cow::Owned(kinds), ..all }
+}
+
+/// For a shell, so that nothing in it has a meaning.
+pub fn quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quoted_text_has_no_meaning() {
+        assert_eq!(quote("a b"), "'a b'");
+        assert_eq!(quote("it's $(x)"), r"'it'\''s $(x)'");
+    }
+}

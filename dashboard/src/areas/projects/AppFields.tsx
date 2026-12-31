@@ -1,0 +1,173 @@
+import { useState } from 'react'
+import type { AppSettings, SourceSpec } from '../../api/schema'
+import { Field } from '../../ui'
+import { Select, TextArea } from '../../ui/fields'
+
+/** The names of the fields here, which show their own errors. */
+export const SETTINGS = [
+  'build',
+  'patch',
+  'start_command',
+  'before_live_command',
+  'port',
+  'health_path',
+  'health_timeout_seconds',
+  'memory_mb',
+  'cpu_milli',
+]
+
+type Props = { settings?: Partial<AppSettings>; error: unknown; builds: boolean }
+
+/** How an app is built and run. `settingsOf` reads what was written. */
+export function AppFields({ settings = {}, error, builds }: Props) {
+  const cores = settings.cpu_milli ? settings.cpu_milli / 1000 : undefined
+  return (
+    <>
+      {builds && <Build build={settings.build ?? { method: 'auto' }} error={error} />}
+      {builds && (
+        <TextArea
+          label="Patch"
+          name="patch"
+          defaultValue={settings.patch ?? ''}
+          hint="The text of a git diff. It changes the code before each build. Do not put secrets in it."
+          error={error}
+        />
+      )}
+      <Field
+        label="Start command"
+        name="start_command"
+        defaultValue={settings.start_command ?? ''}
+        hint="Empty means the one that the build finds."
+        error={error}
+      />
+      <Field
+        label="Command before going live"
+        name="before_live_command"
+        defaultValue={settings.before_live_command ?? ''}
+        hint="Runs once in each new version, such as database migrations. If it fails, the old version stays. While automatic deploys are paused, new versions stop before it."
+        error={error}
+      />
+      <Field
+        label="Port"
+        name="port"
+        type="number"
+        min={1}
+        max={65535}
+        defaultValue={settings.port ?? ''}
+        hint="Also given to the app as PORT. Empty means the one of the image, or 8080."
+        error={error}
+      />
+      <Field
+        label="Health check path"
+        name="health_path"
+        required
+        defaultValue={settings.health_path ?? '/'}
+        hint="A deploy goes live when this address answers without a server error."
+        error={error}
+      />
+      <Field
+        label="Seconds to wait for the health check"
+        name="health_timeout_seconds"
+        type="number"
+        required
+        min={1}
+        max={3600}
+        defaultValue={settings.health_timeout_seconds ?? 60}
+        error={error}
+      />
+      <Field
+        label="Memory in MB"
+        name="memory_mb"
+        type="number"
+        required
+        min={16}
+        defaultValue={settings.memory_mb ?? 512}
+        hint="An app that uses more is restarted."
+        error={error}
+      />
+      <Field
+        label="Processor cores"
+        name="cpu_milli"
+        type="number"
+        min={0.01}
+        step="any"
+        defaultValue={cores ?? ''}
+        hint="Such as 0.5. Empty means no limit."
+        error={error}
+      />
+    </>
+  )
+}
+
+function Build({ build, error }: { build: AppSettings['build'] & object; error: unknown }) {
+  const [method, setMethod] = useState<string>(build.method)
+  const path = 'path' in build ? build.path : 'dir' in build ? build.dir : ''
+  return (
+    <>
+      <Select
+        label="How to build"
+        name="method"
+        value={method}
+        onChange={(event) => setMethod(event.target.value)}
+      >
+        <option value="auto">Find out by itself</option>
+        <option value="dockerfile">Dockerfile</option>
+        <option value="railpack">Railpack</option>
+        <option value="static">Finished files, without a build</option>
+      </Select>
+      {method === 'dockerfile' && (
+        <Field
+          key="dockerfile"
+          label="Path of the Dockerfile"
+          name="build"
+          required
+          defaultValue={(build.method === method && path) || 'Dockerfile'}
+          error={error}
+        />
+      )}
+      {method === 'static' && (
+        <Field
+          key="static"
+          label="Folder with the files"
+          name="build"
+          required
+          defaultValue={(build.method === method && path) || 'dist'}
+          error={error}
+        />
+      )}
+    </>
+  )
+}
+
+type GitProps = { source?: SourceSpec; error: unknown; branches?: string[] }
+
+export function GitFields({ source, error, branches = [] }: GitProps) {
+  return (
+    <>
+      <Field
+        label="Branch"
+        name="branch"
+        list="branches"
+        autoCapitalize="none"
+        defaultValue={source?.branch ?? ''}
+        hint="Empty means the main branch of the repository."
+        error={error}
+      />
+      <datalist id="branches">
+        {branches.map((branch) => (
+          <option key={branch} value={branch}>
+            {branch}
+          </option>
+        ))}
+      </datalist>
+      <Field
+        label="Folder of the app"
+        name="root_dir"
+        autoCapitalize="none"
+        defaultValue={source?.root_dir ?? ''}
+        hint="For a repository with several apps, such as apps/web."
+        error={error}
+      />
+    </>
+  )
+}

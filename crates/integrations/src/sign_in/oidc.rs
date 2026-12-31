@@ -6,13 +6,21 @@ use std::pin::Pin;
 
 use async_trait::async_trait;
 use openidconnect::{
-    AccessTokenHash, AsyncHttpClient, AuthorizationCode, ClientId, ClientSecret, CsrfToken,
-    DiscoveryError, HttpRequest, HttpResponse, IssuerUrl, Nonce, OAuth2TokenResponse,
-    PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, RequestTokenError, Scope, TokenResponse,
-    UserInfoError,
-    core::{CoreAuthenticationFlow, CoreClient, CoreProviderMetadata, CoreUserInfoClaims},
+    AccessTokenHash, AdditionalClaims, AsyncHttpClient, AuthorizationCode, Client, ClientId,
+    ClientSecret, CsrfToken, DiscoveryError, EmptyExtraTokenFields, EndpointNotSet, HttpRequest,
+    HttpResponse, IdTokenFields, IssuerUrl, Nonce, OAuth2TokenResponse, PkceCodeChallenge,
+    PkceCodeVerifier, RedirectUrl, RequestTokenError, Scope, StandardErrorResponse,
+    StandardTokenResponse, TokenResponse, UserInfoError,
+    core::{
+        CoreAuthDisplay, CoreAuthPrompt, CoreAuthenticationFlow, CoreErrorResponseType,
+        CoreGenderClaim, CoreJsonWebKey, CoreJweContentEncryptionAlgorithm,
+        CoreJwsSigningAlgorithm, CoreProviderMetadata, CoreRevocableToken,
+        CoreRevocationErrorResponse, CoreTokenIntrospectionResponse, CoreTokenType,
+        CoreUserInfoClaims,
+    },
 };
 use podnest_core::{Error, Result, Secret};
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 use super::{Callback, Kept, Profile, SignInProvider, SignInStart};
@@ -39,6 +47,53 @@ inventory::submit! {
         },
     }
 }
+
+/// Claims that are not part of the standard.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Extra {
+    /// Any value is read, because another provider could mean something else by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hd: Option<serde_json::Value>,
+}
+
+impl AdditionalClaims for Extra {}
+
+/// The library's `CoreClient`, but its ID tokens have `Extra`.
+type OidcClient<
+    AuthUrl = EndpointNotSet,
+    DeviceAuthUrl = EndpointNotSet,
+    IntrospectionUrl = EndpointNotSet,
+    RevocationUrl = EndpointNotSet,
+    TokenUrl = EndpointNotSet,
+    UserInfoUrl = EndpointNotSet,
+> = Client<
+    Extra,
+    CoreAuthDisplay,
+    CoreGenderClaim,
+    CoreJweContentEncryptionAlgorithm,
+    CoreJsonWebKey,
+    CoreAuthPrompt,
+    StandardErrorResponse<CoreErrorResponseType>,
+    StandardTokenResponse<
+        IdTokenFields<
+            Extra,
+            EmptyExtraTokenFields,
+            CoreGenderClaim,
+            CoreJweContentEncryptionAlgorithm,
+            CoreJwsSigningAlgorithm,
+        >,
+        CoreTokenType,
+    >,
+    CoreTokenIntrospectionResponse,
+    CoreRevocableToken,
+    CoreRevocationErrorResponse,
+    AuthUrl,
+    DeviceAuthUrl,
+    IntrospectionUrl,
+    RevocationUrl,
+    TokenUrl,
+    UserInfoUrl,
+>;
 
 pub(super) struct Oidc {
     http: Http,
@@ -113,7 +168,7 @@ impl<'c> AsyncHttpClient<'c> for Oidc {
 #[async_trait]
 impl SignInProvider for Oidc {
     async fn start(&self, redirect: &str) -> Result<SignInStart> {
-        let client = CoreClient::from_provider_metadata(
+        let client = OidcClient::from_provider_metadata(
             self.metadata().await?,
             self.client_id.clone(),
             Some(self.client_secret.clone()),
@@ -130,6 +185,10 @@ impl SignInProvider for Oidc {
             .add_scope(Scope::new("profile".into()))
             .set_pkce_challenge(challenge)
             .url();
+        // The dashboard opens it, and `javascript:` would run there.
+        if !matches!(url.scheme(), "https" | "http") {
+            return Err(self.http.error("names a login page that is not a web address."));
+        }
         Ok(SignInStart {
             url: url.into(),
             kept: Kept {
@@ -142,8 +201,19 @@ impl SignInProvider for Oidc {
     }
 
     async fn finish(&self, callback: &Callback) -> Result<Profile> {
+        Ok(self.finish_with_domain(callback).await?.0)
+    }
+}
+
+impl Oidc {
+    /// Does the work of `finish`. Also returns the claim `hd` of the checked ID token, which is
+    /// Google's name for the domain of a company's account.
+    pub(super) async fn finish_with_domain(
+        &self,
+        callback: &Callback,
+    ) -> Result<(Profile, Option<String>)> {
         let kept = callback.kept();
-        let client = CoreClient::from_provider_metadata(
+        let client = OidcClient::from_provider_metadata(
             self.metadata().await?,
             self.client_id.clone(),
             Some(self.client_secret.clone()),
@@ -176,6 +246,8 @@ impl SignInProvider for Oidc {
                 return Err(untrusted());
             }
         }
+        let hd = claims.additional_claims().hd.as_ref().and_then(|hd| hd.as_str());
+        let domain = hd.filter(|hd| !hd.is_empty()).map(str::to_owned);
         let mut profile = Profile {
             subject: claims.subject().to_string(),
             email: claims.email().map(|email| email.to_string()),
@@ -198,7 +270,7 @@ impl SignInProvider for Oidc {
             let name = info.name().and_then(|name| name.get(None)).map(|name| name.to_string());
             profile.name = name.or(profile.name);
         }
-        Ok(profile)
+        Ok((profile, domain))
     }
 }
 
@@ -304,6 +376,34 @@ mod tests {
 
     fn back(start: &SignInStart) -> Callback {
         Callback::new(Secret::from("c0de"), &start.kept.state, start.kept.clone()).unwrap()
+    }
+
+    /// The dashboard opens this address, so the wrong kind would run as a script in it. Whoever owns
+    /// a team chooses its provider.
+    #[tokio::test]
+    async fn a_login_page_that_is_a_script_is_refused() {
+        for page in ["javascript:alert(document.domain)//", "data:text/html,hi", "file:///etc"] {
+            let server = MockServer::start().await;
+            let about = json!({
+                "issuer": server.uri(),
+                "authorization_endpoint": page,
+                "token_endpoint": format!("{}/token", server.uri()),
+                "jwks_uri": format!("{}/keys", server.uri()),
+                "response_types_supported": ["code"],
+                "subject_types_supported": ["public"],
+                "id_token_signing_alg_values_supported": ["EdDSA"],
+            });
+            Mock::given(path("/.well-known/openid-configuration"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(about))
+                .mount(&server)
+                .await;
+            Mock::given(path("/keys"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "keys": [] })))
+                .mount(&server)
+                .await;
+            let start = oidc(&server).start(REDIRECT).await;
+            assert!(start.is_err(), "{}", start.unwrap().url);
+        }
     }
 
     #[tokio::test]

@@ -1,13 +1,14 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use podnest_core::{Clock, Error, Result, SecretBox, new_id};
+use podnest_core::{Clock, Error, Result, Secret, SecretBox, new_id};
 use podnest_db::{
     Db, WriteTx,
     entities::{plans, settings, undo_steps},
     kinds::PlanState,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        sea_query::Expr,
     },
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -37,14 +38,40 @@ pub trait Action: Serialize + DeserializeOwned + Send + Sync + 'static {
     /// Such as `projects.update`.
     const PERMISSION: &'static str;
     const RISK: Risk;
+    /// Whether an Owner may let an AI do this without approval, with the setting
+    /// `mcp.allowed_actions`. Only for a risky action that a person can take back. Never for one
+    /// that shows or changes a secret, decides what code runs, gives anyone access or changes what
+    /// an AI may do.
+    const AI_MAY_BE_ALLOWED: bool = false;
     type Output: Serialize + Send;
+
+    /// Only for an action whose risk depends on what it was given. It may be higher than `RISK`,
+    /// never lower.
+    fn risk(&self) -> Risk {
+        Self::RISK
+    }
 
     /// Where the change belongs. Decides who may make it.
     async fn target(&self, tx: &WriteTx) -> Result<Target>;
 
+    /// More permissions that this needs, each with where it is needed. An action that hands out
+    /// permissions names every one of them here, so that nobody gives away more than they have.
+    /// A name may be a pattern, such as `projects.*`.
+    ///
+    /// Undo and approving a plan check them again, so do not check them in a route instead.
+    async fn needs(&self, _tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        Ok(Vec::new())
+    }
+
     /// What would happen, without doing it. Also the place to refuse wrong input. The same state
     /// must give the same answer, because a plan is only carried out if nothing has changed.
     async fn preview(&self, tx: &WriteTx) -> Result<Change>;
+
+    /// New values that `preview` must not show, such as the one of an env var, each with a name for
+    /// it. Whoever may approve the plan can look at them first, which is recorded.
+    fn hidden(&self) -> Vec<(&'static str, Secret)> {
+        Vec::new()
+    }
 
     /// Makes the change. If it fails, everything it wrote is undone.
     ///
@@ -93,12 +120,8 @@ pub async fn run<A: Action>(cx: &Cx, actor: &Actor, action: A) -> Result<Outcome
 /// Shows what a change would do. Checks the permission, but writes nothing.
 pub async fn preview<A: Action>(cx: &Cx, actor: &Actor, action: A) -> Result<Change> {
     let tx = cx.db.begin_write().await?;
-    match check(cx, &tx, actor, &action).await {
-        Ok((_, change)) => Ok(change),
-        Err(Stop::Refused { error, .. } | Stop::Plan { error, .. } | Stop::Failed(error)) => {
-            Err(error)
-        }
-    }
+    let (_, change) = check(cx, &tx, actor, &action).await.map_err(Stop::into_error)?;
+    Ok(change)
 }
 
 /// Why a change did not happen, and what is written down about it.
@@ -118,6 +141,15 @@ pub(crate) enum Stop {
     Failed(Error),
 }
 
+impl Stop {
+    /// For a preview, which writes nothing down.
+    pub(crate) fn into_error(self) -> Error {
+        match self {
+            Self::Refused { error, .. } | Self::Plan { error, .. } | Self::Failed(error) => error,
+        }
+    }
+}
+
 impl<E: Into<Error>> From<E> for Stop {
     fn from(error: E) -> Self {
         Self::Failed(error.into())
@@ -135,6 +167,9 @@ pub(crate) async fn check(
     let target = action.find_target(tx).await?;
     let access = Access::load(&**tx, actor, cx.clock.now_ms()).await?;
     require(&access, entry.permission, entry.name, &target)?;
+    for (permission, target) in action.find_needs(tx).await? {
+        require(&access, &permission, entry.name, &target)?;
+    }
     let change = action.show(tx).await?;
     Ok((target, change))
 }
@@ -149,17 +184,16 @@ pub(crate) fn require(
     if access.allows(permission, target) {
         return Ok(());
     }
-    // Someone from another team must not learn that it exists.
+    let mut target = target.clone();
     let error = if access.sees_team(&target.team_id) {
         Error::Forbidden { permission: permission.to_owned() }
     } else {
+        // Someone from another team must not learn that it exists. Nor may they fill that team's
+        // audit log, so the record belongs to no team.
+        target.team_id.clear();
         Error::not_found(target.kind)
     };
-    Err(Stop::Refused {
-        event: format!("{event}.refused"),
-        target: Box::new(target.clone()),
-        error,
-    })
+    Err(Stop::Refused { event: format!("{event}.refused"), target: Box::new(target), error })
 }
 
 pub(crate) async fn needs_approval(
@@ -168,8 +202,12 @@ pub(crate) async fn needs_approval(
     action: &dyn AnyAction,
 ) -> Result<bool> {
     let entry = action.entry();
-    if actor.kind != ActorKind::Mcp || entry.risk == Risk::Safe {
+    if actor.kind != ActorKind::Mcp || action.actual_risk() == Risk::Safe {
         return Ok(false);
+    }
+    // Checked here too, because the setting may come from an older version or be written by hand.
+    if !entry.ai_may_be_allowed {
+        return Ok(true);
     }
     let setting = settings::Entity::find()
         .filter(settings::Column::Key.eq("mcp.allowed_actions"))
@@ -251,8 +289,12 @@ pub(crate) async fn settle<T>(
         Err(Stop::Plan { plan_id, state, error }) => {
             drop(tx);
             let tx = cx.db.begin_write().await?;
-            plans::ActiveModel { id: Set(plan_id), state: Set(state), ..Default::default() }
-                .update(&*tx)
+            // Someone else may have decided it in the meantime. Then that stands.
+            plans::Entity::update_many()
+                .col_expr(plans::Column::State, Expr::value(state))
+                .filter(plans::Column::Id.eq(plan_id))
+                .filter(plans::Column::State.eq(PlanState::Waiting))
+                .exec(&*tx)
                 .await?;
             tx.commit().await?;
             Err(error)

@@ -1,0 +1,255 @@
+//! Brings Docker and Caddy back to what the database says, after a crash, a reboot, or a person
+//! who removed something by hand. The database is always right.
+
+mod crashes;
+mod start;
+mod tell;
+
+use std::collections::{HashMap, HashSet};
+
+use futures_util::future::join_all;
+use podnest_actions::areas::{
+    deploys::{RUNNING, is_stopped},
+    servers::{OFFLINE, WAITING},
+    services::Found,
+};
+use podnest_core::Result;
+use podnest_db::{
+    entities::{deploys, environments, jobs, servers, services},
+    kinds::{DeployState, JobState},
+    queue::JobKind,
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    },
+};
+
+use crate::{
+    Engine, compose, deploy,
+    host::ENVIRONMENT,
+    sites::live,
+    work::{Every, Handler},
+};
+
+pub use crashes::look_for_crashes;
+pub use start::{Machine, after_start, may_build};
+
+/// What repair remembers while engine runs.
+#[derive(Default)]
+pub struct Memory {
+    start: start::Start,
+    /// By the ID of the deploy.
+    crashes: tokio::sync::Mutex<HashMap<String, crashes::Seen>>,
+}
+
+/// Whether nobody can say how the apps of a server are: it does not answer, or never did.
+fn away(server: &servers::Model) -> bool {
+    [WAITING, OFFLINE].contains(&&*server.status)
+}
+
+/// What repair had to do. Empty means that everything was right.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RepairReport {
+    /// Live containers that were missing.
+    pub started: Vec<String>,
+    /// Containers that run without a reason. They sleep in a moment.
+    pub stopped: Vec<String>,
+    /// Containers that belong to nothing.
+    pub removed: Vec<String>,
+    /// Deploys that nobody works on any more.
+    pub failed: Vec<String>,
+}
+
+inventory::submit! {
+    Every { name: "repair", seconds: 60, run: |engine| Box::pin(async move { repair(&engine).await.map(drop) }) }
+}
+
+inventory::submit! {
+    Handler {
+        kind: JobKind::Update,
+        name: "repair",
+        run: |engine, job, _| Box::pin(async move {
+            repair_server(&engine, &job.server_id).await?;
+            compose::repair_server(&engine, &job.server_id).await
+        }),
+    }
+}
+
+inventory::submit! {
+    // For changes that only move addresses, such as a new domain.
+    Handler {
+        kind: JobKind::Update,
+        name: "routes.apply",
+        run: |engine, job, _| Box::pin(async move {
+            // The job itself always runs here, but the app's Caddy is on the app's server.
+            let service = job.payload["service_id"].as_str().unwrap_or_default();
+            let service = services::Entity::find_by_id(service).one(engine.cx.db.read()).await?;
+            let server = service.map_or(job.server_id, |service| service.server_id);
+            engine.apply_routes(&server).await
+        }),
+    }
+}
+
+/// Repairs every server. One that cannot be reached does not keep the others waiting.
+pub async fn repair(engine: &Engine) -> Result<RepairReport> {
+    // One without an answer is repaired when it is back, and a new one after its first check.
+    let there = servers::Entity::find()
+        .filter(servers::Column::Status.is_not_in([WAITING, OFFLINE]))
+        .all(engine.cx.db.read())
+        .await?;
+    let mut all = RepairReport::default();
+    let mut problem = None;
+    for result in join_all(there.iter().map(|server| repair_server(engine, &server.id))).await {
+        match result {
+            Ok(report) => {
+                all.started.extend(report.started);
+                all.stopped.extend(report.stopped);
+                all.removed.extend(report.removed);
+                all.failed.extend(report.failed);
+            }
+            Err(error) => problem = Some(error),
+        }
+    }
+    problem.map_or(Ok(all), Err)
+}
+
+pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairReport> {
+    let db = engine.cx.db.read();
+    let host = engine.host(server_id).await?;
+    let mut report =
+        RepairReport { failed: give_up(engine, server_id).await?, ..Default::default() };
+
+    // The containers first, so that one that goes live in the meantime is not taken for an old one.
+    let all = host.list().await?;
+    deploy::end_forgotten(engine, &*host, &all).await?;
+    let containers: HashMap<String, _> = all
+        .into_iter()
+        // Other areas look after their own.
+        .filter(|state| state.labels.contains_key(deploy::DEPLOY))
+        .map(|state| (state.name.clone(), state))
+        .collect();
+    let live = live(engine, server_id).await?;
+    let mut keep = HashSet::new();
+    for (service, row) in &live {
+        keep.insert(row.id.as_str());
+        let there = containers.get(&row.id).is_some_and(|state| state.running || state.restarting);
+        if there {
+            continue;
+        }
+        // A person may have switched since the list was made.
+        let found = Found::find_active(db, &service.id).await?;
+        if found.service.live_deploy_id.as_ref() != Some(&row.id)
+            || is_stopped(db, &service.id).await?
+        {
+            continue;
+        }
+        match deploy::start(engine, &found, row).await {
+            Ok(()) => report.started.push(row.id.clone()),
+            // The other sites still need their repair.
+            Err(error) => tracing::error!("{} is live but cannot start: {error}", row.id),
+        }
+    }
+
+    let names: Vec<&str> = containers.keys().map(String::as_str).collect();
+    let rows = deploys::Entity::find().filter(deploys::Column::Id.is_in(names)).all(db).await?;
+    let known = environments::Entity::find().all(db).await?;
+    let environments: HashSet<String> = known.into_iter().map(|known| known.id).collect();
+    let rows: HashMap<&str, &deploys::Model> = rows.iter().map(|row| (&*row.id, row)).collect();
+    for (name, state) in &containers {
+        if keep.contains(name.as_str()) {
+            continue;
+        }
+        match rows.get(name.as_str()) {
+            Some(row) if RUNNING.contains(&row.state) => {}
+            Some(row) if row.state == DeployState::Ready => {
+                let awake = state.running || state.restarting;
+                if awake && stop_later(engine, row).await? {
+                    report.stopped.push(name.clone());
+                }
+            }
+            // One of an environment nobody knows is not ours to remove: the database may be an
+            // older copy, or another install may use the same Docker.
+            None if !environments.contains(state.labels.get(ENVIRONMENT).unwrap_or(name)) => {
+                tracing::warn!("the container {name} is not in the database, so it is left alone");
+            }
+            _ => {
+                host.remove(name).await?;
+                report.removed.push(name.clone());
+            }
+        }
+    }
+
+    // Caddy forgets the networks when its container is made again.
+    let caddy = engine.caddy(server_id).await?;
+    let in_use: HashSet<&str> = live.iter().map(|(s, _)| &*s.environment_id).collect();
+    for id in in_use {
+        if let Err(error) = caddy.join(id).await {
+            tracing::error!("Caddy cannot reach the environment {id}: {error}");
+        }
+    }
+    engine.apply_routes(server_id).await?;
+    if report != RepairReport::default() {
+        tracing::warn!("repaired: {report:?}");
+    }
+    Ok(report)
+}
+
+/// Lets an old version finish its requests, unless a job already decides about it.
+async fn stop_later(engine: &Engine, row: &deploys::Model) -> Result<bool> {
+    let group = podnest_actions::areas::deploys::switch_group(&row.service_id);
+    let tx = engine.cx.db.begin_write().await?;
+    let decided = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.eq(group))
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+        .all(&*tx)
+        .await?
+        .iter()
+        .any(|job| job.payload.0["deploy_id"] == *row.id);
+    let service = services::Entity::find_by_id(&row.service_id).one(&*tx).await?;
+    let Some(service) = service.filter(|_| !decided) else { return Ok(false) };
+    let live = service.live_deploy_id.as_ref() == Some(&row.id)
+        && service.deleted_at.is_none()
+        && !is_stopped(&*tx, &service.id).await?;
+    if live {
+        return Ok(false);
+    }
+    // In the bin, there is no other version that could take over.
+    let after = if service.deleted_at.is_some() { 0 } else { deploy::GRACE_MS };
+    deploy::sleep_later(engine, &tx, &service, &row.id, after).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// Deploys whose job the queue gave up, because it was interrupted too often.
+async fn give_up(engine: &Engine, server_id: &str) -> Result<Vec<String>> {
+    let db = engine.cx.db.read();
+    let open =
+        deploys::Entity::find().filter(deploys::Column::State.is_in(RUNNING)).all(db).await?;
+    let mut failed = Vec::new();
+    for row in open {
+        let tx = engine.cx.db.begin_write().await?;
+        let row = deploys::Entity::find_by_id(&row.id).one(&*tx).await?;
+        let Some(row) = row.filter(|row| RUNNING.contains(&row.state)) else { continue };
+        let service = services::Entity::find_by_id(&row.service_id).one(&*tx).await?;
+        if service.is_none_or(|service| service.server_id != server_id) {
+            continue;
+        }
+        // One-click services start with a job of another kind.
+        let jobs = jobs::Entity::find()
+            .filter(jobs::Column::Kind.is_in([JobKind::Deploy, JobKind::Update]))
+            .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+            .all(&*tx)
+            .await?;
+        if jobs.iter().any(|job| job.payload.0["deploy_id"] == *row.id) {
+            continue;
+        }
+        failed.push(row.id.clone());
+        let step = row.state;
+        let mut row = row.into_active_model();
+        row.state = Set(DeployState::Failed);
+        row.failed_step = Set(Some(step));
+        row.reason = Set(Some("It was interrupted twice, so it was stopped.".to_owned()));
+        row.update(&*tx).await?;
+        tx.commit().await?;
+    }
+    Ok(failed)
+}

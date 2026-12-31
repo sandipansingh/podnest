@@ -1,7 +1,7 @@
 name: check
 
-# Test minutes are limited while the repository is private, so a pull request runs only the quick
-# checks. Everything runs on the batch branches that go into main. See "Merging" in docs/areas.md.
+# GitHub runs only some jobs at once, so a pull request runs only the quick checks. Everything runs
+# on the batch branches that go into main. See "Merging" in docs/areas.md.
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
@@ -21,11 +21,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           check-latest: true
@@ -33,25 +33,35 @@ jobs:
         if: hashFiles('dashboard/package-lock.json') != ''
       - run: make quick BASE="$BASE"
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          # The branch it goes into, as merged here. The base in the event can be older, and then other
+          # people's merged changes look like this pull request's own.
+          BASE: HEAD^1
           PR_TITLE: ${{ github.event.pull_request.title }}
+          # Shared files are a note here, and an error on the batch that goes into main.
+          SHARED: ${{ startsWith(github.head_ref, 'batch/') && 'stop' || 'note' }}
 
   full:
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v6
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           check-latest: true
       - run: npm --prefix dashboard ci
         if: hashFiles('dashboard/package-lock.json') != ''
+      - run: npm --prefix tests/e2e ci
       - run: make check
       # Needs ghcr.io, which the threads' own machines cannot reach, so it is left out of make check.
       - run: scripts/test.sh -p podnest-engine --test build -- --ignored builds_node
+      # The same for docker.dragonflydb.io, and libSQL is on ghcr.io.
+      - run: scripts/test.sh -p podnest-integrations dragonfly -- --ignored
+      - run: scripts/test.sh -p podnest-integrations libsql -- --ignored
+      - run: scripts/test.sh -p podnest-actions compose_export -- --ignored
+      - run: cd tests/e2e && npx playwright install --with-deps chromium
       - run: make e2e

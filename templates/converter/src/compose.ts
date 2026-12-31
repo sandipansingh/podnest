@@ -51,6 +51,10 @@ function source(value: string): string {
 const target = (port: any): number =>
   Number(typeof port === "object" ? port.target : String(port).split("/")[0].split(":").pop());
 
+// MinIO removed its images from Docker Hub. This community fork is the one Coolify's own MinIO
+// template uses.
+const REMOVED: [RegExp, string][] = [[/^(docker\.io\/)?minio\/minio([:@].*)?$/, "pgsty/minio:RELEASE.2026-06-18T00-00-00Z"]];
+
 export function clean(doc: any, web: Route[], oneTime: Set<string> = new Set()): string[] {
   const needs = new Set<string>();
   delete doc.version;
@@ -64,6 +68,7 @@ export function clean(doc: any, web: Route[], oneTime: Set<string> = new Set()):
       delete service.build;
     }
     delete service.container_name;
+    for (const [gone, instead] of REMOVED) service.image &&= String(service.image).replace(gone, instead);
     delete service.exclude_from_hc;
     delete service.networks;
 
@@ -84,7 +89,7 @@ export function clean(doc: any, web: Route[], oneTime: Set<string> = new Set()):
       service.volumes = service.volumes.map((volume: any) => {
         const from = typeof volume === "string" ? (volume.includes(":") ? volume.split(":")[0] : "") : volume.source ?? "";
         if (from.includes("docker.sock")) needs.add("docker_socket");
-        else if (from.startsWith("/") && !["/etc/localtime", "/etc/timezone"].includes(from)) needs.add("host_path");
+        else if (from.startsWith("/") && !["/etc/localtime", "/etc/timezone", "/dev/urandom", "/dev/random"].includes(from)) needs.add("host_path");
         if (!from) return volume;
         // Coolify creates named volumes by itself; compose wants them declared.
         const named = typeof volume === "string" ? /^[\w-][\w.-]*$/.test(from) : volume.type !== "bind" && /^[\w-][\w.-]*$/.test(from);
