@@ -4,6 +4,7 @@
 //! They belong to the service and not to one of its domains, so that no address is a way around
 //! them.
 
+mod bots;
 pub mod certificates;
 mod check;
 mod redirects;
@@ -25,6 +26,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+pub use bots::Bots;
 pub use redirects::Redirect;
 
 use crate::{
@@ -43,6 +45,8 @@ pub const MAINTENANCE: &str = "maintenance";
 pub const SERVER_ERRORS: &str = "5xx";
 
 const MOST_REDIRECTS: usize = 200;
+/// Every request is compared with each of them.
+const MOST_BOTS: usize = 100;
 const MOST_ADDRESSES: usize = 500;
 /// All pages are in Caddy's settings, which stay in its memory.
 const LONGEST_PAGE: usize = 64 * 1024;
@@ -65,6 +69,7 @@ pub struct Rules {
     pub redirects: Vec<Redirect>,
     /// Texts get smaller on their way to visitors.
     pub compress: bool,
+    pub bots: Bots,
     pub login: Option<Login>,
 }
 
@@ -113,6 +118,8 @@ pub struct Shown {
     pub redirects: Vec<Redirect>,
     #[serde(default)]
     pub compress: bool,
+    #[serde(default)]
+    pub bots: Bots,
     pub login: Option<ShownLogin>,
 }
 
@@ -144,6 +151,9 @@ impl Shown {
         if self.compress {
             all["compress"] = json!(true);
         }
+        if self.bots != Bots::default() {
+            all["bots"] = json!(self.bots);
+        }
         all
     }
 
@@ -156,9 +166,20 @@ impl Shown {
             headers,
             redirects,
             compress,
+            bots,
             login: _,
         } = self;
-        Rules { maintenance, pages, allow_ips, block_ips, headers, redirects, compress, login }
+        Rules {
+            maintenance,
+            pages,
+            allow_ips,
+            block_ips,
+            headers,
+            redirects,
+            compress,
+            bots,
+            login,
+        }
     }
 }
 
@@ -241,6 +262,7 @@ pub async fn copy(cx: &Cx, tx: &WriteTx, from: &str, to: &str) -> Result<()> {
         let more = own.block_ips.into_iter().filter(|ip| !rules.block_ips.contains(ip));
         let more: Vec<_> = more.collect();
         rules.block_ips.extend(more);
+        rules.bots = rules.bots.and(own.bots);
     }
     save(cx, tx, to, rules).await
 }
@@ -269,11 +291,20 @@ async fn save(cx: &Cx, tx: &WriteTx, service_id: &str, rules: Rules) -> Result<(
 }
 
 fn show(rules: Rules) -> Shown {
-    let Rules { maintenance, pages, allow_ips, block_ips, headers, redirects, compress, login } =
-        rules;
+    let Rules {
+        maintenance,
+        pages,
+        allow_ips,
+        block_ips,
+        headers,
+        redirects,
+        compress,
+        bots,
+        login,
+    } = rules;
     let login =
         login.map(|login| ShownLogin { version: login.version(), username: login.username });
-    Shown { maintenance, pages, allow_ips, block_ips, headers, redirects, compress, login }
+    Shown { maintenance, pages, allow_ips, block_ips, headers, redirects, compress, bots, login }
 }
 
 /// Changes the rules of a service. What is `None` stays, and a list replaces the whole list.
@@ -289,6 +320,8 @@ pub struct ChangeSiteRules {
     pub redirects: Option<Vec<Redirect>>,
     #[serde(default)]
     pub compress: Option<bool>,
+    #[serde(default)]
+    pub bots: Option<Bots>,
     /// `Some(None)` lets people in without a password.
     #[serde(default, deserialize_with = "or_null", skip_serializing_if = "Option::is_none")]
     pub login: Option<Option<Login>>,
@@ -312,6 +345,7 @@ impl ChangeSiteRules {
             headers: None,
             redirects: None,
             compress: None,
+            bots: None,
             login: None,
         }
     }
@@ -346,6 +380,10 @@ impl ChangeSiteRules {
                 None => now.redirects,
             },
             compress: self.compress.unwrap_or(now.compress),
+            bots: match &self.bots {
+                Some(new) => new.check()?,
+                None => now.bots,
+            },
             login: self.login.clone().unwrap_or(now.login),
         })
     }
@@ -411,7 +449,12 @@ impl Action for ChangeSiteRules {
                  help to guess the secret.",
             );
         }
+        if after.bots.opens(&before.bots) {
+            warnings.push("Some bots, paths or break-in tries are no longer blocked.");
+        }
         let mut warnings: Vec<_> = warnings.into_iter().map(str::to_owned).collect();
+        let closed = after.bots.paths.iter().filter(|path| !before.bots.paths.contains(path));
+        warnings.extend(closed.map(|path| format!("Nobody gets to {path}, not even people.")));
         let new = after.redirects.iter().filter(|new| !before.redirects.contains(new));
         let away: BTreeSet<_> = new.filter_map(Redirect::other_host).collect();
         let away = away.into_iter().filter(|host| !hosts.contains(host));
@@ -455,6 +498,7 @@ impl Action for ChangeSiteRules {
             headers: self.headers.as_ref().map(|_| before.headers),
             redirects: self.redirects.as_ref().map(|_| before.redirects),
             compress: self.compress.map(|_| before.compress),
+            bots: self.bots.as_ref().map(|_| before.bots),
             login: self.login.as_ref().map(|_| before.login),
         };
         let undo = if lost {

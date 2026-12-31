@@ -22,6 +22,7 @@ pub mod log_export;
 pub mod monitoring;
 pub mod moves;
 pub mod network;
+pub mod old_logs;
 mod patches;
 pub mod previews;
 pub mod purge;

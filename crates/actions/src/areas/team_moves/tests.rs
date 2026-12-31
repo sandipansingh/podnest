@@ -28,9 +28,12 @@ use crate::{
         deploys::{CreateDeploy, DeployEnv, EnvValue, seal_env},
         env_vars::{CreateEnvVar, DatabasePart, FromDatabase},
         git::{Pushed, received},
-        pending_changes,
+        old_logs, pending_changes,
         projects::{CreateProject, RenameProject},
         services::{CreateService, Found as Service, SourceSpec},
+        templates::{
+            CreateTeamTemplate, InstallTemplate, TeamTemplateContent, UpdateTemplateService,
+        },
     },
     run,
     testing::Team,
@@ -1449,6 +1452,94 @@ async fn a_sealed_text_in_a_plain_setting_stops_the_move() {
         let sealed = all.cx.secrets.seal(b"nobody knows", "settings:new_thing").unwrap();
         all.setting(format!("new_thing:dep_1:{}", all.app), json!(sealed)).await;
         all.blocked("is secret").await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn older_logs_of_the_old_team_are_gone() {
+    both(|db| async move {
+        let all = Agency::new(db.clone()).await;
+        for (service, clears) in [(&all.app, 2), (&all.database, 0)] {
+            let keep = json!({ "on": true, "days": 7, "since": 5, "clears": clears });
+            all.setting(format!("old_logs:{service}"), keep).await;
+        }
+        all.free().await;
+        let look = all.look().await;
+        assert!(look.stays.iter().any(|one| one.contains("older logs")), "{look:?}");
+        all.go(all.away()).await;
+        for (service, clears) in [(&all.app, 3), (&all.database, 1)] {
+            let keep = old_logs::of(db.read(), service).await.unwrap().unwrap();
+            assert_eq!((keep.on, keep.clears, keep.since), (true, clears, all.cx.clock.now_ms()));
+        }
+        // `engine` deletes the files.
+        let waiting = jobs::Entity::find().all(db.read()).await.unwrap();
+        let clear = waiting.iter().filter(|job| job.payload.0["handler"] == old_logs::CLEAR);
+        let mut ids: Vec<_> = clear.map(|job| job.payload.0["service_id"].clone()).collect();
+        ids.sort_by_key(ToString::to_string);
+        let mut own = [json!(all.app), json!(all.database)];
+        own.sort_by_key(ToString::to_string);
+        assert_eq!(ids, own);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_service_made_from_a_template_of_the_old_team_forgets_it() {
+    both(|db| async move {
+        let all = Agency::new(db.clone()).await;
+        let content = TeamTemplateContent {
+            name: "Agency stack".into(),
+            compose: "services:\n  web:\n    image: nginx:1\n".into(),
+            ..Default::default()
+        };
+        let template = all.go(CreateTeamTemplate::new(&all.team.id, content)).await.0.id;
+        let install = InstallTemplate::new(&all.cx, &template, &all.production, "stack");
+        let stack = all.go(install).await.0.id;
+        all.finish_jobs().await;
+        // Nothing of it runs yet, so no deploy is going on.
+        all.save(async |tx| {
+            let rows = deploys::Entity::update_many()
+                .col_expr(deploys::Column::State, Expr::value(DeployState::Ready))
+                .filter(deploys::Column::ServiceId.eq(&stack));
+            rows.exec(&**tx).await.unwrap();
+        })
+        .await;
+
+        all.free().await;
+        let look = all.look().await;
+        assert!(look.stays.iter().any(|one| one.contains("template of this team")), "{look:?}");
+        all.go(all.away()).await;
+        assert!(!all.service(&stack).await.settings.0.to_string().contains(&template));
+        let update = UpdateTemplateService::new(&all.cx, &stack);
+        let refused = run(&all.cx, &all.boss, update).await.err().unwrap();
+        assert!(refused.public_message().contains("no updates"), "{refused}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_team_that_requires_codes_takes_nothing_from_somebody_without_them() {
+    both(|db| async move {
+        let all = Agency::new(db.clone()).await;
+        all.free().await;
+        for (team, other) in [(&all.client.id, &all.team.id), (&all.team.id, &all.client.id)] {
+            all.setting(format!("two_factor.required:{team}"), json!(true)).await;
+            let prepare =
+                PrepareMove { project_id: all.project.clone(), team_id: all.client.id.clone() };
+            assert_eq!(run(&all.cx, &all.boss, prepare).await.err().unwrap().code(), "not_found");
+            assert_eq!(all.refused(&all.boss).await.0, "not_found", "{team} {other}");
+            assert!(look(&all.cx, &all.boss, &all.away()).await.is_err());
+            all.save(async |tx| {
+                settings::Entity::delete_many()
+                    .filter(settings::Column::Key.starts_with("two_factor.required:"))
+                    .exec(&**tx)
+                    .await
+                    .unwrap();
+            })
+            .await;
+        }
+        all.go(all.away()).await;
     })
     .await;
 }

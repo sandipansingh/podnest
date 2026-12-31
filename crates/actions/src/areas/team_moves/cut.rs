@@ -16,12 +16,47 @@ use podnest_db::{
 };
 
 use super::found::{CUT_KEYS, Found};
-use crate::{Cx, areas::backups::service_removed};
+use crate::{
+    Cx,
+    areas::{backups::service_removed, old_logs},
+};
+
+/// Looks like the ID of a team's own template, and there is none with it.
+pub(super) const GONE: &str = "otpl_gone";
 
 pub(super) async fn all(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<()> {
     connections(tx, found).await?;
     backups(cx, tx, found).await?;
     access(tx, found).await?;
+    older_logs(cx, tx, found).await?;
+    templates(tx, found).await
+}
+
+/// They can hold what the old team worked with. Whoever has the right may read all of them.
+async fn older_logs(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<()> {
+    for id in found.service_ids() {
+        if let Some(keep) = old_logs::of(&**tx, &id).await? {
+            old_logs::clear(cx, tx, &id, keep).await?;
+        }
+    }
+    Ok(())
+}
+
+/// What was installed from a template of the old team goes on as if that was deleted. It gets no
+/// updates, also not when the project comes back.
+async fn templates(tx: &WriteTx, found: &Found) -> Result<()> {
+    for service in found.from_own_templates() {
+        let mut settings = service.settings.0.clone();
+        // What `CUT_KEYS` names is gone by now.
+        for key in CUT_KEYS {
+            settings.as_object_mut().map(|fields| fields.remove(key));
+        }
+        settings["template"] = GONE.into();
+        let id = Set(service.id.clone());
+        services::ActiveModel { id, settings: Set(Json(settings)), ..Default::default() }
+            .update(&**tx)
+            .await?;
+    }
     Ok(())
 }
 

@@ -93,12 +93,12 @@ test('the list says what to change and what is cleaned up first', async ({ page,
   look.blockers = []
   await expect(form).toContainText('2 earlier versions are removed')
   await picture(page, 'clean-up')
-  await form.getByRole('button', { name: 'Clean up' }).click()
+  await form.getByRole('button', { name: 'Remove and clean up' }).click()
   await expect(form.getByRole('button', { name: 'Cleaning up' })).toBeDisabled()
   look.preparing = false
   look.problem = 'The server "box" does not answer.'
   await expect(form).toContainText('The last clean-up failed')
-  await form.getByRole('button', { name: 'Clean up' }).click()
+  await form.getByRole('button', { name: 'Remove and clean up' }).click()
   look.preparing = false
   look.problem = null
   look.prepare = null

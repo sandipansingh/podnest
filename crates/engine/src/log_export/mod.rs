@@ -13,7 +13,7 @@
 //!
 //! While no service has a target, only one small question to the database is left.
 
-mod follow;
+pub(crate) mod follow;
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},

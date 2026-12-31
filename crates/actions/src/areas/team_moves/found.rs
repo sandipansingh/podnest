@@ -14,7 +14,7 @@ use podnest_db::{
         previews, projects, servers, service_servers, service_tags, services, settings, sources,
         tags, volumes,
     },
-    kinds::{EnvironmentKind, JobState, SourceKind, VolumeKind},
+    kinds::{EnvironmentKind, JobState, ServiceKind, SourceKind, VolumeKind},
     queue::JobKind,
     sea_orm::{
         ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -22,9 +22,9 @@ use podnest_db::{
 };
 use serde_json::Value;
 
-use super::group;
+use super::{cut::GONE, group};
 use crate::{
-    areas::{deploys::RUNNING, gpu, ports},
+    areas::{deploys::RUNNING, gpu, ports, templates},
     instance_team,
 };
 
@@ -516,6 +516,15 @@ impl Found {
         }
     }
 
+    /// The services that were installed from a template that a team made itself.
+    pub fn from_own_templates(&self) -> impl Iterator<Item = &services::Model> {
+        self.services.iter().filter(|one| {
+            let template = one.settings.0["template"].as_str();
+            one.kind == ServiceKind::Template
+                && template.is_some_and(|id| templates::is_own(id) && id != GONE)
+        })
+    }
+
     pub fn settings_to_cut(&self) -> impl Iterator<Item = &settings::Model> {
         let all = self.settings.iter();
         all.filter(|(name, _, _)| CUT_SETTINGS.contains(&kind_of(name))).map(|(_, _, row)| row)
@@ -561,6 +570,17 @@ impl Found {
                 "The new team has to choose the source again for {}.",
                 without_source.join(", ")
             ));
+        }
+
+        let made: Vec<_> = self.from_own_templates().map(|one| self.name_of(&one.id)).collect();
+        if !made.is_empty() {
+            all.push(format!(
+                "{} came from a template of this team, and gets no more updates from it.",
+                made.join(", ")
+            ));
+        }
+        if self.settings.iter().any(|(name, _, _)| name == "old_logs") {
+            all.push("The older logs that Podnest saved are deleted for good.".to_owned());
         }
 
         let backups =
@@ -663,8 +683,8 @@ impl Found {
             "People of the old team may still know passwords and env vars of this project. Change \
              them after the move."
                 .to_owned(),
-            "Nothing deploys by itself after the move. With its next deploy, an app gets the \
-             shared env vars of the new team, so look at where its code comes from first."
+            "Nothing deploys by itself after the move. The next deploy uses the shared env vars \
+             of the new team."
                 .to_owned(),
             "The domains, the request logs and the numbers of visitors go along.".to_owned(),
             "Undo moves the project back, but not what it lost on the way.".to_owned(),

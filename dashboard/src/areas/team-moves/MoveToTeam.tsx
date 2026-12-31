@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router'
 import { Check, LoaderCircle, TriangleAlert, Users } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { useCan } from '../../api/access'
@@ -9,9 +10,9 @@ import { offerUndo } from '../../ui/changes'
 import { focus, Select } from '../../ui/fields'
 import { List, Row } from '../../ui/Table'
 import { Window } from '../../ui/Window'
-import { useRefresh } from '../projects/data'
+import { useRefresh, useServices } from '../projects/data'
 import { useTeams } from '../teams/data'
-import { cleanUp } from './words'
+import { cleanUp, withLinks } from './words'
 
 type Team = { id: string; name: string }
 
@@ -94,7 +95,7 @@ function MoveWindow({ project, teams, close }: WindowProps) {
           </option>
         ))}
       </Select>
-      <Load query={look}>{(found) => <Found look={found} />}</Load>
+      <Load query={look}>{(found) => <Found look={found} project={project} />}</Load>
       <Problem error={prepare.error ?? move.error} />
       <div className="flex flex-wrap justify-end gap-2">
         <Button look="plain" onClick={close}>
@@ -107,7 +108,11 @@ function MoveWindow({ project, teams, close }: WindowProps) {
             onClick={() => prepare.mutate({ params, body })}
           >
             {data.preparing && <LoaderCircle size={16} className="motion-safe:animate-spin" />}
-            {data.preparing ? 'Cleaning up' : 'Clean up'}
+            {data.preparing
+              ? 'Cleaning up'
+              : data.prepare?.versions
+                ? 'Remove and clean up'
+                : 'Clean up'}
           </Button>
         ) : (
           <Button
@@ -123,7 +128,8 @@ function MoveWindow({ project, teams, close }: WindowProps) {
 }
 
 /** What stands in the way first, then what to know. */
-function Found({ look }: { look: TeamMove }) {
+function Found({ look, project }: { look: TeamMove; project: Project }) {
+  const services = useServices(project.id).data ?? []
   const { blockers, prepare, problem, stays, warnings } = look
   return (
     <div className="flex max-h-[55vh] flex-col gap-4 overflow-y-auto" aria-live="polite">
@@ -131,7 +137,9 @@ function Found({ look }: { look: TeamMove }) {
         <Part
           title="Change this first"
           icon={<TriangleAlert size={16} className="shrink-0 text-failed" />}
-          items={blockers}
+          items={blockers.map((text) => (
+            <Linked key={text} parts={withLinks(text, project.id, services)} />
+          ))}
         />
       )}
       {blockers.length === 0 && prepare && (
@@ -153,27 +161,48 @@ function Found({ look }: { look: TeamMove }) {
           Ready to move
         </p>
       )}
-      {stays.length > 0 && <Part title="Stays with the old team, or ends" items={stays} />}
-      <Part title="Good to know" items={warnings} />
+      {stays.length > 0 && <Part muted title="Stays with the old team, or ends" items={stays} />}
+      <Part muted title="Good to know" items={warnings} />
     </div>
   )
 }
 
-function Part(props: { title: string; icon?: ReactNode; items: string[]; children?: ReactNode }) {
+function Linked({ parts }: { parts: ReturnType<typeof withLinks> }) {
+  return parts.map(({ text, to }, at) =>
+    to ? (
+      <Link key={at} to={to} className="underline">
+        {text}
+      </Link>
+    ) : (
+      text
+    ),
+  )
+}
+
+type PartProps = {
+  title: string
+  icon?: ReactNode
+  /** For what only informs. What has to happen stays bright. */
+  muted?: boolean
+  items: ReactNode[]
+  children?: ReactNode
+}
+
+function Part({ title, icon, muted, items, children }: PartProps) {
   return (
     <div className="flex flex-col gap-2">
       <h3 className="flex items-center gap-2 font-medium">
-        {props.icon}
-        {props.title}
+        {icon}
+        {title}
       </h3>
-      <ul className="flex list-disc flex-col gap-1 pl-5 text-muted">
-        {props.items.map((text) => (
-          <li key={text} className="break-words">
-            {text}
+      <ul className={`flex list-disc flex-col gap-1 pl-5 ${muted ? 'text-muted' : ''}`}>
+        {items.map((item, at) => (
+          <li key={at} className="break-words">
+            {item}
           </li>
         ))}
       </ul>
-      {props.children}
+      {children}
     </div>
   )
 }

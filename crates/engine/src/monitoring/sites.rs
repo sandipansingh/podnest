@@ -191,7 +191,8 @@ async fn find(watch: &Watch<'_>) -> Result<Vec<Site>> {
             continue;
         }
         let ips = !rules.allow_ips.is_empty() || !rules.block_ips.is_empty();
-        if ips || rules.login.is_some() {
+        // A closed path may be the one that the check asks for.
+        if ips || rules.login.is_some() || !rules.bots.paths.is_empty() {
             guarded.insert(service.id.clone());
         }
         open.push(service);

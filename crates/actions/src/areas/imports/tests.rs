@@ -17,7 +17,7 @@ use crate::{
         compose::{Stack, StackSettings, Web},
         databases::Limits,
         env_vars, gate,
-        services::SourceSpec,
+        services::{SourceSpec, copies, open_dockerfile},
     },
     preview, run,
     testing::Team,
@@ -31,7 +31,10 @@ fn app(name: &str) -> FoundService {
         ..SourceSpec::of(SourceKind::Git)
     };
     let settings = BTreeMap::from([("port".to_owned(), json!(3000))]);
-    FoundService::new(name, What::App { source: Some(source), settings, auto_deploy: true })
+    FoundService::new(
+        name,
+        What::App { source: Some(source), settings, dockerfile: None, auto_deploy: true },
+    )
 }
 
 fn postgres(name: &str, password: &str) -> FoundService {
@@ -293,6 +296,107 @@ async fn what_an_app_had_around_it_is_kept_or_named() {
     .await;
 }
 
+/// An app whose Dockerfile was written in the other platform.
+fn pasted(text: &str) -> FoundService {
+    let dockerfile = Some(text.into());
+    let settings = BTreeMap::from([("port".to_owned(), json!(3000))]);
+    FoundService::new("Web", What::App { source: None, settings, dockerfile, auto_deploy: true })
+}
+
+#[tokio::test]
+async fn a_written_dockerfile_comes_over_and_stays_secret() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let text = "FROM alpine:3\nENV TOKEN=hunter2";
+        let ai = Actor { kind: ActorKind::Mcp, ..team.key.clone() };
+        let action = RunImport::new(&team.id, one(pasted(text)));
+        let hidden = action.hidden();
+        let files = hidden.iter().find(|(name, _)| *name == "files").unwrap().1.expose();
+        assert!(files.contains("Web: Dockerfile") && files.contains(text), "{files}");
+        let Outcome::Waiting { plan_id, change } = run(&cx, &ai, action).await.unwrap() else {
+            panic!("an AI imported it alone")
+        };
+        let app = &change.after["items"][2];
+        assert_eq!(app["source"]["kind"], "inline");
+        assert_eq!(app["settings"]["dockerfile"], "A new text with 2 lines");
+        assert!(!json!(change).to_string().contains("hunter2"));
+        approve(&cx, &team.owner, &plan_id).await.unwrap();
+
+        let web = services::Entity::find().one(db.read()).await.unwrap().unwrap();
+        assert!(!web.settings.0.to_string().contains("hunter2"));
+        let saved = open_dockerfile(&cx, &web.id, &web.settings.0).unwrap().unwrap();
+        assert_eq!(saved.expose(), text);
+        let source = SourceSpec::find(db.read(), &web.id).await.unwrap().unwrap();
+        assert_eq!(source.kind, SourceKind::Inline);
+        for event in audit_events::Entity::find().all(db.read()).await.unwrap() {
+            assert!(!format!("{event:?}").contains("hunter2"), "{event:?}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn without_a_usable_dockerfile_the_rest_of_the_app_comes_over() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let mut web = pasted("FROM alpine:3\nCOPY hunter2 /app");
+        web.env = vec![var("A", "1")];
+        let (_, event) = done(&cx, &team.owner, one(web), &team).await;
+        let web = services::Entity::find().one(db.read()).await.unwrap().unwrap();
+        assert!(SourceSpec::find(db.read(), &web.id).await.unwrap().is_none());
+        assert_eq!(value_of(&db, &cx, &web.id, "A").await, "1");
+        let event = audit_events::Entity::find_by_id(event).one(db.read()).await.unwrap().unwrap();
+        let after = event.after.unwrap().0;
+        let notes = notes(&after["items"][2]);
+        assert!(notes.contains("Line 2 of the Dockerfile"), "{notes}");
+        // The history keeps it forever, and any word of the text can be a secret.
+        assert!(!after.to_string().contains("hunter2"), "{after}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn copies_come_over_unless_the_app_keeps_files() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let volume = MountKind::Volume { name: "files".into() };
+        let folder = MountKind::Folder { host_path: "/srv/files".into() };
+        let file = MountKind::File { content: "a=1".into() };
+        for (what, expected) in
+            [(None, 3), (Some(file), 3), (Some(volume.clone()), 1), (Some(folder), 1)]
+        {
+            let mut web = app("Web");
+            let What::App { settings, .. } = &mut web.what else { unreachable!() };
+            settings.insert("copies".into(), json!(3));
+            let has_volume = matches!(what, Some(MountKind::Volume { .. }));
+            web.mounts =
+                what.into_iter().map(|what| FoundMount { path: "/data".into(), what }).collect();
+            let (made, event) = done(&cx, &team.owner, one(web), &team).await;
+            let project = made.project_ids[0].clone();
+            let place = environments::Entity::find()
+                .filter(environments::Column::ProjectId.eq(project))
+                .one(db.read())
+                .await
+                .unwrap()
+                .unwrap();
+            let web = services::Entity::find()
+                .filter(services::Column::EnvironmentId.eq(place.id))
+                .one(db.read())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(copies(&web.settings.0), expected);
+            let volumes = crate::areas::volumes::of(db.read(), &web.id).await.unwrap();
+            assert_eq!(!volumes.is_empty(), has_volume);
+            let event = audit_events::Entity::find_by_id(event).one(db.read()).await;
+            let after = event.unwrap().unwrap().after.unwrap().0;
+            let notes = notes(&after["items"][2]);
+            assert_eq!(notes.contains("3 copies"), expected == 1, "{notes}");
+        }
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn one_undo_moves_all_of_it_to_the_bin_and_back() {
     both(|db| async move {
@@ -387,7 +491,10 @@ async fn an_import_that_is_too_large_or_empty_is_refused() {
         stack_of(&mut texts).files.insert("a".into(), "x".repeat(MOST_FILES / 3).into());
         let mut beside = one(app("Web"));
         beside.projects[0].environments[0].services = vec![texts; 4];
-        for found in [large, files, beside, Found::default()] {
+        let mut pasted_files = one(app("Web"));
+        let much = pasted(&format!("FROM scratch\n#{}", "x".repeat(MOST_FILES / 3)));
+        pasted_files.projects[0].environments[0].services = vec![much; 4];
+        for found in [large, files, beside, pasted_files, Found::default()] {
             let refused = preview(&cx, &team.owner, RunImport::new(&team.id, found)).await;
             assert!(matches!(refused, Err(Error::Invalid { .. })), "{refused:?}");
         }

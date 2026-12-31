@@ -41,8 +41,8 @@ use crate::{
 };
 
 pub use docker::{DockerOptions, Ulimit};
-pub(crate) use dockerfile::seal_dockerfile;
 pub use dockerfile::{FILE as PASTED_FILE, ShowDockerfile, ShownDockerfile, open_dockerfile};
+pub(crate) use dockerfile::{refused_dockerfile, seal_dockerfile};
 pub use settings::{
     AppSettings, BaseImage, BuildMethod, BuildPlace, MOST_COPIES, PrivateSubmodule, Reach, copies,
 };
@@ -507,7 +507,7 @@ fn check_pasted(
 }
 
 /// Like `for_sealing`, for a value that may be missing.
-mod maybe_sealed {
+pub(crate) mod maybe_sealed {
     use podnest_core::Secret;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
