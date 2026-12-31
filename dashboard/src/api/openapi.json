@@ -218,11 +218,15 @@
             "minimum": 0,
             "type": "integer"
           },
+          "local_only": {
+            "description": "Whether only the server itself can reach it, such as over an SSH tunnel. Otherwise everybody\ncan. Left out if not, as in everything saved before there was a choice.",
+            "type": "boolean"
+          },
           "protocol": {
             "$ref": "#/components/schemas/PortProtocol"
           },
           "server": {
-            "description": "The port of the server that everybody can reach.",
+            "description": "The port of the server.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -17530,6 +17534,10 @@
             "format": "int32",
             "minimum": 0,
             "type": "integer"
+          },
+          "local_only": {
+            "description": "Whether only the server itself can reach it, such as over an SSH tunnel. Otherwise everybody\ncan.",
+            "type": "boolean"
           },
           "protocol": {
             "$ref": "#/components/schemas/PortProtocol"

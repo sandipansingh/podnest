@@ -108,7 +108,7 @@ fn planned(
     for port in service.ports.iter().filter(|port| settings.open_ports && !port.udp) {
         let Some(server) = port.server else { continue };
         if !ports.iter().any(|other| other.container == port.container) {
-            ports.push(Port { container: port.container, server, udp: false });
+            ports.push(Port { container: port.container, server, ..Port::default() });
         }
     }
     let mut spec = ContainerSpec {
