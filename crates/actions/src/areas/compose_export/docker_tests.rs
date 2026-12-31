@@ -13,7 +13,11 @@ use podnest_db::{Db, sea_orm::EntityTrait};
 use podnest_integrations::databases::DatabaseEngine;
 use serde_json::json;
 
-use super::{super::databases as database_area, database_rows, services, tests::Shop};
+use super::{
+    super::databases as database_area,
+    Including, database_rows, services,
+    tests::{Shop, stack},
+};
 
 /// It breaks careless quoting.
 const PASSWORD: &str = "p%41s \"$w/@:#?";
@@ -85,6 +89,46 @@ async fn an_exported_project_runs_with_plain_docker_compose() {
 #[ignore = "needs ghcr.io and docker.dragonflydb.io, which Podnest's older cloud machines block"]
 async fn exported_databases_from_other_registries_run() {
     runs("export-test-others", &["dragonfly", "libsql"]).await;
+}
+
+/// With the values in it, nobody has to write anything.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_exported_compose_project_runs_with_plain_docker_compose() {
+    let folder = tempfile::tempdir().unwrap();
+    let url = format!("sqlite://{}/podnest.db", folder.path().display());
+    let shop = Shop::new(Db::connect(&url).await.unwrap()).await;
+    docker(&["pull", "-q", "busybox:1.37"]);
+    shop.stack("Blog", stack()).await;
+    // Another project and an app that use the same names.
+    shop.stack("Other", stack()).await;
+    let command =
+        "mkdir /tmp/w && echo from-app > /tmp/w/index.html && exec httpd -f -p 80 -h /tmp/w";
+    let image = "podnest-app/export-test-stack:1".to_owned();
+    docker(&["tag", "busybox:1.37", &image]);
+    shop.app("DB", Some(&image), json!({ "port": 80, "start_command": command })).await;
+
+    let files = shop.export_including(Including { stacks: true, secrets: true }).await;
+    write(&files, folder.path());
+    let folder =
+        Folder { path: folder.path().join("production"), project: "export-test-stack", image };
+    let file = folder.path.join("compose.yaml");
+    let text = fs::read_to_string(&file).unwrap().replace("\"127.0.0.1:80", "\"127.0.0.1::80");
+    // Any free port: `127.0.0.1:8080:3000` became `127.0.0.1::8080:3000`.
+    let text = ["8080", "8081", "8082"]
+        .iter()
+        .fold(text, |text, port| text.replace(&format!("127.0.0.1::{port}:"), "127.0.0.1::"));
+    fs::write(&file, text).unwrap();
+    let up = folder.compose(&["up", "-d", "--quiet-pull"]);
+    assert!(up.status.success(), "{}", String::from_utf8_lossy(&up.stderr));
+
+    let hidden = "hidden \"$1' \\";
+    let page = format!("hello {hidden}, 5$\nword={hidden}\na\nfrom-db\nfrom-db\n");
+    for name in ["blog", "blog--web", "other"] {
+        let url = format!("http://{name}:3000");
+        folder.wait(&["exec", "-T", "db", "wget", "-qO-", &url]);
+        let out = folder.compose(&["exec", "-T", "db", "wget", "-qO-", &url]);
+        assert_eq!(String::from_utf8_lossy(&out.stdout), page, "{name}");
+    }
 }
 
 /// Exports an app and these databases, starts them under the name `project`, and uses them.

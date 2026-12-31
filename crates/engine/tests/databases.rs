@@ -783,6 +783,12 @@ async fn a_taken_port_leaves_the_database_running() {
         shop.apply().await.unwrap();
         shop.write(FIRST).await;
         let first = shop.container().await.unwrap();
+        // As a database called "port shop" is named.
+        let similar = format!("port-{}", shop.name);
+        let managed = "dev.podnest.managed=true";
+        let sleep = ["busybox:1.37", "sleep", "300"];
+        docker(&[&["run", "-d", "--name", &similar, "--label", managed][..], &sleep].concat())
+            .unwrap();
         let other = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
         let port = other.local_addr().unwrap().port();
         shop.open_to_internet(port, true).await;
@@ -797,8 +803,10 @@ async fn a_taken_port_leaves_the_database_running() {
         shop.settings(json!({ "memory_mb": 300 })).await;
         shop.apply().await.unwrap();
         assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
-        let left = docker(&["ps", "-aq", "--filter", &format!("name=port-{}", shop.name)]);
-        assert_eq!(left.unwrap(), "");
+        let left = docker(&["ps", "--format", "{{.Names}}", "--filter", "name=^port"]).unwrap();
+        docker(&["rm", "-f", &similar]).ok();
+        let left: Vec<&str> = left.lines().filter(|name| name.ends_with(&*shop.name)).collect();
+        assert_eq!(left, [&similar]);
     })
     .await;
 }

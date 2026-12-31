@@ -92,7 +92,7 @@ pub(super) async fn run(
         // Much can have happened during a long copy.
         may_start(engine, row).await?;
         log.say("Running the command before going live").await;
-        host.start(&spec(engine, found, row, command)?).await?;
+        host.start(&spec(engine, found, row, command).await?).await?;
     }
     let lines = BuildLog::new(log.sender(), &super::values(&super::open_env(&engine.cx, row)?));
     super::until(stop, follow(host, &name, &lines)).await?;
@@ -164,13 +164,13 @@ async fn end(host: &dyn Host, state: &ContainerState) -> Result<()> {
 }
 
 /// Like the app itself, but it runs once, and nobody can visit it.
-fn spec(
+async fn spec(
     engine: &Engine,
     found: &Found,
     row: &deploys::Model,
     command: String,
 ) -> Result<ContainerSpec> {
-    let app = super::spec(engine, found, row)?;
+    let app = super::spec(engine, found, row).await?;
     Ok(ContainerSpec {
         name: name(&found.service.id),
         entrypoint: Some(vec!["/bin/sh".into(), "-c".into()]),

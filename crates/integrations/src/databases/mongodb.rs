@@ -60,9 +60,9 @@ fi
 exec docker-entrypoint.sh mongod --auth "$@"
 "#;
 
-/// `hostname` is the container's own address in the network, not the local one, which the image
-/// already answers on while it sets itself up.
-const READY: &str = r#"HOME=/root exec mongosh --quiet --norc --host "$(hostname)" \
+/// While the image sets itself up, it already answers on `127.0.0.1`. The finished server answers on
+/// every address, also in a container without a network, so this asks another one of its own.
+const READY: &str = r#"HOME=/root exec mongosh --quiet --norc --host 127.0.0.2 \
     --eval 'db.adminCommand({ ping: 1 })'"#;
 
 /// Loads the copy into a spare database first, so a damaged copy changes nothing. Then it loads it

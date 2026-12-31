@@ -83,7 +83,7 @@ die "The copy is not whole.\n" if $path eq "/dump" && $last ne "COMMIT;\n";
 /// start counts as not ready.
 const READY: &str = r#"
 [ ! -d /var/lib/sqld/podnest-restore/ready ] || exit 1
-exec perl -e "$1" "$(hostname):8080" POST /v2/pipeline \
+exec perl -e "$1" 127.0.0.2:8080 POST /v2/pipeline \
     '{"requests":[{"type":"execute","stmt":{"sql":"SELECT 1"}},{"type":"close"}]}' > /dev/null
 "#;
 
