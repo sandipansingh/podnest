@@ -15,6 +15,7 @@ mod usage;
 use std::{collections::BTreeMap, pin::Pin, time::Duration};
 
 use async_trait::async_trait;
+use bollard::Docker;
 use futures_util::stream::BoxStream;
 use podnest_actions::areas::gpu::ServerGpus;
 use podnest_core::{ContainerCommand, ContainerSpec, Error, LogLine, Result};
@@ -25,7 +26,9 @@ use crate::inspect::{Inside, ServerShell};
 
 pub use apart::{Apart, FILES, Files, KEPT};
 pub(crate) use beside::IMAGE as HELPER_IMAGE;
+pub(crate) use exec::Running;
 pub use local::LocalHost;
+pub(crate) use local::runtime;
 pub use on_server::Task;
 pub(crate) use one_image::only;
 pub(crate) use usage::of_server;
@@ -207,6 +210,11 @@ pub trait Host: Send + Sync {
     /// taken out of it first. Only a network that Podnest made is touched, and a missing one is fine.
     /// `Error::Conflict` while any other container is in it, even a stopped one.
     async fn remove_network(&self, _environment_id: &str, _caddy: &str) -> Result<()> {
+        Err(Error::NotBuiltYet)
+    }
+    /// Docker itself, only for `crate::sandboxes`, whose containers have limits that no app has. The
+    /// first is for short questions, the second for what takes long.
+    async fn for_sandboxes(&self) -> Result<[Docker; 2]> {
         Err(Error::NotBuiltYet)
     }
     /// What images must be made for to run here, such as `linux/arm64`. `None` if Docker does not say.

@@ -10,6 +10,7 @@ use std::{
 
 use anyhow::{Context, anyhow};
 use async_trait::async_trait;
+use bollard::Docker;
 use futures_util::stream::BoxStream;
 use podnest_actions::areas::gpu::ServerGpus;
 use podnest_core::{Config, ContainerCommand, ContainerSpec, Error, LogLine, Result};
@@ -260,6 +261,12 @@ impl Host for SshHost {
         let (door, host) = self.own_door()?;
         let output = self.there(host.run_on_server(task, command)).await?;
         Ok(Box::pin(Whole { output, door }))
+    }
+
+    async fn for_sandboxes(&self) -> Result<[Docker; 2]> {
+        let [calls, _] = self.there(self.calls.for_sandboxes()).await?;
+        let [streams, _] = self.streams.for_sandboxes().await?;
+        Ok([calls, streams])
     }
 
     async fn pull_image(&self, image: &str) -> Result<()> {

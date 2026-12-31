@@ -492,6 +492,11 @@ impl Host for LocalHost {
         on_server::make(self.docker().await?, self.first_process, task, command).await
     }
 
+    async fn for_sandboxes(&self) -> Result<[Docker; 2]> {
+        let docker = self.docker().await?;
+        Ok([docker.clone(), docker.clone()])
+    }
+
     async fn load_image(&self, tar: BoxRead) -> Result<String> {
         let docker = self.docker().await?;
         let mut answers = Box::pin(docker.clone().with_timeout(LOAD_TIMEOUT).import_image_stream(
@@ -764,7 +769,7 @@ fn is_managed(labels: Option<&HashMap<String, String>>) -> bool {
 
 /// With NVIDIA's runtime as Docker's default, any container could take every card with an env var.
 /// Another default stays, because the owner may have chosen a stricter one.
-fn runtime(usual: Option<&str>) -> Option<String> {
+pub(crate) fn runtime(usual: Option<&str>) -> Option<String> {
     usual.is_some_and(|name| name.starts_with("nvidia")).then(|| "runc".to_owned())
 }
 

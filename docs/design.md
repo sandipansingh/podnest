@@ -384,6 +384,8 @@ lives in `/var/lib/podnest`.
   behind the firewall. **(call)**
 - App containers run without extra privileges and with a memory limit: 1 GB, or half the
   server's memory if that is less, and adjustable **(call)**.
+- Sandboxes run code that nobody checked. They are off by default, and their limits and what they
+  cannot promise are in [sandboxes.md](sandboxes.md).
 - `engine` reaches Docker through one server interface with a local implementation.
   Stage 4 adds an SSH one. **(foundation)**
 
