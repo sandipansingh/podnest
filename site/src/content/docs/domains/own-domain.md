@@ -79,7 +79,9 @@ add, and only your team's record counts.
 - Delete other A, AAAA or CNAME records with the same name.
 - Check that ports 80 and 443 are open, also in your provider's firewall.
 - At Cloudflare, set the record to "DNS only" until the domain is live.
-- A name under your apps domain that no app uses shows a TLS error, not a page.
+- A name under your apps domain that no app uses shows a TLS error, not a page. With
+  [one certificate for all apps](/docs/domains/certificates/#one-certificate-for-all-apps), it shows
+  a 404 page.
 - If the domain has CAA records, one must allow `letsencrypt.org`.
 
 ## Limits
