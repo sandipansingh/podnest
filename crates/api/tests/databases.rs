@@ -114,8 +114,8 @@ async fn an_app_gets_the_folder_of_a_file() {
         let body = json!({ "service_id": app });
         web.call(&member, &connect, body.clone()).await.fails(403, "forbidden");
         let volume = web.call(&admin, &connect, body).await.is(200)["id"].clone();
-        let shown = web.call(&member, &format!("GET /databases/{id}/connection"), Value::Null);
-        let shown = shown.await.is(200);
+        let look = format!("GET /databases/{id}/connection");
+        let shown = web.call(&member, &look, Value::Null).await.is(200);
         assert_eq!((&shown["is_file"], &shown["host"]), (&json!(true), &json!("")));
         let folder = json!([{
             "volume_id": volume, "service_id": app, "app": "Web", "mount_path": "/data",
