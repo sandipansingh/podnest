@@ -2,12 +2,13 @@
 
 use std::sync::LazyLock;
 
+use podnest_actions::LOCAL_SERVER;
 use podnest_db::queue::JobKind;
 use tokio::sync::Mutex;
 
 use super::{Meter, Watch, check, notify};
 use crate::{
-    Engine,
+    Engine, repair,
     routes::Tls,
     work::{Every, Handler},
 };
@@ -19,7 +20,13 @@ inventory::submit! {
     Every {
         name: "monitoring",
         seconds: 60,
-        run: |engine| Box::pin(async move { check(&watch(&engine)).await }),
+        run: |engine| Box::pin(async move {
+            // Right after a restart sites are still starting. That has a message of its own.
+            if !repair::may_build(&engine, LOCAL_SERVER).await? {
+                return Ok(());
+            }
+            check(&watch(&engine)).await
+        }),
     }
 }
 

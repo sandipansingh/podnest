@@ -3,13 +3,21 @@
 use std::{
     io::Write,
     process::{Command, Stdio},
+    sync::Arc,
 };
 
 use podnest_actions::{
-    Actor, Cx, areas::system::ChangeEmail, first_broken_record, run, testing::Team, undo,
+    Actor, Cx, LOCAL_SERVER,
+    areas::{
+        system::ChangeEmail,
+        tunnel::{Login, SwitchTunnelOn, wanted},
+    },
+    first_broken_record, run,
+    testing::Team,
+    undo,
 };
 use podnest_api::routes::auth::password::check_password;
-use podnest_core::new_id;
+use podnest_core::{SecretBox, new_id};
 use podnest_db::{
     Db,
     entities::{audit_events, passkeys, sessions, users},
@@ -224,6 +232,28 @@ async fn an_owner_cannot_undo_what_the_terminal_changed() {
         let error = undo(cx, &install.team.owner, &record.id).await.unwrap_err();
         assert!(error.public_message().contains("podnest-admin change-email"), "{error}");
         assert_eq!(install.user(member).await.email, "new@example.com");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn it_switches_a_lost_tunnel_off() {
+    both_urls(|url| async move {
+        let mut install = Install::new(url).await;
+        let key = install.folder.path().join("secret.key");
+        install.cx.secrets = Arc::new(SecretBox::load_or_create(&key).unwrap());
+        let none = install.admin(&["tunnel-off"], "");
+        assert!(!none.ok && none.text.contains("already off"), "{}", none.text);
+
+        let token = "a-token-of-cloudflare";
+        let login = Login::Account { api_token: token.into() };
+        let on = SwitchTunnelOn::new(LOCAL_SERVER, login);
+        run(&install.cx, &install.team.owner, on).await.unwrap();
+        let done = install.admin(&["tunnel-off"], "");
+        assert!(done.ok, "{}", done.text);
+        assert!(!done.text.contains(token));
+        assert!(wanted(&install.cx).await.unwrap().is_none());
+        assert_eq!(first_broken_record(&install.cx.db).await.unwrap(), None);
     })
     .await;
 }
