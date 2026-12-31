@@ -1,4 +1,4 @@
-//! The live log of an app, against a stand-in for `engine`.
+//! The live log of an app or a database, against a stand-in for `engine`.
 
 mod common;
 
@@ -20,8 +20,8 @@ use futures_util::{StreamExt, stream};
 use podnest_actions::testing::Team;
 use podnest_db::{
     Db,
-    entities::{deploys, servers, services},
-    sea_orm::{ActiveValue::Set, EntityTrait, sea_query::Expr},
+    entities::{databases, deploys, servers, services},
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, sea_query::Expr},
     testing::both,
 };
 use serde_json::{Value, json};
@@ -430,6 +430,113 @@ async fn each_copy_of_an_app_has_its_log() {
             let mut log = Events::open_at(&web, &owner, &line, None).await;
             assert_eq!(log.texts(1).await, [expected]);
         }
+    })
+    .await;
+}
+
+/// Also returns its password, if it has one.
+async fn database(web: &Web, team: &Team, engine: &str) -> (String, String, String) {
+    let owner = web.session(&team.owner).await;
+    let project = web.new_project(&owner, team, "Shop").await;
+    let line = format!("GET /environments?project_id={project}");
+    let environments = web.call(&owner, &line, Value::Null).await.is(200);
+    let new = json!({
+        "environment_id": environments["items"][0]["id"],
+        "kind": "database",
+        "name": "Shop DB",
+        "database": { "engine": engine },
+    });
+    let service = web.call(&owner, "POST /services", new).await.is(200);
+    let password = service["password"].as_str().unwrap_or_default().to_owned();
+    (owner, service["id"].as_str().unwrap().to_owned(), password)
+}
+
+#[tokio::test]
+async fn a_database_has_a_log_without_its_passwords() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let engine = Engine::start(&web);
+        let (owner, service, password) = database(&web, &team, "postgres").await;
+        // Its container is not there yet, so the log waits.
+        let mut log = Events::open(&web, &owner, &service, None).await;
+        engine.write("shop-db", 10, "started");
+        engine.write("shop-db", 20, &format!("with {password}"));
+        let (_, line) = log.next().await;
+        let started =
+            json!({ "at_ms": 10, "source": "shop-db", "stream": "out", "text": "started" });
+        assert_eq!(line, started);
+        let (id, line) = log.next().await;
+        assert_eq!((&*id, &line["text"]), ("shop-db.20.1", &json!("with ***")));
+        // engine checks that the container really is this database.
+        let of = format!("service_id={service}");
+        let asked = engine.asked.lock().unwrap().clone();
+        assert!(asked.iter().all(|asked| asked.ends_with(&of)), "{asked:?}");
+        assert!(asked.contains(&format!("shop-db?last=1000&{of}")), "{asked:?}");
+
+        // The next password is hidden at once in a log that is already open.
+        let line = format!("POST /databases/{service}/password");
+        web.call(&owner, &line, json!({ "password": "the-second-password" })).await.is(200);
+        engine.write("shop-db", 30, &format!("{password}, the-second-password"));
+        assert_eq!(log.texts(1).await, ["***, ***"]);
+        // engine has changed it. A line can still be about the one before.
+        let tx = db.begin_write().await.unwrap();
+        let row = databases::Entity::find().one(&*tx).await.unwrap().unwrap();
+        let mut row = row.into_active_model();
+        row.password_sealed = Set(row.next_password_sealed.take().unwrap());
+        row.next_password_sealed = Set(None);
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        engine.write("shop-db", 40, &format!("{password}, the-second-password"));
+        assert_eq!(log.texts(1).await, ["***, ***"]);
+
+        let mut back = Events::open(&web, &owner, &service, Some(&id)).await;
+        assert_eq!(back.next().await.0, "shop-db.30.1");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_who_may_change_a_database_reads_its_log() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let engine = Engine::start(&web);
+        let (_, service, _) = database(&web, &team, "postgres").await;
+        engine.write("shop-db", 10, "a row of a customer");
+        let line = format!("GET /services/{service}/logs");
+        web.call("", &line, Value::Null).await.fails(401, "signed_out");
+        let other = Team::add(&web.cx, "other").await;
+        let stranger = web.session(&other.owner).await;
+        web.call(&stranger, &line, Value::Null).await.fails(404, "not_found");
+        let member = web.session(&team.member).await;
+        let why = web.call(&member, &line, Value::Null).await.fails(403, "forbidden");
+        assert!(why.contains("databases.update"), "{why}");
+        // Not even with every permission: nobody approves what an AI reads.
+        let owner = web.session(&team.owner).await;
+        let new = json!({ "team_id": team.id, "name": "AI", "permissions": ["*"], "for_ai": true });
+        let key = web.call(&owner, "POST /api-keys", new).await.is(200);
+        let mut ask = request("", &line, Value::Null);
+        let key = format!("Bearer {}", key["token"].as_str().unwrap());
+        ask.headers_mut().insert("authorization", key.parse().unwrap());
+        let why = web.send(ask).await.fails(403, "forbidden");
+        assert!(why.contains("An AI"), "{why}");
+        assert_eq!(engine.asked.lock().unwrap().len(), 0);
+
+        let admin = web.session(&team.admin).await;
+        let mut log = Events::open(&web, &admin, &service, None).await;
+        assert_eq!(log.texts(1).await, ["a row of a customer"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_database_that_is_a_file_has_no_log() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        Engine::start(&web);
+        let (owner, service, _) = database(&web, &team, "sqlite").await;
+        let line = format!("GET /services/{service}/logs");
+        let why = web.call(&owner, &line, Value::Null).await.fails(409, "conflict");
+        assert!(why.contains("file"), "{why}");
     })
     .await;
 }

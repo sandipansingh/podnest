@@ -1,6 +1,8 @@
-//! The log of an app, from the container that visitors see, or of one service of a Compose project.
+//! The log of an app, from the container that visitors see, of one service of a Compose project, or of
+//! a database.
 
 use std::{
+    collections::VecDeque,
     pin::Pin,
     time::{Duration, Instant},
 };
@@ -9,16 +11,20 @@ use axum::{
     extract::{FromRequestParts, Path, State},
     http::request::Parts,
     response::{
-        Sse,
+        IntoResponse, Response, Sse,
         sse::{Event, KeepAlive},
     },
 };
 use futures_util::{Stream, StreamExt, stream};
-use podnest_actions::areas::{
-    compose::StackSettings,
-    deploys::{Hidden, hidden_of_deploy},
-    services::Found,
-    swarm,
+use podnest_actions::{
+    ActorKind,
+    areas::{
+        compose::StackSettings,
+        databases,
+        deploys::{Hidden, hidden_of_deploy, hidden_of_service},
+        services::Found,
+        swarm,
+    },
 };
 use podnest_core::{Error, LogLine, OrInternal, Result};
 use podnest_db::{
@@ -30,9 +36,11 @@ use serde::Deserialize;
 use tokio::time::{sleep, timeout};
 use utoipa::IntoParams;
 
-use crate::{ApiError, AppState, Caller, Query, engine_client::ON_SWARM};
+use crate::{ApiError, AppState, Caller, Query, answer, engine_client::ON_SWARM};
 
 const FIRST_LINES: u32 = 1000;
+/// Handled together at most. A line can have 256 KB.
+const MOST_AT_ONCE: usize = 50;
 /// How soon a new version is followed, or a container that was away.
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 /// Someone who may not read the log any more must not go on reading it.
@@ -47,10 +55,13 @@ pub struct Which {
     copy: Option<u16>,
 }
 
-/// The log of an app as it is written
+/// The log of an app or a database as it is written
 ///
 /// Server-sent events, each with a `LogLine` and an `id`. It starts with about the last 1,000
 /// lines, or after the one in `Last-Event-ID`, and goes on with the next version after a deploy.
+///
+/// A database writes data of failed queries to its log, so that one needs `databases.update` as
+/// well, and an AI cannot read it.
 #[utoipa::path(get, path = "/services/{id}/logs", operation_id = "get_services_id_logs",
     params(("id" = String, Path), Which),
     responses((status = 200, body = LogLine, content_type = "text/event-stream")))]
@@ -60,28 +71,39 @@ pub async fn logs(
     Path(id): Path<String>,
     Query(which): Query<Which>,
     parts: Parts,
-) -> Result<Sse<impl Stream<Item = Result<Event>>>, ApiError> {
+) -> Result<Response, ApiError> {
     let place = parts.headers.get("last-event-id");
     let place = place.and_then(|id| Position::read(id.to_str().ok()?)).unwrap_or_default();
     let found = Found::find_active(state.cx.db.read(), &id).await?;
-    caller.require("logs.read", &found.target())?;
+    may_read(&caller, &found)?;
+    let is_database = found.service.kind == ServiceKind::Database;
+    if is_database {
+        if caller.actor.kind == ActorKind::Mcp {
+            let message = "An AI cannot read the log of a database, because it can hold its data.";
+            return Ok(answer::error(403, "forbidden", message, None));
+        }
+        if databases::connection(state.cx.db.read(), &id).await?.1.is_file {
+            return Err(Error::conflict("This database is a file, so it writes no log.").into());
+        }
+    }
     let part = match found.service.kind {
-        ServiceKind::App => None,
+        ServiceKind::App | ServiceKind::Database => None,
         ServiceKind::Compose | ServiceKind::Template => {
             Some(which.service.ok_or_else(|| choose_one(&state, &found.service))?)
         }
-        ServiceKind::Database => return Err(Error::NotBuiltYet.into()),
     };
     let mut log = Log {
         state,
         parts,
         id,
-        source: part.clone().unwrap_or(found.service.slug),
+        source: part.clone().unwrap_or_else(|| found.service.slug.clone()),
         part,
         copy: which.copy.unwrap_or(1).max(1),
+        database: is_database.then_some(found.service.slug),
         server_id: String::new(),
         place,
         lines: None,
+        hidden: Vec::new(),
         asked: Instant::now(),
         looked: Instant::now(),
     };
@@ -96,13 +118,23 @@ pub async fn logs(
             // The connection closes. Whoever asks again gets the reason.
             Err(error) => {
                 if matches!(error, Error::Internal(_)) {
-                    tracing::error!("the log of an app breaks off: {error}");
+                    tracing::error!("the log of a service breaks off: {error}");
                 }
                 Some((Err(error), None))
             }
         }
     });
-    Ok(Sse::new(events).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))))
+    let events = Sse::new(events).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)));
+    Ok(events.into_response())
+}
+
+fn may_read(caller: &Caller, found: &Found) -> Result<()> {
+    let target = found.target();
+    caller.require("logs.read", &target)?;
+    if found.service.kind == ServiceKind::Database {
+        caller.require("databases.update", &target)?;
+    }
+    Ok(())
 }
 
 fn choose_one(state: &AppState, service: &services::Model) -> Error {
@@ -116,7 +148,8 @@ fn choose_one(state: &AppState, service: &services::Model) -> Error {
 /// Where a reader is: how many lines of one moment they have, in the log of one container.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Position {
-    /// An app's has the ID of its deploy. One of a project is the same in every version.
+    /// An app's has the ID of its deploy. One of a project is the same in every version, and so is
+    /// a database's.
     container: String,
     at_ms: i64,
     count: usize,
@@ -147,13 +180,13 @@ impl Position {
 }
 
 struct Lines {
-    stream: Pin<Box<dyn Stream<Item = Result<LogLine>> + Send>>,
+    stream: Pin<Box<dyn Stream<Item = Vec<Result<LogLine>>> + Send>>,
+    /// Read, but not shown yet.
+    ready: VecDeque<Result<LogLine>>,
     /// Only what was there already. The new ones come next.
     old: bool,
     /// How many lines of the moment in `place` the reader has already.
     skip: usize,
-    /// The secret values that this version was started with.
-    hidden: Vec<Hidden>,
 }
 
 struct Log {
@@ -165,11 +198,16 @@ struct Log {
     part: Option<String>,
     /// Which copy of an app, from 1 on.
     copy: u16,
+    /// The container of a database, which has no deploys.
+    database: Option<String>,
     /// The name people know, instead of the container's.
     source: String,
     server_id: String,
     place: Position,
     lines: Option<Lines>,
+    /// The secret values that this version was started with, or all passwords that a database had
+    /// since the reader came.
+    hidden: Vec<Hidden>,
     asked: Instant,
     looked: Instant,
 }
@@ -181,7 +219,7 @@ impl Log {
             if self.asked.elapsed() >= ASK_AGAIN_EVERY {
                 let caller = Caller::from_request_parts(&mut self.parts, &self.state).await;
                 let found = self.find().await?;
-                caller.map_err(|error| error.0)?.require("logs.read", &found.target())?;
+                may_read(&caller.map_err(|error| error.0)?, &found)?;
                 self.asked = Instant::now();
             }
             if self.looked.elapsed() >= LOOK_EVERY {
@@ -200,7 +238,20 @@ impl Log {
                 sleep(LOOK_EVERY.saturating_sub(self.looked.elapsed())).await;
                 continue;
             };
-            match timeout(LOOK_EVERY, lines.stream.next()).await {
+            let next = match lines.ready.pop_front() {
+                Some(line) => Ok(Some(line)),
+                None => match timeout(LOOK_EVERY, lines.stream.next()).await {
+                    Ok(Some(some)) => {
+                        lines.ready.extend(some);
+                        // Asked after the lines were read, so a password that is new in them is known.
+                        self.look_for_passwords().await?;
+                        continue;
+                    }
+                    Ok(None) => Ok(None),
+                    Err(late) => Err(late),
+                },
+            };
+            match next {
                 Err(_) => {}
                 Ok(Some(Ok(mut line))) => {
                     if lines.skip > 0 && line.at_ms == self.place.at_ms {
@@ -210,7 +261,7 @@ impl Log {
                     lines.skip = 0;
                     self.place.add(&line);
                     line.source.clone_from(&self.source);
-                    for hidden in &lines.hidden {
+                    for hidden in &self.hidden {
                         line.text = hidden.hide(&line.text);
                     }
                     return Event::default().id(self.place.id()).json_data(line).internal();
@@ -248,12 +299,26 @@ impl Log {
 
     /// What to read, if something is live.
     fn container(&self, live_deploy_id: Option<String>) -> Option<String> {
+        if self.database.is_some() {
+            return self.database.clone();
+        }
         live_deploy_id.map(|live| match &self.part {
             Some(part) => format!("{}-{part}", self.id),
             // As in `deploy/copies.rs` in `engine`.
             None if self.copy > 1 => format!("{live}-{}", self.copy),
             None => live,
         })
+    }
+
+    /// The password of a database can change while its log is open.
+    async fn look_for_passwords(&mut self) -> Result<()> {
+        if self.database.is_some() {
+            let now = hidden_of_service(&self.state.cx, &self.id).await?;
+            if !self.hidden.contains(&now) {
+                self.hidden.push(now);
+            }
+        }
+        Ok(())
     }
 
     async fn hidden(&mut self, container: &str) -> Result<Vec<Hidden>> {
@@ -291,17 +356,22 @@ impl Log {
         self.lines = None;
         let Some(container) = container else { return Ok(()) };
         // Without them, no line may be shown.
-        let hidden = self.hidden(&container).await?;
+        match self.database {
+            Some(_) => self.look_for_passwords().await?,
+            None => self.hidden = self.hidden(&container).await?,
+        }
         let engine = &self.state.engine;
         let known = container == self.place.container;
+        // A name that a person chose. engine checks whose container it is.
+        let of = self.database.as_ref().map(|_| &*self.id);
         let stream: Result<Pin<Box<dyn Stream<Item = _> + Send>>> = if known {
             engine
-                .logs(&self.server_id, &container, self.place.at_ms)
+                .logs(&self.server_id, &container, of, self.place.at_ms)
                 .await
                 .map(|lines| Box::pin(lines) as _)
         } else {
             engine
-                .last_logs(&self.server_id, &container, FIRST_LINES)
+                .last_logs(&self.server_id, &container, of, FIRST_LINES)
                 .await
                 .map(|lines| Box::pin(lines) as _)
         };
@@ -313,7 +383,9 @@ impl Log {
         if !known {
             self.place = Position { container, ..Position::default() };
         }
-        self.lines = Some(Lines { stream, old: !known, skip: self.place.count, hidden });
+        let stream = Box::pin(stream.ready_chunks(MOST_AT_ONCE));
+        let ready = VecDeque::new();
+        self.lines = Some(Lines { stream, ready, old: !known, skip: self.place.count });
         Ok(())
     }
 }

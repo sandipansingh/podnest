@@ -141,6 +141,8 @@ a normal API key of the first team's Owner, which does not ask before it acts. O
 server Podnest runs on, only a role with all permissions may make, change or start a scheduled job of
 the server itself. A scheduled job in a database needs
 `databases.update` as well as `services.update`.
+The log of a database needs `databases.update` as well as `logs.read`, because failed queries put data into
+it, and an AI cannot read it.
 
 `*.read` never includes secret values, for any role. Approving a plan needs `plans.approve` and the
 permission for the change itself.
