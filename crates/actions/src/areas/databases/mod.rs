@@ -32,11 +32,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    Action, Change, Cx, Ref, Risk, Target, Undo, areas::services as services_area, register_action,
+    Action, Change, Cx, Ref, Risk, Target, Undo,
+    areas::{services as services_area, teams::limits},
+    register_action,
 };
 
-use overview::shows_password;
 pub use overview::{DOWNLOADING, Kind, Overview, State, kinds, overviews};
+use overview::{refuses_plain, shows_password};
 pub use password::SetPassword;
 pub use public::{SetPublicAccess, certificate, open_certificate};
 pub use state::{DeleteDatabase, RestartDatabase, RestoreDatabase, StartDatabase, StopDatabase};
@@ -280,6 +282,7 @@ impl Action for CreateDatabase {
         })
         .exec_without_returning(&**tx)
         .await?;
+        limits::hold(tx, &self.environment_id, Some(&self.id)).await?;
         let found = find(&**tx, &self.id).await?;
         apply_later(cx, tx, &found.service).await?;
         let undo = Undo::Run {
@@ -357,9 +360,13 @@ impl Action for ChangeDatabase {
             expects: json!({ "name": name, "limits": self.limits }),
         };
         settings.limits = self.limits.clone();
+        let before = service.settings.0.clone();
         let mut row = settings.save(tx, service).await?.into_active_model();
         row.name = Set(name);
         let service = row.update(&**tx).await?;
+        if limits::grows(&before, &service.settings.0) {
+            limits::hold(tx, &service.environment_id, Some(&self.id)).await?;
+        }
         apply_later(cx, tx, &service).await?;
         Ok((Ref { id: self.id.clone() }, undo))
     }
@@ -443,6 +450,8 @@ pub struct Connection {
     pub port: u16,
     pub public_port: Option<i64>,
     pub tls: bool,
+    /// Whether a program outside that does not ask for TLS is refused.
+    pub tls_only: bool,
     /// To check that a program outside really talks to this database. Only while it is open with
     /// TLS.
     pub certificate: Option<String>,
@@ -478,6 +487,7 @@ pub async fn connection(db: &impl ConnectionTrait, id: &str) -> Result<(Target, 
         database_name: found.database.database_name.clone(),
         public_port: found.database.public_port,
         tls: found.database.tls,
+        tls_only: found.database.tls && refuses_plain(&*engine),
         certificate,
         server_host: server.and_then(|server| server.host),
     };

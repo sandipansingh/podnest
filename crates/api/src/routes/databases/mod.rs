@@ -58,6 +58,9 @@ pub struct DatabaseConnection {
     pub public_port: Option<i64>,
     /// Whether programs on the internet can connect with TLS
     pub tls: bool,
+    /// False if a program outside can also connect without TLS. Then set TLS in every such program,
+    /// or its connection is not encrypted
+    pub tls_only: bool,
     /// With this file, a program can check that it talks to this database, such as with
     /// `sslmode=verify-ca` and `sslrootcert` for PostgreSQL. Empty if it is closed, or open without
     /// TLS
@@ -75,6 +78,8 @@ pub struct EngineChoice {
     pub versions: Vec<String>,
     /// Whether it can encrypt connections from the internet
     pub tls: bool,
+    /// Whether it then refuses a program that does not use TLS
+    pub tls_only: bool,
     pub least_memory_mb: i64,
     /// False if this kind has no users
     pub has_username: bool,
@@ -92,6 +97,7 @@ async fn engines(_: Caller) -> Answer<Page<EngineChoice>> {
         name: kind.name.into(),
         versions: kind.versions.iter().map(|&version| version.into()).collect(),
         tls: kind.tls,
+        tls_only: kind.tls_only,
         least_memory_mb: kind.least_memory_mb.cast_signed(),
         has_username: kind.has_username,
         has_database_name: kind.has_database_name,
@@ -165,6 +171,7 @@ async fn connection(
         public_host,
         public_port: found.public_port,
         tls: found.tls,
+        tls_only: found.tls_only,
         certificate: found.certificate,
         url_without_password: found.url_without_password,
     }))

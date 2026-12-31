@@ -1306,6 +1306,10 @@
             "description": "Whether programs on the internet can connect with TLS",
             "type": "boolean"
           },
+          "tls_only": {
+            "description": "False if a program outside can also connect without TLS. Then set TLS in every such program,\nor its connection is not encrypted",
+            "type": "boolean"
+          },
           "url_without_password": {
             "description": "Holds the word PASSWORD in place of the password",
             "type": "string"
@@ -1326,6 +1330,7 @@
           "host",
           "port",
           "tls",
+          "tls_only",
           "url_without_password"
         ],
         "type": "object"
@@ -2207,6 +2212,10 @@
             "description": "Whether it can encrypt connections from the internet",
             "type": "boolean"
           },
+          "tls_only": {
+            "description": "Whether it then refuses a program that does not use TLS",
+            "type": "boolean"
+          },
           "versions": {
             "description": "The default first",
             "items": {
@@ -2220,6 +2229,7 @@
           "name",
           "versions",
           "tls",
+          "tls_only",
           "least_memory_mb",
           "has_username",
           "has_database_name",
@@ -4908,6 +4918,10 @@
                   "description": "Whether it can encrypt connections from the internet",
                   "type": "boolean"
                 },
+                "tls_only": {
+                  "description": "Whether it then refuses a program that does not use TLS",
+                  "type": "boolean"
+                },
                 "versions": {
                   "description": "The default first",
                   "items": {
@@ -4921,6 +4935,7 @@
                 "name",
                 "versions",
                 "tls",
+                "tls_only",
                 "least_memory_mb",
                 "has_username",
                 "has_database_name",

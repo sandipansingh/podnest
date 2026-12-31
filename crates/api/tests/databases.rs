@@ -74,6 +74,7 @@ async fn the_connection_shows_everything_but_the_password() {
                 "public_host": null,
                 "public_port": null,
                 "tls": false,
+                "tls_only": false,
                 "certificate": null,
                 "url_without_password": "postgres://app:PASSWORD@shop-db:5432/app",
             })
@@ -537,6 +538,10 @@ async fn the_form_knows_every_kind_of_database() {
         }
         assert_eq!((&kind("dragonfly")["least_memory_mb"]), &json!(320));
         assert_eq!(kind("libsql")["has_username"], false);
+        assert_eq!(
+            (&postgres["tls_only"], &kind("redis")["tls_only"]),
+            (&json!(false), &json!(true))
+        );
         assert_eq!(kind("redis")["has_database_name"], false);
         web.call("", "GET /databases/engines", Value::Null).await.fails(401, "signed_out");
     })
