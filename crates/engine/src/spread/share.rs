@@ -36,6 +36,10 @@ const AWAY: &str = "X-Podnest-Copy";
 /// on to an app.
 const WORD: &str = "Proxy-Authorization";
 
+/// While a file with the name of a container is here, it gets no new visitors. Next to the targets, see
+/// `routes/targets.rs`.
+pub(crate) const CLOSED: &str = "/config/podnest/closed";
+
 /// The listener for the first copy on the app's own server. Its further copies follow, and then
 /// those of the other servers, by their number.
 const FIRST_PORT: u16 = 20_000;
@@ -73,7 +77,7 @@ pub struct Shared {
     pub address: Ipv4Addr,
     /// The servers, by the numbers of their keys.
     pub numbers: Vec<u16>,
-    /// How many run on each of its servers, its own included.
+    /// How many can run on each of its servers, its own included.
     pub copies: u16,
     pub health_path: String,
 }
@@ -108,23 +112,29 @@ impl Shares {
     pub(crate) fn add_to(&self, config: &mut Value) {
         let servers = &mut config["apps"]["http"]["servers"];
         if !self.shared.is_empty() {
-            let own = (0, receive(ANY, &hang_up()));
+            let own = (0, receive(ANY, &hang_up(), &hang_up()));
             let others = self.ways.iter().map(|way| (way.key.number, send(way)));
             for (number, handler) in once(own).chain(others) {
                 let most = self.of(number).map(|app| app.copies).max().unwrap_or(1);
                 for copy in 1..=most {
+                    let handler = match (number, copy) {
+                        (_, 1) => handler.clone(),
+                        (0, _) => for_copy(copy, &receive(ANY, &hang_up(), &first())),
+                        _ => for_copy(copy, &handler),
+                    };
                     servers[format!("copies-{number}-{copy}")] =
-                        self.listener(number, copy, for_copy(copy, &handler));
+                        self.listener(number, copy, handler);
                 }
             }
         }
         if let Some(WayIn { key, environments }) = &self.own {
+            let away = json!({
+                "handler": "static_response", "status_code": 502, "headers": { AWAY: ["yes"] }
+            });
             // Before the sites, because the request has the name of the site at the other server.
             let route = json!({
                 "match": [{ "header": { WORD: [word(key)] } }],
-                "handle": [receive(&networks(environments), &json!({
-                    "handler": "static_response", "status_code": 502, "headers": { AWAY: ["yes"] }
-                }))],
+                "handle": [receive(&networks(environments), &away, &away)],
                 "terminal": true
             });
             if let Some(routes) = servers["main"]["routes"].as_array_mut() {
@@ -215,19 +225,38 @@ impl Shares {
 
 /// Makes the name of the first copy's container that of another one, see `deploy/copies.rs`.
 fn for_copy(copy: u16, handler: &Value) -> Value {
-    if copy == 1 {
-        return handler.clone();
-    }
-    let name = json!([format!("{{http.regexp.to.1}}-{copy}.{{http.regexp.to.2}}")]);
+    let container = format!("{{http.regexp.to.1}}-{copy}");
+    let name = json!([format!("{container}.{{http.regexp.to.2}}")]);
     json!({
         "handler": "subroute",
         "routes": [
             {
-                "match": [{ "header_regexp": { TO: { "name": "to", "pattern": r"^([^.]+)\.(.+)$" } } }],
+                "match": [{ "header_regexp": { TO: { "name": "to", "pattern": r"^([a-zA-Z0-9_]+)\.(.+)$" } } }],
                 "handle": [{ "handler": "headers", "request": { "set": { TO: name } } }]
+            },
+            {
+                "match": [{
+                    "header": { CHECK: ["1"] },
+                    "file": { "root": CLOSED, "try_files": [container] }
+                }],
+                "handle": [status_only(503)],
+                "terminal": true
             },
             { "handle": [handler] }
         ]
+    })
+}
+
+/// Leads a request for another copy to the first one. A copy that only runs while the app is busy is
+/// often not there, and until the first check after a change of the config, Caddy does not know that.
+fn first() -> Value {
+    let name = json!(["{http.regexp.to.1}.{http.regexp.to.2}"]);
+    json!({
+        "handler": "subroute",
+        "routes": [{ "handle": [
+            { "handler": "headers", "request": { "set": { TO: name } } },
+            receive(ANY, &hang_up(), &hang_up())
+        ]}]
     })
 }
 
@@ -300,8 +329,8 @@ fn networks(environments: &BTreeSet<String>) -> String {
 }
 
 /// Passes a request on to the container that it names, in one of these networks. `away` is the
-/// answer if it is not there.
-fn receive(networks: &str, away: &Value) -> Value {
+/// answer to Caddy if it is not there, and `instead` takes the request of a visitor then.
+fn receive(networks: &str, away: &Value, instead: &Value) -> Value {
     let proxy = |request: Value, transport: Value| {
         json!({
             "handler": "reverse_proxy",
@@ -349,7 +378,15 @@ fn receive(networks: &str, away: &Value) -> Value {
             )] }
         ],
         "errors": { "routes": [
-            { "match": nobody(), "handle": [away] },
+            {
+                "match": [{
+                    "header": { CHECK: ["1"] },
+                    "expression": "{http.error.message}.startsWith('dial ')"
+                }],
+                "handle": [away],
+                "terminal": true
+            },
+            { "match": nobody(), "handle": [instead], "terminal": true },
             // It took the connection, but is slow.
             {
                 "match": [{

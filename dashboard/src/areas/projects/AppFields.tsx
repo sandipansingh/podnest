@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { api } from '../../api/client'
 import type { AppSettings, SourceSpec } from '../../api/schema'
 import { Field } from '../../ui'
 import { Check, Select, TextArea } from '../../ui/fields'
@@ -26,6 +27,7 @@ export const SETTINGS = [
   'memory_mb',
   'cpu_milli',
   'copies',
+  'most_copies',
 ]
 
 /** The same for `GitFields` and `DeployWhen`. */
@@ -159,7 +161,7 @@ export function AppFields({ settings = {}, error, builds, teamId, app }: Props) 
           hint="Such as 0.5. Empty means no limit."
           error={error}
         />
-        <Copies saved={settings.copies ?? 1} reach={reach} error={error} />
+        <Copies settings={settings} reach={reach} error={error} app={app} />
       </FieldGroup>
     </>
   )
@@ -171,30 +173,65 @@ const SHARED: { [reach in Reach]: string } = {
   nobody: 'All of them do the same work, which suits a queue that gives each task to one of them.',
 }
 
-function Copies({ saved, reach, error }: { saved: number; reach: Reach; error: unknown }) {
-  const [copies, setCopies] = useState(String(saved))
+type CopiesProps = { settings: Partial<AppSettings>; reach: Reach; error: unknown; app?: SavedApp }
+
+function Copies({ settings, reach, error, app }: CopiesProps) {
+  const [copies, setCopies] = useState(String(settings.copies ?? 1))
+  const [most, setMost] = useState(String(settings.most_copies ?? ''))
   return (
-    <div className="flex flex-col gap-2">
-      <Field
-        label="Copies"
-        name="copies"
-        type="number"
-        required
-        min={1}
-        max={10}
-        value={copies}
-        onChange={(event) => setCopies(event.target.value)}
-        hint={`How many run side by side on each server. ${SHARED[reach]} Each may use the whole memory and processor limit.`}
-        error={error}
-      />
-      {Number(copies) > 1 && (
-        <p className="text-sm text-muted">
-          {reach === 'nobody'
-            ? 'Each copy has its own memory and files. A chat bot needs one copy, or it answers twice.'
-            : 'Each copy has its own memory and files. Keep sign-ins in a database and uploads in S3 storage, or visitors lose them when another copy answers.'}
-        </p>
-      )}
-    </div>
+    <>
+      <div className="flex flex-col gap-2">
+        <Field
+          label="Copies"
+          name="copies"
+          type="number"
+          required
+          min={1}
+          max={10}
+          value={copies}
+          onChange={(event) => setCopies(event.target.value)}
+          hint={`How many run side by side on each server. ${SHARED[reach]} Each may use the whole memory and processor limit.`}
+          error={error}
+        />
+        {(Number(copies) > 1 || Number(most) > 1) && (
+          <p className="text-sm text-muted">
+            {reach === 'nobody'
+              ? 'Each copy has its own memory and files. A chat bot needs one copy, or it answers twice.'
+              : 'Each copy has its own memory and files. Keep sign-ins in a database and uploads in S3 storage, or visitors lose them when another copy answers.'}
+          </p>
+        )}
+      </div>
+      <div className="flex flex-col gap-2">
+        <Field
+          label="Most copies when busy"
+          name="most_copies"
+          type="number"
+          min={1}
+          max={10}
+          value={most}
+          onChange={(event) => setMost(event.target.value)}
+          hint="Podnest starts more copies while they use over 70% of their processor limit, or of one core without a limit. After some quiet minutes they go again. All count for the team's limits. Empty means always the same number."
+          error={error}
+        />
+        {settings.most_copies && app && <CopiesNow id={app.id} />}
+      </div>
+    </>
+  )
+}
+
+function CopiesNow({ id }: { id: string }) {
+  const params = { path: { id } }
+  const { data } = api.useQuery(
+    'get',
+    '/services/{id}/copies-now',
+    { params },
+    { refetchInterval: 15_000 },
+  )
+  if (!data?.copies) return null
+  return (
+    <p className="text-sm text-muted">
+      {data.copies === 1 ? '1 copy runs' : `${data.copies} copies run`} now. {data.problem}
+    </p>
   )
 }
 

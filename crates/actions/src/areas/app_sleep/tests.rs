@@ -121,8 +121,10 @@ async fn an_app_that_must_run_without_visitors_cannot_sleep() {
             assert!(run(&cx, &team.owner, set(&shop, Some(minutes))).await.is_err());
         }
         assert_eq!(blocker(cx.db.read(), &shop).await.unwrap(), None);
-        let copied = services::Model { settings: Json(json!({ "copies": 2 })), ..shop.clone() };
-        assert!(blocker(cx.db.read(), &copied).await.unwrap().is_some());
+        for name in ["copies", "most_copies"] {
+            let copied = services::Model { settings: Json(json!({ name: 2 })), ..shop.clone() };
+            assert!(blocker(cx.db.read(), &copied).await.unwrap().is_some());
+        }
 
         for reach in ["private", "nobody"] {
             let settings = Json(json!({ "reach": reach }));

@@ -1,6 +1,7 @@
 //! Docker, builds, deploy steps, routing and repair.
 
 mod app_sleep;
+pub mod autoscale;
 pub mod backups;
 pub mod build;
 mod build_servers;

@@ -28,7 +28,7 @@ use crate::{
     areas::{
         databases,
         deploys::restart_later,
-        services::{Found, copies},
+        services::{Found, most_copies},
         spread::copies_of,
     },
     register_action,
@@ -179,7 +179,7 @@ pub(super) async fn check_free(tx: &WriteTx, row: &volumes::Model) -> Result<()>
         ));
     }
     let app = services::Entity::find_by_id(&row.service_id).one(&**tx).await?;
-    if app.is_some_and(|app| copies(&app.settings.0) > 1) {
+    if app.is_some_and(|app| most_copies(&app.settings.0) > 1) {
         return Err(Error::conflict(
             "This app has several copies, and most programs damage their files if several copies \
              write to them. Set it to one copy in its settings first.",

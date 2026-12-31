@@ -2909,6 +2909,27 @@
         ],
         "type": "object"
       },
+      "CopiesNow": {
+        "properties": {
+          "copies": {
+            "description": "How many copies of the live version Podnest wants to run now. Empty without a live version",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "Why there are not more, although the app is busy",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "Cron": {
         "properties": {
           "command": {
@@ -31194,6 +31215,33 @@
           }
         },
         "summary": "The containers of a service"
+      }
+    },
+    "/services/{id}/copies-now": {
+      "get": {
+        "operationId": "read_copies_now",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopiesNow"
+                }
+              }
+            }
+          }
+        },
+        "summary": "How many copies of an app run now"
       }
     },
     "/services/{id}/crons": {
