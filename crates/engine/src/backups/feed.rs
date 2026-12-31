@@ -1,8 +1,11 @@
-//! Gives the data of a backup to a command in a container, and ends when nothing moves any more.
+//! Moves the data of a backup into or out of a container, and ends when nothing moves any more.
 //!
-//! How long a restore takes says nothing: a large database needs hours, and builds its indexes long
-//! after the last byte has arrived. But then its container works. One that waits for a lock that an
-//! app holds, or for an end of the data that Docker lost, does nothing at all.
+//! How long that takes says little: a large database needs hours, and builds its indexes long after
+//! the last byte has arrived. But then its container works. One that waits for a lock that an app
+//! holds, or for an end of the data that Docker lost, does nothing at all.
+//!
+//! All teams share the few places for this work on a server, so there is a limit for the whole time
+//! too.
 
 use std::{
     io,
@@ -28,13 +31,52 @@ use crate::host::Host;
 /// itself now and then.
 const IDLE_PERCENT: u128 = 2;
 
+#[derive(Clone, Copy)]
+pub(super) struct Limits {
+    /// How long nothing may move.
+    pub still: Duration,
+    pub longest: Duration,
+}
+
+/// Work that was ended. A command may still wait in the container, so whoever goes on with the
+/// container must restart it first.
+pub(super) struct Overdue {
+    pub error: Error,
+    /// It did nothing, and was not just slow.
+    pub still: bool,
+}
+
+impl Limits {
+    pub fn too_long(&self) -> Error {
+        let hours = self.longest.as_secs().div_ceil(3600);
+        Error::conflict(format!("It took more than {hours} hours, so it was ended."))
+    }
+
+    /// Does work with a container. `moved` counts the bytes of it.
+    pub async fn watch<T>(
+        &self,
+        host: &dyn Host,
+        container: &str,
+        moved: &AtomicU64,
+        work: impl Future<Output = T>,
+    ) -> Result<T, Overdue> {
+        tokio::select! {
+            done = work => Ok(done),
+            () = nothing_moves(host, container, moved, self.still) => {
+                let minutes = self.still.as_secs().div_ceil(60);
+                let error = format!("Nothing moved for {minutes} minutes, so it was ended.");
+                Err(Overdue { error: Error::conflict(error), still: true })
+            }
+            () = sleep(self.longest) => Err(Overdue { error: self.too_long(), still: false }),
+        }
+    }
+}
+
 pub(super) enum Fed {
     Done,
     /// The command failed, or the data broke off.
     Failed(io::Error),
-    /// Nothing moved for too long. The command may still wait in the container, so whoever goes on
-    /// with the container must restart it first.
-    Stuck(Error),
+    Overdue(Error),
 }
 
 pub(super) async fn feed(
@@ -42,24 +84,20 @@ pub(super) async fn feed(
     container: &str,
     command: &ContainerCommand,
     data: BoxRead,
-    still_for: Duration,
+    limits: Limits,
 ) -> Result<Fed> {
     let moved = Arc::new(AtomicU64::new(0));
     let mut output =
-        host.exec_stream_with(container, command, Some(count(data, moved.clone()))).await?;
+        host.exec_stream_with(container, command, Some(counted(data, moved.clone()))).await?;
     let mut nowhere = sink();
-    Ok(tokio::select! {
-        ended = copy(&mut output, &mut nowhere) => ended.map_or_else(Fed::Failed, |_| Fed::Done),
-        () = nothing_moves(host, container, &moved, still_for) => {
-            let minutes = still_for.as_secs().div_ceil(60);
-            Fed::Stuck(Error::conflict(format!(
-                "Nothing moved for {minutes} minutes, so it was ended."
-            )))
-        }
+    let work = copy(&mut output, &mut nowhere);
+    Ok(match limits.watch(host, container, &moved, work).await {
+        Ok(ended) => ended.map_or_else(Fed::Failed, |_| Fed::Done),
+        Err(overdue) => Fed::Overdue(overdue.error),
     })
 }
 
-fn count(data: BoxRead, moved: Arc<AtomicU64>) -> BoxRead {
+pub(super) fn counted(data: BoxRead, moved: Arc<AtomicU64>) -> BoxRead {
     let data = ReaderStream::with_capacity(data, 64 * 1024).inspect_ok(move |bytes| {
         moved.fetch_add(bytes.len() as u64, Ordering::Relaxed);
     });
@@ -67,13 +105,13 @@ fn count(data: BoxRead, moved: Arc<AtomicU64>) -> BoxRead {
 }
 
 /// Returns when neither the data nor the container did anything between two looks.
-async fn nothing_moves(host: &dyn Host, container: &str, moved: &AtomicU64, still_for: Duration) {
+async fn nothing_moves(host: &dyn Host, container: &str, moved: &AtomicU64, still: Duration) {
     let look = async || (Instant::now(), moved.load(Ordering::Relaxed), cpu(host, container).await);
     let mut before = look().await;
     loop {
-        sleep(still_for).await;
+        sleep(still).await;
         let now = look().await;
-        // Without both numbers nobody knows, and a restore is never ended on a guess. They start at
+        // Without both numbers nobody knows, and work is never ended on a guess. They start at
         // zero again when the container restarts.
         if let (Some(then), Some(cpu)) = (before.2, now.2)
             && let Some(worked) = cpu.checked_sub(then)

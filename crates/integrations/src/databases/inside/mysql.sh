@@ -38,7 +38,7 @@ dump() {
     [[ "$("$program" --version)" == *MariaDB* ]] || options=(--set-gtid-purged=OFF)
     "$program" -u "$user" -h localhost --no-tablespaces "${options[@]}" --single-transaction \
         --routines --events --triggers --hex-blob --default-character-set=utf8mb4 \
-        --databases "${names[@]}"
+        --databases -- "${names[@]}"
 }
 
 # What `look` printed: the databases, an empty line, and the accounts that views and programs in the
@@ -49,6 +49,8 @@ if [ -n "$PODNEST_ABOUT" ]; then
     mapfile -t names < <(printf '%s\n' "$PODNEST_ABOUT" | sed '/^$/,$d')
     mapfile -t owners < <(printf '%s\n' "$PODNEST_ABOUT" | sed '1,/^$/d')
 fi
+
+spare=${TMPDIR:-/tmp}/podnest-restore
 
 quoted() {
     local value=${1//\\/\\\\}
@@ -88,7 +90,7 @@ prepare)
 load)
     # The whole copy is tested before anything is removed: its checksum, and the line that the dump
     # program writes last.
-    file=$(mktemp)
+    file=$(mktemp "$spare.XXXXXX")
     trap 'rm -f "$file"' EXIT
     cat > "$file"
     gzip -t "$file"
@@ -101,7 +103,11 @@ load)
     done
     gzip -dc "$file" | sql
     ;;
-begin | finish) ;;
+begin)
+    # What an interrupted try may have left behind.
+    rm -f "$spare".*
+    ;;
+finish) ;;
 check)
     dump > /dev/null
     ;;

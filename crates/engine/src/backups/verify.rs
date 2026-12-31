@@ -36,7 +36,7 @@ use podnest_db::{
 use podnest_integrations::notifications::{Fact, Level, Notice};
 use tokio::{
     io::{copy, sink},
-    time::{Instant, sleep},
+    time::{Instant, sleep, timeout},
 };
 use tokio_util::{
     io::{ReaderStream, StreamReader},
@@ -332,6 +332,19 @@ impl Backups<'_> {
         host: &Arc<dyn Host>,
         stop: &CancellationToken,
     ) -> Result<Verdict> {
+        let work = self.look_into(row, id, service, host, stop);
+        // Whoever called this removes the container.
+        timeout(self.limits.longest, work).await.unwrap_or_else(|_| Err(self.limits.too_long()))
+    }
+
+    async fn look_into(
+        &self,
+        row: &backups::Model,
+        id: &str,
+        service: &services::Model,
+        host: &Arc<dyn Host>,
+        stop: &CancellationToken,
+    ) -> Result<Verdict> {
         // All of it, before anything is started for it.
         let data = match self.whole(row).await? {
             Ok(data) => data,
@@ -400,7 +413,7 @@ impl Backups<'_> {
             let data = note_errors(self.read(&row.id).await?, cut_off.clone());
             let load = async {
                 tokio::select! {
-                    loaded = trial.load(host, data, self.still_for) => Ok(loaded),
+                    loaded = trial.load(host, data, self.limits) => Ok(loaded),
                     error = no_room(host) => Err(error),
                 }
             };
@@ -435,11 +448,11 @@ impl Backups<'_> {
         host.start(&spec).await?;
         let unpack = ["sh", "-c", "tar x -O > /dev/null"].map(String::from);
         let unpack = ContainerCommand::new(unpack);
-        let work = feed(&**host, &spec.name, &unpack, files, self.still_for);
+        let work = feed(&**host, &spec.name, &unpack, files, self.limits);
         let error = match until(stop, work).await? {
             Fed::Done => return Ok(Verdict::Good),
             Fed::Failed(error) => error,
-            Fed::Stuck(error) => return Err(error),
+            Fed::Overdue(error) => return Err(error),
         };
         // Whatever is the server's fault says nothing about the backup.
         let state = host.state(&spec.name).await?;
@@ -468,7 +481,7 @@ impl Backups<'_> {
         let data = note_errors(self.read(&row.id).await?, cut_off.clone());
         let load = async {
             tokio::select! {
-                loaded = source.load(data, self.still_for) => Ok(loaded),
+                loaded = source.load(data, self.limits) => Ok(loaded),
                 error = no_room(host) => Err(error),
             }
         };
@@ -562,7 +575,7 @@ async fn blame(
     host: &dyn Host,
     container: &str,
     ready: &ContainerCommand,
-    NotLoaded { error, stuck }: NotLoaded,
+    NotLoaded { error, overdue }: NotLoaded,
     cut_off: bool,
     short: bool,
 ) -> Result<String> {
@@ -571,7 +584,7 @@ async fn blame(
             "The place that keeps the backup stopped answering during the check.",
         ));
     }
-    if stuck {
+    if overdue {
         return Err(error);
     }
     // Whatever is the server's fault says nothing about the backup.

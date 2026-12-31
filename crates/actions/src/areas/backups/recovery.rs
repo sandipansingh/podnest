@@ -90,6 +90,17 @@ pub async fn held_data(db: &impl ConnectionTrait, service_id: &str) -> Result<Op
     serde_json::from_value(held).map(Some).internal()
 }
 
+/// The same for all services, with their IDs.
+pub async fn all_held_data(db: &impl ConnectionTrait) -> Result<Vec<(String, Held)>> {
+    let start = held_key("");
+    let saved = settings::Entity::find().filter(settings::Column::Key.starts_with(&start));
+    let held = saved.all(db).await?.into_iter().filter_map(|row| {
+        let (id, Json(held)) = (row.key.strip_prefix(&start)?.to_owned(), row.value?);
+        Some(serde_json::from_value(held).map(|held| (id, held)).internal())
+    });
+    held.collect()
+}
+
 pub(super) async fn forget_data(tx: &WriteTx, service_ids: &[String]) -> Result<()> {
     settings::Entity::delete_many()
         .filter(settings::Column::Key.is_in(service_ids.iter().map(|id| held_key(id))))

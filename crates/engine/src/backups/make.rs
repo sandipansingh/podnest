@@ -1,6 +1,7 @@
 use std::{
     io,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError, atomic::AtomicU64},
+    time::Duration,
 };
 
 use bytes::Bytes;
@@ -25,12 +26,16 @@ use tokio_util::{
 
 use super::{
     Backups, BoxRead, Source,
+    feed::{Overdue, counted},
     inside::InProject,
     own,
     project::{has_files, kind_name},
     seal,
 };
 use crate::host::Host;
+
+/// How long a store may take to delete what is left of a backup.
+const PATIENCE: Duration = Duration::from_secs(60);
 
 /// What was learned while a file went by.
 #[derive(Default)]
@@ -126,6 +131,36 @@ impl Backups<'_> {
         }
     }
 
+    /// Saves what a database in this container writes about itself.
+    async fn save_dump(
+        &self,
+        id: &str,
+        store: &dyn BackupStore,
+        name: &str,
+        (host, container): (&dyn Host, &str),
+        dump: impl Future<Output = Result<BoxRead>>,
+        clean: impl Fn(&str) -> String,
+    ) -> Result<(u64, String)> {
+        let moved = Arc::new(AtomicU64::new(0));
+        let work = async {
+            let data = counted(dump.await?, moved.clone());
+            let saved = self.save_file(id, store, name, data).await;
+            saved.map_err(|failed| failed.about("database", clean))
+        };
+        match self.limits.watch(host, container, &moved, work).await {
+            Ok(saved) => saved,
+            Err(Overdue { error, still }) => {
+                forget(store, name).await;
+                let why = match still {
+                    true => " An app may keep a table locked.",
+                    false => " The place for backups may be too slow.",
+                };
+                let error = error.public_message();
+                Err(Error::conflict(format!("The database could not be copied: {error}{why}")))
+            }
+        }
+    }
+
     async fn try_make(&self, row: &backups::Model) -> Result<(u64, String)> {
         let of = match &row.service_id {
             Some(id) => {
@@ -164,21 +199,26 @@ impl Backups<'_> {
         let name = format!("{folder}/{}.backup", file_name(&row.id));
         self.start(&row.id, &name).await?;
         // What an interrupted try may have left behind. Some stores keep half a file out of sight.
-        store.remove(&name).await.ok();
+        forget(&*store, &name).await;
 
         match &of {
             Of::Database(source) => {
-                let saved = self.save_file(&row.id, &*store, &name, source.dump().await?).await;
-                saved.map_err(|failed| failed.about("database", |reason| source.clean(reason)))
+                let from = (&*source.host, &*source.database.spec.name);
+                let clean = |reason: &str| source.clean(reason);
+                self.save_dump(&row.id, &*store, &name, from, source.dump(), clean).await
             }
             Of::Part(_, database) => {
-                let saved = self.save_file(&row.id, &*store, &name, database.dump().await?).await;
-                saved.map_err(|failed| failed.about("database", str::to_owned))
+                let from = (&*database.host, database.container());
+                self.save_dump(&row.id, &*store, &name, from, database.dump(), str::to_owned).await
             }
             Of::Podnest => {
                 let copy = own::copy(&self.engine.cx.db, &self.engine.config.data_dir).await?;
                 let data = Box::pin(tokio::fs::File::from_std(copy));
-                let saved = self.save_file(&row.id, &*store, &name, data).await;
+                let saving = self.save_file(&row.id, &*store, &name, data);
+                let Ok(saved) = timeout(self.limits.longest, saving).await else {
+                    forget(&*store, &name).await;
+                    return Err(self.limits.too_long());
+                };
                 saved.map_err(|failed| failed.about("database", str::to_owned))
             }
             Of::Files(service) => {
@@ -206,7 +246,7 @@ impl Backups<'_> {
                 }
                 // Last, because the store may take its time for this too.
                 if late {
-                    store.remove(&name).await.ok();
+                    forget(&*store, &name).await;
                 }
                 saved
             }
@@ -227,7 +267,7 @@ impl Backups<'_> {
 
         let failed = read.lock().unwrap_or_else(PoisonError::into_inner).error.take();
         if saved.is_err() || failed.is_some() {
-            store.remove(name).await.ok();
+            forget(store, name).await;
         }
         // The store only knows that its input broke off. The reason is with the data.
         if let Some(reason) = failed {
@@ -271,6 +311,12 @@ impl Source {
         let command = self.database.engine.dump(&self.database.spec);
         self.host.exec_stream_with(&self.database.spec.name, &command, None).await
     }
+}
+
+/// Removes what is left of a backup that failed. If the store does not answer, `tidy` and `remove`
+/// try again.
+async fn forget(store: &dyn BackupStore, name: &str) {
+    timeout(PATIENCE, store.remove(name)).await.ok();
 }
 
 /// Starts with the time, so that people find the right file in their store.

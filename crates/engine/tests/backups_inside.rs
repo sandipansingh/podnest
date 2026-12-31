@@ -396,5 +396,41 @@ fn a_restore_that_waits_for_an_app_ends_and_restarts_only_the_database() {
         assert_eq!(since(), before, "the rest of the project was offline");
         assert_eq!(shop.restore(&made.id, None).await, None);
         shop.holds(id, "first");
+
+        // A backup does not wait for ever either.
+        shop.write(id, "second");
+        let copy = shop.backup().await;
+        let locks = "MYSQL_PWD=s3cret mariadb shop -e 'LOCK TABLES t WRITE; SELECT SLEEP(3000)'";
+        docker(&["exec", "-d", &db, "sh", "-c", locks]);
+        while shop.sh(id, sleeps) == "0" {
+            sleep(Duration::from_millis(100)).await;
+        }
+        let new = CreateBackup::new(id, &shop.store).only(Some("db".into()));
+        world.act(new).await;
+        let late = shop.rows().await.pop().unwrap();
+        let making = timeout(Duration::from_secs(60), backups.make(&late.id, &stop));
+        let error = making.await.unwrap().unwrap_err().public_message();
+        assert!(error.contains("Nothing moved"), "{error}");
+
+        // engine is killed while the copy is loaded. What it started goes on in the container.
+        {
+            let restored = backups.restore(&made.id, Some(&copy.id), None, false, &stop);
+            let waits = async {
+                let drops =
+                    "MYSQL_PWD=s3cret mariadb -Ne 'SHOW PROCESSLIST' | grep -c 'DROP DATA'; true";
+                while shop.sh(id, drops) == "0" {
+                    sleep(Duration::from_millis(100)).await;
+                }
+            };
+            tokio::select! {
+                restored = restored => panic!("it was not killed: {restored:?}"),
+                () = waits => {}
+            }
+        }
+        let since = || docker(&["inspect", "-f", "{{.State.StartedAt}}", &db]);
+        let before = since();
+        backups.restore(&made.id, Some(&copy.id), None, true, &stop).await.unwrap();
+        assert_ne!(since(), before, "both went on together");
+        shop.holds(id, "first");
     });
 }

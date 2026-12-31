@@ -4,7 +4,11 @@
 //! pieces, and a mark at the end. A piece starts with its length in four bytes, and a length of
 //! zero ends the part.
 
-use std::{io, sync::Arc, time::Duration};
+use std::{
+    io,
+    sync::{Arc, atomic::AtomicU64},
+    time::Duration,
+};
 
 use bytes::{BufMut, Bytes, BytesMut};
 use futures_util::{StreamExt, TryStreamExt, stream};
@@ -13,15 +17,15 @@ use podnest_db::entities::services;
 use podnest_integrations::databases::Inside;
 use serde::{Deserialize, Serialize};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+    io::{AsyncBufReadExt, AsyncReadExt, BufReader, copy, sink},
     sync::Mutex,
-    time::{Instant, sleep},
+    time::{Instant, sleep, timeout},
 };
 use tokio_util::io::{ReaderStream, StreamReader};
 
 use super::{
     Backups, BoxRead,
-    feed::{Fed, feed},
+    feed::{Limits, Overdue, counted},
     restore::NotLoaded,
 };
 use crate::{
@@ -36,6 +40,11 @@ const PIECE: usize = 64 * 1024;
 const LONGEST_LINE: u64 = 16 * 1024 * 1024;
 const PATIENCE: Duration = Duration::from_secs(180);
 const ASK_EVERY: Duration = Duration::from_millis(500);
+/// For one question that a healthy container answers at once.
+const ANSWER: Duration = Duration::from_secs(30);
+/// An environment variable holds at most 128 KB.
+const LONGEST_ABOUT: usize = 120 * 1024;
+const LONGEST_REASON: usize = 2000;
 const STOP: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -64,7 +73,8 @@ impl Contents {
 async fn ask(host: &dyn Host, container: &str, command: &ContainerCommand) -> Result<String> {
     let out = host.exec_with(container, command).await?;
     if out.exit_code != 0 {
-        let reason = String::from_utf8_lossy(&out.err).trim().to_owned();
+        let end = out.err.len().saturating_sub(LONGEST_REASON);
+        let reason = String::from_utf8_lossy(&out.err[end..]).trim().to_owned();
         let reason = if reason.is_empty() { "It gave no reason.".to_owned() } else { reason };
         return Err(Error::conflict(reason));
     }
@@ -79,6 +89,11 @@ async fn copy_of(
     part: String,
 ) -> Result<BoxRead> {
     let about = ask(&*host, &container, &kind.look()).await?.trim_end().to_owned();
+    if about.len() > LONGEST_ABOUT {
+        return Err(Error::conflict(
+            "This server holds too many databases and accounts to copy them this way.",
+        ));
+    }
     let parts = kind.parts(&about)?;
     let engine = kind.id().to_owned();
     let contents = Contents { podnest_database: 1, engine, part, about: about.clone() };
@@ -153,12 +168,36 @@ async fn load(
     container: &str,
     data: BoxRead,
     is_empty: bool,
-    still_for: Duration,
+    limits: Limits,
 ) -> std::result::Result<(), NotLoaded> {
+    let moved = Arc::new(AtomicU64::new(0));
+    let work = fill(host, kind, container, counted(data, moved.clone()), is_empty);
+    match limits.watch(host, container, &moved, work).await {
+        Ok(loaded) => Ok(loaded?),
+        Err(Overdue { error, still }) => {
+            let why = if still {
+                " An app may keep a table locked. Stop the apps that use this database, and try \
+                 again."
+            } else {
+                ""
+            };
+            let error = Error::conflict(format!("{}{why}", error.public_message()));
+            Err(NotLoaded { error, overdue: true })
+        }
+    }
+}
+
+async fn fill(
+    host: &dyn Host,
+    kind: Inside,
+    container: &str,
+    data: BoxRead,
+    is_empty: bool,
+) -> Result<()> {
     let (contents, holds, data) = Contents::read(data).await?;
     if holds != kind {
         let error = format!("This backup holds {}, and not {}.", holds.name(), kind.name());
-        return Err(Error::conflict(error).into());
+        return Err(Error::conflict(error));
     }
     let about = &*contents.about;
     let parts = kind.parts(about)?;
@@ -168,26 +207,18 @@ async fn load(
     for (number, part) in parts.iter().enumerate() {
         pieces.lock().await.ended = false;
         let command = kind.load(about, number, part);
-        match feed(host, container, &command, part_of(pieces.clone()), still_for).await? {
-            Fed::Done => {}
-            Fed::Failed(error) => return Err(Error::conflict(error.to_string()).into()),
-            Fed::Stuck(error) => {
-                let error = Error::conflict(format!(
-                    "{} An app may keep a table locked. Stop the apps that use this database, and \
-                     try again.",
-                    error.public_message()
-                ));
-                return Err(NotLoaded { error, stuck: true });
-            }
-        }
+        let data = part_of(pieces.clone());
+        let mut output = host.exec_stream_with(container, &command, Some(data)).await?;
+        let loaded = copy(&mut output, &mut sink()).await;
+        loaded.map_err(|error| Error::conflict(error.to_string()))?;
         // The program may know its end before the data is at its own.
         let mut pieces = pieces.lock().await;
-        while pieces.next().await.map_err(Error::from)?.is_some() {}
+        while pieces.next().await?.is_some() {}
     }
     let mut end = Vec::new();
-    pieces.lock().await.data.read_to_end(&mut end).await.map_err(Error::from)?;
+    pieces.lock().await.data.read_to_end(&mut end).await?;
     if end != END {
-        return Err(Error::conflict("The backup is not complete.").into());
+        return Err(Error::conflict("The backup is not complete."));
     }
     ask(host, container, &kind.finish(about)).await?;
     ask(host, container, &kind.check(about)).await.map_err(|error| {
@@ -197,11 +228,17 @@ async fn load(
     Ok(())
 }
 
+/// Whether a command works, and soon.
+async fn answers(host: &dyn Host, container: &str, command: &ContainerCommand) -> bool {
+    let out = timeout(ANSWER, host.exec_with(container, command)).await;
+    out.is_ok_and(|out| out.is_ok_and(|out| out.exit_code == 0))
+}
+
 /// Waits until the database answers.
 async fn wait(host: &dyn Host, kind: Inside, container: &str) -> Result<()> {
     let start = Instant::now();
     // It may be between two starts, so an error here only means "not yet".
-    while !host.exec_with(container, &kind.ready()).await.is_ok_and(|out| out.exit_code == 0) {
+    while !answers(host, container, &kind.ready()).await {
         if start.elapsed() >= PATIENCE {
             return Err(Error::conflict("The database does not answer."));
         }
@@ -218,6 +255,10 @@ pub(super) struct InProject {
 }
 
 impl InProject {
+    pub fn container(&self) -> &str {
+        &self.database.container
+    }
+
     pub async fn dump(&self) -> Result<BoxRead> {
         let container = self.database.container.clone();
         copy_of(self.host.clone(), self.database.kind, container, self.part.clone()).await
@@ -263,13 +304,21 @@ impl Backups<'_> {
         let into = self.in_project(service, part).await?;
         let InProject { host, database, .. } = &into;
         let (kind, container) = (database.kind, &*database.container);
-        let loaded = load(&**host, kind, container, data, false, self.still_for).await;
-        let Err(NotLoaded { error, stuck }) = loaded else { return Ok(()) };
-        if stuck {
-            // The command may still wait there, and would go on in the middle of what comes next.
+        let restart = async || {
             host.stop(container, STOP).await?;
             compose::bring_back(self.engine, &service.id).await;
-            wait(&**host, kind, container).await?;
+            wait(&**host, kind, container).await
+        };
+        // A crash of engine does not end what it started in the container. It would go on beside
+        // this one, and mix two copies.
+        if !answers(&**host, container, &kind.is_free()).await {
+            restart().await?;
+        }
+        let loaded = load(&**host, kind, container, data, false, self.limits).await;
+        let Err(NotLoaded { error, overdue }) = loaded else { return Ok(()) };
+        if overdue {
+            // The command may still wait there, and would go on in the middle of what comes next.
+            restart().await?;
         }
         Err(error)
     }
@@ -285,7 +334,7 @@ impl Trial {
     pub async fn find(engine: &Engine, service: &services::Model, part: &str) -> Result<Self> {
         let ProjectDatabase { kind, mut empty, .. } =
             compose::database(engine, &service.id, part).await?;
-        // Nobody needs to know it. The project's own never gets here.
+        // Nobody needs to know it. The settings of the project never get here, only its `command`.
         empty.env = kind.empty(&new_id("pw").into());
         Ok(Self { kind, spec: empty })
     }
@@ -294,9 +343,9 @@ impl Trial {
         &self,
         host: &dyn Host,
         data: BoxRead,
-        still_for: Duration,
+        limits: Limits,
     ) -> std::result::Result<(), NotLoaded> {
-        load(host, self.kind, &self.spec.name, data, true, still_for).await
+        load(host, self.kind, &self.spec.name, data, true, limits).await
     }
 }
 

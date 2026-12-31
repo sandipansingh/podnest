@@ -49,22 +49,23 @@ impl Action for CheckStore {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(StoreChecked, Undo)> {
-        // Whoever asks twice waits for the same answer. A place that hangs must not take the room of
-        // other checks.
+        // One at a time for everybody, because a place that does not answer must not take the room of
+        // other checks. Whoever asks twice waits for the same answer.
         let open = jobs::Entity::find()
             .filter(jobs::Column::Kind.eq(JobKind::Check))
-            .filter(jobs::Column::GroupKey.eq(&self.id))
+            .filter(jobs::Column::GroupKey.eq(CHECK_STORE))
             .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
-            .one(&**tx)
+            .all(&**tx)
             .await?;
-        let job_id = match open {
+        let same = open.into_iter().find(|job| job.payload.0["store_id"] == *self.id);
+        let job_id = match same {
             Some(job) => job.id,
             None => {
                 let job = NewJob {
                     kind: JobKind::Check,
                     payload: json!({ "handler": CHECK_STORE, "store_id": self.id }),
                     server_id: LOCAL_SERVER.to_owned(),
-                    group_key: Some(self.id.clone()),
+                    group_key: Some(CHECK_STORE.to_owned()),
                     run_at_ms: cx.clock.now_ms(),
                 };
                 queue::enqueue(tx, job).await?

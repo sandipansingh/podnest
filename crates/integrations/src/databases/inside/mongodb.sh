@@ -37,8 +37,28 @@ END
     fi
 }
 
+# The spare database has a mark, so that one of the person with this name is never touched.
+spare=podnest_restore
+begin="$begin
+var spare = db.getSiblingDB('$spare');
+var names = spare.getCollectionNames();
+if (names.length && names.indexOf('podnest_mark') < 0) {
+    print('A database has the name $spare, which Podnest needs for itself. Rename it first.');
+    quit(1);
+}"
+file=${TMPDIR:-/tmp}/podnest-restore
+
+# Old shells print their errors like any other line.
+run() {
+    out=$(js --eval "$begin $1") || {
+        printf '%s\n' "$out" >&2
+        exit 1
+    }
+}
+
 drop() {
-    PODNEST_NAME=$1 js --eval "$begin db.getSiblingDB(get('PODNEST_NAME')).dropDatabase();" > /dev/null
+    export PODNEST_NAME="$1"
+    run "db.getSiblingDB(get('PODNEST_NAME')).dropDatabase();"
 }
 
 case $1 in
@@ -47,11 +67,18 @@ ready)
     js --host 127.0.0.2 --eval 'db.adminCommand({ ping: 1 })' > /dev/null
     ;;
 look)
-    js --eval "$begin admin.adminCommand({ listDatabases: 1, nameOnly: true }).databases
+    run "admin.adminCommand({ listDatabases: 1, nameOnly: true }).databases
         .map(function (one) { return one.name; })
         .filter(function (name) {
-            return ['admin', 'config', 'local', 'podnest_restore'].indexOf(name) < 0; })
-        .sort().forEach(function (name) { print(name); });"
+            return ['admin', 'config', 'local', '$spare'].indexOf(name) < 0; })
+        .sort().forEach(function (name) {
+            if (/[\r\n]/.test(name)) {
+                print('The name of a database has more than one line, so it cannot be copied.');
+                quit(1);
+            }
+            print(name);
+        });"
+    printf '%s\n' "$out"
     ;;
 dump)
     tool mongodump --db="$PODNEST_PART" --archive --gzip
@@ -59,8 +86,7 @@ dump)
 load)
     # Into a spare database first, so that a damaged copy changes nothing. Then again in place of the
     # old data.
-    spare=podnest_restore
-    copy=$(mktemp)
+    copy=$(mktemp "$file.XXXXXX")
     trap 'rm -f "$copy"' EXIT
     cat > "$copy"
     load() {
@@ -68,6 +94,7 @@ load)
             --nsFrom='$any$.$collection$' --nsTo="$1.\$collection\$"
     }
     drop "$spare"
+    run "spare.createCollection('podnest_mark');"
     if ! load "$spare"; then
         drop "$spare"
         exit 1
@@ -76,7 +103,11 @@ load)
     drop "$PODNEST_PART"
     load "$PODNEST_PART"
     ;;
-begin | finish | prepare) ;;
+begin)
+    # What an interrupted try may have left behind.
+    rm -f "$file".*
+    ;;
+finish | prepare) ;;
 check)
     printf '%s\n' "$PODNEST_ABOUT" | while IFS= read -r name; do
         tool mongodump --db="$name" --archive=/dev/null < /dev/null || exit 1

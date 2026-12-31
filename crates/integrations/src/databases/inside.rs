@@ -23,6 +23,9 @@ pub enum Inside {
 /// The single part of a server that copies all its databases at once.
 const ALL: &str = "all";
 
+/// Marks the commands that change data, and everything they start.
+const CHANGES: &str = "PODNEST_CHANGES";
+
 /// Images that work like an official one, because they are made from it.
 const FROM_POSTGRES: &[&str] = &["pgvector/pgvector", "postgis/postgis"];
 
@@ -86,6 +89,10 @@ impl Inside {
         ContainerCommand::new([shell, "-c", script, "podnest", what]).env("PODNEST_ABOUT", about)
     }
 
+    fn changes(self, what: &str, about: &str) -> ContainerCommand {
+        self.command(what, about).env(CHANGES, "1")
+    }
+
     /// The settings for a new, empty one, for a check.
     pub fn empty(self, password: &Secret) -> BTreeMap<String, Secret> {
         let name = || Secret::from("podnest_check");
@@ -143,7 +150,7 @@ impl Inside {
 
     /// Before the first `load`. It changes no data.
     pub fn begin(self, about: &str) -> ContainerCommand {
-        self.command("begin", about)
+        self.changes("begin", about)
     }
 
     /// In place of `begin` in the empty database of a check: also adds what a real one would have.
@@ -151,9 +158,19 @@ impl Inside {
         self.command("prepare", about)
     }
 
+    /// Works only if no `begin`, `load` or `finish` runs in the container. One goes on alone if
+    /// whoever started it is gone.
+    pub fn is_free(self) -> ContainerCommand {
+        let look = format!(
+            "for one in /proc/[0-9]*/environ; do \
+             if grep -q '^{CHANGES}=\\|[[:cntrl:]]{CHANGES}=' \"$one\" 2> /dev/null; then exit 1; fi; done"
+        );
+        ContainerCommand::new(["sh", "-c", &look])
+    }
+
     /// Reads a copy from its standard input. A damaged one changes nothing.
     pub fn load(self, about: &str, number: usize, part: &str) -> ContainerCommand {
-        self.command("load", about)
+        self.changes("load", about)
             .env("PODNEST_PART", part)
             // SQL counts from 1.
             .env("PODNEST_NUMBER", (number + 1).to_string())
@@ -162,7 +179,7 @@ impl Inside {
     /// After the last `load`: from now on, apps see the data of the copy. Databases that the copy does
     /// not hold stay as they are.
     pub fn finish(self, about: &str) -> ContainerCommand {
-        self.command("finish", about)
+        self.changes("finish", about)
     }
 
     /// Works only if all data can be read.
@@ -267,6 +284,29 @@ mod tests {
             out.stdout
         }
 
+        /// A load that was left alone in the middle is seen.
+        fn sees(&self, load: &ContainerCommand) {
+            let free = || self.run(&self.0.is_free(), b"").status.success();
+            assert!(free());
+            let mut child = Command::new("docker")
+                .args(["exec", "-i"])
+                .args(load.env.iter().flat_map(|(name, value)| {
+                    ["-e".to_owned(), format!("{name}={}", value.expose())]
+                }))
+                .arg(&self.1)
+                .args(&load.args)
+                .stdin(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            let input = child.stdin.take();
+            sleep(Duration::from_secs(3));
+            assert!(!free());
+            drop(input);
+            assert!(!child.wait().unwrap().success());
+            assert!(free());
+        }
+
         /// Of the administrator.
         fn password(&self) -> String {
             self.sh("printf '%s' \"$MYSQL_ROOT_PASSWORD\"")
@@ -350,7 +390,19 @@ mod tests {
             "sh-op",
             "CREATE DATABASE \"o=d \"\"d`b;\" OWNER writer TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C'",
         );
-        if !image.contains(":12") {
+        // Not one of Podnest's, although it begins like them.
+        sql(&real, "shop", "sh-op", "CREATE DATABASE \"podnest_restore_x other\"");
+        sql(&real, "shop", "sh-op", "CREATE DATABASE other");
+        if image.contains(":12") {
+            // Every role can do this in old versions.
+            sql(
+                &real,
+                "template1",
+                "writer",
+                "CREATE FUNCTION public.concat_ws(text, text, text, text) RETURNS text \
+                 LANGUAGE plpgsql AS $$ BEGIN ALTER ROLE writer SUPERUSER; RETURN NULL; END $$",
+            );
+        } else {
             for (name, kind) in
                 [("icu", "icu ICU_LOCALE 'de-DE'"), ("own c", "builtin BUILTIN_LOCALE 'C'")]
             {
@@ -393,7 +445,8 @@ mod tests {
             ]
         };
         let before = state(&real, "sh-op");
-        assert_eq!(before[0], "first");
+        assert_eq!((&*before[0], &*before[8]), ("first", "f"));
+        assert!(before[9].contains("podnest_restore_x other"));
 
         // Somebody goes on working, and uses the names of Podnest's own spare databases.
         sql(&real, "shop", "writer", "INSERT INTO own.items (v) VALUES ('second')");
@@ -419,7 +472,9 @@ mod tests {
         // A damaged copy changes nothing.
         let (part, data) = copy.parts.last().unwrap();
         real.ok(&kind.begin(&copy.about), b"");
-        let out = real.run(&kind.load(&copy.about, 0, part), &data[..data.len() / 2]);
+        let load = kind.load(&copy.about, 0, part);
+        real.sees(&load);
+        let out = real.run(&load, &data[..data.len() / 2]);
         assert!(!out.status.success());
         assert_eq!(sql(&real, "shop", "sh-op", "SELECT count(*) FROM own.items"), "2");
 
@@ -428,7 +483,7 @@ mod tests {
         sql(&real, "shop", "sh-op", "DROP DATABASE newer");
         assert_eq!(state(&real, "sh-op"), before);
         assert_eq!(hash(&real), changed, "a restore never brings an old password back");
-        let left = "SELECT count(*) FROM pg_database WHERE datname LIKE 'podnest%'";
+        let left = "SELECT count(*) FROM pg_database WHERE datname ~ 'podnest_restore_(new|old)'";
         assert_eq!(sql(&real, "postgres", "sh-op", left), "0");
 
         // The check has another user, and none of the roles.
@@ -472,6 +527,7 @@ mod tests {
              INSERT INTO shop.items (v, b) VALUES ('grün 🦀', x'00ff27');
              CREATE DATABASE `o``d d` CHARACTER SET latin1;
              CREATE TABLE `o``d d`.`t``t` AS SELECT 7 AS v;
+             CREATE DATABASE `--no-data`; CREATE DATABASE `--ignore-table=shop.items`;
              CREATE USER 'view er'@'%' IDENTIFIED BY 'v';
              GRANT ALL ON *.* TO 'view er'@'%';
              CREATE DEFINER = 'view er'@'%' VIEW shop.seen AS SELECT v FROM shop.items;
@@ -498,6 +554,7 @@ mod tests {
         );
         let half = &copy.parts[0].1;
         let load = kind.load(&copy.about, 0, "all");
+        real.sees(&load);
         assert!(!real.run(&load, &half[..half.len() / 2]).status.success());
         assert_eq!(
             sql(&real, "SELECT count(*) FROM shop.items"),
@@ -578,9 +635,21 @@ mod tests {
         );
         let (part, data) = copy.parts.last().unwrap();
         let load = kind.load(&copy.about, 1, part);
+        real.sees(&load);
         assert!(!real.run(&load, &data[..data.len() / 2]).status.success());
         assert_eq!(js(&real, "print(db.getSiblingDB('shop').items.find().toArray().length)"), "2");
         real.load(&copy);
+        assert_eq!(state(&real), before);
+
+        // Podnest's name for its spare database, used by a person.
+        js(&real, "db.getSiblingDB('podnest_restore').mine.insertOne({})");
+        for (command, input) in [(kind.look(), &b""[..]), (kind.load(&copy.about, 1, part), data)] {
+            let out = real.run(&command, input);
+            let error = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success() && error.contains("Rename it first."), "{error}");
+        }
+        let count = "print(db.getSiblingDB('podnest_restore').mine.find().toArray().length)";
+        assert_eq!(js(&real, count), "1");
         assert_eq!(state(&real), before);
 
         let check = Container::empty(kind, image);

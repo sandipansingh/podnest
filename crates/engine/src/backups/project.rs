@@ -221,12 +221,12 @@ impl Backups<'_> {
         let mut command = ["sh", "-c", UNPACK, "sh"].map(String::from).to_vec();
         command.extend(mounts.keys().map(|&id| id.to_owned()));
         let command = ContainerCommand::new(command);
-        let fed = feed(&*project.host, &helper, &command, files, self.still_for).await;
+        let fed = feed(&*project.host, &helper, &command, files, self.limits).await;
         project.host.remove(&helper).await?;
         match fed? {
             Fed::Done => Ok(()),
             Fed::Failed(error) => Err(Error::conflict(error.to_string())),
-            Fed::Stuck(error) => Err(error),
+            Fed::Overdue(error) => Err(error),
         }
     }
 

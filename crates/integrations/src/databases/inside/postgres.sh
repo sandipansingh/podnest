@@ -13,7 +13,10 @@ PGPASSWORD=$(setting POSTGRES_PASSWORD)
 main=$(setting POSTGRES_DB)
 main=${main:-$PGUSER}
 export PGUSER PGPASSWORD
-unset PGHOST PGHOSTADDR PGDATABASE PGOPTIONS PGSERVICE
+unset PGHOST PGHOSTADDR PGDATABASE PGSERVICE
+# Only what PostgreSQL itself brings is found by a short name. In old versions, every account can put
+# functions where the administrator would find them.
+export PGOPTIONS='-c search_path='
 
 sql() { psql -XAtq -v ON_ERROR_STOP=1 -d template1 -v about="$PODNEST_ABOUT" "$@"; }
 
@@ -25,8 +28,11 @@ DROP DATABASE IF EXISTS :"name";
 SQL
 }
 
+# The names of its own spare databases.
+own='^podnest_restore_(new|old)_[0-9]+$'
+
 drop_all() {
-    left=$(sql -c "SELECT datname FROM pg_database WHERE datname LIKE 'podnest\\_restore\\_%'")
+    left=$(sql -c "SELECT datname FROM pg_database WHERE datname ~ '$own'")
     for name in $left; do drop "$name"; done
 }
 
@@ -44,11 +50,11 @@ look)
             LIMIT 1" 2> /dev/null || echo 1)
         [ -n "$used" ] || skip=postgres
     fi
-    sql -v skip="$skip" <<'SQL'
+    sql -v skip="$skip" -v own="$own" <<'SQL'
 WITH found AS (
     SELECT d.oid, d.datname, d.datacl, to_json(d) AS row FROM pg_database d
     WHERE datallowconn AND NOT datistemplate AND datname <> :'skip'
-        AND datname NOT LIKE 'podnest\_restore\_%'
+        AND datname !~ :'own'
 )
 SELECT json_build_object(
     'databases', (SELECT coalesce(json_agg(json_build_object(
