@@ -125,7 +125,7 @@ export default function Sandboxes() {
                 sandbox.state !== 'ending' &&
                 can('sandboxes.stop', sandbox) && (
                   <Button
-                    look="plain"
+                    look="warn-soft"
                     aria-label={`Stop ${sandbox.image}`}
                     onClick={() => setOpen(sandbox)}
                   >
