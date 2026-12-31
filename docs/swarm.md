@@ -43,6 +43,7 @@ for a moment.
   cannot reach it.
 - Podnest's firewall covers every stack on the Swarm, also those that it did not make. They keep the
   internet, but lose the private network and the servers' own ports.
+- The terminal, the file browser and scheduled jobs reach only copies on the project's own server.
 - When the number of copies changes, the log can miss or repeat a line.
 
 ## What was tried
@@ -55,5 +56,9 @@ rights, so `make check` does not run it. Run it only on a computer that you can 
 - What apps cannot reach: another project, the other servers, the server itself. The firewall itself has more tests in
   `install/tests/firewall.sh`.
 - A server that vanishes, one that crashes and comes back, and a Swarm without enough managers.
+
+The encrypted network was tried by hand in a virtual machine with Ubuntu 24.04: Podnest deployed a
+project on three Docker hosts there, Caddy reached every copy, and nothing readable was on the wire.
+The two tests above run without encryption, because cloud machines often cannot do it.
 
 Not tried: real servers in different places, and a real certificate for a name on several servers.
