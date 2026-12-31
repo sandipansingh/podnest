@@ -13,9 +13,10 @@ use podnest_actions::{Actor, ROLE_ADMIN, ROLE_MEMBER, testing::Team};
 use podnest_core::new_id;
 use podnest_db::{
     Db,
-    entities::{audit_events, linked_accounts, members, roles, settings, undo_steps, users},
+    entities::{audit_events, linked_accounts, members, roles, settings, teams, undo_steps, users},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        sea_query::Expr,
     },
     testing::both,
     values::Json,
@@ -417,6 +418,136 @@ async fn one_address_cannot_start_without_end() {
         }
         problem(&from(&ip).await, "too_many");
         assert!(from("198.51.100.1").await.location.starts_with(&install.gitlab.issuer));
+    })
+    .await;
+}
+
+const NEW: &str = "grace@example.com";
+
+/// The token of an invite, and its ID.
+async fn invite(install: &Install, email: &str) -> (String, String) {
+    let admin = install.web.session(&install.team.admin).await;
+    let new = json!({ "team_id": install.team.id, "email": email, "role_id": ROLE_MEMBER });
+    let made = install.web.call(&admin, "POST /invites", new).await.is(200);
+    let token = made["url"].as_str().unwrap().split_once("token=").unwrap().1.to_owned();
+    (token, made["id"].as_str().unwrap().to_owned())
+}
+
+fn join(token: &str) -> Value {
+    json!({ "token": token, "provider": "gitlab", "name": "Grace Hopper" })
+}
+
+const JOIN: &str = "POST /sign-in/invite/with";
+
+/// Goes to GitLab with an invite. Gives the cookies and the address.
+async fn away(install: &Install, token: &str) -> (String, String) {
+    let start = install.web.call("", JOIN, join(token)).await;
+    let cookies = cookies(&start);
+    (cookies, start.is(200)["url"].as_str().unwrap().to_owned())
+}
+
+async fn accounts(db: &Db) -> usize {
+    users::Entity::find().all(db.read()).await.unwrap().len()
+}
+
+#[tokio::test]
+async fn someone_new_joins_with_an_invite_and_an_account_from_elsewhere() {
+    both(|db| async move {
+        let install = Install::new(db.clone()).await;
+        let web = &install.web;
+        let (token, _) = invite(&install, NEW).await;
+        let (first, second) = (away(&install, &token).await, away(&install, &token).await);
+        // The link counts and not the email at GitLab, which is another one here.
+        let done = install.back(&first.0, &first.1, person("9")).await;
+        assert_eq!((done.status, &*done.location), (303, "/"), "{}", done.text);
+        let session = cookies(&done);
+        let me = web.call(&session, "GET /me", Value::Null).await.is(200);
+        assert_eq!((&me["email"], &me["name"]), (&json!(NEW), &json!("Grace Hopper")));
+        let joined = members::Entity::find()
+            .filter(members::Column::UserId.eq(me["id"].as_str().unwrap()))
+            .all(db.read());
+        let joined = joined.await.unwrap();
+        assert_eq!(joined.len(), 1);
+        assert_eq!((&joined[0].team_id, &*joined[0].role_id), (&install.team.id, ROLE_MEMBER));
+        let events = audit_events::Entity::find().all(db.read()).await.unwrap();
+        for name in ["invites.accept", "me.link_account", "sign_in"] {
+            assert!(events.iter().any(|event| event.action == name), "{name}");
+        }
+
+        // The link works once, also for somebody who had gone to GitLab before.
+        problem(&install.back(&second.0, &second.1, person("10")).await, "invite");
+        web.call("", JOIN, join(&token)).await.fails(404, "not_found");
+        problem(&install.sign_in(person("10")).await, "unknown");
+        assert_eq!(install.sign_in(person("9")).await.location, "/");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_account_from_elsewhere_is_no_way_around_the_invite() {
+    both(|db| async move {
+        let install = Install::new(db.clone()).await;
+        let web = &install.web;
+        install.connected().await;
+        web.call("", JOIN, join("made up")).await.fails(404, "not_found");
+        let (token, id) = invite(&install, NEW).await;
+        let nameless = json!({ "token": token, "provider": "gitlab", "name": " " });
+        web.call("", JOIN, nameless).await.fails(400, "invalid");
+        let other = json!({ "token": token, "provider": "github", "name": "Grace" });
+        web.call("", JOIN, other).await.fails(404, "not_found");
+        let before = accounts(&db).await;
+
+        // It belongs to somebody here already.
+        let (cookies, url) = away(&install, &token).await;
+        problem(&install.back(&cookies, &url, person("7")).await, "taken");
+        // Somebody took the invite back in the meantime.
+        let (cookies, url) = away(&install, &token).await;
+        let admin = web.session(&install.team.admin).await;
+        web.call(&admin, &format!("DELETE /invites/{id}"), Value::Null).await.is(200);
+        problem(&install.back(&cookies, &url, person("9")).await, "invite");
+        // Somebody got an account with this email in the meantime, such as from SCIM.
+        let (token, _) = invite(&install, NEW).await;
+        let (cookies, url) = away(&install, &token).await;
+        assert_eq!(accounts(&db).await, before);
+        let tx = db.begin_write().await.unwrap();
+        users::Entity::insert(users::ActiveModel {
+            id: Set(new_id("usr")),
+            email: Set(NEW.to_owned()),
+            name: Set("Grace".to_owned()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        problem(&install.back(&cookies, &url, person("9")).await, "has_account");
+        web.call("", JOIN, join(&token)).await.fails(409, "conflict");
+        assert_eq!(accounts(&db).await, before + 1);
+        problem(&install.sign_in(person("9")).await, "unknown");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_team_with_only_company_login_refuses_an_invite_with_an_account_from_elsewhere() {
+    both(|db| async move {
+        let install = Install::new(db.clone()).await;
+        let (token, _) = invite(&install, NEW).await;
+        let before = accounts(&db).await;
+        let (cookies, url) = away(&install, &token).await;
+        let tx = db.begin_write().await.unwrap();
+        teams::Entity::update_many()
+            .col_expr(teams::Column::RequireSso, Expr::value(true))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        problem(&install.back(&cookies, &url, person("9")).await, "company_login_needed");
+        install.web.call("", JOIN, join(&token)).await.fails(409, "conflict");
+        assert_eq!(accounts(&db).await, before);
+        // The invite is still good for the company login.
+        let look = json!({ "token": token });
+        install.web.call("", "POST /sign-in/invite/check", look).await.is(200);
     })
     .await;
 }
