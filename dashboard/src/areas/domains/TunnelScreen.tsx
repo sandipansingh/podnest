@@ -99,6 +99,14 @@ function Now({ tunnel, mayChange, open, setOpen }: NowProps) {
   return (
     <>
       {tunnel.on ? <On tunnel={tunnel} /> : <HowItWorks mayChange={mayChange} />}
+      <Section title="Which addresses work">
+        <List>
+          <Row
+            title="Cloudflare's free certificate covers only one level below your domain"
+            about="shop.example.com works, but shop.apps.example.com shows a certificate error. Give each app its own domain one level below, such as shop.example.com, or use a second domain as the apps domain."
+          />
+        </List>
+      </Section>
       <Section title="When Cloudflare cannot be reached">
         <Panel>
           <Check
@@ -268,8 +276,8 @@ function SwitchOn({ isOn, reload, close }: SwitchOnProps) {
           title: 'Create an API token at Cloudflare',
           children: (
             <Create to="https://dash.cloudflare.com/profile/api-tokens" name="Open API tokens">
-              Give it two permissions: Account, Cloudflare Tunnel, Edit. And Zone, DNS, Edit, for
-              the domains you use here.
+              Choose a custom token with three permissions: Account, Cloudflare Tunnel: Edit. Zone,
+              Zone: Read. Zone, DNS: Edit. Allow it only for the domains you use here.
             </Create>
           ),
         }
