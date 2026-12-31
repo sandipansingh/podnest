@@ -67,6 +67,7 @@ use crate::{
 pub use before::BeforeCommand;
 pub(crate) use before::end_forgotten;
 pub(crate) use podnest_actions::areas::deploys::port;
+pub(crate) use ports::is_busy;
 pub use rollback::rollback;
 pub use sleep::sleep_later;
 pub(crate) use sleep::{GRACE_MS, stop_container, stop_version};
@@ -505,10 +506,9 @@ pub(crate) async fn start_these(
     if !spec.mounts.is_empty() || !spec.extras.parts.is_empty() {
         wanted.truncate(1);
     }
-    let mut surplus = copies::names(row);
-    surplus.retain(|name| !wanted.contains(name));
-    if !surplus.is_empty() {
-        copies::remove(&*engine.host(&found.service.server_id).await?, &surplus).await?;
+    let forbidden = copies::forbidden(engine, row).await?;
+    if !forbidden.is_empty() {
+        copies::remove(&*engine.host(&found.service.server_id).await?, &forbidden).await?;
     }
     let (host, mut spec) = prepare(engine, found, spec).await?;
     let rows = volumes::of(engine.cx.db.read(), &found.service.id).await?;

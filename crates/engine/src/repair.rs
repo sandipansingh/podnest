@@ -49,6 +49,7 @@ pub struct Memory {
     start: start::Start,
     /// By the name of the container.
     crashes: tokio::sync::Mutex<HashMap<String, crashes::Seen>>,
+    pub(crate) autoscale: crate::autoscale::Memory,
 }
 
 /// Whether nobody can say how the apps of a server are: it does not answer, or never did.
