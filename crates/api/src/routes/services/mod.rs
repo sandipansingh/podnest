@@ -12,6 +12,7 @@ use axum::{
 use podnest_actions::{
     Ref, Target,
     areas::{
+        databases::{DeleteDatabase, RestartDatabase, StartDatabase, StopDatabase},
         deploys::scopes,
         domains::{ChangeDomain, CreateDomain, DeleteDomain},
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, open},
@@ -34,6 +35,7 @@ use crate::{
     Routes,
     later::{self, Id},
     list::{Order, PageQuery},
+    routes::databases::{self, DatabaseChoice, MadeService},
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -64,7 +66,10 @@ pub struct NewService {
     pub kind: ServiceKind,
     pub name: String,
     pub source: Option<SourceSpec>,
-    /// For an app: `AppSettings`. What is left out has its default.
+    /// Only for a database, and needed there
+    pub database: Option<DatabaseChoice>,
+    /// For an app: `AppSettings`. For a database: `image`, `memory_mb` and `cpu_milli`. What is
+    /// left out has its default.
     #[schema(value_type = Option<AppSettings>)]
     pub settings: Option<BTreeMap<String, Value>>,
 }
@@ -223,10 +228,10 @@ pub fn routes() -> Routes {
         .change::<CreateService>(routes!(create))
         .change::<ChangeService>(routes!(change))
         .change::<DeleteService>(routes!(delete))
+        .change::<RestartDatabase>(routes!(restart))
+        .change::<StopDatabase>(routes!(stop))
+        .change::<StartDatabase>(routes!(start))
         .planned([
-            later::act::<Id>(Method::POST, &at("/restart"), "Restart without a deploy"),
-            later::act::<Id>(Method::POST, &at("/stop"), "Stop"),
-            later::act::<Id>(Method::POST, &at("/start"), "Start again"),
             later::change::<MoveService, Id>(Method::POST, &at("/move"), "Move to another server"),
             later::live::<LogLine>(&at("/logs"), "Log lines as they come"),
             later::list::<Usage>(&at("/usage"), "Memory, CPU, disk and network over time"),
@@ -343,22 +348,29 @@ async fn read(
     Ok(Json(Service::new(&state, found, source)))
 }
 
-/// Create a service. Only apps for now
+/// Create a service. Only apps and databases for now
 #[utoipa::path(post, path = "/services", operation_id = "create_service",
-    request_body = NewService, responses((status = 200, body = Changed<Id>)))]
+    request_body = NewService, responses((status = 200, body = Changed<MadeService>)))]
 async fn create(
     State(state): State<AppState>,
     caller: Caller,
     Query(plan): Query<PlanOnly>,
     Body(new): Body<NewService>,
-) -> Result<ChangeAnswer<Ref>, ApiError> {
+) -> Result<ChangeAnswer<MadeService>, ApiError> {
+    if new.kind == ServiceKind::Database {
+        return databases::create(&state, &caller, plan, new).await;
+    }
+    if new.database.is_some() {
+        let message = "This is only for a service of the kind database.";
+        return Err(Error::invalid("database", message).into());
+    }
     let mut action = CreateService::new(new.environment_id, new.kind, new.name);
     action.source = new.source;
     action.settings = new.settings.unwrap_or_default();
     if let Some(server_id) = new.server_id {
         action.server_id = server_id;
     }
-    caller.change(&state, plan, action).await
+    Ok(databases::made(caller.change(&state, plan, action).await?, None))
 }
 
 /// Change a service. The next deploy uses it
@@ -372,6 +384,9 @@ async fn change(
     Query(plan): Query<PlanOnly>,
     Body(edit): Body<EditService>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
+    if let Some(database) = databases::find(&state, &caller, &id).await? {
+        return databases::change(&state, &caller, plan, &database, edit).await;
+    }
     let mut action = ChangeService::new(id);
     action.name = edit.name;
     action.source = edit.source;
@@ -388,7 +403,55 @@ async fn delete(
     Path(id): Path<String>,
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
+    if databases::find(&state, &caller, &id).await?.is_some() {
+        return caller.change(&state, plan, DeleteDatabase { id }).await;
+    }
     caller.change(&state, plan, DeleteService { id }).await
+}
+
+/// Restart without a deploy. Only databases for now
+#[utoipa::path(post, path = "/services/{id}/restart", operation_id = "restart_service",
+    params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
+async fn restart(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    if databases::find(&state, &caller, &id).await?.is_none() {
+        return Err(Error::NotBuiltYet.into());
+    }
+    caller.change(&state, plan, RestartDatabase { id }).await
+}
+
+/// Stop. Only databases for now
+#[utoipa::path(post, path = "/services/{id}/stop", operation_id = "stop_service",
+    params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
+async fn stop(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    if databases::find(&state, &caller, &id).await?.is_none() {
+        return Err(Error::NotBuiltYet.into());
+    }
+    caller.change(&state, plan, StopDatabase { id }).await
+}
+
+/// Start again. Only databases for now
+#[utoipa::path(post, path = "/services/{id}/start", operation_id = "start_service",
+    params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
+async fn start(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    if databases::find(&state, &caller, &id).await?.is_none() {
+        return Err(Error::NotBuiltYet.into());
+    }
+    caller.change(&state, plan, StartDatabase { id }).await
 }
 
 impl EnvVar {

@@ -7,7 +7,10 @@ app=/opt/podnest
 data=/var/lib/podnest
 copies=$data/updates
 marker=$copies/in-progress # exists only while an update runs. Says what to do if it is cut off
-unit=/etc/systemd/system/podnest-recover.service
+units=/etc/systemd/system
+request=$data/run/engine/update-request # written by engine, when someone presses "Update"
+answer=$data/run/engine/update-status.json # our answer to it
+version_pattern='^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*$'
 swapfile=/swapfile.podnest
 user=10001 # web, engine and Caddy run as this user, see compose.yml
 
@@ -21,6 +24,10 @@ Usage: podnest-admin <command>
   back [--to COPY]             Go back to the version before the last update
   recover                      Finish an update that was cut off
   uninstall [--remove-apps] [--remove-app-data] [--remove-podnest-data]
+
+  reset-password [EMAIL]       Give someone a new password
+  reset-two-factor [EMAIL]     Switch off someone's two-factor codes
+  change-email OLD NEW         Change the address someone signs in with
 
 Add --yes to answer yes to "Continue?". It never deletes apps or data by itself.
 T
@@ -40,11 +47,36 @@ ask() {
 }
 confirm() { [ "$yes" = 1 ] || ask "$1" || fail "Nothing was changed. Add --yes to continue without a question."; }
 
-setting() { sed -n "s/^$1=//p" "$app/.env" | tail -n 1; }
+setting() { sed -n "s/^$1=//p" "$app/.env" 2>/dev/null | tail -n 1; }
 save_setting() {
   { grep -v "^$1=" "$app/.env" || true; echo "$1=$2"; } >"$app/.env.new"
   chmod 600 "$app/.env.new"
   mv "$app/.env.new" "$app/.env"
+}
+
+# An empty image name means "every image" to Docker, so never work with damaged settings.
+check_settings() { # command
+  local name names
+  [ -s "$app/.env" ] || fail "Podnest is not installed here."
+  names="PODNEST_IMAGE PODNEST_VERSION PODNEST_CADDY_IMAGE PODNEST_POSTGRES_IMAGE PODNEST_DASHBOARD_DOMAIN PODNEST_APPS_DOMAIN PODNEST_DATABASE_URL"
+  [ "$1" = start ] || names+=" PODNEST_DOCKER_GROUP" # "start" writes this one
+  ! uses_postgres || names+=" PODNEST_POSTGRES_PASSWORD"
+  for name in $names; do
+    [[ $(setting "$name") =~ ^[A-Za-z0-9][A-Za-z0-9./:@_-]*$ ]] || damaged "$name"
+  done
+  case $(setting PODNEST_DATABASE) in sqlite | postgres) ;; *) damaged PODNEST_DATABASE ;; esac
+  case $1 in
+    update | back | uninstall)
+      compose --profile postgres config -q 2>/dev/null || fail "Docker cannot read $app/compose.yml with $app/.env. Nothing was changed."
+      ;;
+  esac
+}
+damaged() { fail "$1 is missing or wrong in $app/.env. Nothing was changed. Put it back, then run this again."; }
+# Removes these images by name and without force. So other names of the same image stay, and so do
+# images that something still uses.
+remove_images() { # image without a version
+  [ -n "$1" ] || fail "No image was named."
+  docker images --format '{{.Repository}}:{{.Tag}}' "$1" | grep -v ':<none>$' | xargs -r -n 1 docker rmi >/dev/null 2>&1 || true
 }
 
 compose() { docker compose --project-directory "$app" -f "$app/compose.yml" "$@"; }
@@ -72,7 +104,7 @@ start() {
   chmod 700 "$data" "$data/data" "$copies" "$data/run/engine" "$data/run/caddy"
   # The folder above them is open to root only, so no other user of the server gets in.
   chown "$user:$user" "$data/data" "$data/run/engine" "$data/run/caddy"
-  find "$data/data" -maxdepth 1 -type f -exec chown "$user:$user" {} +
+  find "$data/data" -maxdepth 1 -type f -exec chown -h "$user:$user" {} +
   chown -R "$user:$user" "$data/caddy"
   save_setting PODNEST_DOCKER_GROUP "$(stat -c %g /var/run/docker.sock)"
 
@@ -81,9 +113,10 @@ start() {
   chmod 644 "$app/caddy.json"
   ln -sfn "$app/podnest-admin" /usr/local/bin/podnest-admin
   if [ -d /run/systemd/system ]; then
-    cp "$app/files/podnest-recover.service" "$unit"
+    cp "$app"/files/podnest-*.service "$app"/files/podnest-*.path "$units/"
     systemctl daemon-reload
     systemctl -q enable podnest-recover.service
+    systemctl -q enable --now podnest-update.path
   fi
 
   if uses_postgres; then
@@ -169,6 +202,9 @@ clean_up_copies() { # keeps 3 updates and 1 undone, and only the images they nee
   find "$copies" -maxdepth 1 -name '*_update' | sort | head -n -3 | xargs -r rm -rf
   find "$copies" -maxdepth 1 -name '*_undone' | sort | head -n -1 | xargs -r rm -rf
   image=$(setting PODNEST_IMAGE)
+  # Those of the SAML helper that are in use stay, because Docker refuses. engine replaces the helper.
+  docker images --format '{{.Repository}}:{{.Tag}}' "$image-saml" | grep -v ":$(setting PODNEST_VERSION)$" |
+    xargs -r -n 1 docker rmi >/dev/null 2>&1 || true
   docker images --format '{{.Tag}}' "$image" | while read -r tag; do
     [ "$tag" = "$(setting PODNEST_VERSION)" ] || grep -qsxF "$tag" "$copies"/*/version ||
       docker rmi "$image:$tag" >/dev/null 2>&1 || true
@@ -183,12 +219,19 @@ fetch() { # version, folder. Downloads the image, sets $found to its version, co
   image=$(setting PODNEST_IMAGE) from=$1
   docker pull -q "$image:$from" >/dev/null || fail "Could not download $image:$from. Nothing was changed."
   found=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image:$from")
-  [[ $found =~ ^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*$ ]] || fail "The image $image:$from does not say which version it is."
+  [[ $found =~ $version_pattern ]] || fail "The image $image:$from does not say which version it is."
+  echo "$found" >"$app/.found"
   [ "$found" = "$from" ] || docker tag "$image:$from" "$image:$found"
   container=$(docker create "$image:$found")
   rm -rf "$2"
   docker cp -q "$container:/usr/share/podnest" "$2"
   docker rm "$container" >/dev/null
+}
+
+# Is version $1 older than $2? A beta comes before its final release: "sort" does that for "~".
+is_older() {
+  local one=${1/-/"~"} two=${2/-/"~"}
+  [ "$one" != "$two" ] && [ "$(printf '%s\n' "$one" "$two" | sort -V | head -n 1)" = "$one" ]
 }
 
 update() {
@@ -208,7 +251,7 @@ update() {
 
   if [ "$found" = "$now" ]; then
     say "Podnest is already on version $now."
-  elif [ "$(printf '%s\n' "$found" "$now" | sort -V | tail -n 1)" = "$now" ]; then
+  elif is_older "$found" "$now"; then
     fail "$found is older than $now. To go back, run: podnest-admin back"
   else
     size=$(du -sk --exclude=secret.key "$data/data" | cut -f 1)
@@ -278,6 +321,56 @@ replace_caddy() { # image, networks to join
   return 1
 }
 
+# Tells the dashboard how an update goes. engine and web read this file. "version" is the installed
+# one. "tried" is the one to install, and empty while it is not known, such as after a failed download.
+tell() { # state, one sentence
+  local text new
+  text=$(printf '%s' "$2" | tr -d '\000-\037"\\')
+  new=$(mktemp "$data/status.XXXXXX")
+  printf '{"state":"%s","version":"%s","tried":"%s","message":"%s","at":%s}\n' "$1" "$(setting PODNEST_VERSION)" "$(cat "$app/.found" 2>/dev/null)" "$text" "$(date +%s)" >"$new"
+  chown "$user:$user" "$new"
+  mv -T "$new" "$answer"
+}
+
+# Runs when engine has written a request. engine is an ordinary user, so do not trust the text.
+requested_update() {
+  local version output
+  [ -e "$request" ] || return 0
+  version=$(head -c 100 "$request" | head -n 1) || version=
+  # Before anything can fail. A request that stays would make systemd start this again and again.
+  rm -f "$request" "$app/.found"
+  if ! output=$(check_settings update 2>&1); then
+    tell failed "${output#Error: }"
+    return 1
+  fi
+  if [ "$version" != latest ] && [[ ! $version =~ $version_pattern ]]; then
+    tell failed "The update was not started, because the request is not a version."
+    return 1
+  fi
+  tell running "The update to $version is running."
+  if output=$("$app/podnest-admin" update --version "$version" 2>&1); then
+    tell "done" "Podnest is on version $(setting PODNEST_VERSION)."
+    say "$output"
+  else
+    say "$output"
+    output=$(printf '%s\n' "$output" | sed -n 's/^Error: //p' | tail -n 1)
+    tell failed "${output:-The update stopped without a reason. See: journalctl -u podnest-update}"
+    return 1
+  fi
+}
+
+# Commands about people belong to the program itself. These only reach it.
+pass_on() {
+  local terminal=()
+  if [ "$(docker inspect -f '{{.State.Running}}' podnest-web 2>/dev/null)" = true ]; then
+    [ ! -t 0 ] || terminal=(-t)
+    docker exec -i "${terminal[@]}" podnest-web podnest-server admin "$@"
+  else
+    [ -t 0 ] || terminal=(-T)
+    compose --progress quiet run --rm --no-deps "${terminal[@]}" web admin "$@"
+  fi
+}
+
 back() {
   local dir name now old undone
   recover quiet
@@ -315,24 +408,33 @@ back() {
   say "Podnest is on version $old. To undo this: podnest-admin back --to $undone"
 }
 
-# After a power cut or a killed update: back to the version and database from before it.
-recover() {
-  local step name
-  if [ ! -e "$marker" ]; then
-    [ "${1:-}" = quiet ] || say "Nothing to repair."
-    return 0
-  fi
+# Puts back what was there before an update that was cut off. Sets $name to its copy.
+put_back_cut_off() {
+  local step
   read -r step name <"$marker"
-  [[ $name =~ ^[0-9A-Za-z._-]+$ ]] || fail "$marker is damaged. The copies are in $copies"
-  trap '' HUP INT TERM
-  say "An update was cut off. Putting back the version from before it..."
+  [[ $name =~ ^[0-9A-Za-z][0-9A-Za-z._-]*$ ]] || fail "$marker is damaged. The copies are in $copies"
   case $step in
     copying) ;; # nothing was changed yet, and the copy may be half
     switching) put_copy_back "$name" ;;
     *) fail "$marker is damaged. The copies are in $copies" ;;
   esac
+}
+
+# After a power cut or a killed update: back to the version and database from before it.
+recover() {
+  local name
+  if [ ! -e "$marker" ]; then
+    [ "${1:-}" = quiet ] || say "Nothing to repair."
+    return 0
+  fi
+  trap '' HUP INT TERM
+  say "An update was cut off. Putting back the version from before it..."
+  put_back_cut_off
   "$app/podnest-admin" start || fail "Podnest did not start. The copy is in $copies/$name"
   rm -rf "$marker" "${copies:?}/$name"
+  if grep -qs '"state":"running"' "$answer"; then
+    tell failed "The update was cut off. Podnest is back on version $(setting PODNEST_VERSION)."
+  fi
   trap - HUP INT TERM
   say "Podnest is on version $(setting PODNEST_VERSION)."
 }
@@ -340,7 +442,7 @@ recover() {
 status() {
   local part
   say "Podnest $(setting PODNEST_VERSION), https://$(setting PODNEST_DASHBOARD_DOMAIN)"
-  docker ps -a --filter name=^podnest- --filter label=com.docker.compose.project=podnest --format '  {{.Names}}: {{.Status}}'
+  docker ps -a --filter name=^podnest- --filter label=com.docker.compose.project=podnest-system --format '  {{.Names}}: {{.Status}}'
   for part in $(find "$copies" -maxdepth 1 \( -name '*_update' -o -name '*_undone' \) 2>/dev/null | sort); do
     say "  copy to go back to: $(basename "$part")"
   done
@@ -348,7 +450,7 @@ status() {
 }
 
 uninstall() {
-  local apps=0 app_data=0 own_data=0 image images caddy postgres
+  local apps=0 app_data=0 own_data=0 image images caddy postgres name kept=""
   while [ $# -gt 0 ]; do
     case $1 in
       --remove-apps) apps=1 ;;
@@ -366,28 +468,53 @@ uninstall() {
     [ $own_data = 1 ] || ! ask "Also delete Podnest's own data: projects, settings, the key file and certificates? This cannot be undone." || own_data=1
   fi
 
+  if [ $own_data = 0 ] && [ -e "$marker" ]; then
+    # If the note stayed, the next install would go back to this old copy one day.
+    say "An update was cut off. Putting back the database from before it, so that the right one is kept..."
+    put_back_cut_off
+    rm -rf "$marker" "${copies:?}/$name"
+  fi
+
   image=$(setting PODNEST_IMAGE) caddy=$(setting PODNEST_CADDY_IMAGE) postgres=$(setting PODNEST_POSTGRES_IMAGE)
   trap '' HUP INT TERM
-  managed() { docker "$1" ls -q --filter label=dev.podnest.managed; }
+  remove_unused() { # network or volume, label. Docker refuses those that another program uses
+    local item
+    for item in $(docker "$1" ls --format '{{.Name}}' --filter "label=$2"); do
+      docker "$1" rm "$item" >/dev/null 2>&1 || kept+=" $item"
+    done
+  }
+  # engine stops first, or it would start its helpers again.
+  compose stop -t 30 web engine >/dev/null 2>&1 || true
   # Helpers such as BuildKit, and their volumes. Those hold only caches, never data of apps.
-  docker ps -aq --filter label=dev.podnest.part | xargs -r docker rm -f >/dev/null
-  docker volume ls -q --filter label=dev.podnest.part | xargs -r docker volume rm >/dev/null
-  compose --progress quiet --profile postgres down --remove-orphans -t 30
+  docker ps -aq --filter label=dev.podnest.part | xargs -r docker rm -fv >/dev/null
+  remove_unused volume dev.podnest.part
+  # This fails when another program joined one of our networks. Our containers must be gone, though.
+  if ! compose --progress quiet --profile postgres down -t 30; then
+    [ -z "$(docker ps -aq --filter label=com.docker.compose.project=podnest-system --filter name=^podnest-)" ] ||
+      fail "Docker could not remove Podnest's containers. Its settings and data are still here."
+    kept+=" the network of Podnest"
+  fi
   if [ $apps = 1 ]; then
     # Images that were built here have no label, so ask the containers which ones they use.
     images=$(docker ps -aq --filter label=dev.podnest.managed | xargs -r docker inspect -f '{{.Config.Image}}' | sort -u)
+    # Volumes without a name go only together with the apps' data.
+    [ $app_data = 0 ] || docker ps -aq --filter label=dev.podnest.managed | xargs -r docker rm -fv >/dev/null
     docker ps -aq --filter label=dev.podnest.managed | xargs -r docker rm -f >/dev/null
-    managed network | xargs -r docker network rm >/dev/null
+    remove_unused network dev.podnest.managed
     # Without force, Docker keeps an image that something else still uses.
-    { echo "$images"; managed image; } | sort -u | xargs -r -n 1 docker rmi >/dev/null 2>&1 || true
+    { echo "$images"; docker images -q --filter label=dev.podnest.managed; } | sort -u | xargs -r -n 1 docker rmi >/dev/null 2>&1 || true
   fi
-  if [ $app_data = 1 ]; then managed volume | xargs -r docker volume rm >/dev/null; fi
-  docker images -q "$image" | sort -u | xargs -r docker rmi -f >/dev/null 2>&1 || true
+  [ $app_data = 0 ] || remove_unused volume dev.podnest.managed
+  remove_images "$image"
+  remove_images "$image-saml"
   docker rmi "$caddy" "$postgres" >/dev/null 2>&1 || true # refused if something else uses them
 
-  if [ -e "$unit" ]; then
+  if [ -d /run/systemd/system ]; then
+    systemctl -q disable --now podnest-update.path || true
     systemctl -q disable podnest-recover.service || true
-    rm -f "$unit"
+    # Otherwise systemd keeps listing one that failed, even without its file.
+    systemctl reset-failed podnest-recover.service podnest-update.service podnest-update.path 2>/dev/null || true
+    rm -f "$units"/podnest-recover.service "$units"/podnest-update.service "$units"/podnest-update.path
     systemctl daemon-reload
   fi
   if [ -e $swapfile ]; then
@@ -407,25 +534,33 @@ uninstall() {
   rm -rf /opt/podnest /var/lib/podnest/run /usr/local/bin/podnest-admin
 
   say "Podnest is removed. Docker stays, because other programs may use it."
+  [ -z "$kept" ] || say "Kept, because another program uses them:$kept"
   [ $apps = 1 ] || say "Hosted apps still run. List them with: docker ps --filter label=dev.podnest.managed"
   [ $apps = 0 ] || [ $app_data = 1 ] || say "The apps' data is kept. List it with: docker volume ls --filter label=dev.podnest.managed"
   [ $own_data = 1 ] || say "Podnest's own data is kept in $data. Installing again picks it up."
 }
 
 main() {
-  local args=() command=${1:-help} arg
+  local args=() command=${1:-help} arg everything
   yes=0
   [ $# = 0 ] || shift
+  everything=("$@")
   for arg in "$@"; do
     if [ "$arg" = --yes ]; then yes=1; else args+=("$arg"); fi
   done
   set -- "${args[@]}"
   case $command in help | -h | --help) usage; exit 0 ;; esac
   [ "$(id -u)" = 0 ] || fail "Run this as root: sudo podnest-admin $command"
-  [ -s "$app/.env" ] || fail "Podnest is not installed here."
+  case $command in
+    requested-update) ;; # checks by itself, after taking the request away
+    status) [ -s "$app/.env" ] || fail "Podnest is not installed here." ;;
+    *) check_settings "$command" ;;
+  esac
   umask 077
   case $command in
     status) status ;;
+    reset-password | reset-two-factor | change-email) pass_on "$command" "${everything[@]}" ;;
+    requested-update) requested_update ;;
     start | update | back | recover | uninstall)
       docker info >/dev/null 2>&1 || fail "Docker is not running."
       only_one "$command"

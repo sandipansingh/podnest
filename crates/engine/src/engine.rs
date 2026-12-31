@@ -1,7 +1,7 @@
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
-use podnest_actions::{Cx, LOCAL_SERVER};
-use podnest_core::{Config, Error, Result, new_id};
+use podnest_actions::Cx;
+use podnest_core::{Config, Result, new_id};
 use tokio::sync::Mutex;
 
 use crate::{
@@ -9,6 +9,7 @@ use crate::{
     domains::{self, Outside},
     host::Host,
     routes::{Caddy, Tls},
+    servers::{Places, Servers},
     sites,
 };
 
@@ -24,10 +25,11 @@ pub struct Engine {
     pub worker: String,
     /// How the domains of apps are checked. Tests put a stand-in here.
     pub outside: Outside,
-    host: Arc<dyn Host>,
-    caddy: Caddy,
-    /// Held while the routes are read and sent, so that an older list never replaces a newer one.
-    routing: Mutex<()>,
+    /// Podnest's own server and all others.
+    pub servers: Servers,
+    /// For each server, held while its routes are read and sent, so that an older list never
+    /// replaces a newer one. A server that does not answer holds up only itself.
+    routing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 impl Engine {
@@ -38,36 +40,35 @@ impl Engine {
         caddy: Caddy,
         builder: Arc<Builder>,
     ) -> Self {
-        let caddy = caddy.with_here(domains::word(&config));
         let worker = new_id("engine");
         // Source code that a crash left behind.
         std::fs::remove_dir_all(config.data_dir.join(BUILDS)).ok();
-        Self {
-            cx,
-            config,
-            builder,
-            worker,
-            outside: Outside::default(),
-            host,
-            caddy,
-            routing: Mutex::default(),
-        }
+        let servers = Servers::new(cx.clone(), config.clone(), host, caddy);
+        let (outside, routing) = (Outside::default(), Mutex::default());
+        Self { cx, config, builder, worker, outside, servers, routing }
+    }
+
+    /// Where Podnest puts its files on other servers. For tests.
+    #[doc(hidden)]
+    pub fn with_places(self, places: Places) -> Self {
+        Self { servers: self.servers.with_places(places), ..self }
     }
 
     /// The Docker of a server. Everything asks here, so that more servers need no other change.
-    pub fn host(&self, server_id: &str) -> Result<Arc<dyn Host>> {
-        if server_id == LOCAL_SERVER { Ok(self.host.clone()) } else { Err(Error::NotBuiltYet) }
+    pub async fn host(&self, server_id: &str) -> Result<Arc<dyn Host>> {
+        self.servers.host(server_id).await
     }
 
-    pub fn caddy(&self, server_id: &str) -> Result<Caddy> {
-        if server_id == LOCAL_SERVER { Ok(self.caddy.clone()) } else { Err(Error::NotBuiltYet) }
+    pub async fn caddy(&self, server_id: &str) -> Result<Caddy> {
+        Ok(self.servers.caddy(server_id).await?.with_here(domains::word(&self.config)))
     }
 
     /// Makes Caddy send visitors where the database says.
     pub async fn apply_routes(&self, server_id: &str) -> Result<()> {
-        let _routing = self.routing.lock().await;
+        let routing = self.routing.lock().await.entry(server_id.to_owned()).or_default().clone();
+        let _routing = routing.lock().await;
         let sites = sites::of(self, server_id).await?;
-        self.caddy(server_id)?.apply(&sites, &self.tls()).await
+        self.caddy(server_id).await?.apply(&sites, &self.tls()).await
     }
 
     pub(crate) fn tls(&self) -> Tls {

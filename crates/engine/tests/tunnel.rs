@@ -13,13 +13,21 @@ use std::{
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use podnest_actions::{
-    Cx, LOCAL_SERVER,
-    areas::tunnel::{self, Login, Status, SwitchTunnelOff, SwitchTunnelOn, TunnelState},
+    Cx, LOCAL_SERVER, Outcome,
+    areas::{
+        projects::CreateProject,
+        tunnel::{self, Login, Status, SwitchTunnelOff, SwitchTunnelOn, TunnelState},
+    },
     run,
     testing::Team,
 };
-use podnest_core::{Config, Secret};
-use podnest_db::testing::both;
+use podnest_core::{Config, Secret, new_id};
+use podnest_db::{
+    entities::{domains, environments, services},
+    kinds::ServiceKind,
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
+    testing::both,
+};
 use podnest_engine::{
     host::LocalHost,
     routes::{Caddy, Site, SiteTarget},
@@ -171,6 +179,7 @@ impl World {
                 port: 8080,
             },
             headers: BTreeMap::new(),
+            gate: None,
         };
         let start = Instant::now();
         while let Err(error) =
@@ -332,7 +341,7 @@ async fn a_wrong_token_is_refused_before_anything_starts() {
 
 async fn switch_on(cx: &Cx, team: &Team, api_token: &str) {
     let login = Login::Account { api_token: api_token.into() };
-    run(cx, &team.owner, SwitchTunnelOn { server_id: LOCAL_SERVER.into(), login }).await.unwrap();
+    run(cx, &team.owner, SwitchTunnelOn::new(LOCAL_SERVER, login)).await.unwrap();
 }
 
 async fn switch_off(cx: &Cx, team: &Team) {
@@ -429,6 +438,152 @@ async fn problems_at_cloudflare_are_shown_and_solved() {
         switch_off(&cx, &team).await;
         assert_eq!(follower.look(&cx).await.unwrap(), Status::default());
         assert_eq!(world.left(), "");
+    })
+    .await;
+}
+
+/// Adds an app with a domain, without the checks of the real action.
+async fn add_domain(cx: &Cx, team: &Team, host: &str) {
+    let project = CreateProject::new(&team.id, host);
+    let Outcome::Done { value: project, .. } = run(cx, &team.owner, project).await.unwrap() else {
+        panic!("it waits for approval");
+    };
+    let environment = environments::Entity::find()
+        .filter(environments::Column::ProjectId.eq(project.id))
+        .one(cx.db.read())
+        .await
+        .unwrap()
+        .unwrap();
+    let service_id = new_id("svc");
+    let tx = cx.db.begin_write().await.unwrap();
+    services::Entity::insert(services::ActiveModel {
+        id: Set(service_id.clone()),
+        environment_id: Set(environment.id),
+        server_id: Set(LOCAL_SERVER.into()),
+        kind: Set(ServiceKind::App),
+        name: Set(host.into()),
+        slug: Set(host.into()),
+        ..Default::default()
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    domains::Entity::insert(domains::ActiveModel {
+        id: Set(new_id("dom")),
+        service_id: Set(service_id),
+        host: Set(host.into()),
+        status: Set("ok".into()),
+        ..Default::default()
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+fn hosts(status: &Status) -> Vec<Option<&str>> {
+    status.problems.iter().map(|problem| problem.host.as_deref()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn other_teams_get_no_record_in_the_owners_account() {
+    both(|db| async move {
+        let world = World::new().await;
+        let (cx, team) = Team::new(db).await;
+        let other = Team::add(&cx, "other").await;
+        let account = Account::start(token("one").expose()).await;
+        let config =
+            Config { dashboard_domain: Some("panel.shop.test".into()), ..Config::default() };
+        let follower = Follower::new(world.tunnel.clone(), &config).with_api(&account.address());
+        add_domain(&cx, &team, "a.shop.test").await;
+        add_domain(&cx, &other, "login.shop.test").await;
+
+        switch_on(&cx, &team, "hunter2").await;
+        let status = follower.look(&cx).await.unwrap();
+        assert_eq!(account.hosts(), ["a.shop.test", "panel.shop.test"]);
+        assert_eq!(hosts(&status), [Some("login.shop.test")]);
+        assert!(status.problems[0].message.contains("another team"), "{status:?}");
+
+        // The Owner agrees by making the record. Podnest then leaves it alone.
+        account.add_record("login.shop.test");
+        assert_eq!(follower.look(&cx).await.unwrap().problems, []);
+        switch_off(&cx, &team).await;
+        follower.look(&cx).await.unwrap();
+        assert_eq!(account.hosts(), ["login.shop.test"]);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_stays_at_cloudflare() {
+    both(|db| async move {
+        let world = World::new().await;
+        let (cx, team) = Team::new(db).await;
+        let account = Account::start(token("one").expose()).await;
+        let follower =
+            Follower::new(world.tunnel.clone(), &Config::default()).with_api(&account.address());
+        for host in ["a.other.test", "b.shop.test"] {
+            add_domain(&cx, &team, host).await;
+        }
+        switch_on(&cx, &team, "hunter2").await;
+        follower.look(&cx).await.unwrap();
+        assert_eq!(account.hosts(), ["a.other.test", "b.shop.test"]);
+
+        // One of the domains leaves the account. The rest is still removed.
+        account.remove_other_domain();
+        switch_off(&cx, &team).await;
+        assert_eq!(follower.look(&cx).await.unwrap(), Status::default());
+        assert_eq!(account.hosts(), ["a.other.test"]);
+        assert!(!account.has_tunnel());
+
+        // The tunnel was made, but engine did not get to know it.
+        account.delete_record("a.other.test");
+        account.set_broken(true);
+        switch_on(&cx, &team, "hunter2").await;
+        follower.look(&cx).await.unwrap();
+        assert!(account.has_tunnel());
+        switch_off(&cx, &team).await;
+        assert_eq!(follower.look(&cx).await.unwrap(), Status::default());
+        assert!(!account.has_tunnel());
+
+        // Without a dashboard domain, only a random part tells two installs apart.
+        let names = account.names();
+        assert_eq!(names.len(), 2);
+        assert_ne!(names[0], names[1]);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn changes_made_at_cloudflare_are_seen_within_an_hour() {
+    both(|db| async move {
+        let world = World::new().await;
+        let (cx, team) = Team::new(db).await;
+        let account = Account::start(token("one").expose()).await;
+        let config = Config {
+            dashboard_domain: Some("panel.shop.test".into()),
+            apps_domain: Some("apps.shop.test".into()),
+            ..Config::default()
+        };
+        let follower = Follower::new(world.tunnel.clone(), &config).with_api(&account.address());
+        add_domain(&cx, &team, "x.nowhere.test").await;
+        add_domain(&cx, &team, "y.nowhere.test").await;
+        switch_on(&cx, &team, "hunter2").await;
+        let status = follow_until_connected(&follower, &cx).await;
+        let nowhere = [Some("x.nowhere.test"), Some("y.nowhere.test")];
+        assert_eq!(hosts(&status), [nowhere[0], nowhere[1], Some("*.apps.shop.test")]);
+
+        account.delete_record("panel.shop.test");
+        account.order_certificate("*.apps.shop.test");
+        let before = account.domain_requests().await;
+        follower.look(&cx).await.unwrap();
+        assert_eq!(account.domain_requests().await, before + 1, "one look asks once");
+        assert_eq!(account.hosts(), ["*.apps.shop.test"]);
+
+        team.clock.advance(Duration::from_secs(3600));
+        let status = follower.look(&cx).await.unwrap();
+        assert_eq!(account.hosts(), ["*.apps.shop.test", "panel.shop.test"]);
+        assert_eq!(hosts(&status), nowhere);
     })
     .await;
 }

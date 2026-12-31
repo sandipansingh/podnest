@@ -154,7 +154,7 @@ struct Server<'a> {
 
 impl<'a> Server<'a> {
     async fn find(engine: &'a Engine, id: &str) -> Result<Self> {
-        let caddy = engine.caddy(id)?;
+        let caddy = engine.caddy(id).await?;
         let host = if id == LOCAL_SERVER {
             // Its record was checked when Podnest was installed.
             engine.config.dashboard_domain.clone()
