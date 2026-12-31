@@ -18,7 +18,7 @@ use serde_json::json;
 use tokio::time::{Duration, sleep};
 use tokio_util::sync::CancellationToken;
 
-use super::{PASSWORD, POSTGRES, SAMPLES, Shop, docker};
+use super::{PASSWORD, POSTGRES, SAMPLES, Sample, Shop, docker};
 
 impl Shop {
     /// Checks it through the action and the job, and returns why the check could not be done.
@@ -73,9 +73,22 @@ fn checked(row: &backups::Model) -> (bool, Option<&str>) {
     (row.verified_at.is_some(), row.verify_result.as_deref())
 }
 
+/// Podnest's older cloud machines block the places these come from.
+const ELSEWHERE: &[&str] = &["dragonfly", "libsql"];
+
 #[tokio::test]
 async fn every_engine_can_check_its_backups() {
-    for sample in SAMPLES {
+    can_check_backups(SAMPLES.iter().filter(|one| !ELSEWHERE.contains(&one.engine))).await;
+}
+
+#[tokio::test]
+#[ignore = "needs ghcr.io and docker.dragonflydb.io, which Podnest's older cloud machines block"]
+async fn engines_from_elsewhere_can_check_their_backups() {
+    can_check_backups(SAMPLES.iter().filter(|one| ELSEWHERE.contains(&one.engine))).await;
+}
+
+async fn can_check_backups(samples: impl Iterator<Item = &'static Sample>) {
+    for sample in samples {
         both(|db| async move {
             println!("engine: {}", sample.engine);
             let shop = Shop::new(db, sample).await;
