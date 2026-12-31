@@ -33,6 +33,7 @@ use crate::{
         env_vars::CreateEnvVar,
         environments::Place,
         services::{Found, SourceSpec, free_slug, move_to},
+        teams::limits,
     },
     instance_team, register_action,
 };
@@ -65,11 +66,12 @@ fn is_stack(kind: ServiceKind) -> bool {
 async fn compose(tx: &WriteTx, id: &str, in_bin: bool) -> Result<Found> {
     let found =
         if in_bin { Found::find(&**tx, id).await } else { Found::find_active(&**tx, id).await }?;
-    // One-click services have actions of their own.
+    // One-click services have actions of their own. The words are those for an ID that does not
+    // exist, so that a stranger does not learn that this one does.
     if found.service.kind == ServiceKind::Compose {
         Ok(found)
     } else {
-        Err(Error::not_found("Compose project"))
+        Err(Error::not_found("service"))
     }
 }
 
@@ -173,6 +175,7 @@ impl Action for CreateCompose {
         for var in self.env_vars() {
             var.apply(cx, tx).await?;
         }
+        limits::hold(tx, &self.environment_id, Some(&self.id)).await?;
         let undo = Undo::Run {
             action: DeleteCompose::NAME,
             args: json!({ "id": self.id }),
@@ -382,6 +385,12 @@ impl Action for ChangeCompose {
             }
             settings.seal(cx, &self.id, &content)?;
         }
+        if !self.only_name() {
+            // Empty for a file from Git, which the next deploy counts.
+            let content = settings.open(cx, &self.id)?;
+            settings.count_text(content.compose.expose(), &|_| None);
+        }
+        let grows = limits::grows(&found.service.settings.0, &settings.to_json());
         let mut row = found.service.clone().into_active_model();
         if let Some(name) = &self.name {
             row.name = Set(clean_name(name)?);
@@ -392,6 +401,9 @@ impl Action for ChangeCompose {
             source.save(tx, &self.source_id, &self.id).await?;
         } else if self.compose.is_some() {
             SourceSpec::of(SourceKind::Inline).save(tx, &self.source_id, &self.id).await?;
+        }
+        if grows {
+            limits::hold(tx, &found.service.environment_id, Some(&self.id)).await?;
         }
         let expects = self.state(tx).await?;
         Ok((Ref { id: self.id.clone() }, Undo::Run { action: Self::NAME, args, expects }))
@@ -511,12 +523,33 @@ impl Action for RestoreCompose {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        move_to(cx, tx, &self.id, None, DeleteCompose::NAME).await
+        let done = move_to(cx, tx, &self.id, None, DeleteCompose::NAME).await?;
+        let environment_id = Found::find(&**tx, &self.id).await?.service.environment_id;
+        limits::hold(tx, &environment_id, Some(&self.id)).await?;
+        Ok(done)
     }
 }
 
 fn describe(found: &Found) -> Value {
     json!({ "name": found.service.name, "in_bin": found.service.deleted_at.is_some() })
+}
+
+/// Writes down what a version may use, before it starts. Fails if a limit of the team, project,
+/// environment or service does not allow it.
+pub async fn count_version(tx: &WriteTx, service_id: &str, version: &StackSettings) -> Result<()> {
+    let service = Found::find_active(&**tx, service_id).await?.service;
+    let mut settings = service.settings.0.clone();
+    settings["total_memory_mb"] = json!(version.total_memory_mb);
+    settings["total_cpu_milli"] = json!(version.total_cpu_milli);
+    if settings == service.settings.0 {
+        return Ok(());
+    }
+    let grows = limits::grows(&service.settings.0, &settings);
+    let environment_id = service.environment_id.clone();
+    let mut row = service.into_active_model();
+    row.settings = Set(Json(settings));
+    row.update(&**tx).await?;
+    if grows { limits::hold(tx, &environment_id, Some(service_id)).await } else { Ok(()) }
 }
 
 /// Checks and saves a version of a one-click service, and returns its ID: a deploy that nobody
@@ -532,7 +565,7 @@ pub async fn save_version(
 ) -> Result<String> {
     let service = Found::find_active(&**tx, service_id).await?.service;
     if !is_stack(service.kind) {
-        return Err(Error::not_found("Compose project"));
+        return Err(Error::not_found("service"));
     }
     stack.check()?;
     let last = deploys::Entity::find()

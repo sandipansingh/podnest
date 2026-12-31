@@ -276,6 +276,9 @@ services:
 
         let first = shop.works().await;
         assert_eq!(first.commit_sha, Some(commit));
+        // Only a deploy knows what a file from Git may use. The limits of a team count it.
+        let row = services::Entity::find_by_id(&shop.id).one(world.cx.db.read()).await;
+        assert_eq!(row.unwrap().unwrap().settings.0["total_memory_mb"], json!(1024));
         assert_eq!(shop.visit("/").await, ok("one"));
         assert_eq!(shop.visit("/word").await, ok("built"));
         assert_eq!(shop.visit("/greeting").await, ok("hello"));

@@ -20,7 +20,7 @@ use std::{
 };
 
 use podnest_actions::areas::{
-    compose::StackSettings,
+    compose::{StackSettings, count_version},
     deploys::{DeployEnv, open_env},
     services::Found,
 };
@@ -217,6 +217,7 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who) -
                 missing.join(", ")
             )));
         }
+        count(engine, &row.service_id, &version.settings).await?;
         let end = version.end();
         run::apply(engine, &found, &version, Mode::Deploy, end, Some(&log)).await?;
         run::check(engine, &found, &version, end).await?;
@@ -327,6 +328,13 @@ pub async fn volumes(
 async fn version_of(engine: &Engine, service_id: &str, id: &str) -> Result<deploys::Model> {
     let row = find(engine, id).await?;
     if row.service_id == service_id { Ok(row) } else { Err(Error::not_found("version")) }
+}
+
+/// Refuses a version that a limit does not allow.
+async fn count(engine: &Engine, service_id: &str, settings: &StackSettings) -> Result<()> {
+    let tx = engine.cx.db.begin_write().await?;
+    count_version(&tx, service_id, settings).await?;
+    tx.commit().await
 }
 
 async fn save(engine: &Engine, change: deploys::ActiveModel) -> Result<()> {

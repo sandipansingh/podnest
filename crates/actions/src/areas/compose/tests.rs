@@ -13,6 +13,7 @@ use crate::{
     areas::{
         deploys::{CreateDeploy, open_env},
         projects::CreateProject,
+        teams::limits::{Amounts, CreateLimit},
     },
     preview, run,
     testing::Team,
@@ -298,4 +299,84 @@ async fn a_project_is_stopped_started_and_restarted() {
         assert!(!matches!(asked, Outcome::Done { .. }));
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_stranger_cannot_tell_that_a_service_exists() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let project = shop.made().await;
+        let app = shop.made().await;
+        let mut row = shop.service(&app).await.into_active_model();
+        row.kind = Set(ServiceKind::App);
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let stranger = Team::add(&shop.cx, "other").await.owner;
+        for id in [project, app, "svc_none".into()] {
+            let mut change = ChangeCompose::new(&id);
+            change.name = Some("Mine".into());
+            let changed = run(&shop.cx, &stranger, change).await.unwrap_err();
+            let deleted = run(&shop.cx, &stranger, DeleteCompose { id }).await.unwrap_err();
+            for error in [changed, deleted] {
+                assert_eq!(error.public_message(), "This service was not found.");
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_project_counts_in_the_limits_with_its_whole_file() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (cx, team) = (&shop.cx, &shop.team);
+        let state =
+            async |id: &str| StackSettings::read(&shop.service(id).await.settings.0).unwrap();
+        let file =
+            "services:\n  a: { image: x, mem_limit: 2g, cpus: 0.5 }\n  b: { image: x, cpus: 1 }\n";
+        let id = done(run(cx, &team.admin, shop.create(Stack::new(file))).await).0;
+        let now = state(&id).await;
+        assert_eq!((now.total_memory_mb, now.total_cpu_milli), (Some(2048 + 1024), Some(1500)));
+        // One without a processor limit may take everything.
+        let mut change = ChangeCompose::new(&id);
+        change.compose = Some(file.replace(", cpus: 1 ", " ").into());
+        change.memory_mb = Some(100);
+        done(run(cx, &team.admin, change).await);
+        let now = state(&id).await;
+        assert_eq!((now.total_memory_mb, now.total_cpu_milli), (Some(2048 + 100), None));
+
+        let scope = (ScopeType::Environment, shop.environment.clone());
+        let amounts =
+            Amounts { services_max: Some(1), memory_mb: Some(4000), ..Amounts::default() };
+        done(run(cx, &team.owner, CreateLimit::new(scope.0, scope.1, amounts)).await);
+        let refused = run(cx, &team.admin, shop.create(Stack::new(file))).await.unwrap_err();
+        assert!(refused.public_message().contains("1 services"), "{refused}");
+        let mut change = ChangeCompose::new(&id);
+        change.memory_mb = Some(5000);
+        assert_eq!(run(cx, &team.admin, change).await.unwrap_err().code(), "conflict");
+
+        // One in the bin does not count, and cannot come back into a full environment.
+        done(run(cx, &team.admin, DeleteCompose { id: id.clone() }).await);
+        let other = done(run(cx, &team.admin, shop.create(Stack::new(file))).await).0;
+        let back = || run(cx, &team.admin, RestoreCompose { id: id.clone() });
+        assert_eq!(back().await.unwrap_err().code(), "conflict");
+        done(run(cx, &team.admin, DeleteCompose { id: other }).await);
+        done(back().await);
+    })
+    .await;
+}
+
+#[test]
+fn a_folder_inside_one_that_may_be_written_is_refused() {
+    let check = |folders: &[&str]| {
+        let server_folders = folders.iter().map(|one| one.to_string()).collect();
+        StackSettings { server_folders, ..Default::default() }.check()
+    };
+    for wrong in [&["/mnt/a", "/mnt/a/b"], &["/mnt/a/b:ro", "/mnt//a/"], &["/mnt", "/mnt/a/b"]] {
+        assert_eq!(check(wrong).unwrap_err().code(), "invalid", "{wrong:?}");
+    }
+    for fine in [&["/mnt/a:ro", "/mnt/a/b"], &["/mnt/a", "/mnt/ab"], &["/mnt/a", "/mnt/a:ro"]] {
+        check(fine).unwrap();
+    }
 }

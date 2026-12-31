@@ -275,7 +275,8 @@ impl Drop for World {
         let folders = fs::read_dir(self.dir.path().join("images")).into_iter().flatten().flatten();
         for service in folders {
             let name = format!("podnest-app/{}", service.file_name().display());
-            for image in list(&["images", "-q", &name]) {
+            // By name. An ID would also remove the names that other tests still use.
+            for image in list(&["images", "--format", "{{.Repository}}:{{.Tag}}", &name]) {
                 let _ = run(&["rmi", "-f", &image]);
             }
         }
