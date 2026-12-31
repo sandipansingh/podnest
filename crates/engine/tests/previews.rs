@@ -422,6 +422,9 @@ fn a_fork_cannot_read_other_private_code_or_change_after_the_yes() {
         git(&private, &["add", "."]);
         git(&private, &["commit", "-q", "-m", "private"]);
         let secret = git(&private, &["rev-parse", "HEAD"]);
+        // Not even if the app itself may.
+        let named = json!([{ "repo": "acme/private", "connection_id": shop.connection }]);
+        shop.app.set("submodules", named).await;
 
         let folder = &shop.app.folder;
         change(&shop, "thief");

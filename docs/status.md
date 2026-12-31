@@ -91,13 +91,13 @@ Integrator has already joined it and is testing it.
 | Smaller limits on what another server may answer (cleared) | Its tests with real Docker |
 | Check and copies of Podnest's own SQLite database (reviewed) | Core lands it. It conflicted with `main` in `start.rs` |
 
-**Being built:** the update of a database to a newer main version, with a way back.
+**Being built:** the update of a database to a newer main version, with a way back, and private Git
+submodules for apps (built, not reviewed).
 
 These close the gaps found by comparing Podnest with Dokploy, Coolify, Vercel and Render. The owner wants
 nothing left out. The private pack has the table of all 28 and who builds each. Left for v1: a single
-command in a fresh copy of an app, private Git submodules, a limit for disk space. The large ones (build
-server, Compose databases, database versions, star domains) also go to v1 if they are not proven by the
-evening of 3 January.
+command in a fresh copy of an app, a limit for disk space. The large ones (build server, Compose databases,
+database versions, star domains) also go to v1 if they are not proven by the evening of 3 January.
 
 **Also to do:**
 

@@ -445,7 +445,7 @@ impl UpdatePreview {
             kind: Set(service.kind),
             name: Set(service.name.clone()),
             slug: Set(free_slug(tx, &format!("{}-{end}", service.slug)).await?),
-            settings: Set(one_copy(&service.settings)),
+            settings: Set(for_preview(&service.settings)),
             ..Default::default()
         })
         .exec_without_returning(&**tx)
@@ -716,9 +716,13 @@ async fn bring_back(cx: &Cx, tx: &WriteTx, copy: &Found, row: &previews::Model) 
     Ok(())
 }
 
-/// A preview has few visitors, and strangers can open many of them.
-fn one_copy(settings: &Json) -> Json {
+/// A preview has few visitors, and strangers can open many of them. It shows a branch, so it never
+/// uses a pasted Dockerfile, which is sealed for its app alone.
+fn for_preview(settings: &Json) -> Json {
     let mut settings = settings.clone();
+    if let Some(all) = settings.0.as_object_mut() {
+        all.remove("dockerfile");
+    }
     if settings.0.get("copies").is_some() {
         settings.0["copies"] = json!(1);
     }
@@ -736,7 +740,7 @@ async fn follow(
 ) -> Result<bool> {
     let from = &original.service;
     let copy = Found::find_active(&**tx, &details.copy_id).await?;
-    let settings = one_copy(&from.settings);
+    let settings = for_preview(&from.settings);
     let grows = limits::grows(&copy.service.settings.0, &settings.0);
     let mut service = copy.service.clone().into_active_model();
     service.settings = Set(settings);

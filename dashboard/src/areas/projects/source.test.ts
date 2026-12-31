@@ -43,6 +43,7 @@ test('shows where the code comes from', () => {
   expect(sourceName({ kind: 'github', repo: 'acme/web' })).toBe('acme/web')
   expect(sourceName({ kind: 'image', repo: 'nginx:1.29' })).toBe('nginx:1.29')
   expect(sourceName({ kind: 'upload' })).toBe('Uploaded from a computer')
+  expect(sourceName({ kind: 'inline' })).toBe('A pasted Dockerfile')
   expect(sourceName(null)).toBe('No code yet')
 })
 
