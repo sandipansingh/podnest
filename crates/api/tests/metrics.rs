@@ -93,6 +93,7 @@ impl Install {
             disk_bytes: Set(2000),
             net_in: Set(3000),
             net_out: Set(4000),
+            ..Default::default()
         })
         .exec_without_returning(self.web.cx.db.usage())
         .await

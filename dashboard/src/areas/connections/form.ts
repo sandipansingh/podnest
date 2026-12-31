@@ -6,10 +6,12 @@ import type { ConnectionKind, Provider, ProviderField } from '../../api/schema'
  */
 export const KINDS: { kind: ConnectionKind; providers: string; title: string }[] = [
   { kind: 'git', providers: 'git', title: 'Git hosts' },
+  { kind: 'registry', providers: 'registries', title: 'Image registries' },
   { kind: 'dns', providers: 'dns', title: 'DNS' },
   { kind: 'cloud', providers: 'clouds', title: 'Servers to rent' },
   { kind: 'secrets', providers: 'secret_stores', title: 'Secret stores' },
   { kind: 'logs', providers: 'log_sinks', title: 'Log services' },
+  { kind: 'ai', providers: 'ai', title: 'AI providers' },
 ]
 
 export type Group = { kind: ConnectionKind; title: string; providers: Provider[] }
