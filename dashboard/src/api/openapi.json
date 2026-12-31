@@ -902,6 +902,111 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "CloudChoice": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "CloudChoices": {
+        "properties": {
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/CloudChoice"
+            },
+            "type": "array"
+          },
+          "locations": {
+            "items": {
+              "$ref": "#/components/schemas/CloudChoice"
+            },
+            "type": "array"
+          },
+          "sizes": {
+            "items": {
+              "$ref": "#/components/schemas/CloudServerSize"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "locations",
+          "sizes",
+          "images"
+        ],
+        "type": "object"
+      },
+      "CloudOffer": {
+        "properties": {
+          "location": {
+            "type": "string"
+          },
+          "monthly_price": {
+            "description": "Without tax, such as `3.79 EUR`. Empty if the cloud does not tell it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "location"
+        ],
+        "type": "object"
+      },
+      "CloudServerSize": {
+        "properties": {
+          "arm": {
+            "type": "boolean"
+          },
+          "cpus": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "disk_gb": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "memory_mb": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "offers": {
+            "items": {
+              "$ref": "#/components/schemas/CloudOffer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "cpus",
+          "memory_mb",
+          "disk_gb",
+          "arm",
+          "offers"
+        ],
+        "type": "object"
+      },
       "CodeNeeded": {
         "description": "The password was right, but a two-factor code is needed too.",
         "properties": {
@@ -2789,21 +2894,44 @@
           "connection_id": {
             "type": "string"
           },
+          "image": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "monthly_price": {
+            "description": "Exactly as `GET /connections/{id}/servers-to-rent` shows it. If the cloud asks for another\nprice when the server is ordered, nothing is bought.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },
-          "region": {
+          "order_key": {
+            "description": "Any text of at least 8 characters, made up once for each order. Sending the same one again\norders nothing.",
             "type": "string"
           },
           "size": {
             "type": "string"
+          },
+          "team_id": {
+            "description": "Empty means every team can use it. Only the first team may add such a server.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
-          "connection_id",
           "name",
-          "region",
-          "size"
+          "connection_id",
+          "location",
+          "size",
+          "image",
+          "order_key"
         ],
         "type": "object"
       },
@@ -4841,6 +4969,64 @@
         ],
         "type": "object"
       },
+      "Page_ServerUsage": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "at": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "cpu_milli": {
+                  "description": "Thousandths of one core that were busy.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "disk_bytes": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "memory_bytes": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "net_in": {
+                  "description": "Not measured for servers yet, so always 0.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "net_out": {
+                  "description": "Not measured for servers yet, so always 0.",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "at",
+                "cpu_milli",
+                "memory_bytes",
+                "disk_bytes",
+                "net_in",
+                "net_out"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_Service": {
         "properties": {
           "items": {
@@ -5507,6 +5693,54 @@
         ],
         "type": "object"
       },
+      "RentedServer": {
+        "description": "How Podnest rented a server.",
+        "properties": {
+          "cloud_id": {
+            "description": "The server's ID at the cloud.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "connection_id": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "monthly_price": {
+            "description": "The price that was agreed to, without tax.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The server's name in the account at the cloud.",
+            "type": "string"
+          },
+          "order": {
+            "description": "`waiting`, `sent` (nobody knows yet whether it worked), `dropped` (nothing was ordered) or\n`placed`.",
+            "type": "string"
+          },
+          "size": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "name",
+          "location",
+          "size",
+          "image",
+          "order"
+        ],
+        "type": "object"
+      },
       "Repo": {
         "properties": {
           "default_branch": {
@@ -5807,6 +6041,17 @@
                   "string",
                   "null"
                 ]
+              },
+              "rented": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RentedServer",
+                    "description": "Only if Podnest rented it from a cloud."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -5830,6 +6075,7 @@
             "type": "integer"
           },
           "cpu_milli": {
+            "description": "Thousandths of one core that were busy.",
             "format": "int64",
             "type": "integer"
           },
@@ -5842,10 +6088,12 @@
             "type": "integer"
           },
           "net_in": {
+            "description": "Not measured for servers yet, so always 0.",
             "format": "int64",
             "type": "integer"
           },
           "net_out": {
+            "description": "Not measured for servers yet, so always 0.",
             "format": "int64",
             "type": "integer"
           }
@@ -9113,6 +9361,34 @@
         },
         "summary": "Repositories it can see",
         "x-podnest-planned": true
+      }
+    },
+    "/connections/{id}/servers-to-rent": {
+      "get": {
+        "description": "It asks the cloud each time.",
+        "operationId": "list_cloud_choices",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudChoices"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What a cloud rents out, and the prices"
       }
     },
     "/databases/{id}/connection": {
@@ -15017,7 +15293,8 @@
     },
     "/servers/create-in-cloud": {
       "post": {
-        "operationId": "post_servers_create_in_cloud",
+        "description": "Read the server to see how the order goes. Podnest never sends an order twice.",
+        "operationId": "rent_server",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -15044,26 +15321,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -15110,8 +15371,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Rent a new server and add it",
-        "x-podnest-planned": true
+        "summary": "Rent a new server and add it. This costs money",
+        "x-podnest-action": "servers.rent",
+        "x-podnest-permission": "servers.create"
       }
     },
     "/servers/{id}": {
@@ -15526,6 +15788,89 @@
         "x-podnest-planned": true
       }
     },
+    "/servers/{id}/remove-from-cloud": {
+      "post": {
+        "description": "It stays in the list until the cloud has deleted it. If the cloud refuses, the server says why.",
+        "operationId": "give_server_back",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Give a rented server back, with everything on it",
+        "x-podnest-action": "servers.remove_from_cloud",
+        "x-podnest-permission": "servers.delete"
+      }
+    },
     "/servers/{id}/terminal": {
       "get": {
         "operationId": "get_servers_id_terminal",
@@ -15845,6 +16190,7 @@
     },
     "/servers/{id}/usage": {
       "get": {
+        "description": "The newest first. It is empty while monitoring is switched off.",
         "operationId": "get_servers_id_usage",
         "parameters": [
           {
@@ -15856,14 +16202,18 @@
             }
           },
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -15877,36 +16227,13 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/ServerUsage"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_ServerUsage"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Memory, CPU and disk over time",
-        "x-podnest-planned": true
+        "summary": "Memory, CPU and disk over time"
       }
     },
     "/services": {

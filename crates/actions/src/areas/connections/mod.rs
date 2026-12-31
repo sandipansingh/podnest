@@ -24,7 +24,10 @@ use podnest_integrations::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Action, Change, Cx, Risk, Target, Undo, instance_team, mark, register_action};
+use crate::{
+    Action, Change, Cx, Risk, Target, Undo, areas::servers::cloud::rented_through, instance_team,
+    mark, register_action,
+};
 
 /// Nobody has tried it yet. Whoever uses a connection may write something better.
 pub const UNCHECKED: &str = "unchecked";
@@ -344,6 +347,13 @@ impl Action for DeleteConnection {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(ConnectionRef, Undo)> {
         let row = find(tx, &self.id).await?;
+        // Without it, Podnest could not give the server back, and it would be paid for on and on.
+        if let Some(name) = rented_through(cx, tx, &self.id).await? {
+            return Err(Error::conflict(format!(
+                "The server {name} was rented through this connection. Give it back first, or \
+                 remove it here."
+            )));
+        }
         let settings = read_settings(&cx.secrets, &row)?;
         let again = RestoreConnection(CreateConnection {
             id: row.id.clone(),
