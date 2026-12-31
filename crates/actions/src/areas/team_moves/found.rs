@@ -517,7 +517,7 @@ impl Found {
     }
 
     /// The services that were installed from a template that a team made itself.
-    pub fn from_own_templates(&self) -> impl Iterator<Item = &services::Model> {
+    pub fn made_from_own_templates(&self) -> impl Iterator<Item = &services::Model> {
         self.services.iter().filter(|one| {
             let template = one.settings.0["template"].as_str();
             one.kind == ServiceKind::Template
@@ -572,7 +572,8 @@ impl Found {
             ));
         }
 
-        let made: Vec<_> = self.from_own_templates().map(|one| self.name_of(&one.id)).collect();
+        let made: Vec<_> =
+            self.made_from_own_templates().map(|one| self.name_of(&one.id)).collect();
         if !made.is_empty() {
             all.push(format!(
                 "{} came from a template of this team, and gets no more updates from it.",

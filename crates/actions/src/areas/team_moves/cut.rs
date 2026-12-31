@@ -45,7 +45,7 @@ async fn older_logs(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<()> {
 /// What was installed from a template of the old team goes on as if that was deleted. It gets no
 /// updates, also not when the project comes back.
 async fn templates(tx: &WriteTx, found: &Found) -> Result<()> {
-    for service in found.from_own_templates() {
+    for service in found.made_from_own_templates() {
         let mut settings = service.settings.0.clone();
         // What `CUT_KEYS` names is gone by now.
         for key in CUT_KEYS {
