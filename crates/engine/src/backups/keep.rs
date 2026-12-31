@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use podnest_actions::areas::backups::{self as area, open_jobs};
+use podnest_actions::areas::backups::{self as area, Held, open_jobs};
 use podnest_core::{Result, created_at_ms};
 use podnest_db::{
     entities::{backup_plans, backups},
@@ -28,8 +28,9 @@ impl Backups<'_> {
             .into_iter()
             .map(|plan| (plan.id.clone(), plan))
             .collect();
-        let rows: Vec<_> =
-            rows.into_iter().map(|row| (area::is_named(&jobs, &row.id), row)).collect();
+        let held = still_held(&rows, &area::all_held_data(&*tx).await?);
+        let needed = |id: &String| area::is_named(&jobs, id) || held.contains(id);
+        let rows: Vec<_> = rows.into_iter().map(|row| (needed(&row.id), row)).collect();
 
         for row in too_old(&rows, &plans, cx.clock.now_ms()) {
             area::remove_later(cx, &tx, &row.id).await?;
@@ -87,7 +88,23 @@ fn is_aside(row: &backups::Model) -> bool {
     matches!(row.reason, BackupReason::BeforeRestore | BackupReason::Upload)
 }
 
-/// Which backups can go. `rows` has the newest first, each with whether a job needs it.
+/// The backups that services were restored from last, as long as there is no newer good one. A lost
+/// server gets these.
+fn still_held(rows: &[backups::Model], held: &[(String, Held)]) -> HashSet<String> {
+    let newer = |row: &backups::Model, service: &str, at: i64| {
+        row.service_id.as_deref() == Some(service)
+            && row.state == BackupState::Done
+            && row.verify_result.is_none()
+            && row.reason != BackupReason::Upload
+            && created_at_ms(&row.id).is_some_and(|made| made > at)
+    };
+    held.iter()
+        .filter(|(service, held)| !rows.iter().any(|row| newer(row, service, held.at)))
+        .map(|(_, held)| held.backup_id.clone())
+        .collect()
+}
+
+/// Which backups can go. `rows` has the newest first, each with whether it is needed.
 ///
 /// The newest good backup of a service always stays, even if it is too old: when backups have
 /// stopped working, it is the only one left. Two kinds never take the place of a good one: one that
@@ -202,6 +219,24 @@ mod tests {
         assert_eq!(gone(rows(), Some(2), &[]), [4, 5]);
         assert_eq!(gone(rows(), Some(2), &[4]), [5], "a job still needs it");
         assert_eq!(gone(rows(), None, &[]), [0; 0]);
+    }
+
+    #[test]
+    fn what_a_service_was_restored_from_stays_until_there_is_something_newer() {
+        let first = backup(BackupState::Done, None, None);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let before = backup(BackupState::Done, None, None);
+        let at = created_at_ms(&before.id).unwrap() + 1;
+        let held = [("svc_1".to_owned(), Held { backup_id: first.id.clone(), at })];
+        let id = first.id.clone();
+        let mut rows = vec![before, first];
+        assert!(still_held(&rows, &held).contains(&id));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let failed = backup(BackupState::Failed, None, None);
+        rows.insert(0, failed);
+        assert!(still_held(&rows, &held).contains(&id));
+        rows.insert(0, backup(BackupState::Done, None, None));
+        assert!(still_held(&rows, &held).is_empty());
     }
 
     #[test]

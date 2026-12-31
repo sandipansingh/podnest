@@ -436,21 +436,15 @@ async fn clean_up(
             report.empty.push(format!("{} (it is stopped)", service.name));
             continue;
         }
-        let backup = backups::Entity::find()
-            .filter(backups::Column::ServiceId.eq(&service.id))
-            .filter(backups::Column::State.eq(BackupState::Done))
-            .filter(backups::Column::VerifyResult.is_null())
-            // Somebody sent it, so it never was the data of the service.
-            .filter(backups::Column::Reason.ne(BackupReason::Upload))
-            .order_by_desc(backups::Column::Id)
-            .one(&**tx)
-            .await?;
-        let Some(backup) = backup else {
+        let Some(backup) = newest_data(tx, &service.id).await? else {
             report.empty.push(service.name);
             continue;
         };
         let mut payload = json!({ "handler": RESTORE, "backup_id": backup.id, AFTER_LOSS: true });
         let id = service.id.clone();
+        if backup.service_id.as_ref() != Some(&id) {
+            payload["into"] = json!(id);
+        }
         report.files += usize::from(files);
         report.databases += usize::from(!files);
         if project {
@@ -462,6 +456,36 @@ async fn clean_up(
     }
     order(tx, json!({ "handler": DEPLOY_AGAIN }), None).await?;
     Ok(report)
+}
+
+/// The backup that comes closest to what a service held at the end.
+async fn newest_data(tx: &WriteTx, service_id: &str) -> Result<Option<backups::Model>> {
+    let good = || {
+        backups::Entity::find()
+            .filter(backups::Column::State.eq(BackupState::Done))
+            .filter(backups::Column::VerifyResult.is_null())
+    };
+    let mut rows = good()
+        .filter(backups::Column::ServiceId.eq(service_id))
+        // Somebody sent it. It is the data of the service only if it was restored.
+        .filter(backups::Column::Reason.ne(BackupReason::Upload))
+        .order_by_desc(backups::Column::Id)
+        .all(&**tx)
+        .await?;
+    let Some(held) = area::held_data(&**tx, service_id).await? else {
+        return Ok(rows.into_iter().next());
+    };
+    // Whatever is older was replaced by the restore, above all the copy from right before it.
+    let newer = |row: &backups::Model| created_at_ms(&row.id).is_some_and(|at| at > held.at);
+    if rows.first().is_some_and(newer) {
+        return Ok(Some(rows.swap_remove(0)));
+    }
+    if let Some(row) = good().filter(backups::Column::Id.eq(&held.backup_id)).one(&**tx).await? {
+        return Ok(Some(row));
+    }
+    // It is deleted by now.
+    let wanted = rows.iter().position(|row| row.reason != BackupReason::BeforeRestore);
+    Ok((!rows.is_empty()).then(|| rows.swap_remove(wanted.unwrap_or(0))))
 }
 
 async fn order(tx: &WriteTx, payload: serde_json::Value, group_key: Option<String>) -> Result<()> {

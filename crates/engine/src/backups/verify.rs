@@ -24,7 +24,7 @@ use podnest_actions::areas::{
     databases::Settings,
     notifications,
 };
-use podnest_core::{Error, Result, created_at_ms};
+use podnest_core::{ContainerCommand, Error, Result, created_at_ms};
 use podnest_db::{
     entities::{backups, environments, jobs, servers, services},
     kinds::{BackupState, JobKind, JobState},
@@ -36,14 +36,20 @@ use podnest_db::{
 use podnest_integrations::notifications::{Fact, Level, Notice};
 use tokio::{
     io::{copy, sink},
-    time::{Instant, sleep},
+    time::{Instant, sleep, timeout},
 };
 use tokio_util::{
     io::{ReaderStream, StreamReader},
     sync::CancellationToken,
 };
 
-use super::{Backups, BoxRead, Source, backup_id, project, seal};
+use super::{
+    Backups, BoxRead, Source, backup_id,
+    feed::{Fed, feed},
+    project,
+    restore::NotLoaded,
+    seal,
+};
 use crate::{
     databases::{Databases, download::Image},
     host::{CHECK, ENVIRONMENT, Host, RESERVED_BYTES},
@@ -322,6 +328,19 @@ impl Backups<'_> {
         host: &Arc<dyn Host>,
         stop: &CancellationToken,
     ) -> Result<Verdict> {
+        let work = self.look_into(row, id, service, host, stop);
+        // Whoever called this removes the container.
+        timeout(self.limits.longest, work).await.unwrap_or_else(|_| Err(self.limits.too_long()))
+    }
+
+    async fn look_into(
+        &self,
+        row: &backups::Model,
+        id: &str,
+        service: &services::Model,
+        host: &Arc<dyn Host>,
+        stop: &CancellationToken,
+    ) -> Result<Verdict> {
         // All of it, before anything is started for it.
         let data = match self.whole(row).await? {
             Ok(data) => data,
@@ -379,11 +398,13 @@ impl Backups<'_> {
         until(stop, host.pull_image(&spec.image)).await?;
         host.start(&spec).await?;
         let unpack = ["sh", "-c", "tar x -O > /dev/null"].map(String::from);
-        let work = async {
-            let mut output = host.exec_stream(&spec.name, &unpack, Some(files)).await?;
-            Ok(copy(&mut output, &mut sink()).await)
+        let unpack = ContainerCommand::new(unpack);
+        let work = feed(&**host, &spec.name, &unpack, files, self.limits);
+        let error = match until(stop, work).await? {
+            Fed::Done => return Ok(Verdict::Good),
+            Fed::Failed(error) => error,
+            Fed::Overdue(error) => return Err(error),
         };
-        let Err(error) = until(stop, work).await? else { return Ok(Verdict::Good) };
         // Whatever is the server's fault says nothing about the backup.
         let state = host.state(&spec.name).await?;
         if cut_off.load(Ordering::Relaxed) || !state.is_some_and(|state| state.running) {
@@ -411,15 +432,18 @@ impl Backups<'_> {
         let data = note_errors(self.read(&row.id).await?, cut_off.clone());
         let load = async {
             tokio::select! {
-                loaded = source.load(data) => Ok(loaded),
+                loaded = source.load_within(data, self.limits) => Ok(loaded),
                 error = no_room(host, LOOK_AT_DISK_EVERY) => Err(error),
             }
         };
-        let Err(error) = until(stop, load).await? else { return Ok(None) };
+        let Err(NotLoaded { error, overdue }) = until(stop, load).await? else { return Ok(None) };
         if cut_off.load(Ordering::Relaxed) {
             return Err(Error::conflict(
                 "The place that keeps the backup stopped answering during the check.",
             ));
+        }
+        if overdue {
+            return Err(error);
         }
         // Whatever is the server's fault says nothing about the backup.
         let state = host
@@ -498,7 +522,7 @@ impl Source {
         spec.labels.insert(CHECK.to_owned(), id.to_owned());
         until(stop, image.get(&**host)).await?;
         // Not stopped halfway, because Docker would go on, and nobody would remove the container.
-        host.start(&spec).await?;
+        image.start(&**host, &spec).await?;
         let (start, ready) = (Instant::now(), db.engine.ready(&db.spec));
         loop {
             let state = host.state(&spec.name).await?;

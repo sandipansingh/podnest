@@ -31,7 +31,7 @@ function whatIsNew(item: EnvVar, wanted: Wanted): EditEnvVar {
     return same ? {} : { store }
   }
   const { value } = wanted
-  if (saved) return { value }
+  if (saved ?? item.database) return { value }
   // As it is, because spaces and line breaks can belong to a value.
   const other = item.secret ? value !== '' : value !== item.value
   return other ? { value } : {}

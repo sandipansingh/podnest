@@ -33,7 +33,7 @@ use crate::{
         deploys::restart_later,
         gate,
         moves::is_moving,
-        services::{Found, copies},
+        services::{Found, Reach, copies},
         site_rules,
     },
     instance_team, register_action,
@@ -319,6 +319,13 @@ impl Action for SetPorts {
             let id = &app.service.id;
             let rules = site_rules::read(&**tx, id).await?;
             let guarded = gate::is_on(&**tx, id).await? || rules != site_rules::Shown::default();
+            if Reach::of(&app.service) != Reach::Public {
+                warnings.push(
+                    "This app is set so that visitors cannot open it. Its ports are still open to \
+                     everyone."
+                        .to_owned(),
+                );
+            }
             if guarded {
                 warnings.push(
                     "The login page, the password and the IP rules of its website do not guard these \

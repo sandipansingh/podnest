@@ -3,6 +3,7 @@
 //! An action only saves what should happen, together with a job. `podnest_engine::backups` does the
 //! work. Files are encrypted before they leave the server, so a store never sees the data.
 
+mod check_store;
 mod download;
 mod import;
 mod make;
@@ -33,11 +34,14 @@ use crate::{
     Cx, LOCAL_SERVER, Target, areas::databases, areas::environments::Place, instance_team,
 };
 
+pub use check_store::{CHECK_STORE, CheckStore, StoreChecked};
 pub use download::{DownloadBackup, file_name};
 pub use import::{BackupFromFile, FROM_FILE, FROM_FILE_FOLDER, LARGEST_FILE, dump_file, dumps};
 pub use make::{CreateBackup, DeleteBackup};
 pub use plans::{ChangePlan, CreatePlan, DeletePlan, PlanEdit, PutBackPlan, expiry};
-pub use recovery::{Recovery, RecoveryFileMade, recovery};
+pub use recovery::{
+    Held, Recovery, RecoveryFileMade, all_held_data, held_data, hold_data, recovery,
+};
 pub use restore::RestoreData;
 pub use schedule::Schedule;
 pub use stores::{
@@ -261,7 +265,18 @@ pub async fn enqueue(cx: &Cx, tx: &WriteTx, new: NewBackup) -> Result<String> {
     Ok(id)
 }
 
+/// Like `enqueue`, but the backup starts only after some time.
+pub async fn enqueue_later(cx: &Cx, tx: &WriteTx, new: NewBackup, wait_ms: i64) -> Result<String> {
+    let id = new_id("bak");
+    enqueue_at(tx, &id, new, cx.clock.now_ms() + wait_ms).await?;
+    Ok(id)
+}
+
 async fn enqueue_as(cx: &Cx, tx: &WriteTx, id: &str, new: NewBackup) -> Result<()> {
+    enqueue_at(tx, id, new, cx.clock.now_ms()).await
+}
+
+async fn enqueue_at(tx: &WriteTx, id: &str, new: NewBackup, run_at_ms: i64) -> Result<()> {
     let thing = Thing::find(&**tx, &new.service_id).await?;
     insert(tx, id, new, &thing).await?;
     let (server_id, group_key) = match thing {
@@ -274,7 +289,7 @@ async fn enqueue_as(cx: &Cx, tx: &WriteTx, id: &str, new: NewBackup) -> Result<(
         server_id,
         // The same as for every other change of this service, so that they never overlap.
         group_key: Some(group_key),
-        run_at_ms: cx.clock.now_ms(),
+        run_at_ms,
     };
     queue::enqueue(tx, job).await?;
     Ok(())
@@ -384,5 +399,5 @@ pub async fn service_removed(cx: &Cx, tx: &WriteTx, service_ids: &[String]) -> R
             .exec(&**tx)
             .await?;
     }
-    Ok(())
+    recovery::forget_data(tx, service_ids).await
 }
