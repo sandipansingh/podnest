@@ -48,7 +48,7 @@ const installer = join(root, 'public/install.sh');
 test('the pages say the truth about installing', () => {
   const home = text(page(''));
   if (existsSync(installer)) {
-    assert.ok(home.includes('curl -sSL https://podnest.dev/install.sh | sh'));
+    assert.ok(home.includes('curl -fsSL https://podnest.dev/install.sh | sh'));
     assert.match(home, /early preview/i);
     assert.doesNotMatch(home, /nothing to install/i);
     assert.equal(readFileSync(join(dist, 'install.sh'), 'utf8'), readFileSync(installer, 'utf8'));

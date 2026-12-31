@@ -9,7 +9,7 @@ async fn server(findings: Value) -> Server {
     server.on(
         "GET /system/version",
         200,
-        json!({ "version": "0.1.0", "engine": { "status": "ok", "message": null } }),
+        json!({ "version": env!("CARGO_PKG_VERSION"), "engine": { "status": "ok", "message": null } }),
     );
     server.on("GET /system/doctor", 200, findings);
     server
@@ -94,7 +94,11 @@ async fn a_stopped_engine_is_a_problem() {
     let server = Server::start().await;
     server.on("GET /system/health", 200, json!({ "status": "ok" }));
     let engine = json!({ "status": "docker_unreachable", "message": "Docker does not answer." });
-    server.on("GET /system/version", 200, json!({ "version": "0.1.0", "engine": engine }));
+    server.on(
+        "GET /system/version",
+        200,
+        json!({ "version": env!("CARGO_PKG_VERSION"), "engine": engine }),
+    );
     let folder = tempfile::tempdir().unwrap();
     let ran = server.run(folder.path(), &["doctor"]).await;
     assert_eq!(ran.code, 1);
