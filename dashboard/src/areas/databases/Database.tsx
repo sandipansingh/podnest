@@ -1,23 +1,31 @@
-import { Link, useNavigate, useParams } from '@tanstack/react-router'
-import { useState } from 'react'
+import { Link, useParams } from '@tanstack/react-router'
+import { Play, RotateCw, Square } from 'lucide-react'
+import { Suspense, useState } from 'react'
 import { useCan } from '../../api/access'
 import { api, codeOf } from '../../api/client'
-import { Button, Empty, Field, Load, Problem, Screen } from '../../ui'
+import { Button, Empty, Load, Problem, Screen } from '../../ui'
+import { Facts } from '../../ui/Card'
 import { Confirm } from '../../ui/changes'
-import { Access } from './Access'
+import { useNow } from '../../ui/now'
+import { Tabs } from '../../ui/Tabs'
+import { Tile } from '../../ui/Tile'
+import { Trail } from '../../ui/Trail'
+import { ago } from '../deploys/words'
 import {
   type Database as Saved,
+  isFile,
   nameOf,
+  type Place,
   targetOf,
   useChanged,
   useConnection,
   useDatabase,
-  useEngines,
   usePlaces,
 } from './data'
-import { editFrom, isStopped, limitsOf } from './form'
-import { LimitFields, limitNames } from './LimitFields'
-import { hasSecret, OnlyOnce, Part, StateLabel, Values, Waits } from './parts'
+import { isStopped, limitsOf } from './form'
+import { StateLabel, Waits } from './parts'
+import { tabsOf } from './tabs'
+import { kindOf, memoryText, processorText } from './words'
 
 export default function Database() {
   const { serviceId = '' } = useParams({ strict: false })
@@ -44,7 +52,7 @@ export default function Database() {
             {(all) => {
               const place = all.find((one) => one.environment.id === database.environment_id)
               // Another ID is another database: nothing filled in may stay.
-              return <Details key={database.id} database={database} place={place} />
+              return <Page key={database.id} database={database} place={place} />
             }}
           </Load>
         ) : (
@@ -57,132 +65,153 @@ export default function Database() {
   )
 }
 
-type Ask = 'stop' | 'restart' | 'delete'
-
-function Details({
-  database,
-  place,
-}: {
-  database: Saved
-  place: Parameters<typeof nameOf>[0] | undefined
-}) {
+function Page({ database, place }: { database: Saved; place: Place | undefined }) {
+  const { tab: path } = useParams({ strict: false })
   const can = useCan()
-  const may = (permission: string) => place !== undefined && can(permission, targetOf(place))
-  const { id, name } = database
-  const { state, problem, engine_name, version } = database.database
-  const connection = useConnection(id)
-  const engine = useEngines().data?.find((one) => one.id === database.database.engine)
+  const [waits, setWaits] = useState(false)
+  const { state, problem, engine } = database.database
+  const base = `/databases/${database.id}`
+  const tabs = tabsOf(database)
+  const [first, ...others] = tabs
+  const tab = path === undefined ? first : others.find((one) => one.path === path)
   return (
-    <Screen title={name} actions={<StateLabel state={state} />}>
-      <p className="text-muted">
-        {engine_name} {version}
-        {place && ` · ${nameOf(place)}`}
-      </p>
-      {problem && (
-        <p role="alert" className="rounded-sm bg-failed-bg px-3 py-2 text-failed">
-          {problem}
-        </p>
-      )}
-      <Actions
-        database={database}
-        mayUpdate={may('databases.update')}
-        mayDelete={may('databases.delete')}
-      />
-      <Part title="Connect an app">
-        <Load query={connection}>
-          {(found) => (
-            <>
-              <p className="text-muted">
-                Apps {place ? `in ${nameOf(place)}` : 'in the same environment'} can use this
-                address.{' '}
-                {found.url_without_password.includes('PASSWORD')
-                  ? 'Put the password where it says PASSWORD.'
-                  : 'It also needs its token. A new password makes a new token, which you see once.'}
-              </p>
-              <Values
-                of={[
-                  ['Address', found.url_without_password],
-                  ['Host', found.host],
-                  ['Port', found.port],
-                  ['Username', found.username],
-                  ['Database name', found.database_name],
-                ]}
-              />
-            </>
+    <div>
+      <Trail steps={[{ to: '/databases', title: 'Databases' }]} />
+      <Screen
+        title={database.name}
+        icon={<Tile size="large" of={[engine, 'database']} />}
+        status={<StateLabel state={state} />}
+        about={
+          <>
+            {kindOf(database)}
+            {place && (
+              <>
+                {' in '}
+                <Link
+                  to="/projects/$projectId"
+                  params={{ projectId: place.project.id }}
+                  className="transition-colors hover:text-text"
+                >
+                  {nameOf(place)}
+                </Link>
+              </>
+            )}
+          </>
+        }
+        actions={
+          place &&
+          can('databases.update', targetOf(place)) && (
+            <Actions database={database} waits={() => setWaits(true)} />
+          )
+        }
+      >
+        {problem && (
+          <p role="alert" className="rounded-md bg-failed-bg px-4 py-3 text-failed wrap-anywhere">
+            {problem}
+          </p>
+        )}
+        {waits && <Waits />}
+        <DatabaseFacts database={database} />
+        <Tabs
+          label="Parts"
+          tabs={tabs.map((one) => ({
+            to: one === first ? base : `${base}/${one.path}`,
+            title: one.title,
+          }))}
+        />
+        <Suspense fallback={<p className="text-muted">Loading…</p>}>
+          {tab ? (
+            <tab.Component database={database} place={place} />
+          ) : (
+            <Empty>There is nothing at this address.</Empty>
           )}
-        </Load>
-      </Part>
-      {may('databases.update') && (
-        <>
-          <Password id={id} name={name} />
-          <Access database={database} connection={connection} engine={engine} />
-          <Settings database={database} least={engine?.least_memory_mb} />
-        </>
-      )}
-    </Screen>
+        </Suspense>
+      </Screen>
+    </div>
   )
 }
 
-function Actions(props: { database: Saved; mayUpdate: boolean; mayDelete: boolean }) {
-  const { id, name, settings } = props.database
-  const [ask, setAsk] = useState<Ask>()
-  const navigate = useNavigate()
+function DatabaseFacts({ database }: { database: Saved }) {
+  const { engine, engine_name } = database.database
+  const file = isFile(engine)
+  const connection = useConnection(database.id, !file).data
+  const now = useNow()
+  const { memory_mb, cpu_milli } = limitsOf(database.settings)
+  const { created_at } = database
+  return (
+    <Facts
+      facts={[
+        ...(file
+          ? [{ title: 'Kind', value: `${engine_name}, a file` }]
+          : [
+              { title: 'Memory limit', value: memoryText(memory_mb) },
+              { title: 'Processor limit', value: processorText(cpu_milli) },
+              {
+                title: 'From the internet',
+                value: connection
+                  ? connection.public_port
+                    ? `Open on port ${connection.public_port}`
+                    : 'Closed'
+                  : '–',
+              },
+            ]),
+        {
+          title: 'Created',
+          value: (
+            <time
+              dateTime={new Date(created_at).toISOString()}
+              title={new Date(created_at).toLocaleString()}
+            >
+              {ago(created_at, now)}
+            </time>
+          ),
+        },
+      ]}
+    />
+  )
+}
+
+type Question = 'stop' | 'restart'
+
+/** Start, or stop and restart. They stand in the bar on top. */
+function Actions({ database, waits }: { database: Saved; waits: () => void }) {
+  const { id, name, settings } = database
+  const [ask, setAsk] = useState<Question>()
   const changed = useChanged()
   const close = () => setAsk(undefined)
   const params = { params: { path: { id } } }
-  const start = api.useMutation('post', '/services/{id}/start', {
-    onSuccess: (answer) => changed(`${name} is starting.`, answer),
-  })
-  const stop = api.useMutation('post', '/services/{id}/stop', {
-    onSuccess: async (answer) => {
-      await changed(`${name} was stopped.`, answer)
-      close()
-    },
-  })
+  const after = (words: string) => async (answer: object) => {
+    if (!('id' in answer)) waits()
+    await changed(`${name} ${words}.`, answer)
+    close()
+  }
+  const start = api.useMutation('post', '/services/{id}/start', { onSuccess: after('is starting') })
+  const stop = api.useMutation('post', '/services/{id}/stop', { onSuccess: after('was stopped') })
   const restart = api.useMutation('post', '/services/{id}/restart', {
-    onSuccess: async (answer) => {
-      await changed(`${name} is restarting.`, answer)
-      close()
-    },
+    onSuccess: after('is restarting'),
   })
-  const remove = api.useMutation('delete', '/services/{id}', {
-    onSuccess: async (answer) => {
-      close()
-      // With a plan it is still there until someone approves.
-      if ('id' in answer) await navigate({ to: '/databases' })
-      await changed(`${name} was deleted.`, answer)
-    },
-  })
-  const waits = [start, stop, restart, remove].some(({ data }) => data && !('id' in data))
   // What a person chose. The state can also be a failure to do so.
-  const stopped = isStopped(settings)
-
+  if (isStopped(settings)) {
+    return (
+      <>
+        <Problem error={start.error} />
+        <Button disabled={start.isPending} onClick={() => start.mutate(params)}>
+          <Play size={16} />
+          Start
+        </Button>
+      </>
+    )
+  }
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap gap-2">
-        {props.mayUpdate && stopped && (
-          <Button disabled={start.isPending} onClick={() => start.mutate(params)}>
-            Start
-          </Button>
-        )}
-        {props.mayUpdate && !stopped && (
-          <>
-            <Button look="plain" onClick={() => setAsk('restart')}>
-              Restart
-            </Button>
-            <Button look="plain" onClick={() => setAsk('stop')}>
-              Stop
-            </Button>
-          </>
-        )}
-        {props.mayDelete && (
-          <Button look="plain" onClick={() => setAsk('delete')}>
-            Delete
-          </Button>
-        )}
-      </div>
-      <Problem error={start.error} />
-      {waits && <Waits />}
+    <>
+      <Button look="plain" onClick={() => setAsk('restart')}>
+        <RotateCw size={16} />
+        Restart
+      </Button>
+      <Button look="plain" onClick={() => setAsk('stop')}>
+        <Square size={16} />
+        Stop
+      </Button>
       {ask === 'restart' && (
         <Confirm
           title={`Restart ${name}?`}
@@ -207,142 +236,6 @@ function Actions(props: { database: Saved; mayUpdate: boolean; mayDelete: boolea
           Apps cannot use it until you start it again. Its data stays.
         </Confirm>
       )}
-      {ask === 'delete' && (
-        <Confirm
-          title={`Delete ${name}?`}
-          action="Delete"
-          pending={remove.isPending}
-          error={remove.error}
-          onConfirm={() => remove.mutate(params)}
-          close={close}
-        >
-          It stops, and apps that use it stop working. Its data stays in the bin for 7 days, and you
-          can restore it until then.
-        </Confirm>
-      )}
-    </div>
-  )
-}
-
-function Password({ id, name }: { id: string; name: string }) {
-  const [own, setOwn] = useState<string>()
-  const changed = useChanged()
-  // `gcTime` forgets the password when this page is closed.
-  const change = api.useMutation('post', '/databases/{id}/password', {
-    gcTime: 0,
-    onSuccess: async (answer) => {
-      await changed(`The password of ${name} was changed.`, answer)
-      setOwn(undefined)
-    },
-  })
-  const made = change.data
-  return (
-    <Part title="Password">
-      {made && 'id' in made && hasSecret(made) && (
-        <OnlyOnce made={made}>
-          <Button look="plain" onClick={change.reset}>
-            I copied it
-          </Button>
-        </OnlyOnce>
-      )}
-      {made && !('id' in made) && <Waits />}
-      <form
-        className="flex w-full max-w-sm flex-col items-start gap-4"
-        onSubmit={(event) => {
-          event.preventDefault()
-          change.reset()
-          setOwn(String(new FormData(event.currentTarget).get('password') ?? ''))
-        }}
-      >
-        <Field
-          label="New password"
-          name="password"
-          type="password"
-          autoComplete="new-password"
-          hint="Empty makes a strong one, which you see once. The saved password is never shown."
-          error={change.error}
-        />
-        <Button look="plain" type="submit">
-          Change password
-        </Button>
-      </form>
-      {own !== undefined && (
-        <Confirm
-          title={`Change the password of ${name}?`}
-          action="Change password"
-          pending={change.isPending}
-          error={change.error}
-          onConfirm={() =>
-            change.mutate({ params: { path: { id } }, body: own ? { password: own } : {} })
-          }
-          close={() => setOwn(undefined)}
-        >
-          The database restarts. Apps with the old password cannot connect until you give them the
-          new one.
-        </Confirm>
-      )}
-    </Part>
-  )
-}
-
-function Settings({ database, least }: { database: Saved; least: number | undefined }) {
-  const { id, name } = database
-  const [edit, setEdit] = useState<ReturnType<typeof editFrom>>()
-  const [same, setSame] = useState(false)
-  const changed = useChanged()
-  const save = api.useMutation('patch', '/services/{id}', {
-    onSuccess: async (answer) => {
-      await changed(`${name} was changed.`, answer)
-      setEdit(undefined)
-    },
-  })
-  const send = (body: NonNullable<typeof edit>) => save.mutate({ params: { path: { id } }, body })
-  return (
-    <Part title="Settings">
-      <form
-        // After a save or an undo, the fields show what is saved now.
-        key={JSON.stringify([name, database.settings])}
-        className="flex w-full max-w-sm flex-col items-start gap-4 *:w-full"
-        onSubmit={(event) => {
-          event.preventDefault()
-          save.reset()
-          const wanted = editFrom(new FormData(event.currentTarget), database)
-          setSame(!wanted)
-          // Only the limits need a restart.
-          if (wanted?.settings) setEdit(wanted)
-          else if (wanted) send(wanted)
-        }}
-      >
-        <Field
-          label="Name"
-          name="name"
-          required
-          defaultValue={name}
-          hint="The address for apps stays the same."
-          error={save.error}
-        />
-        <LimitFields now={limitsOf(database.settings)} least={least} error={save.error} />
-        {!edit && <Problem error={save.error} fields={['name', ...limitNames]} />}
-        {same && <output>Nothing is different.</output>}
-        {save.data && !('id' in save.data) && <Waits />}
-        <div>
-          <Button look="plain" type="submit" disabled={save.isPending}>
-            Save
-          </Button>
-        </div>
-      </form>
-      {edit && (
-        <Confirm
-          title={`Change the limits of ${name}?`}
-          action="Save and restart"
-          pending={save.isPending}
-          error={save.error}
-          onConfirm={() => send(edit)}
-          close={() => setEdit(undefined)}
-        >
-          The database restarts, so apps lose it for a moment.
-        </Confirm>
-      )}
-    </Part>
+    </>
   )
 }

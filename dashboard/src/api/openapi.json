@@ -378,6 +378,10 @@
               "null"
             ]
           },
+          "of_podnest": {
+            "description": "Whether it holds Podnest's own data. It is restored with `podnest-admin restore-server`",
+            "type": "boolean"
+          },
           "plan_id": {
             "type": [
               "string",
@@ -399,7 +403,7 @@
             ]
           },
           "service_id": {
-            "description": "Empty means that the service was removed for good",
+            "description": "Empty for Podnest's own data, or if the service was removed for good",
             "type": [
               "string",
               "null"
@@ -510,6 +514,34 @@
           "before_deploy",
           "before_update",
           "before_restore"
+        ],
+        "type": "string"
+      },
+      "BackupRecovery": {
+        "properties": {
+          "file_made_at": {
+            "description": "When the recovery file was made, if it still fits",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/BackupRecoveryState"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
+      "BackupRecoveryState": {
+        "enum": [
+          "no_backup",
+          "no_file",
+          "old_file",
+          "ready"
         ],
         "type": "string"
       },
@@ -1466,6 +1498,44 @@
         },
         "required": [
           "ticket"
+        ],
+        "type": "object"
+      },
+      "ComposeService": {
+        "description": "A service in the Compose file.",
+        "properties": {
+          "exit_code": {
+            "description": "How it ended",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "restarts": {
+            "description": "How often it was started again after a crash",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PartState"
+          },
+          "url": {
+            "description": "Where visitors reach it, if it has a page",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "restarts"
         ],
         "type": "object"
       },
@@ -4463,6 +4533,7 @@
       "NewBackup": {
         "properties": {
           "service_id": {
+            "description": "`podnest` for Podnest's own data",
             "type": "string"
           },
           "store_id": {
@@ -4496,6 +4567,7 @@
             "type": "string"
           },
           "service_id": {
+            "description": "`podnest` for Podnest's own data",
             "type": "string"
           },
           "store_id": {
@@ -5789,6 +5861,10 @@
                     "null"
                   ]
                 },
+                "of_podnest": {
+                  "description": "Whether it holds Podnest's own data. It is restored with `podnest-admin restore-server`",
+                  "type": "boolean"
+                },
                 "plan_id": {
                   "type": [
                     "string",
@@ -5810,7 +5886,7 @@
                   ]
                 },
                 "service_id": {
-                  "description": "Empty means that the service was removed for good",
+                  "description": "Empty for Podnest's own data, or if the service was removed for good",
                   "type": [
                     "string",
                     "null"
@@ -6061,6 +6137,62 @@
               "required": [
                 "name",
                 "commit_sha"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_ComposeService": {
+        "properties": {
+          "items": {
+            "items": {
+              "description": "A service in the Compose file.",
+              "properties": {
+                "exit_code": {
+                  "description": "How it ended",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "restarts": {
+                  "description": "How often it was started again after a crash",
+                  "format": "int32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "state": {
+                  "$ref": "#/components/schemas/PartState"
+                },
+                "url": {
+                  "description": "Where visitors reach it, if it has a page",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "state",
+                "restarts"
               ],
               "type": "object"
             },
@@ -8419,6 +8551,20 @@
           "items"
         ],
         "type": "object"
+      },
+      "PartState": {
+        "description": "What a service of a Compose project does now",
+        "enum": [
+          "running",
+          "starting",
+          "unhealthy",
+          "restarting",
+          "finished",
+          "failed",
+          "stopped",
+          "unknown"
+        ],
+        "type": "string"
       },
       "Passkey": {
         "properties": {
@@ -12150,6 +12296,23 @@
         "x-podnest-permission": "backups.update"
       }
     },
+    "/backup-recovery": {
+      "get": {
+        "operationId": "read_backup_recovery",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupRecovery"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Could everything come back if the server is lost?"
+      }
+    },
     "/backup-stores": {
       "get": {
         "operationId": "list_backup_stores",
@@ -13585,6 +13748,34 @@
         "summary": "Change a Compose project. The next deploy uses it",
         "x-podnest-action": "compose.change",
         "x-podnest-permission": "services.update"
+      }
+    },
+    "/compose/{id}/services": {
+      "get": {
+        "description": "Those of the live version, or of the saved file before the first deploy.",
+        "operationId": "list_compose_services",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ComposeService"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The services of a Compose project, and what each does now"
       }
     },
     "/compose/{id}/show": {
@@ -24548,6 +24739,15 @@
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only for a Compose project, and needed there: the name of the service in its file",
+            "in": "query",
+            "name": "service",
+            "required": false,
             "schema": {
               "type": "string"
             }

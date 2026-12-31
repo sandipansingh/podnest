@@ -70,8 +70,9 @@ export function editFrom(
 ): EditService | undefined {
   const name = text(form, 'name') ?? ''
   const [before, after] = [limitsOf(now.settings), limitsFrom(form)]
+  // A kind without limits has no fields for them.
   const names = (['memory_mb', 'cpu_milli', 'image'] as const).filter(
-    (limit) => before[limit] !== after[limit],
+    (limit) => form.has(limit === 'cpu_milli' ? 'cores' : limit) && before[limit] !== after[limit],
   )
   // `null` puts a limit back to its default.
   const settings = Object.fromEntries(

@@ -34,7 +34,7 @@ export function PermissionPicker({ value, onChange, place, error }: PickerProps)
   }
   return (
     <fieldset className="flex flex-col gap-4">
-      <legend className="mb-1">What it may do</legend>
+      <legend className="mb-1 font-medium">What it may do</legend>
       {wrong && (
         <p role="alert" className="text-failed">
           {error.message}
@@ -47,13 +47,13 @@ export function PermissionPicker({ value, onChange, place, error }: PickerProps)
         {box('*.read', 'Read everything')}
         {box('*', 'Everything')}
       </div>
-      <div className="divide-y divide-line rounded-md border border-line bg-panel">
+      <div className="divide-y divide-line rounded-md border border-line bg-page">
         {things.map((thing) => (
           <fieldset key={thing.name} className="px-4 py-3">
-            <legend className="float-left w-full pb-1 font-medium md:w-44 md:pb-0">
+            <legend className="float-left w-full pb-1 font-medium md:w-36 md:pb-0">
               {thing.title}
             </legend>
-            <div className="flex flex-wrap gap-x-6 gap-y-2 max-md:clear-left">
+            <div className="flex flex-wrap gap-x-4 gap-y-2 max-md:clear-left">
               {thing.verbs.map((verb) => box(`${thing.name}.${verb}`, verbInWords(verb)))}
               {thing.verbs.length > 1 && box(`${thing.name}.*`, 'everything')}
             </div>

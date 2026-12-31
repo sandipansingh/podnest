@@ -477,9 +477,10 @@ async fn websockets_need_a_pass_too(world: &World) {
     let (line, mut socket) = world.websocket(&pass).await;
     assert!(line.contains(" 101 "), "{line}");
     socket.write_all(b"hello").await.unwrap();
-    let mut buffer = [0; 16];
-    let size = socket.read(&mut buffer).await.unwrap();
-    assert_eq!(&buffer[..size], b"hello");
+    // It may come in parts.
+    let mut buffer = [0; 5];
+    socket.read_exact(&mut buffer).await.unwrap();
+    assert_eq!(&buffer, b"hello");
 }
 
 async fn the_dashboard_does_not_believe_a_visitor(world: &World) {

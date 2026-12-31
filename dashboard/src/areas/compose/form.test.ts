@@ -1,0 +1,91 @@
+import { expect, test } from 'vitest'
+import type { Service } from '../../api/schema'
+import { choicesOf, editOf, filesOf, linesOf, pagesOf } from './form'
+
+const service = {
+  name: 'shop',
+  source: { kind: 'inline' },
+  settings: {
+    path: null,
+    web: [{ service: 'web', port: 80, host: null, path: '/' }],
+    open_ports: false,
+    server_folders: ['/mnt/films:ro'],
+    memory_mb: 1024,
+    timeout_seconds: 300,
+    stopped: false,
+  },
+} as unknown as Service
+
+const form = {
+  name: 'shop',
+  server_folders: '/mnt/films:ro',
+  memory_mb: '1024',
+  timeout_seconds: '300',
+}
+const pages = [{ service: 'web', port: '80', host: '', path: '/' }]
+
+test('empty rows are left out', () => {
+  const empty = { service: '', port: '', host: '', path: '' }
+  expect(pagesOf([empty, { ...empty, service: ' web ', port: '80' }])).toEqual([
+    { service: 'web', port: 80, host: null, path: '/' },
+  ])
+  expect(filesOf([{ path: '', text: '' }])).toEqual({ files: {} })
+  expect(linesOf(' /a \n\n/b:ro\n')).toEqual(['/a', '/b:ro'])
+})
+
+test('a file keeps its spaces, and a path is given only once', () => {
+  const text = '  a: 1\n'
+  expect(filesOf([{ path: ' conf/a ', text }])).toEqual({ files: { 'conf/a': text } })
+  const twice = [
+    { path: 'a', text: '1' },
+    { path: 'a', text: '2' },
+  ]
+  expect(filesOf(twice).problem).toBe('The file a is there twice.')
+  expect(filesOf([{ path: '', text: 'secret' }]).problem).toBe('A file has no path.')
+})
+
+test('the choices of a new project', () => {
+  expect(choicesOf({ ...form, open_ports: 'on' }, pages)).toEqual({
+    web: [{ service: 'web', port: 80, host: null, path: '/' }],
+    open_ports: true,
+    server_folders: ['/mnt/films:ro'],
+    memory_mb: 1024,
+    timeout_seconds: 300,
+  })
+})
+
+test('only what changed is sent', () => {
+  expect(editOf(service, form, pages)).toBeUndefined()
+  expect(editOf(service, { ...form, name: 'Shop 2' }, pages)).toEqual({ name: 'Shop 2' })
+  expect(editOf(service, { ...form, memory_mb: '512' }, [])).toEqual({ memory_mb: 512, web: [] })
+})
+
+test('folders that the person may not see as a field stay as they are', () => {
+  const { server_folders: _, ...rest } = form
+  expect(editOf(service, rest, pages)).toBeUndefined()
+})
+
+test('the file and the files next to it are compared with what was shown', () => {
+  const shown = { compose: 'services: {}\n', files: { a: '1' } }
+  const same = { compose: 'services: {}\n', files: { a: '1' }, shown }
+  expect(editOf(service, form, pages, same)).toBeUndefined()
+  // A browser sends every line break of a text field as \r\n.
+  expect(editOf(service, form, pages, { ...same, compose: 'services: {}\r\n' })).toBeUndefined()
+  expect(editOf(service, form, pages, { ...same, compose: 'services: {a: {}}' })).toEqual({
+    compose: 'services: {a: {}}',
+  })
+  expect(editOf(service, form, pages, { ...same, files: {} })).toEqual({ files: {} })
+})
+
+test('a file from Git has a place and a repository', () => {
+  const git = {
+    ...service,
+    source: { kind: 'github', repo: 'acme/shop', branch: 'main', root_dir: '' },
+  } as Service
+  const code = { ...form, repo: 'acme/shop', branch: 'main', root_dir: '', path: '' }
+  expect(editOf(git, code, pages)).toBeUndefined()
+  expect(editOf(git, { ...code, path: 'deploy/compose.yml', branch: 'next' }, pages)).toEqual({
+    path: 'deploy/compose.yml',
+    source: { kind: 'github', repo: 'acme/shop', branch: 'next', root_dir: '' },
+  })
+})
