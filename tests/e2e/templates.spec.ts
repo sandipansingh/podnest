@@ -192,6 +192,33 @@ test('an update that breaks says why, and that the old version runs', async ({ p
   await expect(page.getByRole('button', { name: 'Update to 2.0' })).toBeVisible()
 })
 
+test('an update to a version of the team says what it runs', async ({ page, podnest }) => {
+  const { service } = await installed(page, await start(page, podnest))
+  service.settings = { template: 'otpl_1' }
+  await page.route(/\/api\/v1\/templates\/otpl_1$/, (route) =>
+    route.fulfill({ json: { ...details, slug: 'otpl_1', team_id: 'team_1' } }),
+  )
+  const sent: string[] = []
+  await page.route(/\/api\/v1\/services\/svc_1\/update(\?|$)/, (route) => {
+    const { search } = new URL(route.request().url())
+    sent.push(search)
+    const after = { images: { app: 'example/blog:2' }, open_ports: true }
+    const json = search
+      ? { plan_id: 'plan_1', change: { before: {}, after, warnings: [] } }
+      : { id: 'svc_1', audit_event_id: 'evt_2' }
+    return route.fulfill({ json })
+  })
+  await page.goto(`${podnest.url}/templates/installed/svc_1`)
+  await page.getByRole('button', { name: 'Update to 2.0' }).click()
+  const question = page.getByRole('dialog')
+  await expect(question.getByText('app: example/blog:2')).toBeVisible()
+  await expect(question.getByText(/opens ports on the server/)).toBeVisible()
+  expect(sent).toEqual(['?plan=true'])
+  await question.getByRole('button', { name: 'Update to 2.0' }).click()
+  await expect(question).toHaveCount(0)
+  expect(sent).toEqual(['?plan=true', ''])
+})
+
 test('an installation that did not work can be tried again', async ({ page, podnest }) => {
   const { service, deploys } = await installed(page, await start(page, podnest))
   Object.assign(service, { live_deploy_id: null, version: null })
@@ -334,12 +361,15 @@ test('a registry for private images is chosen, and changed later', async ({ page
   await expect(page.getByText('Our images', { exact: true })).toBeVisible()
 
   const sent: { registries: string[] }[] = []
-  await page.route(/\/api\/v1\/(templates\/blog\/install|services\/svc_1\/registries)$/, (route) => {
-    const body = route.request().postDataJSON() as { registries: string[] }
-    sent.push(body)
-    service.settings = { template: 'blog', registries: body.registries }
-    return route.fulfill({ json: { id: 'svc_1', audit_event_id: 'evt_1' } })
-  })
+  await page.route(
+    /\/api\/v1\/(templates\/blog\/install|services\/svc_1\/registries)$/,
+    (route) => {
+      const body = route.request().postDataJSON() as { registries: string[] }
+      sent.push(body)
+      service.settings = { template: 'blog', registries: body.registries }
+      return route.fulfill({ json: { id: 'svc_1', audit_event_id: 'evt_1' } })
+    },
+  )
   await page.goto(`${podnest.url}/templates/blog`)
   await page.getByLabel('SMTP_HOST').fill('mail.example.com')
   await page.getByLabel('Our images').check()
@@ -355,4 +385,88 @@ test('a registry for private images is chosen, and changed later', async ({ page
   await expect(page.getByText('Saved. The next version that starts uses it.')).toBeVisible()
   expect(sent[1]).toEqual({ registries: [] })
   await expect(page.getByLabel('Our images')).not.toBeChecked()
+})
+
+const wiki = [
+  'services:',
+  '  web:',
+  '    image: example/wiki:1.0',
+  '    environment:',
+  '      URL: https://${HOST}',
+  '      MAIL: ${MAIL}',
+  '      DB_PASSWORD: ${DB_PASSWORD}',
+].join('\n')
+
+/** Saves a template with the form. `web` itself keeps these, so nothing is played here. */
+async function saveOwn(page: Page, podnest: Podnest) {
+  await page.goto(`${podnest.url}/templates`)
+  await page.getByRole('link', { name: 'New template' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Our wiki')
+  await page.getByLabel('Description').fill('Notes for the whole team.')
+  await page.getByLabel('Compose file').fill(wiki)
+  await page.getByRole('button', { name: 'Add page' }).click()
+  await page.getByLabel('Service', { exact: true }).fill('web')
+  await page.getByLabel('Port', { exact: true }).fill('80')
+}
+
+test('a team saves, changes and deletes a template of its own', async ({ page, podnest }) => {
+  await start(page, podnest)
+  await saveOwn(page, podnest)
+  const row = (name: string) => page.getByRole('group', { name, exact: true })
+  await expect(row('HOST').getByLabel('Value')).toHaveValue('address')
+  await expect(row('MAIL').getByLabel('Value')).toHaveValue('person')
+  await expect(row('DB_PASSWORD').getByLabel('Value')).toHaveValue('password')
+  await page.getByRole('button', { name: 'Save template' }).click()
+
+  await expect(page.getByRole('heading', { name: 'Our wiki', level: 1 })).toBeVisible()
+  await expect(page.getByText('Your team wrote it')).toBeVisible()
+  // Only what a person has to fill in is asked for.
+  await expect(page.getByLabel('MAIL')).toBeVisible()
+  await expect(page.getByLabel('DB_PASSWORD')).toHaveCount(0)
+
+  await page.getByRole('link', { name: 'Edit' }).click()
+  await expect(page.getByLabel('Compose file')).toHaveValue(wiki)
+  await page.getByLabel('Compose file').fill(wiki.replace('1.0', '1.1'))
+  await page.getByRole('button', { name: 'Save template' }).click()
+  await expect(page.getByRole('heading', { name: 'Our wiki', level: 1 })).toBeVisible()
+  await expect(page.getByText('example/wiki:1.1')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Delete' }).click()
+  await page.getByRole('button', { name: 'Delete template' }).click()
+  await expect(page.getByRole('heading', { name: 'One-click services', level: 1 })).toBeVisible()
+  await expect(page.getByRole('link', { name: /Our wiki/ })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await page.getByRole('button', { name: 'Your own' }).click()
+  await expect(page.getByText('1 service', { exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: /Our wiki/ })).toBeVisible()
+})
+
+test('a template with a password in it is refused, with the reason', async ({ page, podnest }) => {
+  await start(page, podnest)
+  await saveOwn(page, podnest)
+  await page
+    .getByLabel('Compose file')
+    .fill(wiki.replace('${DB_PASSWORD}', 'correct-horse-battery'))
+  await page.getByRole('button', { name: 'Save template' }).click()
+  const file = page.getByLabel('Compose file')
+  await expect(file).toBeFocused()
+  await expect(file).toHaveAccessibleDescription(/^Line 7 has a fixed value for DB_PASSWORD\./)
+  await expect(file).not.toHaveAccessibleDescription(/correct-horse/)
+  await expect(page.getByRole('heading', { name: 'New template', level: 1 })).toBeVisible()
+})
+
+test('a template starts from a Compose project, without its values', async ({ page, podnest }) => {
+  const project = await start(page, podnest)
+  const api = `${podnest.url}/api/v1`
+  const places = await (await page.request.get(`${api}/environments?project_id=${project}`)).json()
+  const made = await page.request.post(`${api}/compose`, {
+    headers: { origin: podnest.url },
+    data: { environment_id: places.items[0].id, name: 'Wiki', compose: wiki },
+  })
+  expect(made.ok(), await made.text()).toBe(true)
+  await page.goto(`${podnest.url}/templates/own/new`)
+  await page.getByLabel('Start from one of your Compose projects').selectOption('Wiki (My Shop)')
+  await page.getByRole('button', { name: 'Use its file' }).click()
+  await expect(page.getByLabel('Compose file')).toHaveValue(wiki)
+  await expect(page.getByText(/values of its env vars were left out/)).toBeVisible()
 })

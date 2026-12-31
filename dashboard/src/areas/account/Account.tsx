@@ -38,7 +38,7 @@ function Parts({ me }: { me: Me }) {
       <Section title="How you sign in">
         <List>
           <Password me={me} />
-          <TwoFactorCodes on={me.two_factor} show={setCodes} />
+          <TwoFactorCodes me={me} show={setCodes} />
         </List>
       </Section>
       <div className="grid items-start gap-6 xl:grid-cols-2">

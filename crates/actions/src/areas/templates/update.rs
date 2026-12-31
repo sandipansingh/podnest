@@ -18,13 +18,14 @@ use serde_json::json;
 use super::{
     Definition, TemplateSettings, Values,
     bin::find,
-    install::{count, is_busy, new_seed, start},
+    install::{OPENS_PORTS, count, is_busy, new_seed, start},
+    own,
     stack::{Filled, Own, fill, is_secret, newest},
 };
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
-        compose::{StackSettings, save_version},
+        compose::{StackSettings, read_connection, save_version},
         deploys::open_env,
         env_vars::{CreateEnvVar, open, place},
         services::Found,
@@ -54,7 +55,10 @@ register_action!(UpdateTemplateService);
 
 async fn template_of(tx: &WriteTx, found: &Found) -> Result<Definition> {
     let slug = TemplateSettings::of(&found.service)?.template;
-    newest(tx, &slug).await.map_err(|error| match error {
+    newest(tx, &found.place.project.team_id, &slug).await.map_err(|error| match error {
+        Error::NotFound { .. } if own::is_own(&slug) => Error::conflict(
+            "Its template was deleted, so there are no updates for it. It keeps running as it is.",
+        ),
         Error::NotFound { .. } => Error::conflict(
             "This service is no longer in Podnest's list, so there are no updates for it. It keeps \
              running as it is.",
@@ -90,6 +94,23 @@ impl Action for UpdateTemplateService {
         Ok(find(tx, &self.id, false).await?.target())
     }
 
+    /// Podnest tested those in its list. A team's own can hold any image and any value, so an
+    /// update of one takes the same as writing them into a Compose project by hand.
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let found = find(tx, &self.id, false).await?;
+        let settings = TemplateSettings::of(&found.service)?;
+        if !own::is_own(&settings.template) {
+            return Ok(Vec::new());
+        }
+        let team_id = &found.place.project.team_id;
+        let mut needs: Vec<_> =
+            settings.registries.iter().map(|id| read_connection(team_id, id)).collect();
+        for permission in ["env_vars.create", "env_vars.update"] {
+            needs.push((permission.to_owned(), found.target()));
+        }
+        Ok(needs)
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let found = find(tx, &self.id, false).await?;
         let template = template_of(tx, &found).await?;
@@ -97,7 +118,7 @@ impl Action for UpdateTemplateService {
         {
             return Err(Error::conflict("It is still being installed or updated."));
         }
-        let there: BTreeSet<_> =
+        let there: BTreeSet<String> =
             rows(tx, &self.id).await?.into_iter().map(|row| row.name).collect();
         let missing: Vec<_> = template
             .variables
@@ -120,6 +141,20 @@ impl Action for UpdateTemplateService {
         after["version"] = json!(template.version);
         after.as_object_mut().unwrap().remove("live_deploy_id");
         let mut warnings = Vec::new();
+        // Podnest tested what is in its list. This can run anything, as an install of it can.
+        if template.is_own() {
+            // Env vars that a person added or changed win over the template.
+            let mut own = TemplateSettings::of(&found.service)?.own;
+            own.extend(
+                there.into_iter().filter(|n| !template.variables.iter().any(|v| v.name == *n)),
+            );
+            let open_ports = template.needs.iter().any(|need| need == "ports");
+            after["images"] = json!(own::images(&template, &own));
+            after["open_ports"] = json!(open_ports);
+            if open_ports {
+                warnings.push(OPENS_PORTS.to_owned());
+            }
+        }
         if found.service.live_deploy_id.is_some() {
             warnings.push(
                 "It is offline while its data is copied and the new version starts. If the new \
@@ -195,19 +230,30 @@ impl Action for UpdateTemplateService {
         }
 
         for (name, value) in &stack.env {
+            let variable = template.variables.iter().find(|v| v.name == *name);
             match rows.remove(name) {
-                Some(_) if now.get(name) == Some(value) => {}
                 Some(row) => {
+                    // The new version can put a password where there was none. A value that a person
+                    // chose stays as visible as they made it.
+                    let secret = row.secret
+                        || !settings.own.contains(name)
+                            && variable.is_some_and(|variable| is_secret(&template, variable));
+                    let same = now.get(name) == Some(value);
+                    if same && secret == row.secret {
+                        continue;
+                    }
                     let sealed = cx.secrets.seal(value.expose().as_bytes(), &place(&row.id))?;
                     let mut row = row.into_active_model();
-                    row.value_sealed = Set(sealed.into());
+                    if !same {
+                        row.value_sealed = Set(sealed.into());
+                    }
+                    row.secret = Set(secret);
                     row.update(&**tx).await?;
                 }
                 None => {
                     let scope = ScopeType::Service;
                     let mut new = CreateEnvVar::new(scope, &self.id, name, value.clone());
-                    let variable = template.variables.iter().find(|v| v.name == *name);
-                    new.secret = variable.is_none_or(is_secret);
+                    new.secret = variable.is_none_or(|variable| is_secret(&template, variable));
                     new.apply(cx, tx).await?;
                 }
             }
