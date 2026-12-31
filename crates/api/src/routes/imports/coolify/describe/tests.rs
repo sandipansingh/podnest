@@ -166,6 +166,16 @@ fn builds_become_what_podnest_has() {
 }
 
 #[test]
+fn labels_with_a_password_turn_the_gate_on() {
+    let auth = "traefik.enable=true\ntraefik.http.middlewares.a.basicauth.users=me:x";
+    for labels in [auth.to_owned(), BASE64_STANDARD.encode(auth)] {
+        assert!(app_with(json!({ "custom_labels": labels })).protected);
+    }
+    let plain = BASE64_STANDARD.encode("traefik.http.middlewares.a.compress=true");
+    assert!(!app_with(json!({ "custom_labels": plain })).protected);
+}
+
+#[test]
 fn an_older_coolify_tells_less() {
     let service = app_with(json!({ "git_repository": "a/b" }));
     assert!(noted(&service, "which storage") && noted(&service, "scheduled tasks"));

@@ -152,3 +152,14 @@ pub enum MountKind {
         host_path: String,
     },
 }
+
+/// Whether labels for Traefik or Caddy keep strangers out. Podnest does not use such labels, so
+/// without this everyone could open the site.
+pub fn asks_for_login(labels: &str) -> bool {
+    let rules = ["basicauth", "basic_auth", "digestauth", "forwardauth", "forward_auth"];
+    let networks = ["ipallowlist", "ipwhitelist", "remote_ip", "client_ip"];
+    labels.lines().map(str::to_ascii_lowercase).any(|line| {
+        let for_proxy = line.contains("traefik.") || line.contains("caddy");
+        for_proxy && rules.iter().chain(&networks).any(|rule| line.contains(rule))
+    })
+}

@@ -225,6 +225,30 @@ fn odd_files_do_not_stop_it() {
     assert!(matches!(stack.what, What::LeftOut { .. }));
 }
 
+/// Such a rule can be a password. Without it, everyone could open the site.
+#[test]
+fn an_address_with_rules_of_its_own_is_left_out_and_the_gate_is_on() {
+    for kind in ["application", "compose"] {
+        let found = one(json!({
+            "kind": kind,
+            "sourceType": "raw",
+            "composeFile": "services: { web: { image: x } }",
+            "domains": [
+                { "host": "admin.example.com", "middlewares": ["only-us@file"] },
+                { "host": "old.example.com", "middlewares": ["x@file"], "enabled": false },
+                { "host": "b.example.com", "stripPath": true },
+            ],
+        }));
+        let hosts: Vec<_> = found.domains.iter().map(|domain| domain.host.as_str()).collect();
+        assert_eq!(hosts, ["b.example.com"]);
+        assert!(noted(&found, "admin.example.com is not"));
+        assert!(noted(&found, "Special rules for its address b.example.com"));
+        assert!(found.protected);
+    }
+    let open = json!({ "domains": [{ "host": "a.example.com", "middlewares": [] }] });
+    assert!(!one(open).protected);
+}
+
 #[test]
 fn podnest_has_every_kind_of_database() {
     use podnest_integrations::{Settings, databases::DatabaseEngine, open};

@@ -34,6 +34,7 @@ pub const FIELDS: &[&str] = &[
     "content",
     "custom_docker_run_options",
     "custom_internal_name",
+    "custom_labels",
     "custom_network_aliases",
     "custom_nginx_configuration",
     "database_type",

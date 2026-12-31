@@ -164,7 +164,10 @@ fn service(row: &Row, scopes: &Scopes, room: &mut Room) -> Result<FoundService> 
         found.env = env(row, scopes, room, &mut found.notes)?;
         found.domains = domains(row, &mut found.notes);
         found.protected = !row.rows("security").is_empty()
-            || row.rows("domains").iter().any(|domain| domain.yes("forwardAuthEnabled"));
+            || row
+                .rows("domains")
+                .iter()
+                .any(|domain| domain.yes("forwardAuthEnabled") || has_rules(domain));
     }
     Ok(found)
 }
@@ -622,6 +625,11 @@ fn stack_files(stack: &mut Stack, row: &Row, mounts: &mut Vec<FoundMount>) {
     }
 }
 
+/// The file only has their names, not what they do.
+fn has_rules(domain: &Row) -> bool {
+    !domain.texts("middlewares").is_empty()
+}
+
 fn domains(row: &Row, notes: &mut Vec<String>) -> Vec<FoundDomain> {
     let mut found = Vec::new();
     for domain in row.rows("domains") {
@@ -636,7 +644,15 @@ fn domains(row: &Row, notes: &mut Vec<String>) -> Vec<FoundDomain> {
             continue;
         }
         let inner = domain.text("internalPath").is_some_and(|path| path != "/");
-        if inner || domain.yes("stripPath") || !domain.texts("middlewares").is_empty() {
+        if has_rules(&domain) {
+            notes.push(format!(
+                "Its address {host} is not brought over, because it has rules of its own there, and \
+                 they may keep strangers out. Set up such rules here first, then add it under \
+                 Domains."
+            ));
+            continue;
+        }
+        if inner || domain.yes("stripPath") {
             notes.push(format!("Special rules for its address {host} are not brought over."));
         }
         found.push(FoundDomain {

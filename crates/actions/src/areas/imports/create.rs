@@ -14,7 +14,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{
-    FoundDomain, FoundEnvironment, FoundProject, FoundService, FoundVar, MountKind, RunImport, What,
+    FoundDomain, FoundEnvironment, FoundProject, FoundService, FoundVar, MountKind, RunImport,
+    What, asks_for_login,
 };
 use crate::{
     Action, Change, Cx,
@@ -36,6 +37,8 @@ const LONGEST_NAME: usize = 200;
 const LONGEST_NOTE: usize = 500;
 const MOST_NOTES: usize = 50;
 const MOST_PAGES: usize = 100;
+/// For each service and for all together. Every new one lets `engine` look up all of its service.
+const MOST_DOMAINS: (usize, usize) = (50, 200);
 const QUOTES: &str = "An env var puts something into the file that Podnest does not take as it is.";
 const ELSEWHERE: &str =
     "which is in another environment. Environments cannot reach each other here";
@@ -75,7 +78,7 @@ pub enum State {
 /// Without `cx` it only acts it out: it writes bare rows, so that every check sees what came before
 /// it. The caller takes them back. Both ways must give the same items.
 pub async fn all(run: &RunImport, tx: &WriteTx, cx: Option<&Cx>) -> Result<Made> {
-    let mut walk = Walk { run, tx, cx, made: Made::default() };
+    let mut walk = Walk { run, tx, cx, made: Made::default(), domains: 0 };
     for project in &run.found.projects {
         walk.project(project).await?;
     }
@@ -104,6 +107,8 @@ struct Walk<'a> {
     tx: &'a WriteTx,
     cx: Option<&'a Cx>,
     made: Made,
+    /// How many were tried so far.
+    domains: usize,
 }
 
 /// The host names under which others reached a service, each with the part of a stack that it led
@@ -263,7 +268,14 @@ impl Walk<'_> {
                 item.address = Some(address);
                 self.domains(&id, found, &shown, &mut item).await?;
                 item.notes.extend(around(found));
-                if found.protected && !matches!(found.what, What::Database { .. }) {
+                let guarded = match &found.what {
+                    What::Compose { stack, .. } => {
+                        found.protected || asks_for_login(stack.compose.expose())
+                    }
+                    What::Database { .. } => false,
+                    _ => found.protected,
+                };
+                if guarded {
                     gate::save(self.tx, &id, true).await?;
                     item.notes.push(
                         "It was protected there, so its login gate is on: only people of this team \
@@ -321,7 +333,7 @@ impl Walk<'_> {
             there && pages.len() < MOST_PAGES && pages.insert((web.service.clone(), web.port))
         });
 
-        name_domains(&mut stack.web, &found.domains);
+        name_domains(&mut stack.web, self.first_domains(found));
 
         let mut bare = StackSettings { memory_mb: stack.memory_mb, ..Default::default() };
         bare.count(project.as_ref());
@@ -442,8 +454,13 @@ impl Walk<'_> {
     }
 
     /// Visitors reach the new one only after `engine` saw that the name leads to this server.
+    fn first_domains<'f>(&self, found: &'f FoundService) -> &'f [FoundDomain] {
+        let most = MOST_DOMAINS.0.min(MOST_DOMAINS.1.saturating_sub(self.domains));
+        &found.domains[..found.domains.len().min(most)]
+    }
+
     async fn domains(
-        &self,
+        &mut self,
         id: &str,
         found: &FoundService,
         made: &Value,
@@ -451,7 +468,19 @@ impl Walk<'_> {
     ) -> Result<()> {
         let pages: Vec<Web> = serde_json::from_value(made["web"].clone()).unwrap_or_default();
         let is_stack = matches!(found.what, What::Compose { .. });
-        for domain in &found.domains {
+        let first = self.first_domains(found);
+        self.domains += first.len();
+        let more = found.domains.len() - first.len();
+        if more > 0 {
+            // At the top, because only so many notes are kept.
+            let note = format!(
+                "{more} of its addresses are not added. One import adds at most {} for each service \
+                 and {} in all. Add the others under Domains.",
+                MOST_DOMAINS.0, MOST_DOMAINS.1
+            );
+            item.notes.insert(0, note);
+        }
+        for domain in first {
             let (host, path) = (&domain.host, &domain.path);
             let shown = if path == "/" { host.clone() } else { format!("{host}{path}") };
             if is_stack && !leads_right(&pages, domain) {

@@ -4,12 +4,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use base64::{Engine, prelude::BASE64_STANDARD};
 use podnest_actions::areas::{
     compose::{Stack, Web, project_path},
     databases::Limits,
     imports::{
         Found, FoundDomain, FoundEnvironment, FoundMount, FoundProject, FoundService, FoundVar,
-        MountKind, What, list_volumes,
+        MountKind, What, asks_for_login, list_volumes,
     },
     services::SourceSpec,
 };
@@ -177,7 +178,12 @@ fn app(row: &Row, git: &[Row], shared: &mut bool) -> FoundService {
         .or_else(|| settings.text("custom_internal_name"))
         .or_else(|| row.text("uuid"))
         .map(|address| address.trim().to_owned());
-    found.protected = row.yes("is_http_basic_auth_enabled");
+    // Coolify keeps them as Base64.
+    let labels = row.text("custom_labels").unwrap_or_default();
+    let labels = BASE64_STANDARD
+        .decode(labels)
+        .map_or_else(|_| labels.into(), |plain| String::from_utf8_lossy(&plain).into_owned());
+    found.protected = row.yes("is_http_basic_auth_enabled") || asks_for_login(&labels);
     match &mut found.what {
         What::Compose { stack, source, .. } => {
             let (files, mounts) = stack_files(row, source.is_none(), &mut notes);

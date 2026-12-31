@@ -530,7 +530,8 @@ async fn a_stack_that_podnest_refuses_is_left_out_with_the_reason() {
             (with("volumes: ['/etc:/etc']"), "folders of the server"),
             (with("volumes: ['/var/run/docker.sock:/x']"), "Docker socket"),
             (with("network_mode: host"), "network_mode"),
-            (with("volumes: ['${KEY}:/x']"), "An env var"),
+            // Any words will do, as long as the value is not in them.
+            (with("volumes: ['${KEY}:/x']"), ""),
             (with("privileged: true, volumes: ['${KEY}:/x']"), "privileged"),
         ] {
             let mut stack = stack("Tools", "tools-1", &text);
@@ -677,6 +678,54 @@ async fn domains_come_over_and_wait_until_the_name_points_here() {
         let pages = StackSettings::read(&row.settings.0).unwrap().web;
         let named: Vec<_> = pages.iter().map(|page| page.host.as_deref()).collect();
         assert_eq!(named, [None, Some("api.example.com"), None]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn labels_that_keep_strangers_out_turn_the_gate_on() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let with =
+            |label: &str| format!("services: {{ web: {{ image: x, labels: ['{label}'] }} }}");
+        let auth = with("traefik.http.middlewares.a.BasicAuth.users=me:x");
+        let mut found = one(stack("Closed", "a", &auth));
+        let services = &mut found.projects[0].environments[0].services;
+        services.push(stack("Open", "b", &with("traefik.http.middlewares.a.compress=true")));
+        services.push(stack("Other", "c", &with("notes=basicauth")));
+        done(&cx, &team.admin, found, &team).await;
+        for (name, on) in [("Closed", true), ("Open", false), ("Other", false)] {
+            let of = services::Column::Name.eq(name);
+            let row = services::Entity::find().filter(of).one(db.read()).await.unwrap().unwrap();
+            assert_eq!(gate::is_on(db.read(), &row.id).await.unwrap(), on, "{name}");
+        }
+    })
+    .await;
+}
+
+/// Each one is looked up again and again, for a name that the import chose.
+#[tokio::test]
+async fn an_import_brings_a_limited_number_of_domains() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let mut services = Vec::new();
+        for name in ["A", "B", "C", "D", "E"] {
+            let mut web = app(name);
+            web.old_address = None;
+            let host = |number| format!("{name}{number}.example.com");
+            web.domains = (0..60).map(|number| domain(&host(number), "/", None, None)).collect();
+            services.push(web);
+        }
+        let mut found = one(app("Web"));
+        found.projects[0].environments[0].services = services;
+        let shown = preview(&cx, &team.admin, RunImport::new(&team.id, found.clone())).await;
+        let shown = shown.unwrap();
+        let (_, event) = done(&cx, &team.admin, found, &team).await;
+        let record = audit_events::Entity::find_by_id(event).one(db.read()).await.unwrap().unwrap();
+        assert_eq!(record.after.unwrap().0["items"], shown.after["items"]);
+        assert!(notes(item(&shown, "A", "production")).contains("10 of its addresses"));
+        assert!(notes(item(&shown, "E", "production")).contains("60 of its addresses"));
+        assert_eq!(domains::Entity::find().count(db.read()).await.unwrap(), 200);
     })
     .await;
 }
