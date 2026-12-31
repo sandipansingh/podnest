@@ -183,7 +183,11 @@ impl Install {
         self.forgot(email).await.is(202);
         let mail = self.mail.get(number).await;
         assert_eq!(mail.to, email);
-        after(&mail.text, "https://deploy.example.com/new-password#ticket=").to_owned()
+        let link = after(&mail.text, "https://deploy.example.com/new-password#");
+        // As a browser reads it, where a + is a space.
+        let (name, ticket) = form_urlencoded::parse(link.as_bytes()).next().unwrap();
+        assert_eq!(name, "ticket");
+        ticket.into_owned()
     }
 
     async fn new_password(&self, ticket: &str, password: &str) -> Reply {

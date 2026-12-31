@@ -133,6 +133,7 @@ async fn forgot_password(
                     of_password: hash_token(hash.as_str()),
                 };
                 let ticket = ticket::seal(&state.cx, LINK, link, LINK_LASTS_MS)?;
+                let ticket: String = form_urlencoded::byte_serialize(ticket.as_bytes()).collect();
                 // After the #, so the browser sends it to no server and it is in no log.
                 mail::new_password(format!("{page}#ticket={ticket}"))
             }

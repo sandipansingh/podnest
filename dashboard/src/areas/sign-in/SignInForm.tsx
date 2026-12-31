@@ -76,6 +76,7 @@ function FirstStep({
         autoComplete="current-password"
         required
       />
+      <Forgot />
       <Problem error={signIn.error ?? passkey.error} />
       <Submit pending={pending} done={isIn}>
         Sign in
@@ -112,6 +113,17 @@ function FirstStep({
       )}
       <Providers search={search} />
     </form>
+  )
+}
+
+/** Only if Podnest can write emails to people. */
+function Forgot() {
+  const choice = api.useQuery('get', '/sign-in/forgot-password')
+  if (!choice.data?.available) return null
+  return (
+    <a href="/forgot-password" className="-mt-1 self-start text-muted underline hover:text-text">
+      Forgot password?
+    </a>
   )
 }
 
