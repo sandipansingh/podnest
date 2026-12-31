@@ -88,13 +88,15 @@ impl Web {
         tokio::spawn(async move { axum::serve(listener, router).await });
         let name = world.caddy().replace("-caddy", "-web");
         let network = world.caddy().replace("-caddy", "-base");
-        docker(&[
-            &["run", "-d", "--name", &name, "--network", &network][..],
-            &["--network-alias", "podnest-web.podnest"],
-            &["--add-host", "host.docker.internal:host-gateway"],
-            &["python:3.14-alpine", "python", "-c", WEB, &port],
-        ]
-        .concat());
+        docker(
+            &[
+                &["run", "-d", "--name", &name, "--network", &network][..],
+                &["--network-alias", "podnest-web.podnest"],
+                &["--add-host", "host.docker.internal:host-gateway"],
+                &["python:3.14-alpine", "python", "-c", WEB, &port],
+            ]
+            .concat(),
+        );
         Self(name)
     }
 }
@@ -176,7 +178,9 @@ fn an_app_sleeps_after_the_time_and_the_next_visitor_wakes_it() {
         let mut world = World::new().await;
         let _web = Web::start(&world).await;
         world.wants_messages().await;
-        world.act(ChangeSettings { values: [("monitoring.enabled".into(), json!(true))].into() }).await;
+        world
+            .act(ChangeSettings { values: [("monitoring.enabled".into(), json!(true))].into() })
+            .await;
         let id = {
             let (app, live) = sleeper(&world, "0").await;
             // Too early.
@@ -189,7 +193,8 @@ fn an_app_sleeps_after_the_time_and_the_next_visitor_wakes_it() {
             look(&world).await;
             assert!(!asleep(&world, &app).await);
             let host = "shop.apps.test";
-            let check = world.ask("GET", host, "/").header("user-agent", "Podnest/1 (uptime check)");
+            let check =
+                world.ask("GET", host, "/").header("user-agent", "Podnest/1 (uptime check)");
             assert_eq!(check.send().await.unwrap().status(), 200);
             pass(&world, &app, 2);
             look(&world).await;

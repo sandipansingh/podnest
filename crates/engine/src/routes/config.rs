@@ -678,6 +678,51 @@ mod tests {
     }
 
     #[test]
+    fn only_a_visitor_who_gets_in_wakes_an_app() {
+        let app =
+            SiteTarget::App { environment_id: "env_1".into(), container: "one".into(), port: 8080 };
+        let awake = site("shop.test", app);
+        let made = |site: &Site| config(std::slice::from_ref(site), &Tls::Off);
+        let plain = made(&awake).unwrap().to_string();
+        assert!(!plain.contains("sleep") && !plain.contains("visits"));
+
+        let sleep = |id: &str| Some(crate::routes::Sleep { service_id: id.into(), now: false });
+        let mut site = Site { gate: Some("svc_1".into()), sleep: sleep("svc_1"), ..awake };
+        site.rules.block_ips = vec!["203.0.113.7".into()];
+        let config = made(&site).unwrap();
+        // Whether it sleeps is in a file, so that falling asleep loses nobody's request.
+        let asleep = Site {
+            sleep: site.sleep.clone().map(|s| crate::routes::Sleep { now: true, ..s }),
+            ..site.clone()
+        };
+        assert_eq!(made(&asleep).unwrap(), config);
+        let text = config["apps"]["http"]["servers"]["main"]["routes"][1]["handle"].to_string();
+        let at = |part: &str| text.find(part).unwrap_or_else(|| panic!("{part} is not in {text}"));
+        let order = ["203.0.113.7", "gate/check", "uptime check", "gate/asleep", "targets"];
+        assert!(order.map(at).is_sorted(), "{:?}", order.map(at));
+        assert!(text.contains("/config/podnest/asleep/svc_1"));
+        let logs = &config["logging"]["logs"];
+        assert_eq!(
+            logs["podnest_visits_svc_1"]["writer"]["filename"],
+            format!("{}/svc_1", crate::app_sleep::VISITS)
+        );
+
+        // The request log keeps its own file.
+        site.log = Some("svc_1".into());
+        let both = made(&site).unwrap();
+        let names = &both["apps"]["http"]["servers"]["main"]["logs"]["logger_names"]["shop.test"];
+        assert_eq!(*names, json!(["podnest_requests"]));
+        // Nobody visits an app that is closed.
+        site.rules.maintenance = true;
+        assert!(!made(&site).unwrap().to_string().contains("gate/asleep"));
+        site.rules.maintenance = false;
+        for odd in ["../../x", "{env.HOME}", "a b", ""] {
+            site.sleep = sleep(odd);
+            assert!(made(&site).is_err(), "{odd}");
+        }
+    }
+
+    #[test]
     fn only_a_site_with_a_log_is_logged_and_only_once() {
         let plain = site("a.test", SiteTarget::Dashboard);
         let off = config(std::slice::from_ref(&plain), &Tls::Internal).unwrap();
