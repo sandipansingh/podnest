@@ -14,6 +14,7 @@ use crate::{
     repair::Memory,
     routes::{Caddy, Tls},
     servers::{Places, Servers},
+    site_rules::certificates,
     sites,
     tunnel::{Follower, Tunnel},
 };
@@ -40,6 +41,8 @@ pub struct Engine {
     /// For each server, held while its routes are read and sent, so that an older list never
     /// replaces a newer one. A server that does not answer holds up only itself.
     routing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// The certificates that the Caddy of a server refused.
+    pub(crate) refused: Mutex<HashMap<String, Vec<String>>>,
 }
 
 impl Engine {
@@ -66,6 +69,7 @@ impl Engine {
             memory: Memory::default(),
             scanner: OnceLock::new(),
             routing: Mutex::default(),
+            refused: Mutex::default(),
         }
     }
 
@@ -98,7 +102,11 @@ impl Engine {
         let gated = sites.iter().filter_map(|site| site.gate.clone()).collect();
         self.servers.let_ask(server_id, gated).await?;
         let tls = self.tls(server_id).await?;
-        self.caddy(server_id).await?.apply(&sites, &tls).await
+        let certificates = certificates::of(self, &sites).await?;
+        let caddy = self.caddy(server_id).await?;
+        let refused = caddy.apply_with(&sites, &tls, certificates).await?;
+        self.refused.lock().await.insert(server_id.to_owned(), refused);
+        Ok(())
     }
 
     pub(crate) async fn tls(&self, server_id: &str) -> Result<Tls> {

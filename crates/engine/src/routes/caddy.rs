@@ -18,7 +18,7 @@ use serde_json::Value;
 use tokio::{net::UnixStream, sync::Mutex, time::timeout};
 
 use super::{
-    Site, Tls,
+    Certificate, Site, Tls,
     config::{self, Places, WEB, config},
     targets,
 };
@@ -87,18 +87,40 @@ impl Caddy {
     /// site or header, replaces Caddy's config, which can drop an HTTP/1.1 request that arrives in
     /// the same millisecond.
     pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
+        self.apply_with(sites, tls, Vec::new()).await.map(|_| ())
+    }
+
+    /// The same with certificates that people brought. One that Caddy refuses is left out, so that
+    /// it does not hold up every change of every app. Returns the IDs of those.
+    pub async fn apply_with(
+        &self,
+        sites: &[Site],
+        tls: &Tls,
+        mut certificates: Vec<Certificate>,
+    ) -> Result<Vec<String>> {
         let docker = self.docker()?;
         let ask = sites.iter().any(|site| asks_for_address(&site.rules));
         let unknown = if ask { self.gateways(&docker).await? } else { Vec::new() };
-        let places =
-            Places { web: self.web.as_deref().unwrap_or(WEB), here: &self.here, unknown: &unknown };
-        let config = config(sites, tls, &places)?;
+        let web = self.web.as_deref().unwrap_or(WEB);
+        let new = |certificates: &[Certificate]| {
+            config(sites, tls, &Places { web, here: &self.here, unknown: &unknown, certificates })
+        };
+        let mut config = new(&certificates)?;
         let targets = config::targets(sites);
         let _changing = self.changing.lock().await;
         // The new config needs its files. The ones in use change last, when nothing can fail.
         targets::add(&docker, &self.container, &targets).await?;
-        self.load(&config).await?;
-        targets::replace(&docker, &self.container, &targets).await
+        let mut left_out = Vec::new();
+        while let Err(error) = self.load(&config).await {
+            let refused = refused_pair(&error).filter(|number| *number < certificates.len());
+            let Some(number) = refused else { return Err(error) };
+            let id = certificates.remove(number).id;
+            tracing::error!("Caddy refuses the certificate {id}");
+            left_out.push(id);
+            config = new(&certificates)?;
+        }
+        targets::replace(&docker, &self.container, &targets).await?;
+        Ok(left_out)
     }
 
     /// The names it has a certificate for.
@@ -221,4 +243,12 @@ impl Caddy {
         let networks = caddy.network_settings.and_then(|settings| settings.networks);
         Ok(networks.unwrap_or_default())
     }
+}
+
+/// Which of the certificates Caddy could not read. It counts them from 0.
+fn refused_pair(error: &Error) -> Option<usize> {
+    let Error::Internal(error) = error else { return None };
+    let text = format!("{error:#}");
+    let (_, after) = text.split_once("PEM pair ")?;
+    after.split_once(':')?.0.parse().ok()
 }
