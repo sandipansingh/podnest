@@ -1,0 +1,1 @@
+{ "web": [{ "service": "answer", "port": 80, "domain": "main_domain", "path": "/" }] }
