@@ -57,6 +57,20 @@ test('a database is made, changed, stopped, deleted and restored', async ({ page
   await page.reload()
   await expect(page.getByLabel('Memory limit in MB')).toHaveValue('2048')
 
+  const own = page.getByLabel('Settings of PostgreSQL')
+  await own.fill('port = 1')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await question.getByRole('button', { name: 'Save and restart' }).click()
+  await expect(question).toContainText('Podnest sets port itself.')
+  await question.getByRole('button', { name: 'Cancel' }).click()
+  await own.fill('max_connections = 300')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(question).toContainText('it does not start until you change that back')
+  await question.getByRole('button', { name: 'Save and restart' }).click()
+  await expect(question).toHaveCount(0)
+  await page.reload()
+  await expect(own).toHaveValue('max_connections = 300')
+
   await parts(page).getByRole('link', { name: 'Connect' }).click()
   await page.getByRole('button', { name: 'Change password' }).click()
   await question.getByRole('button', { name: 'Change password' }).click()
@@ -159,6 +173,64 @@ test('a database whose image is still coming says so, and the page follows it', 
   // Soon, and not only after the 15 seconds between two looks at a database that runs.
   state = 'running'
   await expect(page.getByText('Running', { exact: true })).toBeVisible({ timeout: 6_000 })
+})
+
+test('a database is updated to a newer version, and goes back', async ({ page, podnest }) => {
+  await start(page, podnest)
+  await create(page)
+  await page.getByRole('link', { name: 'Open the database' }).click()
+  await parts(page).getByRole('link', { name: 'Settings' }).click()
+  await expect(page.getByText('PostgreSQL 17', { exact: true })).toBeVisible()
+  const question = page.getByRole('dialog')
+  await page.getByRole('button', { name: 'Update' }).click()
+  // Without a place for the backup there is no update.
+  await expect(question).toContainText('There is no place for backups yet.')
+  await expect(question.getByRole('button', { name: 'Update' })).toBeDisabled()
+
+  const me = await (await page.request.get(`${podnest.url}/api/v1/me`)).json()
+  const store = await page.request.post(`${podnest.url}/api/v1/backup-stores`, {
+    data: {
+      team_id: me.teams[0].id,
+      kind: 'local',
+      name: 'This server',
+      settings: { folder: '/tmp/podnest-e2e-backups' },
+    },
+  })
+  expect(store.ok(), await store.text()).toBe(true)
+  await page.reload()
+  await page.getByRole('button', { name: 'Update' }).click()
+  await question.getByLabel('New version').selectOption('18')
+  await expect(question).toContainText('version 17 goes on with all its data')
+  await question.getByRole('button', { name: 'Update' }).click()
+  await expect(question).toHaveCount(0)
+  await expect(page.getByText('Updating', { exact: true })).toBeVisible()
+  await expect(page.getByText('The update runs.')).toBeVisible()
+
+  // There is no `engine` here, so the rest is what it would leave behind.
+  const [since, until] = [Date.now() - 60_000, Date.now() + 600_000_000]
+  await page.route(/\/api\/v1\/services\/svc_\w+$/, async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    json.database = { ...json.database, state: 'running', version: '18' }
+    return route.fulfill({ response, json })
+  })
+  await page.route(/\/versions$/, (route) =>
+    route.fulfill({
+      json: {
+        version: '18',
+        newer: [],
+        way_back: { volume_id: 'vol_1', version: '17', image: null, since, until },
+      },
+    }),
+  )
+  await expect(page.getByText('PostgreSQL 18', { exact: true })).toBeVisible({ timeout: 6_000 })
+  await page.getByRole('button', { name: 'Go back' }).click()
+  await expect(question).toContainText('Go back to version 17 of Shop DB?')
+  const sent = page.waitForRequest(/\/go-back$/)
+  await question.getByRole('button', { name: 'Go back' }).click()
+  expect((await sent).postDataJSON()).toEqual({ volume_id: 'vol_1' })
+  // The server has no such volume.
+  await expect(question).toContainText('there is no way back')
 })
 
 test('the list is searched, and a project opens the form with its place', async ({

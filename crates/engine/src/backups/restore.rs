@@ -91,9 +91,12 @@ pub(super) struct NotLoaded {
 
 impl From<Error> for NotLoaded {
     fn from(error: Error) -> Self {
-        // MySQL and MariaDB, then PostgreSQL.
-        let locked = ["Lock wait timeout exceeded", "due to lock timeout"];
-        if !locked.iter().any(|text| error.public_message().contains(text)) {
+        // MySQL and MariaDB, then PostgreSQL. Not only the words, because an error can quote a row.
+        let locked = error.public_message().lines().any(|line| {
+            line.contains("ERROR 1205 (HY000)")
+                || line.trim_end().ends_with("ERROR:  canceling statement due to lock timeout")
+        });
+        if !locked {
             return Self { error, overdue: false };
         }
         let error = Error::conflict(format!("{} {LOCKED}", sentence(&error)));
@@ -510,7 +513,8 @@ mod tests {
     fn a_lock_says_nothing_about_the_data() {
         for (reason, locked) in [
             ("ERROR 1205 (HY000) at line 1: Lock wait timeout exceeded; try restarting", true),
-            ("ERROR: canceling statement due to lock timeout", true),
+            ("pg_restore: error: ERROR:  canceling statement due to lock timeout\nmore", true),
+            ("ERROR:  invalid input\nCONTEXT:  COPY logs, line 1: \"due to lock timeout\"", false),
             ("ERROR 1064 (42000) at line 1: You have an error in your SQL syntax", false),
         ] {
             let NotLoaded { error, overdue } = Error::conflict(reason).into();
