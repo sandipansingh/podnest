@@ -217,9 +217,17 @@ lost_server() {
   docker rm -f -v podnest-test-s3 >/dev/null
 }
 
-under_150_mb() {
-  docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' podnest-web podnest-engine podnest-caddy | tee "$work/memory"
-  awk '{ n = $2 + 0; if ($2 ~ /GiB/) n *= 1024; if ($2 ~ /KiB/) n /= 1024; sum += n } END { exit !(NR == 3 && sum < 150) }' "$work/memory"
+under_150_mb() { # the memory of their own processes, because "docker stats" says 0 on some machines
+  local part pid kb sum=0
+  : >"$work/memory"
+  for part in web engine caddy; do
+    kb=0
+    for pid in $(docker top "podnest-$part" -eo pid | tail -n +2); do kb=$((kb + $(awk '/^Pss:/ { print $2 }' "/proc/$pid/smaps_rollup"))); done
+    echo "$part: $kb kB" | tee -a "$work/memory"
+    [ "$kb" -gt 5000 ] || return 1 # nothing that runs is that small, so it was not measured
+    sum=$((sum + kb))
+  done
+  [ "$sum" -lt 153600 ]
 }
 
 cleanup() {
