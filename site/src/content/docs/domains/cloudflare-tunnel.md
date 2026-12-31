@@ -6,21 +6,41 @@ sidebar:
 ---
 
 :::caution
-Experimental. It was never tried with a real Cloudflare account.
+Experimental. Tried once with a real Cloudflare account, on 0.1.5-preview.3. Not tried: a server
+without a public address, WebSockets and large uploads through the tunnel, a tunnel made by hand, and
+the message about a lost tunnel.
 :::
 
-A tunnel connects your server to Cloudflare, so visitors need no open port on your side. Set it up on
-the server's page under **Cloudflare Tunnel**. It works on Podnest's own server only.
+A tunnel connects your server to Cloudflare, so visitors need no open port on your side. It works on
+Podnest's own server only.
 
-- Use a domain such as `example.com` as the apps domain. Cloudflare's free certificate covers only one
-  level, so `*.apps.example.com` needs a paid certificate.
-- Podnest never changes a DNS record that already leads elsewhere. Remove it yourself.
-- If a tunnel that worked is lost, the server stays closed, unless you switch on **If the tunnel is
-  lost, let visitors reach the server directly**. That shows the server's address to everyone.
-- A new token that never connected opens the server after 2 minutes, so you are not locked out.
+## Set it up
 
-If nobody can reach Podnest, switch the tunnel off on the server:
+1. At Cloudflare, make an API token with **Account, Cloudflare Tunnel: Edit**, and for your domain
+   **Zone: Read** and **DNS: Edit**.
+2. Keep Cloudflare's DNS page for your domain open.
+3. In Podnest, choose **Domains**, then **Cloudflare Tunnel**, then **Set up tunnel**.
+
+**If visitors reached your server directly before, its old DNS records are in the way.** Podnest
+names them but never changes them. From the moment the tunnel connects, the dashboard and all sites
+are away until you remove those records at Cloudflare. Podnest then adds its own, in our test within
+14 seconds. Some DNS servers can remember for up to 30 minutes that a name was gone.
+
+## Switch it off
+
+If nobody can reach Podnest, run this on the server:
 
 ```sh
 sudo podnest-admin tunnel-off
 ```
+
+Podnest removes its own records and the tunnel at Cloudflare. Then add your old DNS records again.
+
+## Good to know
+
+- Use a domain such as `example.com` as the apps domain. Cloudflare's free certificate covers only one
+  level, so `*.apps.example.com` needs a paid certificate.
+- If the tunnel program stops, Podnest starts it again, in our test after about 25 seconds.
+- If a tunnel that worked is lost, the server stays closed, unless you switch on **If the tunnel is
+  lost, let visitors reach the server directly**. That shows the server's address to everyone.
+- A new token that never connected opens the server after 2 minutes, so you are not locked out.
