@@ -18,7 +18,9 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub use self::files::{SavedLine, Segment, folder, folder_of, open_name, packed_name, segments};
+pub use self::files::{
+    LONGEST_STATE, STATE, SavedLine, Segment, folder, folder_of, open_name, packed_name, segments,
+};
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo,
     areas::{databases, services::Found},
@@ -29,7 +31,8 @@ pub const USUAL_DAYS: i64 = 7;
 pub const MOST_DAYS: i64 = 30;
 /// What the saved logs of one service may take on the disk. The oldest lines go first.
 pub const MOST_BYTES: u64 = 100 * 1024 * 1024;
-/// And those of all services together. The service with the most loses its oldest lines first.
+/// And those of all services together. The team with the most loses the oldest lines of its largest
+/// service first.
 pub const MOST_BYTES_TOGETHER: u64 = 1024 * 1024 * 1024;
 
 pub const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -49,20 +52,22 @@ pub struct Keep {
     pub days: i64,
     /// Lines from before are not saved.
     pub since: i64,
-    /// Lines from before were deleted by a person, so nobody sees them any more.
-    pub cleared_at: i64,
+    /// How often a person deleted everything. Files count only when `engine` did it as often, and
+    /// not by the times in the lines: those come from the clock of the server where the app runs.
+    #[serde(default)]
+    pub clears: u64,
 }
 
 impl Default for Keep {
     fn default() -> Self {
-        Self { on: false, days: USUAL_DAYS, since: 0, cleared_at: 0 }
+        Self { on: false, days: USUAL_DAYS, since: 0, clears: 0 }
     }
 }
 
 impl Keep {
     /// The oldest line that may still be shown.
     pub fn oldest(&self, now_ms: i64) -> i64 {
-        self.cleared_at.max(now_ms - self.days * DAY_MS)
+        now_ms - self.days * DAY_MS
     }
 
     fn shown(&self) -> Value {
@@ -247,7 +252,8 @@ impl Action for ClearOldLogs {
         let now = cx.clock.now_ms();
         let before = of(&**tx, &self.service_id).await?.unwrap_or_default();
         // Nobody sees them from now on, however long `engine` needs for the files.
-        save(tx, &self.service_id, Keep { since: now, cleared_at: now, ..before }).await?;
+        save(tx, &self.service_id, Keep { since: now, clears: before.clears + 1, ..before })
+            .await?;
         let job = NewJob {
             kind: JobKind::Update,
             payload: json!({ "handler": CLEAR, "service_id": self.service_id }),

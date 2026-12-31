@@ -6,7 +6,7 @@ use std::fs;
 
 use common::{Web, request};
 use podnest_actions::{
-    areas::old_logs::{DAY_MS, SavedLine, folder_of, open_name},
+    areas::old_logs::{DAY_MS, STATE, SavedLine, folder_of, open_name},
     testing::Team,
 };
 use podnest_core::Stream;
@@ -95,8 +95,15 @@ async fn older_lines_are_found_until_they_are_too_old_or_cleared() {
         let set = json!({ "on": false, "days": 1 });
         web.call(&owner, &format!("PUT {path}"), set).await.is(200);
         assert_eq!(texts(&list("").await.is(200)), all[..2]);
+        // The clock of the app's server can be ahead, so the times say nothing here.
+        write(&web, &id, &[(now + DAY_MS, "from tomorrow")]);
+        assert_eq!(texts(&list("").await.is(200)), ["from tomorrow"]);
         web.call(&owner, &format!("DELETE {path}"), Value::Null).await.is(200);
         assert!(texts(&list("").await.is(200)).is_empty());
+        assert_eq!(read().await["bytes"], 0);
+        // `engine` has done it, and saves new lines.
+        fs::write(folder_of(web.folder.path(), &id).join(STATE), r#"{"clears":1}"#).unwrap();
+        assert_eq!(texts(&list("").await.is(200)), ["from tomorrow"]);
     })
     .await;
 }

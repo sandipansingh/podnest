@@ -21,13 +21,18 @@ use futures_util::{StreamExt, future::join_all};
 use podnest_actions::{
     Cx,
     areas::{
-        old_logs::{CLEAR, DAY_MS, Keep, MOST_BYTES, MOST_BYTES_TOGETHER, SavedLine, all, of},
+        old_logs::{CLEAR, Keep, MOST_BYTES, MOST_BYTES_TOGETHER, SavedLine, all, of},
         services::Found,
         spread, swarm,
     },
 };
 use podnest_core::{Error, Result};
-use podnest_db::queue::JobKind;
+use podnest_db::{
+    entities::{environments, projects, services},
+    kinds::ServiceKind,
+    queue::JobKind,
+    sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, JoinType, QueryFilter, QuerySelect},
+};
 use tokio::{
     sync::Semaphore,
     task::JoinHandle,
@@ -100,6 +105,10 @@ const MORE_LINES: Duration = Duration::from_millis(20);
 /// One server that does not answer must not hold up the others.
 const LONGEST_LIST: Duration = Duration::from_secs(10);
 const LONGEST_OPEN: Duration = Duration::from_secs(15);
+/// Containers of one service that are followed at the same time.
+const MOST_AT_ONCE: usize = 50;
+/// Of the ID of a container and of a service in a Compose file, in characters.
+const LONGEST_NAME: usize = 100;
 
 /// How often and how long. Tests are faster.
 #[derive(Clone, Copy)]
@@ -143,7 +152,7 @@ pub async fn run(cx: &Cx, hosts: &dyn Hosts, store: Store, pace: Pace) -> Result
             Err(error) => tracing::error!("could not look for logs to save: {error}"),
         }
         if measured.elapsed() >= pace.measure {
-            if let Err(error) = keeper.store.shorten_all().await {
+            if let Err(error) = shorten(cx, &keeper.store).await {
                 tracing::error!("could not shorten the older logs: {error}");
             }
             measured = Instant::now();
@@ -168,7 +177,33 @@ pub async fn tidy(cx: &Cx, store: &Store) -> Result<()> {
             tracing::warn!("the older logs of {service} could not be cleaned up: {error}");
         }
     }
-    store.shorten_all().await
+    shorten(cx, store).await
+}
+
+async fn shorten(cx: &Cx, store: &Store) -> Result<()> {
+    let services = store.services()?;
+    store.shorten_all(&teams(cx.db.read(), services).await?).await
+}
+
+/// Whose each service is, also one that is in the bin.
+async fn teams(db: &impl ConnectionTrait, ids: Vec<String>) -> Result<HashMap<String, String>> {
+    let environment = services::Entity::belongs_to(environments::Entity)
+        .from(services::Column::EnvironmentId)
+        .to(environments::Column::Id)
+        .into();
+    let project = environments::Entity::belongs_to(projects::Entity)
+        .from(environments::Column::ProjectId)
+        .to(projects::Column::Id)
+        .into();
+    let rows = services::Entity::find()
+        .select_only()
+        .column(services::Column::Id)
+        .column(projects::Column::TeamId)
+        .join(JoinType::InnerJoin, environment)
+        .join(JoinType::InnerJoin, project)
+        .filter(services::Column::Id.is_in(ids))
+        .into_tuple::<(String, String)>();
+    Ok(rows.all(db).await?.into_iter().collect())
 }
 
 struct Keeper<'a> {
@@ -205,9 +240,26 @@ impl Drop for Task {
 }
 
 struct Wanted {
+    is_database: bool,
     slug: String,
     keep: Keep,
     servers: BTreeSet<String>,
+}
+
+impl Wanted {
+    /// Whether what a container writes is the log of this service. Others that Podnest starts for
+    /// it, such as for a move or a command, have only the label
+    /// of the service.
+    fn is_log(&self, container: &ContainerState) -> bool {
+        let labels = &container.labels;
+        // One that only checks a backup holds a copy of the data and says nothing new.
+        !labels.contains_key(CHECK)
+            && container.id.len() <= LONGEST_NAME
+            && match self.is_database {
+                true => container.name == self.slug,
+                false => labels.contains_key(DEPLOY) || labels.contains_key(COMPOSE),
+            }
+    }
 }
 
 impl Keeper<'_> {
@@ -229,7 +281,15 @@ impl Keeper<'_> {
             let mut servers = BTreeSet::from([found.service.server_id]);
             servers.extend(spread::copies_of(db, &id).await?);
             servers.extend(swarm::placed(db, &id).await?.into_iter().flat_map(|on| on.servers));
-            wanted.insert(id, Wanted { slug: found.service.slug, keep, servers });
+            wanted.insert(
+                id,
+                Wanted {
+                    is_database: found.service.kind == ServiceKind::Database,
+                    slug: found.service.slug,
+                    keep,
+                    servers,
+                },
+            );
         }
         self.reap().await;
         self.copy(&wanted).await;
@@ -283,10 +343,10 @@ impl Keeper<'_> {
             };
             for container in containers {
                 let Some(service_id) = container.labels.get(SERVICE) else { continue };
-                let wants =
-                    wanted.get(service_id).is_some_and(|one| one.servers.contains(*server_id));
-                // One that only checks a backup holds a copy of the data and says nothing new.
-                if wants && !container.labels.contains_key(CHECK) {
+                let wants = wanted
+                    .get(service_id)
+                    .is_some_and(|one| one.servers.contains(*server_id) && one.is_log(container));
+                if wants {
                     seen.insert(&*container.id);
                     let of = by_service.entry(service_id).or_default();
                     of.push((server_id, host, container));
@@ -305,10 +365,15 @@ impl Keeper<'_> {
                 (one.running || one.restarting, one.labels.get(DEPLOY), &one.name)
             });
             let service = &wanted[service_id];
+            let mut reading = 0;
             for (server_id, host, container) in containers {
                 let reads = self.start(service_id, service, server_id, host, container);
                 if reads && !container.running && !container.restarting {
                     // The next one waits until this one is read to its end.
+                    break;
+                }
+                reading += usize::from(reads);
+                if reading >= MOST_AT_ONCE {
                     break;
                 }
             }
@@ -339,8 +404,9 @@ impl Keeper<'_> {
         if nothing_new || copy.again.is_some_and(|again| again > Instant::now()) {
             return false;
         }
-        let oldest = service.keep.since.max(service.keep.cleared_at);
-        let source = container.labels.get(COMPOSE).unwrap_or(&service.slug).clone();
+        // It stands in every line, and a server that a team owns can answer with anything.
+        let source = container.labels.get(COMPOSE).unwrap_or(&service.slug);
+        let source = source.chars().take(LONGEST_NAME).collect();
         let follow = Follow {
             cx: self.cx.clone(),
             host: host.clone(),
@@ -349,7 +415,8 @@ impl Keeper<'_> {
             container: container.id.clone(),
             labels: container.labels.clone(),
             source,
-            oldest: oldest.max(self.cx.clock.now_ms() - service.keep.days * DAY_MS),
+            oldest: service.keep.since.max(service.keep.oldest(self.cx.clock.now_ms())),
+            clears: service.keep.clears,
             pace: self.pace,
             room: self.room.clone(),
         };
@@ -370,6 +437,7 @@ struct Follow {
     source: String,
     /// Lines from before are left out.
     oldest: i64,
+    clears: u64,
     pace: Pace,
     room: Arc<Semaphore>,
 }
@@ -411,7 +479,8 @@ impl Follow {
                 deploy_id: deploy_id.cloned(),
                 text: hidden.iter().fold(line.text, |text, hidden| hidden.hide(&text)),
             });
-            self.store.add(&self.service_id, &self.container, lines.collect(), at).await?;
+            let lines = lines.collect();
+            self.store.add(&self.service_id, &self.container, lines, at, self.clears).await?;
             if let Some(error) = broke {
                 return Err(error);
             }

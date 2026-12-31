@@ -22,7 +22,7 @@ use std::{
 
 use flate2::{Compression, write::GzEncoder};
 use podnest_actions::areas::old_logs::{
-    DAY_MS, Keep, SavedLine, folder, open_name, packed_name, segments,
+    DAY_MS, Keep, LONGEST_STATE, STATE, SavedLine, folder, open_name, packed_name, segments,
 };
 use podnest_core::{Error, OrInternal, Result};
 use rustix::fs::{Mode, OFlags};
@@ -31,11 +31,8 @@ use tokio::{sync::OwnedMutexGuard, task::spawn_blocking};
 
 use crate::log_export::follow::Position;
 
-const STATE: &str = "state.json";
 const NEW_STATE: &str = "state.tmp";
 const PACKING: &str = "packing.tmp";
-/// A state is a few KB. Anything longer was not written by Podnest.
-const LONGEST_STATE: u64 = 1024 * 1024;
 /// Containers of one service whose place is remembered. The ones that wrote last stay.
 const MOST_CONTAINERS: usize = 200;
 
@@ -63,6 +60,9 @@ struct State {
     /// What a container that is not known here wrote before then is not saved. Only after the
     /// state was lost, so that nothing is saved twice.
     since: i64,
+    /// How often everything was deleted, as in `Keep`.
+    #[serde(default)]
+    clears: u64,
     containers: BTreeMap<String, Position>,
 }
 
@@ -134,13 +134,15 @@ impl Store {
         Ok(position.await?.unwrap_or_default())
     }
 
-    /// Saves lines of one container, which end at `position`. All or none of them.
+    /// Saves lines of one container, which end at `position`. All or none of them. `clears` is what
+    /// the setting said when the lines were read.
     pub async fn add(
         &self,
         service_id: &str,
         container: &str,
         lines: Vec<SavedLine>,
         position: Position,
+        clears: u64,
     ) -> Result<()> {
         let container = container.to_owned();
         let add = move |folder: &Folder, limits: Limits| {
@@ -149,6 +151,10 @@ impl Store {
                 return Err(Error::conflict("The disk is almost full, so no more logs are saved."));
             }
             let mut state = folder.state()?;
+            if state.clears > clears {
+                return Err(Error::conflict("The older logs were deleted meanwhile."));
+            }
+            folder.clear(&mut state, clears)?;
             folder.write(&mut state, &lines)?;
             state.containers.insert(container, position);
             while state.containers.len() > MOST_CONTAINERS {
@@ -171,6 +177,7 @@ impl Store {
         let Some(keep) = keep else { return self.remove(service_id).await };
         let tidy = move |folder: &Folder, limits: Limits| {
             let mut state = folder.state()?;
+            folder.clear(&mut state, keep.clears)?;
             // A quiet app may never fill a file, and only whole files are deleted.
             if state.times.is_some_and(|(from, _)| from < now_ms - DAY_MS) {
                 folder.pack(&mut state)?;
@@ -180,8 +187,8 @@ impl Store {
                 let open = state.times.filter(|_| segment.number == state.number);
                 // One that was open when the state was lost does not say when its lines are from.
                 let unknown = || (0, changed_at(&segment.path));
-                let (from, to) = segment.times.or(open).unwrap_or_else(unknown);
-                if to < oldest || from < keep.cleared_at {
+                let (_, to) = segment.times.or(open).unwrap_or_else(unknown);
+                if to < oldest {
                     folder.delete(&mut state, segment.number, &segment.path)?;
                 }
             }
@@ -213,9 +220,10 @@ impl Store {
         Ok(names.collect::<io::Result<Vec<_>>>()?.into_iter().flatten().collect())
     }
 
-    /// Keeps all logs together below their limit. Whoever has the most loses the oldest lines, so
-    /// one app that writes very much does not push out the logs of others.
-    pub async fn shorten_all(&self) -> Result<()> {
+    /// Keeps all logs together below their limit. The team with the most loses the oldest lines of
+    /// its largest service. So neither one busy app nor many of them push out the logs of others.
+    /// `teams` says whose each service is.
+    pub async fn shorten_all(&self, teams: &HashMap<String, String>) -> Result<()> {
         let mut sizes = Vec::new();
         for service in self.services()? {
             let size = self.with(&service, false, |folder, _| folder.size()).await?;
@@ -223,10 +231,13 @@ impl Store {
         }
         let mut together: u64 = sizes.iter().map(|(size, _)| size).sum();
         while together > self.limits.together {
-            sizes.sort();
-            let Some((size, service)) = sizes.last_mut().filter(|(size, _)| *size > 0) else {
-                break;
-            };
+            let mut of_teams = BTreeMap::<Option<&String>, u64>::new();
+            for (size, service) in &sizes {
+                *of_teams.entry(teams.get(service)).or_default() += size;
+            }
+            let largest = of_teams.into_iter().max_by_key(|(_, size)| *size).map(|(team, _)| team);
+            let own = sizes.iter_mut().filter(|(_, service)| largest == Some(teams.get(service)));
+            let Some((size, service)) = own.max().filter(|(size, _)| *size > 0) else { break };
             let less = self.with(service, false, |folder, _| {
                 let mut state = folder.state()?;
                 if let Some(oldest) = segments(&folder.path)?.first() {
@@ -322,6 +333,22 @@ impl Folder {
                 next(State { since: packed.max(changed), ..State::default() })
             }
         })
+    }
+
+    /// Deletes all files, whatever the times in them say, if that was asked for since the last time.
+    fn clear(&self, state: &mut State, clears: u64) -> Result<()> {
+        if state.clears >= clears {
+            return Ok(());
+        }
+        let files = segments(&self.path)?;
+        for file in &files {
+            or_gone(fs::remove_file(&file.path))?;
+        }
+        let last = files.last().map_or(0, |file| file.number).max(state.number);
+        (state.number, state.bytes, state.times) = (last + 1, 0, None);
+        // Said only now. After a crash in the middle, it is done once more.
+        state.clears = clears;
+        self.save(state)
     }
 
     fn save(&self, state: &State) -> Result<()> {

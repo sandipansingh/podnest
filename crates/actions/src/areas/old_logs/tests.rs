@@ -81,7 +81,7 @@ async fn it_is_off_until_an_admin_switches_it_on_and_undo_puts_it_back() {
 
         // What Docker still has comes along the first time.
         let (_, event) = done(&cx, &team.admin, set(&shop, true, 3)).await;
-        let on = Keep { on: true, days: 3, since: 0, cleared_at: 0 };
+        let on = Keep { on: true, days: 3, since: 0, clears: 0 };
         assert_eq!(kept().await, Some(on));
         assert_eq!(all(db.read()).await.unwrap(), BTreeMap::from([(shop.clone(), on)]));
         undo(&cx, &team.admin, &event).await.unwrap();
@@ -108,8 +108,7 @@ async fn cleared_lines_are_out_of_sight_at_once() {
         let (_, event) = done(&cx, &team.admin, clear(&shop)).await;
         let now = cx.clock.now_ms();
         let keep = of(db.read(), &shop).await.unwrap().unwrap();
-        assert_eq!(keep, Keep { on: true, days: 7, since: now, cleared_at: now });
-        assert_eq!(keep.oldest(now), now);
+        assert_eq!(keep, Keep { on: true, days: 7, since: now, clears: 1 });
         let jobs = jobs::Entity::find().all(db.read()).await.unwrap();
         let wanted = json!({ "handler": CLEAR, "service_id": shop });
         assert!(jobs.iter().any(|job| job.payload.0 == wanted));

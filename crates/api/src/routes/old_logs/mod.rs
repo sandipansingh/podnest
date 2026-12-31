@@ -2,7 +2,11 @@
 
 mod search;
 
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::{Arc, LazyLock, Mutex, PoisonError},
+    time::Duration,
+};
 
 use axum::{
     Json,
@@ -27,11 +31,15 @@ use podnest_db::{
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect},
 };
 use serde::{Deserialize, Serialize};
-use tokio::{sync::Semaphore, task::spawn_blocking, time::timeout};
+use tokio::{
+    sync::{OwnedMutexGuard, Semaphore},
+    task::spawn_blocking,
+    time::timeout,
+};
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::routes;
 
-use self::search::{Budget, Filter, Place, check_text, search};
+use self::search::{Budget, Filter, Found as Lines, Place, check_text, clears, search};
 use crate::{
     Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, PlanOnly, Query, Routes,
     answer,
@@ -41,6 +49,19 @@ const MOST_LINES: usize = 200;
 /// Searches of all teams that run at the same time. Each takes one processor for a few seconds.
 static ROOM: Semaphore = Semaphore::const_new(2);
 const LONGEST_WAIT: Duration = Duration::from_secs(10);
+
+type Turns = Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>;
+static TURNS: LazyLock<Turns> = LazyLock::new(Mutex::default);
+
+/// One search at a time for each person or key, and for each team.
+async fn turn(id: String) -> OwnedMutexGuard<()> {
+    let own = {
+        let mut turns = TURNS.lock().unwrap_or_else(PoisonError::into_inner);
+        turns.retain(|_, turn| Arc::strong_count(turn) > 1);
+        turns.entry(id).or_default().clone()
+    };
+    own.lock_owned().await
+}
 
 /// Whether the log of a service is kept, and what is saved
 #[derive(Debug, Serialize, ToSchema)]
@@ -127,7 +148,10 @@ async fn read(
     let keep = of(state.cx.db.read(), &id).await?.unwrap_or_default();
     let data_dir = state.config.data_dir.clone();
     let look = move || -> Result<(u64, bool)> {
-        let bytes = segments(&folder_of(&data_dir, &id))?.iter().map(|file| file.bytes).sum();
+        let folder = folder_of(&data_dir, &id);
+        let there = clears(&folder)? >= keep.clears;
+        let files = if there { segments(&folder)? } else { Vec::new() };
+        let bytes = files.iter().map(|file| file.bytes).sum();
         let disk = rustix::fs::statvfs(&data_dir).internal()?;
         Ok((bytes, disk.f_bavail * disk.f_frsize < KEEP_FREE))
     };
@@ -227,8 +251,13 @@ async fn list(
         to: which.to,
     };
     let limit = which.limit.unwrap_or(MOST_LINES).clamp(1, MOST_LINES);
-    let room = timeout(LONGEST_WAIT, ROOM.acquire()).await;
-    let room = room.map_err(|_| {
+    let wait = async {
+        // First the own ones, so that nobody fills the places that all teams share.
+        let person = turn(caller.actor.id.clone()).await;
+        let team = turn(found.place.project.team_id.clone()).await;
+        (person, team, ROOM.acquire().await)
+    };
+    let room = timeout(LONGEST_WAIT, wait).await.map_err(|_| {
         Error::conflict("Other searches are running. Please try again in a moment.")
     })?;
     let folder = folder_of(&state.config.data_dir, &id);
@@ -237,10 +266,13 @@ async fn list(
     let work = spawn_blocking(move || {
         // It ends by itself soon, also when nobody waits for it any more.
         let _room = room;
+        if clears(&folder)? < keep.clears {
+            return Ok(Lines { lines: Vec::new(), next: None, searched_to: None });
+        }
         search(&folder, &filter, &hidden, before, limit, Budget::NORMAL)
     });
     let found = work.await.internal()??;
-    let numbers = numbers(&state, &found.lines).await?;
+    let numbers = numbers(&state, &id, &found.lines).await?;
     let show = |line: SavedLine| OldLogLine {
         deploy_number: line.deploy_id.as_ref().and_then(|id| numbers.get(id).copied()),
         at_ms: line.at_ms,
@@ -260,8 +292,9 @@ async fn list(
 /// The numbers of the deploys that wrote these lines.
 async fn numbers(
     state: &AppState,
+    service_id: &str,
     lines: &[SavedLine],
-) -> Result<std::collections::HashMap<String, i64>> {
+) -> Result<HashMap<String, i64>> {
     let ids: BTreeSet<&String> = lines.iter().filter_map(|line| line.deploy_id.as_ref()).collect();
     if ids.is_empty() {
         return Ok(Default::default());
@@ -269,7 +302,23 @@ async fn numbers(
     let rows = deploys::Entity::find()
         .select_only()
         .columns([deploys::Column::Id, deploys::Column::Number])
+        .filter(deploys::Column::ServiceId.eq(service_id))
         .filter(deploys::Column::Id.is_in(ids))
         .into_tuple::<(String, i64)>();
     Ok(rows.all(state.cx.db.read()).await?.into_iter().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn one_team_waits_for_itself_and_not_for_others() {
+        let soon = Duration::from_millis(20);
+        let first = turn("team_a_test".into()).await;
+        assert!(timeout(soon, turn("team_a_test".into())).await.is_err());
+        assert!(timeout(soon, turn("team_b_test".into())).await.is_ok());
+        drop(first);
+        assert!(timeout(soon, turn("team_a_test".into())).await.is_ok());
+    }
 }

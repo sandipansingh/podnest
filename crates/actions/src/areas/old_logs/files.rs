@@ -14,6 +14,10 @@ use serde::{Deserialize, Serialize};
 
 /// In the data folder, beside the database.
 const FOLDER: &str = "old-logs";
+/// In the folder of a service: what `engine` knows about its files.
+pub const STATE: &str = "state.json";
+/// A state is a few KB. Anything longer was not written by Podnest.
+pub const LONGEST_STATE: u64 = 1024 * 1024;
 
 /// One line, as it is saved. The names are short because there are many.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

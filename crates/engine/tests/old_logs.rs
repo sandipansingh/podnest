@@ -204,11 +204,16 @@ struct App(String);
 
 impl App {
     fn run(labels: &[(&str, &str)], script: &str) -> Self {
+        Self::named(None, labels, script)
+    }
+
+    fn named(name: Option<&str>, labels: &[(&str, &str)], script: &str) -> Self {
         let labels = labels.iter().chain(&[("managed", "true")]);
         let labels: Vec<_> =
             labels.map(|(name, value)| format!("--label=dev.podnest.{name}={value}")).collect();
         let mut args = vec!["run", "-d"];
         args.extend(labels.iter().map(String::as_str));
+        args.extend(name.iter().flat_map(|name| ["--name", name]));
         args.extend(["busybox:1.37", "sh", "-c", script]);
         Self(docker(&args))
     }
@@ -299,10 +304,27 @@ async fn secrets_are_hidden_and_unknown_ones_save_nothing() {
             install.app(&shop, "hunter2-hunter2", "echo key=hunter2-hunter2.; echo end").await;
         // Its deploy is not known, so nobody can tell which values are secret.
         let _unknown = App::run(&[("service", &shop), ("deploy", "dep_unknown")], "echo who knows");
+        // A team can write any label on its own server. With another's deploy, it could try out
+        // which values are hidden.
+        let other = install.service("Blog").await;
+        let theirs = install.deploy(&other, "not-yours-1234").await;
+        let _guess =
+            App::run(&[("service", &shop), ("deploy", &theirs)], "echo not-yours-1234 or not");
+        // A command in a copy of the app is not its log.
+        let _command = App::run(&[("service", &shop)], "echo from a command");
+        // This name would stand in every line.
+        let long = "x".repeat(5000);
+        let deploy = install.deploy(&shop, "").await;
+        let _long = App::run(
+            &[("service", &shop), ("deploy", &deploy), ("compose", &long)],
+            &format!("sleep 1; echo long; {QUIET}"),
+        );
         let _engine = install.engine();
         install.wait_for(&shop, "end").await;
+        install.wait_for(&shop, "long").await;
         sleep(Duration::from_secs(1)).await;
-        assert_eq!(install.texts(&shop), ["key=***.", "end"]);
+        assert!(install.lines(&shop).iter().all(|line| line.source.len() <= 100));
+        assert_eq!(install.texts(&shop), ["key=***.", "end", "long"]);
     })
     .await;
 }
@@ -320,7 +342,11 @@ async fn a_new_password_of_a_database_is_hidden_too() {
         });
         let orders = make(&install.cx, &install.team, new.unwrap()).await.id;
         install.keep(&orders, true).await;
-        let app = App::run(&[("service", &orders)], QUIET);
+        let slug = services::Entity::find_by_id(&orders).one(install.cx.db.read()).await;
+        let slug = slug.unwrap().unwrap().slug;
+        let app = App::named(Some(&slug), &[("service", &orders)], QUIET);
+        // Podnest starts others for a database, too, such as for a move.
+        let _helper = App::run(&[("service", &orders)], "echo a helper");
         let _engine = install.engine();
         for password in ["first-password-1", "second-password-2"] {
             let row = databases::Entity::find().filter(databases::Column::ServiceId.eq(&orders));

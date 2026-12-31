@@ -13,10 +13,11 @@ use std::{
 use flate2::read::MultiGzDecoder;
 use podnest_actions::areas::{
     deploys::Hidden,
-    old_logs::{SavedLine, Segment, segments},
+    old_logs::{LONGEST_STATE, STATE, SavedLine, Segment, segments},
 };
 use podnest_core::{Error, Result, Stream};
 use rustix::fs::OFlags;
+use serde::Deserialize;
 
 /// A line has 256 KB at most, but some characters take up to six in JSON.
 const LONGEST_LINE: u64 = 2 * 1024 * 1024;
@@ -176,6 +177,28 @@ struct Part {
     more_before: Option<u64>,
 }
 
+/// How often everything was deleted here. While it is less than the setting says, `engine` still
+/// has to do it, and nobody may see what is there.
+pub fn clears(folder: &Path) -> io::Result<u64> {
+    #[derive(Deserialize)]
+    struct Clears {
+        #[serde(default)]
+        clears: u64,
+    }
+    let file = match open(&folder.join(STATE)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+        file => file?,
+    };
+    let mut text = Vec::new();
+    file.take(LONGEST_STATE).read_to_end(&mut text)?;
+    Ok(serde_json::from_slice(&text).map_or(0, |state: Clears| state.clears))
+}
+
+fn open(path: &Path) -> io::Result<File> {
+    let flags = (OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32;
+    OpenOptions::new().read(true).custom_flags(flags).open(path)
+}
+
 fn read(
     segment: &Segment,
     filter: &Filter,
@@ -183,8 +206,7 @@ fn read(
     before: u64,
     room: Room,
 ) -> io::Result<Part> {
-    let flags = (OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32;
-    let file: File = OpenOptions::new().read(true).custom_flags(flags).open(&segment.path)?;
+    let file = open(&segment.path)?;
     let mut text: Box<dyn BufRead> = match segment.is_packed() {
         true => Box::new(BufReader::new(MultiGzDecoder::new(BufReader::new(file)))),
         false => Box::new(BufReader::new(file)),
