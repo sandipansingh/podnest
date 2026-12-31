@@ -200,7 +200,7 @@ async fn a_project_becomes_files_without_secrets() {
     both(|db| async move {
         let shop = Shop::new(db).await;
         let settings = json!({
-            "port": 3000, "start_command": "serve --port $PORT", "memory_mb": 256, "cpu_milli": 1500
+            "port": 3000, "start_command": "serve --port $PORT", "before_live_command": "migrate", "memory_mb": 256, "cpu_milli": 1500
         });
         let web = shop.app("Web", Some("podnest-app/x:1"), settings).await;
         shop.app("API", Some("nginx:1"), json!({})).await;
@@ -231,6 +231,7 @@ async fn a_project_becomes_files_without_secrets() {
         assert!(env.contains("postgres://app:PASSWORD@web-db:5432/app"), "{env}");
         let about = &files["README.md"];
         assert!(about.contains("docker save podnest-app/x:1"), "{about}");
+        assert!(about.contains("--entrypoint sh web`: `migrate`"), "{about}");
         assert!(!about.contains("docker save nginx"), "{about}");
         assert!(about.contains("https://example.com/shop.git`, commit `abc1234"), "{about}");
         assert!(about.contains("`new` is not in the export: it has no live version"), "{about}");

@@ -279,6 +279,15 @@ impl<'a> Writer<'a> {
         }
         self.about_code(&service, &live).await?;
         self.about_domains(&service).await?;
+        if let Some(command) = &settings.before_live_command {
+            let command = self.shown(command).replace('\n', "; ");
+            let _ = writeln!(
+                self.about,
+                "  - Podnest runs this in each new version before it goes live. Here you have to, \
+                 in the shell of `docker compose run --rm --entrypoint sh {}`: `{command}`",
+                service.slug
+            );
+        }
         if let Some(command) = &settings.start_command {
             entries.push(("entrypoint".to_owned(), Yaml::texts(["/bin/sh", "-c"])));
             let command = if self.known.is_in(command) {
