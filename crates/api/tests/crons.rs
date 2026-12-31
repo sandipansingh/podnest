@@ -3,7 +3,8 @@ mod common;
 use common::Web;
 use podnest_actions::{LOCAL_SERVER, testing::Team};
 use podnest_db::{
-    entities::cron_runs,
+    Db,
+    entities::{cron_runs, crons},
     kinds::CronState,
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
     testing::both,
@@ -12,6 +13,29 @@ use serde_json::{Value, json};
 
 fn id(answer: &Value) -> String {
     answer["id"].as_str().unwrap().to_owned()
+}
+
+/// A job on the server itself. The API refuses to make one for now.
+async fn on_server(db: &Db) -> String {
+    let tx = db.begin_write().await.unwrap();
+    let row = crons::Model {
+        id: "cron_server".to_owned(),
+        service_id: None,
+        server_id: Some(LOCAL_SERVER.to_owned()),
+        name: "Tidy".to_owned(),
+        schedule: "0 3 * * *".to_owned(),
+        time_zone: "UTC".to_owned(),
+        command: "true".to_owned(),
+        run_if_missed: false,
+        enabled: true,
+        part: None,
+        overlap: false,
+        limit_minutes: 60,
+        next_at: None,
+    };
+    crons::Entity::insert(row.into_active_model()).exec_without_returning(&*tx).await.unwrap();
+    tx.commit().await.unwrap();
+    "cron_server".to_owned()
 }
 
 async fn new_app(web: &Web, cookie: &str, team: &Team) -> String {
@@ -78,11 +102,11 @@ async fn a_job_of_an_app_from_start_to_end() {
 #[tokio::test]
 async fn jobs_on_a_server_are_only_for_the_first_teams_owner() {
     both(|db| async move {
-        let (web, team) = Web::with_team(db).await;
+        let (web, team) = Web::with_team(db.clone()).await;
         let owner = web.session(&team.owner).await;
         let crons = format!("/servers/{LOCAL_SERVER}/crons");
         let new = json!({ "name": "Tidy", "schedule": "0 3 * * *", "command": "true" });
-        let cron = id(&web.call(&owner, &format!("POST {crons}"), new.clone()).await.is(200));
+        let cron = on_server(&db).await;
         let one = format!("{crons}/{cron}");
         let other = Team::add(&web.cx, "other").await;
         for (who, status, code) in [
@@ -104,7 +128,9 @@ async fn jobs_on_a_server_are_only_for_the_first_teams_owner() {
             }
         }
         web.call(&owner, &format!("GET {one}/runs"), Value::Null).await.is(200);
-        web.call(&owner, &format!("POST {one}/run"), Value::Null).await.is(200);
+        for line in [format!("POST {crons}"), format!("POST {one}/run")] {
+            web.call(&owner, &line, new.clone()).await.fails(501, "not_built_yet");
+        }
     })
     .await;
 }
@@ -112,12 +138,10 @@ async fn jobs_on_a_server_are_only_for_the_first_teams_owner() {
 #[tokio::test]
 async fn a_job_is_only_found_at_its_own_address() {
     both(|db| async move {
-        let (web, team) = Web::with_team(db).await;
+        let (web, team) = Web::with_team(db.clone()).await;
         let owner = web.session(&team.owner).await;
         let app = new_app(&web, &owner, &team).await;
-        let new = json!({ "name": "Tidy", "schedule": "0 3 * * *", "command": "true" });
-        let on_server = format!("/servers/{LOCAL_SERVER}/crons");
-        let cron = id(&web.call(&owner, &format!("POST {on_server}"), new).await.is(200));
+        let cron = on_server(&db).await;
         let wrong = format!("/services/{app}/crons/{cron}");
         for line in ["GET ", "DELETE "] {
             web.call(&owner, &format!("{line}{wrong}"), Value::Null).await.fails(404, "not_found");

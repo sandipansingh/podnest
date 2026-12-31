@@ -6,7 +6,10 @@
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
-use podnest_actions::areas::{crons::Owner, services::Found};
+use podnest_actions::areas::{
+    crons::{Owner, SERVER_JOBS},
+    services::Found,
+};
 use podnest_core::{Error, Result, Secret};
 use podnest_db::kinds::ServiceKind;
 use tokio::{
@@ -55,6 +58,9 @@ pub enum Place {
 impl Place {
     /// The error is for the person who made the job.
     pub async fn find(engine: &Engine, owner: &Owner, part: Option<&str>) -> Result<Self> {
+        if matches!(owner, Owner::Server { .. }) && !SERVER_JOBS {
+            return Err(Error::NotBuiltYet);
+        }
         let host = engine.host(owner.server_id()).await?;
         let Owner::Service(found) = owner else { return Ok(Self::Server { host }) };
         let mut there = containers(&*host, found).await?;
@@ -75,6 +81,10 @@ impl Place {
 
     /// Every place where a command of this job can still go on.
     pub async fn all(engine: &Engine, owner: &Owner) -> Result<Vec<Self>> {
+        if matches!(owner, Owner::Server { .. }) && !SERVER_JOBS {
+            // Nothing can have started there.
+            return Ok(Vec::new());
+        }
         let host = engine.host(owner.server_id()).await?;
         let Owner::Service(found) = owner else { return Ok(vec![Self::Server { host }]) };
         let there = containers(&*host, found).await?;

@@ -15912,7 +15912,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Run a command on the server itself at fixed times, as root",
+        "summary": "Run a command on the server itself at fixed times, as root. Planned: it answers 501",
         "x-podnest-action": "servers.crons.create",
         "x-podnest-permission": "servers.run"
       }

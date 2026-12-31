@@ -36,6 +36,9 @@ pub const RUN: &str = "crons.run";
 pub const IN_SERVICE: &str = "services.update";
 /// Whoever has it can do everything on a server. A role gets it from the first team only.
 pub const ON_SERVER: &str = "servers.run";
+/// Jobs on a server itself are written, but switched off. They need a container with full rights on
+/// the server (crates/engine/src/host/on_server.rs), and the owner of the project decides about that.
+pub const SERVER_JOBS: bool = false;
 /// The states of a run that has not ended.
 pub const OPEN: [CronState; 2] = [CronState::Waiting, CronState::Running];
 
@@ -148,6 +151,10 @@ pub trait Place: Send + Sync + 'static {
     /// The service and the server that a new job gets.
     fn ids(id: &str) -> (Option<&str>, Option<&str>);
     fn has(owner: &Owner) -> bool;
+    /// Refuses what is switched off. Deleting always works.
+    fn ready() -> Result<()> {
+        Ok(())
+    }
 }
 
 pub struct InService;
@@ -182,6 +189,10 @@ impl Place for OnServer {
 
     fn has(owner: &Owner) -> bool {
         matches!(owner, Owner::Server { .. })
+    }
+
+    fn ready() -> Result<()> {
+        if SERVER_JOBS { Ok(()) } else { Err(Error::NotBuiltYet) }
     }
 }
 
@@ -282,6 +293,7 @@ impl<P: Place> Action for CreateAt<P> {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        P::ready()?;
         let owner = self.owner(tx).await?;
         let spec = self.spec.check(&owner)?;
         let (service_id, server_id) = P::ids(&self.at);
@@ -290,6 +302,7 @@ impl<P: Place> Action for CreateAt<P> {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        P::ready()?;
         let spec = self.spec.check(&self.owner(tx).await?)?;
         let next_at = spec.next(cx.clock.now_ms())?;
         let (service_id, server_id) = P::ids(&self.at);
@@ -384,6 +397,7 @@ impl<P: Place> Action for ChangeAt<P> {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        P::ready()?;
         let (row, owner) = find::<P>(tx, &self.id).await?;
         let spec = self.new_spec(CronSpec::of(&row)).check(&owner)?;
         Ok(Change {
@@ -394,6 +408,7 @@ impl<P: Place> Action for ChangeAt<P> {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        P::ready()?;
         let (old, owner) = find::<P>(tx, &self.id).await?;
         let before = CronSpec::of(&old);
         let spec = self.new_spec(before.clone()).check(&owner)?;
@@ -522,6 +537,7 @@ impl<P: Place> Action for RunAt<P> {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        P::ready()?;
         let (row, _) = find::<P>(tx, &self.id).await?;
         if !row.overlap && is_busy(tx, &row.id).await? {
             return Err(Error::conflict("It is running already. Wait until it is done."));
@@ -531,6 +547,7 @@ impl<P: Place> Action for RunAt<P> {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        P::ready()?;
         let (row, owner) = find::<P>(tx, &self.id).await?;
         let now = cx.clock.now_ms();
         let id = enqueue(tx, &row, &owner, CronReason::Manual, now, now).await?;

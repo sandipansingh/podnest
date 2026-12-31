@@ -66,6 +66,28 @@ async fn find(cx: &Cx, id: &str) -> Option<crons::Model> {
     crons::Entity::find_by_id(id).one(cx.db.read()).await.unwrap()
 }
 
+async fn on_server(cx: &Cx) -> String {
+    let tx = cx.db.begin_write().await.unwrap();
+    let row = crons::Model {
+        id: "cron_server".to_owned(),
+        service_id: None,
+        server_id: Some(LOCAL_SERVER.to_owned()),
+        name: "Tidy".to_owned(),
+        schedule: "0 3 * * *".to_owned(),
+        time_zone: "UTC".to_owned(),
+        command: "true".to_owned(),
+        run_if_missed: false,
+        enabled: true,
+        part: None,
+        overlap: false,
+        limit_minutes: 60,
+        next_at: None,
+    };
+    crons::Entity::insert(row.into_active_model()).exec_without_returning(&*tx).await.unwrap();
+    tx.commit().await.unwrap();
+    "cron_server".to_owned()
+}
+
 async fn runs(cx: &Cx) -> Vec<cron_runs::Model> {
     cron_runs::Entity::find().all(cx.db.read()).await.unwrap()
 }
@@ -211,8 +233,9 @@ async fn only_the_owner_of_the_first_team_runs_commands_on_a_server() {
         let refused = run(&cx, &other.owner, new()).await;
         assert!(matches!(refused, Err(Error::NotFound { .. })), "{refused:?}");
 
-        let (made, _) = done(run(&cx, &team.owner, new()).await);
-        let id = &made.id;
+        // Switched off for now, also for the Owner. This row stands for one from later.
+        assert!(matches!(run(&cx, &team.owner, new()).await, Err(Error::NotBuiltYet)));
+        let id = &on_server(&cx).await;
         // An Admin may do this in services. Those actions must not reach a job on a server.
         for refused in [
             run(&cx, &team.admin, RunCron::new(id)).await,
@@ -228,16 +251,15 @@ async fn only_the_owner_of_the_first_team_runs_commands_on_a_server() {
         ] {
             assert!(matches!(refused, Err(Error::Forbidden { .. })), "{refused:?}");
         }
-        done(run(&cx, &team.owner, RunServerCron::new(id)).await);
-        let before = find(&cx, id).await;
-        let (_, event) = done(run(&cx, &team.owner, DeleteServerCron::new(id)).await);
-        undo(&cx, &team.owner, &event).await.unwrap();
-        assert_eq!(find(&cx, id).await, before);
-        let part = CronSpec { part: Some("web".into()), ..hourly() };
-        let result = run(&cx, &team.owner, CreateServerCron::new(LOCAL_SERVER, part)).await;
-        assert_eq!(field(result), "part");
-        let result = run(&cx, &team.owner, CreateServerCron::new("srv_none", hourly())).await;
-        assert!(matches!(result, Err(Error::NotFound { .. })));
+        for off in [
+            run(&cx, &team.owner, RunServerCron::new(id)).await,
+            run(&cx, &team.owner, ChangeServerCron::new(id)).await,
+        ] {
+            assert!(matches!(off, Err(Error::NotBuiltYet)), "{off:?}");
+        }
+        assert!(runs(&cx).await.is_empty());
+        done(run(&cx, &team.owner, DeleteServerCron::new(id)).await);
+        assert_eq!(find(&cx, id).await, None);
     })
     .await;
 }
