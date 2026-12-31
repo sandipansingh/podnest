@@ -854,6 +854,50 @@
               "method"
             ],
             "type": "object"
+          },
+          {
+            "properties": {
+              "method": {
+                "enum": [
+                  "nixpacks"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "method"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Heroku's buildpacks.",
+            "properties": {
+              "method": {
+                "enum": [
+                  "heroku"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "method"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Paketo's buildpacks.",
+            "properties": {
+              "method": {
+                "enum": [
+                  "paketo"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "method"
+            ],
+            "type": "object"
           }
         ]
       },
