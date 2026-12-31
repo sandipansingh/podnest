@@ -14,7 +14,6 @@ services:
       - cryptpad-data:/cryptpad/data
       - cryptpad-datastore:/cryptpad/datastore
       - cryptpad-config:/cryptpad/config
-    restart: unless-stopped
   cryptpad:
     image: cryptpad/cryptpad:version-2026.10.2
     restart: unless-stopped

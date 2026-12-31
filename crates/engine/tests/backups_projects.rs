@@ -1,0 +1,461 @@
+//! The volumes of apps and Compose projects, backed up and restored. They need Docker.
+
+mod world;
+
+use podnest_actions::areas::{
+    backups::{CreateBackup, CreateStore, Fields, PODNEST, RestoreData, VerifyBackup},
+    compose::{ChangeCompose, CreateCompose, Stack, StartCompose, StopCompose},
+    deploys::{CreateDeploy, StartApp, StopApp},
+    volumes::CreateVolume,
+};
+use podnest_core::Secret;
+use podnest_db::{
+    entities::{backups, jobs},
+    kinds::{BackupReason, BackupState, JobKind, JobState, StoreKind},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        QueryOrder, sea_query::Expr,
+    },
+    testing::both,
+};
+use podnest_engine::{backups::Backups, compose, repair::repair};
+use serde_json::json;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+    time::{Duration, sleep},
+};
+use tokio_util::sync::CancellationToken;
+use world::{World, docker, run, runs};
+
+/// A real database, and a program that writes files.
+const SHOP: &str = r#"
+services:
+  web:
+    image: busybox:1.37
+    init: true
+    command: httpd -f -h /files
+    expose: [80]
+    volumes: [ "files:/files" ]
+  db:
+    image: postgres:17-alpine
+    environment: { POSTGRES_PASSWORD: secret }
+    volumes: [ "data:/var/lib/postgresql/data" ]
+    healthcheck: { test: pg_isready -h 127.0.0.1 -U postgres, interval: 1s, retries: 60 }
+volumes: { data: {}, files: {} }
+"#;
+
+struct Shop<'a> {
+    world: &'a World,
+    id: String,
+    store: String,
+    places: tempfile::TempDir,
+}
+
+impl<'a> Shop<'a> {
+    async fn new(world: &'a World) -> Self {
+        let mut stack = Stack::new(SHOP);
+        stack.web = Vec::new();
+        let places = tempfile::tempdir().unwrap();
+        let folder = Secret::from(places.path().to_str().unwrap());
+        let settings = Fields::from([("folder".into(), Some(folder))]);
+        let team = world.team.id.clone();
+        let new = CreateStore::new(team, StoreKind::Local, "places".into(), settings);
+        let store = world.act(new).await.id;
+        let id = world.act(CreateCompose::new(&world.environment, "shop", stack)).await.id;
+        let shop = Self { world, id, store, places };
+        shop.deploy().await;
+        shop
+    }
+
+    async fn deploy(&self) {
+        self.world.remember_images(&self.id);
+        let id = self.world.act(CreateDeploy::new(&self.id, None)).await.id;
+        self.world.finish().await;
+        let deploy = self.world.deploy(&id).await;
+        assert_eq!(deploy.reason, None);
+    }
+
+    fn sh(&self, name: &str, script: &str) -> String {
+        docker(&["exec", &format!("{}-{name}", self.id), "sh", "-c", script])
+    }
+
+    fn write(&self, text: &str) {
+        self.sh("web", &format!("echo {text} > /files/page"));
+        self.ready();
+        let sql = "psql -U postgres -c";
+        self.sh("db", &format!("{sql} 'CREATE TABLE IF NOT EXISTS t (v text)'"));
+        self.sh(
+            "db",
+            &format!(
+                "{sql} \"DELETE FROM t\" {sql_c} \"INSERT INTO t VALUES ('{text}')\"",
+                sql_c = "-c"
+            ),
+        );
+    }
+
+    fn ready(&self) {
+        self.sh("db", "until pg_isready -h 127.0.0.1 -U postgres; do sleep 0.2; done");
+    }
+
+    fn holds(&self, text: &str) {
+        self.ready();
+        assert_eq!(self.sh("web", "cat /files/page"), text);
+        assert_eq!(self.sh("db", "psql -U postgres -Atc 'SELECT v FROM t'"), text);
+    }
+
+    async fn rows(&self) -> Vec<backups::Model> {
+        let rows = backups::Entity::find().order_by_asc(backups::Column::Id);
+        rows.all(self.world.cx.db.read()).await.unwrap()
+    }
+
+    async fn backup(&self) -> backups::Model {
+        self.world.act(CreateBackup::new(&self.id, &self.store).offline(true)).await;
+        self.world.finish().await;
+        self.rows().await.pop().unwrap()
+    }
+
+    /// Returns what is wrong with a backup.
+    async fn check(&self, id: &str) -> Option<String> {
+        self.world.act(VerifyBackup { id: id.to_owned() }).await;
+        self.world.finish().await;
+        assert_eq!(runs(&format!("check-{id}")), None);
+        let row = backups::Entity::find_by_id(id).one(self.world.cx.db.read()).await;
+        let row = row.unwrap().unwrap();
+        assert!(row.verified_at.is_some(), "the check could not be done");
+        row.verify_result
+    }
+
+    /// Lets no job of this kind run.
+    async fn forget_jobs(&self, kind: JobKind) {
+        let tx = self.world.cx.db.begin_write().await.unwrap();
+        let jobs = jobs::Entity::delete_many().filter(jobs::Column::Kind.eq(kind));
+        jobs.exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// A place for backups that never takes a file.
+    async fn slow_place(&self) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/backups", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut open = Vec::new();
+            while let Ok((mut connection, _)) = listener.accept().await {
+                let mut start = vec![0; 1024];
+                let read = connection.read(&mut start).await.unwrap();
+                let start = String::from_utf8_lossy(&start[..read]).into_owned();
+                let mut words = start.split(' ');
+                let (method, path) = (words.next().unwrap(), words.next().unwrap());
+                if method != "PUT" {
+                    // Every folder is there.
+                    let text = format!(
+                        r#"<multistatus xmlns="DAV:"><response><href>{path}</href><propstat><prop>
+                        <resourcetype><collection/></resourcetype></prop></propstat></response>
+                        </multistatus>"#
+                    );
+                    let head = "HTTP/1.1 207 Multi-Status\r\nconnection: close";
+                    let answer = format!("{head}\r\ncontent-length: {}\r\n\r\n{text}", text.len());
+                    connection.write_all(answer.as_bytes()).await.unwrap();
+                }
+                open.push(connection);
+            }
+        });
+        let settings = [("url", &*url), ("username", "me"), ("password", "secret")];
+        let settings = settings.map(|(name, value)| (name.into(), Some(Secret::from(value))));
+        let team = self.world.team.id.clone();
+        let new = CreateStore::new(team, StoreKind::Webdav, "slow".into(), settings.into());
+        self.world.act(new).await.id
+    }
+
+    /// Returns why it failed.
+    async fn restore(&self, id: &str) -> Option<String> {
+        self.world.act(RestoreData::new(id, false)).await;
+        self.world.finish().await;
+        let jobs = jobs::Entity::find()
+            .filter(jobs::Column::Kind.eq(JobKind::Restore))
+            .order_by_desc(jobs::Column::Id);
+        let job = jobs.one(self.world.cx.db.read()).await.unwrap().unwrap();
+        assert_eq!(job.state == JobState::Failed, job.error.is_some());
+        job.error
+    }
+}
+
+#[test]
+fn a_project_gets_its_files_and_its_database_back() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let shop = Shop::new(&world).await;
+        shop.write("first");
+        // Everything that is easily lost on the way.
+        shop.sh(
+            "web",
+            "cd /files; mkdir -p 'a folder/deep'; echo x > 'a folder/deep/ü'; \
+             chown 999:33 'a folder/deep/ü'; chmod 4640 'a folder/deep/ü'; touch -d '2020-01-02' old; \
+             ln -s ../nowhere link; ln page same; mkdir closed; chmod 700 closed; chown 5:6 closed; \
+             ln -sf /files/socket /dev/log; syslogd; \
+             sleep 1; test -S socket",
+        );
+        let list = "cd /files; find . ! -type s | sort | xargs -d '\\n' stat -c '%n %u:%g %a %h %N'; \
+                    stat -c %Y old";
+        let before = shop.sh("web", list);
+
+        let made = shop.backup().await;
+        assert_eq!(made.state, BackupState::Done);
+        assert!(made.location.as_ref().unwrap().starts_with("shop/"));
+        let file = std::fs::read(shop.places.path().join(made.location.as_ref().unwrap())).unwrap();
+        assert!(!file.windows(9).any(|part| part == b"PG_VERSIO"), "it is not encrypted");
+        // It runs again by itself.
+        shop.holds("first");
+        assert_eq!(runs(&format!("backup-{}", shop.id)), None);
+
+        // A check reads all of it, and never touches the project.
+        assert_eq!(shop.check(&made.id).await, None);
+        shop.holds("first");
+
+        // A volume that is newer than the backup is left alone.
+        let mut change = ChangeCompose::new(&shop.id);
+        let more = SHOP
+            .replace("\"files:/files\"", "\"files:/files\", \"newer:/newer\"")
+            .replace("files: {}", "files: {}, newer: {}");
+        change.compose = Some(more.into());
+        world.act(change).await;
+        shop.deploy().await;
+        shop.write("second");
+        shop.sh(
+            "web",
+            "echo kept > /newer/x; echo gone > /files/later; rm '/files/a folder/deep/ü'",
+        );
+
+        assert_eq!(shop.restore(&made.id).await, None);
+        shop.holds("first");
+        assert_eq!(shop.sh("web", list), before);
+        assert_eq!(shop.sh("web", "cat /newer/x"), "kept");
+
+        // The data from right before can come back too.
+        let copy = shop.rows().await.pop().unwrap();
+        assert_eq!((copy.reason, copy.state), (BackupReason::BeforeRestore, BackupState::Done));
+        assert_eq!(shop.restore(&copy.id).await, None);
+        shop.holds("second");
+        assert_eq!(shop.sh("web", "cat /files/later"), "gone");
+    }));
+}
+
+#[test]
+fn a_project_never_stays_down_because_of_a_backup() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world).await;
+        shop.write("first");
+        let good = shop.backup().await;
+        shop.write("second");
+
+        // A file that opens, but holds something else.
+        world.act(CreateBackup::new(PODNEST, &shop.store)).await;
+        world.finish().await;
+        let other = shop.rows().await.pop().unwrap();
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let mut row = other.clone().into_active_model();
+        row.service_id = Set(Some(shop.id.clone()));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let wrong = "This backup does not hold the files of volumes.";
+        assert_eq!(shop.check(&other.id).await.as_deref(), Some(wrong));
+        let error = shop.restore(&other.id).await.unwrap();
+        assert!(error.contains(wrong), "{error}");
+        shop.holds("second");
+
+        // The place for backups is away.
+        let away = shop.places.path().with_extension("away");
+        std::fs::rename(shop.places.path(), &away).unwrap();
+        assert_eq!(shop.backup().await.state, BackupState::Failed);
+        shop.holds("second");
+        let error = shop.restore(&good.id).await.unwrap();
+        assert!(error.contains("nothing was changed"), "{error}");
+        shop.holds("second");
+        std::fs::rename(&away, shop.places.path()).unwrap();
+
+        // Nobody knows how long a place for backups takes.
+        let slow = shop.slow_place().await;
+        world.act(CreateBackup::new(&shop.id, &slow).offline(true)).await;
+        shop.forget_jobs(JobKind::Backup).await;
+        let late = shop.rows().await.pop().unwrap();
+        let backups = Backups::new(&world.engine).resting_at_most(Duration::from_secs(3));
+        let stop = CancellationToken::new();
+        let error = backups.make(&late.id, &stop).await.unwrap_err().public_message();
+        assert!(error.contains("too slow"), "{error}");
+        assert_eq!(shop.rows().await.pop().unwrap().state, BackupState::Failed);
+        world.finish().await;
+        shop.holds("second");
+
+        // Neither the backup nor the data from before can be put back, so its files may be half.
+        let bad = Some(&*other.id);
+        let backups = Backups::new(&world.engine);
+        let error = backups.restore(&other.id, bad, None, true, &stop).await.unwrap_err();
+        let error = error.public_message();
+        assert!(error.contains("It stays stopped"), "{error}");
+        world.finish().await;
+        compose::repair(&world.engine).await.unwrap();
+        assert_eq!(runs(&format!("{}-web", shop.id)), None);
+        world.act(StartCompose { id: shop.id.clone() }).await;
+        world.finish().await;
+        shop.holds("second");
+
+        // engine was killed in the middle, so its helper is still there and the project is down.
+        let web = format!("{}-web", shop.id);
+        let helper = format!("backup-{}", shop.id);
+        docker(&["rm", "-f", &web]);
+        let label = |name: &str, value: &str| format!("--label=dev.podnest.{name}={value}");
+        let environment = label("environment", &world.environment);
+        let of = [label("managed", "true"), label("service", &shop.id), label("compose", "backup")];
+        let [managed, service, compose] = &of;
+        docker(&[
+            "run",
+            "-d",
+            "--name",
+            &helper,
+            managed,
+            service,
+            compose,
+            &environment,
+            "busybox:1.37",
+            "sleep",
+            "99",
+        ]);
+        compose::repair(&world.engine).await.unwrap();
+        shop.holds("second");
+        assert_eq!(runs(&helper), None);
+
+        // One that a person stopped is backed up and restored too, and stays stopped.
+        world.act(StopCompose { id: shop.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(shop.backup().await.state, BackupState::Done);
+        assert_eq!(shop.restore(&good.id).await, None);
+        compose::repair(&world.engine).await.unwrap();
+        assert_eq!((runs(&web), runs(&helper)), (None, None));
+    });
+}
+
+/// The file in the folder that stays.
+fn inside(deploy: &str, script: &str) -> String {
+    docker(&["exec", deploy, "sh", "-c", &format!("cd /srv/uploads; {script}")])
+}
+
+#[test]
+fn an_app_gets_its_files_back_and_nothing_starts_it_meanwhile() {
+    run(both(|db| async move {
+        let mut world = World::on(db).await;
+        let places = tempfile::tempdir().unwrap();
+        let folder = Secret::from(places.path().to_str().unwrap());
+        let settings = Fields::from([("folder".into(), Some(folder))]);
+        let team = world.team.id.clone();
+        let store = CreateStore::new(team, StoreKind::Local, "places".into(), settings);
+        let store = world.act(store).await.id;
+        let newest = async |world: &World| {
+            let rows = backups::Entity::find().order_by_desc(backups::Column::Id);
+            rows.one(world.cx.db.read()).await.unwrap().unwrap()
+        };
+
+        let app = world.app("photos").await;
+        let id = app.id.clone();
+        world.act(CreateVolume::new(&id, "Uploads", "/srv/uploads")).await;
+        app.push_text("version one");
+        let one = app.deploy().await.id;
+        inside(&one, "echo cat > picture");
+        world.act(CreateBackup::new(&id, &store).offline(true)).await;
+        world.finish().await;
+        let made = newest(&world).await;
+        assert_eq!(made.state, BackupState::Done);
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+
+        inside(&one, "echo dog > picture; echo x > later");
+        world.act(RestoreData::new(&made.id, false)).await;
+        world.finish().await;
+        assert_eq!(inside(&one, "ls; cat picture"), "picture\ncat");
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+        world.act(VerifyBackup { id: made.id.clone() }).await;
+        world.finish().await;
+        let row = backups::Entity::find_by_id(&made.id).one(world.cx.db.read()).await;
+        let row = row.unwrap().unwrap();
+        assert_eq!((row.verified_at.is_some(), row.verify_result), (true, None));
+
+        // While its files are copied, neither repair nor a deploy starts it. The deploy waits longer
+        // than an app may take to answer, and goes on afterwards.
+        let copying = compose::lock(&id).await;
+        docker(&["stop", "-t", "0", &one]);
+        repair(&world.engine).await.unwrap();
+        assert_eq!(runs(&one), Some(false));
+        app.push_text("version two");
+        app.set("health_timeout_seconds", json!(2)).await;
+        let two = app.queue().await;
+        let wait = async {
+            sleep(Duration::from_secs(20)).await;
+            assert_eq!((runs(&one), runs(&two)), (Some(false), None));
+            drop(copying);
+        };
+        tokio::join!(world.finish(), wait);
+        assert_eq!(world.deploy(&two).await.reason, None);
+        assert_eq!(app.visit("/").await, (200, "version two".into()));
+
+        // engine ends in the middle of a copy. The next one starts the app.
+        docker(&["stop", "-t", "0", &two]);
+        world.restart_engine();
+        repair(&world.engine).await.unwrap();
+        assert_eq!(runs(&two), Some(true));
+        assert_eq!(inside(&two, "cat picture"), "cat");
+
+        // engine ends in the middle of a restore, so the files may be half. Nothing starts the app
+        // before the restore has gone on.
+        inside(&two, "echo dog > picture");
+        world.act(RestoreData::new(&made.id, false)).await;
+        docker(&["stop", "-t", "0", &two]);
+        let tx = world.cx.db.begin_write().await.unwrap();
+        jobs::Entity::update_many()
+            .col_expr(jobs::Column::Tries, Expr::value(1))
+            .filter(jobs::Column::Kind.eq(JobKind::Restore))
+            .filter(jobs::Column::State.eq(JobState::Waiting))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        repair(&world.engine).await.unwrap();
+        assert_eq!(runs(&two), Some(false));
+        world.finish().await;
+        assert_eq!(inside(&two, "cat picture"), "cat");
+
+        // engine crashed twice in a restore, so nobody goes on with it. The files may be half.
+        world.act(RestoreData::new(&made.id, false)).await;
+        docker(&["stop", "-t", "0", &two]);
+        let given_up = "It was interrupted twice, so it was stopped.";
+        let tx = world.cx.db.begin_write().await.unwrap();
+        jobs::Entity::update_many()
+            .col_expr(jobs::Column::State, Expr::value(JobState::Failed))
+            .col_expr(jobs::Column::Error, Expr::value(given_up))
+            .filter(jobs::Column::Kind.eq(JobKind::Restore))
+            .filter(jobs::Column::State.eq(JobState::Waiting))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        repair(&world.engine).await.unwrap();
+        assert_eq!(runs(&two), Some(false));
+        Backups::new(&world.engine).tidy().await.unwrap();
+        world.finish().await;
+        repair(&world.engine).await.unwrap();
+        assert_eq!(runs(&two), Some(false));
+        let job = jobs::Entity::find().filter(jobs::Column::Error.starts_with(given_up));
+        let error = job.one(world.cx.db.read()).await.unwrap().unwrap().error.unwrap();
+        assert!(error.contains("restore that one. It stays stopped"), "{error}");
+        world.act(StartApp { id: id.clone() }).await;
+        world.finish().await;
+        assert_eq!(runs(&two), Some(true));
+
+        // One that a person stopped stays so.
+        world.act(StopApp { id: id.clone() }).await;
+        world.finish().await;
+        world.act(CreateBackup::new(&id, &store).offline(true)).await;
+        world.finish().await;
+        assert_eq!(newest(&world).await.state, BackupState::Done);
+        repair(&world.engine).await.unwrap();
+        assert_eq!(runs(&two), Some(false));
+    }));
+}

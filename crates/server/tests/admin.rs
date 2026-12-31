@@ -9,6 +9,8 @@ use std::{
 use podnest_actions::{
     Actor, Cx, LOCAL_SERVER,
     areas::{
+        projects::CreateProject,
+        services::CreateService,
         system::ChangeEmail,
         tunnel::{Login, SwitchTunnelOn, wanted},
     },
@@ -20,13 +22,16 @@ use podnest_api::routes::auth::password::check_password;
 use podnest_core::{SecretBox, new_id};
 use podnest_db::{
     Db,
-    entities::{audit_events, passkeys, sessions, users},
+    entities::{audit_events, domains, environments, passkeys, services, sessions, users},
+    kinds::ServiceKind,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, PaginatorTrait,
         QueryOrder,
     },
     testing::both_urls,
+    values::Json,
 };
+use serde_json::json;
 
 const OWNER: &str = "role_owner@team.example";
 const MEMBER: &str = "role_member@team.example";
@@ -254,6 +259,47 @@ async fn it_switches_a_lost_tunnel_off() {
         assert!(!done.text.contains(token));
         assert!(wanted(&install.cx).await.unwrap().is_none());
         assert_eq!(first_broken_record(&install.cx.db).await.unwrap(), None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn it_finds_apps_whose_domain_podnest_wants_for_itself() {
+    both_urls(|url| async move {
+        let install = Install::new(url).await;
+        let (cx, owner) = (&install.cx, &install.team.owner);
+        run(cx, owner, CreateProject::new(&install.team.id, "Shop")).await.unwrap();
+        let environment = environments::Entity::find().one(cx.db.read()).await.unwrap().unwrap();
+        let app = CreateService::new(environment.id, ServiceKind::App, "Shop");
+        run(cx, owner, app).await.unwrap();
+        let app = services::Entity::find().one(cx.db.read()).await.unwrap().unwrap();
+        let tx = cx.db.begin_write().await.unwrap();
+        domains::Entity::insert(domains::ActiveModel {
+            id: Set(new_id("dom")),
+            service_id: Set(app.id),
+            host: Set("shop.example.com".to_owned()),
+            path: Set("/".to_owned()),
+            headers: Set(Json(json!({}))),
+            access_rules: Set(Json(json!({}))),
+            status: Set("live".to_owned()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        for (dashboard, apps, free) in [
+            ("deploy.example.com", "apps.example.com", true),
+            ("shop.example.com", "apps.example.com", false),
+            ("deploy.example.net", "example.com", false),
+            ("deploy.example.net", "shop.example.com", false),
+            ("deploy.example.net", "hop.example.com", true),
+        ] {
+            let done = install.admin(&["check-domains", dashboard, apps], "");
+            assert_eq!(done.ok, free, "{dashboard} {apps}: {}", done.text);
+            assert_eq!(done.text.contains("shop.example.com"), !free, "{}", done.text);
+        }
     })
     .await;
 }

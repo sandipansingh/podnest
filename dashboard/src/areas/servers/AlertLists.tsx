@@ -39,7 +39,7 @@ export function OpenAlerts({ server_id }: Props) {
               {items.map((alert) => (
                 <li
                   key={alert.id}
-                  className="relative flex items-center gap-3 px-5 py-4 has-[a]:hover:bg-failed-bg/40"
+                  className="group relative flex items-center gap-3 px-5 py-4 has-[a]:hover:bg-failed-bg/40"
                 >
                   <StateIcon look="failed" size={18} />
                   <p className="min-w-0 flex-1 font-medium wrap-anywhere">
@@ -52,7 +52,10 @@ export function OpenAlerts({ server_id }: Props) {
                     {ago(alert.opened_at, now)}
                   </span>
                   {subjects.has(subjectOf(alert)) && (
-                    <ChevronRight size={16} className="shrink-0 text-muted" />
+                    <ChevronRight
+                      size={16}
+                      className="shrink-0 text-muted transition-transform group-hover:translate-x-0.5"
+                    />
                   )}
                 </li>
               ))}

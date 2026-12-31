@@ -74,6 +74,21 @@ async fn a_new_folder_becomes_a_live_app() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_app_is_not_called_live() {
+    let server = ready_server().await;
+    let mut stopped = app("svc_1", "shop");
+    stopped["stopped"] = json!(true);
+    server.on("GET /services/svc_1", 200, stopped);
+    server.on("GET /deploys/dep_1", 200, deploy("ready", true));
+    let folder = tempfile::tempdir().unwrap();
+    link(&server, folder.path());
+    write(folder.path(), "index.html", "hello");
+    let out = server.run(folder.path(), &["up"]).await.ok();
+    assert!(out.contains("shop is stopped") && out.contains("podnest start"), "{out}");
+    assert!(!out.contains("Live:"), "{out}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_new_folder_is_not_deployed_without_asking() {
     let server = ready_server().await;
     server.list("GET /projects", json!([]));

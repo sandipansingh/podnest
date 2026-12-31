@@ -15,6 +15,9 @@ the server. Podnest does not install them, and says which one is missing.
 Open the app's **Settings**. Under **Graphics cards**, enter how many the app needs and choose **Save
 graphics cards**. The app gets them from its next deploy. `0` takes them away.
 
+Only apps of the team that owns the server can use its cards. On a server for everybody, that is the
+first team.
+
 Apps can share a card, and then they share its memory without a limit. Previews of pull requests never
 get a card. Compose projects cannot ask for one here.
 

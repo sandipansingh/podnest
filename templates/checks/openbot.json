@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "0.87.0",
+  "checked_at": "2026-12-31T07:55:07.930Z",
+  "seconds": 20,
+  "reason": "did not start: opening seccomp profile (../files/seccomp.json) failed: open /tmp/files/seccomp.json: no such file or directory"
+}

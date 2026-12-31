@@ -4,7 +4,9 @@ use axum::{
 };
 use podnest_actions::{
     Ref,
-    areas::backups::{ChangePlan, CreatePlan, DeletePlan, PODNEST, PlanEdit, Schedule, Thing},
+    areas::backups::{
+        ChangePlan, CreatePlan, DeletePlan, PODNEST, PlanEdit, Schedule, Thing, goes_offline,
+    },
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
@@ -141,6 +143,7 @@ async fn create_plan(
     Query(plan): Query<PlanOnly>,
     Body(new): Body<NewBackupPlan>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let offline = goes_offline(state.cx.db.read(), &new.service_id).await?;
     let action = CreatePlan::new(
         new.service_id,
         new.store_id,
@@ -148,7 +151,8 @@ async fn create_plan(
         new.time_zone,
         new.keep_count,
         new.keep_days,
-    );
+    )
+    .offline(offline);
     caller.change(&state, plan, action).await
 }
 

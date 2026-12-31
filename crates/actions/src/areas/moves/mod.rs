@@ -1,17 +1,20 @@
-//! Moving an app to another server. The work itself is the job `move` in `engine`.
+//! Moving an app, database or Compose project to another server. The work itself is the job `move` in `engine`.
 
 use async_trait::async_trait;
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
     entities::{deploys, jobs, servers, service_servers, services, settings, volumes},
-    kinds::{JobState, ServiceKind},
+    kinds::{JobState, ServiceKind, VolumeKind},
     queue::{self, JobKind, NewJob},
-    sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
+    sea_orm::{
+        ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+    },
     values::Json,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use utoipa::ToSchema;
 
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
@@ -20,6 +23,7 @@ use crate::{
         deploys::{RUNNING, is_stopped, switch_group},
         servers::{OFFLINE, WAITING},
         services::Found,
+        templates::TemplateSettings,
     },
     register_action,
 };
@@ -30,7 +34,7 @@ pub const HANDLER: &str = "move";
 
 /// A server that an app has left, and which still serves it for a while: visitors come there until
 /// everybody knows the new address.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Left {
     pub server_id: String,
     /// The version that runs there.
@@ -38,6 +42,9 @@ pub struct Left {
     pub until_ms: i64,
     /// The earlier versions, whose images are only there.
     pub earlier: Vec<String>,
+    /// It is a copy of the data of a service, which does not run there. Nobody is sent to it.
+    #[serde(default)]
+    pub data: bool,
 }
 
 /// The rows in `settings` end with the ID of the service, so emptying the bin removes them.
@@ -100,6 +107,71 @@ pub async fn is_moving(db: &impl ConnectionTrait, service_id: &str) -> Result<bo
     Ok(open.iter().any(|job| job.payload.0["handler"] == HANDLER))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MoveState {
+    Moving,
+    /// It still runs on the server where it was.
+    Failed,
+}
+
+/// How the last move of a service went. All of it is null if there was none, or it worked.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct LastMove {
+    pub state: Option<MoveState>,
+    /// Where it goes, or should have gone
+    pub server_id: Option<String>,
+    /// Why it failed
+    pub error: Option<String>,
+}
+
+pub async fn last_move(db: &impl ConnectionTrait, service_id: &str) -> Result<LastMove> {
+    let jobs = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.eq(switch_group(service_id)))
+        // IDs sort by time.
+        .order_by_desc(jobs::Column::Id)
+        .all(db)
+        .await?;
+    let Some(job) = jobs.into_iter().find(|job| job.payload.0["handler"] == HANDLER) else {
+        return Ok(LastMove::default());
+    };
+    let state = match job.state {
+        JobState::Waiting | JobState::Running => MoveState::Moving,
+        JobState::Failed => MoveState::Failed,
+        JobState::Done | JobState::Canceled => return Ok(LastMove::default()),
+    };
+    let server_id = job.payload.0["server_id"].as_str().map(str::to_owned);
+    // A job that waits for its next try still has the reason of the last one.
+    let error = job.error.filter(|_| state == MoveState::Failed);
+    Ok(LastMove { state: Some(state), server_id, error })
+}
+
+/// An app can have the folder of a database that is a file, such as SQLite. Then both must stay on one
+/// server, or the app would go on writing into the old copy.
+pub async fn refuse_shared(db: &impl ConnectionTrait, service_id: &str) -> Result<()> {
+    let folders = || {
+        volumes::Entity::find()
+            .filter(volumes::Column::Kind.eq(VolumeKind::Database))
+            .filter(volumes::Column::DeletedAt.is_null())
+    };
+    let its_own = folders().filter(volumes::Column::ServiceId.eq(service_id));
+    if its_own.one(db).await?.is_some() {
+        return Err(Error::conflict(
+            "It has the folder of a database, which is a file on this server. Take the folder away \
+             first, under Volumes.",
+        ));
+    }
+    // In such a row, this is the ID of the service that has the data.
+    let of_others = folders().filter(volumes::Column::MarkerId.eq(service_id));
+    if of_others.one(db).await?.is_some() {
+        return Err(Error::conflict(
+            "Other apps have the folder of this database on this server. Take it away \
+             from them and restart them first.",
+        ));
+    }
+    Ok(())
+}
+
 /// Moves an app to another server. It changes nothing until the app runs and answers there.
 #[derive(Serialize, Deserialize)]
 pub struct MoveService {
@@ -119,6 +191,11 @@ impl MoveService {
 
 register_action!(MoveService);
 
+/// Podnest's own server is called "This server" at first.
+fn in_a_sentence(name: &str) -> &str {
+    if name == "This server" { "this server" } else { name }
+}
+
 #[async_trait]
 impl Action for MoveService {
     const NAME: &'static str = "services.move";
@@ -130,31 +207,50 @@ impl Action for MoveService {
         Ok(Found::find_active(&**tx, &self.id).await?.target())
     }
 
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let found = Found::find_active(&**tx, &self.id).await?;
+        let database = found.service.kind == ServiceKind::Database;
+        Ok(database.then(|| ("databases.update".to_owned(), found.target())).into_iter().collect())
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let Found { service, place } = Found::find_active(&**tx, &self.id).await?;
-        if service.kind != ServiceKind::App {
-            return Err(Error::NotBuiltYet);
-        }
+        let is_app = service.kind == ServiceKind::App;
         refuse_while_going_back(&**tx, &service.id).await?;
+        refuse_shared(&**tx, &service.id).await?;
         if self.old_server_hours > 168 {
             return Err(Error::invalid("old_server_hours", "It may be at most 168, a week."));
         }
-        let has_data = volumes::Entity::find().filter(volumes::Column::ServiceId.eq(&service.id));
-        if has_data.one(&**tx).await?.is_some() {
-            return Err(Error::conflict("This app keeps data in a volume, so it cannot move yet."));
+        if service.settings.0["server_folders"].as_array().is_some_and(|all| !all.is_empty()) {
+            return Err(Error::conflict(
+                "This project uses folders of its server, which cannot move with it.",
+            ));
+        }
+        // Also those in the bin, because someone may want them back.
+        let volumes = volumes::Entity::find().filter(volumes::Column::ServiceId.eq(&service.id));
+        let has_data = !is_app || volumes.one(&**tx).await?.is_some();
+        if service.kind == ServiceKind::Template && TemplateSettings::of(&service)?.update.is_some()
+        {
+            return Err(Error::conflict("Its last update is not finished. Wait until it is."));
         }
         let to = servers::Entity::find_by_id(&self.server_id).one(&**tx).await?;
         let to = to
             .filter(|to| to.team_id.as_ref().is_none_or(|team| *team == place.project.team_id))
             .ok_or_else(|| Error::not_found("server"))?;
         if to.id == service.server_id {
-            return Err(Error::conflict(format!("This app is already on {}.", to.name)));
+            return Err(Error::conflict(format!(
+                "This app is already on {}.",
+                in_a_sentence(&to.name)
+            )));
         }
         let from = servers::Entity::find_by_id(&service.server_id).one(&**tx).await?;
         let from = from.ok_or_else(|| Error::not_found("server"))?;
         for server in [&from, &to] {
             if [WAITING, OFFLINE].contains(&&*server.status) {
-                return Err(Error::conflict(format!("Podnest cannot reach {} now.", server.name)));
+                return Err(Error::conflict(format!(
+                    "Podnest cannot reach {} now.",
+                    in_a_sentence(&server.name)
+                )));
             }
         }
         let spread = service_servers::Column::ServiceId.eq(&service.id);
@@ -172,29 +268,49 @@ impl Action for MoveService {
         if is_moving(&**tx, &service.id).await? {
             return Err(Error::conflict("This app is already moving."));
         }
+        // The changes of a database have its own ID as their group.
+        let open = jobs::Entity::find()
+            .filter(jobs::Column::GroupKey.eq(&service.id))
+            .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));
+        if open.one(&**tx).await?.is_some() {
+            return Err(Error::conflict("Wait until its last change or backup is done."));
+        }
 
-        let mut warnings = vec![
-            format!(
-                "Its addresses must lead to {}{}.",
-                to.name,
-                to.host.as_ref().map(|host| format!(" ({host})")).unwrap_or_default(),
-            ),
-            match self.old_server_hours {
-                0 => format!("Visitors who still come to {} find nothing.", from.name),
-                hours => format!(
-                    "For {hours} more hours it runs on both servers, because some visitors still \
-                     come to {}. There it keeps today's version. If it also does work in the \
-                     background, both do it.",
+        let (from_name, to_name) = (in_a_sentence(&from.name), in_a_sentence(&to.name));
+        let mut warnings = vec![format!(
+            "Its addresses must lead to {to_name}{}.",
+            to.host.as_ref().map(|host| format!(" ({host})")).unwrap_or_default(),
+        )];
+        let hours = self.old_server_hours;
+        warnings.extend(match (has_data, hours) {
+            (false, 0) => vec![format!("Visitors who still come to {from_name} find nothing.")],
+            (false, _) => vec![format!(
+                "For {hours} more hours it runs on both servers, because some visitors still come \
+                 to {from_name}. There it keeps today's version. If it also does work in the \
+                 background, both do it."
+            )],
+            (true, _) => vec![
+                "It stops while its data is copied and compared. With a lot of data, that can take \
+                 hours."
+                    .into(),
+                format!(
+                    "{} keeps a copy of the data as it was at the move, for {hours} hours. Then the \
+                     copy is removed.",
                     from.name
                 ),
-            },
-            "Earlier versions stay behind, so you cannot go back to them after the move.".into(),
-        ];
+            ],
+        });
+        warnings.push(if is_app {
+            "Earlier versions stay behind, so you cannot go back to them after the move.".into()
+        } else if service.kind == ServiceKind::Database {
+            "Apps that use it from another server need a public port.".into()
+        } else {
+            "Earlier versions that were built here must be deployed again after the move.".into()
+        });
         if is_stopped(&**tx, &service.id).await? {
             warnings.push(format!(
-                "It is stopped, so Podnest cannot try whether it works on {}. You see that once \
-                 someone starts it.",
-                to.name
+                "It is stopped, so Podnest cannot try whether it works on {to_name}. You see that \
+                 once someone starts it."
             ));
         }
         let neighbors: Vec<String> = services::Entity::find()
@@ -209,8 +325,8 @@ impl Action for MoveService {
             .collect();
         if !neighbors.is_empty() {
             warnings.push(format!(
-                "These stay on {}, and the app can no longer reach them by their names: {}.",
-                from.name,
+                "These stay on {from_name}, and neither side can reach the other by its name any \
+                 more: {}.",
                 neighbors.join(", ")
             ));
         }

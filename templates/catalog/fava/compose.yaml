@@ -11,7 +11,6 @@ services:
         fi
     volumes:
       - fava-data:/bean
-    restart: unless-stopped
   fava:
     image: yegle/fava:v1.30
     restart: unless-stopped

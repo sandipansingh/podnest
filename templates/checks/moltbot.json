@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "2026.1.25",
+  "checked_at": "2026-12-31T07:38:18.144Z",
+  "seconds": 1,
+  "reason": "an image could not be pulled: Error response from daemon: Head \"https://ghcr.io/v2/moltbot/clawdbot/manifests/2026.1.24-1\": denied"
+}

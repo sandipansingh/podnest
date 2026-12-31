@@ -215,7 +215,6 @@ services:
       REGENERATE_APPS_TXT: ${REGENERATE_APPS_TXT:-0}
     volumes:
       - sites:/home/frappe/frappe-bench/sites
-    restart: unless-stopped
   create-site:
     image: ${IMAGE_NAME:-ghcr.io/frappe/lms}:${VERSION:-v2.52.0}
     pull_policy: ${PULL_POLICY:-always}

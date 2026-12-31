@@ -76,14 +76,20 @@ pub fn config(folder: &Path) -> Config {
         engine_socket: folder.join("engine.sock"),
         dashboard_domain: Some("deploy.example.com".to_owned()),
         apps_domain: Some("apps.example.com".to_owned()),
+        tls_internal: true,
         ..Config::default()
     }
 }
 
 impl Web {
     pub fn new(cx: &Cx) -> Self {
+        Self::with_config(cx, |_| ())
+    }
+
+    pub fn with_config(cx: &Cx, change: impl FnOnce(&mut Config)) -> Self {
         let folder = Arc::new(tempfile::tempdir().unwrap());
-        let config = config(folder.path());
+        let mut config = config(folder.path());
+        change(&mut config);
         let engine = EngineClient::new(&config.engine_socket);
         Self { router: app(cx.clone(), engine, &config).0, cx: cx.clone(), folder }
     }
