@@ -3,16 +3,25 @@ import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Version } from '../../api/schema'
 import { Button, Load, Problem } from '../../ui'
+import { Facts, Section } from '../../ui/Card'
 import { Confirm } from '../../ui/changes'
-import { Check } from '../../ui/fields'
+import { useNow } from '../../ui/now'
+import { StateLine } from '../../ui/State'
+import { Status } from '../../ui/Status'
+import { List, Row } from '../../ui/Table'
+import { ago } from '../deploys/words'
 import { useChangeSettings } from './data'
+import { Page } from './Page'
 import { type Asked, progressOf } from './update'
 
 const LATE = 2 * 60_000
 
 /** Which version runs, whether the part that deploys apps is well, and updates. */
-export function Updates({ automatic }: { automatic: boolean | undefined }) {
+export default function Updates() {
   const [asked, setAsked] = useState<Asked>()
+  const [open, setOpen] = useState(false)
+  const can = useCan()
+  const settings = api.useQuery('get', '/settings')
   useEffect(() => {
     if (!asked || asked.late) return
     const timer = setTimeout(() => setAsked({ ...asked, late: true }), LATE)
@@ -28,70 +37,77 @@ export function Updates({ automatic }: { automatic: boolean | undefined }) {
         progressOf(state.data?.update, asked) === 'going' ? 3_000 : false,
     },
   )
+  const now = query.data
+  const progress = progressOf(now?.update, asked)
   return (
-    <Load query={query}>
-      {(now) => (
-        <>
-          <Status now={now} going={progressOf(now.update, asked) === 'going'} />
-          <Now now={now} progress={progressOf(now.update, asked)} asked={setAsked} />
-          {automatic !== undefined && <Automatic on={automatic} />}
-        </>
+    <Page
+      status={now && <Health now={now} going={progress === 'going'} />}
+      actions={
+        now &&
+        can('system.update') && (
+          <Button disabled={progress === 'going'} onClick={() => setOpen(true)}>
+            Update Podnest
+          </Button>
+        )
+      }
+    >
+      <Load query={query}>{(found) => <Now now={found} progress={progress} />}</Load>
+      {settings.data && <Automatic on={settings.data.values['updates.automatic'] === true} />}
+      <Section title="If a new version makes trouble">
+        <List label="Ways back">
+          <Row
+            title="It does not start"
+            about="Podnest goes back to the version before by itself."
+          />
+          <Row
+            title="It starts, but something is wrong"
+            about={
+              <>
+                Run <span className="font-mono text-text">podnest-admin back</span> on the server to
+                get the version before.
+              </>
+            }
+          />
+        </List>
+      </Section>
+      {open && now && (
+        <Ask
+          close={() => setOpen(false)}
+          started={() => {
+            setAsked({ last: now.update?.at ?? 0 })
+            setOpen(false)
+          }}
+        />
       )}
-    </Load>
+    </Page>
   )
 }
 
-function Status({ now, going }: { now: Version; going: boolean }) {
+function Health({ now, going }: { now: Version; going: boolean }) {
+  if (going) return <Status look="building">Updating</Status>
+  if (now.engine.status === 'ok') return <Status look="live">Deploys work</Status>
+  return <Status look="failed">Deploys do not work</Status>
+}
+
+const WORDS = {
+  going: ['building', 'Updating'],
+  done: ['live', 'Done'],
+  failed: ['failed', 'Failed'],
+  late: ['failed', 'Not started'],
+} as const
+
+type NowProps = { now: Version; progress: ReturnType<typeof progressOf> }
+
+function Now({ now, progress }: NowProps) {
   // This page was loaded with the version from before an update.
   const [loaded] = useState(now.version)
+  const time = useNow()
+  const { update, engine, version } = now
   return (
-    <>
-      <p>Podnest {now.version}</p>
-      {!going &&
-        (now.engine.status === 'ok' ? (
-          <p className="text-live">Deploys work</p>
-        ) : (
-          <p className="text-failed">{now.engine.message ?? 'Deploys do not work right now.'}</p>
-        ))}
-      {loaded !== now.version && (
-        <Button look="plain" className="self-start" onClick={() => window.location.reload()}>
-          Load the new dashboard
-        </Button>
+    <div className="flex flex-col gap-4">
+      {progress !== 'going' && engine.status !== 'ok' && (
+        <Problem error={new Error(engine.message ?? 'Deploys do not work right now.')} />
       )}
-    </>
-  )
-}
-
-type NowProps = {
-  now: Version
-  progress: ReturnType<typeof progressOf>
-  asked: (asked: Asked) => void
-}
-
-function Now({ now, progress, asked }: NowProps) {
-  const [open, setOpen] = useState(false)
-  const can = useCan()
-  const start = api.useMutation('post', '/system/update', {
-    onSuccess: () => {
-      asked({ last: now.update?.at ?? 0 })
-      setOpen(false)
-    },
-  })
-  const { update } = now
-  return (
-    <>
-      <output className="empty:hidden">
-        {progress === 'going' && (
-          <span className="text-building">
-            Updating. {update?.message || 'The dashboard may be away for about a minute.'}
-          </span>
-        )}
-        {progress === 'done' && update && (
-          <span className="text-muted">
-            Last update: {update.message || 'done'} ({new Date(update.at ?? 0).toLocaleString()})
-          </span>
-        )}
-      </output>
       {progress === 'failed' && update && (
         <Problem error={new Error(`The last update failed. ${update.message ?? ''}`.trim())} />
       )}
@@ -104,32 +120,66 @@ function Now({ now, progress, asked }: NowProps) {
           }
         />
       )}
-      {can('system.update') && (
-        <Button
-          look="plain"
-          className="self-start"
-          disabled={progress === 'going'}
-          onClick={() => setOpen(true)}
-        >
-          Update Podnest
-        </Button>
+      <output className="empty:hidden">
+        {progress === 'going' && (
+          <span className="block rounded-lg border border-line bg-panel px-5 py-4 shadow-card">
+            <StateLine look="building" word="Updating.">
+              {update?.message || 'The dashboard may be away for about a minute.'}
+            </StateLine>
+          </span>
+        )}
+      </output>
+      {loaded !== version && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-panel px-5 py-4 shadow-card">
+          <p>Podnest {version} runs now. This page still shows the dashboard from before.</p>
+          <Button look="plain" onClick={() => window.location.reload()}>
+            Load the new dashboard
+          </Button>
+        </div>
       )}
-      {open && (
-        <Confirm
-          title="Update Podnest to the newest version?"
-          action="Update Podnest"
-          pending={start.isPending}
-          error={start.error}
-          onConfirm={() => start.mutate({})}
-          close={() => {
-            start.reset()
-            setOpen(false)
-          }}
-        >
-          <p>The dashboard is away for about a minute. Your sites keep running.</p>
-        </Confirm>
-      )}
-    </>
+      <Facts
+        facts={[
+          { title: 'Version', value: `Podnest ${version}` },
+          {
+            title: 'Last update',
+            value:
+              progress === 'none' ? (
+                'None yet'
+              ) : (
+                <StateLine look={WORDS[progress][0]} word={WORDS[progress][1]}>
+                  {update?.at && progress !== 'going' && progress !== 'late' && (
+                    <span title={new Date(update.at).toLocaleString()}>{ago(update.at, time)}</span>
+                  )}
+                </StateLine>
+              ),
+          },
+          {
+            title: 'What it did',
+            value: (
+              <span title={update?.message}>
+                {(progress !== 'late' && update?.message) || 'Nothing yet'}
+              </span>
+            ),
+          },
+        ]}
+      />
+    </div>
+  )
+}
+
+function Ask({ close, started }: { close: () => void; started: () => void }) {
+  const start = api.useMutation('post', '/system/update', { onSuccess: started })
+  return (
+    <Confirm
+      title="Update Podnest to the newest version?"
+      action="Update Podnest"
+      pending={start.isPending}
+      error={start.error}
+      onConfirm={() => start.mutate({})}
+      close={close}
+    >
+      <p>The dashboard is away for about a minute. Your sites keep running.</p>
+    </Confirm>
   )
 }
 
@@ -139,15 +189,30 @@ function Automatic({ on }: { on: boolean }) {
     on ? 'Automatic updates were switched off.' : 'Automatic updates were switched on.',
   )
   return (
-    <>
-      <Check
-        label="Update by itself once a day"
-        hint="A version that did not start is not tried again."
-        checked={on}
-        disabled={!can('settings.update') || save.isPending}
-        onChange={(event) => save.change({ 'updates.automatic': event.target.checked })}
-      />
+    <Section title="Automatic updates">
+      <List label="Automatic updates">
+        <Row
+          title={
+            <span className="flex flex-wrap items-center gap-2">
+              Update once a day
+              <Status look={on ? 'live' : 'asleep'}>{on ? 'On' : 'Off'}</Status>
+            </span>
+          }
+          about="Podnest looks for a new version and installs it. One that did not start is not tried again."
+        >
+          {can('settings.update') && (
+            <Button
+              look="plain"
+              aria-label={`Switch automatic updates ${on ? 'off' : 'on'}`}
+              disabled={save.isPending}
+              onClick={() => save.change({ 'updates.automatic': !on })}
+            >
+              {on ? 'Switch off' : 'Switch on'}
+            </Button>
+          )}
+        </Row>
+      </List>
       <Problem error={save.error} />
-    </>
+    </Section>
   )
 }
