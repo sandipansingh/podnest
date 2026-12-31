@@ -57,7 +57,7 @@ ifneq ($(HAS_DASHBOARD),)
 endif
 
 test:
-	scripts/test.sh
+	scripts/test.sh --workspace --no-fail-fast
 
 e2e: saml-install
 	npm --prefix dashboard run build
