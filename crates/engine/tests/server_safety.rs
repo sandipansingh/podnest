@@ -357,7 +357,9 @@ async fn the_firewall_lets_in_only_servers_of_the_same_swarm() {
     let_swarm_in(&shell_of(&server), &swarm).await.unwrap();
     assert_eq!(server.hears(&friend), all);
     assert_eq!(server.hears(&stranger), nobody);
-    assert!(!server.answers(WEB).await);
+    assert!(!server.answers(WEB).await && server.answers(22).await);
+    // After a restart it can have another address.
+    let safety = server.over_ssh().await;
     change(&safety, Step::Firewall { on: false, ports: vec![] }).await.unwrap();
     assert!(server.answers(WEB).await);
 }
@@ -504,10 +506,11 @@ impl Outside {
 
     /// Tries to sign in this many times from `address`. Returns what the last try said.
     fn attack(&self, address: &str, tries: u32) -> String {
-        let ssh = "ssh -o ConnectTimeout=3 -o StrictHostKeyChecking=no -o BatchMode=yes";
+        // ssh waits for ever when the block comes just after it was connected.
+        let ssh = "timeout 8 ssh -o ConnectTimeout=3 -o StrictHostKeyChecking=no -o BatchMode=yes";
         let script = format!(
-            "for i in $(seq {tries}); do said=$({ssh} user$i@198.51.100.10 true 2>&1); done; \
-             echo \"$said\" | tail -1"
+            "for i in $(seq {tries}); do said=$({ssh} user$i@198.51.100.10 true 2>&1); \
+             [ $? != 124 ] || said='timed out'; done; echo \"$said\" | tail -1"
         );
         let from = ["run", "--rm", "--network", &self.0, "--ip", address];
         docker(&[&from[..], &[IMAGE, "sh", "-c", &script]].concat())
