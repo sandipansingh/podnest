@@ -79,6 +79,9 @@ inventory::submit! {
     }
 }
 
+/// A container, with the server it is on.
+type OnServer<'a> = (&'a str, &'a Arc<dyn Host>, &'a ContainerState);
+
 const LIMITS: Limits = Limits {
     file: 4 * 1024 * 1024,
     service: MOST_BYTES,
@@ -272,8 +275,7 @@ impl Keeper<'_> {
 
         let mut seen = BTreeSet::new();
         let mut silent = BTreeSet::new();
-        let mut by_service: BTreeMap<&str, Vec<(&str, &Arc<dyn Host>, &ContainerState)>> =
-            BTreeMap::new();
+        let mut by_service: BTreeMap<&str, Vec<OnServer>> = BTreeMap::new();
         for (server_id, found) in &lists {
             let Some((host, containers)) = found else {
                 silent.insert(*server_id);
