@@ -130,10 +130,11 @@ async fn docker_uses_only_our_name() {
         ("manifest.json", &list, None),
     ]);
     let host = LocalHost::new("/var/run/docker.sock".into(), &Default::default());
-    // As it is, Docker believes it.
+    // As it is, Docker believes it. An older one without containerd's image store refuses the file.
     let whole = tokio::fs::File::open(file.path()).await.unwrap();
-    host.load_image(Box::pin(whole)).await.unwrap();
-    assert!(host.image_id(&theirs).await.unwrap().is_some());
+    if host.load_image(Box::pin(whole)).await.is_ok() {
+        assert!(host.image_id(&theirs).await.unwrap().is_some());
+    }
     host.remove_image(&theirs).await.unwrap();
 
     // Whether Docker takes such an odd file does not matter, only what it calls it.

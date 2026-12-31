@@ -42,7 +42,9 @@ build() {
 
 with_railpack() {
   mkdir "$work/plan"
-  docker run --rm --cap-drop ALL --security-opt no-new-privileges --entrypoint /railpack \
+  # Without its rights, not even root could write into a folder of GitHub's user.
+  docker run --rm --user "$(id -u):$(id -g)" --cap-drop ALL \
+    --security-opt no-new-privileges --entrypoint /railpack \
     -v "$PWD:/app:ro" -v "$work/plan:/plan" "${values[@]}" "$railpack" \
     prepare /app --plan-out=/plan/railpack-plan.json "${names[@]}"
   build --build-arg "BUILDKIT_SYNTAX=$railpack" -f "$work/plan/railpack-plan.json" .
