@@ -217,7 +217,7 @@ scenario() {
   echo "== $db: updates from the dashboard, and terminal commands"
   check "web cannot ask for an update by itself" no docker exec podnest-web sh -c "echo latest >$run_dir/update-request"
   check "engine can" ask_for_update latest
-  check "the answer is valid JSON" python3 -m json.tool "$work/out"
+  check "the answer is valid JSON" bash -c "docker exec -i podnest-web python3 -m json.tool <$work/out"
   check "and says it is done" said '"state":"done","version":"0\.2\.0"'
   check "the request is gone" test ! -e $run_dir/update-request
   ask_for_update 'x"; touch /tmp/podnest-bad; "'

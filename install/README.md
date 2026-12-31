@@ -110,6 +110,7 @@ PODNEST_THROWAWAY=yes install/tests/firewall.sh         # what apps can reach, w
 PODNEST_THROWAWAY=yes install/tests/on-server.sh        # the whole life of an install, on this machine
 # or a part of it: sqlite, postgres, to-postgres, damaged-database, lost-server
 # and "on-server.sh before-restart", a restart of the server, then "on-server.sh after-restart"
+PODNEST_THROWAWAY=yes install/tests/played-server.sh    # all of that on three played servers with systemd
 ```
 
 `on-server.sh` uses a stand-in for the Podnest image (`tests/stand-in`), and refuses to run where Podnest is

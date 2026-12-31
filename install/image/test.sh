@@ -142,8 +142,20 @@ to_postgres() {
   check "uninstalls" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
 }
 
+first_id() { grep -oE "\"id\":\"$1_[^\"]*\"" | head -n 1 | cut -d'"' -f4; }
+app_says() { for _ in $(seq "${2:-20}"); do [ "$(app_page)" = "$1" ] && return; sleep 1; done; echo "got: $(app_page)"; call GET "/deploys?service_id=$app"; return 1; }
+app_page() { curl -ksS -m 5 --noproxy '*' --resolve "$slug.apps.podnest.test:443:127.0.0.1" "https://$slug.apps.podnest.test/" 2>/dev/null; }
+sql() { docker exec "$(docker ps -q --filter "label=dev.podnest.service=$database" | head -n 1)" psql -h 127.0.0.1 -U app -d app -tAc "$1"; }
+sql_says() { for _ in $(seq 90); do [ "$(sql "$1" 2>/dev/null)" = "$2" ] && return; sleep 1; done; echo "got:"; sql "$1"; return 1; }
+back_up() { # service. It waits until the backup is made
+  local id
+  id=$(call POST /backups "{\"service_id\":\"$1\",\"store_id\":\"$store\"}" | field id)
+  for _ in $(seq 120); do call GET "/backups/$id" >"$work/backup"; grep -qE '"state":"(done|failed)"' "$work/backup" && break; sleep 0.5; done
+  grep '"state":"done"' "$work/backup" || { cat "$work/backup"; return 1; }
+}
+
 lost_server() {
-  local place key=AKIAIOSFODNN7EXAMPLE secret=wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY store backup
+  local environment place key=AKIAIOSFODNN7EXAMPLE secret=wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY
   local options="--domain $domain --apps-domain apps.podnest.test --image $image --tls internal --server-ip 192.0.2.10 --yes"
   echo; echo "== a server that is lost for good"
   # An S3 server that stands for one far away.
@@ -163,9 +175,19 @@ lost_server() {
   store=$(call POST /backup-stores "{\"team_id\":\"$team\",\"kind\":\"s3\",\"name\":\"Far\",\"settings\":{\"url\":\"$place\",\"bucket\":\"copies\",\"region\":\"eu-test-1\",\"access_key\":\"$key\",\"secret_key\":\"$secret\"}}" | tee "$work/store" | field id)
   check "a place for backups is saved" grep -q '^200$' "$work/store"
   check "and a plan for Podnest itself" is "$(code POST /backup-plans "{\"service_id\":\"podnest\",\"store_id\":\"$store\",\"schedule\":\"0 3 * * *\"}")" 200
-  backup=$(call POST /backups "{\"service_id\":\"podnest\",\"store_id\":\"$store\"}" | field id)
-  for _ in $(seq 60); do call GET "/backups/$backup" >"$work/backup"; grep -qE '"state":"(done|failed)"' "$work/backup" && break; sleep 0.5; done
-  check "a backup of Podnest is made" grep -q '"state":"done"' "$work/backup"
+
+  # An app that shows a secret env var, and a database with a row in it.
+  environment=$(call GET "/environments?project_id=$(call GET /projects | first_id prj)" | first_id env)
+  app=$(call POST /services "{\"environment_id\":\"$environment\",\"kind\":\"app\",\"name\":\"Shop\",\"source\":{\"kind\":\"image\",\"repo\":\"caddy:2.11.9-alpine\"},\"settings\":{\"port\":8080,\"start_command\":\"caddy respond --listen :8080 \\\"\$WORD\\\"\"}}" | first_id svc)
+  slug=$(call GET "/services/$app" | field slug)
+  code POST "/services/$app/env-vars" '{"name":"WORD","value":"open for business"}' >/dev/null
+  code POST "/services/$app/deploys" '{}' >/dev/null
+  check "an app is live, with a secret env var" app_says "open for business" 120
+  database=$(call POST /services "{\"environment_id\":\"$environment\",\"kind\":\"database\",\"name\":\"Orders\",\"database\":{\"engine\":\"postgres\",\"version\":\"17\"}}" | tee "$work/database" | first_id svc)
+  check "a database runs" sql_says "select 1" 1
+  sql "create table orders as select 'first order' as name" >/dev/null
+  check "a backup of the database is made" back_up "$database"
+  check "a backup of Podnest is made" back_up podnest
   check "the recovery file is saved" admin recovery-file "$work/recovery"
   new_project "after the backup"
   check "the server is lost" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data --remove-backups
@@ -175,6 +197,8 @@ lost_server() {
   check "without a setup link" test ! -e /var/lib/podnest/data/setup-token
   check "the password from before works" is "$(sign_in "$password")" 200
   check "with the data of the backup" is "$(projects)" '"name":"one" '
+  check "the app is live again, with its secret" app_says "open for business" 180
+  check "the database has its rows" sql_says "select name from orders" "first order"
   check "the place for backups can be opened" is "$(code POST /backups "{\"service_id\":\"podnest\",\"store_id\":\"$store\"}")" 200
   check "not a second time" no admin restore-server "$work/recovery" --yes
   check "and Podnest still runs" is "$(projects)" '"name":"one" '
