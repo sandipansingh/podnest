@@ -1,0 +1,231 @@
+//! One run, from its place in the queue to its end.
+
+use std::time::Duration;
+
+use podnest_actions::areas::crons::{OPEN, Owner, RUN};
+use podnest_core::{Error, Result};
+use podnest_db::{
+    entities::{cron_runs, crons},
+    kinds::{CronReason, CronState},
+    queue::{Job, JobKind},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
+};
+use tokio::{io::AsyncReadExt, time::sleep};
+use tokio_util::sync::CancellationToken;
+
+use super::{Ended, ON_TIME_MS, end, output::Output, place::Place};
+use crate::{Engine, work::Handler};
+
+const LOOK_EVERY: Duration = Duration::from_secs(5);
+
+inventory::submit! {
+    Handler {
+        kind: JobKind::Cron,
+        name: RUN,
+        run: |engine, job, stop| Box::pin(async move { run(&engine, &job, &stop).await }),
+    }
+}
+
+async fn run(engine: &Engine, job: &Job, stop: &CancellationToken) -> Result<()> {
+    let db = engine.cx.db.read();
+    let id = job.payload["run_id"].as_str().unwrap_or_default();
+    let Some(run) = cron_runs::Entity::find_by_id(id).one(db).await? else { return Ok(()) };
+    let Some(cron) = crons::Entity::find_by_id(&run.cron_id).one(db).await? else { return Ok(()) };
+    if !OPEN.contains(&run.state) {
+        return Ok(());
+    }
+    let result = async {
+        let owner = Owner::of(db, &cron).await?;
+        if run.started_at.is_some() {
+            return after_restart(engine, &cron, &owner, &run, stop).await;
+        }
+        let late = engine.cx.clock.now_ms() - run.due_at > ON_TIME_MS;
+        if late && run.reason == CronReason::Schedule && !cron.run_if_missed {
+            let message = "It was skipped, because Podnest could not start it in time.".into();
+            return Ok(Some(Ended {
+                state: CronState::Skipped,
+                message: Some(message),
+                ..Ended::failed()
+            }));
+        }
+        if !begin(engine, &run).await? {
+            return Ok(None);
+        }
+        first_time(engine, &cron, &owner, &run, stop).await
+    }
+    .await;
+    match result {
+        Ok(Some(ended)) => end(engine, &run, ended).await,
+        Ok(None) => Ok(()),
+        Err(error) => {
+            if let Error::Internal(cause) = &error {
+                tracing::error!("the run {id} of a scheduled job: {cause:#}");
+            }
+            let message = Some(error.public_message());
+            end(engine, &run, Ended { message, ..Ended::failed() }).await
+        }
+    }
+}
+
+/// Written down before the command starts, so that it never starts a second time.
+async fn begin(engine: &Engine, run: &cron_runs::Model) -> Result<bool> {
+    let tx = engine.cx.db.begin_write().await?;
+    let begun = cron_runs::Entity::update_many()
+        .col_expr(cron_runs::Column::State, Expr::value(CronState::Running))
+        .col_expr(cron_runs::Column::StartedAt, Expr::value(engine.cx.clock.now_ms()))
+        .filter(cron_runs::Column::Id.eq(&run.id))
+        .filter(cron_runs::Column::State.eq(CronState::Waiting))
+        .exec(&*tx)
+        .await?;
+    tx.commit().await?;
+    Ok(begun.rows_affected == 1)
+}
+
+/// `None` when somebody else decides how it ended.
+async fn first_time(
+    engine: &Engine,
+    cron: &crons::Model,
+    owner: &Owner,
+    run: &cron_runs::Model,
+    stop: &CancellationToken,
+) -> Result<Option<Ended>> {
+    let place = Place::find(engine, owner, cron.part.as_deref()).await?;
+    let hidden = place.secrets().await?;
+    let mut output = Output::new(&run.id);
+    let limit = limit_of(cron);
+    let mut reader = place.start(&run.id, &cron.command).await?;
+    let read = async {
+        let mut buffer = vec![0; 16 * 1024];
+        loop {
+            match reader.read(&mut buffer).await {
+                Ok(0) => return None,
+                Ok(count) => {
+                    if let Some(code) = output.push(&buffer[..count]) {
+                        return Some(code);
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!("the output of the run {} broke off: {error}", run.id);
+                    return None;
+                }
+            }
+        }
+    };
+    let code = tokio::select! {
+        code = read => code,
+        () = stop.cancelled() => return canceled(engine, &place, run).await,
+        () = sleep(limit) => {
+            place.stop(&run.id).await?;
+            let output = Some(output.finish(&hidden));
+            return Ok(Some(Ended { message: Some(too_long(cron)), output, ..Ended::failed() }));
+        }
+    };
+    let output = Some(output.finish(&hidden));
+    Ok(Some(match code {
+        Some(0) => Ended { state: CronState::Done, exit_code: Some(0), message: None, output },
+        Some(code) => {
+            let message = Some(format!("The command ended with code {code}."));
+            Ended { exit_code: Some(code), message, output, ..Ended::failed() }
+        }
+        None => {
+            // Only the connection may be gone, and the command must not run beside the next one.
+            let Some(limited) = wait(engine, cron, owner, run, limit, stop).await? else {
+                return Ok(None);
+            };
+            let message = if limited {
+                too_long(cron)
+            } else {
+                "The command was cut off. This happens when its container stops, such as for a \
+                 new deploy."
+                    .to_owned()
+            };
+            Ended { message: Some(message), output, ..Ended::failed() }
+        }
+    }))
+}
+
+/// The command is never started again, because nobody knows how far it came. It may even still go
+/// on, because an app does not stop when Podnest does. Then the next run has to wait for it.
+async fn after_restart(
+    engine: &Engine,
+    cron: &crons::Model,
+    owner: &Owner,
+    run: &cron_runs::Model,
+    stop: &CancellationToken,
+) -> Result<Option<Ended>> {
+    let since = engine.cx.clock.now_ms() - run.started_at.unwrap_or_default();
+    let left = limit_of(cron).saturating_sub(Duration::from_millis(since.max(0) as u64));
+    let Some(limited) = wait(engine, cron, owner, run, left, stop).await? else { return Ok(None) };
+    let message = if limited {
+        too_long(cron)
+    } else {
+        "Podnest or the server restarted while it ran, so nobody knows how it ended.".to_owned()
+    };
+    Ok(Some(Ended { message: Some(message), ..Ended::failed() }))
+}
+
+/// Waits until nothing of a run is left. Returns whether it had to be stopped, or `None` when
+/// somebody else decides about it now.
+async fn wait(
+    engine: &Engine,
+    cron: &crons::Model,
+    owner: &Owner,
+    run: &cron_runs::Model,
+    limit: Duration,
+    stop: &CancellationToken,
+) -> Result<Option<bool>> {
+    let look = async {
+        loop {
+            match goes_on(engine, owner, &run.id).await {
+                Ok(None) => return,
+                Ok(Some(_)) => {}
+                Err(error) => tracing::warn!("looking for the scheduled job {}: {error}", cron.id),
+            }
+            sleep(LOOK_EVERY).await;
+        }
+    };
+    tokio::select! {
+        biased;
+        () = look => Ok(Some(false)),
+        () = stop.cancelled() => {
+            if let Some(place) = goes_on(engine, owner, &run.id).await? {
+                canceled(engine, &place, run).await?;
+            }
+            Ok(None)
+        }
+        () = sleep(limit) => {
+            if let Some(place) = goes_on(engine, owner, &run.id).await? {
+                place.stop(&run.id).await?;
+            }
+            Ok(Some(true))
+        }
+    }
+}
+
+async fn goes_on(engine: &Engine, owner: &Owner, run_id: &str) -> Result<Option<Place>> {
+    for place in Place::all(engine, owner).await? {
+        if place.goes_on(run_id).await? {
+            return Ok(Some(place));
+        }
+    }
+    Ok(None)
+}
+
+/// A deleted job takes its command with it. Otherwise another worker has the job, and the command
+/// is theirs.
+async fn canceled(engine: &Engine, place: &Place, run: &cron_runs::Model) -> Result<Option<Ended>> {
+    let there = cron_runs::Entity::find_by_id(&run.id).one(engine.cx.db.read()).await?;
+    if there.is_none() {
+        place.stop(&run.id).await?;
+    }
+    Ok(None)
+}
+
+fn limit_of(cron: &crons::Model) -> Duration {
+    Duration::from_secs(cron.limit_minutes.max(0) as u64 * 60)
+}
+
+fn too_long(cron: &crons::Model) -> String {
+    let unit = if cron.limit_minutes == 1 { "minute" } else { "minutes" };
+    format!("It was stopped, because it took longer than {} {unit}.", cron.limit_minutes)
+}

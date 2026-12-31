@@ -50,7 +50,7 @@ saved and deleted with `?path=`.
 | Plans | `GET /plans` (`?state=waiting`) · `GET /plans/{id}` · `POST /plans/{id}/approve` · `POST /plans/{id}/reject` · `POST /plans/{id}/reveal` |
 | Projects | CRUD `/projects` · `POST /projects/{id}/duplicate` · `GET /projects/{id}/export?format=podnest or compose` · `POST /projects/import` · CRUD `/environments` · CRUD `/tags` |
 | Services | CRUD `/services` · `POST /services/{id}/restart`, `/stop`, `/start`, `/move` · `GET /services/{id}/logs` (live) · `GET /services/{id}/usage` · `/services/{id}/terminal` |
-| Settings of a service | CRUD `/services/{id}/env-vars` · `/domains` · `/volumes` · `/crons` · `/deploy-hooks` · `/files` · `GET` and `PUT /services/{id}/login-gate` |
+| Settings of a service | CRUD `/services/{id}/env-vars` · `/domains` · `/volumes` · `/crons` (also `/servers/{id}/crons`, with `POST …/{item}/run` and `GET …/{item}/runs`) · `/deploy-hooks` · `/files` · `GET` and `PUT /services/{id}/login-gate` |
 | Deploys | `GET /deploys` · `POST /services/{id}/deploys` · `GET /deploys/{id}` · `GET /deploys/{id}/logs` (live) · `POST /deploys/{id}/cancel` · `POST /deploys/{id}/rollback` · `POST /services/{id}/resume` · `POST /services/{id}/upload` |
 | Previews | `GET /services/{id}/previews` · `POST /previews/{id}/close` |
 | Databases | `POST /databases/{id}/password` · `POST /databases/{id}/public-access` · `GET /databases/{id}/connection` |
@@ -79,7 +79,7 @@ Named `<thing>.<verb>`, such as `deploys.create`. The built-in roles are lists o
 |---|---|
 | Member | `*.read`, `logs.read`, `deploys.create`, `deploys.rollback`, `services.restart` |
 | Admin | Member, plus create, change and delete for projects, environments, services, env vars, domains, volumes, databases, backups, members and invites, and `plans.approve` |
-| Owner | Everything, including `settings.*`, `servers.*`, `roles.*`, `sso.*` and other owners |
+| Owner | Everything, including `settings.*`, `servers.*` (with `servers.run`: commands on a server itself, only from the first team), `roles.*`, `sso.*` and other owners |
 
 `*.read` never includes secret values, for any role. Approving a plan needs `plans.approve` and the
 permission for the change itself.

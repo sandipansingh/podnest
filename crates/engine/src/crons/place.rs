@@ -1,0 +1,188 @@
+//! Where a command runs, and how it is started, found again and stopped.
+//!
+//! Every process of a run has the ID of the run in its environment. Docker cannot stop a command
+//! that runs in a container, and after a restart nobody holds it any more, so this is how it is
+//! found.
+
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
+
+use podnest_actions::areas::{crons::Owner, services::Found};
+use podnest_core::{Error, Result, Secret};
+use podnest_db::kinds::ServiceKind;
+use tokio::{io::AsyncReadExt, time::sleep};
+
+use crate::{
+    Engine,
+    deploy::SERVICE,
+    host::{BoxRead, ContainerState, Host},
+};
+
+/// The label with the name of the service in a Compose file.
+const PART: &str = "dev.podnest.compose";
+/// How long a command may take to end by itself when it is asked to.
+const GRACE: Duration = Duration::from_secs(10);
+const LOOK: Duration = Duration::from_millis(500);
+
+/// `$1` is the ID of the run and `$2` the command. The last line says how it ended.
+const START: &str = r#"export PODNEST_RUN="$1"
+/bin/sh -c "$2" </dev/null 2>&1
+printf '\n%s %s\n' "$1" "$?""#;
+/// The small container it comes from has other values.
+const ON_SERVER: &str =
+    "export HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+unset HOSTNAME; cd /root 2>/dev/null || cd /
+";
+/// Prints the processes of the run `$1`, and sends each the signal `$2`.
+const SIGNAL: &str = r#"for p in /proc/[0-9]*; do
+  if grep -q "PODNEST_RUN=$1" "$p/environ" 2>/dev/null; then
+    echo "${p#/proc/}"; kill -"$2" "${p#/proc/}" 2>/dev/null
+  fi
+done; echo looked"#;
+
+/// Not secret, and hiding them would make the output hard to read.
+const SHOWN: [&str; 9] =
+    ["HOME", "HOSTNAME", "LANG", "OLDPWD", "PATH", "PODNEST_RUN", "PWD", "SHLVL", "TERM"];
+
+pub enum Place {
+    Container { host: Arc<dyn Host>, id: String },
+    Server { host: Arc<dyn Host> },
+}
+
+impl Place {
+    /// The error is for the person who made the job.
+    pub async fn find(engine: &Engine, owner: &Owner, part: Option<&str>) -> Result<Self> {
+        let host = engine.host(owner.server_id())?;
+        let Owner::Service(found) = owner else { return Ok(Self::Server { host }) };
+        let mut there = containers(&*host, found).await?;
+        there.retain(|state| match found.service.kind {
+            // An older version may still be there for a moment.
+            ServiceKind::App => found.service.live_deploy_id.as_ref() == Some(&state.name),
+            _ => part.is_none_or(|part| state.labels.get(PART).is_some_and(|own| own == part)),
+        });
+        there.sort_by(|a, b| a.name.cmp(&b.name));
+        match there.into_iter().next() {
+            Some(state) => Ok(Self::Container { host, id: state.id }),
+            None => {
+                let name = part.unwrap_or(&found.service.name);
+                Err(Error::conflict(format!("{name} is not running, so the command cannot run.")))
+            }
+        }
+    }
+
+    /// Every place where a command of this job can still go on.
+    pub async fn all(engine: &Engine, owner: &Owner) -> Result<Vec<Self>> {
+        let host = engine.host(owner.server_id())?;
+        let Owner::Service(found) = owner else { return Ok(vec![Self::Server { host }]) };
+        let there = containers(&*host, found).await?;
+        Ok(there
+            .into_iter()
+            .map(|state| Self::Container { host: host.clone(), id: state.id })
+            .collect())
+    }
+
+    /// Makes sure that commands can run here. Returns the values of the env vars they see, which
+    /// must not be shown.
+    pub async fn secrets(&self) -> Result<BTreeMap<String, Secret>> {
+        let (host, id) = match self {
+            Self::Container { host, id } => (host, id),
+            Self::Server { .. } => {
+                self.goes_on("none").await?;
+                return Ok(BTreeMap::new());
+            }
+        };
+        let answer = host.exec(id, &shell("env -0", &[])).await?;
+        if answer.exit_code != 0 {
+            return Err(Error::conflict(
+                "Commands need /bin/sh and env, and this container does not have them.",
+            ));
+        }
+        Ok(answer
+            .out
+            .split(|byte| *byte == 0)
+            .filter_map(|line| {
+                let line = String::from_utf8_lossy(line);
+                let (name, value) = line.split_once('=')?;
+                (!SHOWN.contains(&name)).then(|| (name.to_owned(), Secret::from(value)))
+            })
+            .collect())
+    }
+
+    pub async fn start(&self, run_id: &str, command: &str) -> Result<BoxRead> {
+        match self {
+            Self::Container { host, id } => {
+                host.exec_stream(id, &shell(START, &[run_id, command]), None).await
+            }
+            Self::Server { host } => {
+                let script = format!("{ON_SERVER}{START}");
+                host.run_on_server(&shell(&script, &[run_id, command])).await
+            }
+        }
+    }
+
+    /// Whether anything of a run still goes on.
+    pub async fn goes_on(&self, run_id: &str) -> Result<bool> {
+        self.signal(run_id, "0").await
+    }
+
+    /// Asks the run to end, and then makes it.
+    pub async fn stop(&self, run_id: &str) -> Result<()> {
+        let mut waited = Duration::ZERO;
+        let mut going = self.signal(run_id, "TERM").await?;
+        while going {
+            sleep(LOOK).await;
+            waited += LOOK;
+            going = self.signal(run_id, if waited < GRACE { "0" } else { "KILL" }).await?;
+            if waited > GRACE * 2 {
+                return Err(Error::conflict("The command could not be stopped."));
+            }
+        }
+        Ok(())
+    }
+
+    async fn signal(&self, run_id: &str, signal: &str) -> Result<bool> {
+        let command = shell(SIGNAL, &[run_id, signal]);
+        let found = match self {
+            Self::Container { host, id } => match host.exec(id, &command).await {
+                // Without a shell no command ever started. A project may have such containers.
+                Ok(answer) if matches!(answer.exit_code, 126 | 127) => return Ok(false),
+                Ok(answer) => answer.out,
+                Err(error) => {
+                    // A container that stopped took its processes with it.
+                    let state = host.state(id).await?;
+                    if state.is_some_and(|state| state.running) {
+                        return Err(error);
+                    }
+                    return Ok(false);
+                }
+            },
+            Self::Server { host } => {
+                let mut found = Vec::new();
+                host.run_on_server(&command).await?.read_to_end(&mut found).await?;
+                found
+            }
+        };
+        // Without the last line, nobody looked, and what was written is only the reason.
+        let found = String::from_utf8_lossy(&found);
+        match found.trim().strip_suffix("looked") {
+            Some(found) => Ok(!found.trim().is_empty()),
+            None => {
+                tracing::warn!("could not look for a scheduled job: {}", found.trim());
+                Err(Error::conflict("Podnest cannot run commands there. Its log says why."))
+            }
+        }
+    }
+}
+
+async fn containers(host: &dyn Host, found: &Found) -> Result<Vec<ContainerState>> {
+    let mut all = host.list().await?;
+    all.retain(|state| state.running && state.labels.get(SERVICE) == Some(&found.service.id));
+    Ok(all)
+}
+
+fn shell(script: &str, values: &[&str]) -> Vec<String> {
+    ["/bin/sh", "-c", script, "podnest"]
+        .into_iter()
+        .chain(values.iter().copied())
+        .map(str::to_owned)
+        .collect()
+}

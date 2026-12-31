@@ -195,6 +195,12 @@ impl Host for SshHost {
         Ok(Box::pin(Whole { output, door }))
     }
 
+    async fn run_on_server(&self, command: &[String]) -> Result<BoxRead> {
+        let (door, host) = self.own_door()?;
+        let output = self.there(host.run_on_server(command)).await?;
+        Ok(Box::pin(Whole { output, door }))
+    }
+
     async fn pull_image(&self, image: &str) -> Result<()> {
         self.there(self.streams.pull_image(image)).await
     }

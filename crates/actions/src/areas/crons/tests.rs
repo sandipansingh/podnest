@@ -43,8 +43,7 @@ fn field<T>(result: Result<Outcome<T>>) -> String {
 
 async fn shop(db: Db) -> (Cx, Team, String) {
     let (cx, team) = Team::new(db).await;
-    let (project, _) =
-        done(run(&cx, &team.owner, CreateProject::new(&team.id, "My Shop")).await);
+    let (project, _) = done(run(&cx, &team.owner, CreateProject::new(&team.id, "My Shop")).await);
     let environment = environments::Entity::find()
         .filter(environments::Column::ProjectId.eq(project.id))
         .one(cx.db.read())
@@ -232,8 +231,7 @@ async fn members_and_other_teams_cannot_change_a_job() {
     both(|db| async move {
         let (cx, team, service) = shop(db).await;
         let other = Team::add(&cx, "other").await;
-        let refused =
-            run(&cx, &team.member, CreateCron::in_service(&service, hourly())).await;
+        let refused = run(&cx, &team.member, CreateCron::in_service(&service, hourly())).await;
         assert!(matches!(refused, Err(Error::Forbidden { .. })));
         let (made, _) =
             done(run(&cx, &team.owner, CreateCron::in_service(&service, hourly())).await);

@@ -113,7 +113,9 @@ impl CronSpec {
             (true, None) => {
                 return wrong("part", "Choose the service of the project that runs the command.");
             }
-            (false, Some(_)) => return wrong("part", "Only Compose projects have several services."),
+            (false, Some(_)) => {
+                return wrong("part", "Only Compose projects have several services.");
+            }
             _ => {}
         }
         Ok(Self {
@@ -380,9 +382,11 @@ impl Action for DeleteCron {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let mut warnings = vec!["What its runs wrote is deleted too, and undo does not bring it \
+        let mut warnings = vec![
+            "What its runs wrote is deleted too, and undo does not bring it \
                                  back."
-            .to_owned()];
+                .to_owned(),
+        ];
         if is_busy(tx, &self.id).await? {
             warnings.push("It is running now, and is stopped.".to_owned());
         }

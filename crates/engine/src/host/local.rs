@@ -34,6 +34,7 @@ use super::{
     check::{check, check_labels},
     exec::Running,
     logs::Lines,
+    on_server,
     usage::{of_container, of_server},
 };
 use crate::network::network_name;
@@ -52,6 +53,8 @@ pub struct LocalHost {
     data_dir: PathBuf,
     /// Folders no app may mount.
     private: Vec<PathBuf>,
+    /// The process that commands on the server step into.
+    first_process: u32,
     /// Connected on first use, because Docker may start after engine.
     docker: OnceCell<Docker>,
 }
@@ -63,7 +66,19 @@ impl LocalHost {
         for socket in [&config.engine_socket, &config.caddy_socket] {
             private.extend(socket.parent().map(PathBuf::from));
         }
-        Self { socket, data_dir: config.data_dir.clone(), private, docker: OnceCell::new() }
+        Self {
+            socket,
+            data_dir: config.data_dir.clone(),
+            private,
+            first_process: 1,
+            docker: OnceCell::new(),
+        }
+    }
+
+    /// Tests use a container as the server.
+    #[doc(hidden)]
+    pub fn with_first_process(self, first_process: u32) -> Self {
+        Self { first_process, ..self }
     }
 
     /// Docker's usual socket, or the one in `DOCKER_HOST`.
@@ -368,6 +383,11 @@ impl Host for LocalHost {
         input: Option<BoxRead>,
     ) -> Result<BoxRead> {
         Ok(self.run_command(id, command, input.is_some()).await?.into_read(input))
+    }
+
+    async fn run_on_server(&self, command: &[String]) -> Result<BoxRead> {
+        self.pull_image(on_server::IMAGE).await?;
+        on_server::run(self.docker().await?, self.first_process, command).await
     }
 
     async fn load_image(&self, tar: BoxRead) -> Result<String> {
