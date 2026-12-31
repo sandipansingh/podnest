@@ -47,5 +47,12 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/pgadmin"
-  }
+  },
+  "test": {
+    "values": {
+      "PGADMIN_DEFAULT_EMAIL": "test@example.com",
+      "PGADMIN_DEFAULT_PASSWORD": "start-test-only-1"
+    }
+  },
+  "fixed": true
 }

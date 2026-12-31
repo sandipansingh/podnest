@@ -3598,6 +3598,66 @@
         ],
         "type": "object"
       },
+      "Page_Template": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "category": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "needs": {
+                  "description": "What it asks for on the server, such as `ports`",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "tags": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "version": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "slug",
+                "name",
+                "description",
+                "category",
+                "tags",
+                "version",
+                "needs"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Passkey": {
         "properties": {
           "id": {
@@ -4605,64 +4665,28 @@
       },
       "Template": {
         "properties": {
-          "check_result": {
-            "type": [
-              "string",
-              "null"
-            ]
+          "category": {
+            "type": "string"
           },
-          "checked_at": {
-            "format": "int64",
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "license": {
+          "description": {
             "type": "string"
           },
           "name": {
             "type": "string"
           },
-          "slug": {
-            "type": "string"
-          },
-          "source": {
-            "type": "string"
-          },
-          "version": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "slug",
-          "name",
-          "version",
-          "source",
-          "license"
-        ],
-        "type": "object"
-      },
-      "TemplateDetails": {
-        "properties": {
-          "definition": {
-            "type": "string"
-          },
-          "license": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "slug": {
-            "type": "string"
-          },
-          "source": {
-            "type": "string"
-          },
-          "variables": {
+          "needs": {
+            "description": "What it asks for on the server, such as `ports`",
             "items": {
-              "$ref": "#/components/schemas/TemplateVariable"
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
             },
             "type": "array"
           },
@@ -4673,13 +4697,63 @@
         "required": [
           "slug",
           "name",
+          "description",
+          "category",
+          "tags",
           "version",
-          "source",
-          "license",
-          "definition",
-          "variables"
+          "needs"
         ],
         "type": "object"
+      },
+      "TemplateDetails": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Template"
+          },
+          {
+            "properties": {
+              "checked_at": {
+                "description": "When it was last started and tested",
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "compose": {
+                "description": "Its Docker Compose file",
+                "type": "string"
+              },
+              "docs": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "license": {
+                "type": "string"
+              },
+              "source": {
+                "description": "The page it was made from",
+                "type": "string"
+              },
+              "variables": {
+                "description": "What a person can fill in. Passwords and addresses are made by Podnest",
+                "items": {
+                  "$ref": "#/components/schemas/TemplateVariable"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "source",
+              "license",
+              "compose",
+              "variables"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "TemplateVariable": {
         "properties": {
@@ -4692,12 +4766,17 @@
           "name": {
             "type": "string"
           },
+          "required": {
+            "type": "boolean"
+          },
           "secret": {
+            "description": "Hide it while it is typed",
             "type": "boolean"
           }
         },
         "required": [
           "name",
+          "required",
           "secret"
         ],
         "type": "object"
@@ -20102,19 +20181,41 @@
     },
     "/templates": {
       "get": {
-        "operationId": "get_templates",
+        "description": "Only those that were started and tested in this version. They are the same for everyone.",
+        "operationId": "list_templates",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Words that its name, description or tags must hold.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
             "required": false,
             "schema": {
               "type": "string"
@@ -20126,41 +20227,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Template"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Template"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "All one-click services",
-        "x-podnest-planned": true
+        "summary": "One-click services you can install"
       }
     },
     "/templates/{slug}": {
       "get": {
-        "operationId": "get_templates_slug",
+        "operationId": "read_template",
         "parameters": [
           {
             "in": "path",
@@ -20179,12 +20257,10 @@
                   "$ref": "#/components/schemas/TemplateDetails"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "One of them",
-        "x-podnest-planned": true
+        "summary": "One one-click service, with what it asks for"
       }
     },
     "/templates/{slug}/install": {
