@@ -63,7 +63,8 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
             add(guards.site(&service.id, host, to, BTreeMap::new()));
         }
     }
-    let addresses = Addresses::load(engine.cx.db.read(), &engine.config, []).await?;
+    let addresses =
+        Addresses::load(engine.cx.db.read(), &engine.config, engine.cx.clock.now_ms(), []).await?;
     if let Some(domain) = addresses.domain(server_id) {
         let headers = BTreeMap::from([("X-Robots-Tag".to_owned(), "noindex".to_owned())]);
         add(Site {

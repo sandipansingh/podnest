@@ -39,10 +39,11 @@ impl Addresses {
     pub async fn load(
         db: &impl ConnectionTrait,
         config: &Config,
+        now_ms: i64,
         services: impl IntoIterator<Item = &str>,
     ) -> Result<Self> {
         let mut closed = HashSet::new();
-        if !has_wildcard(db, config).await? {
+        if !has_wildcard(db, config, now_ms).await? {
             return Ok(Self { domain: None, closed });
         }
         for id in services.into_iter().collect::<HashSet<_>>() {
@@ -108,7 +109,8 @@ async fn keeps_out(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> 
 
 /// Whether one certificate covers all addresses below the apps domain. Without it, single deploys
 /// have no address: each would need a certificate of its own, which are few and public.
-async fn has_wildcard(_db: &impl ConnectionTrait, config: &Config) -> Result<bool> {
+/// It may have run out, so the time counts.
+async fn has_wildcard(_db: &impl ConnectionTrait, config: &Config, _now_ms: i64) -> Result<bool> {
     // Public ones come with the DNS connection.
     Ok(config.tls_internal)
 }

@@ -141,7 +141,9 @@ async fn list(
     let ids = page.items.iter().map(|row| &*row.service_id);
     let services = services::Entity::find().filter(services::Column::Id.is_in(ids)).all(db).await?;
     let services: HashMap<&str, _> = services.iter().map(|row| (&*row.id, row)).collect();
-    let addresses = Addresses::load(db, &state.config, services.keys().copied()).await?;
+    let addresses =
+        Addresses::load(db, &state.config, state.cx.clock.now_ms(), services.keys().copied())
+            .await?;
     // One that is gone since the first question is left out.
     let items = page.items.into_iter().filter_map(|row| {
         let service = services.get(&*row.service_id)?;
@@ -163,7 +165,8 @@ async fn read(
     let deploy = deploys::Entity::find_by_id(&id).one(db).await?.ok_or_else(missing)?;
     let found = Found::find_active(db, &deploy.service_id).await.map_err(|_| missing())?;
     caller.require("deploys.read", &found.place.target("deploy", &id))?;
-    let addresses = Addresses::load(db, &state.config, [&*deploy.service_id]).await?;
+    let addresses =
+        Addresses::load(db, &state.config, state.cx.clock.now_ms(), [&*deploy.service_id]).await?;
     Ok(Json(Deploy::new(&addresses, deploy, &found.service)))
 }
 

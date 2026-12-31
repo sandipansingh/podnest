@@ -156,7 +156,7 @@ async fn capitals_in_the_settings_do_not_matter() {
             tls_internal: true,
             ..Config::default()
         };
-        let addresses = Addresses::load(db, &config, []).await.unwrap();
+        let addresses = Addresses::load(db, &config, 0, []).await.unwrap();
         let (found, row) = addresses.find(db, &host).await.unwrap().unwrap();
         assert_eq!(row.id, id);
         assert_eq!(addresses.of(&found.service, &row), Some(host));

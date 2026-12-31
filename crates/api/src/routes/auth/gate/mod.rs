@@ -331,7 +331,10 @@ async fn place(state: &AppState, headers: &HeaderMap) -> Result<Option<(Door, Op
     }
     let name = door.host.split(':').next().unwrap_or_default();
     let db = state.cx.db.read();
-    let found = Addresses::load(db, &state.config, []).await?.find(db, name).await?;
+    let found = Addresses::load(db, &state.config, state.cx.clock.now_ms(), [])
+        .await?
+        .find(db, name)
+        .await?;
     let Some((found, row)) = found else { return Ok(None) };
     let door = Door { service_id: found.service.id.clone(), ..door };
     let stopped = is_stopped(db, &door.service_id).await?;
