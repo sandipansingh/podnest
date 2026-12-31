@@ -8,8 +8,13 @@ use utoipa::ToSchema;
 #[serde(default, deny_unknown_fields)]
 pub struct AppSettings {
     pub build: BuildMethod,
+    /// The text of a `git diff`, which changes the code before each build. It is not secret.
+    pub patch: Option<String>,
     /// Replaces the command of the image. It runs in a shell.
     pub start_command: Option<String>,
+    /// Runs once in each new version before it goes live, such as database migrations. If it fails,
+    /// the old version stays. It runs in a shell, with the app's env vars and network.
+    pub before_live_command: Option<String>,
     /// The port the app listens on, also passed as `PORT`. Empty means the one of the image, or 8080.
     pub port: Option<u16>,
     /// A deploy goes live when this address answers with anything below 500.
@@ -19,6 +24,9 @@ pub struct AppSettings {
     /// 1000 is one processor core. Empty means no limit.
     pub cpu_milli: Option<u64>,
 }
+
+/// Every answer with the app holds it, and every deploy keeps a copy.
+const LONGEST_PATCH: usize = 64 * 1024;
 
 /// How the code becomes an image.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -41,7 +49,9 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             build: BuildMethod::Auto,
+            patch: None,
             start_command: None,
+            before_live_command: None,
             port: None,
             health_path: "/".to_owned(),
             health_timeout_seconds: 60,
@@ -87,6 +97,15 @@ impl AppSettings {
         }
         if self.start_command.as_deref().is_some_and(|command| command.trim().is_empty()) {
             return Err(wrong("start_command", "It is empty. Remove it to use the default."));
+        }
+        if self.before_live_command.as_deref().is_some_and(|command| command.trim().is_empty()) {
+            return Err(wrong("before_live_command", "It is empty. Remove it to run nothing."));
+        }
+        if self.patch.as_deref().is_some_and(|patch| patch.trim().is_empty()) {
+            return Err(wrong("patch", "It is empty. Remove it to change nothing."));
+        }
+        if self.patch.as_ref().is_some_and(|patch| patch.len() > LONGEST_PATCH) {
+            return Err(wrong("patch", "It may have at most 64 KB."));
         }
         if let BuildMethod::Dockerfile { path } | BuildMethod::Static { dir: path } = &self.build {
             super::source::inside("build", path)?;

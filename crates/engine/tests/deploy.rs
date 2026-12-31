@@ -4,19 +4,25 @@ mod world;
 
 use std::time::{Duration, Instant};
 
-use podnest_actions::areas::{
-    deploys::{CancelDeploy, ResumeDeploys, Rollback},
-    gate::SetLoginGate,
+use podnest_actions::{
+    areas::{
+        deploys::{
+            CancelDeploy, CreateDeploy, ResumeDeploys, Rollback, UploadDeploy, upload_file, uploads,
+        },
+        gate::SetLoginGate,
+        services::{CreateService, SourceSpec},
+    },
+    set_instance_team,
 };
 use podnest_db::{
-    entities::{deploys, domains, jobs},
-    kinds::DeployState,
+    entities::{deploys, domains, jobs, settings},
+    kinds::{DeployState, ServiceKind, SourceKind},
     sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, sea_query::Expr},
     testing::both,
 };
 use serde_json::json;
 use tokio::time::sleep;
-use world::{SITE, World, docker, git, run, runs};
+use world::{SITE, World, docker, git, registry::Registry, run, runs};
 
 #[test]
 fn a_good_app_goes_live() {
@@ -73,16 +79,21 @@ fn a_broken_app_never_goes_live() {
         let command = |command: &str| format!("FROM busybox:1.37\nCMD {command}\n");
         let answers_500 = "while :; do printf 'HTTP/1.1 500 No\\r\\n\\r\\n' | nc -l -p $PORT; done";
         let cases = [
-            (command("echo no database; exit 3"), vec!["stopped", "3", "no database"]),
-            (command("sleep 300"), vec!["did not open", "8080"]),
-            (command(answers_500), vec!["500"]),
-            ("FROM busybox:1.37\nRUN exit 7\n".into(), vec!["7"]),
+            (
+                command("echo no database; exit 3"),
+                DeployState::Checking,
+                vec!["stopped", "3", "no database"],
+            ),
+            (command("sleep 300"), DeployState::Checking, vec!["did not open", "8080"]),
+            (command(answers_500), DeployState::Checking, vec!["500"]),
+            ("FROM busybox:1.37\nRUN exit 7\n".into(), DeployState::Building, vec!["7"]),
         ];
-        for (dockerfile, words) in cases {
+        for (dockerfile, step, words) in cases {
             app.push(&[("Dockerfile", &dockerfile)]);
             let deploy = app.deploy().await;
             let reason = deploy.reason.unwrap_or_default();
             assert_eq!(deploy.state, DeployState::Failed, "{dockerfile}: {reason}");
+            assert_eq!(deploy.failed_step, Some(step), "{dockerfile}");
             for word in words {
                 assert!(reason.contains(word), "{dockerfile}: {reason}");
             }
@@ -292,6 +303,37 @@ fn an_interrupted_build_runs_again() {
     });
 }
 
+#[test]
+fn only_the_first_team_deploys_from_a_private_network() {
+    run(async {
+        let world = World::new().await;
+        // This machine, as its containers see it. Nobody listens there.
+        let gateway = "{{(index .IPAM.Config 0).Gateway}}";
+        let gateway = docker(&["network", "inspect", "bridge", "-f", gateway]);
+        let mut new = CreateService::new(&world.environment, ServiceKind::App, "shop");
+        let mut source = SourceSpec::of(SourceKind::Git);
+        source.repo = Some(format!("http://{gateway}:1/a.git"));
+        new.source = Some(source);
+        let id = world.act(new).await.id;
+        let reason = async || {
+            let deploy = world.act(CreateDeploy::new(&id, None)).await.id;
+            world.finish().await;
+            world.deploy(&deploy).await.reason.unwrap()
+        };
+        assert!(reason().await.contains("could not be reached"), "{}", reason().await);
+
+        let tx = world.cx.db.begin_write().await.unwrap();
+        settings::Entity::delete_many()
+            .filter(settings::Column::Key.eq("install.team_id"))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        set_instance_team(&tx, "team_other").await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(reason().await.contains("private network"), "{}", reason().await);
+    });
+}
+
 /// GitHub gives out the commits of forks under the address of the original repository.
 #[test]
 fn a_commit_from_elsewhere_is_refused() {
@@ -368,6 +410,112 @@ fn a_domain_cannot_take_the_address_of_another_app() {
     });
 }
 
+#[test]
+fn a_ready_made_image_goes_live_and_back() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let registry = Registry::start().await;
+        let app = world.image_app("shop", &registry.publish("shop:latest", "version one")).await;
+        let first = app.deploy().await;
+        assert_eq!(first.state, DeployState::Ready, "{:?}", first.reason);
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+        assert_eq!(first.commit_sha, None);
+
+        // The same name now means something else, as with every "latest".
+        registry.publish("shop:latest", "version two");
+        let second = app.deploy().await;
+        assert_eq!(second.state, DeployState::Ready, "{:?}", second.reason);
+        assert_eq!(app.visit("/").await, (200, "version two".into()));
+
+        world.act(Rollback { deploy_id: first.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+    }));
+}
+
+#[test]
+fn only_images_of_a_registry_can_be_used() {
+    run(async {
+        let world = World::new().await;
+        let other = world.app("other").await;
+        other.push_text("a secret of another team");
+        let image = other.deploy().await.image.unwrap();
+        let id = docker(&["image", "inspect", "-f", "{{.Id}}", &image]);
+        let short = id.trim_start_matches("sha256:")[..12].to_owned();
+        for (name, image) in [("name", &image), ("id", &id), ("short", &short)] {
+            let app = world.image_app(name, image).await;
+            let deploy = app.deploy().await;
+            assert_eq!(deploy.state, DeployState::Failed, "{image}");
+            assert!(deploy.reason.unwrap().contains(image.as_str()));
+            assert_eq!(runs(&deploy.id), None);
+        }
+        assert_eq!(other.visit("/").await, (200, "a secret of another team".into()));
+    });
+}
+
+#[test]
+fn a_patch_changes_the_code_before_the_build() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push(&[("Dockerfile", SITE), ("www/index.html", "one\n")]);
+        let patch = "--- a/www/index.html\n+++ b/www/index.html\n@@ -1 +1 @@\n-one\n+patched\n";
+        app.set("patch", json!(patch)).await;
+        let one = app.deploy().await;
+        assert_eq!(one.state, DeployState::Ready, "{:?}", one.reason);
+        assert_eq!(app.visit("/").await.1, "patched\n");
+
+        app.push(&[("www/index.html", "two\n")]);
+        let two = app.deploy().await;
+        assert_eq!(two.state, DeployState::Failed);
+        assert!(two.reason.unwrap().contains("www/index.html: patch does not apply"));
+        assert_eq!(app.live().await, Some(one.id));
+    });
+}
+
+#[test]
+fn settings_come_from_a_file_in_the_repository() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.set("health_path", json!("/not-there")).await;
+        let push = |file: &str| {
+            let page = SITE.replace("$PORT", "4000");
+            app.push(&[
+                ("web.Dockerfile", &page),
+                ("www/index.html", "one"),
+                ("podnest.toml", file),
+            ])
+        };
+        let good = "port = 4000\nhealth_path = \"/\"\nbefore_live_command = \"echo moved\"\n\
+                    build = { method = \"dockerfile\", path = \"web.Dockerfile\" }\n";
+        push(good);
+        let one = app.deploy().await;
+        assert_eq!(one.state, DeployState::Ready, "{:?}", one.reason);
+        assert_eq!(app.visit("/").await.1, "one");
+        assert_eq!(one.settings.0["port"], 4000);
+        let log = world.log(&one.id).await.join("\n");
+        assert!(log.contains("From podnest.toml: ") && log.contains("moved"), "{log}");
+
+        push("memory_mb = 100000");
+        let two = app.deploy().await;
+        assert_eq!(two.state, DeployState::Failed);
+        assert!(two.reason.unwrap().contains("may use 512 MB"));
+        assert_eq!(app.live().await, Some(one.id));
+    });
+}
+
+#[test]
+fn an_image_has_no_commits() {
+    run(async {
+        let world = World::new().await;
+        let app = world.image_app("shop", "busybox:1.37").await;
+        let deploy = app.deploy_commit(&"a".repeat(40)).await;
+        assert_eq!(deploy.state, DeployState::Failed);
+        assert!(deploy.reason.unwrap().contains("commit"));
+    });
+}
+
 /// `web` does not run here, and nobody gets in without its yes. `gate.rs` tests the way in.
 #[test]
 fn the_login_gate_covers_every_address_of_an_app() {
@@ -411,5 +559,169 @@ fn the_login_gate_covers_every_address_of_an_app() {
         world.act(gate(false)).await;
         world.finish().await;
         assert_eq!(shop.visit("/").await.1, "still for members");
+    });
+}
+
+/// A site that shows this text, as `podnest up` sends it.
+fn packed(text: &str) -> Vec<u8> {
+    let zipped = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let mut archive = tar::Builder::new(zipped);
+    for (path, content) in [("Dockerfile", world::SITE), ("www/index.html", text)] {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o644);
+        archive.append_data(&mut header, path, content.as_bytes()).unwrap();
+    }
+    archive.into_inner().unwrap().finish().unwrap()
+}
+
+#[test]
+fn files_from_a_computer_go_live_and_can_be_deployed_again() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.upload_app("shop").await;
+        let none = app.deploy().await;
+        assert_eq!(none.state, DeployState::Failed);
+        assert!(none.reason.unwrap().contains("podnest up"));
+
+        let first = app.upload(&packed("version one")).await;
+        assert_eq!(first.state, DeployState::Ready, "{:?}", first.reason);
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+        assert_eq!((&first.commit_sha, &first.branch), (&None, &None));
+
+        let broken = app.upload(b"\x1f\x8b no archive").await;
+        assert_eq!(broken.state, DeployState::Failed);
+        assert!(broken.reason.is_some());
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+
+        let third = app.upload(&packed("version two")).await;
+        assert_eq!(third.state, DeployState::Ready, "{:?}", third.reason);
+        // For example with a new env var: the same files again.
+        let again = app.deploy().await;
+        assert_eq!(again.state, DeployState::Ready, "{:?}", again.reason);
+        assert_eq!(app.visit("/").await, (200, "version two".into()));
+        // Only the newest files are kept.
+        let kept = std::fs::read_dir(uploads(&world.config.data_dir).join(&app.id)).unwrap();
+        let kept: Vec<_> = kept.map(|file| file.unwrap().file_name()).collect();
+        assert_eq!(kept, [format!("{}.tgz", third.id).as_str()]);
+
+        world.act(Rollback { deploy_id: first.id }).await;
+        world.finish().await;
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+    }));
+}
+
+/// `web` writes the folder. It must not make `engine` open something else.
+#[test]
+fn an_upload_that_leads_elsewhere_is_not_opened() {
+    run(async {
+        let world = World::new().await;
+        let app = world.upload_app("shop").await;
+        let secret = world.config.data_dir.join("backup.tgz");
+        std::fs::write(&secret, packed("a secret")).unwrap();
+        let action = UploadDeploy::new(&app.id);
+        let file = upload_file(&world.config.data_dir, &app.id, action.id());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&secret, &file).unwrap();
+        let id = world.act(action).await.id;
+        world.finish().await;
+        assert_eq!(world.deploy(&id).await.state, DeployState::Failed);
+        assert_eq!(runs(&id), None);
+    });
+}
+
+#[test]
+fn old_uploads_are_removed() {
+    run(async {
+        let world = World::new().await;
+        let app = world.upload_app("shop").await;
+        let live = app.upload(&packed("version one")).await;
+        let folder = uploads(&world.config.data_dir);
+        let write = |path: String, hours: u64| {
+            let path = folder.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let file = std::fs::File::create(path).unwrap();
+            let age = std::time::Duration::from_secs(hours * 60 * 60);
+            file.set_modified(std::time::SystemTime::now() - age).unwrap();
+        };
+        write(format!("{}/{}.tgz", app.id, live.id), 100);
+        write(format!("{}/dep_waits.tgz", app.id), 23);
+        write(format!("{}/dep_forgotten.tgz", app.id), 26);
+        write(format!("{}/dep_now.part", app.id), 0);
+        write(format!("{}/dep_broke_off.part", app.id), 26);
+        write("svc_gone/dep_1.tgz".into(), 0);
+        podnest_engine::deploy::remove_old_uploads(&world.engine).await.unwrap();
+        let mut left: Vec<_> = std::fs::read_dir(folder.join(&app.id))
+            .unwrap()
+            .map(|file| file.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        let mut wanted =
+            [format!("{}.tgz", live.id), "dep_now.part".into(), "dep_waits.tgz".into()];
+        wanted.sort();
+        assert_eq!(left, wanted);
+        assert!(!folder.join("svc_gone").exists());
+    });
+}
+
+#[test]
+fn a_clean_up_does_not_follow_a_link() {
+    run(async {
+        let world = World::new().await;
+        let other = world.config.data_dir.join("elsewhere");
+        std::fs::create_dir_all(other.join("caddy")).unwrap();
+        std::fs::write(other.join("caddy/admin.sock"), "x").unwrap();
+        std::os::unix::fs::symlink(&other, uploads(&world.config.data_dir)).unwrap();
+        podnest_engine::deploy::remove_old_uploads(&world.engine).await.ok();
+        assert!(other.join("caddy/admin.sock").exists(), "deleted through the link");
+    });
+}
+
+#[test]
+fn files_of_a_canceled_upload_do_not_come_back() {
+    run(async {
+        let world = World::new().await;
+        let app = world.upload_app("shop").await;
+        app.upload(&packed("version one")).await;
+        let action = UploadDeploy::new(&app.id);
+        let file = upload_file(&world.config.data_dir, &app.id, action.id());
+        std::fs::write(file, packed("canceled")).unwrap();
+        let id = world.act(action).await.id;
+        world.act(CancelDeploy { id: id.clone() }).await;
+        assert_eq!(world.deploy(&id).await.state, DeployState::Canceled);
+        assert_eq!(app.deploy().await.state, DeployState::Ready);
+        assert_eq!(app.visit("/").await.1, "version one");
+    });
+}
+
+#[test]
+fn a_pipe_in_place_of_an_upload_does_not_hang_engine() {
+    run(async {
+        let world = World::new().await;
+        let app = world.upload_app("shop").await;
+        let action = UploadDeploy::new(&app.id);
+        let file = upload_file(&world.config.data_dir, &app.id, action.id());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(&file).status().unwrap().success());
+        let id = world.act(action).await.id;
+        world.work.look().await.unwrap();
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        let state = world.deploy(&id).await.state;
+        // Lets the blocked thread go.
+        let _ = std::fs::OpenOptions::new().write(true).read(true).open(&file);
+        assert_eq!(state, DeployState::Failed);
+    });
+}
+#[test]
+fn an_upload_without_its_files_does_not_take_older_ones() {
+    run(async {
+        let world = World::new().await;
+        let app = world.upload_app("shop").await;
+        app.upload(&packed("version one")).await;
+        let id = world.act(UploadDeploy::new(&app.id)).await.id;
+        world.finish().await;
+        let lost = world.deploy(&id).await;
+        assert_eq!(lost.state, DeployState::Failed);
+        assert!(lost.reason.unwrap().contains("gone"));
     });
 }

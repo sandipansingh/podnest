@@ -203,6 +203,9 @@ async fn wrong_settings_and_sources_are_refused() {
             ("port", json!(0)),
             ("port", json!("3000")),
             ("health_path", json!("health")),
+            ("before_live_command", json!(" ")),
+            ("patch", json!("\n")),
+            ("patch", json!("+".repeat(65 * 1024))),
             ("memory_mb", json!(1)),
             ("build", json!({ "method": "magic" })),
         ] {

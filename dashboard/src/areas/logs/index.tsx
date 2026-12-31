@@ -1,4 +1,3 @@
-import { lazy } from 'react'
 import type { Area } from '..'
 import { Planned, Screen } from '../../ui'
 
@@ -13,5 +12,4 @@ export const area: Area = {
       <Planned />
     </Screen>
   ),
-  pages: [{ path: '/logs/$serviceId', Component: lazy(() => import('./AppLogsPage')) }],
 }
