@@ -22,7 +22,7 @@ use tokio::{
 };
 
 use super::{
-    Cloudflare, Site, Tls,
+    Certificate, Cloudflare, Site, Tls,
     config::{self, Places, WEB, config},
     targets,
 };
@@ -106,38 +106,62 @@ impl Caddy {
     /// closed before it, each together with an answer. At 1000 requests a second, that leaves about
     /// one lost request in four changes. Downloads, uploads and WebSockets go on.
     pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
+        self.apply_with(sites, tls, Vec::new()).await.map(|_| ())
+    }
+
+    /// The same with certificates that people brought. One that Caddy refuses is left out, so that
+    /// it does not hold up every change of every app. Returns the IDs of those.
+    pub async fn apply_with(
+        &self,
+        sites: &[Site],
+        tls: &Tls,
+        mut certificates: Vec<Certificate>,
+    ) -> Result<Vec<String>> {
         let docker = self.docker()?;
         let ask = sites.iter().any(|site| asks_for_address(&site.rules));
         let unknown = if ask { self.gateways(&docker).await? } else { Vec::new() };
-        let places = Places {
-            web: self.web.as_deref().unwrap_or(WEB),
-            here: &self.here,
-            unknown: &unknown,
-            cloudflare: self.cloudflare.as_ref(),
+        let new = |certificates: &[Certificate]| {
+            let places = Places {
+                web: self.web.as_deref().unwrap_or(WEB),
+                here: &self.here,
+                unknown: &unknown,
+                cloudflare: self.cloudflare.as_ref(),
+                certificates,
+            };
+            config(sites, tls, &places)
         };
-        let config = config(sites, tls, &places)?;
+        let mut config = new(&certificates)?;
         let targets = config::targets(sites);
         let _changing = self.changing.lock().await;
         // The new config needs its files. The ones in use change last, when nothing can fail.
         targets::add(&docker, &self.container, &targets).await?;
         let current = self.current().await;
-        if current.as_ref() != Some(&config) {
-            let close = current.is_some_and(|current| targets::can_close(&current));
-            if close {
+        let mut left_out = Vec::new();
+        let mut closing = false;
+        while current.as_ref() != Some(&config) {
+            if !closing && current.as_ref().is_some_and(targets::can_close) {
                 targets::close_connections(&docker, &self.container).await?;
+                closing = true;
                 sleep(CLOSING_TIME).await;
             }
-            if let Err(error) = self.load(&config).await {
-                // The first error is the one that helps.
-                if close
-                    && let Err(also) = targets::keep_connections(&docker, &self.container).await
-                {
-                    tracing::warn!("Caddy still closes each connection after an answer: {also}");
-                }
-                return Err(error);
+            let Err(error) = self.load(&config).await else { break };
+            if let Some(number) = refused_pair(&error).filter(|number| *number < certificates.len())
+            {
+                let id = certificates.remove(number).id;
+                tracing::error!("Caddy refuses the certificate {id}");
+                left_out.push(id);
+                config = new(&certificates)?;
+                continue;
             }
+            // The first error is the one that helps.
+            if closing && let Err(also) = targets::keep_connections(&docker, &self.container).await
+            {
+                tracing::warn!("Caddy still closes each connection after an answer: {also}");
+            }
+            return Err(error);
         }
-        targets::replace(&docker, &self.container, &targets).await
+        targets::replace(&docker, &self.container, &targets).await?;
+        Ok(left_out)
     }
 
     /// The config that Caddy has now.
@@ -273,4 +297,12 @@ impl Caddy {
         let networks = caddy.network_settings.and_then(|settings| settings.networks);
         Ok(networks.unwrap_or_default())
     }
+}
+
+/// Which of the certificates Caddy could not read. It counts them from 0.
+fn refused_pair(error: &Error) -> Option<usize> {
+    let Error::Internal(error) = error else { return None };
+    let text = format!("{error:#}");
+    let (_, after) = text.split_once("PEM pair ")?;
+    after.split_once(':')?.0.parse().ok()
 }
