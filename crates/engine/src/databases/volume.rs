@@ -94,9 +94,8 @@ pub async fn check(
              the disk with Docker's volumes is there, or restore a backup.",
         )),
         code => Err(Error::conflict(format!(
-            "The database was not started, because its data could not be checked with the image \
-             {} (exit code {code}).",
-            spec.image
+            "The database was not started, because its data could not be checked with its image \
+             (exit code {code}).",
         ))),
     }
 }

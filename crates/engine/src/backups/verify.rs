@@ -45,7 +45,7 @@ use tokio_util::{
 
 use super::{Backups, BoxRead, Source, backup_id, project, seal};
 use crate::{
-    databases::{Databases, OpenDatabase},
+    databases::{Databases, OpenDatabase, download::Image},
     host::{CHECK, ENVIRONMENT, Host, RESERVED_BYTES},
     work::{Every, Handler},
 };
@@ -289,11 +289,13 @@ impl Backups<'_> {
         let image = Settings::read(service)?.limits.image;
         // Only the second refusal counts. The first can come from trouble with the server, such as
         // a restart of Docker.
-        if self.refusal(&source, row, id, image.clone(), wanted, stop).await?.is_none() {
+        let service_id = &service.id;
+        let first = self.refusal(&source, service_id, row, id, image.clone(), wanted, stop);
+        if first.await?.is_none() {
             return Ok(Verdict::Good);
         }
         remove(&**host, id).await?;
-        let refusal = self.refusal(&source, row, id, image, wanted, stop).await?;
+        let refusal = self.refusal(&source, service_id, row, id, image, wanted, stop).await?;
         Ok(refusal.map_or(Verdict::Good, Verdict::Broken))
     }
 
@@ -338,6 +340,7 @@ impl Backups<'_> {
     async fn refusal(
         &self,
         source: &Source,
+        service_id: &str,
         row: &backups::Model,
         id: &str,
         image: Option<String>,
@@ -345,7 +348,7 @@ impl Backups<'_> {
         stop: &CancellationToken,
     ) -> Result<Option<String>> {
         let (host, spec) = (&*source.host, &source.database.spec);
-        source.start_empty(id, image, stop).await?;
+        source.start_empty(service_id, id, image, stop).await?;
         let cut_off = Arc::new(AtomicBool::new(false));
         let data = note_errors(self.read(&row.id).await?, cut_off.clone());
         let load = async {
@@ -421,22 +424,21 @@ impl Source {
     /// Starts this database for the first time, and waits until it answers.
     async fn start_empty(
         &self,
+        service_id: &str,
         id: &str,
         image: Option<String>,
         stop: &CancellationToken,
     ) -> Result<()> {
         let (host, db) = (&self.host, &self.database);
         let mut spec = db.engine.container(&db.spec)?;
-        if let Some(image) = image {
-            spec.image = image;
-        }
+        let image = Image::set(&mut spec, service_id, image);
         // The data can hold programs, such as triggers and views that ask other databases. They must
         // not reach the real one, the apps or the internet.
         spec.offline = true;
         spec.aliases.clear();
         spec.ports.clear();
         spec.labels.insert(CHECK.to_owned(), id.to_owned());
-        until(stop, host.pull_image(&spec.image)).await?;
+        until(stop, image.get(&**host)).await?;
         // Not stopped halfway, because Docker would go on, and nobody would remove the container.
         host.start(&spec).await?;
         let (start, ready) = (Instant::now(), db.engine.ready(&db.spec));
