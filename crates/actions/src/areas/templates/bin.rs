@@ -10,7 +10,10 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::services::{Found, move_to},
+    areas::{
+        services::{Found, move_to},
+        teams::limits,
+    },
     register_action,
 };
 
@@ -96,7 +99,10 @@ impl Action for RestoreTemplateService {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        move_to(cx, tx, &self.id, None, DeleteTemplateService::NAME).await
+        let done = move_to(cx, tx, &self.id, None, DeleteTemplateService::NAME).await?;
+        let environment_id = find(tx, &self.id, false).await?.service.environment_id;
+        limits::hold(tx, &environment_id, Some(&self.id)).await?;
+        Ok(done)
     }
 }
 

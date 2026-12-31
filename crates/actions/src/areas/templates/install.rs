@@ -21,11 +21,12 @@ use super::{
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo,
     areas::{
-        compose::{for_sealing_map, save_version},
+        compose::{StackSettings, count_version, for_sealing_map, save_version},
         deploys::deploy_group,
         env_vars::CreateEnvVar,
         environments::Place,
         services::{Found, free_slug},
+        teams::limits,
     },
     register_action,
 };
@@ -184,6 +185,8 @@ impl Action for InstallTemplate {
             }
         }
         let version_id = save_version(cx, tx, &self.id, &stack).await?;
+        count(tx, &self.id, &version_id).await?;
+        limits::hold(tx, &self.environment_id, Some(&self.id)).await?;
         let found = Found::find(&**tx, &self.id).await?;
         start(cx, tx, &found.service, &version_id, &template.version).await?;
         let undo = Undo::Run {
@@ -193,6 +196,14 @@ impl Action for InstallTemplate {
         };
         Ok((Installed { id: self.id.clone(), made }, undo))
     }
+}
+
+/// Writes down what a version may use, and fails if a limit does not allow it. `engine` does this
+/// too, but here the person hears it at once.
+pub(super) async fn count(tx: &WriteTx, service_id: &str, version_id: &str) -> Result<()> {
+    let version = deploys::Entity::find_by_id(version_id).one(&**tx).await?;
+    let version = version.ok_or_else(|| Error::not_found("version"))?;
+    count_version(tx, service_id, &StackSettings::read(&version.settings.0)?).await
 }
 
 /// Lets `engine` start a saved version. It is a deploy like any other, so it can also be canceled.

@@ -10,6 +10,7 @@ use podnest_actions::{
     areas::{
         compose::StopCompose,
         deploys::CancelDeploy,
+        teams::limits::{Amounts, CreateLimit},
         templates::{
             Definition, DeleteTemplateService, InstallTemplate, RestoreTemplateService,
             TemplateSettings, UpdateTemplateService, template_id,
@@ -18,7 +19,7 @@ use podnest_actions::{
 };
 use podnest_db::{
     entities::{deploys, jobs, services, templates},
-    kinds::{DeployState, JobState},
+    kinds::{DeployState, JobState, ScopeType},
     queue::{Recovered, recover as recover_jobs},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
     testing::both,
@@ -199,6 +200,31 @@ fn a_broken_update_goes_back_with_its_data() {
         assert_eq!(blog.page().await, "1 1 4");
         blog.is_tidy().await;
     }));
+}
+
+/// A limit counts for the next change, not for what ran already.
+#[test]
+fn a_lowered_limit_does_not_stop_the_old_version_from_coming_back() {
+    run(async {
+        let world = World::new().await;
+        let blog = Blog::install(&world, &self::blog("1", WORKS, DATA)).await;
+        world.finish().await;
+        let before = blog.service().await;
+        let amounts = Amounts { memory_mb: Some(600), ..Amounts::default() };
+        let limit = CreateLimit::new(ScopeType::Environment, &world.environment, amounts);
+        world.act(limit).await;
+
+        // The new version needs less, so it is allowed. The old one is over the limit.
+        let mut smaller = self::blog("2", &format!("{WORKS}; exit 1"), DATA);
+        smaller.compose =
+            smaller.compose.replace("    init: true", "    init: true\n    mem_limit: 64m");
+        blog.update(&smaller).await;
+        world.finish().await;
+        assert_eq!(blog.last().await.state, DeployState::Failed);
+        assert_eq!(blog.page().await, "1 1");
+        assert_eq!(blog.service().await, before);
+        blog.is_tidy().await;
+    });
 }
 
 /// Whoever stopped it does not want an update that breaks to start it.

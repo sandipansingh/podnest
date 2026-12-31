@@ -244,7 +244,24 @@ impl<'a> Start<'a> {
         if TemplateSettings::of(&found.service)?.stopped {
             return Ok(());
         }
+        self.count_again(live).await?;
         compose::up(self.engine, self.id(), live).await
+    }
+
+    /// Writes down again what the old version may use. A limit that was lowered since counts for the
+    /// next change, so it must not keep the old version from coming back.
+    async fn count_again(&self, live: &str) -> Result<()> {
+        let tx = self.engine.cx.db.begin_write().await?;
+        let version = deploys::Entity::find_by_id(live).one(&*tx).await?;
+        let version = version.ok_or_else(|| Error::not_found("version"))?;
+        let version = StackSettings::read(&version.settings.0)?;
+        let mut settings = TemplateSettings::of(&Found::find(&*tx, self.id()).await?.service)?;
+        settings.total_memory_mb = version.total_memory_mb;
+        settings.total_cpu_milli = version.total_cpu_milli;
+        let mut row = services::ActiveModel { id: Set(self.id().to_owned()), ..Default::default() };
+        row.settings = Set(Json(settings.to_json()));
+        row.update(&*tx).await?;
+        tx.commit().await
     }
 
     async fn put_back(&self) -> Result<()> {

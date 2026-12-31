@@ -23,6 +23,11 @@ pub struct TemplateSettings {
     pub stopped: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restarted_at: Option<i64>,
+    /// What the whole version may use, for the limits of a team. `count_version` writes these two.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_memory_mb: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_cpu_milli: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -2,7 +2,7 @@ use podnest_core::{Error, Result};
 use podnest_db::{
     Db,
     entities::*,
-    kinds::{DeployState, JobState, ServiceKind},
+    kinds::{DeployState, JobState, ScopeType, ServiceKind},
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, QueryOrder},
     testing::both,
 };
@@ -16,6 +16,7 @@ use crate::{
         deploys::{Rollback, open_env},
         env_vars::{ChangeEnvVar, CreateEnvVar, open},
         projects::CreateProject,
+        teams::limits::{Amounts, ChangeLimit, CreateLimit, NewAmounts},
     },
     preview, run,
     testing::Team,
@@ -174,7 +175,10 @@ async fn installing_saves_a_version_and_a_job() {
         let service = install.service().await;
         assert_eq!((service.kind, &*service.slug), (ServiceKind::Template, "my-blog"));
         assert_eq!(service.version.as_deref(), Some("1"));
-        assert_eq!(service.settings.0, json!({ "template": "blog" }));
+        assert_eq!(
+            service.settings.0,
+            json!({ "template": "blog", "total_memory_mb": 1024, "total_cpu_milli": null })
+        );
         assert_eq!(service.live_deploy_id, None);
 
         let env = install.env().await;
@@ -391,6 +395,35 @@ async fn a_service_is_renamed_deleted_and_restored() {
         assert_eq!(error(install.update(&id).await).code(), "not_found");
         done(undo(&install.cx, &install.team.admin, &event).await);
         assert!(install.service().await.deleted_at.is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_service_counts_in_the_limits_with_its_whole_file() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (cx, team) = (&install.cx, &install.team);
+        let id = install.installed().await.0.id;
+        let settings = TemplateSettings::of(&install.service().await).unwrap();
+        assert_eq!((settings.total_memory_mb, settings.total_cpu_milli), (Some(1024), None));
+
+        let one = Amounts { services_max: Some(1), ..Amounts::default() };
+        let limit = CreateLimit::new(ScopeType::Environment, &install.environment, one);
+        let limit = done(run(cx, &team.owner, limit).await).0.id;
+        let refused = error(run(cx, &team.admin, install.action()).await);
+        assert!(refused.public_message().contains("1 services"), "{refused}");
+        assert_eq!(services::Entity::find().all(cx.db.read()).await.unwrap().len(), 1);
+
+        // One in the bin does not count, and cannot come back into a full environment.
+        done(run(cx, &team.admin, DeleteTemplateService { id: id.clone() }).await);
+        let none = NewAmounts { services_max: Some(Some(0)), ..Default::default() };
+        done(run(cx, &team.owner, ChangeLimit { id: limit.clone(), amounts: none }).await);
+        let back = || run(cx, &team.admin, RestoreTemplateService { id: id.clone() });
+        assert_eq!(error(back().await).code(), "conflict");
+        let one = NewAmounts { services_max: Some(Some(1)), ..Default::default() };
+        done(run(cx, &team.owner, ChangeLimit { id: limit, amounts: one }).await);
+        done(back().await);
     })
     .await;
 }

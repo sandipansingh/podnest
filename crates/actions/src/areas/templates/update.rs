@@ -18,7 +18,7 @@ use serde_json::json;
 use super::{
     Definition, TemplateSettings, Values,
     bin::find,
-    install::{is_busy, new_seed, start},
+    install::{count, is_busy, new_seed, start},
     stack::{Filled, Own, fill, is_secret, newest},
 };
 use crate::{
@@ -214,6 +214,7 @@ impl Action for UpdateTemplateService {
         row.settings = Set(Json(settings.to_json()));
         row.update(&**tx).await?;
         let version_id = save_version(cx, tx, &self.id, &stack).await?;
+        count(tx, &self.id, &version_id).await?;
         start(cx, tx, service, &version_id, &template.version).await?;
         let reason = "The new version may have changed the service's data. One that does not work \
                       goes back by itself."
