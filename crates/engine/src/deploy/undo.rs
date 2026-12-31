@@ -2,7 +2,7 @@
 //! them get server errors than before. Only for apps where a person switched it on.
 //!
 //! It never moves a database back, so it does not go back either if the new version changed the
-//! database's structure. Then it only tells the team.
+//! database's structure. Then it only tells the team. It cannot see a database outside Podnest.
 
 use std::collections::BTreeMap;
 
@@ -31,7 +31,7 @@ use podnest_db::{
 use podnest_integrations::notifications::Level;
 
 use super::{
-    alert, find, log, rollback,
+    alert, find, log, rollback, sleep_later,
     switch::{self, Who},
 };
 use crate::{
@@ -289,10 +289,29 @@ async fn go_back(engine: &Engine, job: &Job) -> Result<()> {
         let reason = "the version before does not work any more either";
         return stays(engine, &bad, &found.place, why, reason).await;
     }
+    // Meanwhile a person can have changed their mind, and the app its database.
+    let keeps = match watched(engine, &bad).await? {
+        None => {
+            to_sleep(engine, &found, old_id).await?;
+            return Ok(());
+        }
+        Some(_) => keeps_from_undo(engine, &bad, &old).await?,
+    };
+    if let Some(reason) = keeps {
+        to_sleep(engine, &found, old_id).await?;
+        return stays(engine, &bad, &found.place, why, reason).await;
+    }
     if switch::change(engine, &old, Who::InsteadOf(bad_id)).await? {
         went_back(engine, &bad, &old, &found.place, why).await?;
     }
     Ok(())
+}
+
+/// The version that was started and is not needed. It asks again whether it is live by then.
+async fn to_sleep(engine: &Engine, found: &Found, id: &str) -> Result<()> {
+    let tx = engine.cx.db.begin_write().await?;
+    sleep_later(engine, &tx, &found.service, id, 0).await?;
+    tx.commit().await
 }
 
 async fn went_back(

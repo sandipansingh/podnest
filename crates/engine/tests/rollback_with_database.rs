@@ -236,6 +236,19 @@ fn it_goes_back_by_itself_only_while_the_database_has_the_same_structure() {
         let reason = look(&three).await.unwrap();
         assert!(reason.contains("the structure of its database has changed"), "{reason}");
         assert_eq!(shop.app.live().await.as_ref(), Some(&three.id));
+
+        // Here it changes only while the version before starts again.
+        let make = "CREATE TABLE IF NOT EXISTS extra (id int)";
+        let four = shop.push(make, "title").await;
+        world.team.clock.advance(Duration::from_secs(60));
+        world.requests(&four, 0).await;
+        shop.sql("DROP TABLE extra");
+        let five = shop.push("SELECT 1", "title").await;
+        docker(&["rm", "-f", &four.id]);
+        let reason = look(&five).await.unwrap();
+        assert!(reason.contains("the structure of its database has changed"), "{reason}");
+        assert_eq!(shop.app.live().await.as_ref(), Some(&five.id));
+        assert_eq!(runs(&four.id), Some(false), "it was started, but nobody needs it");
     });
 }
 

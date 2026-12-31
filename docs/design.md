@@ -338,9 +338,11 @@ shapes the deploy steps):
   in at least four quarters of a minute and still in the last minute, at least 5% of the requests,
   more than three times as often as before, and more than chance explains. So an app with few
   visitors stays as it is. **(call)**
-- It does not go back if the database's structure is not the same any more, if Podnest cannot tell,
-  or if a command ran before going live and the app's database is not known. Then it only tells the
-  team. Changed data in the same structure is not noticed.
+- It does not go back if the database's structure is not the same any more, or if Podnest cannot read
+  it. Then it only tells the team. Changed data in the same structure is not noticed.
+- This holds only for a database that Podnest runs in the same environment. With any other database it
+  goes back, unless a command ran before going live. So an app with a database elsewhere should leave
+  the switch off if its versions change the structure when they start.
 - Automatic deploys go on afterwards, so the repair goes live as usual. Each deploy is judged once,
   and a version that somebody chose is never judged.
 - Limits: apps only, not Compose projects. Whoever can cause many server errors in an app on
