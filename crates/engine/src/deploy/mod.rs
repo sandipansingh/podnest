@@ -31,6 +31,7 @@ use podnest_actions::{
     areas::{
         databases,
         deploys::{DeployEnv, PORT, RUNNING, is_stopped, is_without_cache, open_env},
+        pending_changes,
         previews::{NUMBER, is_fork},
         services::{AppSettings, BuildMethod, BuildPlace, Found, Reach, SourceSpec},
         volumes,
@@ -556,6 +557,7 @@ pub(crate) async fn start_these(
     names: &[String],
     _held: &OwnedMutexGuard<()>,
 ) -> Result<Vec<String>> {
+    let storage = pending_changes::storage_now(&engine.cx, engine.cx.db.read(), found).await;
     let spec = spec(engine, found, row).await?;
     // After `spec`, so that this knows every volume that `spec` has.
     let mut wanted = copies::wanted(engine, row).await?;
@@ -580,6 +582,9 @@ pub(crate) async fn start_these(
         } else {
             host.start(&spec).await.map_err(explain)?;
         }
+    }
+    if names.contains(&row.id) {
+        pending_changes::save_storage(&engine.cx, row, storage).await;
     }
     Ok(names)
 }

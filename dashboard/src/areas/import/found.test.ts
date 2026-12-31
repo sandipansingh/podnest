@@ -105,6 +105,7 @@ it('tells what a site had for its visitors', () => {
   const rules = {
     ...none,
     redirects,
+    compress: true,
     allow_ips: ['10.0.0.0/8'],
     headers: { 'X-A': '1' },
     pages: { 404: 9 },
@@ -113,6 +114,7 @@ it('tells what a site had for its visitors', () => {
     'Only visitors from these addresses get in: 10.0.0.0/8',
     'Each answer has the header X-A: 1',
     'Visitors of /old are sent on to /new',
+    'Its answers get smaller on their way',
     'It has own pages for: 404',
   ])
 })

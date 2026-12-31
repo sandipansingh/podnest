@@ -10,10 +10,10 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
-    entities::backups,
+    entities::{backup_stores, backups},
     kinds::{BackupReason, BackupState, ServiceKind},
     queue::{self, JobKind, NewJob},
-    sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect, QueryTrait},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -28,6 +28,8 @@ pub const FROM_FILE: &str = "backups.from_file";
 pub const FROM_FILE_FOLDER: &str = ".files";
 /// The biggest file that is accepted, as it is sent.
 pub const LARGEST_FILE: u64 = 5 * 1024 * 1024 * 1024;
+/// Files of a team that `engine` did not read yet. Each one is on the disk until then.
+const UNREAD_OF_A_TEAM: usize = 3;
 /// How long the backup is kept. The person still has the file.
 const KEEP_MS: i64 = 7 * DAY_MS;
 
@@ -100,14 +102,29 @@ impl Action for BackupFromFile {
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let subject = self.subject(tx).await?;
         let store = store_of_team(&**tx, &self.store_id, &subject.place.project.team_id).await?;
-        // Each one takes the memory and the disk of a whole database.
-        let open = backups::Entity::find()
-            .filter(backups::Column::ServiceId.eq(&self.service_id))
+        // Each one takes the memory and the disk of a whole database. A backup has no team of its own,
+        // but its store has one.
+        let stores_of_team = backup_stores::Entity::find()
+            .select_only()
+            .column(backup_stores::Column::Id)
+            .filter(backup_stores::Column::TeamId.eq(&subject.place.project.team_id));
+        let unread: Vec<Option<String>> = backups::Entity::find()
+            .select_only()
+            .column(backups::Column::ServiceId)
+            .filter(backups::Column::StoreId.in_subquery(stores_of_team.into_query()))
             .filter(backups::Column::Reason.eq(BackupReason::Upload))
-            .filter(backups::Column::State.is_in([BackupState::Queued, BackupState::Running]));
-        if open.count(&**tx).await? > 0 {
+            .filter(backups::Column::State.is_in([BackupState::Queued, BackupState::Running]))
+            .into_tuple()
+            .all(&**tx)
+            .await?;
+        if unread.iter().flatten().any(|id| *id == self.service_id) {
             return Err(Error::conflict(
                 "Another file for this database is still being read. Wait until that is done.",
+            ));
+        }
+        if unread.len() >= UNREAD_OF_A_TEAM {
+            return Err(Error::conflict(
+                "Your team has sent 3 files that are not read yet. Wait until one is done.",
             ));
         }
         let name = &subject.service.name;
