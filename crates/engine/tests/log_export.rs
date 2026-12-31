@@ -51,6 +51,7 @@ use world::{World, docker, run};
 const FAST: Pace = Pace {
     look: Duration::from_millis(200),
     gather: Duration::from_millis(100),
+    longest_send: Duration::from_secs(15),
     first_wait: Duration::from_millis(100),
     longest_wait: Duration::from_millis(400),
     give_up: Duration::from_secs(600),
@@ -81,9 +82,7 @@ impl Loki {
     }
 
     fn url(&self) -> String {
-        let format = "{{(index .IPAM.Config 0).Gateway}}";
-        let gateway = docker(&["network", "inspect", "bridge", "-f", format]);
-        format!("http://{gateway}:{}", self.0.address().port())
+        url(self.0.address().port())
     }
 
     /// Forgets what arrived before.
@@ -123,6 +122,11 @@ impl Loki {
             sleep(Duration::from_millis(50)).await;
         }
     }
+}
+
+fn url(port: u16) -> String {
+    let format = "{{(index .IPAM.Config 0).Gateway}}";
+    format!("http://{}:{port}", docker(&["network", "inspect", "bridge", "-f", format]))
 }
 
 struct Install {
@@ -225,12 +229,16 @@ async fn make<A: Action>(cx: &Cx, team: &Team, action: A) -> A::Output {
 }
 
 async fn connect(cx: &Cx, team: &Team, loki: &Loki) -> String {
-    let settings = [("url".to_owned(), Some(Secret::from(loki.url())))];
+    connect_to(cx, team, "Our logs", loki.url()).await
+}
+
+async fn connect_to(cx: &Cx, team: &Team, name: &str, url: String) -> String {
+    let settings = [("url".to_owned(), Some(Secret::from(url)))];
     let new = CreateConnection::new(
         team.id.clone(),
         ConnectionKind::Logs,
         "loki".into(),
-        "Our logs".into(),
+        name.into(),
         settings.into(),
     );
     make(cx, team, new).await.id
@@ -561,6 +569,49 @@ async fn nothing_leaves_while_its_secrets_are_unknown() {
         install.wait_for_status(&logs, "failing").await;
         sleep(Duration::from_secs(1)).await;
         assert!(loki.lines().await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn targets_that_never_answer_do_not_hold_up_the_others() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        // The system takes the connections, but nobody ever reads them.
+        let silent = TcpListener::bind("0.0.0.0:0").unwrap();
+        let address = url(silent.local_addr().unwrap().port());
+        let (mut dead, mut apps) = (Vec::new(), Vec::new());
+        // Far more than there is room for at once.
+        for number in 0..6 {
+            let service = install.service(&format!("Dead {number}")).await;
+            let mut targets = Vec::new();
+            for target in 0..5 {
+                let name = format!("Dead {number} {target}");
+                let to = connect_to(&install.cx, &install.team, &name, address.clone()).await;
+                targets.push(to);
+            }
+            install.send(&service, &targets.iter().map(String::as_str).collect::<Vec<_>>()).await;
+            apps.push(App::start(&install, &service, &format!("echo hi; {QUIET}")).await);
+            dead.extend(targets);
+        }
+        let (loki, shop) = (Loki::new().await, install.service("Shop").await);
+        let logs = connect(&install.cx, &install.team, &loki).await;
+        install.send(&shop, &[&logs]).await;
+        let app = App::quiet(&install, &shop).await;
+        let longest_send = Duration::from_secs(3);
+        let _engine = install.engine(Pace { longest_send, ..FAST });
+        app.say("echo 0");
+        loki.wait_for("shop out 0").await;
+        for target in &dead {
+            install.wait_for_status(target, "failing").await;
+        }
+        for number in 1..=5 {
+            let start = Instant::now();
+            app.say(&format!("echo {number}"));
+            loki.wait_for(&format!("shop out {number}")).await;
+            let took = start.elapsed();
+            assert!(took < Duration::from_secs(2), "line {number} took {took:?}");
+        }
     })
     .await;
 }

@@ -76,6 +76,8 @@ pub struct Pace {
     pub look: Duration,
     /// How long lines are collected before they are sent together.
     pub gather: Duration,
+    /// Targets that never answer must not hold the room of the others for long.
+    pub longest_send: Duration,
     /// After the first failure. It doubles each time, up to `longest_wait`.
     pub first_wait: Duration,
     pub longest_wait: Duration,
@@ -90,6 +92,7 @@ impl Pace {
     pub const NORMAL: Self = Self {
         look: Duration::from_secs(5),
         gather: Duration::from_secs(1),
+        longest_send: Duration::from_secs(15),
         first_wait: Duration::from_secs(2),
         longest_wait: Duration::from_secs(60),
         // So a target may be away for an hour without losing anything.
@@ -113,6 +116,7 @@ pub async fn run(cx: &Cx, hosts: &dyn Hosts, pace: Pace) -> Result<()> {
         saved: positions.clone(),
         positions,
         room: Arc::new(Semaphore::new(follow::ALL_AT_ONCE)),
+        failing_room: Arc::new(Semaphore::new(follow::FAILING_AT_ONCE)),
         saved_at: Instant::now(),
     };
     loop {
@@ -138,6 +142,7 @@ struct Export<'a> {
     /// As they are in the database.
     saved: BTreeMap<String, Position>,
     room: Arc<Semaphore>,
+    failing_room: Arc<Semaphore>,
     saved_at: Instant,
 }
 
@@ -419,8 +424,9 @@ impl Export<'_> {
             sink: sink.clone(),
             at: copy.at.clone(),
             gather: self.pace.gather,
+            longest_send: self.pace.longest_send,
             room: self.room.clone(),
-            careful: copy.failing.is_some(),
+            failing_room: self.failing_room.clone(),
         };
         copy.task = Some(Task {
             started_at: *lock(&copy.at),

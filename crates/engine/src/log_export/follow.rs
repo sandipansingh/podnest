@@ -2,7 +2,10 @@
 
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU8, Ordering},
+    },
     time::Duration,
 };
 
@@ -13,7 +16,7 @@ use podnest_db::values::Sealed;
 use podnest_integrations::log_sinks::LogSink;
 use serde::{Deserialize, Serialize};
 use tokio::{
-    sync::Semaphore,
+    sync::{Semaphore, SemaphorePermit},
     time::{Instant, timeout, timeout_at},
 };
 
@@ -31,8 +34,9 @@ const MOST_BYTES: usize = 512 * 1024;
 const AT_ONCE: u32 = 4;
 /// Batches of all targets together, so 16 MB at most.
 pub const ALL_AT_ONCE: usize = 16;
-/// Targets that never answer must not hold the room of the others for long.
-const LONGEST_SEND: Duration = Duration::from_secs(15);
+/// Batches of all targets that failed last time. They have their own room, so they never take the
+/// room of the others.
+pub const FAILING_AT_ONCE: usize = 4;
 
 /// How far a log was sent: up to this time, and this many lines of that very millisecond.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -57,11 +61,35 @@ pub struct Sink {
     /// What it was opened with.
     pub settings: Sealed,
     room: Semaphore,
+    /// How the last batch went, whichever app it was from.
+    state: AtomicU8,
 }
+
+const NEW: u8 = 0;
+const WORKS: u8 = 1;
+const FAILS: u8 = 2;
+
+/// The target's own room and a place in a shared one.
+type Turn<'a> = (SemaphorePermit<'a>, SemaphorePermit<'a>);
 
 impl Sink {
     pub fn new(open: Box<dyn LogSink>, settings: Sealed) -> Self {
-        Self { open, settings, room: Semaphore::new(AT_ONCE as usize) }
+        Self { open, settings, room: Semaphore::new(AT_ONCE as usize), state: AtomicU8::new(NEW) }
+    }
+
+    /// Room for one batch. A target that is not known to work gets one at a time.
+    async fn turn<'a>(&'a self, all: &'a Semaphore, failing: &'a Semaphore) -> Option<Turn<'a>> {
+        loop {
+            let state = self.state.load(Ordering::Relaxed);
+            // The target's own room comes first, so whoever waits for it takes nothing from others.
+            let share = if state == WORKS { 1 } else { AT_ONCE };
+            let own = self.room.acquire_many(share).await.ok()?;
+            let shared = if state == FAILS { failing } else { all }.acquire().await.ok()?;
+            // It can have failed while this waited.
+            if state == self.state.load(Ordering::Relaxed) {
+                return Some((own, shared));
+            }
+        }
     }
 }
 
@@ -76,10 +104,11 @@ pub struct Follow {
     pub sink: Arc<Sink>,
     pub at: Arc<Mutex<Position>>,
     pub gather: Duration,
+    pub longest_send: Duration,
     /// Shared by all targets.
     pub room: Arc<Semaphore>,
-    /// The target failed last time, so only one batch at a time tries it.
-    pub careful: bool,
+    /// Shared by all targets that failed last time. Only one batch at a time tries such a target.
+    pub failing_room: Arc<Semaphore>,
 }
 
 /// Why it stopped.
@@ -97,11 +126,19 @@ pub enum End {
 }
 
 impl Follow {
-    pub async fn run(mut self) -> End {
+    pub async fn run(self) -> End {
         let mut at = *lock(&self.at);
-        let log = match self.host.logs(&self.container, at.at_ms, true).await {
-            Ok(log) => log,
-            Err(error) => return End::Unreadable(error),
+        // An open log costs memory, so a target that may not work waits for its turn before that.
+        let mut turn = None;
+        if self.sink.state.load(Ordering::Relaxed) != WORKS {
+            turn = self.sink.turn(&self.room, &self.failing_room).await;
+        }
+        // A server that hangs must not keep the turn.
+        let open = timeout(self.longest_send, self.host.logs(&self.container, at.at_ms, true));
+        let log = match open.await {
+            Ok(Ok(log)) => log,
+            Ok(Err(error)) => return End::Unreadable(error),
+            Err(_) => return End::Unreadable(Error::conflict("The log did not open in time.")),
         };
         let (start, mut sent) = (at.at_ms, at.lines);
         let log = log.filter(move |line| {
@@ -114,15 +151,27 @@ impl Follow {
         let mut log = log.fuse();
         let mut hidden: Vec<Hidden> = Vec::new();
         loop {
-            let first = match log.next().await {
+            let next = match &turn {
+                // A quiet app must not keep the turn.
+                Some(_) => match timeout(self.gather, log.next()).await {
+                    Ok(next) => next,
+                    Err(_) => {
+                        turn = None;
+                        log.next().await
+                    }
+                },
+                None => log.next().await,
+            };
+            let first = match next {
                 Some(Ok(line)) => line,
                 Some(Err(error)) => return End::Unreadable(error),
                 None => return End::Read,
             };
-            // The target's own room comes first, so whoever waits for it takes nothing from others.
-            let share = if self.careful { AT_ONCE } else { 1 };
-            let Ok(_own) = self.sink.room.acquire_many(share).await else { return End::Read };
-            let Ok(_shared) = self.room.acquire().await else { return End::Read };
+            // Given back at the end of this round.
+            let _turn = match turn.take() {
+                Some(turn) => Some(turn),
+                None => self.sink.turn(&self.room, &self.failing_room).await,
+            };
             let (mut lines, broke) = gather(first, &mut log, self.gather).await;
             let count = lines.len();
             lines.iter().for_each(|line| at.pass(line));
@@ -142,12 +191,14 @@ impl Follow {
                 }
             }
             let late = || Error::conflict("It did not answer in time.");
-            let answer = timeout(LONGEST_SEND, self.sink.open.send(&lines)).await;
-            if let Err(error) = answer.unwrap_or_else(|_| Err(late())) {
+            let answer = timeout(self.longest_send, self.sink.open.send(&lines)).await;
+            let answer = answer.unwrap_or_else(|_| Err(late()));
+            let state = if answer.is_err() { FAILS } else { WORKS };
+            self.sink.state.store(state, Ordering::Relaxed);
+            if let Err(error) = answer {
                 return refused(error);
             }
             *lock(&self.at) = at;
-            self.careful = false;
             if let Some(error) = broke {
                 return End::Unreadable(error);
             }
