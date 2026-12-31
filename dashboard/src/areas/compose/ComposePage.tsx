@@ -31,6 +31,7 @@ const SHARED = [
   'files',
   'backups',
   'terminal',
+  'usage',
 ]
 
 const shared = appTabs.filter(({ path }) => SHARED.includes(path))

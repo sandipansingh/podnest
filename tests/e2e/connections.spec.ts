@@ -23,9 +23,16 @@ test('an account is saved, changed, deleted and brought back, and its token stay
   await address.fill('https://git2.example.com')
   await expect(page.getByText(/Fill it in again/)).toBeVisible()
   await token.fill('very secret')
+  // Also on a slow line the form never opens again with the old address.
+  const list = /\/connections(\?|$)/
+  await page.route(list, async (route) => {
+    if (route.request().method() === 'GET') await new Promise((done) => setTimeout(done, 1500))
+    await route.continue()
+  })
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await page.getByRole('button', { name: 'Change Our Gitea' }).click()
   await expect(address).toHaveValue('https://git2.example.com')
+  await page.unroute(list)
   await page.getByRole('button', { name: 'Cancel' }).click()
 
   await page.getByRole('button', { name: 'Delete Our Gitea' }).click()

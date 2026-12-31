@@ -46,12 +46,12 @@ saved and deleted with `?path=`.
 
 | Area | Routes |
 |---|---|
-| Setup and sign-in | `POST /setup` · `POST /sign-in` · `POST /sign-in/invite/check`, `/sign-in/invite` and `/sign-in/invite/with` · `POST /sign-out` · `GET /me` · `POST /me/password` · `/me/sessions` · `/me/passkeys` · `/me/two-factor` · `POST /sign-in/passkey/start` and `/sign-in/passkey` · `POST /sign-in/two-factor` · `GET /sign-in/providers` · `GET /sign-in/with/{provider}/start` and `/callback` · `/me/linked-accounts` · `GET /sso/find` · `GET /sso/{connection}/start` · `GET` and `POST /sso/{connection}/callback` · `POST /sso/{connection}/link` · `GET /sso/{connection}/metadata` |
+| Setup and sign-in | `POST /setup` · `POST /sign-in` · `POST /sign-in/invite/check`, `/sign-in/invite` and `/sign-in/invite/with` · `POST /sign-out` · `GET /me` · `PATCH /me` · `POST /me/email` and `/me/email/confirm` · `POST /me/password` · `/me/sessions` · `/me/passkeys` · `/me/two-factor` · `POST /sign-in/passkey/start` and `/sign-in/passkey` · `POST /sign-in/two-factor` · `GET` and `POST /sign-in/forgot-password` · `POST /sign-in/new-password` · `GET /sign-in/providers` · `GET /sign-in/with/{provider}/start` and `/callback` · `/me/linked-accounts` · `GET /sso/find` · `GET /sso/{connection}/start` · `GET` and `POST /sso/{connection}/callback` · `POST /sso/{connection}/link` · `GET /sso/{connection}/metadata` |
 | Teams | CRUD `/teams` · `/members` · `/invites` · `/roles` · `/sso-connections` · `/scim-tokens` · `GET /scim-groups` · `PATCH /scim-groups/{id}` · `/api-keys` · `/limits` · `/scim/v2/*` |
 | Audit and undo | `GET /audit-events` · `GET /audit-events/export` · `GET /audit-events/check` · `POST /audit-events/{id}/undo` · `GET /bin` · `POST /bin/{id}/restore` |
 | Plans | `GET /plans` (`?state=waiting`) · `GET /plans/{id}` · `POST /plans/{id}/approve` · `POST /plans/{id}/reject` · `POST /plans/{id}/reveal` |
 | Projects | CRUD `/projects` · `GET /projects/{id}/map` · `POST /projects/{id}/duplicate`, also for `/environments` and `/services` · `POST /services/{id}/change-environment` · `GET /projects/{id}/export?format=podnest or compose` · `POST /projects/{id}/export`, which adds Compose projects and, if a person asks, secret values · `POST /projects/import` · CRUD `/environments` · CRUD `/tags` · `GET` and `PUT /services/{id}/tags` |
-| Services | CRUD `/services` · `POST /services/{id}/restart`, `/stop`, `/start` (`stopped` in the service tells whether a person stopped it), `/move` · `GET /services/{id}/logs` (live) · `GET /services/{id}/usage` · `GET /services/{id}/containers` · `GET /services/{id}/terminal` (WebSocket) · `GET /services/{id}/requests` · `GET /services/{id}/visitors` |
+| Services | CRUD `/services` · `POST /services/{id}/restart`, `/stop`, `/start` (`stopped` in the service tells whether a person stopped it), `/move` · `GET /services/{id}/logs` (live) · `GET /services/{id}/usage` · `/usage/history` · `GET /services/{id}/containers` · `GET /services/{id}/terminal` (WebSocket) · `GET /services/{id}/requests` · `GET /services/{id}/visitors` |
 | Compose projects | `POST /compose` · `PATCH` and `DELETE /compose/{id}` · `POST /compose/{id}/show` (the pasted file, written to the audit log) · `GET /compose/{id}/services` (the state of each container) · `GET /services/{id}/logs?service=web` (`web` is the name in the file) · everything else as for other services |
 | Settings of a service | CRUD `/services/{id}/env-vars` · `/domains` (`dns_account` tells whether a DNS account of the team can create the records; `POST` and `DELETE …/{item}/records` do and undo it) · `/volumes` · `/crons` (also `/servers/{id}/crons`, with `POST …/{item}/run` and `GET …/{item}/runs`) · `/deploy-hooks` · `GET` `POST` `DELETE /services/{id}/files` · `GET /services/{id}/files/content` · `GET` and `PUT /services/{id}/login-gate` and `/request-logs` · `GET` and `PUT /services/{id}/log-targets` · `GET` and `PATCH /services/{id}/site-rules` · `GET` and `PUT /services/{id}/servers` (copies on other servers) |
 | Own certificates of a team | CRUD `/certificates`. A domain uses one through its `certificate_id`. One that also names the dashboard needs `settings.update` |
@@ -61,11 +61,11 @@ saved and deleted with `?path=`.
 | Backups | CRUD `/backup-stores` · CRUD `/backup-plans` · `GET /backups` · `POST /backups` · `POST /backups/{id}/restore` · `POST /backups/{id}/verify` |
 | Templates | `GET /templates` · `GET /templates/{slug}` · `POST /templates/{slug}/install` · `POST /services/{id}/update` · `PUT /services/{id}/registries` |
 | Git and connections | CRUD `/connections` · `GET /connections/{id}/repos` · `GET /connections/{id}/branches?repo=` · `GET /services/{id}/github-workflow` · `GET /git/build-place` · `GET /git/github/new` · `POST /git/github/finish` · `GET /providers` |
-| Servers | CRUD `/servers` · `POST /servers/{id}/check` · `POST /servers/{id}/trust-new-key` · `POST /servers/create-in-cloud` · `GET /servers/{id}/usage` · `/containers` · `/images` · `/terminal` (WebSocket) · `GET` and `PUT /servers/{id}/terminal-access` · `GET /servers/{id}/safety` · `POST /servers/{id}/safety/look` · `/changes` · `GET /servers/{id}/safety/images` · `POST /servers/{id}/safety/images/scan` |
+| Servers | CRUD `/servers` · `POST /servers/{id}/check` · `POST /servers/{id}/trust-new-key` · `POST /servers/create-in-cloud` · `GET /servers/{id}/usage` · `/usage/history` · `/containers` · `/images` · `/terminal` (WebSocket) · `GET` and `PUT /servers/{id}/terminal-access` · `GET /servers/{id}/safety` · `POST /servers/{id}/safety/look` · `/changes` · `GET /servers/{id}/safety/images` · `POST /servers/{id}/safety/images/scan` |
 | Sandboxes | `GET` and `POST /sandboxes` · `GET` and `DELETE /sandboxes/{id}` · `POST /sandboxes/{id}/commands`, `/files` and `/files/read` · `GET /sandboxes/{id}/runs` · `GET /sandboxes/{id}/runs/{run}?wait=20` · `GET` and `PUT /sandbox-settings` |
 | Notifications | CRUD `/notification-targets` · `POST /notification-targets/{id}/test` · `GET /alerts` |
 | Import | `POST /imports/dokploy` · `POST /imports/coolify` · `GET /imports/{id}` |
-| Podnest itself | `GET /settings` · `PATCH /settings` · CRUD `/sign-in-providers` · `GET /branding` · `GET /branding/logo` · `GET /system/health` · `GET /system/version` · `POST /system/update` · `GET /system/doctor` |
+| Podnest itself | `GET /settings` · `PATCH /settings` · CRUD `/sign-in-providers` · `GET` and `PUT /account-mail` · `GET /branding` · `GET /branding/logo` · `GET /system/health` · `GET /system/version` · `POST /system/update` · `GET /system/domains` · `GET /system/domains/check` · `POST /system/domains` · `GET /system/doctor` |
 
 `GET /providers` describes every integration and the fields it needs, so the dashboard builds each
 form by itself. Adding an integration needs no dashboard work.
@@ -93,6 +93,18 @@ back together with its database, and after that until automatic deploys are resu
   the device has already checked a finger, a face or a PIN.
 - **Two-factor codes:** `POST /me/two-factor` gives the secret and changes nothing. They are on after
   `POST /me/two-factor/confirm` with a first code, which also gives 10 recovery codes.
+- **Forgotten password:** `GET /sign-in/forgot-password` says whether Podnest can send a link.
+  `POST /sign-in/forgot-password` with an `email` always answers 202, whether or not there is an
+  account. The link leads to `/sign-in/new-password#ticket=…`, and the ticket goes with the new `password` to
+  `POST /sign-in/new-password`. It works once, for 30 minutes, ends all sessions and signs nobody in.
+  So a two-factor code is still asked for. Accounts that a company manages get no link.
+- **Your own name and email:** `PATCH /me` changes the name. `POST /me/email` sends a code to the new
+  address and gives a `ticket`. It needs a sign-in from the last 10 minutes. The ticket and the code
+  go to `POST /me/email/confirm` within 15 minutes.
+- **Who sends these emails:** `PUT /account-mail` with the `target_id` of a notification target of the
+  first team, of the kind `email` or `resend`, and its `mark` from `GET /account-mail`, which also
+  shows where it sends emails. It needs every right in the first team. If the settings of that target
+  change, nothing is sent until somebody looks at it and chooses it again.
 - **Google, GitHub and others:** `GET /sign-in/providers` gives the buttons to show. Send the browser
   to `/sign-in/with/{provider}/start`. It comes back signed in at `/`. If a two-factor code is
   needed, it comes back at `/sign-in#ticket=…`, and the ticket goes to `POST /sign-in/two-factor`.
