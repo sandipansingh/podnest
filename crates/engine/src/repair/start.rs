@@ -11,7 +11,7 @@ use std::{
 use futures_util::{StreamExt, future::join_all, stream};
 use podnest_actions::{
     LOCAL_SERVER,
-    areas::{notifications as notify, tunnel},
+    areas::{notifications, tunnel},
     instance_team,
 };
 use podnest_core::{Clock, OrInternal, Result, SystemClock, new_id};
@@ -214,7 +214,7 @@ pub async fn after_start(engine: &Engine, machine: &Machine) -> Result<()> {
         if !notices.is_empty() {
             let team_id = instance_team(&*tx).await?;
             for notice in &notices {
-                notify::send(&tx, &*engine.cx.clock, &team_id, notice).await?;
+                notifications::send(&tx, &*engine.cx.clock, &team_id, notice).await?;
             }
         }
         tx.commit().await?;
