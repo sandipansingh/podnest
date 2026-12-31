@@ -107,7 +107,7 @@ impl<'a> Shop<'a> {
     }
 
     async fn project(&self, name: &str, sample: &Sample) -> String {
-        let mut stack = Stack::new(&file(sample));
+        let mut stack = Stack::new(file(sample));
         stack.web = Vec::new();
         let new = CreateCompose::new(&self.world.environment, name, stack);
         let id = self.world.act(new).await.id;

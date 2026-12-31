@@ -25,7 +25,8 @@ pub(crate) async fn database(
     let live = found.service.live_deploy_id.as_ref();
     let live = live.ok_or_else(|| Error::conflict("This project does not run yet."))?;
     let version = Version::open(engine, &found, &find(engine, live).await?)?;
-    let known = version.project.databases().into_iter().find(|(own, _)| own == name);
+    let mut known = version.project.databases().into_iter();
+    let known = known.find(|(own, _)| own == name && !version.settings.swarm);
     let service = version.project.services.get(name);
     let (Some((_, kind)), Some(service)) = (known, service) else {
         return Err(Error::conflict(format!(

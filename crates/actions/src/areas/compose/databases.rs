@@ -36,7 +36,12 @@ pub async fn databases_in(
     let Some(live) = deploys::Entity::find_by_id(live).one(db).await? else {
         return Ok(Vec::new());
     };
-    let content = StackSettings::read(&live.settings.0)?.open(cx, &service.id)?;
+    let settings = StackSettings::read(&live.settings.0)?;
+    // A swarm chooses the server and the name of each container.
+    if settings.swarm {
+        return Ok(Vec::new());
+    }
+    let content = settings.open(cx, &service.id)?;
     // An image can have its version in a variable.
     let mut env: BTreeMap<String, Secret> =
         match (content.files.get(".env"), content.raw.get(".env")) {

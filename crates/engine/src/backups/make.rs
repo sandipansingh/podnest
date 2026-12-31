@@ -44,7 +44,8 @@ struct Seen {
 enum Of {
     Database(Source),
     Files(services::Model),
-    Part(services::Model, InProject),
+    /// With its folder in the store.
+    Part(String, Box<InProject>),
     Podnest,
 }
 
@@ -131,7 +132,7 @@ impl Backups<'_> {
                 let service = self.service(id).await?;
                 if let Some(part) = &row.part {
                     let database = self.in_project(&service, part).await?;
-                    Of::Part(service, database)
+                    Of::Part(area::folder(&service.slug, Some(part)), Box::new(database))
                 } else if has_files(&service) {
                     Of::Files(service)
                 } else {
@@ -157,7 +158,7 @@ impl Backups<'_> {
         let folder = match &of {
             Of::Database(source) => source.database.spec.name.clone(),
             Of::Files(service) => service.slug.clone(),
-            Of::Part(service, _) => area::folder(&service.slug, row.part.as_deref()),
+            Of::Part(folder, _) => folder.clone(),
             Of::Podnest => OWN_FOLDER.to_owned(),
         };
         let name = format!("{folder}/{}.backup", file_name(&row.id));
