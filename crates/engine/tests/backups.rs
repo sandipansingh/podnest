@@ -85,6 +85,15 @@ const CLICKHOUSE: Sample = Sample {
         -q "SELECT v FROM t""#,
 };
 
+const MONGODB: Sample = Sample {
+    engine: "mongodb",
+    write: r#"HOME=/root VALUE=$4 mongosh --quiet --norc -u "$1" -p "$2" \
+        --authenticationDatabase admin "$3" \
+        --eval 'db.t.deleteMany({}); db.t.insertOne({ v: process.env.VALUE })'"#,
+    read: r#"HOME=/root mongosh --quiet --norc -u "$1" -p "$2" \
+        --authenticationDatabase admin "$3" --eval 'print(db.t.findOne().v)'"#,
+};
+
 /// PostgreSQL whose restore destroys everything halfway, once, if it finds the file `/tmp/break`. If
 /// it finds `/tmp/slow`, it stands still for a while.
 const FRAGILE: Sample = Sample { engine: "fragile", ..POSTGRES };
@@ -366,6 +375,7 @@ engines! {
     mysql_gets_its_data_back: MYSQL,
     mariadb_gets_its_data_back: MARIADB,
     clickhouse_gets_its_data_back: CLICKHOUSE,
+    mongodb_gets_its_data_back: MONGODB,
     redis_gets_its_data_back: REDIS,
     valkey_gets_its_data_back: Sample { engine: "valkey", ..REDIS },
     keydb_gets_its_data_back: Sample { engine: "keydb", ..REDIS },
@@ -373,10 +383,14 @@ engines! {
     dragonfly_gets_its_data_back: Sample { engine: "dragonfly", ..REDIS },
 }
 
+/// Its copies are tested in crates/integrations/src/databases/libsql.rs only. Its image is on
+/// ghcr.io, and its client needs a token instead of the password.
+const NOT_HERE_YET: &str = "libsql";
+
 #[test]
 fn every_engine_has_a_test() {
     let offered = all().into_iter().filter(|one| one.kind == Kind::Databases).map(|one| one.id);
-    for id in offered.filter(|id| *id != FRAGILE.engine) {
+    for id in offered.filter(|id| ![FRAGILE.engine, NOT_HERE_YET].contains(id)) {
         assert!(SAMPLES.iter().any(|sample| sample.engine == id), "{id} has no test");
     }
 }
