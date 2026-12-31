@@ -37,8 +37,8 @@ use crate::{
     register_action,
 };
 
+use overview::shows_password;
 pub use overview::{DOWNLOADING, Kind, Overview, State, kinds, overviews};
-use overview::{refuses_plain, shows_password};
 pub use password::SetPassword;
 pub use public::{SetPublicAccess, certificate, open_certificate};
 pub use state::{DeleteDatabase, RestartDatabase, RestoreDatabase, StartDatabase, StopDatabase};
@@ -487,7 +487,7 @@ pub async fn connection(db: &impl ConnectionTrait, id: &str) -> Result<(Target, 
         database_name: found.database.database_name.clone(),
         public_port: found.database.public_port,
         tls: found.database.tls,
-        tls_only: found.database.tls && refuses_plain(&*engine),
+        tls_only: found.database.tls && engine.refuses_plain(),
         certificate,
         server_host: server.and_then(|server| server.host),
     };

@@ -775,6 +775,42 @@ fn greet(sample: &Sample, port: u16, ca: &str) {
     assert!(text.contains("Verify return code: 0 (ok)"), "{text}{error}");
 }
 
+/// Signs in from outside, once through the server's own address and once through 127.0.0.1, which
+/// Docker treats differently.
+#[tokio::test]
+async fn postgres_refuses_plain_connections_from_outside() {
+    let own = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    // It sends nothing, and only asks Linux which address it would use.
+    own.connect("192.0.2.1:9").unwrap();
+    let own = own.local_addr().unwrap().ip().to_string();
+    for image in ["postgres:17-alpine", "postgres:17"] {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("podnest.db");
+        let db = Db::connect(&format!("sqlite://{}", file.display())).await.unwrap();
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.settings(json!({ "memory_mb": 512, "image": image })).await;
+        let port = free_port();
+        shop.open_to_internet(port, true).await;
+        shop.apply().await.unwrap();
+        let sign_in = |network: &str, address: &str, mode: &str| {
+            let password = format!("PGPASSWORD={FIRST}");
+            let url = format!("postgres://shop@{address}:{port}/shop?sslmode={mode}");
+            let sql = "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()";
+            let run = ["run", "--rm", "--network", network, "-e", &password, POSTGRES.image];
+            docker(&[&run[..], &["psql", "-XAt", &url, "-c", sql]].concat())
+        };
+        for (network, address) in [("host", "127.0.0.1"), ("host", &*own), ("bridge", &*own)] {
+            let encrypted = sign_in(network, address, "require");
+            assert_eq!(encrypted.unwrap(), "t", "{network} {address}");
+            let plain = sign_in(network, address, "disable").unwrap_err();
+            assert!(plain.contains("pg_hba.conf"), "{network} {address}: {plain}");
+        }
+        // Apps inside go on as before.
+        shop.write(FIRST).await;
+        assert_eq!(shop.read(FIRST).await.unwrap(), "kept");
+    }
+}
+
 /// A port that is taken must not cost the database its running container.
 #[tokio::test]
 async fn a_taken_port_leaves_the_database_running() {
