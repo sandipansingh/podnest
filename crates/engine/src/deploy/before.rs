@@ -40,12 +40,10 @@ const LAST_LINES: usize = 10;
 /// fails. If engine crashes before the command has started, it is called again.
 pub struct BeforeCommand {
     pub name: &'static str,
-    pub run: for<'a> fn(
-        &'a Engine,
-        &'a deploys::Model,
-        &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<Option<String>>>,
+    pub run: for<'a> fn(&'a Engine, &'a deploys::Model, &'a CancellationToken) -> Answer<'a>,
 }
+
+type Answer<'a> = BoxFuture<'a, Result<Option<String>>>;
 
 inventory::collect!(BeforeCommand);
 
