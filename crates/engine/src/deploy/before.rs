@@ -236,6 +236,11 @@ async fn follow(host: &dyn Host, name: &str, log: &BuildLog) -> Result<()> {
     let mut reason = "The command before going live failed".to_owned();
     if state.out_of_memory {
         reason.push_str(", because it needed more memory than the app may use");
+    } else if state.perhaps_out_of_memory() {
+        reason.push_str(
+            ". It was killed, most likely because it needed more memory than the app \
+                         may use",
+        );
     } else if let Some(code) = state.exit_code {
         reason.push_str(&format!(" with exit code {code}"));
     }

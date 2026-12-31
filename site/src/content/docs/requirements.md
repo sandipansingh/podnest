@@ -1,17 +1,21 @@
 ---
 title: Server requirements
-description: What a server is expected to need.
+description: What a server needs to run Podnest.
 ---
 
-These are the planned requirements. There is nothing to install yet, and they have not been tested
-on real servers.
-
-| | Planned |
+| | Needed |
 |---|---|
-| System | Ubuntu 22.04 or 24.04, or Debian 12 |
+| System | Ubuntu 22.04, Ubuntu 24.04 or Debian 12 |
 | Processor | x86-64 or ARM64 |
-| Memory | 1 GB for small apps built on GitHub. 4 GB recommended for building on the server. |
-| Domain | Required, for HTTPS |
-| DNS | Cloudflare, only if you want an address for every deploy |
+| Memory | At least 1 GB. 4 GB is recommended for building apps on the server |
+| Disk | At least 5 GB free for the installer. Images and builds need more |
+| Ports | 80 and 443 free and open to the internet |
+| Domains | One for the dashboard and another for your apps |
+| Docker | Version 28 or newer. The installer adds it if it is missing |
 
-A heavy app or database will still need the memory it needs.
+So far Podnest was tried on Ubuntu 24.04. Ubuntu 22.04 and Debian 12 are not tested on a real
+server yet.
+
+A heavy app or database still needs the memory it needs.
+
+Next: [install Podnest](/docs/get-started/install/).

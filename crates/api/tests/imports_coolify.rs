@@ -154,8 +154,11 @@ async fn a_coolify_install_moves_over_and_can_be_undone() {
             assert_eq!(item(items, environment, name)["state"], state, "{name}: {items}");
         }
         for name in ["Search", "Visitor numbers"] {
-            assert_eq!(item(items, "production", name)["kind"], "compose");
+            let item = item(items, "production", name);
+            assert_eq!((&item["kind"], &item["state"]), (&json!("compose"), &json!("new")));
         }
+        let stats = item(items, "production", "Visitor numbers");
+        assert!(noted(stats, "list of templates") && noted(stats, "stats.example.com"), "{stats}");
         assert!(noted(item(items, "production", "Admin"), "login gate"));
         assert!(noted(item(items, "production", "Stock"), "called root"));
         assert!(noted(item(items, "staging", "Web"), "another environment"));
@@ -174,6 +177,13 @@ async fn a_coolify_install_moves_over_and_can_be_undone() {
         let source = sources.iter().find(|source| source.service_id == web_row.id).unwrap();
         assert_eq!(source.repo.as_deref(), Some("corner-shop/web"));
         assert_eq!(source.root_dir, "apps/web");
+        let row = rows.iter().find(|row| row.slug == stats["address"]).unwrap();
+        assert_eq!(
+            row.settings.0["web"][0],
+            json!({
+                "service": "umami", "port": 3000, "host": null, "path": "/",
+            })
+        );
         assert_eq!(databases::Entity::find().count(db.read()).await.unwrap(), 3);
 
         let undo = format!("POST /audit-events/{}/undo", done["audit_event_id"].as_str().unwrap());
@@ -379,16 +389,14 @@ async fn one_team_does_not_hold_everybody_up() {
     both(|db| async move {
         let (slow, coolify) = (answers(None).await, Coolify::start().await);
         let (web, team) = Web::with_team(db.clone()).await;
-        let web = Arc::new(web);
         let other = Team::add(&web.cx, "other").await;
         let stranger = web.session(&other.admin).await;
         let line = "POST /imports/coolify?plan=true";
         let body = json!({ "team_id": other.id, "url": slow, "token": "t" });
-        let first = tokio::spawn({
-            let (web, stranger, body) = (web.clone(), stranger.clone(), body.clone());
-            async move { web.call(&stranger, line, body).await }
-        });
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        // It holds its place while nobody looks after it.
+        let mut first = Box::pin(web.call(&stranger, line, body.clone()));
+        let answer = tokio::time::timeout(Duration::from_millis(500), &mut first).await;
+        assert!(answer.is_err());
         for _ in 0..4 {
             let text = web.call(&stranger, line, body.clone()).await.fails(409, "conflict");
             assert!(text.contains("already reading"), "{text}");
@@ -398,8 +406,7 @@ async fn one_team_does_not_hold_everybody_up() {
         tokio::time::timeout(Duration::from_secs(10), answer).await.unwrap().is(200);
 
         // Whoever hangs up makes room again.
-        first.abort();
-        assert!(first.await.is_err());
+        drop(first);
         let mut again = body;
         again["url"] = answers(Some(json!({}))).await.into();
         web.call(&stranger, line, again).await.is(400);

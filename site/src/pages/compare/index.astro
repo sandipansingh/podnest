@@ -1,0 +1,12 @@
+---
+import Site from '../../layouts/Site.astro';
+import PageTop from '../../components/site/PageTop.astro';
+import Icon from '../../components/site/Icon.astro';
+import Cta from '../../components/site/Cta.astro';
+import { compare } from '../../data/compare';
+---
+<Site title="Podnest and the others" description="How Podnest compares with Dokploy, Coolify and Vercel, and when one of them is the better choice.">
+  <PageTop label="Compare" tone="orange" title={['Podnest', 'and the others']}>What is different, and when another tool is the better choice.</PageTop>
+  <section class="part tight"><div class="wrap"><ul class="tiles three" data-in>{compare.map((one) => <li><a href={`/compare/${one.slug}/`}><h2>Podnest and {one.name}</h2><p>{one.short}</p><span class="go">Compare<Icon name="arrow-right" size={14} /></span></a></li>)}</ul></div></section>
+  <Cta />
+</Site>
