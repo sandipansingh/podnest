@@ -19,6 +19,9 @@ use super::run_in;
 use crate::host::Host;
 
 const FILE: &str = ".podnest";
+/// Where `check` sees the volume. Not at its usual place, because some images write there at every
+/// start, and the check may only read.
+const CHECKED: &str = "/podnest-check";
 const TIMEOUT: Duration = Duration::from_secs(60);
 /// The script ran, and the file is not there.
 const MISSING: i64 = 44;
@@ -69,9 +72,13 @@ pub async fn check(
     let helper = ContainerSpec {
         name: format!("check-{volume_id}"),
         image: spec.image.clone(),
-        command: Some(script(&look, &mount.target, marker)),
+        command: Some(script(&look, CHECKED, marker)),
         environment_id: spec.environment_id.clone(),
-        mounts: vec![Mount { read_only: true, ..mount.clone() }],
+        mounts: vec![Mount {
+            source: mount.source.clone(),
+            target: CHECKED.into(),
+            read_only: true,
+        }],
         memory_mb: 64,
         ..Default::default()
     };

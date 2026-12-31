@@ -325,13 +325,9 @@ async fn merge(state: &AppState, kind: SsoKind, old: Settings, new: Value) -> Re
     }
 }
 
-/// Opening it checks the settings, but does not connect.
-///
-/// Only the team that owns the install may have a login page in a private network.
+/// Opening it checks the settings, but does not connect. Only the first team's provider may be in a
+/// private network.
 fn oidc(settings: &Settings, first_team: bool) -> Result<Box<dyn SignInProvider>> {
-    podnest_integrations::open_with::<dyn SignInProvider>(
-        "oidc",
-        settings.clone().into(),
-        first_team,
-    )
+    let settings = settings.clone().into();
+    podnest_integrations::open_with::<dyn SignInProvider>("oidc", settings, first_team)
 }

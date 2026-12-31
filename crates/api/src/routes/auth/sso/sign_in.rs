@@ -30,7 +30,7 @@ use podnest_db::{
         PaginatorTrait, QueryFilter,
     },
 };
-use podnest_integrations::sign_in::{Callback, Kept};
+use podnest_integrations::sign_in::{Callback, Kept, SignInProvider};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::{IntoParams, ToSchema};
@@ -225,8 +225,7 @@ async fn begin(
         SsoKind::Oidc => {
             let redirect = super::address(&state.config, &row.id, "callback")
                 .ok_or_else(|| Error::conflict("Podnest has no domain of its own."))?;
-            let first_team = instance_team(state.cx.db.read()).await? == row.team_id;
-            let provider = oidc(&settings, first_team)?;
+            let provider = provider(state, &row, &settings).await?;
             let start = provider.start(&redirect).await.map_err(|error| away(&row, error))?;
             (start.url, Step::Oidc(Box::new(start.kept)))
         }
@@ -248,6 +247,15 @@ async fn begin(
 fn away(row: &sso_connections::Model, error: Error) -> Problem {
     tracing::warn!("the company login {} does not work: {error}", row.id);
     Problem::Unavailable
+}
+
+async fn provider(
+    state: &AppState,
+    row: &sso_connections::Model,
+    settings: &Settings,
+) -> Result<Box<dyn SignInProvider>> {
+    let first_team = instance_team(state.cx.db.read()).await? == row.team_id;
+    oidc(settings, first_team)
 }
 
 async fn enabled(
@@ -406,8 +414,8 @@ async fn ask_oidc(
         return Err(Problem::Refused);
     };
     let callback = Callback::new(code, &returned, kept).map_err(|_| Problem::Refused)?;
-    let first_team = instance_team(state.cx.db.read()).await? == row.team_id;
-    let profile = oidc(settings, first_team)?.finish(&callback).await.map_err(|error| {
+    let provider = provider(state, row, settings).await?;
+    let profile = provider.finish(&callback).await.map_err(|error| {
         away(row, error);
         Problem::Refused
     })?;
@@ -703,4 +711,56 @@ async fn has_no_other_team(
         .filter(members::Column::UserId.eq(user_id))
         .filter(members::Column::TeamId.ne(&row.team_id));
     if others.count(&**tx).await? > 0 { Err(Problem::OtherTeams) } else { Ok(()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use podnest_actions::testing::Team;
+    use podnest_core::Config;
+    use podnest_db::{testing::both, values::Json};
+
+    use super::*;
+    use crate::EngineClient;
+
+    #[tokio::test]
+    async fn only_the_first_teams_provider_may_be_in_a_private_network() {
+        both(|db| async move {
+            let (cx, first) = Team::new(db).await;
+            let second = Team::add(&cx, "second").await;
+            let config = Config::default();
+            let state = AppState::new(cx, EngineClient::new(&config.engine_socket), &config);
+            let settings: Settings = [
+                ("issuer", "http://10.255.255.1:1"),
+                ("client_id", "podnest"),
+                ("client_secret", "hunter2"),
+            ]
+            .map(|(name, value)| (name.to_owned(), Secret::from(value)))
+            .into();
+            let refused = async |team: &Team| {
+                let row = sso_connections::Model {
+                    id: "sso_test".into(),
+                    team_id: team.id.clone(),
+                    kind: SsoKind::Oidc,
+                    name: "Acme".into(),
+                    settings_sealed: String::new().into(),
+                    domains: Json(json!([])),
+                    enabled: true,
+                };
+                let provider = provider(&state, &row, &settings).await.unwrap();
+                let start = provider.start("https://deploy.example.com/callback");
+                // Nobody answers there. Some networks say so at once, and others never do.
+                match tokio::time::timeout(Duration::from_secs(1), start).await {
+                    Ok(answer) => {
+                        answer.err().unwrap().public_message().contains("private network")
+                    }
+                    Err(_) => false,
+                }
+            };
+            assert!(refused(&second).await);
+            assert!(!refused(&first).await);
+        })
+        .await;
+    }
 }
