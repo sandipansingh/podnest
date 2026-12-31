@@ -167,12 +167,14 @@ async fn private_base_images_need_a_registry_of_the_team() {
             &[("ghcr.io/acme/base:1", "con_hub")][..],
             &[("ghcr.io/acme/base@sha256:00", "con_hub")],
             &[("ghcr.io/acme/*", "con_hub")],
+            // The login and BuildKit's rules use small letters.
+            &[("GHCR.io/acme/base", "con_hub")],
             &[("ghcr.io/", "con_hub")],
             &[("", "con_hub")],
             &[("ghcr.io/acme/base", "con_dns")],
             &[("ghcr.io/acme/base", "con_nobody")],
             // One registry gets one login.
-            &[("ghcr.io/acme/a", "con_hub"), ("GHCR.io/acme/b", "con_other")],
+            &[("ghcr.io/acme/a", "con_hub"), ("ghcr.io/acme/b", "con_other")],
         ] {
             assert!(run(&shop.cx, &shop.team.owner, app(bad)).await.is_err(), "{bad:?}");
         }

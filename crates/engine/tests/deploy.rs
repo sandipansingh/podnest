@@ -949,6 +949,21 @@ fn the_builder_downloads_a_private_image_with_a_login() {
         assert!(!kept().contains("pulled from docker.io/library/busybox"), "{}", kept());
         let notes = ["exec", &bench.0, "ls", "/var/lib/buildkit/podnest-private"];
         assert_eq!(docker(&notes), "");
+
+        // On a busy server the builder never sleeps, so other builds must make up for it too.
+        outside.publish_with("slow/app:1", "slow", "ONBUILD RUN sleep 15");
+        let quick = async {
+            while docker(&notes).is_empty() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            let slow = docker(&notes);
+            docker(&["exec", &bench.0, "sh", "-c", note]);
+            take_with_builder(builder, &*host, hub, None, "quick").await.unwrap();
+            assert_eq!(docker(&notes), slow);
+        };
+        let (slow, ()) = tokio::join!(take("slow/app:1"), quick);
+        slow.unwrap();
+        assert_eq!(docker(&notes), "");
     });
 }
 

@@ -438,11 +438,8 @@ impl Inner {
         if alone {
             // Left behind by a crash.
             self.run(&["rm", "-rf", "/work"]).await?;
-            let notes = "cd \"$0\" 2>/dev/null || exit 0
-                for id in *; do [ -f \"$id\" ] && echo \"$id $(cat \"$id\")\"; done; true";
-            let (_, notes) = self.run(&["sh", "-c", notes, PRIVATE]).await?;
-            for (id, name) in notes.lines().filter_map(|line| line.split_once(' ')) {
-                self.forget(id, name).await?;
+            for (id, name) in self.notes().await? {
+                self.forget(&id, &name, 20).await?;
             }
         }
         Ok(())
@@ -692,14 +689,19 @@ impl Inner {
                 for _ in $(seq 30); do kill -0 $pid 2>/dev/null || break; sleep 0.1; done
                 kill -9 $pid 2>/dev/null
             fi
-            rm -rf /work/$0
-            cat $1/$0 2>/dev/null";
+            rm -rf /work/$0";
         let cleaned = async {
             // New builds wait for this one, so they do not find its image.
-            match self.run(&["sh", "-c", clean, id, PRIVATE]).await?.1.as_str() {
-                "" => Ok(()),
-                name => self.forget(id, name).await,
+            self.run(&["sh", "-c", clean, id]).await?;
+            for (of, name) in self.notes().await? {
+                if of == id {
+                    self.forget(&of, &name, 20).await?;
+                } else if !state.builds.contains_key(&of) {
+                    // Left over from before. On a busy server the builder never starts anew.
+                    self.forget(&of, &name, 2).await?;
+                }
             }
+            Ok::<_, Error>(())
         };
         if let Err(error) = cleaned.await {
             // The container may have died with the build. The next one that wakes it does the rest.
@@ -721,11 +723,20 @@ impl Inner {
         }
     }
 
+    /// The builds that downloaded a private image, each with its name.
+    async fn notes(&self) -> Result<Vec<(String, String)>> {
+        let notes = "cd \"$0\" 2>/dev/null || exit 0
+            for id in *; do [ -f \"$id\" ] && echo \"$id $(cat \"$id\")\"; done; true";
+        let (_, notes) = self.run(&["sh", "-c", notes, PRIVATE]).await?;
+        let lines = notes.lines().filter_map(|line| line.split_once(' '));
+        Ok(lines.map(|(id, name)| (id.to_owned(), name.to_owned())).collect())
+    }
+
     /// Deletes what the builder kept of a private image. All teams share the builder, and it gives
     /// out what it has without asking the registry who may read it.
-    async fn forget(&self, id: &str, name: &str) -> Result<()> {
+    async fn forget(&self, id: &str, name: &str, tries: usize) -> Result<()> {
         // A build that was just stopped holds on to it for a moment.
-        for _ in 0..20 {
+        for _ in 0..tries {
             let (code, list) = self.run(&["buildctl", "du", "--format", "{{json .}}"]).await?;
             let kept = match code {
                 Some(0) => access::kept_of(&list, name).internal()?,
@@ -741,7 +752,7 @@ impl Inner {
             self.run(&command).await?;
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        // Another build uses it right now. The next one that wakes the builder tries again.
+        // Another build uses it right now. The next one that ends tries again.
         tracing::warn!("a private image stays in the build cache for now");
         Ok(())
     }

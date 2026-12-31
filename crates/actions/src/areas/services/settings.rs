@@ -163,11 +163,14 @@ impl AppSettings {
         }
         let mut registries = BTreeMap::new();
         for BaseImage { image, connection_id } in &self.base_images {
-            let fits = |c: char| c.is_ascii_alphanumeric() || "._-/:[]".contains(c);
+            let fits =
+                |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-/:[]".contains(c);
             let last = image.rsplit('/').next().unwrap_or_default();
             if last.is_empty() || last.contains(':') || !image.chars().all(fits) {
-                let why =
-                    format!("Write \"{image}\" without a version, such as ghcr.io/acme/base.");
+                let why = format!(
+                    "Write \"{image}\" in small letters and without a version, such as \
+                     ghcr.io/acme/base."
+                );
                 return Err(wrong("base_images", &why));
             }
             let registry = registry_of(image);
