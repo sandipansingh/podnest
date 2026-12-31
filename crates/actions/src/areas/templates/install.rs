@@ -16,6 +16,7 @@ use serde_json::json;
 use super::{
     Definition, TemplateSettings, Values,
     bin::{DeleteTemplateService, describe},
+    own,
     stack::{Filled, Own, fill, is_for_sign_in, is_secret, newest},
 };
 use crate::{
@@ -96,7 +97,10 @@ impl InstallTemplate {
     }
 
     async fn fill(&self, tx: &WriteTx) -> Result<(Definition, String, Filled)> {
-        let template = newest(tx, &self.template).await?;
+        let template = {
+            let team_id = Place::find(&**tx, &self.environment_id).await?.project.team_id;
+            newest(tx, &team_id, &self.template).await?
+        };
         let slug = free_slug(tx, &clean_name(&self.name)?).await?;
         let own = Own {
             slug: &slug,
@@ -132,7 +136,16 @@ impl Action for InstallTemplate {
         let target = self.target(tx).await?;
         let images = self.registries.iter().map(|id| read_connection(&target.team_id, id));
         let mut needs: Vec<_> = images.collect();
-        if !self.variables.is_empty() {
+        let mut sets_env = !self.variables.is_empty();
+        if own::is_own(&self.template) {
+            let read = own::target(&target.team_id, &self.template);
+            needs.push(("services.read".to_owned(), read));
+            // Somebody in the team wrote its values, as in a Compose project made by hand.
+            if let Ok(template) = newest(tx, &target.team_id, &self.template).await {
+                sets_env |= !template.variables.is_empty();
+            }
+        }
+        if sets_env {
             needs.push(("env_vars.create".to_owned(), target));
         }
         Ok(needs)
@@ -204,7 +217,7 @@ impl Action for InstallTemplate {
             let Some(value) = stack.env.get(&variable.name) else { continue };
             let name = &variable.name;
             let mut new = CreateEnvVar::new(ScopeType::Service, &self.id, name, value.clone());
-            new.secret = is_secret(variable);
+            new.secret = is_secret(&template, variable);
             new.apply(cx, tx).await?;
             if is_for_sign_in(variable) {
                 made.insert(variable.name.clone(), value.clone());

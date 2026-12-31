@@ -81,7 +81,9 @@ impl Fill<'_> {
                 // Files know no fallbacks. Such text belongs to the program that reads them.
                 Ok(if fallback.is_none() { known(name) } else { None })
             })?;
-            Ok((format!("files/{}", file.path), Secret::from(content)))
+            // People choose the whole path of their own files.
+            let folder = if template.is_own() { "" } else { "files/" };
+            Ok((format!("{folder}{}", file.path), Secret::from(content)))
         });
         let files = files.collect::<Result<_>>()?;
         Ok(Rendered { env, files })

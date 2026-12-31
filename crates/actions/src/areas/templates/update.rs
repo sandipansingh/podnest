@@ -19,12 +19,13 @@ use super::{
     Definition, TemplateSettings, Values,
     bin::find,
     install::{count, is_busy, new_seed, start},
+    own,
     stack::{Filled, Own, fill, is_secret, newest},
 };
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
-        compose::{StackSettings, save_version},
+        compose::{StackSettings, read_connection, save_version},
         deploys::open_env,
         env_vars::{CreateEnvVar, open, place},
         services::Found,
@@ -54,7 +55,10 @@ register_action!(UpdateTemplateService);
 
 async fn template_of(tx: &WriteTx, found: &Found) -> Result<Definition> {
     let slug = TemplateSettings::of(&found.service)?.template;
-    newest(tx, &slug).await.map_err(|error| match error {
+    newest(tx, &found.place.project.team_id, &slug).await.map_err(|error| match error {
+        Error::NotFound { .. } if own::is_own(&slug) => Error::conflict(
+            "Its template was deleted, so there are no updates for it. It keeps running as it is.",
+        ),
         Error::NotFound { .. } => Error::conflict(
             "This service is no longer in Podnest's list, so there are no updates for it. It keeps \
              running as it is.",
@@ -88,6 +92,23 @@ impl Action for UpdateTemplateService {
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         Ok(find(tx, &self.id, false).await?.target())
+    }
+
+    /// Podnest tested those in its list. A team's own can hold any image and any value, so an
+    /// update of one takes the same as writing them into a Compose project by hand.
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let found = find(tx, &self.id, false).await?;
+        let settings = TemplateSettings::of(&found.service)?;
+        if !own::is_own(&settings.template) {
+            return Ok(Vec::new());
+        }
+        let team_id = &found.place.project.team_id;
+        let mut needs: Vec<_> =
+            settings.registries.iter().map(|id| read_connection(team_id, id)).collect();
+        for permission in ["env_vars.create", "env_vars.update"] {
+            needs.push((permission.to_owned(), found.target()));
+        }
+        Ok(needs)
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -207,7 +228,7 @@ impl Action for UpdateTemplateService {
                     let scope = ScopeType::Service;
                     let mut new = CreateEnvVar::new(scope, &self.id, name, value.clone());
                     let variable = template.variables.iter().find(|v| v.name == *name);
-                    new.secret = variable.is_none_or(is_secret);
+                    new.secret = variable.is_none_or(|variable| is_secret(&template, variable));
                     new.apply(cx, tx).await?;
                 }
             }
