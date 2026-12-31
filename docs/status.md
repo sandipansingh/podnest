@@ -58,7 +58,7 @@ Integrator has already joined it and is testing it.
 | Batch branch | Holds | State |
 |---|---|---|
 | `batch/core-49` | 412, a check and copies of Podnest's own SQLite database, limits on what is read from outside services | Pushed at fcd23393, the full check runs. **Lands next**, planned for 05:30 IST |
-| Engine batch 30, not pushed yet | 423, 426, 429, 431, 432, 435, 437, 442, the last test of 413, version 0.1.5-preview.5 | Joined and reviewed, its checks run. Planned for 05:40 IST |
+| 445, engine batch 30 (`batch/work-35`) | 423, 426, 429, 431, 432, 435, 437, 442, the last test of 413, version 0.1.5-preview.5 | Pushed at f46bbf49, the full check runs. Planned for 05:40 IST |
 
 **The fifth preview is made when both are in `main`.** What is cleared later waits until after that cut.
 
@@ -87,7 +87,7 @@ Integrator has already joined it and is testing it.
 
 | What | Waits for |
 |---|---|
-| Downloading files from Git LFS | One small fix from its review, and 432 |
+| Downloading files from Git LFS | Cleared. Its pull request comes when 432 is in `main` |
 | Backups: no empty folder after the last one is deleted | A pull request |
 | Two small follow-ups, for previews and for the check for security holes | 435 and 442 |
 
