@@ -36,7 +36,7 @@ test('a screen whose route is not built says so', async ({ page, podnest }) => {
   await setUp(page, podnest)
   // Answered here, because sooner or later every real route is built.
   const error = { code: 'not_built_yet', message: 'This is planned, but not built yet.' }
-  await page.route('**/api/v1/backups?*', (route) =>
+  await page.route('**/api/v1/backups*', (route) =>
     route.fulfill({ status: 501, json: { error } }),
   )
   await page.getByRole('link', { name: 'Backups' }).click()
