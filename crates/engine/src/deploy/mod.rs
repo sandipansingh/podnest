@@ -14,6 +14,9 @@ pub(crate) mod switch;
 mod upload;
 mod visit;
 
+#[doc(hidden)]
+pub use source::take_with_builder;
+
 use std::collections::BTreeMap;
 
 use podnest_actions::{
@@ -41,7 +44,7 @@ use crate::{
     Engine,
     build::{BuildRequest, Commit, Method},
     engine::BUILDS,
-    network, patches, repo_settings,
+    network, patches, repo_settings, server_safety,
     work::Handler,
 };
 
@@ -127,7 +130,7 @@ async fn steps(
     let port = if source.kind == SourceKind::Image {
         log.say("Downloading the image").await;
         let commit = row.commit_sha.as_deref();
-        until(stop, source::take(&*host, &source, commit, &image)).await?
+        until(stop, source::take(engine, found, &*host, &source, commit, &image)).await?
     } else {
         build(engine, found, &row, source, &mut settings, env, log, stop).await?
     };
@@ -140,6 +143,12 @@ async fn steps(
     advance(engine, id, DeployState::Starting, change).await?;
 
     let row = find(engine, id).await?;
+    // Before anything of it runs. Going back to an older version takes another way, so it always works.
+    let image = row.image.as_deref().unwrap_or_default();
+    let allowed = server_safety::allow(engine, &*host, &found.service.server_id, image);
+    if let Some(note) = until(stop, allowed).await? {
+        log.say(&note).await;
+    }
     before::run(engine, &*host, found, &row, log, stop).await?;
     log.say("Starting the new version").await;
     until(stop, start(engine, found, &row)).await?;
@@ -314,7 +323,7 @@ pub(crate) fn values(env: &DeployEnv) -> BTreeMap<String, Secret> {
     env.iter().map(|(name, value)| (name.clone(), value.value.clone())).collect()
 }
 
-fn stopped() -> Error {
+pub(crate) fn stopped() -> Error {
     Error::conflict("The deploy was stopped.")
 }
 

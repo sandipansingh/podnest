@@ -15,7 +15,9 @@ use axum::{
 use podnest_actions::{
     Ref, Target,
     areas::{
-        compose::{RestartCompose, StackSettings, StartCompose, StopCompose},
+        compose::{
+            ChangeCompose, DeleteCompose, RestartCompose, StackSettings, StartCompose, StopCompose,
+        },
         databases::{
             DeleteDatabase, Overview, RestartDatabase, StartDatabase, StopDatabase, overviews,
         },
@@ -23,6 +25,7 @@ use podnest_actions::{
         domains::{ChangeDomain, CreateDomain, DeleteDomain},
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, open},
         services::{AppSettings, ChangeService, CreateService, DeleteService, Found, SourceSpec},
+        templates::{DeleteTemplateService, RenameTemplateService},
     },
 };
 use podnest_core::{Error, Secret, created_at_ms};
@@ -63,6 +66,8 @@ pub struct Service {
     pub settings: Value,
     pub source: Option<SourceSpec>,
     pub live_deploy_id: Option<String>,
+    /// The version of a one-click service that is installed
+    pub version: Option<String>,
     /// A person stopped it
     #[serde(default)]
     pub stopped: bool,
@@ -197,10 +202,8 @@ impl Service {
         let settings = match service.kind {
             ServiceKind::App => AppSettings::read(&service.settings.0).map(|all| json!(all)),
             // Without the sealed file.
-            ServiceKind::Compose | ServiceKind::Template => {
-                StackSettings::read(&service.settings.0).map(|all| all.shown())
-            }
-            ServiceKind::Database => Ok(service.settings.0.clone()),
+            ServiceKind::Compose => StackSettings::read(&service.settings.0).map(|all| all.shown()),
+            ServiceKind::Database | ServiceKind::Template => Ok(service.settings.0.clone()),
         };
         let domain = state.config.apps_domain.as_ref();
         Self {
@@ -219,6 +222,7 @@ impl Service {
             source,
             database: database.map(Into::into),
             live_deploy_id: service.live_deploy_id,
+            version: service.version,
             stopped: is_stopped,
             auto_deploy_paused_at: service.auto_deploy_paused_at,
         }
@@ -313,6 +317,14 @@ async fn create(
     Ok(databases::made(caller.change(&state, plan, action).await?))
 }
 
+/// Which action fits a service. Whoever may not see it gets the same answer as for one that does not
+/// exist, whatever kind it is.
+async fn kind_of(state: &AppState, caller: &Caller, id: &str) -> Result<ServiceKind, ApiError> {
+    let found = Found::find_active(state.cx.db.read(), id).await?;
+    caller.require("services.read", &found.target())?;
+    Ok(found.service.kind)
+}
+
 /// Change a service. The next deploy uses it
 #[utoipa::path(patch, path = "/services/{id}", operation_id = "change_service",
     params(("id" = String, Path)), request_body = EditService,
@@ -326,6 +338,20 @@ async fn change(
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     if let Some(database) = databases::find(&state, &caller, &id).await? {
         return databases::change(&state, &caller, plan, &database, edit).await;
+    }
+    let kind = kind_of(&state, &caller, &id).await?;
+    if matches!(kind, ServiceKind::Compose | ServiceKind::Template) {
+        if edit.source.is_some() || edit.settings.is_some() {
+            let message = "Only the name of this service can be changed here.";
+            return Err(Error::invalid("settings", message).into());
+        }
+        if kind == ServiceKind::Template {
+            let name = edit.name.unwrap_or_default();
+            return caller.change(&state, plan, RenameTemplateService { id, name }).await;
+        }
+        let mut action = ChangeCompose::new(id);
+        action.name = edit.name;
+        return caller.change(&state, plan, action).await;
     }
     let mut action = ChangeService::new(id);
     action.name = edit.name;
@@ -343,10 +369,12 @@ async fn delete(
     Path(id): Path<String>,
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    if databases::find(&state, &caller, &id).await?.is_some() {
-        return caller.change(&state, plan, DeleteDatabase { id }).await;
+    match kind_of(&state, &caller, &id).await? {
+        ServiceKind::App => caller.change(&state, plan, DeleteService { id }).await,
+        ServiceKind::Database => caller.change(&state, plan, DeleteDatabase { id }).await,
+        ServiceKind::Compose => caller.change(&state, plan, DeleteCompose { id }).await,
+        ServiceKind::Template => caller.change(&state, plan, DeleteTemplateService { id }).await,
     }
-    caller.change(&state, plan, DeleteService { id }).await
 }
 
 /// Whether it is a Compose project or a one-click service. The action checks who may change it.

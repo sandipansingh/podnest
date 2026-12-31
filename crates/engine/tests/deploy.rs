@@ -2,9 +2,16 @@
 
 mod world;
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
 use podnest_actions::{
+    LOCAL_SERVER,
     areas::{
         deploys::{
             CancelDeploy, CreateDeploy, RestartApp, ResumeDeploys, Rollback, StartApp, StopApp,
@@ -16,6 +23,7 @@ use podnest_actions::{
     },
     set_instance_team,
 };
+use podnest_core::new_id;
 use podnest_db::{
     entities::{deploys, domains, jobs, services, settings},
     kinds::{DeployState, ServiceKind, SourceKind},
@@ -26,9 +34,9 @@ use podnest_db::{
     testing::both,
     values::Json,
 };
-use podnest_engine::repair::repair;
+use podnest_engine::{deploy::take_with_builder, repair::repair};
 use serde_json::json;
-use tokio::time::sleep;
+use tokio::{net::TcpListener, time::sleep};
 use world::{SITE, World, docker, git, registry::Registry, run, runs};
 
 #[test]
@@ -704,6 +712,104 @@ fn settings_come_from_a_file_in_the_repository() {
         assert_eq!(two.state, DeployState::Failed);
         assert!(two.reason.unwrap().contains("may use 512 MB"));
         assert_eq!(app.live().await, Some(one.id));
+    });
+}
+
+#[test]
+fn an_image_cannot_name_an_address_that_only_this_server_reaches() {
+    run(async {
+        let world = World::new().await;
+        // A cloud hands out the server's own keys here.
+        let app = world.image_app("shop", "169.254.169.254/latest/meta-data:1").await;
+        let deploy = app.deploy().await;
+        assert_eq!(deploy.state, DeployState::Failed);
+        assert!(deploy.reason.unwrap().contains("on this server itself"));
+    });
+}
+
+/// A registry that anybody can set up. It asks for a sign-in at an address inside the server.
+const HOSTILE: &str = r#"
+cat >/answer <<'END'
+while read -r line && [ "$line" != "$(printf '\r')" ]; do case "$line" in
+    [Aa]uthorization:*) printf 'HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n'; exit;;
+esac; done
+echo asked >>/asked
+printf 'HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n'
+printf 'WWW-Authenticate: Bearer realm="%s",service="x",scope="repository:a:pull"\r\n\r\n' "$INSIDE"
+END
+exec nc -lk -p "$PORT" -e sh /answer
+"#;
+
+/// Starts it in the network of a container, or of this machine.
+fn hostile_registry(network: &str, port: u16, inside: &str) -> Hostile {
+    let hostile = Hostile(new_id("podnest-test-hostile"));
+    let (port, inside) = (format!("PORT={port}"), format!("INSIDE={inside}"));
+    let place = ["run", "-d", "--init", "--name", &hostile.0, "--network", network];
+    docker(
+        &[&place[..], &["-e", &port, "-e", &inside, "busybox:1.37", "sh", "-c", HOSTILE]].concat(),
+    );
+    hostile
+}
+
+struct Hostile(String);
+
+impl Hostile {
+    fn was_asked(&self) -> bool {
+        let args = ["exec", &self.0, "test", "-e", "/asked"];
+        std::process::Command::new("docker").args(args).status().unwrap().success()
+    }
+}
+
+impl Drop for Hostile {
+    fn drop(&mut self) {
+        let args = ["rm", "-f", &self.0];
+        std::process::Command::new("docker").args(args).output().ok();
+    }
+}
+
+#[test]
+fn a_registry_cannot_send_a_download_to_something_inside_the_server() {
+    run(async {
+        let world = World::new().await;
+        let host = world.engine.host(LOCAL_SERVER).await.unwrap();
+        let builder = &world.engine.builder;
+        let name = format!("podnest-app/{}:one", world.environment);
+        // A normal image arrives whole. This also wakes the builder.
+        let hub = "docker.io/library/caddy:2.11.9-alpine";
+        let port = take_with_builder(builder, &*host, hub, &name).await.unwrap();
+        assert_eq!(port, None, "Caddy names more than one");
+        let of = |what: &str| docker(&["image", "inspect", "-f", what, &name]);
+        assert!(of("{{json .Config.Cmd}}").contains("Caddyfile"));
+        assert!(of("{{json .Config.ExposedPorts}}").contains("443/tcp"));
+        let server = docker(&["version", "-f", "{{.Server.Os}}/{{.Server.Arch}}"]);
+        assert_eq!(of("{{.Os}}/{{.Architecture}}"), server);
+        assert_eq!(host.platform().await.unwrap(), Some(server));
+        docker(&["rmi", &name]);
+        let odd = take_with_builder(builder, &*host, "a.example/b\nRUN true", &name).await;
+        assert!(odd.unwrap_err().public_message().contains("not a valid name"));
+
+        // Something that only this server can reach.
+        let inside = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = inside.local_addr().unwrap();
+        let asked = Arc::new(AtomicBool::new(false));
+        let seen = asked.clone();
+        tokio::spawn(async move {
+            while inside.accept().await.is_ok() {
+                seen.store(true, Ordering::SeqCst);
+            }
+        });
+        let free = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+        let image = format!("127.0.0.1:{free}/a:1");
+        let realm = format!("http://{address}/token");
+        let registry = hostile_registry(&format!("container:{}", world.buildkit()), free, &realm);
+        let failed = take_with_builder(builder, &*host, &image, &name).await.unwrap_err();
+        assert!(registry.was_asked(), "{failed}");
+        assert!(!asked.load(Ordering::SeqCst));
+
+        // Docker itself does follow it. If this ever changes, it can download all images again.
+        let registry = hostile_registry("host", free, &realm);
+        assert!(host.take_image(&image, &name).await.is_err());
+        assert!(registry.was_asked() && asked.load(Ordering::SeqCst));
     });
 }
 

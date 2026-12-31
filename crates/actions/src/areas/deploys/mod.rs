@@ -373,6 +373,12 @@ impl Action for Rollback {
         if found.service.live_deploy_id.as_deref() == Some(&*deploy.id) {
             return Err(Error::conflict("This deploy is already live."));
         }
+        if found.service.kind == ServiceKind::Template {
+            return Err(Error::conflict(
+                "The old version may not understand data that a newer one has changed. Restore a \
+                 backup instead.",
+            ));
+        }
         Ok(Change {
             before: json!({ "live_deploy_id": found.service.live_deploy_id }),
             after: json!({ "live_deploy_id": deploy.id, "number": deploy.number }),

@@ -60,13 +60,13 @@ impl Host for FakeHost {
         unimplemented!()
     }
     async fn remove(&self, _: &str) -> Result<()> {
-        unimplemented!()
+        Ok(())
     }
     async fn state(&self, _: &str) -> Result<Option<ContainerState>> {
         unimplemented!()
     }
     async fn list(&self) -> Result<Vec<ContainerState>> {
-        unimplemented!()
+        Ok(Vec::new())
     }
     async fn logs(&self, _: &str, _: i64, _: bool) -> Result<BoxStream<'static, Result<LogLine>>> {
         unimplemented!()
@@ -84,7 +84,7 @@ impl Host for FakeHost {
         unimplemented!()
     }
     async fn remove_image(&self, _: &str) -> Result<()> {
-        unimplemented!()
+        Ok(())
     }
     async fn remove_volume(&self, _: &str) -> Result<()> {
         unimplemented!()

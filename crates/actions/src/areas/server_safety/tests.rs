@@ -245,6 +245,30 @@ async fn updates_cannot_be_undone_and_docker_is_warned_about() {
 }
 
 #[tokio::test]
+async fn images_are_scanned_on_every_server_but_only_for_the_first_teams_owner() {
+    both(|db| async move {
+        let (cx, team) = install(db).await;
+        for server_id in [LOCAL_SERVER, SECOND] {
+            let scan = || ScanImages { server_id: server_id.into() };
+            assert!(run(&cx, &team.member, scan()).await.is_err());
+            run(&cx, &team.owner, scan()).await.unwrap();
+        }
+        assert_eq!(jobs::Entity::find().count(cx.db.read()).await.unwrap(), 2);
+
+        let tx = cx.db.begin_write().await.unwrap();
+        for at in [1, 2] {
+            let report = ImageReport { at, apps: Vec::new() };
+            save_images(&tx, SECOND, &report).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        assert_eq!(read_images(cx.db.read(), SECOND).await.unwrap().unwrap().at, 2);
+        assert_eq!(read_images(cx.db.read(), LOCAL_SERVER).await.unwrap(), None);
+        assert_eq!(read(cx.db.read(), SECOND).await.unwrap(), None);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_change_that_waits_comes_first() {
     both(|db| async move {
         let (cx, team) = install(db).await;
