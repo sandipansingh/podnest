@@ -116,7 +116,7 @@ pub fn read(rows: &[Row]) -> Env {
 }
 
 /// A name for a note.
-fn short(name: &str) -> &str {
+pub fn short(name: &str) -> &str {
     name.char_indices().nth(100).map_or(name, |(end, _)| &name[..end])
 }
 
