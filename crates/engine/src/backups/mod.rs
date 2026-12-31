@@ -58,7 +58,8 @@ inventory::submit! {
         name: RESTORE,
         run: |engine, job, stop| Box::pin(async move {
             let before = job.payload["before_id"].as_str();
-            Backups::new(&engine).restore(backup_id(&job)?, before, &stop).await
+            let again = job.tries > 1;
+            Backups::new(&engine).restore(backup_id(&job)?, before, again, &stop).await
         }),
     }
 }
@@ -126,7 +127,7 @@ impl<'a> Backups<'a> {
         let cx = &self.engine.cx;
         let service = services::Entity::find_by_id(service_id).one(cx.db.read()).await?;
         let service = service.ok_or_else(|| Error::not_found("database"))?;
-        let host = self.engine.host(&service.server_id)?;
+        let host = self.engine.host(&service.server_id).await?;
         let databases = Databases::new(cx.db.clone(), cx.secrets.clone(), host.clone());
         let database = databases.open(service_id).await?;
         let state = host.state(&database.spec.name).await?;

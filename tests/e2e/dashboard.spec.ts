@@ -23,9 +23,12 @@ test('a new owner sets up, signs in and creates a project', async ({ page, podne
   await page.getByRole('button', { name: 'New project' }).click()
   await page.getByLabel('Name').fill('My Shop')
   await page.getByRole('button', { name: 'Create project' }).click()
-  await expect(page.getByRole('listitem').filter({ hasText: 'My Shop' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'My Shop' })).toBeVisible()
 
-  await page.reload()
+  await page
+    .getByRole('navigation', { name: 'Main' })
+    .getByRole('link', { name: 'Projects' })
+    .click()
   await expect(page.getByRole('listitem').filter({ hasText: 'My Shop' })).toBeVisible()
 })
 
