@@ -48,6 +48,9 @@ pub struct Engine {
     /// For each server, held while its routes are read and sent, so that an older list never
     /// replaces a newer one. A server that does not answer holds up only itself.
     routing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// The first versions of services that go live in a moment, by the ID of the service. Caddy
+    /// already leads visitors to them.
+    pub(crate) soon: std::sync::Mutex<HashMap<String, String>>,
     /// The certificates that the Caddy of a server refused: the ID and the chain.
     pub(crate) refused: Mutex<HashMap<String, Vec<(String, String)>>>,
 }
@@ -78,6 +81,7 @@ impl Engine {
             taken: std::sync::Mutex::default(),
             scanner: OnceLock::new(),
             routing: Mutex::default(),
+            soon: std::sync::Mutex::default(),
             refused: Mutex::default(),
         }
     }

@@ -148,6 +148,40 @@ fn an_app_and_its_build_know_their_address_commit_and_branch() {
 }
 
 #[test]
+fn the_address_works_as_soon_as_the_first_version_is_ready() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        let id = app.queue().await;
+        let visit = async {
+            while world.deploy(&id).await.state != DeployState::Ready {
+                sleep(Duration::from_millis(2)).await;
+            }
+            app.visit("/").await
+        };
+        let (answer, ()) = tokio::join!(visit, world.finish());
+        assert_eq!(answer, (200, "version one".into()));
+    });
+}
+
+#[test]
+fn a_first_version_is_ready_although_caddy_is_silent() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        docker(&["pause", &world.caddy()]);
+        let id = app.queue().await;
+        world.finish().await;
+        docker(&["unpause", &world.caddy()]);
+        assert_eq!(world.deploy(&id).await.state, DeployState::Ready);
+        repair(&world.engine).await.unwrap();
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+    });
+}
+
+#[test]
 fn a_place_that_asks_for_it_hears_that_a_deploy_worked() {
     run(async {
         let world = World::new().await;
