@@ -162,7 +162,8 @@ async fn another_team_cannot_see_or_touch_a_domain() {
 #[tokio::test]
 async fn the_certificate_of_the_apps_domain_is_explained() {
     both(|db| async move {
-        let (web, team) = Web::with_team(db).await;
+        let (cx, team) = Team::new(db).await;
+        let web = Web::with_config(&cx, |config| config.tls_internal = false);
         let owner = web.session(&team.owner).await;
         let read = async || web.call(&owner, "GET /domains/wildcard", Value::Null).await.is(200);
         let missing = read().await;
