@@ -6,7 +6,7 @@ description: Make backups by hand, on a schedule, and before a deploy.
 A backup is a full copy of a database, made while it stays in use. Podnest encrypts it before it
 leaves the server, so the place that keeps it cannot read it.
 
-Backups of an app's own volumes are not available yet. A database that runs inside a
+Backups of an app's own [volumes](/docs/apps/volumes/) are not available yet. A database that runs inside a
 Compose project is not backed up either.
 
 First [add a place](/docs/databases/backup-stores/) where backups are kept.
