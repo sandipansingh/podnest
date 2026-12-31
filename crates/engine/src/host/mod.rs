@@ -199,11 +199,24 @@ pub struct ContainerState {
     /// Empty while it runs, and when it never ran.
     pub exit_code: Option<i64>,
     pub restarts: u32,
+    /// If this is true, it ran out of memory. Docker 28 often forgets to say so, see
+    /// `perhaps_out_of_memory`.
     pub out_of_memory: bool,
     /// Empty while it does not run, or when it has no test.
     pub health: Option<Health>,
     pub labels: BTreeMap<String, String>,
 }
+
+impl ContainerState {
+    /// Linux killed it, or a person did, or it did not stop in time. Only good for explaining a
+    /// crash that nobody asked for: then it was nearly always the memory.
+    pub fn perhaps_out_of_memory(&self) -> bool {
+        self.out_of_memory || self.exit_code == Some(KILLED)
+    }
+}
+
+/// The exit code of a program that was ended with SIGKILL.
+pub(crate) const KILLED: i64 = 128 + 9;
 
 /// What the test of a container says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

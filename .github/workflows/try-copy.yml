@@ -19,12 +19,6 @@ jobs:
             docker volume inspect "$1" >/dev/null; sudo du -sm "/var/lib/docker/volumes/$1/_data"; sudo dmesg | tail -4
             docker container prune -f >/dev/null; docker volume rm "$1" >/dev/null
           }
-          for n in 1 2; do
-            try "cp$n" 128m 'cp -a /from0/. /to0/; sync'
-            try "sync$n" 128m '(while sleep 1; do sync; done) & cp -a /from0/. /to0/; sync'
-            try "cpmid$n" 256m 'cp -a /from0/. /to0/; sync'
-            try "cpbig$n" 512m 'cp -a /from0/. /to0/; sync'
-          done
-      - run: |
-          one() { id=$(docker run -d --init -m 16m --memory-swap 16m busybox:1.37 sh -c 'x=aaaaaaaa; while true; do x=$x$x; done'); docker wait "$id" >/dev/null; a=$(docker inspect -f '{{.State.OOMKilled}} {{.State.ExitCode}}' "$id"); sleep 2; echo "$a later $(docker inspect -f '{{.State.OOMKilled}}' "$id")"; }
-          for i in $(seq 40); do one & [ $((i % 8)) != 0 ] || wait; done | sort | uniq -c; docker logs "$(docker ps -lq)"
+          for n in 1 2 3 4; do try "gb$n" 1024m 'cp -a /from0/. /to0/; sync'; done
+          docker run --rm -v from:/f busybox:1.37 truncate -s 12G /f/large
+          for n in 5 6; do try "gb$n" 1024m 'cp -a /from0/. /to0/; sync'; done

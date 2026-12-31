@@ -12,6 +12,9 @@ use crate::host::{Host, RESERVED_BYTES};
 
 const IMAGE: &str = "busybox:1.37";
 const LOOK_EVERY: Duration = Duration::from_millis(200);
+/// `cp` needs next to nothing, but what waits for the disk counts too. With 256 MB, newer versions of
+/// Linux end the copy of a large file when the disk is slower than the reading.
+const MEMORY_MB: u64 = 1024;
 
 /// Fills the folder `$2` with what is in `$1`: owners, rights, links and times too. Only a link's
 /// own time is new.
@@ -149,7 +152,7 @@ impl Copies<'_> {
             command: Some(["sh", "-c", script].map(String::from).into()),
             environment_id: self.environment_id.to_owned(),
             mounts,
-            memory_mb: 128,
+            memory_mb: MEMORY_MB,
             ..Default::default()
         };
         let id = self.host.start(&spec).await?;
@@ -160,11 +163,11 @@ impl Copies<'_> {
 
     async fn finish(&self, id: &str) -> Result<String> {
         // How long it takes depends on how much there is, so there is no limit.
-        let code = loop {
+        let state = loop {
             let state = self.host.state(id).await?;
             let state = state.ok_or_else(|| Error::conflict("The copy was stopped."))?;
-            if let Some(code) = state.exit_code {
-                break code;
+            if state.exit_code.is_some() {
+                break state;
             }
             sleep(LOOK_EVERY).await;
         };
@@ -173,10 +176,16 @@ impl Copies<'_> {
         while let Some(line) = lines.try_next().await? {
             writeln!(text, "{}", line.text).ok();
         }
-        if code == 0 {
+        if state.exit_code == Some(0) {
             return Ok(text);
         }
-        let last = text.lines().last().unwrap_or("no reason was given").to_owned();
+        let last = match text.lines().last() {
+            Some(line) => line.to_owned(),
+            None if state.perhaps_out_of_memory() => {
+                "it was stopped by the server, which may be short of memory".to_owned()
+            }
+            None => "no reason was given".to_owned(),
+        };
         Err(Error::conflict(format!("The service's data could not be copied: {last}")))
     }
 }
