@@ -27,7 +27,7 @@ use serde_json::json;
 
 use crate::{
     Engine,
-    build::{BUILDKIT_IMAGE, STATIC_CADDYFILE, STATIC_DOCKERFILE, check_env, newest},
+    build::{BUILDKIT_IMAGE, STATIC_DOCKERFILE, check_env, newest, static_caddyfile},
     deploy::source,
     git,
     host::Host,
@@ -89,6 +89,7 @@ pub(crate) fn is_possible(source: &SourceSpec) -> bool {
 }
 
 /// Starts the build on GitHub, and returns where people can watch it. `row` must hold the commit.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn ask(
     engine: &Engine,
     found: &Found,
@@ -96,6 +97,7 @@ pub(crate) async fn ask(
     source: &SourceSpec,
     settings: &AppSettings,
     env: &DeployEnv,
+    facts: &BTreeMap<String, String>,
     host: &dyn Host,
 ) -> Result<String> {
     let (SourceKind::Github, Some(connection), Some(repo)) =
@@ -134,7 +136,7 @@ pub(crate) async fn ask(
     let image = crate::deploy::image_name(row);
     std::fs::write(
         folder.script(),
-        script(source, settings, &commit, &image, &engine.builder.railpack_image)?,
+        script(source, settings, facts, &commit, &image, &engine.builder.railpack_image)?,
     )?;
 
     let start = StartWorkflow {
@@ -211,34 +213,43 @@ fn quote(text: &str) -> String {
 fn script(
     source: &SourceSpec,
     settings: &AppSettings,
+    facts: &BTreeMap<String, String>,
     commit: &str,
     image: &str,
     railpack: &str,
 ) -> Result<String> {
     let (method, path) = match &settings.build {
         BuildMethod::Auto => ("auto", ""),
-        BuildMethod::Dockerfile { path } => ("dockerfile", path.as_str()),
-        BuildMethod::Static { dir } => ("static", dir.as_str()),
+        BuildMethod::Dockerfile { path, .. } => ("dockerfile", path.as_str()),
+        BuildMethod::Static { dir, .. } => ("static", dir.as_str()),
         BuildMethod::Railpack => ("railpack", ""),
         BuildMethod::Nixpacks | BuildMethod::Heroku | BuildMethod::Paketo => {
             return Err(Error::conflict("Nixpacks and buildpacks work only on this server."));
         }
     };
+    let stage = match &settings.build {
+        BuildMethod::Dockerfile { stage: Some(stage), .. } => stage.as_str(),
+        _ => "",
+    };
+    let single_page = matches!(settings.build, BuildMethod::Static { single_page: true, .. });
     let mut script = String::new();
     for (name, value) in [
         ("commit", commit),
         ("image", image),
         ("method", method),
         ("path", path),
+        ("stage", stage),
         ("root", &source.root_dir),
         ("patch", settings.patch.as_deref().unwrap_or_default()),
         ("railpack", railpack),
         ("buildkit", BUILDKIT_IMAGE),
         ("static_dockerfile", STATIC_DOCKERFILE),
-        ("static_caddyfile", STATIC_CADDYFILE),
+        ("static_caddyfile", &static_caddyfile(single_page)),
     ] {
         script += &format!("{name}={}\n", quote(value));
     }
+    let facts = facts.iter().map(|(name, value)| quote(&format!("{name}={value}")));
+    script += &format!("facts=({})\n", facts.collect::<Vec<_>>().join(" "));
     Ok(script + SCRIPT)
 }
 

@@ -163,6 +163,8 @@ impl Bench {
             method,
             args: BTreeMap::new(),
             env: BTreeMap::new(),
+            facts: BTreeMap::new(),
+            no_cache: false,
             login: None,
             bases: vec![],
             image,
@@ -315,7 +317,8 @@ fn builds_a_dockerfile() {
 fn builds_an_app_in_a_folder_of_the_repository() {
     run(async {
         let bench = Bench::shared();
-        let mut request = bench.request(&app(""), Method::Dockerfile { path: "Dockerfile".into() });
+        let mut request =
+            bench.request(&app(""), Method::Dockerfile { path: "Dockerfile".into(), stage: None });
         request.root_dir = "/dockerfile/".into();
         bench.build_ok(&request).await;
     });
@@ -344,7 +347,8 @@ fn builds_an_uploaded_folder() {
 fn builds_a_static_site() {
     run(async {
         let bench = Bench::shared();
-        let request = bench.request(&app(""), Method::Static { dir: "static".into() });
+        let files = |single_page| Method::Static { dir: "static".into(), single_page };
+        let request = bench.request(&app(""), files(false));
         let built = bench.build_ok(&request).await;
         assert_eq!(built.port, Some(8080));
         // Any port works, because the service may set its own.
@@ -355,6 +359,16 @@ fn builds_a_static_site() {
             let answer = site.get(hidden).await.unwrap();
             assert!(answer.starts_with("HTTP/1.0 404"), "{hidden}: {answer}");
         }
+
+        let request = bench.request(&app(""), files(true));
+        bench.build_ok(&request).await;
+        let site = Site::start(&request.image, 9000);
+        assert!(site.wait().await.ends_with("hello\n"));
+        for (page, text) in [("/about", "about\n"), ("/users/7", "hello\n")] {
+            let answer = site.get(page).await.unwrap();
+            assert!(answer.starts_with("HTTP/1.0 200") && answer.ends_with(text), "{answer}");
+        }
+        assert!(site.get("/.env").await.unwrap().starts_with("HTTP/1.0 404"));
     });
 }
 
@@ -413,6 +427,51 @@ fn a_changed_value_is_not_taken_from_the_cache() {
             let key = docker_text(&["run", "--rm", &request.image, "cat", "/key"]);
             assert_eq!(key, value);
         }
+    });
+}
+
+#[test]
+fn a_build_stops_at_the_chosen_stage() {
+    run(async {
+        let bench = Bench::shared();
+        let source = with_dockerfile(
+            "FROM busybox:1.37 AS web\nCMD echo web\nFROM web AS worker\nCMD echo worker\n",
+        );
+        let mut request = bench.request(source.path(), Method::Auto);
+        for (stage, says) in [(Some("web"), "web"), (None, "worker"), (Some("other"), "")] {
+            let stage = stage.map(str::to_owned);
+            request.method = Method::Dockerfile { path: "Dockerfile".into(), stage };
+            match bench.build(&request).await.0 {
+                Ok(_) => assert_eq!(docker_text(&["run", "--rm", &request.image]), says),
+                Err(error) => {
+                    assert!(says.is_empty() && error.to_string().contains("other"), "{error}");
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn a_build_without_the_cache_makes_everything_again() {
+    run(async {
+        let bench = Bench::shared();
+        let source = with_dockerfile(
+            "FROM busybox:1.37\nRUN cat /proc/sys/kernel/random/uuid >/made\n\
+             RUN --mount=type=cache,target=/kept echo x >>/kept/all && cat /kept/all >/cached\n\
+             CMD cat /made /cached\n",
+        );
+        let mut request = bench.request(source.path(), Method::Auto);
+        let mut made = vec![];
+        for no_cache in [false, false, true, false] {
+            request.no_cache = no_cache;
+            bench.build(&request).await.0.unwrap();
+            made.push(docker_text(&["run", "--rm", &request.image]));
+        }
+        assert_eq!(made[0], made[1]);
+        assert_ne!(made[1], made[2]);
+        // The builds after it do not go back to the old layers.
+        assert_eq!(made[2], made[3]);
+        assert!(made[2].ends_with("\nx"), "{made:?}");
     });
 }
 
@@ -808,6 +867,50 @@ fn prepare(name: &str, method: &Method, app: &Path, env: &mut BTreeMap<String, S
     }
 }
 
+/// Under the names that `deploy::facts` gives them. The app itself says nothing about a website.
+#[test]
+#[ignore = "downloads several GB from ghcr.io and cache.nixos.org"]
+fn a_website_is_built_with_the_commands_and_the_folder_of_the_settings() {
+    run(async {
+        let app = tempfile::tempdir().unwrap();
+        fs::write(app.path().join("package.json"), r#"{ "name": "a" }"#).unwrap();
+        let build = |request: &mut BuildRequest, names: [&str; 3]| {
+            let values = [
+                "echo from >word",
+                "mkdir out && cat word >out/index.html && ls -a >>out/index.html",
+                "out",
+            ];
+            for (name, value) in names.into_iter().zip(values) {
+                request.env.insert(name.into(), value.into());
+                request.facts.insert(name.into(), value.into());
+            }
+            request.env.insert("PODNEST_COMMIT".into(), "1234567".into());
+            request.facts.insert("PODNEST_COMMIT".into(), "1234567".into());
+        };
+        let (railpack, _registry) = railpack_bench(&[app.path().to_owned()]).await;
+        let (nixpacks, _other) = buildpacks_bench().await;
+        for (bench, method, start) in
+            [(&railpack, Method::Railpack, "RAILPACK"), (&nixpacks, Method::Nixpacks, "NIXPACKS")]
+        {
+            let folder = match start {
+                "RAILPACK" => "RAILPACK_SPA_OUTPUT_DIR",
+                _ => "PODNEST_OUTPUT_DIR",
+            };
+            let names =
+                [format!("{start}_INSTALL_CMD"), format!("{start}_BUILD_CMD"), folder.into()];
+            let mut request = bench.request(app.path(), method);
+            build(&mut request, names.each_ref().map(String::as_str));
+            let (built, log) = bench.build(&request).await;
+            built.unwrap_or_else(|error| panic!("{start}: {error}\n{}", text(&log)));
+            let site = Site::start(&request.image, 4321);
+            let page = site.answer().await.unwrap();
+            assert!(page.contains("from") && page.contains("package.json"), "{start}: {page}");
+            let other = site.get("/about/us").await.unwrap();
+            assert!(other.contains("package.json"), "{start}: {other}");
+        }
+    });
+}
+
 /// None of them builds the sample `vite`, because it names no command that starts it. Paketo keeps
 /// `node_modules` outside of the app, where Next.js does not find itself.
 /// `PODNEST_TEST_SAMPLES="go node"` builds only some. Behind a network with its own certificates,
@@ -1154,10 +1257,14 @@ fn what_cannot_be_built_is_refused_before_it_starts() {
         let outside = "outside the repository";
         assert!(ask(|r| r.root_dir = "../..".into()).await.contains(outside));
         assert!(ask(|r| r.root_dir = "out".into()).await.contains(outside));
-        assert!(ask(|r| r.method = Method::Static { dir: "out".into() }).await.contains(outside));
+        assert!(
+            ask(|r| r.method = Method::Static { dir: "out".into(), single_page: false })
+                .await
+                .contains(outside)
+        );
         assert!(ask(|r| r.root_dir = "shop".into()).await.contains("\"shop\""));
         let missing = |r: &mut BuildRequest| {
-            r.method = Method::Dockerfile { path: "deploy/Dockerfile".into() }
+            r.method = Method::Dockerfile { path: "deploy/Dockerfile".into(), stage: None }
         };
         assert!(ask(missing).await.contains("\"deploy/Dockerfile\""));
         let bad_name = |r: &mut BuildRequest| {
