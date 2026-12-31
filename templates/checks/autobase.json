@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "2.12.0",
+  "checked_at": "2026-12-30T22:38:25.217Z",
+  "seconds": 0,
+  "reason": "not tested: it needs docker_socket, host_path"
+}

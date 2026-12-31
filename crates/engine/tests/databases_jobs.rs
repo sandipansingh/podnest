@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use podnest_actions::{
     LOCAL_SERVER, Outcome,
-    areas::databases::{CreateDatabase, DeleteDatabase, NewDatabase},
+    areas::databases::{CreateDatabase, DeleteDatabase, NewDatabase, connection},
     run as act,
 };
 use podnest_db::{
@@ -47,15 +47,25 @@ fn a_new_database_starts_and_is_repaired() {
             engine: "postgres".into(),
             version: Some("17-alpine".into()),
             ..Default::default()
-        });
-        let Outcome::Done { value, .. } =
-            act(&world.cx, &world.team.owner, new.unwrap()).await.unwrap()
+        })
+        .unwrap();
+        let password = new.password().expose().to_owned();
+        let Outcome::Done { value, .. } = act(&world.cx, &world.team.owner, new).await.unwrap()
         else {
             panic!("it waits for approval")
         };
         world.work.look().await.unwrap();
         assert_eq!(ended(&world, &value.id).await, (JobState::Done, None));
         assert_eq!(runs(&name), Some(true));
+
+        // An app in the same environment, with the address that a person is shown.
+        let (_, connection) = connection(world.cx.db.read(), &value.id).await.unwrap();
+        let url = connection.url_without_password.replace("PASSWORD", &password);
+        let network = format!("podnest-{}", world.environment);
+        let app =
+            ["run", "--rm", "--network", &network, "postgres:17-alpine", "psql", "-XqAt", &url];
+        let sql = "CREATE TABLE t (v int); INSERT INTO t VALUES (42); SELECT v FROM t";
+        assert_eq!(docker(&[&app[..], &["-c", sql]].concat()), "42");
 
         docker(&["rm", "-f", &name]);
         // engine starts again, so its checks are due.
