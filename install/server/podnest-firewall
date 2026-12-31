@@ -4,7 +4,8 @@
 #
 #   podnest-firewall                  sets the rules
 #   podnest-firewall find-old         first looks for networks that an older Podnest made, then sets the rules
-#   podnest-firewall remove           removes them. Only when no hosted apps are left
+#   podnest-firewall remove           removes them, and the units that put them back. Only when no
+#                                     hosted apps are left
 #
 # It only looks at packets that come in from the networks of apps. engine names their bridges:
 # podnest-x*: may reach the internet. podnest-l*: also the private network (see network.rs in engine).
@@ -18,12 +19,12 @@ PATH=$PATH:/usr/sbin:/sbin
 private="0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 224.0.0.0/3"
 # Amazon, Google and most others; Alibaba; Azure; Oracle.
 metadata="169.254.0.0/16 100.100.100.200 168.63.129.16 192.0.0.192"
-# 10.211 is for apps and 10.210 for tunnels (see tunnel/mod.rs in engine).
-apps=10.210.0.0/15
 # Bridges that have no such name yet, one per line.
 old=${PODNEST_FIREWALL_OLD:-/usr/local/lib/podnest/old-bridges}
+units=${PODNEST_FIREWALL_UNITS:-/etc/systemd/system}
 
-tables() { iptables -w 10 -t mangle "$@"; }
+bridges() { echo "podnest-+"; cat "$old" 2>/dev/null || true; }
+tables() { "$ip" -w 10 -t mangle "$@"; } # ip is iptables or ip6tables
 
 # The DNS servers that containers may be given. Some clouds have theirs at a private address.
 resolvers() {
@@ -49,8 +50,9 @@ rules() {
   echo "-A PODNEST-HOST -p tcp -m multiport --dports 80,443 -j RETURN"
   echo "-A PODNEST-HOST -p udp --dport 443 -j RETURN"
   echo "-A PODNEST-HOST -j DROP"
-  # Docker itself keeps the networks of apps apart.
-  echo "-A PODNEST-OUT -d $apps -m conntrack ! --ctstate DNAT -j RETURN"
+  # Docker itself keeps our networks apart. This goes by the bridge and not by the address, because the
+  # private network may use the same addresses.
+  for bridge in $(bridges); do echo "-A PODNEST-OUT -o $bridge -m conntrack ! --ctstate DNAT -j RETURN"; done
   for range in $metadata; do echo "-A PODNEST-OUT -d $range -j DROP"; done
   echo "-A PODNEST-OUT -m conntrack --ctstate DNAT -j PODNEST-PORT"
   echo "-A PODNEST-OUT -m conntrack --ctstate DNAT -j RETURN"
@@ -63,10 +65,28 @@ rules() {
   echo "COMMIT"
 }
 
+# engine makes networks without IPv6, but Docker's own settings can switch it on. Then it stays inside.
+rules6() {
+  echo "*mangle"
+  echo ":PODNEST-OUT - [0:0]"
+  echo ":PODNEST-HOST - [0:0]"
+  for bridge in $(bridges); do echo "-A PODNEST-OUT -o $bridge -j RETURN"; done
+  echo "-A PODNEST-OUT -j DROP"
+  echo "-A PODNEST-HOST -j DROP"
+  echo "COMMIT"
+}
+
 # Which packets go through our chains. The new line comes first, so there is no moment without.
 hook() { # chain, bridge, our chain
   tables -C "$1" -i "$2" -j "$3" 2>/dev/null || tables -I "$1" -i "$2" -j "$3"
 }
+set_hooks() {
+  for bridge in $(bridges); do
+    hook FORWARD "$bridge" PODNEST-OUT
+    hook INPUT "$bridge" PODNEST-HOST
+  done
+}
+has_ip6() { ip6tables -w 10 -t mangle -S >/dev/null 2>&1; }
 hooks() { tables -S | sed -n "s/^-A \(\(FORWARD\|INPUT\) -i .* -j PODNEST-\(OUT\|HOST\)\)\$/\1/p"; }
 
 case ${1:-set} in
@@ -84,18 +104,30 @@ case ${1:-set} in
     fi
     # All at once, and only our own chains, so there is no moment without rules.
     rules | iptables-restore -w 10 --noflush
-    for bridge in podnest-+ $(cat "$old" 2>/dev/null); do
-      hook FORWARD "$bridge" PODNEST-OUT
-      hook INPUT "$bridge" PODNEST-HOST
-    done
+    ip=iptables; set_hooks
+    if has_ip6; then
+      rules6 | ip6tables-restore -w 10 --noflush
+      ip=ip6tables; set_hooks
+    fi
     ;;
   remove)
-    hooks | while read -r line; do
-      # shellcheck disable=SC2086
-      tables -D $line
+    # First what would put them back.
+    if [ -e "$units/podnest-firewall.service" ]; then
+      systemctl -q disable --now podnest-firewall.path podnest-firewall.timer podnest-firewall.service || true
+      # Otherwise systemd keeps listing one that failed, even without its file.
+      systemctl reset-failed podnest-firewall.path podnest-firewall.timer podnest-firewall.service 2>/dev/null || true
+      rm -f "$units"/podnest-firewall.path "$units"/podnest-firewall.timer "$units"/podnest-firewall.service
+      systemctl daemon-reload
+    fi
+    for ip in iptables ip6tables; do
+      [ $ip = iptables ] || has_ip6 || continue
+      hooks | while read -r line; do
+        # shellcheck disable=SC2086
+        tables -D $line
+      done
+      for chain in PODNEST-OUT PODNEST-HOST PODNEST-PORT; do tables -F "$chain" 2>/dev/null || true; done
+      for chain in PODNEST-OUT PODNEST-HOST PODNEST-PORT; do tables -X "$chain" 2>/dev/null || true; done
     done
-    for chain in PODNEST-OUT PODNEST-HOST PODNEST-PORT; do tables -F "$chain" 2>/dev/null || true; done
-    for chain in PODNEST-OUT PODNEST-HOST PODNEST-PORT; do tables -X "$chain" 2>/dev/null || true; done
     rm -f "$old"
     ;;
   *) echo "Unknown: $1" >&2; exit 2 ;;

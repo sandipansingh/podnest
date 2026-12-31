@@ -9,7 +9,7 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 firewall=$(dirname "$here")/server/podnest-firewall
 image=busybox:1.37 passed=0 failed=0 work=$(mktemp -d)
-export PODNEST_FIREWALL_OLD=$work/old-bridges
+export PODNEST_FIREWALL_OLD=$work/old-bridges PODNEST_FIREWALL_UNITS=$work/units
 
 check() {
   local what=$1; shift
@@ -52,6 +52,7 @@ docker info >/dev/null 2>&1 || { echo "Docker is not running."; exit 2; }
 sysctl -qw net.ipv4.ip_forward=1
 echo hi >"$work/index.html"
 machine lan 10.50.0.1 10.50.0.2
+ip -n pn-lan addr add 10.211.200.5/32 dev e0; ip route add 10.211.200.5/32 dev pn-lan0 # an address like those of apps
 machine meta 169.254.169.1 169.254.169.254
 ip addr add 192.0.2.2/32 dev lo # stands for the public address
 for name in lan meta; do ip netns exec "pn-$name" python3 -m http.server --bind 0.0.0.0 -d "$work" 9000 >/dev/null 2>&1 & done
@@ -74,7 +75,7 @@ second=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{e
 sleep 1
 
 echo "== without the rules"
-for target in 169.254.169.254:9000 10.50.0.2:9000 10.50.0.1:9022; do check "an app reaches $target, so this test can find a hole" from pn-app-other $target; done
+for target in 169.254.169.254:9000 10.50.0.2:9000 10.211.200.5:9000 10.50.0.1:9022; do check "an app reaches $target, so this test can find a hole" from pn-app-other $target; done
 
 rules_hold() {
   local app
@@ -89,6 +90,7 @@ rules_hold() {
     check "$app: a site on this server" from pn-app-$app 192.0.2.2:80
   done
   check "other: not the private network" no from pn-app-other 10.50.0.2:9000
+  check "other: also not where it uses addresses like those of apps" no from pn-app-other 10.211.200.5:9000
   check "old: not the private network" no from pn-app-old 10.50.0.2:9000
   check "first: the private network" from pn-app-first 10.50.0.2:9000
   check "an app reaches the others in its project, by name" from pn-app-other pn-friend:8080
@@ -126,10 +128,21 @@ check "but nothing else on it" no from pn-app-other 10.50.0.2:9000
 check "nonsense in the file does no harm" is "$(iptables -t mangle -S | grep -c -e 127.0.0.53 -e 1.2.3.4)" 0
 "$firewall"
 
+echo "== IPv6"
+# Only the rules: many test machines have no IPv6 at all.
+rules6=$(ip6tables -t mangle -S)
+check "apps get nothing out over IPv6" is "$(echo "$rules6" | grep -e '^-A PODNEST-OUT' | tail -1)" "-A PODNEST-OUT -j DROP"
+check "and do not reach the server" is "$(echo "$rules6" | grep -e '^-A PODNEST-HOST')" "-A PODNEST-HOST -j DROP"
+check "in the networks of before too" is "$(echo "$rules6" | grep -cE -- '^-A (FORWARD|INPUT) -i (podnest-\+|br-[0-9a-f]{12}) -j PODNEST-(OUT|HOST)$')" $((2 + 2 * $(wc -l <"$PODNEST_FIREWALL_OLD")))
+check "nothing else goes through them" is "$(echo "$rules6" | grep -- '-j PODNEST' | grep -vcE -- '-i (podnest-\+|br-[0-9a-f]{12}) ')" 0
+
 echo "== remove"
 iptables -t mangle -A INPUT -s 203.0.113.9 -j ACCEPT
-check "removes the rules" "$firewall" remove
-check "nothing is left" is "$(iptables -t mangle -S | grep -c PODNEST)" 0
+mkdir "$work/bin" "$work/units"; cp "$(dirname "$firewall")"/podnest-firewall.* "$work/units"
+printf '#!/bin/sh\necho "$*" >>%s\n' "$work/systemctl" >"$work/bin/systemctl"; chmod +x "$work/bin/systemctl"
+check "removes the rules" env PATH="$work/bin:$PATH" "$firewall" remove
+check "and what would put them back" is "$(ls "$work/units"; grep -c "disable --now.* podnest-firewall.timer" "$work/systemctl")" 1
+check "nothing is left" is "$(for ip in iptables ip6tables; do $ip -t mangle -S; done | grep -c PODNEST)" 0
 check "rules of others stay" iptables -t mangle -D INPUT -s 203.0.113.9 -j ACCEPT
 check "removing nothing is fine" "$firewall" remove
 

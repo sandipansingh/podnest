@@ -655,12 +655,6 @@ uninstall() {
   fi
   # The rules stay as long as an app may run.
   if [ $apps = 1 ]; then
-    if [ -d /run/systemd/system ]; then
-      systemctl -q disable --now podnest-firewall.path podnest-firewall.timer podnest-firewall.service || true
-      systemctl reset-failed podnest-firewall.path podnest-firewall.timer podnest-firewall.service 2>/dev/null || true
-      rm -f "$units"/podnest-firewall.path "$units"/podnest-firewall.timer "$units"/podnest-firewall.service
-      systemctl daemon-reload
-    fi
     [ ! -x "$firewall" ] || "$firewall" remove || kept+=" firewall rules, in chains named PODNEST-"
     rm -rf /usr/local/lib/podnest
   fi

@@ -316,6 +316,8 @@ scenario() {
   check "the hosted app still runs" is "$(docker inspect -f '{{.State.Running}}' podnest-test-app)" true
   check "and is still kept out of the private network" app_is_kept_out
   check "it says that the rules stay" said "podnest-firewall remove"
+  check "they can be removed for good" /usr/local/lib/podnest/podnest-firewall remove
+  check "without a timer that puts them back" is "$(rules)$(ls /etc/systemd/system/podnest-firewall.* 2>/dev/null)" 0
   check "BuildKit and its cache are gone" is "$(docker ps -aq --filter label=dev.podnest.part)$(docker volume ls -q --filter label=dev.podnest.part)" ""
   check "it says that data was kept, and where" said "/var/lib/podnest"
   check "no note of a cut off update is left" test ! -e /var/lib/podnest/updates/in-progress

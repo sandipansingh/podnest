@@ -69,7 +69,7 @@ look at packets from the networks of apps and builds, so they cannot get in the 
 - `engine` names each network's bridge after what it may reach: `podnest-x…` or `podnest-l…`.
 - Networks that an older Podnest made have no such name. `podnest-admin start` finds them, and they get the
   rules for other teams, also if they belong to the first team.
-- `podnest-firewall.service` sets the rules before Docker starts. The timer puts them back within 10 minutes
+- `podnest-firewall.service` sets the rules before Docker starts. The timer puts them back within a minute
   if another program removes them, and `podnest-firewall.path` when the server gets other DNS servers.
 
 ## What the image must do

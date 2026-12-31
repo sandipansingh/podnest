@@ -3,9 +3,18 @@ Description=Keep Podnest's apps out of the server's private network
 Documentation=https://github.com/sandipansingh/podnest
 # The rules are there before the first app starts.
 Before=docker.service
+# Programs that load their own rules at the start, such as ufw, would throw these away. They are done by then.
+After=network-pre.target
+# Without this, systemd gives up when the DNS servers change often.
+StartLimitIntervalSec=0
 
 [Service]
+# No "Restart=" here: Docker, and so every app, would wait for it. The timer tries again.
 Type=oneshot
+# Not two lines in the log every minute.
+LogLevelMax=notice
+# But what the script says when it fails.
+SyslogLevel=warning
 ExecStart=/usr/local/lib/podnest/podnest-firewall
 
 [Install]
