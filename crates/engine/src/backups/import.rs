@@ -48,7 +48,7 @@ use tokio_util::{
 use super::{
     Backups, BoxRead, Source, backup_id,
     feed::{Limits, counted},
-    make::{check_room, file_name},
+    make::{check_room, file_name, forget},
     verify::{check_disk, memory, no_room, remove, until},
 };
 use crate::{
@@ -161,7 +161,7 @@ impl Backups<'_> {
         let store = self.store(&row.store_id).await?;
         self.start(&row.id, &name).await?;
         // What an interrupted try may have left behind. Some stores keep half a file out of sight.
-        store.remove(&name).await.ok();
+        forget(&*store, &name).await;
 
         source.start_empty(&service.id, trial, image, stop).await?;
         let work = async {
@@ -177,7 +177,7 @@ impl Backups<'_> {
             tokio::select! {
                 made = limits.watch(&*host, container, &moved, work) => made.unwrap_or_else(|overdue| {
                     let why = overdue.error.public_message();
-                    Err(Error::conflict(format!("The file could not be read: {why}")))
+                    Err(Error::conflict(format!("The file could not be turned into a backup: {why}")))
                 }),
                 error = no_room(&*host, LOOK_AT_DISK_EVERY) => Err(error),
                 error = no_room(&*own, LOOK_AT_DISK_EVERY) => Err(error),
@@ -185,7 +185,7 @@ impl Backups<'_> {
         };
         let made = until(stop, work).await;
         if made.is_err() {
-            store.remove(&name).await.ok();
+            forget(&*store, &name).await;
         }
         let gone = match host.state(&source.database.spec.name).await {
             Ok(state) => state.is_none_or(|state| state.out_of_memory),

@@ -296,7 +296,7 @@ impl Source {
 
 /// Removes what is left of a backup that failed. If the store does not answer, `tidy` and `remove`
 /// try again.
-async fn forget(store: &dyn BackupStore, name: &str) {
+pub(super) async fn forget(store: &dyn BackupStore, name: &str) {
     timeout(PATIENCE, store.remove(name)).await.ok();
 }
 
