@@ -35,6 +35,7 @@ use crate::{
         deploys::{DeployEnv, EnvValue, new_url_id, seal_env, switch_group},
         env_vars::CreateEnvVar,
         environments::Place,
+        servers::check_place,
         services::{BaseImage, Found, SourceSpec, free_slug, move_to},
         teams::limits,
         volumes,
@@ -172,9 +173,7 @@ impl Action for CreateCompose {
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let team_id = Place::find(&**tx, &self.environment_id).await?.project.team_id;
         let server = servers::Entity::find_by_id(&self.server_id).one(&**tx).await?;
-        server
-            .filter(|server| server.team_id.as_ref().is_none_or(|team| *team == team_id))
-            .ok_or_else(|| Error::not_found("server"))?;
+        check_place(server, &team_id)?;
         let checked = check_origin(tx, &team_id, self.source.as_ref(), &self.stack).await?;
         check_registries(tx, &team_id, &self.stack.registries).await?;
         BaseImage::check_connections(&self.stack.base_images, tx, &team_id).await?;

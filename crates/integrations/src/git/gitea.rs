@@ -12,8 +12,8 @@ use serde_json::json;
 use url::Url;
 
 use super::{
-    Branch, CommitState, CommitStatus, GitHost, HookEvent, PullRequest, Push, PushTarget, Repo,
-    moment,
+    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, PullRequest, Push, PushTarget,
+    Repo, Written, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -33,7 +33,7 @@ inventory::submit! {
                 "token",
                 "Access token",
                 "Create one in Gitea under Settings, Applications. It needs to read your user and \
-                 to read and write repositories.",
+                 to read and write repositories. For comments about previews, also to write issues.",
             ),
             Field::secret(
                 "hook_secret",
@@ -319,6 +319,25 @@ impl GitHost for Gitea {
         let path = ["repos", owner, name, "statuses", &status.commit];
         self.http.send(self.request(Method::POST, &path)?.json(&body)).await.map(drop)
     }
+
+    async fn comment(&self, comment: &Comment) -> Result<Option<String>> {
+        let (owner, name) = split(&comment.repo)?;
+        // A pull request is an issue too.
+        let number = comment.pull_request.to_string();
+        let request = match &comment.id {
+            Some(id) => {
+                let path = ["repos", owner, name, "issues", "comments", id];
+                self.request(Method::PATCH, &path)?
+            }
+            None => {
+                let path = ["repos", owner, name, "issues", &number, "comments"];
+                self.request(Method::POST, &path)?
+            }
+        };
+        let written: Written =
+            self.http.json(request.json(&json!({ "body": comment.text }))).await?;
+        Ok(Some(written.id.to_string()))
+    }
 }
 
 #[cfg(test)]
@@ -327,6 +346,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::*};
 
     use super::*;
+    use crate::git::tests::comments;
     use crate::{open, signature::sign};
 
     const MAIN: &str = "95dcfa3633004da0049d3d0fa03f80589cbcaf31";
@@ -439,6 +459,20 @@ mod tests {
 
     async fn signed(event: &str, body: &str) -> Result<Option<HookEvent>> {
         hook(event, body, Some(&signature("s3cret", body))).await
+    }
+
+    #[tokio::test]
+    async fn a_comment_is_written_once_and_changed() {
+        let server = MockServer::start().await;
+        let new = (
+            ("POST", "/api/v1/repos/acme/shop/issues/7/comments".into()),
+            json!({ "body": "Ready" }),
+        );
+        let change = (
+            ("PATCH", "/api/v1/repos/acme/shop/issues/comments/11".into()),
+            json!({ "body": "Removed" }),
+        );
+        comments(&*gitea(&server.uri()), &server, "acme/shop", [new, change]).await;
     }
 
     #[tokio::test]
