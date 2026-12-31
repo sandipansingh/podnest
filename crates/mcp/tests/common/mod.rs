@@ -75,7 +75,7 @@ pub async fn serve(router: Router) -> String {
     url
 }
 
-/// Stands in for `GET /api-keys/current` until the thread for API keys has built it.
+/// Answers `GET /api-keys/current` with this key, for tests without the real API.
 pub fn with_current_key(router: Router, key: Value) -> Router {
     router.layer(from_fn(move |request: Request, next: Next| {
         let key = key.clone();

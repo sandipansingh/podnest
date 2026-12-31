@@ -1,1 +1,1 @@
-{"test": {"timeoutSeconds": 450}}
+{"compose": {"services": {"tooljet": {"image": "tooljet/tooljet-ce:ce-lts-latest", "environment": {"LISTEN_ADDR": "0.0.0.0"}}}}, "test": {"timeoutSeconds": 450}}

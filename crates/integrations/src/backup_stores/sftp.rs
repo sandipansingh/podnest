@@ -27,7 +27,7 @@ use tokio::{
 };
 
 use super::{BackupStore, BoxRead, StoredFile, check_name};
-use crate::{Field, Label, Provider, Settings, settings::Read};
+use crate::{Field, Label, Provider, Settings, network::Reach, settings::Read};
 
 inventory::submit! {
     Provider::<dyn BackupStore> {
@@ -90,6 +90,7 @@ struct Sftp {
     username: String,
     login: Login,
     folder: String,
+    reach: Reach,
 }
 
 struct Paths {
@@ -129,7 +130,8 @@ impl Sftp {
             return Err(Error::invalid("password", "SFTP needs a password or a private key."));
         };
         let (host, username, folder) = (text("host")?, text("username")?, text("folder")?);
-        Ok(Self { host, port, fingerprint, username, login, folder })
+        let reach = settings.reach;
+        Ok(Self { host, port, fingerprint, username, login, folder, reach })
     }
 
     fn paths(&self, name: &str) -> Result<Paths> {
@@ -150,28 +152,39 @@ impl Sftp {
     }
 
     async fn sign_in(&self) -> Result<Connection> {
+        let reach = self.reach;
         let mut config = client::Config::default();
-        config.nodelay = true;
         // Ends the connection when the server is gone, instead of waiting forever.
         config.keepalive_interval = Some(Duration::from_secs(15));
         let refused = Arc::new(OnceLock::new());
         let check = HostCheck { expected: self.fingerprint, refused: refused.clone() };
-        let address = (self.host.as_str(), self.port);
-        let mut ssh = client::connect(Arc::new(config), address, check).await.map_err(|error| {
-            match (refused.get(), error) {
-                (Some(shown), _) => Error::invalid(
-                    "host_fingerprint",
-                    format!(
-                        "This is not the server you entered, so Podnest did not sign in. It \
+        let unreachable = || {
+            Error::conflict(
+                "The SFTP server could not be reached. Check the address and the network.",
+            )
+        };
+        let stream = reach
+            .connect(&self.host, self.port)
+            .await
+            .map_err(|error| error.refusal("The SFTP server").unwrap_or_else(unreachable))?;
+        stream.set_nodelay(true).ok();
+        let ssh = client::connect_stream(Arc::new(config), stream, check);
+        let mut ssh = ssh.await.map_err(|error| match (refused.get(), error) {
+            (Some(_), _) if !reach.first_team => Error::invalid(
+                "host_fingerprint",
+                "This server has another fingerprint than the one you entered, so Podnest \
+                     did not sign in. Ask the server's owner for the right one.",
+            ),
+            (Some(shown), _) => Error::invalid(
+                "host_fingerprint",
+                format!(
+                    "This is not the server you entered, so Podnest did not sign in. It \
                              showed the fingerprint {shown}. Use that one only if the server's \
                              owner confirms it."
-                    ),
                 ),
-                (None, russh::Error::IO(_)) => Error::conflict(
-                    "The SFTP server could not be reached. Check the address and the network.",
-                ),
-                (None, error) => lost(error),
-            }
+            ),
+            (None, russh::Error::IO(_)) => unreachable(),
+            (None, error) => lost(error),
         })?;
 
         let answer = match &self.login {
@@ -198,15 +211,17 @@ impl Sftp {
         let channel = ssh.channel_open_session().await.map_err(lost)?;
         channel.request_subsystem(true, "sftp").await.map_err(lost)?;
         let config = Config { request_timeout_secs: ANSWER_SECONDS, ..Config::default() };
-        let files =
-            SftpSession::new_with_config(channel.into_stream(), config).await.map_err(failed)?;
+        let files = SftpSession::new_with_config(channel.into_stream(), config)
+            .await
+            .map_err(|error| failed(reach, error))?;
         Ok(Connection { files, _ssh: ssh })
     }
 
     /// The folder is never made here. If its disk is not mounted, backups would land elsewhere.
     async fn check_folder(&self, files: &SftpSession) -> Result<()> {
+        let reach = self.reach;
         match files.metadata(&self.folder).await {
-            Err(error) if !is_missing(&error) => Err(failed(error)),
+            Err(error) if !is_missing(&error) => Err(failed(reach, error)),
             Ok(found) if found.is_dir() => Ok(()),
             _ => Err(Error::invalid("folder", "The backup folder is not there.")),
         }
@@ -214,15 +229,16 @@ impl Sftp {
 
     /// Makes the folders that a name has in it.
     async fn make_folders(&self, files: &SftpSession, name: &str) -> Result<()> {
+        let reach = self.reach;
         for (end, _) in name.match_indices('/') {
             let folder = self.path(&name[..end]);
-            if files.try_exists(&folder).await.map_err(failed)? {
+            if files.try_exists(&folder).await.map_err(|error| failed(reach, error))? {
                 continue;
             }
             if let Err(error) = files.create_dir(&folder).await {
                 // Another backup can have made it just now.
-                if !files.try_exists(&folder).await.map_err(failed)? {
-                    return Err(failed(error));
+                if !files.try_exists(&folder).await.map_err(|error| failed(reach, error))? {
+                    return Err(failed(reach, error));
                 }
             }
         }
@@ -272,32 +288,35 @@ fn lost(_: russh::Error) -> Error {
     Error::conflict("The connection to the SFTP server failed.")
 }
 
-fn answered(text: &str) -> Error {
+fn answered(reach: Reach, text: &str) -> Error {
+    if !reach.first_team {
+        return Error::conflict("The SFTP server answered with an error.");
+    }
     let text: String = text.chars().take(300).collect();
     Error::conflict(format!("The SFTP server answered: {text}"))
 }
 
-fn failed(error: SftpError) -> Error {
+fn failed(reach: Reach, error: SftpError) -> Error {
     match error {
         SftpError::Status(status) if status.status_code == StatusCode::PermissionDenied => {
             Error::conflict("The SFTP server does not allow this. Check the rights of the folder.")
         }
-        SftpError::Status(status) => answered(&status.error_message),
+        SftpError::Status(status) => answered(reach, &status.error_message),
         SftpError::Timeout => no_answer(),
         _ => Error::conflict("The connection to the SFTP server was lost."),
     }
 }
 
 /// `File` hides the server's answers in errors of this type.
-fn write_failed(error: io::Error) -> Error {
+fn write_failed(reach: Reach, error: io::Error) -> Error {
     match error.downcast::<SftpError>() {
-        Ok(error) => failed(error),
-        Err(error) => answered(&error.to_string()),
+        Ok(error) => failed(reach, error),
+        Err(error) => answered(reach, &error.to_string()),
     }
 }
 
-async fn upload(files: &SftpSession, path: &str, mut data: BoxRead) -> Result<u64> {
-    let mut file = files.create(path).await.map_err(failed)?;
+async fn upload(reach: Reach, files: &SftpSession, path: &str, mut data: BoxRead) -> Result<u64> {
+    let mut file = files.create(path).await.map_err(|error| failed(reach, error))?;
     let mut piece = vec![0; 32 * 1024];
     let mut size = 0;
     loop {
@@ -305,13 +324,13 @@ async fn upload(files: &SftpSession, path: &str, mut data: BoxRead) -> Result<u6
         if read == 0 {
             break;
         }
-        file.write_all(&piece[..read]).await.map_err(write_failed)?;
+        file.write_all(&piece[..read]).await.map_err(|error| write_failed(reach, error))?;
         size += read as u64;
     }
     // Waits until the server has it on its disk, if the server can tell.
-    file.flush().await.map_err(write_failed)?;
-    file.shutdown().await.map_err(write_failed)?;
-    let saved = files.metadata(path).await.map_err(failed)?.size;
+    file.flush().await.map_err(|error| write_failed(reach, error))?;
+    file.shutdown().await.map_err(|error| write_failed(reach, error))?;
+    let saved = files.metadata(path).await.map_err(|error| failed(reach, error))?.size;
     if saved != Some(size) {
         return Err(Error::conflict("The SFTP server did not save the whole backup."));
     }
@@ -319,30 +338,30 @@ async fn upload(files: &SftpSession, path: &str, mut data: BoxRead) -> Result<u6
 }
 
 /// Gives a complete upload its name.
-async fn finish(files: &SftpSession, paths: &Paths) -> Result<()> {
-    if files.posix_rename(&paths.part, &paths.file).await.map_err(failed)? {
+async fn finish(reach: Reach, files: &SftpSession, paths: &Paths) -> Result<()> {
+    if files.posix_rename(&paths.part, &paths.file).await.map_err(|error| failed(reach, error))? {
         return Ok(());
     }
     // This server cannot replace a file in one step, so the older one is moved away first.
-    let replaces = files.try_exists(&paths.file).await.map_err(failed)?;
+    let replaces = files.try_exists(&paths.file).await.map_err(|error| failed(reach, error))?;
     if replaces {
-        remove_if_there(files, &paths.old).await?;
-        files.rename(&paths.file, &paths.old).await.map_err(failed)?;
+        remove_if_there(reach, files, &paths.old).await?;
+        files.rename(&paths.file, &paths.old).await.map_err(|error| failed(reach, error))?;
     }
     if let Err(error) = files.rename(&paths.part, &paths.file).await {
         if replaces {
             files.rename(&paths.old, &paths.file).await.ok();
         }
-        return Err(failed(error));
+        return Err(failed(reach, error));
     }
     // The new backup is safe. What is left of the older one goes when the backup is removed.
     files.remove_file(&paths.old).await.ok();
     Ok(())
 }
 
-async fn remove_if_there(files: &SftpSession, path: &str) -> Result<()> {
+async fn remove_if_there(reach: Reach, files: &SftpSession, path: &str) -> Result<()> {
     match files.remove_file(path).await {
-        Err(error) if !is_missing(&error) => Err(failed(error)),
+        Err(error) if !is_missing(&error) => Err(failed(reach, error)),
         _ => Ok(()),
     }
 }
@@ -350,13 +369,14 @@ async fn remove_if_there(files: &SftpSession, path: &str) -> Result<()> {
 #[async_trait]
 impl BackupStore for Sftp {
     async fn put(&self, name: &str, data: BoxRead) -> Result<u64> {
+        let reach = self.reach;
         let paths = self.paths(name)?;
         let Connection { files, _ssh } = &self.connect().await?;
         self.check_folder(files).await?;
         self.make_folders(files, name).await?;
         let result = async {
-            let size = upload(files, &paths.part, data).await?;
-            finish(files, &paths).await?;
+            let size = upload(reach, files, &paths.part, data).await?;
+            finish(reach, files, &paths).await?;
             Ok(size)
         }
         .await;
@@ -368,31 +388,36 @@ impl BackupStore for Sftp {
     }
 
     async fn get(&self, name: &str) -> Result<BoxRead> {
+        let reach = self.reach;
         let paths = self.paths(name)?;
         let connection = self.connect().await?;
         match connection.files.open(&paths.file).await {
             Ok(file) => Ok(Box::pin(Download { file, _connection: connection })),
             Err(error) if is_missing(&error) => Err(Error::not_found("backup")),
-            Err(error) => Err(failed(error)),
+            Err(error) => Err(failed(reach, error)),
         }
     }
 
     async fn remove(&self, name: &str) -> Result<()> {
+        let reach = self.reach;
         let paths = self.paths(name)?;
         let Connection { files, _ssh } = &self.connect().await?;
         for path in [&paths.file, &paths.part, &paths.old] {
-            remove_if_there(files, path).await?;
+            remove_if_there(reach, files, path).await?;
         }
         Ok(())
     }
 
     async fn list(&self) -> Result<Vec<StoredFile>> {
+        let reach = self.reach;
         let Connection { files, _ssh } = &self.connect().await?;
         self.check_folder(files).await?;
         let mut found = Vec::new();
         let mut folders = vec![String::new()];
         while let Some(folder) = folders.pop() {
-            for entry in files.read_dir(self.path(&folder)).await.map_err(failed)? {
+            for entry in
+                files.read_dir(self.path(&folder)).await.map_err(|error| failed(reach, error))?
+            {
                 // Files that Podnest did not put there can have any name, and are left out.
                 let name = format!("{folder}{}", entry.file_name());
                 if check_name(&name).is_err() || name.ends_with(PART) {
@@ -460,7 +485,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::open;
+    use crate::{open, open_with};
 
     const POSIX_RENAME: &str = "posix-rename@openssh.com";
 
@@ -917,6 +942,43 @@ mod tests {
             assert!(matches!(&error, Error::Invalid { field, .. } if field == "folder"), "{error}");
         }
         assert!(!root.path().join("backups").exists());
+    }
+
+    #[tokio::test]
+    async fn this_server_is_never_the_backup_store() {
+        let root = root();
+        let stand_in = StandIn::new(root.path());
+        let port = stand_in.start().await;
+        for host in ["127.0.0.1", "localhost", "127.1", "::1", "::ffff:127.0.0.1", "0.0.0.0"] {
+            let mut settings = settings(port).real(true);
+            settings.insert("host".into(), Secret::from(host));
+            let error = open::<dyn BackupStore>("sftp", settings).unwrap().list().await;
+            let error = error.unwrap_err();
+            assert!(error.public_message().contains("itself"), "{host}: {error}");
+        }
+        let mut settings = settings(port).real(false);
+        settings.insert("host".into(), Secret::from("10.0.0.5"));
+        let error = open::<dyn BackupStore>("sftp", settings).unwrap().list().await.unwrap_err();
+        assert!(error.public_message().contains("private network"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn other_teams_do_not_see_what_the_server_said() {
+        let root = root();
+        let port = StandIn::new(root.path()).start().await;
+        let mut settings = settings(port);
+        let other = key(9).public_key().fingerprint(HashAlg::Sha256).to_string();
+        settings.insert("host_fingerprint".into(), Secret::from(other));
+        let store = open_with::<dyn BackupStore>("sftp", settings, false).unwrap();
+        let error = store.list().await.unwrap_err();
+        let shown = key(1).public_key().fingerprint(HashAlg::Sha256).to_string();
+        assert!(!format!("{error:?}").contains(&shown), "{error:?}");
+
+        let said = |first_team| {
+            let reach = Reach::real(first_team);
+            answered(reach, "inside").public_message().contains("inside")
+        };
+        assert!(said(true) && !said(false));
     }
 
     #[tokio::test]
