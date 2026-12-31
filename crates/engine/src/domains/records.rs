@@ -13,7 +13,7 @@ use podnest_actions::{
         connections::{self, find_in_team},
         domains::{
             ACTIVE, Check, DnsAccount, MadeRecord, Records, RecordsLeft, all_records, checks,
-            forget_records, records, save, save_records,
+            forget_records, records, save, save_records, star_of,
         },
     },
     run,
@@ -84,7 +84,7 @@ pub async fn look_after_records(engine: &Arc<Engine>, service_id: Option<&str>) 
 }
 
 /// Every domain with the ID of its team. One whose app is in the bin keeps its records.
-async fn domains_with_teams(cx: &Cx) -> Result<Vec<(domains::Model, String)>> {
+pub(super) async fn domains_with_teams(cx: &Cx) -> Result<Vec<(domains::Model, String)>> {
     let service = domains::Entity::belongs_to(services::Entity)
         .from(domains::Column::ServiceId)
         .to(services::Column::Id)
@@ -133,7 +133,9 @@ async fn find_accounts(
             Some(known) => known.known != mark || now >= known.look_again_at,
         };
         let leads_here = checks.get(&row.id).is_some_and(|check| check.leads_here);
-        if is_due && !(leads_here && row.status == ACTIVE) {
+        // One with a star needs the account for its certificate too.
+        let needs_none = leads_here && row.status == ACTIVE && star_of(&row.host).is_none();
+        if is_due && !needs_none {
             due.push((row, team, accounts, mark));
         }
     }
@@ -157,7 +159,8 @@ async fn find_accounts(
         let closest = accounts
             .iter()
             .filter_map(|account| {
-                let zone = closest(zones[&*account.id].as_ref()?, &row.host)?;
+                let host = star_of(&row.host).unwrap_or(&row.host);
+                let zone = closest(zones[&*account.id].as_ref()?, host)?;
                 Some(DnsAccount {
                     connection_id: account.id.clone(),
                     name: account.name.clone(),
