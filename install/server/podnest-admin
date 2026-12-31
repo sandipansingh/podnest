@@ -671,6 +671,8 @@ uninstall() {
   [ $apps = 1 ] || say "Hosted apps still run. List them with: docker ps --filter label=dev.podnest.managed"
   [ $apps = 0 ] || [ $app_data = 1 ] || say "The apps' data is kept. List it with: docker volume ls --filter label=dev.podnest.managed"
   [ ! -d "$data/backups" ] || say "The backups are kept in $data/backups."
+  # Taking away a firewall or allowing passwords for SSH again would make the server less safe.
+  [ ! -e /var/lib/podnest-safety ] || say "What \"server safety\" changed on this server stays: /etc/podnest-safety and the systemd units podnest-safety-*."
   [ $own_data = 1 ] || say "Podnest's own data is kept in $data. Installing again picks it up."
 }
 
