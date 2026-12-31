@@ -105,8 +105,11 @@ pub async fn check(watch: &Watch<'_>, cx: &Cx) -> Result<()> {
 }
 
 fn is_due(last: &Measured, changed_at: i64, now: i64) -> bool {
-    let wait = last.took_ms.saturating_mul(TIMES_AS_LONG).max(BETWEEN_MS);
-    changed_at >= last.tried_at || now - last.tried_at >= wait
+    let since = now - last.tried_at;
+    // Somebody who changed something wants to see it soon, but must not keep the disk busy.
+    let soon = changed_at >= last.tried_at || since >= BETWEEN_MS;
+    // Below zero, the clock of the server was set back.
+    since < 0 || soon && since >= last.took_ms.saturating_mul(TIMES_AS_LONG)
 }
 
 /// The one that waits longest for each team, then the second one of each team, and so on.
@@ -171,7 +174,8 @@ async fn look_at(
     // A person may have changed their mind while it was counted.
     let same = disk::of(db, &due.service_id).await? == Some(due.watched);
     if !same {
-        return Ok(());
+        let pace = Measured { tried_at, took_ms: now - tried_at, ..due.last.clone() };
+        return save(watch, &due.service_id, &pace).await;
     }
     if last.stopped && !is_stopped(db, &due.service_id).await? {
         last.stopped = false;
@@ -188,9 +192,11 @@ async fn look_at(
 
 async fn save(watch: &Watch<'_>, service_id: &str, last: &Measured) -> Result<()> {
     let tx = watch.db.begin_write().await?;
-    // Nobody wants it any more, and it would stay for good.
     if disk::of(&*tx, service_id).await?.is_some() {
         disk::save_measured(&tx, service_id, last).await?;
+    } else {
+        // Nobody wants the numbers any more.
+        disk::save_measured(&tx, service_id, &last.only_pace()).await?;
     }
     tx.commit().await
 }
@@ -285,7 +291,8 @@ async fn act(
                 let stopped = tell("app.disk_stopped", Level::Error, title, text);
                 if reached.has(&subject()) {
                     let tx = watch.db.begin_write().await?;
-                    notifications::send(&tx, watch.clock, team, &stopped).await?;
+                    let about = Some(due.service_id.as_str());
+                    notifications::send_about(&tx, watch.clock, team, about, &stopped).await?;
                     return tx.commit().await;
                 }
                 return reached.open(watch, team, subject(), stopped).await;

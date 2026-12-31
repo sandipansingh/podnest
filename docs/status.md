@@ -31,7 +31,7 @@ goes into v1, and is shown as planned until then.
 | Git | Deploys on a push from 7 Git hosts, on a new tag or only for chosen folders, with the result shown at the Git host. Connecting GitHub in a few clicks, previews of pull requests and of every branch, a check if a connection works, deploy hooks |
 | Domains | Own domains with proof of ownership and DNS checks, HTTPS, own certificates, one certificate for all addresses below the apps domain, Cloudflare Tunnel, DNS records made by Podnest if a person chooses it, password, IP rules, headers, maintenance and error pages, login gate |
 | Data | PostgreSQL, MySQL, MariaDB, MongoDB, Redis, Valkey, KeyDB, Dragonfly, ClickHouse, libSQL and SQLite, with tunnels to them. Encrypted backups and restores of databases and volumes, also into another service or a copy to work on, to a folder, S3, SFTP or WebDAV, checked by restoring them. Podnest also backs itself up, and one command brings a lost server back |
-| Apps | Volumes, ports, config files, server folders and a safe list of Docker options, stop, start and restart, usage graphs for up to 30 days, a look at files and a terminal in the container, graphics cards, sandboxes for code nobody checked (off by default) |
+| Apps | Volumes, ports, config files, server folders and a safe list of Docker options, stop, start and restart, one command in a fresh copy of an app (such as a migration), usage graphs for up to 30 days, a look at files and a terminal in the container, graphics cards, sandboxes for code nobody checked (off by default) |
 | Compose | Docker Compose projects from Git or pasted in, with pages, private images (also as the base of a Dockerfile), scheduled jobs, and updates without a stop for pages that keep no data. Export of a project to plain Compose files |
 | One-click | 782 templates that passed a start test. Install and update, which goes back by itself if it fails, with new passwords for every install, private images, and the same tabs as apps |
 | Projects | Environments, shared variables, tags, copying (also Compose projects), moving between environments, a map, export to a file and import of it, import from Dokploy and Coolify with their Compose projects and empty volumes |
@@ -91,13 +91,13 @@ Integrator has already joined it and is testing it.
 | Smaller limits on what another server may answer (cleared) | Its tests with real Docker |
 | Check and copies of Podnest's own SQLite database (reviewed) | Core lands it. It conflicted with `main` in `start.rs` |
 
-**Being built:** the update of a database to a newer main version, with a way back.
+**Being built:** the update of a database to a newer main version, with a way back, and private Git
+submodules for apps (built, not reviewed).
 
 These close the gaps found by comparing Podnest with Dokploy, Coolify, Vercel and Render. The owner wants
 nothing left out. The private pack has the table of all 28 and who builds each. Left for v1: a single
-command in a fresh copy of an app, private Git submodules, a limit for disk space. The large ones (build
-server, Compose databases, database versions, star domains) also go to v1 if they are not proven by the
-evening of 3 January.
+command in a fresh copy of an app, a limit for disk space. The large ones (build server, Compose databases,
+database versions, star domains) also go to v1 if they are not proven by the evening of 3 January.
 
 **Also to do:**
 

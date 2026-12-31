@@ -75,6 +75,7 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 | `volumes` **bin** | service_id, name, mount_path, kind (`volume`; `folder`: a folder of the server, whose path is the marker_id, with `:ro` if the app may only read it; `file`: a small file whose text is sealed in `settings`; `database`: an app has the folder of a SQLite database, whose service is the marker_id), marker_id |
 | `tags`, `service_tags` | team_id, name, color; service_id, tag_id |
 | `crons` | service_id or server_id, name, schedule, time_zone, command, run_if_missed, enabled, part (the service inside a Compose project), overlap, limit_minutes, next_at |
+| `command_runs` | service_id, job_id, command, limit_minutes, state (`waiting`, `running`, `stopping`, `done`, `failed`, `stopped`), version (the number of the deploy it was made from), created_at, started_at, finished_at, exit_code, message, output (the last 32 KB, without the values of env vars) |
 | `cron_runs` | cron_id, job_id, reason (`schedule`, `missed`, `manual`), state (`waiting`, `running`, `done`, `failed`, `skipped`), due_at, started_at, finished_at, exit_code, message, output (the last 32 KB, without the values of env vars) |
 | `sandboxes` | team_id, server_id, image, internet, memory_mb, minutes, state (`waiting`, `running`, `ending`, `ended`), isolation (`gvisor`, `container`), network_subnet, created_at, started_at, ends_at, ended_at, message. Deleted a day after the end |
 | `sandbox_runs` | sandbox_id, kind (`command`, `write`, `read`), what (the command or path), input (the file to write, until it is done), seconds, state (`waiting`, `running`, `done`, `failed`), started_at, finished_at, exit_code, message, output (the last 32 KB, or the file), is_base64 |
@@ -97,8 +98,8 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 |---|---|
 | `databases` | service_id (unique), engine, version, username, password_sealed, next_password_sealed (while a change runs), database_name, public_port, tls |
 | `backup_stores` | team_id, kind (`s3`, `sftp`, `webdav`, `local`), name, settings_sealed |
-| `backup_plans` | service_id or `platform`, store_id, schedule, time_zone, keep_count, keep_days, enabled |
-| `backups` | plan_id, service_id, store_id, state (`queued`, `running`, `done`, `failed`), size_bytes, checksum, location, reason (`schedule`, `manual`, `before_deploy`, `before_update`, `before_restore`, `upload`), verified_at, verify_result, expires_at |
+| `backup_plans` | service_id or `platform`, part (a database inside a Compose project), store_id, schedule, time_zone, keep_count, keep_days, enabled |
+| `backups` | plan_id, service_id, part, store_id, state (`queued`, `running`, `done`, `failed`), size_bytes, checksum, location, reason (`schedule`, `manual`, `before_deploy`, `before_update`, `before_restore`, `upload`), verified_at, verify_result, expires_at |
 
 ## Servers and connections
 
@@ -118,7 +119,7 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 | `audit_events` | sequence (unique), team_id, actor_type, actor_id, action, target_type, target_id, before, after, ip, at, previous_fingerprint, fingerprint. Edits and deletes are refused by the database |
 | `undo_steps` | audit_event_id (unique), action, args_sealed, expects_sealed, undone_by_event_id, impossible_reason |
 | `plans` | team_id, project_id, project_name, environment_id, environment_name, target_type, target_id, target_name, scope_name, hidden_value, undo_of, actor_type, actor_id, action, args_sealed, preview, state (`waiting`, `approved`, `rejected`, `expired`, `failed`), decided_by, decided_at, expires_at |
-| `settings` | key (unique), value, value_sealed. A key such as `ports:<service>` (the ports that an app opens on the server) or `file:<volume>` goes away with that service or volume |
+| `settings` | key (unique), value, value_sealed. A key such as `ports:<service>` (the ports that an app opens on the server) or `file:<volume>` goes away with that service or volume. `asked_with:<deploy>:<service>` and `storage_of:<deploy>:<service>` say, sealed and without the value of a secret, what a version was made with. `status_page:<address>` holds a public status page with its apps and notes |
 
 ## Kept apart: usage and request logs
 

@@ -55,7 +55,7 @@ use crate::{
 
 /// Of `exec`, which keeps it in memory. The app decides which program answers, and it may be one
 /// that never stops.
-pub(super) const MOST_OUTPUT: usize = 32 * 1024 * 1024;
+pub(crate) const MOST_OUTPUT: usize = 32 * 1024 * 1024;
 const DEFAULT_SOCKET: &str = "/var/run/docker.sock";
 /// For everything that Docker should answer quickly.
 const TIMEOUT: Duration = Duration::from_secs(60);

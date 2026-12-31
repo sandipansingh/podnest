@@ -209,8 +209,12 @@ fn at_once(kind: JobKind, builds: i64) -> u32 {
         JobKind::Restore | JobKind::Verify | JobKind::Purge => 1,
         JobKind::Backup | JobKind::Update => 2,
         JobKind::Switch | JobKind::Check => 4,
+        // Each has a short time in all. One team can have 3 of them, see `may_wake`.
+        JobKind::Wake => 4,
         // Mostly they wait for an app, and some for hours. They must not hold up the others.
         JobKind::Cron => 20,
+        // Like those. A team has only a few at once.
+        JobKind::Command => 20,
         // Each sandbox does one thing at a time, and there are 50 at most. The rest is for stopping.
         JobKind::Sandbox => 60,
     }
@@ -234,7 +238,8 @@ mod tests {
             (JobKind::Switch, "rollback"),
             (JobKind::Switch, "sleep"),
             (JobKind::Switch, "power"),
-            (JobKind::Check, "wake"),
+            (JobKind::Wake, "wake"),
+            (JobKind::Wake, podnest_actions::areas::app_sleep::WAKE),
             (JobKind::Update, "repair"),
             (JobKind::Update, "routes.apply"),
             (JobKind::Check, "servers.check"),

@@ -226,6 +226,13 @@ fn a_preview_works_when_it_may_not_be_told_in_a_comment() {
         assert!(text.contains("The version before it is still at") && text.contains(&bad[..7]));
         assert!(!text.contains("nothing"), "{text}");
 
+        // An app that visitors cannot open has no address to tell.
+        shop.app.set("reach", json!("private")).await;
+        let closed = change(&shop, "blue closed");
+        tell(&shop, &closed, &shop.repo, true).await;
+        assert_eq!(last_comment(&shop), "The preview of `shop` has no address.");
+        shop.app.set("reach", json!("public")).await;
+
         let quiet = SetPreviews {
             service_id: shop.app.id.clone(),
             on: None,
@@ -422,6 +429,9 @@ fn a_fork_cannot_read_other_private_code_or_change_after_the_yes() {
         git(&private, &["add", "."]);
         git(&private, &["commit", "-q", "-m", "private"]);
         let secret = git(&private, &["rev-parse", "HEAD"]);
+        // Not even if the app itself may.
+        let named = json!([{ "repo": "acme/private", "connection_id": shop.connection }]);
+        shop.app.set("submodules", named).await;
 
         let folder = &shop.app.folder;
         change(&shop, "thief");

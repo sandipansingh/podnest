@@ -1,6 +1,7 @@
 mod admin;
 mod dashboard;
 mod engine;
+mod memory;
 mod web;
 
 use std::{io::IsTerminal, process::ExitCode, sync::Arc};
@@ -74,6 +75,7 @@ fn finish(result: Result<()>) -> ExitCode {
 #[tokio::main]
 async fn web() -> Result<()> {
     start_log();
+    memory::keep_small();
     web::run(&Config::from_env()?, stop_signal()?).await
 }
 
@@ -85,6 +87,7 @@ async fn admin(command: admin::Command) -> Result<()> {
 #[tokio::main]
 async fn engine() -> Result<()> {
     start_log();
+    memory::keep_small();
     let config = Config::from_env()?;
     engine::run(&config, stop_signal()?).await
 }

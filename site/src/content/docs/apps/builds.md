@@ -39,6 +39,34 @@ stage (after `AS`) in **Stage**.
 
 For a repository with several apps, set **Folder of the app**, such as `apps/web`.
 
+## Where to build
+
+Apps are built on Podnest's own server. In the app's **Settings**, under **Where to build**, you can
+choose another place:
+
+- **On GitHub:** GitHub's machines build the image and send it to Podnest. The settings show a small
+  file that your repository needs.
+- **On a build server:** another of [your servers](/docs/servers/add-a-server/) does the work, and the
+  image goes to the server that runs the app.
+
+### A build server
+
+1. Add the server, open it, choose **Settings**, and tick **Builds apps**. For a server that only
+   builds, take away the tick on **Runs apps, databases and other services**.
+2. In the app's settings, choose **On a build server**, and deploy.
+
+- It needs the same kind of processor as the server of the app, or the deploy fails and says so.
+- **Use only a server that you trust.** Its administrators can read the code, the env vars of the
+  build and the logins for private base images.
+- The code still passes through Podnest's own server first.
+- If the build server is lost, the deploy fails and the live version stays. A build there ends after
+  one hour.
+- If Podnest's own server has **Builds apps** switched off, a build server builds every app and
+  Compose project.
+
+This is **experimental**, newer than version 0.1.5-preview.3. It was tried with two Dockers on one
+machine, not with real servers in different places.
+
 ## Build without the cache
 
 Podnest keeps what a build made, so that the next one is quicker. If a build uses something old,
@@ -71,6 +99,6 @@ secrets in it.
 ## Limits
 
 - A Dockerfile may only name `docker/dockerfile` in its `# syntax` line.
-- Git submodules must be public.
+- Git submodules must be public, or [named in the settings](/docs/git/#private-submodules).
 - Builds never reach a private network.
 - A server that reaches the internet only through a web proxy cannot fetch from Git.

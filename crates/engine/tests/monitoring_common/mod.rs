@@ -52,6 +52,8 @@ pub struct FakeHost {
     pub space: Mutex<Option<SpaceUsed>>,
     /// The services whose files were counted.
     pub counted: Mutex<Vec<String>>,
+    /// Whoever holds this keeps a count from ending.
+    pub counting: tokio::sync::Mutex<()>,
     pub asked: AtomicUsize,
 }
 
@@ -103,6 +105,7 @@ impl Host for FakeHost {
     }
     async fn space(&self, of: SpaceOf<'_>) -> Result<SpaceUsed> {
         self.counted.lock().unwrap().push(of.service_id.to_owned());
+        let _ends = self.counting.lock().await;
         let used = self.space.lock().unwrap().clone();
         used.ok_or_else(|| Error::conflict("Too many files."))
     }
@@ -155,6 +158,7 @@ impl Install {
                 measured: 0.into(),
                 space: Mutex::default(),
                 counted: Mutex::default(),
+                counting: Default::default(),
                 asked: 0.into(),
             }),
             meter: Meter::default().into(),
@@ -295,6 +299,26 @@ impl Install {
         .unwrap();
         tx.commit().await.unwrap();
         id
+    }
+
+    /// A place that hears only about one app or project.
+    pub async fn add_target_for(&self, url: &str, only: &str) {
+        let id = self.add_target(url, json!(["*"])).await;
+        let tx = self.db.begin_write().await.unwrap();
+        podnest_actions::areas::notifications::only::save(&tx, &id, &[only.to_owned()])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    pub async fn pause_targets(&self) {
+        let tx = self.db.begin_write().await.unwrap();
+        notification_targets::Entity::update_many()
+            .col_expr(notification_targets::Column::Events, Expr::value("[]"))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
     }
 
     pub async fn set_host(&self, host: &str) {

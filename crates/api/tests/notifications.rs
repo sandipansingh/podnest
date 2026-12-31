@@ -1,11 +1,19 @@
 mod common;
 
 use common::Web;
-use podnest_actions::{Registry, Risk, testing::Team};
+use podnest_actions::{
+    Outcome, Registry, Risk,
+    areas::services::{CreateService, Found},
+    run,
+    testing::Team,
+};
 use podnest_core::new_id;
 use podnest_db::{
     Db,
-    entities::{alerts, environments, jobs, members, notification_targets, servers, services},
+    entities::{
+        alerts, environments, jobs, members, notification_targets, roles, servers, services,
+        settings,
+    },
     kinds::{AlertState, JobState, ServiceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr,
@@ -383,6 +391,176 @@ async fn somebody_in_one_project_sees_only_its_alerts() {
         assert_eq!(items[0]["service_id"], mine[0].1);
         let list = web.call(&owner, "GET /alerts", Value::Null).await.is(200);
         assert_eq!(list["items"].as_array().unwrap().len(), 4);
+    })
+    .await;
+}
+
+/// Saves an app in a new project, and returns both IDs.
+async fn app(web: &Web, owner: &str, team: &Team, name: &str) -> (String, String) {
+    let project = web.new_project(owner, team, name).await;
+    let environment = environments::Entity::find()
+        .filter(environments::Column::ProjectId.eq(&project))
+        .one(web.cx.db.read())
+        .await
+        .unwrap()
+        .unwrap();
+    let new = CreateService::new(environment.id, ServiceKind::App, name);
+    let Outcome::Done { value, .. } = run(&web.cx, &team.owner, new).await.unwrap() else {
+        panic!("an owner needs no approval")
+    };
+    (project, value.id)
+}
+
+#[tokio::test]
+async fn a_place_can_be_for_one_app_or_project_only() {
+    both(|db| async move {
+        let (web, team, owner, whole_team) = start(db).await;
+        let (project, shop) = app(&web, &owner, &team, "shop").await;
+        let read = async |one: &str| {
+            web.call(&owner, &format!("GET {one}"), Value::Null).await.is(200)["only"].clone()
+        };
+        let undo = async |done: &Value| {
+            let id = done["audit_event_id"].as_str().unwrap();
+            web.call(&owner, &format!("POST /audit-events/{id}/undo"), Value::Null).await
+        };
+        assert_eq!(read(&whole_team).await, json!([]), "as before");
+
+        let mut body = new(&team);
+        body["only"] = json!([shop, shop]);
+        let plan = web.call(&owner, "POST /notification-targets?plan=true", body.clone()).await;
+        assert!(plan.text.contains("only about shop"), "{}", plan.text);
+        let made = web.call(&owner, "POST /notification-targets", body).await.is(200);
+        let one = format!("/notification-targets/{}", made["id"].as_str().unwrap());
+        assert_eq!(read(&one).await, json!([shop]));
+        let list = web.call(&owner, "GET /notification-targets", Value::Null).await.is(200);
+        let all: Vec<_> = list["items"].as_array().unwrap().iter().map(|t| &t["only"]).collect();
+        assert_eq!(all, [&json!([]), &json!([shop])]);
+
+        let patch = format!("PATCH {one}");
+        web.call(&owner, &patch, json!({ "name": "Shop chat" })).await.is(200);
+        assert_eq!(read(&one).await, json!([shop]), "what was not sent stays");
+        let wider = web.call(&owner, &patch, json!({ "only": [project] })).await.is(200);
+        assert_eq!(read(&one).await, json!([project]));
+        let widest = web.call(&owner, &patch, json!({ "only": [] })).await.is(200);
+        assert_eq!(read(&one).await, json!([]));
+        // Somebody else changed it since.
+        undo(&wider).await.fails(409, "conflict");
+        undo(&widest).await.is(200);
+        undo(&wider).await.is(200);
+        assert_eq!(read(&one).await, json!([shop]));
+
+        let gone = web.call(&owner, &format!("DELETE {one}"), Value::Null).await.is(200);
+        let left = settings::Entity::find()
+            .filter(settings::Column::Key.starts_with("notifications.only:"));
+        assert!(left.one(web.cx.db.read()).await.unwrap().is_none(), "nothing stays behind");
+        // Its app is deleted before it comes back. It must not hear about the whole team then.
+        web.call(&owner, &format!("DELETE /services/{shop}"), Value::Null).await.is(200);
+        undo(&gone).await.is(200);
+        assert_eq!(read(&one).await, json!([shop]));
+        // It can still be changed, but a deleted app cannot be chosen anew.
+        web.call(&owner, &patch, json!({ "only": [shop, project] })).await.is(200);
+        web.call(&owner, &patch, json!({ "only": [project] })).await.is(200);
+        web.call(&owner, &patch, json!({ "only": [shop] })).await.fails(404, "not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_place_is_only_for_apps_that_the_person_may_see() {
+    both(|db| async move {
+        let (web, team, owner, one) = start(db).await;
+        let (_, mine) = app(&web, &owner, &team, "mine").await;
+        let (project, hidden) = app(&web, &owner, &team, "hidden").await;
+        let other = Team::add(&web.cx, "other").await;
+        let their_cookie = web.session(&other.owner).await;
+        let (their_project, theirs) = app(&web, &their_cookie, &other, "theirs").await;
+
+        // Another team's app looks like one that does not exist, also for its own members.
+        let member_of_both = web.cx.db.begin_write().await.unwrap();
+        let role = members::Entity::find()
+            .filter(members::Column::UserId.eq(&other.owner.id))
+            .one(&*member_of_both)
+            .await
+            .unwrap()
+            .unwrap()
+            .role_id;
+        members::Entity::insert(members::ActiveModel {
+            id: Set(new_id("mem")),
+            team_id: Set(other.id.clone()),
+            user_id: Set(team.owner.id.clone()),
+            role_id: Set(role),
+            ..Default::default()
+        })
+        .exec_without_returning(&*member_of_both)
+        .await
+        .unwrap();
+        member_of_both.commit().await.unwrap();
+        let patch = format!("PATCH {one}");
+        for id in [&theirs, &their_project, "svc_nothing", "nonsense", ""] {
+            let mut body = new(&team);
+            body["only"] = json!([mine, id]);
+            web.call(&owner, "POST /notification-targets", body).await.fails(404, "not_found");
+            let edit = json!({ "only": [id] });
+            web.call(&owner, &patch, edit).await.fails(404, "not_found");
+        }
+        let many: Vec<_> = (0..101).map(|number| format!("svc_{number}")).collect();
+        let answer = web.call(&owner, &patch, json!({ "only": many })).await.is(400);
+        assert_eq!(answer["error"]["field"], "only");
+
+        // This person looks after messages, but sees the apps of one project only.
+        let tx = web.cx.db.begin_write().await.unwrap();
+        let mut ids = Vec::new();
+        for permissions in [json!(["notifications.*"]), json!(["services.read", "projects.read"])] {
+            let id = new_id("role");
+            roles::Entity::insert(roles::ActiveModel {
+                id: Set(id.clone()),
+                team_id: Set(Some(team.id.clone())),
+                name: Set(id.clone()),
+                permissions: Set(podnest_db::values::Json(permissions)),
+                ..Default::default()
+            })
+            .exec_without_returning(&*tx)
+            .await
+            .unwrap();
+            ids.push(id);
+        }
+        let seen = Found::find(&*tx, &mine).await.unwrap().place.project.id;
+        members::Entity::update_many()
+            .col_expr(members::Column::RoleId, Expr::value(ids[0].clone()))
+            .filter(members::Column::UserId.eq(&team.member.id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        members::Entity::insert(members::ActiveModel {
+            id: Set(new_id("mem")),
+            team_id: Set(team.id.clone()),
+            user_id: Set(team.member.id.clone()),
+            role_id: Set(ids[1].clone()),
+            project_id: Set(Some(seen.clone())),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let member = web.session(&team.member).await;
+        for id in [&hidden, &project] {
+            let mut body = new(&team);
+            body["only"] = json!([id]);
+            let answer = web.call(&member, "POST /notification-targets?plan=true", body.clone());
+            let answer = answer.await;
+            assert!(!answer.text.contains("hidden"), "{}", answer.text);
+            answer.fails(403, "forbidden");
+            web.call(&member, "POST /notification-targets", body).await.fails(403, "forbidden");
+            web.call(&member, &patch, json!({ "only": [id] })).await.fails(403, "forbidden");
+        }
+        web.call(&member, &patch, json!({ "only": [mine, seen] })).await.is(200);
+        // What somebody else chose may stay, without its name.
+        web.call(&owner, &patch, json!({ "only": [mine, hidden] })).await.is(200);
+        let edit = json!({ "only": [hidden] });
+        let plan = web.call(&member, &format!("{patch}?plan=true"), edit.clone()).await;
+        assert!(!plan.text.contains("\"hidden\"") && !plan.text.contains("about hidden"));
+        web.call(&member, &patch, edit).await.is(200);
     })
     .await;
 }

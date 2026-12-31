@@ -23,6 +23,7 @@ use futures_util::{
 use podnest_actions::{
     Actor,
     areas::{
+        app_sleep::is_asleep,
         backups::is_going_back,
         deploys::{RUNNING, is_stopped, switch_group},
         self_heal::{
@@ -560,6 +561,7 @@ async fn may_restart(
     let may = service.live_deploy_id.as_deref() == Some(deploy_id)
         && is_on(db, service_id).await?
         && !is_stopped(db, service_id).await?
+        && !is_asleep(db, service_id).await?
         && !is_going_back(db, service_id).await?
         && !backups::is_restoring(db, service_id).await?;
     Ok(may.then_some(service))

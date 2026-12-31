@@ -148,7 +148,7 @@ fn several_copies_share_the_visitors() {
         // One is enough for a visit to an old version, and it sleeps again.
         let tx = world.cx.db.begin_write().await.unwrap();
         let visit = NewJob {
-            kind: JobKind::Check,
+            kind: JobKind::Wake,
             payload: json!({ "handler": WAKE, "deploy_id": two.id }),
             server_id: LOCAL_SERVER.into(),
             group_key: None,
