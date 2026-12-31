@@ -75,7 +75,9 @@ fn commands_among(
     for (value, names) in names {
         let Some(value) = value else { continue };
         for name in names {
-            if env.get(*name).is_some_and(|own| own.build_time) {
+            // Only Podnest itself reads this one.
+            let is_theirs = *name != OUTPUT_DIR;
+            if is_theirs && env.get(*name).is_some_and(|own| own.build_time) {
                 unused.push(*name);
             } else {
                 // Railpack puts its commands between two of these as they are.
@@ -138,13 +140,15 @@ mod tests {
         assert_eq!(names, ["NIXPACKS_BUILD_CMD", OUTPUT_DIR]);
         assert_eq!(command.unwrap(), "echo 'a'");
 
-        let own = |build_time| {
+        let own = |name: &str, build_time| {
             let value = EnvValue { value: "x".into(), build_time, secret: false, store: None };
-            [("RAILPACK_BUILD_CMD".to_owned(), value)].into()
+            [(name.to_owned(), value)].into()
         };
-        let (names, unused, _) = with(BuildMethod::Auto, own(true));
+        let (names, unused, _) = with(BuildMethod::Auto, own("RAILPACK_BUILD_CMD", true));
         assert_eq!((&names[..], &unused[..]), (&railpack.map(String::from)[1..], &railpack[..1]));
+        let (names, unused, _) = with(BuildMethod::Nixpacks, own(OUTPUT_DIR, true));
+        assert_eq!((names.len(), unused.len()), (2, 0));
         // The build does not see this one.
-        assert_eq!(with(BuildMethod::Auto, own(false)).0, railpack);
+        assert_eq!(with(BuildMethod::Auto, own("RAILPACK_BUILD_CMD", false)).0, railpack);
     }
 }

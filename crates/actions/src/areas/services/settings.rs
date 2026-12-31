@@ -227,6 +227,10 @@ impl AppSettings {
         }
         if let Some(dir) = &self.output_dir {
             super::source::inside("output_dir", dir)?;
+            // It would show the source code to everyone.
+            if dir.split('/').all(|part| part.is_empty() || part == ".") {
+                return Err(wrong("output_dir", "Choose a folder that holds only finished files."));
+            }
         }
         if let BuildMethod::Dockerfile { path, .. } | BuildMethod::Static { dir: path, .. } =
             &self.build
@@ -343,6 +347,8 @@ mod tests {
                 assert!(error.public_message().contains(name), "{error}");
             }
         }
-        assert!(read("output_dir", "../other", "auto").is_err());
+        for dir in ["../other", ".", "/", "./."] {
+            assert!(read("output_dir", dir, "auto").is_err(), "{dir}");
+        }
     }
 }

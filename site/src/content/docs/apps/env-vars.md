@@ -30,6 +30,8 @@ The running app also gets `PORT`, where it must listen.
 - What is not known is left out. Uploaded files have no commit.
 - If you set one of these names yourself, your value is used.
 - In a Dockerfile, write `ARG PODNEST_COMMIT` before the step that needs it.
+- If a new commit changes no file of the app, the build uses what it kept, with the old commit and
+  branch in it. The running app always gets the new ones.
 - After you add a domain, deploy again so that the app sees the new address.
 - Compose projects do not get them.
 
