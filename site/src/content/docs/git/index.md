@@ -73,6 +73,8 @@ You need the right to use that connection. In the API, the setting is `submodule
 - The addresses in `.gitmodules` may start with `https://`, `git@` or `../`. Podnest always fetches
   with the connection. For Azure DevOps, use the `https://` address or `../`.
 - The code of a fork gets no private submodules, also not in a preview that you approved.
+- A preview that is open keeps the names it started with until its next push. Close it if you take a
+  name away.
 - An app with private submodules is built on your server, not with **Build on GitHub**.
 - Docker Compose projects cannot use private submodules yet.
 
