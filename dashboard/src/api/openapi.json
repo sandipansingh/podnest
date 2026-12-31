@@ -212,6 +212,13 @@
             "$ref": "#/components/schemas/BuildPlace",
             "default": "server"
           },
+          "copies": {
+            "default": 1,
+            "description": "How many copies of the app run on each of its servers, 1 to 10. Visitors are shared between\nthem, and each may use the whole `memory_mb` and `cpu_milli`. Not for an app with volumes.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "cpu_milli": {
             "default": null,
             "description": "1000 is one processor core. Empty means no limit.",
@@ -29717,6 +29724,17 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "Only for an app with several copies: the number of one, from 1 on. Without it, the first",
+            "in": "query",
+            "name": "copy",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
             }
           }
         ],

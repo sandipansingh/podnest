@@ -43,6 +43,8 @@ const ASK_AGAIN_EVERY: Duration = Duration::from_secs(15);
 pub struct Which {
     /// Only for a Compose project, and needed there: the name of the service in its file
     service: Option<String>,
+    /// Only for an app with several copies: the number of one, from 1 on. Without it, the first
+    copy: Option<u16>,
 }
 
 /// The log of an app as it is written
@@ -76,6 +78,7 @@ pub async fn logs(
         id,
         source: part.clone().unwrap_or(found.service.slug),
         part,
+        copy: which.copy.unwrap_or(1).max(1),
         server_id: String::new(),
         place,
         lines: None,
@@ -160,6 +163,8 @@ struct Log {
     id: String,
     /// The name in the Compose file, for one service of a project.
     part: Option<String>,
+    /// Which copy of an app, from 1 on.
+    copy: u16,
     /// The name people know, instead of the container's.
     source: String,
     server_id: String,
@@ -245,6 +250,8 @@ impl Log {
     fn container(&self, live_deploy_id: Option<String>) -> Option<String> {
         live_deploy_id.map(|live| match &self.part {
             Some(part) => format!("{}-{part}", self.id),
+            // As in `deploy/copies.rs` in `engine`.
+            None if self.copy > 1 => format!("{live}-{}", self.copy),
             None => live,
         })
     }
@@ -252,7 +259,8 @@ impl Log {
     async fn hidden(&mut self, container: &str) -> Result<Vec<Hidden>> {
         let cx = &self.state.cx;
         if self.part.is_none() {
-            return Ok(vec![hidden_of_deploy(cx, container).await?]);
+            let deploy = container.split('-').next().unwrap_or(container);
+            return Ok(vec![hidden_of_deploy(cx, deploy).await?]);
         }
         // A container can be of the live version, or already of one that is about to go live or
         // just failed. So the values of all of these are hidden.
