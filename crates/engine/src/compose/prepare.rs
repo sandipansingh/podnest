@@ -135,7 +135,7 @@ pub(super) async fn prepare(
 
 /// The name of the image of one service in one version. Nothing else uses it, so a later download
 /// cannot change it, and it is removed with its version.
-pub(super) fn own_image(service_id: &str, deploy_id: &str, name: &str) -> String {
+pub(crate) fn own_image(service_id: &str, deploy_id: &str, name: &str) -> String {
     format!("podnest-app/{service_id}:{deploy_id}-{name}")
 }
 

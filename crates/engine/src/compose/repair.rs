@@ -4,6 +4,7 @@ use futures_util::future::join_all;
 use podnest_actions::areas::{
     compose::{APPLY, StackSettings},
     services::Found,
+    templates::TemplateSettings,
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
@@ -103,6 +104,12 @@ async fn follow(engine: &Engine, service_id: &str) -> Result<()> {
         Err(Error::NotFound { .. }) => return Ok(()),
         found => found?,
     };
+    if found.service.kind == ServiceKind::Template
+        && TemplateSettings::of(&found.service)?.is_updating()
+    {
+        // The old version must not run before its data is back. `templates.unfinished` does both.
+        return Ok(());
+    }
     if StackSettings::read(&found.service.settings.0)?.stopped {
         return stop(engine, service_id).await;
     }

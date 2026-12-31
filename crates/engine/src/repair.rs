@@ -229,8 +229,9 @@ async fn give_up(engine: &Engine, server_id: &str) -> Result<Vec<String>> {
         if service.is_none_or(|service| service.server_id != server_id) {
             continue;
         }
+        // One-click services start with a job of another kind.
         let jobs = jobs::Entity::find()
-            .filter(jobs::Column::Kind.eq(JobKind::Deploy))
+            .filter(jobs::Column::Kind.is_in([JobKind::Deploy, JobKind::Update]))
             .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
             .all(&*tx)
             .await?;

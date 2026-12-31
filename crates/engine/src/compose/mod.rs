@@ -41,7 +41,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Engine,
     deploy::{
-        advance, find, log,
+        advance, find, log, stopped,
         switch::{self, Who},
         until, values,
     },
@@ -49,6 +49,7 @@ use crate::{
 use run::Mode;
 use version::Version;
 
+pub(crate) use prepare::own_image;
 pub use repair::repair;
 pub(crate) use repair::repair_server;
 pub(crate) use sites::{addresses, own_domains};
@@ -281,13 +282,22 @@ pub async fn up(engine: &Engine, service_id: &str, version_id: &str) -> Result<(
     };
     log.finish().await;
     if row.state != DeployState::Ready {
+        // A version that no job knows is saved as canceled.
+        let started = row.state != DeployState::Canceled;
         let mut change = row.into_active_model();
         change.state = Set(if result.is_ok() { DeployState::Ready } else { DeployState::Failed });
         change.reason = Set(result.as_ref().err().map(Error::public_message));
         if result.is_ok() {
             change.ready_at = Set(Some(engine.cx.clock.now_ms()));
         }
-        save(engine, change).await?;
+        let tx = engine.cx.db.begin_write().await?;
+        let now = deploys::Entity::find_by_id(version_id).one(&*tx).await?.map(|row| row.state);
+        if started && now == Some(DeployState::Canceled) {
+            // A person was faster. What they chose stays.
+            return Err(stopped());
+        }
+        change.update(&*tx).await?;
+        tx.commit().await?;
     }
     result
 }
