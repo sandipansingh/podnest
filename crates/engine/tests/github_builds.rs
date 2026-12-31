@@ -85,6 +85,8 @@ impl GitHub {
         let code = Serves {
             root: shop.app.folder.parent().unwrap().to_owned(),
             down: shop.host.down.clone(),
+            statuses: shop.host.statuses.clone(),
+            refuses: shop.host.refuses.clone(),
         };
         let code = Router::new().fallback(git_host::answer).with_state(code);
         let router = Router::new()
