@@ -58,6 +58,10 @@ pub struct NewCompose {
     /// only read it. Only the owner of the install may allow them
     #[serde(default)]
     pub server_folders: Vec<String>,
+    /// The connections to registries that its private images come from. Each image uses the one for
+    /// its own registry
+    #[serde(default)]
+    pub registries: Vec<String>,
     /// For each container without a limit of its own
     pub memory_mb: Option<u64>,
     /// How long a new version may take until it works
@@ -79,6 +83,8 @@ pub struct EditCompose {
     pub open_ports: Option<bool>,
     /// Replaces all of them. A folder that is new in the file must be added here
     pub server_folders: Option<Vec<String>>,
+    /// Replaces all of them
+    pub registries: Option<Vec<String>>,
     pub memory_mb: Option<u64>,
     pub timeout_seconds: Option<u32>,
 }
@@ -179,6 +185,7 @@ async fn create(
         path: new.path,
         open_ports: new.open_ports,
         server_folders: new.server_folders,
+        registries: new.registries,
         memory_mb: new.memory_mb.unwrap_or(usual.memory_mb),
         timeout_seconds: new.timeout_seconds.unwrap_or(usual.timeout_seconds),
     };
@@ -210,6 +217,7 @@ async fn change(
     action.web = edit.web;
     action.open_ports = edit.open_ports;
     action.server_folders = edit.server_folders;
+    action.registries = edit.registries;
     action.memory_mb = edit.memory_mb;
     action.timeout_seconds = edit.timeout_seconds;
     caller.change(&state, plan, action).await

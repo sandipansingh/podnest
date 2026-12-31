@@ -121,7 +121,7 @@ function Choose({ service, from, targets, moved }: ChooseProps) {
         </p>
         <p className="text-muted">You see what a move means before it starts.</p>
       </div>
-      <Button look="plain" onClick={() => setOpen(true)}>
+      <Button look="warn-soft" onClick={() => setOpen(true)}>
         Move to another server
       </Button>
       {open && !seen && (
@@ -181,6 +181,7 @@ function Choose({ service, from, targets, moved }: ChooseProps) {
         <Confirm
           title={`Move ${service.name} to ${nameOf(targets.find(({ id }) => id === seen.body.server_id))}?`}
           action="Move it"
+          look="warn"
           pending={move.changing}
           error={move.changeProblem}
           onConfirm={move.confirm}

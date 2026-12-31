@@ -39,7 +39,7 @@ impl Known {
         let mut known = vars
             .iter()
             .filter(|var| var.secret)
-            .map(|var| open(cx, var))
+            .filter_map(|var| open(cx, var).transpose())
             .collect::<Result<Vec<Secret>>>()?;
 
         let ids = services.iter().map(|service| &service.id);

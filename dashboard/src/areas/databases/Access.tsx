@@ -55,7 +55,7 @@ export function Access({ database, place }: { database: Database; place: Place |
               <Line
                 action={
                   mayUpdate && (
-                    <Button look="plain" onClick={question('close')}>
+                    <Button look="warn-soft" onClick={question('close')}>
                       Close it
                     </Button>
                   )
@@ -99,7 +99,7 @@ export function Access({ database, place }: { database: Database; place: Place |
             <Line
               action={
                 mayUpdate && (
-                  <Button look="plain" onClick={question('open')}>
+                  <Button look="warn-soft" onClick={question('open')}>
                     Open to the internet
                   </Button>
                 )
@@ -116,6 +116,7 @@ export function Access({ database, place }: { database: Database; place: Place |
       {change.data && !('id' in change.data) && <Waits />}
       {ask === 'open' && (
         <Ask
+          look="warn"
           title={`Open ${name} to the internet?`}
           action="Open to the internet"
           pending={change.isPending}
@@ -158,6 +159,7 @@ export function Access({ database, place }: { database: Database; place: Place |
       )}
       {ask === 'close' && (
         <Confirm
+          look="warn"
           title={`Close ${name}?`}
           action="Close it"
           pending={change.isPending}

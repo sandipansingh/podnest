@@ -11,8 +11,26 @@ import { GitFields } from '../projects/AppFields'
 import { useRefresh } from '../projects/data'
 import { formOf } from '../projects/settings'
 import { MoveServer } from '../servers/MoveServer'
-import { editOf, type FileRow, filesOf, type Pasted, pageRows, settingsOf, textOf } from './form'
-import { Card, Files, Pages, PathField, StackFields, useShownSettings } from './StackFields'
+import {
+  editOf,
+  type FileRow,
+  filesOf,
+  moveOf,
+  type Pasted,
+  pageRows,
+  settingsOf,
+  textOf,
+} from './form'
+import { REPOSITORY, Repository, sourceOf, useGit } from './Repository'
+import {
+  Card,
+  Files,
+  Pages,
+  PathField,
+  Registries,
+  StackFields,
+  useShownSettings,
+} from './StackFields'
 
 type Props = { service: Service; project: Project }
 
@@ -23,25 +41,37 @@ export default function Settings({ service, project }: Props) {
     project_id: project.id,
     environment_id: service.environment_id,
   }
-  const { path, web, open_ports, server_folders, memory_mb, timeout_seconds } = settingsOf(service)
-  const chosen = { path, web, open_ports, server_folders, memory_mb, timeout_seconds }
+  const { path, web, open_ports, server_folders, registries, memory_mb, timeout_seconds } =
+    settingsOf(service)
+  const chosen = { path, web, open_ports, server_folders, registries, memory_mb, timeout_seconds }
   // New values from the server, for example after an undo, start the form again.
   const saved = JSON.stringify([service.name, service.source, chosen])
   return (
     <>
-      <SettingsForm key={saved} service={service} mayEdit={can('services.update', place)} />
+      <SettingsForm
+        key={saved}
+        service={service}
+        project={project}
+        mayEdit={can('services.update', place)}
+      />
       <MoveServer service={service} team_id={project.team_id} />
       {can('services.delete', place) && <Delete service={service} />}
     </>
   )
 }
 
-function SettingsForm({ service, mayEdit }: { service: Service; mayEdit: boolean }) {
+type FormProps = { service: Service; project: Project; mayEdit: boolean }
+
+function SettingsForm({ service, project, mayEdit }: FormProps) {
   const settings = settingsOf(service)
   const [pages, setPages] = useState(() => pageRows(settings.web))
+  const [registries, setRegistries] = useState(settings.registries ?? [])
   const [pasted, setPasted] = useState<Pasted['shown']>()
   const [files, setFiles] = useState<FileRow[]>([])
   const [problem, setProblem] = useState<string>()
+  const repository = useGit(project)
+  // The file comes from the other place from now on: Git or this page.
+  const [moves, setMoves] = useState(repository.cameBack && service.source?.kind === 'inline')
   const refresh = useRefresh()
   const shownSettings = useShownSettings()
   const save = api.useMutation('patch', '/compose/{id}', {
@@ -51,6 +81,7 @@ function SettingsForm({ service, mayEdit }: { service: Service; mayEdit: boolean
       offerUndo('Saved. The next deploy uses it.', answer)
       // An undo changes the file too, so it is read again before the next change.
       setPasted(undefined)
+      setMoves(false)
       await refresh()
     },
   })
@@ -67,6 +98,8 @@ function SettingsForm({ service, mayEdit }: { service: Service; mayEdit: boolean
   const { error } = save
   const { source } = service
   const git = source?.kind === 'git' || source?.kind === 'github'
+  const toGit = moves && !git
+  const toPaste = moves && git
 
   const send = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -79,11 +112,21 @@ function SettingsForm({ service, mayEdit }: { service: Service; mayEdit: boolean
       files: next.files,
       shown: pasted,
     }
-    const body = editOf(service, formOf(form), pages, text)
+    const filled = formOf(form)
+    const body = toGit
+      ? moveOf(service, filled, pages, registries, {
+          source: sourceOf(filled, repository.connection),
+        })
+      : toPaste
+        ? moveOf(service, filled, pages, registries, {
+            compose: textOf(form, 'compose'),
+            files: next.files,
+          })
+        : editOf(service, filled, pages, registries, text)
     if (body) save.mutate({ params: { path: { id: service.id } }, body })
   }
 
-  const own = git ? ['repo', 'branch', 'root_dir', 'path'] : pasted ? ['compose'] : []
+  const own = toGit || (git && !moves) ? REPOSITORY : pasted || toPaste ? ['compose'] : []
   return (
     <form onSubmit={send}>
       <fieldset
@@ -92,7 +135,25 @@ function SettingsForm({ service, mayEdit }: { service: Service; mayEdit: boolean
       >
         <Card>
           <Field label="Name" name="name" required defaultValue={service.name} error={error} />
-          {git && (
+          {toGit && (
+            <>
+              <Repository
+                project={project}
+                here={`/compose/${service.id}/settings`}
+                git={repository}
+                error={error}
+              />
+              <GitFields error={error} />
+              <PathField error={error} />
+            </>
+          )}
+          {toPaste && (
+            <>
+              <TextArea label="Compose file" name="compose" required rows={16} error={error} />
+              <Files rows={files} change={setFiles} />
+            </>
+          )}
+          {git && !moves && (
             <>
               <Field
                 label="Repository"
@@ -106,7 +167,7 @@ function SettingsForm({ service, mayEdit }: { service: Service; mayEdit: boolean
               <PathField path={settings.path} error={error} />
             </>
           )}
-          {!git && mayEdit && !pasted && (
+          {!git && !moves && mayEdit && !pasted && (
             <div className="flex flex-col items-start gap-2">
               <p>Compose file</p>
               <p className="text-muted">
@@ -122,7 +183,7 @@ function SettingsForm({ service, mayEdit }: { service: Service; mayEdit: boolean
               <Problem error={show.error} />
             </div>
           )}
-          {pasted && (
+          {pasted && !moves && (
             <>
               <TextArea
                 label="Compose file"
@@ -135,7 +196,25 @@ function SettingsForm({ service, mayEdit }: { service: Service; mayEdit: boolean
               <Files rows={files} change={setFiles} />
             </>
           )}
+          {mayEdit && (
+            <Button
+              look="plain"
+              className="self-start"
+              onClick={() => {
+                setFiles([])
+                setPasted(undefined)
+                setMoves(!moves)
+              }}
+            >
+              {moves
+                ? 'Keep it where it is'
+                : git
+                  ? 'Paste the file in instead'
+                  : 'Take the file from Git instead'}
+            </Button>
+          )}
           <Pages rows={pages} change={setPages} />
+          <Registries teamId={project.team_id} chosen={registries} change={setRegistries} />
         </Card>
         <Card>
           <StackFields settings={settings} error={error} />
@@ -170,12 +249,13 @@ function Delete({ service }: { service: Service }) {
         title="Delete this Compose project"
         about="All its services stop, and its addresses no longer answer."
       >
-        <Button look="plain" onClick={() => setAsking(true)}>
+        <Button look="danger" onClick={() => setAsking(true)}>
           Delete Compose project
         </Button>
       </Row>
       {asking && (
         <Confirm
+          look="danger"
           title={`Delete the Compose project ${service.name}?`}
           action="Delete Compose project"
           pending={remove.isPending}

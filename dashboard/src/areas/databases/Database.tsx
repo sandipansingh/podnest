@@ -194,7 +194,7 @@ function Actions({ database, waits }: { database: Saved; waits: () => void }) {
     return (
       <>
         <Problem error={start.error} />
-        <Button disabled={start.isPending} onClick={() => start.mutate(params)}>
+        <Button look="go" disabled={start.isPending} onClick={() => start.mutate(params)}>
           <Play size={16} />
           Start
         </Button>
@@ -203,18 +203,19 @@ function Actions({ database, waits }: { database: Saved; waits: () => void }) {
   }
   return (
     <>
-      <Button look="plain" onClick={() => setAsk('restart')}>
+      <Button look="warn-soft" onClick={() => setAsk('restart')}>
         <RotateCw size={16} />
         Restart
       </Button>
       {!file && (
-        <Button look="plain" onClick={() => setAsk('stop')}>
+        <Button look="warn-soft" onClick={() => setAsk('stop')}>
           <Square size={16} />
           Stop
         </Button>
       )}
       {ask === 'restart' && (
         <Confirm
+          look="warn"
           title={`Restart ${name}?`}
           action="Restart"
           pending={restart.isPending}
@@ -229,6 +230,7 @@ function Actions({ database, waits }: { database: Saved; waits: () => void }) {
       )}
       {ask === 'stop' && (
         <Confirm
+          look="warn"
           title={`Stop ${name}?`}
           action="Stop"
           pending={stop.isPending}

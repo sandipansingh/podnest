@@ -6,7 +6,8 @@ description: Run several services from one Compose file, pasted in or from Git.
 A Compose project runs the services of one Compose file together. Use it when your app needs more
 than one container.
 
-No release of Podnest is published yet. These pages describe what is in the main branch.
+Podnest is an early preview. These pages describe what is in the main branch, which can be newer
+than the preview.
 
 ## Create one
 
@@ -68,6 +69,6 @@ and its addresses no longer answer. You can restore it from the bin for a while.
 
 - Private images from a registry.
 - Scheduled jobs for a Compose project.
-- Backups of volumes, including a database that runs inside the project. For data that matters, use
-  a [Podnest database](/docs/databases/).
+- Database backups for a database that runs inside the project. Its volumes can be backed up from
+  version 0.1.5-preview.2, but for data that matters use a [Podnest database](/docs/databases/).
 - Switching a project between a pasted file and Git.

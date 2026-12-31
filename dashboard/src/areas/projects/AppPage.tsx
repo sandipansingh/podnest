@@ -112,6 +112,7 @@ function Page({ app, project }: { app: Service; project: Project }) {
             )}
             {can('deploys.create', place) && app.source && (
               <Button
+                look="go"
                 disabled={start.isPending}
                 onClick={() => start.mutate({ params: { path: { id: app.id } }, body: {} })}
               >

@@ -15,6 +15,10 @@ Picked by the owner on 31 December 2026: the **Dock** logo, in **black and white
 
 - The theme is dark only. There is no light theme.
 - Color means status: Live, Building, Failed, Asleep. Always show the word too.
+- Buttons have the color of what they do: red deletes or cannot be taken back, amber interrupts
+  something that runs, green starts something, white is the main thing otherwise, and the rest is
+  plain. One solid button per window or part of a page; in rows use the `-soft` looks. A test
+  (`src/ui/buttons.test.ts`) finds a Delete, Stop or Deploy button with the wrong look.
 - Keep clear space around the logo of at least a quarter of its height. Do not recolor or tilt it.
 - The fonts are Inter Tight and JetBrains Mono, both under the SIL Open Font License. The dashboard
   must ship them itself, with their license files, and never load them from Google. The name in the
@@ -35,5 +39,5 @@ example to follow.
   `raised` with a `line` around it and `shadow-card`. What lies over the page has `shadow-over`.
 - Icons come from `lucide-react`, 16 px. The marks of products, such as PostgreSQL or GitHub, come
   from `simple-icons` through `Tile`. They keep their own color. Nothing else has one, except a
-  status.
+  status and some buttons.
 - Every hover and focus is visible. Nothing moves for people who asked for less motion.

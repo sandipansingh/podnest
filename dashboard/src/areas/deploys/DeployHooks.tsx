@@ -6,6 +6,7 @@ import { Button, Empty, Field, Load, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { useRefresh } from '../projects/data'
 import { List, OnlyOnce, Section, time } from '../teams/parts'
+import { nounOf } from '../projects/noun'
 
 /** Secret addresses that start a deploy of one app, such as for a CMS or a script. */
 export function DeployHooks({ app, project }: { app: Service; project: Project }) {
@@ -55,7 +56,7 @@ export function DeployHooks({ app, project }: { app: Service; project: Project }
       <Load query={hooks}>
         {({ items }) =>
           items.length === 0 ? (
-            <Empty>This app has no deploy hooks yet.</Empty>
+            <Empty>This {nounOf(app)} has no deploy hooks yet.</Empty>
           ) : (
             <List>
               {items.map((hook) => (
@@ -113,7 +114,7 @@ function Row(props: { serviceId: string; hook: DeployHook; mayDelete: boolean })
       </div>
       {mayDelete && (
         <Button
-          look="plain"
+          look="danger-soft"
           aria-label={`Delete the deploy hook ${hook.name}`}
           onClick={() => setAsking(true)}
         >
@@ -122,6 +123,7 @@ function Row(props: { serviceId: string; hook: DeployHook; mayDelete: boolean })
       )}
       {asking && (
         <Confirm
+          look="danger"
           title={`Delete the deploy hook ${hook.name}?`}
           action="Delete deploy hook"
           pending={remove.isPending}

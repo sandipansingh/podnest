@@ -5,8 +5,7 @@ sidebar:
   order: 1
 ---
 
-No release is published yet, so an update today means building the new code and pushing it to your
-own registry, as when you [installed](/docs/get-started/install/), then:
+This gets the next preview:
 
 ```sh
 sudo podnest-admin update

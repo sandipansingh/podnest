@@ -142,7 +142,7 @@ export function Folder({ serviceId, volume, mayChange, mayDelete, children }: Pr
         )}
         {mayDelete && (
           <Button
-            look="plain"
+            look="danger-soft"
             aria-label={`Delete ${name}`}
             title="Delete"
             onClick={() => setDoomed(entry)}
@@ -227,6 +227,7 @@ export function Folder({ serviceId, volume, mayChange, mayDelete, children }: Pr
       </Load>
       {doomed && (
         <Confirm
+          look="danger"
           title={`Delete ${clean(doomed.name)}?`}
           action={doomed.kind === 'folder' ? 'Delete folder' : 'Delete file'}
           pending={remove.isPending}
@@ -252,6 +253,7 @@ export function Folder({ serviceId, volume, mayChange, mayDelete, children }: Pr
       )}
       {upload && (
         <Confirm
+          look="danger"
           title={`Replace ${clean(upload.name)}?`}
           action="Replace file"
           pending={write.isPending}

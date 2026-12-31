@@ -1,18 +1,19 @@
 import { useMutation } from '@tanstack/react-query'
-import { Lock, Plus } from 'lucide-react'
+import { KeyRound, Lock, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api, client } from '../../api/client'
-import type { EnvVar, Project, ScopeType, Service } from '../../api/schema'
-import { Button, Load, Problem } from '../../ui'
+import type { Connection, EnvVar, NewEnvVar, Project, ScopeType, Service } from '../../api/schema'
+import { Button, Field, Load, Problem } from '../../ui'
 import { Section } from '../../ui/Card'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { Check, focus, Select, TextArea } from '../../ui/fields'
 import { type Column, Table, Tools } from '../../ui/Table'
 import { Window } from '../../ui/Window'
 import { useRefresh } from './data'
-import { envLine, readEnvFile, type Var } from './env-file'
+import { envLine, readEnvFile } from './env-file'
 import { changeOf, isReplaced } from './scopes'
+import { StoreFields, storeOf, useStores, WhereFrom } from './StoreFields'
 
 type Props = { app: Service; project: Project }
 
@@ -34,19 +35,19 @@ function placeOf(scope: ScopeType, { app, project }: Props) {
 
 type Open = { what: 'add' } | { what: 'change' | 'delete'; item: EnvVar }
 
-const columnsOf = (items: EnvVar[]): Column<EnvVar>[] => [
+const columnsOf = (items: EnvVar[], stores: Connection[]): Column<EnvVar>[] => [
   {
     title: 'Name',
     cell: (item) => (
       <div className="md:min-w-40">
         <span className="font-mono break-all">{item.name}</span>
         <div className="font-normal md:hidden">
-          <Value item={item} />
+          <Value item={item} stores={stores} />
         </div>
       </div>
     ),
   },
-  { title: 'Value', wideOnly: true, cell: (item) => <Value item={item} /> },
+  { title: 'Value', wideOnly: true, cell: (item) => <Value item={item} stores={stores} /> },
   {
     title: 'Who gets it',
     wideOnly: true,
@@ -71,7 +72,8 @@ const columnsOf = (items: EnvVar[]): Column<EnvVar>[] => [
 ]
 
 export default function EnvVars(props: Props) {
-  const { app } = props
+  const { app, project } = props
+  const { stores } = useStores(project.team_id)
   const [open, setOpen] = useState<Open>()
   const [text, setText] = useState('')
   const can = useCan()
@@ -95,7 +97,7 @@ export default function EnvVars(props: Props) {
         )}
         {can('env_vars.delete', place) && (
           <Button
-            look="plain"
+            look="danger-soft"
             aria-label={`Delete ${item.name}`}
             onClick={() => setOpen({ what: 'delete', item })}
           >
@@ -128,20 +130,35 @@ export default function EnvVars(props: Props) {
               rows={items.filter(({ name }) => name.toLowerCase().includes(wanted))}
               id={({ id }) => id}
               empty={wanted ? 'No env var has this in its name.' : 'This app has no env vars yet.'}
-              columns={columnsOf(items)}
+              columns={columnsOf(items, stores)}
               actions={buttons}
             />
           </>
         )}
       </Load>
-      {open?.what === 'add' && <Add app={app} scopes={scopes} close={close} />}
-      {open?.what === 'change' && <Change app={app} item={open.item} close={close} />}
+      {open?.what === 'add' && <Add app={app} project={project} scopes={scopes} close={close} />}
+      {open?.what === 'change' && (
+        <Change app={app} project={project} item={open.item} close={close} />
+      )}
       {open?.what === 'delete' && <Delete app={app} item={open.item} close={close} />}
     </Section>
   )
 }
 
-function Value({ item }: { item: EnvVar }) {
+function Value({ item, stores }: { item: EnvVar; stores: Connection[] }) {
+  const { store } = item
+  if (store) {
+    // Its name is only there for people who may see the connections.
+    const name = stores.find(({ id }) => id === store.connection_id)?.name ?? 'a secret store'
+    return (
+      <span className="flex items-start gap-2 text-muted">
+        <KeyRound size={14} className="mt-1 shrink-0" />
+        <span className="wrap-anywhere">
+          From {name}: <span className="font-mono">{store.path}</span>
+        </span>
+      </span>
+    )
+  }
   if (!item.secret) {
     return <span className="font-mono break-all whitespace-pre-wrap">{item.value}</span>
   }
@@ -163,13 +180,18 @@ const BuildTime = ({ on }: { on: boolean }) => (
   />
 )
 
-type Added = { vars: Var[]; secret: boolean; build_time: boolean; scope_type: ScopeType }
-type AddProps = { app: Service; scopes: ScopeType[]; close: () => void }
+type Shared = Pick<NewEnvVar, 'store' | 'secret' | 'build_time' | 'scope_type'>
+type Added = Shared & { vars: { name: string; value?: string }[] }
+type AddProps = Props & { scopes: ScopeType[]; close: () => void }
 
-function Add({ app, scopes, close }: AddProps) {
+const asLine = ({ name, value = '' }: Added['vars'][number]) => envLine({ name, value })
+
+function Add({ app, project, scopes, close }: AddProps) {
   const refresh = useRefresh()
   const [text, setText] = useState('')
   const [problem, setProblem] = useState<string>()
+  const [fromStore, setFromStore] = useState(false)
+  const { may, stores } = useStores(project.team_id)
   const add = useMutation({
     mutationFn: async ({ vars, ...rest }: Added) => {
       const params = { path: { id: app.id } }
@@ -183,7 +205,7 @@ function Add({ app, scopes, close }: AddProps) {
         }
       } catch (error) {
         // What worked is taken out, so that trying again does not meet it.
-        if (left.length < vars.length) setText(left.map(envLine).join('\n'))
+        if (left.length < vars.length) setText(left.map(asLine).join('\n'))
         throw error
       } finally {
         await refresh()
@@ -203,27 +225,56 @@ function Add({ app, scopes, close }: AddProps) {
         onSubmit={(event) => {
           event.preventDefault()
           const form = new FormData(event.currentTarget)
+          const scope_type = form.get('scope') as ScopeType
+          const build_time = form.get('build_time') === 'on'
+          if (fromStore) {
+            const store = storeOf(form)
+            const vars = [{ name: String(form.get('name')).trim() }]
+            if (store) add.mutate({ vars, store, build_time, scope_type })
+            return
+          }
           const read = readEnvFile(text)
           const empty = read.vars.length === 0 ? 'Write at least one NAME=value.' : undefined
           setProblem(read.problem ?? empty)
           if (read.problem ?? empty) return
-          const scope_type = form.get('scope') as ScopeType
-          add.mutate({
-            vars: read.vars,
-            secret: form.get('secret') === 'on',
-            build_time: form.get('build_time') === 'on',
-            scope_type,
-          })
+          const secret = form.get('secret') === 'on'
+          add.mutate({ vars: read.vars, secret, build_time, scope_type })
         }}
       >
-        <TextArea
-          label="Env vars"
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          placeholder="NAME=value"
-          ref={focus}
-          hint="One on each line, or the text of a .env file."
-        />
+        {may && (
+          <WhereFrom
+            store={fromStore}
+            choose={(store) => {
+              setFromStore(store)
+              setProblem(undefined)
+              add.reset()
+            }}
+          />
+        )}
+        {fromStore ? (
+          <>
+            <Field
+              label="Name"
+              name="name"
+              required
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="DATABASE_URL"
+              error={add.error}
+            />
+            <StoreFields team_id={project.team_id} error={add.error} />
+          </>
+        ) : (
+          <TextArea
+            label="Env vars"
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            placeholder="NAME=value"
+            ref={focus}
+            hint="One on each line, or the text of a .env file."
+          />
+        )}
         <Select label="Who gets them" name="scope">
           {scopes.map((scope) => (
             <option key={scope} value={scope}>
@@ -231,19 +282,24 @@ function Add({ app, scopes, close }: AddProps) {
             </option>
           ))}
         </Select>
-        <Check
-          name="secret"
-          label="Secret"
-          defaultChecked
-          hint="Nobody can see the value again, only replace it."
-        />
+        {!fromStore && (
+          <Check
+            name="secret"
+            label="Secret"
+            defaultChecked
+            hint="Nobody can see the value again, only replace it."
+          />
+        )}
         <BuildTime on />
-        <Problem error={problem ? new Error(problem) : add.error} />
+        <Problem
+          error={problem ? new Error(problem) : add.error}
+          fields={fromStore ? ['name', 'connection_id', 'path'] : []}
+        />
         <div className="flex justify-end gap-2">
           <Button look="quiet" onClick={close}>
             Cancel
           </Button>
-          <Button type="submit" disabled={add.isPending}>
+          <Button type="submit" disabled={add.isPending || (fromStore && stores.length === 0)}>
             Add
           </Button>
         </div>
@@ -254,7 +310,9 @@ function Add({ app, scopes, close }: AddProps) {
 
 type OneProps = { app: Service; item: EnvVar; close: () => void }
 
-function Change({ app, item, close }: OneProps) {
+function Change({ app, project, item, close }: OneProps & Props) {
+  const [fromStore, setFromStore] = useState(Boolean(item.store))
+  const { may } = useStores(project.team_id)
   const refresh = useRefresh()
   const save = api.useMutation('patch', '/services/{id}/env-vars/{item}', {
     onSuccess: async (answer) => {
@@ -270,25 +328,42 @@ function Change({ app, item, close }: OneProps) {
         onSubmit={(event) => {
           event.preventDefault()
           const form = new FormData(event.currentTarget)
-          const body = changeOf(item, {
-            value: String(form.get('value')),
-            build_time: form.get('build_time') === 'on',
-          })
+          const build_time = form.get('build_time') === 'on'
+          // Whoever may not see the stores can still change the rest.
+          const store = fromStore ? (may ? storeOf(form) : item.store) : undefined
+          if (fromStore && !store) return
+          const from = store ? { store } : { value: String(form.get('value')) }
+          const body = changeOf(item, { ...from, build_time })
           if (!body) return close()
           save.mutate({ params: { path: { id: app.id, item: item.id } }, body })
         }}
       >
-        <TextArea
-          label="New value"
-          name="value"
-          rows={3}
-          ref={focus}
-          defaultValue={item.value ?? ''}
-          hint={item.secret && 'Leave it empty to keep the saved one.'}
-          error={save.error}
-        />
+        {(may || item.store) && (
+          <WhereFrom
+            store={fromStore}
+            choose={(store) => {
+              setFromStore(store)
+              save.reset()
+            }}
+          />
+        )}
+        {fromStore && may && (
+          <StoreFields team_id={project.team_id} saved={item.store} error={save.error} />
+        )}
+        {!fromStore && (
+          <TextArea
+            label="New value"
+            name="value"
+            rows={3}
+            ref={focus}
+            required={Boolean(item.store)}
+            defaultValue={item.value ?? ''}
+            hint={item.secret && !item.store && 'Leave it empty to keep the saved one.'}
+            error={save.error}
+          />
+        )}
         <BuildTime on={item.build_time} />
-        <Problem error={save.error} fields={['value']} />
+        <Problem error={save.error} fields={fromStore ? ['connection_id', 'path'] : ['value']} />
         <div className="flex justify-end gap-2">
           <Button look="quiet" onClick={close}>
             Cancel
@@ -313,6 +388,7 @@ function Delete({ app, item, close }: OneProps) {
   })
   return (
     <Confirm
+      look="danger"
       title={`Delete ${item.name}?`}
       action="Delete env var"
       pending={remove.isPending}

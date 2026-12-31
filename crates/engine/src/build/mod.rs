@@ -15,8 +15,8 @@ use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
 use crate::{buildpacks, host::Host};
-use buildkit::BuildKit;
 pub(crate) use buildkit::Work;
+use buildkit::{BuildKit, OneBuild};
 pub(crate) use output::{BuildLog, port_of};
 
 pub(crate) use access::hidden;
@@ -75,6 +75,8 @@ pub struct BuildRequest {
     pub env: BTreeMap<String, Secret>,
     /// For downloading one private image. The steps of the build cannot see it.
     pub login: Option<Access>,
+    /// The private images that a Dockerfile may use. The steps of the build cannot see the logins.
+    pub bases: Vec<Access>,
     /// The name and tag of the new image.
     pub image: String,
     /// Builds that run at the same time share the sum of their limits.
@@ -129,7 +131,13 @@ pub struct Builder {
     pub paketo: buildpacks::Images,
     /// For each app, a fingerprint of the values it was last built with.
     last_values: Mutex<HashMap<String, String>>,
+    /// Only for tests, whose private registry must be where a builder for one build reaches it.
+    /// Gets the name of its container.
+    #[doc(hidden)]
+    pub awake: OnceLock<Awake>,
 }
+
+type Awake = Box<dyn Fn(&str) + Send + Sync>;
 
 /// What BuildKit has to do, worked out by one of the methods.
 pub(crate) struct Recipe {
@@ -156,6 +164,7 @@ impl Builder {
             heroku: buildpacks::Images::heroku(),
             paketo: buildpacks::Images::paketo(),
             last_values: Mutex::default(),
+            awake: OnceLock::new(),
         })
     }
 
@@ -177,19 +186,44 @@ impl Builder {
     ) -> Result<Built> {
         check(req)?;
         let root = source::folder(&req.source, &req.root_dir)?;
+        let has_dockerfile = match &req.method {
+            Method::Dockerfile { .. } => true,
+            Method::Auto => root.join(dockerfile::DEFAULT).exists(),
+            Method::Static { .. }
+            | Method::Railpack
+            | Method::Nixpacks
+            | Method::Heroku
+            | Method::Paketo => false,
+        };
+        if !req.bases.is_empty() && !has_dockerfile {
+            return Err(failed(
+                "The app's settings name private base images, but it is not built from a \
+                 Dockerfile. Take them out, or build it from a Dockerfile.",
+            ));
+        }
         host.disk().await?.check_room_for_build()?;
         let mut hidden = req.env.clone();
-        let of_login = req.login.iter().flat_map(|access| access::secrets(&access.login));
+        let of_login =
+            req.login.iter().chain(&req.bases).flat_map(|access| access::secrets(&access.login));
         // An env var cannot have such a name.
         hidden.extend(of_login.enumerate().map(|(index, secret)| (format!("={index}"), secret)));
         let log = BuildLog::new(log, &hidden);
-        let work = self.kit.work();
+        let mut one = None;
+        if !req.bases.is_empty() {
+            log.say("With private base images, a build starts without a cache").await;
+            one = Some(self.kit.for_one_build()?);
+        }
+        let work = one.as_ref().and_then(OneBuild::work).unwrap_or_else(|| self.kit.work());
         let result = tokio::select! {
             biased;
             _ = stop.cancelled() => Err(Error::conflict("The build was stopped.")),
             result = self.run(host, req, &root, &work, &log) => result,
         };
         work.finish().await;
+        if let Some(one) = one {
+            // The deploy need not wait for it.
+            tokio::spawn(one.delete());
+        }
         result
     }
 
@@ -212,6 +246,9 @@ impl Builder {
         };
         log.say("Preparing the build").await;
         let key = work.start(req.memory_mb, &self.railpack_image).await?;
+        if let (false, Some(awake)) = (req.bases.is_empty(), self.awake.get()) {
+            awake(work.container());
+        }
         let caches = cache_name(&key, req.app());
         let mut recipe = match recipe {
             Some(recipe) => recipe,

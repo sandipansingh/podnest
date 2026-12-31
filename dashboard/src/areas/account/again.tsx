@@ -17,7 +17,7 @@ export const useAgain = () => use(Again)
 
 type Waiting = { signedIn: () => void; close: () => void }
 
-export function AskAgain({ me, children }: { me: Me; children: ReactNode }) {
+export function AskAgain({ me, why, children }: { me: Me; why?: string; children: ReactNode }) {
   const [waiting, setWaiting] = useState<Waiting>()
   const send = useCallback<Send>(async (request) => {
     try {
@@ -38,17 +38,17 @@ export function AskAgain({ me, children }: { me: Me; children: ReactNode }) {
   return (
     <Again value={send}>
       {children}
-      {waiting && <Dialog me={me} {...waiting} />}
+      {waiting && <Dialog me={me} why={why} {...waiting} />}
     </Again>
   )
 }
 
-function Dialog({ me, signedIn, close }: Waiting & { me: Me }) {
+function Dialog({ me, why, signedIn, close }: Waiting & { me: Me; why?: string }) {
   return (
     <Window title="Show that it is you" close={close}>
       <p className="text-muted">
-        You signed in a while ago, and this changes how you sign in. With another account or the
-        company login you leave this page, so try again when you are back.
+        You signed in a while ago, and {why ?? 'this changes how you sign in'}. With another account
+        or the company login you leave this page, so try again when you are back.
       </p>
       <SignInForm
         email={me.email}

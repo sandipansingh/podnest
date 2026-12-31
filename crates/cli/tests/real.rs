@@ -1,4 +1,5 @@
 //! Against Podnest's real API instead of the stand-in, with a database but without `engine`.
+#![cfg(target_os = "linux")] // A whole Podnest runs in here.
 mod common;
 
 use common::{Ran, podnest};

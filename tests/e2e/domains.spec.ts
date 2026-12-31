@@ -86,7 +86,7 @@ test('a domain is added, changed, removed and brought back through the real rout
   await window.getByRole('button', { name: 'Close' }).click()
 
   await page.getByRole('button', { name: 'Change shop.example' }).click()
-  await page.getByLabel('Port of the app').fill('8080')
+  await page.getByLabel('Port inside').fill('8080')
   await page.getByLabel('Headers').fill('Set-Cookie: a=1')
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByLabel('Headers')).toHaveAttribute('aria-invalid', 'true')
@@ -96,7 +96,7 @@ test('a domain is added, changed, removed and brought back through the real rout
   expect(await saved()).toMatchObject([{ port: 8080, headers: { 'X-Frame-Options': 'DENY' } }])
 
   await page.getByRole('button', { name: 'Change shop.example' }).click()
-  await page.getByLabel('Port of the app').fill('')
+  await page.getByLabel('Port inside').fill('')
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByText('Port 8080')).toHaveCount(0)
   expect((await saved())[0].port ?? null).toBeNull()
@@ -181,7 +181,7 @@ test('headers and redirects can be changed, and a domain removed', async ({ page
   await page.goto(podnest.url + app.path)
   await expect(page.getByText('leads to 198.51.100.7')).toBeVisible()
   await page.getByRole('button', { name: 'Change blog.shop.example' }).click()
-  await page.getByLabel('see this app').check()
+  await page.getByLabel('see this site').check()
   await page.getByLabel('Headers').fill('X-Frame-Options')
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByText('Line 1 must look like this')).toBeVisible()
@@ -275,4 +275,34 @@ test('the login gate of an app is switched on, undone and switched off', async (
   await page.getByRole('button', { name: 'Switch off', exact: true }).click()
   await expect(gate.getByText('Everyone can open this app')).toBeVisible()
   expect(await isOn()).toBe(false)
+})
+
+test('the domains page says whether each deploy gets its own address', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  let certificate: Record<string, unknown> = { host: null, state: 'missing' }
+  await page.route('**/api/v1/domains/wildcard', (route) => route.fulfill({ json: certificate }))
+  const part = page.getByRole('region', { name: 'An address for each deploy' })
+  await page.goto(`${podnest.url}/domains`)
+  await expect(page.getByText('You have no apps yet.')).toBeVisible()
+  await expect(part).toHaveCount(0)
+
+  certificate = { host: '*.apps.example.com', state: 'missing' }
+  await page.reload()
+  await expect(part.getByText('Off', { exact: true })).toBeVisible()
+  await expect(part.getByText('Connect your DNS account to give every deploy')).toBeVisible()
+  await expect(part.getByRole('link', { name: 'Connect DNS account' })).toBeVisible()
+
+  certificate = { ...certificate, state: 'failed', problem: 'The token may not change this zone.' }
+  await page.reload()
+  await expect(part.getByText('The token may not change this zone.')).toBeVisible()
+
+  // The old certificate still works while its renewal fails.
+  certificate = { ...certificate, state: 'ready', expires_at: Date.UTC(2027, 2, 30, 12) }
+  await page.reload()
+  await expect(part.getByText('On', { exact: true })).toBeVisible()
+  await expect(part.getByText('2027')).toBeVisible()
+  await expect(part.getByText('The token may not change this zone.')).toBeVisible()
 })

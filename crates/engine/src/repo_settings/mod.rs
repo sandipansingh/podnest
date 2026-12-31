@@ -192,6 +192,7 @@ mod tests {
             ("patch = \"x\"", "\"patch\" cannot be set here"),
             ("login_gate = false", "\"login_gate\" cannot be set here"),
             ("server_folders = [\"/\"]", "\"server_folders\" cannot be set here"),
+            ("base_images = []", "\"base_images\" cannot be set here"),
         ] {
             let error = refused(text);
             assert!(error.starts_with(FILE) && error.contains(words), "{text}: {error}");
