@@ -1,0 +1,57 @@
+import type { Page } from '@playwright/test'
+import { expect, setUp, test } from './podnest.ts'
+
+test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+
+/** Everything a phone opens its keyboard or its list of choices for, with the size of its text. */
+const fields = (page: Page) =>
+  page
+    .locator(
+      'input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file], [hidden]), select, textarea',
+    )
+    .evaluateAll((all) =>
+      all.map((field) => ({
+        field: field.getAttribute('aria-label') ?? field.getAttribute('name') ?? field.id,
+        size: Number.parseFloat(getComputedStyle(field).fontSize),
+      })),
+    )
+
+async function expectNoZoom(page: Page) {
+  await expect.poll(async () => (await fields(page)).length, page.url()).toBeGreaterThan(0)
+  const small = (await fields(page)).filter(({ size }) => size < 16)
+  expect(small, `${page.url()} has fields that make an iPhone zoom in`).toEqual([])
+}
+
+test('no field makes a phone zoom in, and people can still zoom', async ({ page, podnest }) => {
+  await page.goto(`${podnest.url}/setup?token=${podnest.token}`)
+  await expectNoZoom(page)
+  const viewport = await page.locator('meta[name=viewport]').getAttribute('content')
+  expect(viewport).not.toMatch(/maximum-scale|user-scalable/)
+
+  await setUp(page, podnest)
+  await page.goto(`${podnest.url}/projects/new`)
+  await expectNoZoom(page)
+  await page.getByLabel('Name', { exact: true }).fill('Shop')
+  await page.getByRole('button', { name: 'Create project' }).click()
+  await expect(page.getByRole('heading', { name: 'Shop', level: 1 })).toBeVisible()
+  const project = new URL(page.url()).pathname
+
+  for (const path of [
+    `${project}/new-app`,
+    '/databases/new',
+    '/servers/new',
+    '/assistant',
+    '/history',
+    '/settings',
+    '/import',
+  ]) {
+    await page.goto(podnest.url + path)
+    await expectNoZoom(page)
+    const width = await page.evaluate(() => document.documentElement.scrollWidth)
+    expect(width, `${path} is wider than the phone`).toBe(390)
+  }
+
+  await page.context().clearCookies()
+  await page.goto(`${podnest.url}/sign-in`)
+  await expectNoZoom(page)
+})
