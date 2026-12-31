@@ -18,7 +18,7 @@ inventory::submit! {
     Provider::<dyn DnsProvider> {
         id: "cloudflare",
         name: "Cloudflare",
-        label: Label::Experimental,
+        label: Label::Stable,
         fields: &[Field::secret(
             "api_token",
             "API token",
