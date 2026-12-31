@@ -225,10 +225,20 @@ impl Action for DeleteDomain {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let row = find(tx, &self.id).await?;
-        let warning = format!("Visitors of {} no longer reach the app.", row.host);
+        let mut warnings = Vec::new();
+        if row.status == ACTIVE {
+            warnings.push(format!("Visitors of {} no longer reach the app.", row.host));
+            if needs_proof(&**tx).await? {
+                warnings.push(format!(
+                    "To add {} again, your team needs its TXT record at {}.",
+                    row.host,
+                    proof_name(&row.host)
+                ));
+            }
+        }
         Ok(Change {
             before: Wanted::of(&row).describe(),
-            warnings: (row.status == ACTIVE).then_some(warning).into_iter().collect(),
+            warnings,
             ..Default::default()
         })
     }
