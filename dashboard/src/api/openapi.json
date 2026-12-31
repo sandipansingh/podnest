@@ -1320,6 +1320,38 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_DeployWaitState": {
+        "allOf": [
+          {
+            "properties": {
+              "on": {
+                "type": "boolean"
+              },
+              "without_tests": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "on",
+              "without_tests"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_Id": {
         "allOf": [
           {
@@ -2852,6 +2884,54 @@
         ],
         "type": "string"
       },
+      "DeployWait": {
+        "properties": {
+          "held": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HeldVersion",
+                "description": "The newest version, if it is not deployed yet"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "on": {
+            "description": "Off by default",
+            "type": "boolean"
+          },
+          "possible": {
+            "description": "Whether Podnest can read the tests of this app. It has to come from a GitHub connection",
+            "type": "boolean"
+          },
+          "without_tests": {
+            "description": "Whether a commit without any test is deployed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "possible",
+          "on",
+          "without_tests"
+        ],
+        "type": "object"
+      },
+      "DeployWaitState": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          },
+          "without_tests": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on",
+          "without_tests"
+        ],
+        "type": "object"
+      },
       "DockerOptions": {
         "additionalProperties": false,
         "description": "Options for the app's container. They count for each new version from its deploy on.",
@@ -3404,6 +3484,21 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "EditDeployWait": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          },
+          "without_tests": {
+            "description": "Whether a commit without any test is deployed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
         "type": "object"
       },
       "EditDomain": {
@@ -4787,6 +4882,74 @@
         },
         "required": [
           "status"
+        ],
+        "type": "object"
+      },
+      "HeldTest": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "HeldVersion": {
+        "description": "A version that waits for its tests",
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "Why GitHub could not be asked",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "since": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "description": "`running`, `failed`, `no_tests`, or `unknown` if GitHub does not say it",
+            "type": "string"
+          },
+          "tests": {
+            "description": "The tests that still run or failed",
+            "items": {
+              "$ref": "#/components/schemas/HeldTest"
+            },
+            "type": "array"
+          },
+          "until": {
+            "description": "Podnest looks again until then. Empty if it stopped",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "commit",
+          "since",
+          "state",
+          "tests"
         ],
         "type": "object"
       },
@@ -28737,6 +28900,124 @@
         },
         "summary": "Delete a deploy hook. Its address stops working at once",
         "x-podnest-action": "deploy_hooks.delete",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/services/{id}/deploy-wait": {
+      "get": {
+        "operationId": "read_deploy_wait",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployWait"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether pushes wait for their tests, and which version waits now"
+      },
+      "put": {
+        "description": "Only for apps from a GitHub connection. Whoever presses Deploy does not wait.",
+        "operationId": "set_deploy_wait",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditDeployWait"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_DeployWaitState"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Let pushes wait for their tests, or not any more",
+        "x-podnest-action": "deploy_waits.set",
         "x-podnest-permission": "services.update"
       }
     },

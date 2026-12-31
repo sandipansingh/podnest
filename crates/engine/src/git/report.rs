@@ -11,7 +11,7 @@ use podnest_db::{
     queue::{self, Job, JobKind, NewJob},
     sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter},
 };
-use podnest_integrations::git::{CommitState, CommitStatus};
+use podnest_integrations::git::{CommitState, CommitStatus, OWN_STATUS};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -135,7 +135,7 @@ async fn report(engine: &Engine, job: Job) -> Result<()> {
         repo,
         commit,
         // Several apps can come from one repository, also with the same name.
-        context: format!("podnest/{}/{}/{service}", place.project.name, place.environment.name),
+        context: format!("{OWN_STATUS}{}/{}/{service}", place.project.name, place.environment.name),
         state,
         description: description.to_owned(),
         url: engine

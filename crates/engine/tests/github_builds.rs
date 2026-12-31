@@ -90,6 +90,7 @@ impl GitHub {
             down: shop.host.down.clone(),
             statuses: shop.host.statuses.clone(),
             refuses: shop.host.refuses.clone(),
+            tests: shop.host.tests.clone(),
         };
         let code = Router::new().fallback(git_host::answer).with_state(code);
         let router = Router::new()

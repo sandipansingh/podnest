@@ -3,6 +3,7 @@
 #![allow(dead_code)]
 
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     process::Stdio,
@@ -60,6 +61,45 @@ pub struct Host {
     pub statuses: Statuses,
     /// Whether the token may not write states of commits.
     pub refuses: Arc<AtomicBool>,
+    pub tests: Tests,
+}
+
+/// The tests that GitHub knows of.
+#[derive(Clone, Default)]
+pub struct Tests {
+    /// By the commit: the name of each test and its end, which is empty while it runs.
+    of: Arc<Mutex<HashMap<String, Vec<(String, String)>>>>,
+    /// Whether the app at GitHub may not read them.
+    pub forbidden: Arc<AtomicBool>,
+}
+
+impl Tests {
+    pub fn say(&self, commit: &str, tests: &[(&str, &str)]) {
+        let tests = tests.iter().map(|(name, end)| (name.to_string(), end.to_string())).collect();
+        self.of.lock().unwrap().insert(commit.to_owned(), tests);
+    }
+
+    fn answer(&self, commit: &str, what: &str) -> Value {
+        let tests = self.of.lock().unwrap().get(commit).cloned().unwrap_or_default();
+        let all = tests.iter().enumerate().map(|(id, (name, end))| {
+            let running = end.is_empty();
+            json!({
+                "id": id, "name": name, "check_suite": { "id": id },
+                "status": if running { "in_progress" } else { "completed" },
+                "conclusion": (!running).then_some(end), "latest_check_runs_count": 1,
+                "app": { "slug": "github-actions", "name": "GitHub Actions" },
+                "html_url": format!("https://github.test/{name}"),
+            })
+        });
+        let all: Vec<Value> = all.collect();
+        match what {
+            "check-suites" => json!({ "check_suites": all }),
+            "check-runs" => json!({ "check_runs": all }),
+            // What Podnest itself said must not count.
+            "status" => json!({ "statuses": [{ "context": "podnest/x", "state": "pending" }] }),
+            _ => panic!("GitHub has no {what}"),
+        }
+    }
 }
 
 /// What was told about commits: the path and the body.
@@ -72,6 +112,7 @@ pub struct Serves {
     pub statuses: Statuses,
     /// Whether the token may not write states of commits.
     pub refuses: Arc<AtomicBool>,
+    pub tests: Tests,
 }
 
 impl Host {
@@ -81,17 +122,19 @@ impl Host {
         let statuses = Statuses::default();
         let root = app.folder.parent().unwrap().to_owned();
         let refuses = Arc::new(AtomicBool::new(false));
+        let tests = Tests::default();
         let serves = Serves {
             root,
             down: down.clone(),
             statuses: statuses.clone(),
             refuses: refuses.clone(),
+            tests: tests.clone(),
         };
         let router = Router::new().fallback(answer).with_state(serves);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, router).await });
-        Self { address, down, statuses, refuses }
+        Self { address, down, statuses, refuses, tests }
     }
 }
 
@@ -111,6 +154,13 @@ pub async fn answer(
         return axum::Json(json!({ "id": 7 })).into_response();
     }
     if path == "/api/v3/app/installations/7/access_tokens" {
+        let wanted: Value = serde_json::from_slice(&body).unwrap();
+        let checks = !wanted["permissions"]["checks"].is_null();
+        if checks && serves.tests.forbidden.load(Ordering::Relaxed) {
+            let words = "The permissions requested are not granted to this installation.";
+            let answer = axum::Json(json!({ "message": words }));
+            return (StatusCode::UNPROCESSABLE_ENTITY, answer).into_response();
+        }
         return axum::Json(json!({ "token": TOKEN })).into_response();
     }
     if method == Method::POST && path.contains("/statuses") {
@@ -120,6 +170,15 @@ pub async fn answer(
         let body = serde_json::from_slice(&body).unwrap();
         serves.statuses.lock().unwrap().push((path.to_owned(), body));
         return axum::Json(json!({})).into_response();
+    }
+    if let Some((commit, what)) = path
+        .strip_prefix("/api/v3/repos/acme/shop/commits/")
+        .and_then(|rest| rest.split_once('/'))
+    {
+        return axum::Json(serves.tests.answer(commit, what)).into_response();
+    }
+    if path == "/api/v3/repos/acme/shop/actions/runs" {
+        return axum::Json(json!({ "workflow_runs": [] })).into_response();
     }
     let login = headers.get(AUTHORIZATION).and_then(|value| value.to_str().ok());
     let login = login.and_then(|login| BASE64_STANDARD.decode(login.strip_prefix("Basic ")?).ok());
