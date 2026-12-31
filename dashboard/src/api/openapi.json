@@ -16124,6 +16124,32 @@
         ],
         "type": "object"
       },
+      "TunnelAddress": {
+        "description": "An address that visitors reach only through the Cloudflare Tunnel once it is on.",
+        "properties": {
+          "host": {
+            "description": "Such as `shop.example.com` or `*.apps.example.com`.",
+            "type": "string"
+          },
+          "known": {
+            "description": "The DNS answered. If not, `leads_to` says nothing.",
+            "type": "boolean"
+          },
+          "leads_to": {
+            "description": "The IP addresses that its DNS record leads to now. Podnest does not change that record, so\nremove it when the tunnel is on. Empty if there is none.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "host",
+          "leads_to",
+          "known"
+        ],
+        "type": "object"
+      },
       "TunnelChange": {
         "properties": {
           "open_when_away": {
@@ -30690,6 +30716,37 @@
         "summary": "Switch the Cloudflare Tunnel on, or change its token",
         "x-podnest-action": "tunnel.switch_on",
         "x-podnest-permission": "servers.update"
+      }
+    },
+    "/servers/{id}/tunnel/addresses": {
+      "get": {
+        "description": "Changes nothing. An address with a DNS record stops working when the tunnel connects, until that\nrecord is removed.",
+        "operationId": "read_tunnel_addresses",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TunnelAddress"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Look where your addresses lead now, before you switch the Cloudflare Tunnel on"
       }
     },
     "/servers/{id}/usage": {

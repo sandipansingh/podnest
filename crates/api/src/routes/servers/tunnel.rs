@@ -13,11 +13,13 @@ use utoipa::ToSchema;
 use utoipa_axum::routes;
 
 use super::super::settings::SettingsChanged;
+use crate::engine_client::TunnelAddress;
 use crate::{Answer, ApiError, AppState, Body, Caller, ChangeAnswer, PlanOnly, Query, Routes};
 
 pub fn add_to(routes: Routes) -> Routes {
     routes
         .read(routes!(read))
+        .read(routes!(addresses))
         .change::<OpenWhenAway>(routes!(change))
         .change::<SwitchTunnelOn>(routes!(switch_on))
         .change::<SwitchTunnelOff>(routes!(switch_off))
@@ -73,6 +75,24 @@ async fn read(
             .collect(),
         open_when_away: tunnel::opens_when_away(db).await?,
     }))
+}
+
+/// Look where your addresses lead now, before you switch the Cloudflare Tunnel on
+///
+/// Changes nothing. An address with a DNS record stops working when the tunnel connects, until that
+/// record is removed.
+#[utoipa::path(get, path = "/servers/{id}/tunnel/addresses", operation_id = "read_tunnel_addresses",
+    params(("id" = String, Path)), responses((status = 200, body = Vec<TunnelAddress>)))]
+async fn addresses(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Answer<Vec<TunnelAddress>> {
+    let db = state.cx.db.read();
+    // It makes the server ask the internet, and names domains of all teams.
+    caller.require("servers.update", &tunnel::target(db, &id).await?)?;
+    tunnel::check_server(&id)?;
+    Ok(Json(state.engine.tunnel_addresses().await?))
 }
 
 #[derive(Deserialize, ToSchema)]

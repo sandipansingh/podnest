@@ -4,6 +4,7 @@
 //! visitors come in through it. It runs only while the tunnel is switched on, in a network it
 //! shares with nobody but Caddy. Caddy needs `Tunnel::tls` for its sites then.
 
+pub mod addresses;
 mod cloudflare;
 mod follow;
 mod start;
