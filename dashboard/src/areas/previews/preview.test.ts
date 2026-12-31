@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
-import type { Deploy, Preview } from '../../api/schema'
-import { canHear, linesOf, nameOf, originOf, stateOf } from './preview'
+import type { Deploy, Preview, Service } from '../../api/schema'
+import { canHear, linesOf, nameOf, originOf, sourcesFor, stateOf } from './preview'
 
 const preview = (change: Partial<Preview> = {}): Preview => ({
   id: 'prv_1',
@@ -59,4 +59,32 @@ test('a branch and a pull request are named as people do', () => {
 test('empty lines are no branch names', () => {
   expect(linesOf(' feature/* \n\nfix/*\n')).toEqual(['feature/*', 'fix/*'])
   expect(linesOf('')).toEqual([])
+})
+
+test('a preview without its data says so, not how an older deploy went', () => {
+  const data = (state: 'waiting' | 'failed' | 'ready') => ({ data: { state } })
+  expect(stateOf(preview(data('waiting')), live).word).toBe('Copying data')
+  expect(stateOf(preview(data('failed'))).word).toBe('No data')
+  expect(stateOf(preview(data('ready')), live).word).toBe('Live')
+})
+
+test('only a database beside the app whose data can be hidden is offered', () => {
+  const service = (id: string, engine?: string, change?: Partial<Service>) =>
+    ({
+      id,
+      kind: 'database',
+      server_id: 'a',
+      environment_id: 'e',
+      database: engine && { engine },
+      ...change,
+    }) as Service
+  const app = service('app', undefined, { kind: 'app' })
+  const all = [
+    app,
+    service('good', 'mysql'),
+    service('redis', 'redis'),
+    service('far', 'postgres', { server_id: 'b' }),
+    service('other', 'postgres', { environment_id: 'f' }),
+  ]
+  expect(sourcesFor(app, all).map(({ id }) => id)).toEqual(['good'])
 })

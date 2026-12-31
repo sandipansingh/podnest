@@ -10,3 +10,6 @@ RUN --mount=type=secret,id=ca,target=/etc/ssl/certs/ca-certificates.crt \
  && cp /client.pub /root/.ssh/authorized_keys \
  && chmod 700 /root/.ssh \
  && sed -i -E 's/^root:!?:/root:*:/' /etc/shadow
+# The one of this small system cannot wait for some seconds only, as the one of Ubuntu and Debian can.
+RUN printf '#!/bin/sh\n[ "$1" != -w ] || shift 2\nexec /bin/busybox flock "$@"\n' > /usr/local/bin/flock \
+  && chmod +x /usr/local/bin/flock

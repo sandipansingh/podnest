@@ -225,6 +225,49 @@ with place() as folder:
     copy(source, target)
 "#;
 
+/// Also takes the text that `.dump` of the `sqlite3` program writes.
+const IMPORT: &str = r#"
+def run(db, lines):
+    db.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, False)
+    waiting = ""
+    for line in lines:
+        waiting += line
+        if line.rstrip().endswith(";") and sqlite3.complete_statement(waiting):
+            db.execute(waiting)
+            waiting = ""
+    if waiting.strip() or db.in_transaction:
+        sys.exit("The file is not complete. Its end is missing.")
+
+with place() as folder:
+    name = folder + "/file"
+    with open(name, "xb") as file:
+        shutil.copyfileobj(sys.stdin.buffer, file, 1 << 20)
+    with open(name, "rb") as file:
+        real = file.read(16) == b"SQLite format 3\0"
+    target = connect(path)
+    if real:
+        source = connect(name)
+        try:
+            check(source)
+        except sqlite3.DatabaseError as error:
+            sys.exit("The file is damaged: %s" % error)
+        page = source.execute("PRAGMA page_size").fetchone()[0]
+        if page != target.execute("PRAGMA page_size").fetchone()[0]:
+            target.execute("PRAGMA journal_mode=DELETE")
+            target.execute("PRAGMA page_size=%d" % page)
+            target.execute("VACUUM")
+            target.execute("PRAGMA journal_mode=WAL")
+        copy(source, target)
+    else:
+        try:
+            with open(name, encoding="utf-8", newline="") as file:
+                run(target, file)
+        except (UnicodeDecodeError, sqlite3.Error) as error:
+            sys.exit("This is neither a SQLite file nor its SQL: %s" % error)
+    if target.execute("SELECT count(*) FROM sqlite_schema").fetchone()[0] == 0:
+        sys.exit("There are no tables in this file.")
+"#;
+
 struct Sqlite;
 
 fn file(db: &DbSpec) -> String {
@@ -289,8 +332,16 @@ impl DatabaseEngine for Sqlite {
         python(DUMP, db)
     }
 
+    fn dump_ending(&self) -> &'static str {
+        "db"
+    }
+
     fn restore(&self, db: &DbSpec) -> ContainerCommand {
         python(RESTORE, db)
+    }
+
+    fn import(&self, db: &DbSpec) -> ContainerCommand {
+        python(IMPORT, db)
     }
 
     fn check(&self, db: &DbSpec) -> ContainerCommand {
@@ -396,6 +447,47 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(8));
         container.wait(&db);
         assert_eq!(run(&container, read), filler);
+    }
+
+    #[test]
+    fn it_reads_files_and_sql_from_elsewhere() {
+        let db = sample("3");
+        let read = "print(db.execute('SELECT count(*), max(v) FROM t').fetchone(), \
+                    db.execute('PRAGMA journal_mode').fetchone()[0])";
+        let make = "import sqlite3, sys, os
+db = sqlite3.connect('/tmp/a.db', isolation_level=None)
+db.executescript('''PRAGMA page_size=8192; VACUUM; CREATE TABLE t (v);
+INSERT INTO t VALUES (1), ('a;\n b');
+CREATE TRIGGER x AFTER INSERT ON t BEGIN UPDATE t SET v = 1; SELECT 1; END;''')
+";
+        let made = |end: &str| {
+            let script = format!("{make}{end}");
+            let out = Command::new("docker")
+                .args(["run", "--rm", IMAGE, "python3", "-c", &script])
+                .output();
+            let out = out.unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            out.stdout
+        };
+        let file = made("sys.stdout.buffer.write(open('/tmp/a.db', 'rb').read())");
+        let sql = made("print('PRAGMA foreign_keys=OFF;'); print('\\n'.join(db.iterdump()))");
+        for good in [&file, &sql] {
+            let container = Container::start(&Sqlite, &db);
+            container.ok(&Sqlite.import(&db), good);
+            assert_eq!(run(&container, read), "(2, 'a;\\n b') wal");
+        }
+        for (bad, reason) in [
+            (damaged(&file), "damaged"),
+            (&sql[..sql.len() - 20], "not complete"),
+            (b"", "no tables"),
+            (b"\x89PNG\r\n", "neither"),
+            (b"CREATE TABLE a (b);\nINSERT INTO c VALUES (1);\n", "no such table: c"),
+        ] {
+            let container = Container::start(&Sqlite, &db);
+            let out = container.run(&Sqlite.import(&db), bad);
+            let error = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success() && error.contains(reason), "{reason}: {error}");
+        }
     }
 
     /// Every write adds one to both tables. A copy that was not made in one moment has them differ.

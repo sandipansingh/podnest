@@ -101,10 +101,18 @@ describe('the form', () => {
 it('tells what a site had for its visitors', () => {
   const none = { allow_ips: [], block_ips: [], headers: {}, pages: {} }
   expect(rulesInWords(none)).toEqual([])
-  const rules = { ...none, allow_ips: ['10.0.0.0/8'], headers: { 'X-A': '1' }, pages: { 404: 9 } }
+  const redirects = [{ from: '/old', to: '/new' }]
+  const rules = {
+    ...none,
+    redirects,
+    allow_ips: ['10.0.0.0/8'],
+    headers: { 'X-A': '1' },
+    pages: { 404: 9 },
+  }
   expect(rulesInWords(rules)).toEqual([
     'Only visitors from these addresses get in: 10.0.0.0/8',
     'Each answer has the header X-A: 1',
+    'Visitors of /old are sent on to /new',
     'It has own pages for: 404',
   ])
 })

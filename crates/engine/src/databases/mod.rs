@@ -20,7 +20,10 @@ use std::{
 
 use anyhow::{Context, anyhow};
 use futures_util::{StreamExt, TryStreamExt, stream};
-use podnest_actions::areas::databases::{self as area, Settings, password_place};
+use podnest_actions::areas::{
+    databases::{self as area, Settings, password_place},
+    deploys::Hidden,
+};
 use podnest_core::{ContainerSpec, Error, OrInternal, Port, Result, Secret, SecretBox};
 use podnest_db::{
     Db,
@@ -383,7 +386,7 @@ impl Databases {
             }
             None => None,
         };
-        self.wait(&open, next.as_ref()).await?;
+        self.wait(rows, &open, next.as_ref()).await?;
         if rows.volume.marker_id.is_none() {
             rows.volume = volume::mark(&self.db, &*self.host, &spec, &rows.volume).await?;
         }
@@ -402,7 +405,7 @@ impl Databases {
 
     /// `next` has the next password, if there is one. After an interrupted change, the database may
     /// already know only that one, and some databases need a password to say that they are ready.
-    async fn wait(&self, open: &OpenDatabase, next: Option<&DbSpec>) -> Result<()> {
+    async fn wait(&self, rows: &Rows, open: &OpenDatabase, next: Option<&DbSpec>) -> Result<()> {
         let start = Instant::now();
         // It also counts restarts that were wanted, such as those after a restored backup.
         let mut before = None;
@@ -431,26 +434,25 @@ impl Databases {
                 sleep(ASK_EVERY).await;
                 continue;
             };
-            let lines = self.last_lines(open, next).await;
+            let lines = self.last_lines(rows).await?;
             return Err(Error::conflict(format!("The database does not start. {why}{lines}")));
         }
     }
 
     /// The end of the database's log, without its password.
-    async fn last_lines(&self, open: &OpenDatabase, next: Option<&DbSpec>) -> String {
+    async fn last_lines(&self, rows: &Rows) -> Result<String> {
         let lines = async {
-            let lines = self.host.logs(&open.spec.name, 0, false).await?;
+            let lines = self.host.logs(&rows.service.slug, 0, false).await?;
             lines.map_ok(|line| line.text).try_collect::<Vec<_>>().await
         };
         let lines = lines.await.unwrap_or_default();
         let last = &lines[lines.len().saturating_sub(10)..];
         if last.is_empty() {
-            return String::new();
+            return Ok(String::new());
         }
-        let secrets: Vec<_> =
-            [Some(&open.spec), next].into_iter().flatten().map(|db| &db.password).collect();
-        let text = without(&last.join("\n"), &secrets);
-        format!(" Its last log lines:\n{text}")
+        let hidden = Hidden::new(area::in_logs(&self.secrets, &rows.service, &rows.database)?);
+        let text: Vec<_> = last.iter().map(|line| hidden.hide(line)).collect();
+        Ok(format!(" Its last log lines:\n{}", text.join("\n")))
     }
 
     /// Gives the running database its next password and saves that it has it.

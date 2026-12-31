@@ -1,3 +1,7 @@
+use podnest_core::SecretBox;
+use sha2::{Digest, Sha256};
+use url::Url;
+
 use super::*;
 use crate::mark;
 
@@ -19,6 +23,37 @@ pub fn check(password: &Secret) -> Result<()> {
     }
     let message = "Use 8 to 128 characters, without line breaks.";
     Err(Error::invalid("password", message))
+}
+
+/// Every way in which the passwords of a database can stand in its log: as they are, in SQL, as their
+/// hash, and as the token that some kinds make from it.
+pub fn in_logs(
+    secrets: &SecretBox,
+    service: &services::Model,
+    database: &databases::Model,
+) -> Result<Vec<Secret>> {
+    let engine = input::engine(&database.engine)?;
+    let place = password_place(&database.id);
+    let mut all = Vec::new();
+    for sealed in [&database.password_sealed, &database.next_password_sealed].into_iter().flatten()
+    {
+        let password = String::from_utf8(secrets.open(sealed.as_str(), &place)?).internal()?;
+        let escaped = password.replace('\\', r"\\").replace('\'', r"\'");
+        let hash = Sha256::digest(&password);
+        all.extend([
+            Secret::from(password.replace('\'', "''")),
+            Secret::from(escaped),
+            Secret::from(hash.iter().map(|byte| format!("{byte:02x}")).collect::<String>()),
+        ]);
+        let password = Secret::from(password);
+        if !shows_password(&*engine) {
+            let url = engine.url(&spec(service, database, "", password.clone(), None)?);
+            let url = Url::parse(url.expose()).internal()?;
+            all.extend(url.query_pairs().map(|(_, token)| Secret::from(token.into_owned())));
+        }
+        all.push(password);
+    }
+    Ok(all)
 }
 
 /// Gives a database a new password. Until `engine` has changed it, the old one works.

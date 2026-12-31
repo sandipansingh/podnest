@@ -157,7 +157,7 @@ pub(super) async fn follow(
         return Ok(None);
     }
     start(engine, found, row, held).await?;
-    check::check(host, row).await?;
+    check::check_wanted(engine, host, row).await?;
     ports::problem(engine.cx.db.read(), &found.service.id).await
 }
 

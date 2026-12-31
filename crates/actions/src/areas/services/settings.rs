@@ -37,6 +37,9 @@ pub struct AppSettings {
     pub memory_mb: u64,
     /// 1000 is one processor core. Empty means no limit.
     pub cpu_milli: Option<u64>,
+    /// How many copies of the app run on each of its servers, 1 to 10. Visitors are shared between
+    /// them, and each may use the whole `memory_mb` and `cpu_milli`. Not for an app with volumes.
+    pub copies: u16,
     /// Saves a copy of the app's database before each new version starts. If that fails, the new
     /// version does not start.
     pub save_database: bool,
@@ -78,6 +81,8 @@ pub enum BuildPlace {
 
 /// Every answer with the app holds it, and every deploy keeps a copy.
 const LONGEST_PATCH: usize = 64 * 1024;
+/// Of an app on each of its servers.
+pub const MOST_COPIES: u16 = 10;
 const MOST_BASE_IMAGES: usize = 20;
 
 /// How the code becomes an image.
@@ -123,6 +128,7 @@ impl Default for AppSettings {
             health_timeout_seconds: 60,
             memory_mb: 512,
             cpu_milli: None,
+            copies: 1,
             save_database: false,
             docker: Box::default(),
             undo_on_errors: false,
@@ -163,6 +169,9 @@ impl AppSettings {
         }
         if self.cpu_milli.is_some_and(|cpu| !(10..=1_024_000).contains(&cpu)) {
             return Err(wrong("cpu_milli", "It must be between 10 and 1024000."));
+        }
+        if !(1..=MOST_COPIES).contains(&self.copies) {
+            return Err(wrong("copies", &format!("It must be between 1 and {MOST_COPIES}.")));
         }
         self.docker.check(self.memory_mb)?;
         if self.start_command.as_deref().is_some_and(|command| command.trim().is_empty()) {
@@ -239,6 +248,12 @@ impl BaseImage {
             |base: &Self| ("connections.read".to_owned(), target_of(team_id, &base.connection_id));
         new.map(need).collect()
     }
+}
+
+/// How many copies saved settings ask for, on each server of the app.
+pub fn copies(settings: &Value) -> u16 {
+    let copies = settings["copies"].as_u64().and_then(|copies| copies.try_into().ok());
+    copies.unwrap_or(1).clamp(1, MOST_COPIES)
 }
 
 fn wrong(name: &str, why: &str) -> Error {

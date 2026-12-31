@@ -1,20 +1,21 @@
-//! Rules for everything a service shows on the web: who gets in, own headers, and own pages for
-//! errors and maintenance.
+//! Rules for everything a service shows on the web: who gets in, own headers, where paths lead,
+//! and own pages for errors and maintenance.
 //!
 //! They belong to the service and not to one of its domains, so that no address is a way around
 //! them.
 
 pub mod certificates;
 mod check;
+mod redirects;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::Context;
 use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, Secret, new_id, secret::for_sealing};
 use podnest_db::{
     WriteTx,
-    entities::settings,
+    entities::{domains, settings},
     kinds::ServiceKind,
     queue::{JobKind, NewJob, enqueue},
     sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
@@ -23,6 +24,8 @@ use podnest_db::{
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+
+pub use redirects::Redirect;
 
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
@@ -39,6 +42,7 @@ pub const MAINTENANCE: &str = "maintenance";
 /// The page for every error from 500 to 599 that has none of its own.
 pub const SERVER_ERRORS: &str = "5xx";
 
+const MOST_REDIRECTS: usize = 200;
 const MOST_ADDRESSES: usize = 500;
 /// All pages are in Caddy's settings, which stay in its memory.
 const LONGEST_PAGE: usize = 64 * 1024;
@@ -57,6 +61,8 @@ pub struct Rules {
     pub block_ips: Vec<String>,
     /// Added to every answer, replacing what the app sends under the same name.
     pub headers: BTreeMap<String, String>,
+    /// Where visitors of a path go instead. The first that fits wins.
+    pub redirects: Vec<Redirect>,
     pub login: Option<Login>,
 }
 
@@ -100,6 +106,9 @@ pub struct Shown {
     pub allow_ips: Vec<String>,
     pub block_ips: Vec<String>,
     pub headers: BTreeMap<String, String>,
+    /// Rows from before it existed do not have it.
+    #[serde(default)]
+    pub redirects: Vec<Redirect>,
     pub login: Option<ShownLogin>,
 }
 
@@ -116,19 +125,24 @@ impl Shown {
             (name.clone(), json!({ "bytes": page.len(), "version": short(page) }))
         };
         let pages: serde_json::Map<_, _> = self.pages.iter().map(page).collect();
-        json!({
+        let mut all = json!({
             "maintenance": self.maintenance,
             "pages": pages,
             "allow_ips": self.allow_ips,
             "block_ips": self.block_ips,
             "headers": self.headers,
             "login": self.login,
-        })
+        });
+        // An undo from before redirects existed compares with a record without them.
+        if !self.redirects.is_empty() {
+            all["redirects"] = json!(self.redirects);
+        }
+        all
     }
 
     fn with(self, login: Option<Login>) -> Rules {
-        let Self { maintenance, pages, allow_ips, block_ips, headers, login: _ } = self;
-        Rules { maintenance, pages, allow_ips, block_ips, headers, login }
+        let Self { maintenance, pages, allow_ips, block_ips, headers, redirects, login: _ } = self;
+        Rules { maintenance, pages, allow_ips, block_ips, headers, redirects, login }
     }
 }
 
@@ -239,10 +253,10 @@ async fn save(cx: &Cx, tx: &WriteTx, service_id: &str, rules: Rules) -> Result<(
 }
 
 fn show(rules: Rules) -> Shown {
-    let Rules { maintenance, pages, allow_ips, block_ips, headers, login } = rules;
+    let Rules { maintenance, pages, allow_ips, block_ips, headers, redirects, login } = rules;
     let login =
         login.map(|login| ShownLogin { version: login.version(), username: login.username });
-    Shown { maintenance, pages, allow_ips, block_ips, headers, login }
+    Shown { maintenance, pages, allow_ips, block_ips, headers, redirects, login }
 }
 
 /// Changes the rules of a service. What is `None` stays, and a list replaces the whole list.
@@ -254,6 +268,8 @@ pub struct ChangeSiteRules {
     pub allow_ips: Option<Vec<String>>,
     pub block_ips: Option<Vec<String>>,
     pub headers: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    pub redirects: Option<Vec<Redirect>>,
     /// `Some(None)` lets people in without a password.
     #[serde(default, deserialize_with = "or_null", skip_serializing_if = "Option::is_none")]
     pub login: Option<Option<Login>>,
@@ -275,13 +291,16 @@ impl ChangeSiteRules {
             allow_ips: None,
             block_ips: None,
             headers: None,
+            redirects: None,
             login: None,
         }
     }
 
     /// Checks what is new and puts it over what is there. `engine` sends all sites to Caddy at
     /// once, so a rule that Caddy refuses would hold up every change of every app.
-    fn over(&self, now: Rules) -> Result<Rules> {
+    ///
+    /// `hosts` are the service's own domains, where a redirect could come round again.
+    fn over(&self, now: Rules, hosts: &[String]) -> Result<Rules> {
         if let Some(pages) = &self.pages {
             check::pages(pages)?;
         }
@@ -302,9 +321,18 @@ impl ChangeSiteRules {
             block_ips: ips("block_ips", &self.block_ips, now.block_ips)?,
             pages: self.pages.clone().unwrap_or(now.pages),
             headers: self.headers.clone().unwrap_or(now.headers),
+            redirects: match &self.redirects {
+                Some(new) => redirects::check(new, hosts)?,
+                None => now.redirects,
+            },
             login: self.login.clone().unwrap_or(now.login),
         })
     }
+}
+
+async fn hosts(tx: &WriteTx, service_id: &str) -> Result<Vec<String>> {
+    let rows = domains::Entity::find().filter(domains::Column::ServiceId.eq(service_id));
+    Ok(rows.all(&**tx).await?.into_iter().map(|domain| domain.host).collect())
 }
 
 register_action!(ChangeSiteRules);
@@ -327,7 +355,8 @@ impl Action for ChangeSiteRules {
             return Err(Error::conflict("A database has no web address, so it needs no rules."));
         }
         let before = read(&**tx, &service.id).await?;
-        let mut after = show(self.over(before.clone().with(None))?);
+        let hosts = hosts(tx, &service.id).await?;
+        let mut after = show(self.over(before.clone().with(None), &hosts)?);
         if self.login.is_none() {
             after.login = before.login.clone();
         }
@@ -355,11 +384,12 @@ impl Action for ChangeSiteRules {
         if before.block_ips.iter().any(|ip| !after.block_ips.contains(ip)) {
             warnings.push("Some IP addresses are no longer blocked.");
         }
-        Ok(Change {
-            before: before.describe(),
-            after: after.describe(),
-            warnings: warnings.into_iter().map(str::to_owned).collect(),
-        })
+        let mut warnings: Vec<_> = warnings.into_iter().map(str::to_owned).collect();
+        let new = after.redirects.iter().filter(|new| !before.redirects.contains(new));
+        let away: BTreeSet<_> = new.filter_map(Redirect::other_host).collect();
+        let away = away.into_iter().filter(|host| !hosts.contains(host));
+        warnings.extend(away.map(|host| format!("Some visitors are sent on to {host}.")));
+        Ok(Change { before: before.describe(), after: after.describe(), warnings })
     }
 
     /// The record only shows how long a page is, but a page can hold a script.
@@ -388,7 +418,7 @@ impl Action for ChangeSiteRules {
                 }
             },
         };
-        let after = self.over(before.clone())?;
+        let after = self.over(before.clone(), &hosts(tx, &self.service_id).await?)?;
         let opposite = Self {
             service_id: self.service_id.clone(),
             maintenance: self.maintenance.map(|_| before.maintenance),
@@ -396,6 +426,7 @@ impl Action for ChangeSiteRules {
             allow_ips: self.allow_ips.as_ref().map(|_| before.allow_ips),
             block_ips: self.block_ips.as_ref().map(|_| before.block_ips),
             headers: self.headers.as_ref().map(|_| before.headers),
+            redirects: self.redirects.as_ref().map(|_| before.redirects),
             login: self.login.as_ref().map(|_| before.login),
         };
         let undo = if lost {
