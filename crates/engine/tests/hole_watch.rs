@@ -6,6 +6,7 @@ use std::{
     path::PathBuf,
     process::Command,
     sync::Arc,
+    time::Duration,
 };
 
 use podnest_actions::{
@@ -39,7 +40,7 @@ use podnest_engine::{
 };
 use serde_json::{Value, json};
 
-const HOUR: i64 = 60 * 60 * 1000;
+const HOUR: Duration = Duration::from_secs(60 * 60);
 
 fn local() -> LocalHost {
     LocalHost::new("/var/run/docker.sock".into(), &Config::from_env().unwrap())
@@ -64,7 +65,7 @@ async fn install(cx: &Cx, team: &Team) -> String {
         team_id: Set(team.id.clone()),
         provider: Set("webhook".into()),
         name: Set("Hook".into()),
-        settings_sealed: Set(Vec::new().into()),
+        settings_sealed: Set(String::new().into()),
         events: Set(Json(json!(["app.*"]))),
     };
     notification_targets::Entity::insert(place).exec_without_returning(&*tx).await.unwrap();
@@ -141,7 +142,7 @@ async fn a_check_is_ordered_once_a_night_and_only_while_it_is_on() {
         watch(&cx, &team, true).await;
         assert_eq!(checks(&cx).await, 1, "the first one runs at once");
         // The night comes while the first one still runs.
-        team.clock.advance(25 * HOUR);
+        team.clock.advance(HOUR * 25);
         order_due(&engine).await.unwrap();
         assert_eq!(checks(&cx).await, 1);
         end_checks(&cx).await;
@@ -150,13 +151,13 @@ async fn a_check_is_ordered_once_a_night_and_only_while_it_is_on() {
         }
         assert_eq!(checks(&cx).await, 2);
         end_checks(&cx).await;
-        team.clock.advance(24 * HOUR);
+        team.clock.advance(HOUR * 24);
         order_due(&engine).await.unwrap();
         assert_eq!(checks(&cx).await, 3);
 
         end_checks(&cx).await;
         watch(&cx, &team, false).await;
-        team.clock.advance(48 * HOUR);
+        team.clock.advance(HOUR * 48);
         order_due(&engine).await.unwrap();
         assert_eq!(checks(&cx).await, 3);
     })
@@ -301,7 +302,7 @@ async fn a_running_app_with_an_old_program_is_found_and_told_once() {
         };
         let known = async || hole_watch::found(cx.db.read(), &shop).await.unwrap();
 
-        look().await;
+        check(&engine, &host, "podnest-test-nothing", LOCAL_SERVER).await.unwrap();
         assert_eq!(known().await, None, "it is off");
         watch(&cx, &team, true).await;
         look().await;

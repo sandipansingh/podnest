@@ -1981,6 +1981,87 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "CheckedApp": {
+        "properties": {
+          "at": {
+            "description": "When it was checked, in milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "critical": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "fixable": {
+            "description": "How many of all are closed in a newer version.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "high": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ServiceKind"
+          },
+          "known": {
+            "description": "Whether the scanner found any programs it knows. If not, no holes says nothing.",
+            "type": "boolean"
+          },
+          "medium": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "other": {
+            "description": "Low ones, and those that nobody has judged yet.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "problem": {
+            "description": "Why it could not be checked.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "service_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service_id",
+          "name",
+          "kind",
+          "project_id",
+          "project",
+          "environment",
+          "at",
+          "known",
+          "critical",
+          "high",
+          "medium",
+          "other",
+          "fixable"
+        ],
+        "type": "object"
+      },
       "CiRunner": {
         "allOf": [
           {
@@ -5090,6 +5171,56 @@
           "version"
         ],
         "type": "object"
+      },
+      "HoleWatch": {
+        "properties": {
+          "apps": {
+            "description": "The apps and databases that were checked and that you may see, the worst first.",
+            "items": {
+              "$ref": "#/components/schemas/CheckedApp"
+            },
+            "type": "array"
+          },
+          "on": {
+            "description": "Whether any server is checked every night.",
+            "type": "boolean"
+          },
+          "servers": {
+            "description": "All servers, for those who may switch the check on. Empty for others.",
+            "items": {
+              "$ref": "#/components/schemas/WatchedServer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "on",
+          "servers",
+          "apps"
+        ],
+        "type": "object"
+      },
+      "HolesOfApp": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CheckedApp"
+          },
+          {
+            "properties": {
+              "worst": {
+                "description": "The worst ones, first those that a newer version closes.",
+                "items": {
+                  "$ref": "#/components/schemas/Hole"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "worst"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "Id": {
         "description": "The ID of what was created or changed.",
@@ -13895,6 +14026,14 @@
         ],
         "type": "object"
       },
+      "TellAbout": {
+        "description": "Which holes a team hears about. Always only those that a newer version closes: nobody can do\nanything about the others yet.",
+        "enum": [
+          "critical",
+          "high"
+        ],
+        "type": "string"
+      },
       "Template": {
         "properties": {
           "category": {
@@ -14606,6 +14745,77 @@
         },
         "required": [
           "ports"
+        ],
+        "type": "object"
+      },
+      "Watch": {
+        "additionalProperties": false,
+        "description": "How a server is watched.",
+        "properties": {
+          "hour": {
+            "description": "From 0 to 23, in the time zone.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tell_about": {
+            "$ref": "#/components/schemas/TellAbout"
+          },
+          "time_zone": {
+            "description": "Such as `Asia/Kolkata`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tell_about",
+          "hour",
+          "time_zone"
+        ],
+        "type": "object"
+      },
+      "WatchedServer": {
+        "properties": {
+          "checked_at": {
+            "description": "When the last check ended, in milliseconds.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "problem": {
+            "description": "Why the last check left out some or all apps.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "watch": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Watch",
+                "description": "Empty while the check is off."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "working": {
+            "description": "A check or a scan was ordered and has not ended.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "working"
         ],
         "type": "object"
       },
@@ -20154,6 +20364,23 @@
           }
         },
         "summary": "Start connecting GitHub"
+      }
+    },
+    "/hole-watch": {
+      "get": {
+        "operationId": "read_hole_watch",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HoleWatch"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Known holes in all apps you may see, and which servers are checked for them every night"
       }
     },
     "/hooks/build/{deploy}": {
@@ -27216,6 +27443,260 @@
         "x-podnest-permission": "servers.update"
       }
     },
+    "/servers/{id}/hole-watch": {
+      "delete": {
+        "operationId": "stop_watching_server_for_holes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Stop checking the apps of a server for known holes",
+        "x-podnest-action": "hole_watch.set",
+        "x-podnest-permission": "servers.protect"
+      },
+      "put": {
+        "operationId": "watch_server_for_holes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Watch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Check the apps of a server for known holes every night, and tell their teams about new ones",
+        "x-podnest-action": "hole_watch.set",
+        "x-podnest-permission": "servers.protect"
+      }
+    },
+    "/servers/{id}/hole-watch/check": {
+      "post": {
+        "operationId": "check_server_for_holes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Check the apps of a watched server for known holes now",
+        "x-podnest-action": "hole_watch.check",
+        "x-podnest-permission": "servers.protect"
+      }
+    },
     "/servers/{id}/images": {
       "get": {
         "operationId": "list_server_images",
@@ -31144,6 +31625,33 @@
         "summary": "Say how many graphics cards an app needs, from its next deploy on",
         "x-podnest-action": "gpu.change",
         "x-podnest-permission": "services.update"
+      }
+    },
+    "/services/{id}/holes": {
+      "get": {
+        "operationId": "read_service_holes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HolesOfApp"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Known holes in one app or database"
       }
     },
     "/services/{id}/log-targets": {

@@ -98,9 +98,9 @@ async fn everyone_sees_only_the_holes_of_their_own_apps() {
 
         let check = format!("POST {path}/check");
         web.call(&owner, &check, Value::Null).await.fails(409, "conflict");
-        for cookie in [&member, &stranger] {
+        for (cookie, status, code) in [(&member, 403, "forbidden"), (&stranger, 404, "not_found")] {
             for line in [&check, &format!("PUT {path}"), &format!("DELETE {path}")] {
-                web.call(cookie, line, watch.clone()).await.fails(403, "forbidden");
+                web.call(cookie, line, watch.clone()).await.fails(status, code);
             }
         }
         web.call(&owner, &format!("DELETE {path}"), Value::Null).await.is(200);
