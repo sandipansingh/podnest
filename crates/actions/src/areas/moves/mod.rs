@@ -175,7 +175,8 @@ pub async fn refuse_shared(db: &impl ConnectionTrait, service_id: &str) -> Resul
     let of_others = folders().filter(volumes::Column::MarkerId.eq(service_id));
     if of_others.one(db).await?.is_some() {
         return Err(Error::conflict(
-            "Other apps have the folder of this database on this server. Take it away from them first.",
+            "Other apps have the folder of this database on this server. Take it away \
+             from them and restart them first.",
         ));
     }
     Ok(())

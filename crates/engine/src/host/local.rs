@@ -592,6 +592,20 @@ impl Host for LocalHost {
         Ok(found.into_iter().map(|volume| volume.name).collect())
     }
 
+    async fn users_of(&self, volume: &str) -> Result<Vec<(String, Option<String>)>> {
+        let with_it = HashMap::from([("volume", vec![volume])]);
+        let options = ListContainersOptionsBuilder::default().filters(&with_it).build();
+        let found = self.docker().await?.list_containers(Some(options)).await;
+        let found = found.map_err(|error| explain(error, "container"))?;
+        let user = |container: ContainerSummary| {
+            let service =
+                container.labels.and_then(|mut labels| labels.remove(crate::deploy::SERVICE));
+            let name = container.names.unwrap_or_default().into_iter().next().unwrap_or_default();
+            (name.trim_start_matches('/').to_owned(), service)
+        };
+        Ok(found.into_iter().map(user).collect())
+    }
+
     async fn images(&self, name: &str) -> Result<Vec<String>> {
         // Without a name, Docker would list all.
         if name.is_empty() {
