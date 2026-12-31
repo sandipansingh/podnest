@@ -1,7 +1,11 @@
 //! Which deploy visitors see. The database is changed first, then Caddy. If something stops in
 //! between, `repair` brings Caddy to what the database says.
 
-use podnest_actions::areas::{deploys::RUNNING, services::Found};
+use podnest_actions::areas::{
+    backups::refuse_while_going_back,
+    deploys::{RUNNING, is_stopped, set_stopped},
+    services::Found,
+};
 use podnest_core::{Error, Result};
 use podnest_db::{
     WriteTx,
@@ -28,7 +32,8 @@ inventory::submit! {
             if is_stack(&engine, &row.service_id).await? {
                 return crate::compose::switch_to(&engine, &row, Who::Newer).await;
             }
-            let row = wake(&engine, &row.id).await?;
+            refuse_while_going_back(engine.cx.db.read(), &row.service_id).await?;
+            let row = wake(&engine, &row.id, "go live").await?;
             change(&engine, &row, Who::Newer).await.map(drop)
         }),
     }
@@ -99,6 +104,13 @@ async fn save(engine: &Engine, tx: &WriteTx, id: &str, who: Who) -> Result<(bool
     }
     if ends || live {
         change.update(&**tx).await?;
+    }
+    // A person stopped the app. Only a version that a person chose starts it again: the others come
+    // from a push or an AI, and those may not undo a stop.
+    if live && who == Who::Automatic && is_stopped(&**tx, &service.id).await? {
+        sleep_later(engine, tx, &service, id, 0).await?;
+    } else if live {
+        set_stopped(tx, &service.id, false).await?;
     }
     if !live {
         sleep_later(engine, tx, &service, id, 0).await?;

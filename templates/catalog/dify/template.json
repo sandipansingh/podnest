@@ -373,6 +373,10 @@
       "name": "WEAVIATE_DISABLE_TELEMETRY",
       "make": "input",
       "value": "false"
+    },
+    {
+      "name": "KEY",
+      "value": "${SERVICE_PASSWORD_SANDBOX}"
     }
   ],
   "web": [
@@ -386,7 +390,7 @@
   "files": [
     {
       "path": "volumes/sandbox/conf/config.yaml",
-      "content": "app:\n  port: 8194\n  debug: False\n  key: dify-sandbox\nmax_workers: 4\nmax_requests: 50\nworker_timeout: 5\nenable_network: True\nallowed_syscalls:\nproxy:\n  socks5: ''\n  http: ''\n  https: ''\n"
+      "content": "app:\n  port: 8194\n  debug: False\n  key: ${KEY}\nmax_workers: 4\nmax_requests: 50\nworker_timeout: 5\nenable_network: True\nallowed_syscalls:\nproxy:\n  socks5: ''\n  http: ''\n  https: ''\n"
     },
     {
       "path": "agent_backend/entrypoint.sh",
@@ -416,5 +420,6 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/dify"
-  }
+  },
+  "fixed": true
 }

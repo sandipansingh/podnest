@@ -208,7 +208,7 @@ pub fn port_of_image(tar: impl Read) -> std::io::Result<Option<u16>> {
         .and_then(|config| port_of_config(config)))
 }
 
-fn port_of_config(json: &[u8]) -> Option<u16> {
+pub fn port_of_config(json: &[u8]) -> Option<u16> {
     #[derive(Deserialize)]
     struct Image {
         config: Config,

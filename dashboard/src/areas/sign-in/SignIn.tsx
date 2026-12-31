@@ -1,12 +1,22 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { SignedOutFrame } from '../../ui/SignedOutFrame'
 import { Problem } from '../../ui'
-import { nextPage } from './next'
+import { nextPage, takeNext } from './next'
 import { problemIn } from './problems'
 import { SignInForm } from './SignInForm'
 
 export default function SignIn() {
   const [problem] = useState(() => problemIn(window.location.search))
+  // Google and others come back here if a code is needed too. The ticket is taken out of the address,
+  // so that it does not stay in the history.
+  const [ticket] = useState(
+    () => new URLSearchParams(window.location.hash.slice(1)).get('ticket') ?? undefined,
+  )
+  useEffect(() => {
+    if (!ticket) return
+    const { pathname, search } = window.location
+    window.history.replaceState(window.history.state, '', pathname + search)
+  }, [ticket])
   return (
     <SignedOutFrame title="Sign in">
       {problem && (
@@ -25,7 +35,8 @@ export default function SignIn() {
           stays in memory. */}
       <SignInForm
         search={window.location.search}
-        done={() => window.location.replace(nextPage(window.location.search))}
+        ticket={ticket}
+        done={() => window.location.replace(ticket ? takeNext() : nextPage(window.location.search))}
       />
     </SignedOutFrame>
   )

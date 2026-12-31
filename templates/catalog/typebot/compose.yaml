@@ -10,7 +10,7 @@ services:
     environment:
       POSTGRES_USER: typebot
       POSTGRES_DB: typebot
-      POSTGRES_PASSWORD: typebot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
   typebot-builder:
     image: baptistearno/typebot-builder:2.27
     restart: always
@@ -18,7 +18,7 @@ services:
       - typebot-db
     environment:
       ENCRYPTION_SECRET: ${ENCRYPTION_SECRET}
-      DATABASE_URL: postgresql://typebot:typebot@typebot-db:5432/typebot
+      DATABASE_URL: postgresql://typebot:${POSTGRES_PASSWORD}@typebot-db:5432/typebot
       NEXTAUTH_URL: ${NEXTAUTH_URL}
       NEXT_PUBLIC_VIEWER_URL: ${NEXT_PUBLIC_VIEWER_URL}
       ADMIN_EMAIL: ${ADMIN_EMAIL}
@@ -33,7 +33,7 @@ services:
     restart: always
     environment:
       ENCRYPTION_SECRET: ${ENCRYPTION_SECRET}
-      DATABASE_URL: postgresql://typebot:typebot@typebot-db:5432/typebot
+      DATABASE_URL: postgresql://typebot:${POSTGRES_PASSWORD}@typebot-db:5432/typebot
       NEXTAUTH_URL: ${NEXTAUTH_URL}
       NEXT_PUBLIC_VIEWER_URL: ${NEXT_PUBLIC_VIEWER_URL}
       ADMIN_EMAIL: ${ADMIN_EMAIL}

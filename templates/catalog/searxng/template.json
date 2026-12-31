@@ -36,7 +36,7 @@
     {
       "name": "INSTANCE_NAME",
       "make": "input",
-      "value": "coolify"
+      "value": "SearXNG"
     },
     {
       "name": "SEARXNG_BIND_ADDRESS",

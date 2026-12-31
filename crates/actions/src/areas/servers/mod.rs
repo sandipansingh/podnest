@@ -31,7 +31,9 @@ use serde_json::{Value, json};
 
 use cloud::Order;
 
-use crate::{Action, Change, Cx, Risk, Target, Undo, instance_team, register_action};
+use crate::{
+    Action, Change, Cx, Risk, Target, Undo, areas::moves::left_on, instance_team, register_action,
+};
 
 use credentials::check_fingerprint;
 pub use credentials::{Credentials, fingerprint};
@@ -321,6 +323,12 @@ impl Action for DeleteServer {
             .filter(service_servers::Column::ServerId.eq(&self.id))
             .count(&**tx)
             .await?;
+        if left_on(&**tx, &self.id).await? > 0 {
+            return Err(Error::conflict(
+                "Apps that moved away are still served from here, for a day if nobody chose \
+                 otherwise. Delete the server after that.",
+            ));
+        }
         let services = match std::cmp::max(main, copies) {
             0 => {
                 let warning = "Nothing on the server is touched. If you rent it, you still pay.";
@@ -419,7 +427,9 @@ async fn is_going(tx: &WriteTx, server_id: &str) -> Result<bool> {
 
 /// The work of `handler` for one server. A newer one replaces one that has not started, but
 /// nothing replaces giving the server back, or it would be paid for on and on.
-async fn enqueue_check(cx: &Cx, tx: &WriteTx, server_id: &str, handler: &str) -> Result<()> {
+///
+/// `engine` also calls it by itself, for a server that an older Podnest made ready.
+pub async fn enqueue_check(cx: &Cx, tx: &WriteTx, server_id: &str, handler: &str) -> Result<()> {
     if is_going(tx, server_id).await? {
         return Ok(());
     }

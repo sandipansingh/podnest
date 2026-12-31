@@ -8,7 +8,8 @@ use std::{collections::BTreeMap, net::Ipv4Addr};
 
 pub use caddy::Caddy;
 pub(crate) use config::{HERE, literal, not_in_a_cdn, static_page};
-use podnest_actions::areas::site_rules::Rules;
+use podnest_actions::areas::site_rules::{Rules, certificates::Facts};
+use podnest_core::Secret;
 
 /// One address and what visitors get there.
 #[derive(Clone, Debug)]
@@ -56,7 +57,17 @@ pub struct StaticPage {
     pub refresh_seconds: Option<u32>,
 }
 
-/// Where certificates come from.
+/// One that a person brought. Caddy uses it for every site whose name is in it.
+#[derive(Clone, Debug)]
+pub struct Certificate {
+    pub id: String,
+    /// As PEM, like the key.
+    pub chain: String,
+    pub key: Secret,
+    pub facts: Facts,
+}
+
+/// Where the other certificates come from.
 #[derive(Clone, Debug)]
 pub enum Tls {
     /// Let's Encrypt. With an email address also ZeroSSL, if Let's Encrypt fails.
@@ -68,9 +79,15 @@ pub enum Tls {
     /// from there is believed about a visitor, and everybody else is led to HTTPS, which means
     /// through the tunnel.
     Tunnel { from: Ipv4Addr },
-    /// Like the one inside, while a Cloudflare Tunnel is switched on but brings no visitors. Apps
-    /// may still believe the address that Cloudflare writes, so a visitor's own is taken out.
-    TunnelAway(Box<Tls>),
     /// Plain HTTP only.
     Off,
+}
+
+/// Whom to believe about a visitor's address on some sites.
+#[derive(Clone, Debug)]
+struct Cloudflare {
+    /// Its networks, such as `173.245.48.0/20`.
+    from: Vec<String>,
+    /// The names whose DNS leads to Cloudflare and nowhere else.
+    hosts: Vec<String>,
 }

@@ -8,6 +8,7 @@ use utoipa::ToSchema;
 #[serde(default, deny_unknown_fields)]
 pub struct AppSettings {
     pub build: BuildMethod,
+    pub build_on: BuildPlace,
     /// The text of a `git diff`, which changes the code before each build. It is not secret.
     pub patch: Option<String>,
     /// Replaces the command of the image. It runs in a shell.
@@ -23,6 +24,21 @@ pub struct AppSettings {
     pub memory_mb: u64,
     /// 1000 is one processor core. Empty means no limit.
     pub cpu_milli: Option<u64>,
+    /// Saves a copy of the app's database before each new version starts. If that fails, the new
+    /// version does not start.
+    pub save_database: bool,
+}
+
+/// Whose machines do the work of a build.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BuildPlace {
+    /// The server Podnest runs on.
+    #[default]
+    Server,
+    /// GitHub's machines. The repository needs the file that `GET /services/{id}/github-workflow`
+    /// gives.
+    Github,
 }
 
 /// Every answer with the app holds it, and every deploy keeps a copy.
@@ -50,10 +66,18 @@ pub enum BuildMethod {
     Paketo,
 }
 
+impl BuildMethod {
+    /// Whether only the server can build this way, and not GitHub.
+    pub fn only_here(&self) -> bool {
+        matches!(self, Self::Nixpacks | Self::Heroku | Self::Paketo)
+    }
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
             build: BuildMethod::Auto,
+            build_on: BuildPlace::Server,
             patch: None,
             start_command: None,
             before_live_command: None,
@@ -62,6 +86,7 @@ impl Default for AppSettings {
             health_timeout_seconds: 60,
             memory_mb: 512,
             cpu_milli: None,
+            save_database: false,
         }
     }
 }
@@ -115,10 +140,35 @@ impl AppSettings {
         if let BuildMethod::Dockerfile { path } | BuildMethod::Static { dir: path } = &self.build {
             super::source::inside("build", path)?;
         }
+        if self.build_on == BuildPlace::Github && self.build.only_here() {
+            return Err(wrong(
+                "build_on",
+                "Nixpacks and buildpacks work only on this server. Build there, or use Railpack.",
+            ));
+        }
         Ok(())
     }
 }
 
 fn wrong(name: &str, why: &str) -> Error {
     Error::invalid(name, format!("The setting {name} cannot be used. {why}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn nixpacks_and_buildpacks_build_only_on_the_server() {
+        for method in ["nixpacks", "heroku", "paketo"] {
+            let on = |place| {
+                AppSettings::read(&json!({ "build": { "method": method }, "build_on": place }))
+            };
+            assert!(on("server").is_ok(), "{method}");
+            assert!(on("github").unwrap_err().public_message().contains("only on this server"));
+        }
+        assert!(AppSettings::read(&json!({ "build_on": "github" })).is_ok());
+    }
 }

@@ -2,6 +2,7 @@
 //!
 //! Anyone on the internet can send one, so a message is only read as far as needed to refuse it.
 
+mod build;
 mod deploy;
 mod reading;
 
@@ -9,13 +10,13 @@ use axum::{
     Json,
     body::Body,
     extract::{Path, Request, State},
-    http::{HeaderMap, Method},
+    http::HeaderMap,
 };
 use podnest_actions::{
     Actor,
     areas::{
         connections::{open, read_settings},
-        git::{Pushed, received},
+        git::{Pushed, TAGS, received},
         previews::{self, Pull},
     },
 };
@@ -30,21 +31,17 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::routes;
 
-use crate::{Answer, AppState, Routes, guard::address, later};
+use crate::{Answer, AppState, Routes, guard::address};
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct Received {
-    /// Whether something here follows this repository and branch
+    /// Whether something here follows this repository, and this branch or tag
     pub accepted: bool,
 }
 
 pub fn routes() -> Routes {
     let routes = Routes::new().read(routes!(from_github)).read(routes!(from_git_host));
-    deploy::routes(routes).planned([later::act::<Received>(
-        Method::POST,
-        "/hooks/build/{deploy}",
-        "An image built on GitHub",
-    )])
+    deploy::routes(build::routes(routes))
 }
 
 /// A message from GitHub, sent by the app that was made for this install
@@ -127,11 +124,13 @@ async fn accept(
         signed = true;
         match event {
             Some(HookEvent::Push(push)) => {
-                if let PushTarget::Branch(branch) = push.target {
-                    let (repo, commit, message) = (push.repo, push.commit, push.message);
-                    let pushed = Pushed { repo, branch, commit, message };
-                    services += received(&state.cx, actor, &row, &pushed).await?;
-                }
+                let branch = match push.target {
+                    PushTarget::Branch(branch) => branch,
+                    PushTarget::Tag(tag) => format!("{TAGS}{tag}"),
+                };
+                let (repo, commit, message) = (push.repo, push.commit, push.message);
+                let pushed = Pushed { repo, branch, commit, message };
+                services += received(&state.cx, actor, &row, &pushed).await?;
             }
             Some(HookEvent::PullRequest(pull)) => {
                 services += previews::received(&state.cx, actor, &row, &pull_of(pull)).await?;

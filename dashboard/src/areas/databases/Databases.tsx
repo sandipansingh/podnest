@@ -1,8 +1,15 @@
 import { Link } from '@tanstack/react-router'
+import { Plus } from 'lucide-react'
+import { useState } from 'react'
 import { useCan } from '../../api/access'
-import { Empty, Load, Screen } from '../../ui'
-import { nameOf, targetOf, useDatabases, usePlaces } from './data'
-import { linkButton, StateLabel } from './parts'
+import { buttonLook, Empty, Load, Screen } from '../../ui'
+import { useNow } from '../../ui/now'
+import { type Column, Table, Tools } from '../../ui/Table'
+import { Tile } from '../../ui/Tile'
+import { ago } from '../deploys/words'
+import { type Database, nameOf, type Place, targetOf, useDatabases, usePlaces } from './data'
+import { StateLabel } from './parts'
+import { find, kindOf } from './words'
 
 export default function Databases() {
   const databases = useDatabases()
@@ -12,9 +19,11 @@ export default function Databases() {
   return (
     <Screen
       title="Databases"
+      about="Where your apps keep their data."
       actions={
         mayAdd && (
-          <Link to="/databases/new" className={linkButton}>
+          <Link to="/databases/new" className={buttonLook()}>
+            <Plus size={16} />
             New database
           </Link>
         )
@@ -23,37 +32,90 @@ export default function Databases() {
       <Load query={databases}>
         {(all) =>
           all.length === 0 ? (
-            <Empty>There are no databases yet.</Empty>
+            <Empty>
+              There are no databases yet.
+              {places.data?.length === 0 && (
+                <>
+                  {' '}
+                  A database belongs to a project, so{' '}
+                  <Link to="/projects" className="text-text underline">
+                    create a project first
+                  </Link>
+                  .
+                </>
+              )}
+              {mayAdd && (
+                <>
+                  {' '}
+                  <Link to="/databases/new" className="text-text underline">
+                    Create the first one
+                  </Link>
+                  .
+                </>
+              )}
+            </Empty>
           ) : (
-            <ul className="divide-y divide-line rounded-md border border-line bg-panel">
-              {all.map(({ id, name, environment_id, database }) => {
-                const place = places.data?.find((one) => one.environment.id === environment_id)
-                return (
-                  <li
-                    key={id}
-                    className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3"
-                  >
-                    <div className="min-w-0">
-                      <Link
-                        to="/databases/$serviceId"
-                        params={{ serviceId: id }}
-                        className="font-medium break-words hover:underline"
-                      >
-                        {name}
-                      </Link>
-                      <p className="text-muted">
-                        {database.engine_name} {database.version}
-                        {place && ` · ${nameOf(place)}`}
-                      </p>
-                    </div>
-                    <StateLabel state={database.state} />
-                  </li>
-                )
-              })}
-            </ul>
+            <All databases={all} places={places.data ?? []} />
           )
         }
       </Load>
     </Screen>
   )
+}
+
+function All({ databases, places }: { databases: Database[]; places: Place[] }) {
+  const [text, setText] = useState('')
+  const now = useNow()
+  return (
+    <div className="flex flex-col gap-4">
+      <Tools label="Find a database" text={text} find={setText} />
+      <Table
+        label="Databases"
+        rows={find(databases, places, text)}
+        id={({ id }) => id}
+        empty="No database has this in its name, kind or project."
+        columns={columnsOf(places, now)}
+      />
+    </div>
+  )
+}
+
+function columnsOf(places: Place[], now: number): Column<Database>[] {
+  return [
+    {
+      title: 'Name',
+      cell: ({ id, name, database }) => (
+        <span className="flex items-center gap-3">
+          <Tile size="small" of={[database.engine, 'database']} />
+          <Link to="/databases/$serviceId" params={{ serviceId: id }} className="hover:underline">
+            {name}
+          </Link>
+        </span>
+      ),
+    },
+    { title: 'Kind', wideOnly: true, cell: kindOf },
+    {
+      title: 'Project',
+      wideOnly: true,
+      cell: (one) => {
+        const place = places.find(({ environment }) => environment.id === one.environment_id)
+        return <span className="text-muted">{place && nameOf(place)}</span>
+      },
+    },
+    { title: 'State', cell: ({ database }) => <StateLabel state={database.state} /> },
+    {
+      title: 'Created',
+      wideOnly: true,
+      right: true,
+      cell: ({ created_at }) => (
+        <time
+          dateTime={new Date(created_at).toISOString()}
+          title={new Date(created_at).toLocaleString()}
+          className="text-muted"
+        >
+          {ago(created_at, now)}
+        </time>
+      ),
+    },
+  ]
 }

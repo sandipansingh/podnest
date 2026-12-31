@@ -43,8 +43,7 @@ test('a connection to another environment names it', () => {
 test('each item opens its own screen', () => {
   expect(find('web').to).toBe('/projects/prj/apps/web')
   expect(find('db').to).toBe('/databases/db')
-  // It has no page yet, and a link must not lead nowhere.
-  expect(find('stack').to).toBeUndefined()
+  expect(find('stack').to).toBe('/compose/stack')
 })
 
 test('a domain shows its path only if it has one', () => {
@@ -88,9 +87,14 @@ test('nothing is said about the state of what has no deploys', () => {
 })
 
 test('a search keeps what matches and what is connected to it', () => {
-  const ids = (text: string) => filter(all, text).map((place) => place.items.map((item) => item.id))
-  expect(ids('POSTGRES')).toEqual([['web', 'db']])
-  expect(ids('example.com/test')).toEqual([['web'], ['test']])
+  const { items } = all[0]!
+  const ids = (text: string) => filter(items, text).map((item) => item.id)
+  expect(ids('POSTGRES')).toEqual(['web', 'db'])
   expect(ids('nothing like it')).toEqual([])
-  expect(filter(all, '  ')).toBe(all)
+  expect(filter(items, '  ')).toBe(items)
+})
+
+test('a one-click service leads to its own page', () => {
+  const [place] = places('prj', map({ services: [service('n8n', { kind: 'template' })] }))
+  expect(place!.items[0]!.to).toBe('/templates/installed/n8n')
 })

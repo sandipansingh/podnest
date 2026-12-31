@@ -777,6 +777,8 @@ fn image_holds(image: &str, wanted: &str) -> bool {
 fn prepare(name: &str, method: &Method, app: &Path, env: &mut BTreeMap<String, Secret>) {
     let write = |file: &str, text: &str| fs::write(app.join(file), text).unwrap();
     match (name, method) {
+        // Its last version is from 2025 and has no newer Go.
+        ("go", Method::Nixpacks) => write("go.mod", "module podnest-sample-go\n\ngo 1.23\n"),
         (_, Method::Nixpacks) => {}
         ("python", _) => {
             write("requirements.txt", "");

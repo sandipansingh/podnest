@@ -10,6 +10,7 @@ use axum::{
 use podnest_actions::{
     ActorKind, Ref,
     areas::{
+        backups::GoBackWithDatabase,
         deploys::{CancelDeploy, CreateDeploy, ResumeDeploys, Rollback, UploadDeploy},
         services::Found,
     },
@@ -68,7 +69,8 @@ pub struct Resume {
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct GoBack {
-    /// Not built yet
+    /// Give the app's database the data from the time of this version too. What was saved since is
+    /// taken out, and kept as a backup for 7 days
     pub with_database: Option<bool>,
 }
 
@@ -202,7 +204,8 @@ async fn cancel(
 
 /// Go back to this deploy
 #[utoipa::path(post, path = "/deploys/{id}/rollback", operation_id = "rollback",
-    params(("id" = String, Path)), request_body = GoBack,
+    params(("id" = String, Path),
+        ("plan" = Option<bool>, Query, description = "Only shows what would happen")), request_body = GoBack,
     responses((status = 200, body = Changed<Id>)))]
 async fn go_back(
     State(state): State<AppState>,
@@ -212,7 +215,7 @@ async fn go_back(
     Body(how): Body<GoBack>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     if how.with_database == Some(true) {
-        return Err(Error::NotBuiltYet.into());
+        return caller.change(&state, plan, GoBackWithDatabase::new(id)).await;
     }
     caller.change(&state, plan, Rollback { deploy_id: id }).await
 }
