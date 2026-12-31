@@ -228,6 +228,10 @@ async fn wrong_settings_and_sources_are_refused() {
             branch: Some("--upload-pack=x".into()),
             ..git("https://git.example/shop.git")
         };
+        let watch = |place: &str| SourceSpec {
+            watch_paths: vec![place.into()],
+            ..git("https://git.example/shop.git")
+        };
         for source in [
             git("file:///etc"),
             git("ext::sh -c id"),
@@ -242,6 +246,8 @@ async fn wrong_settings_and_sources_are_refused() {
             github("only-a-name"),
             folder("../other"),
             folder("/etc"),
+            watch("../other"),
+            watch("!../other"),
             branch,
             SourceSpec::of(SourceKind::Image),
         ] {
@@ -254,6 +260,11 @@ async fn wrong_settings_and_sources_are_refused() {
         {
             let mut edit = ChangeService::new(&id);
             edit.source = Some(git(repo));
+            shop.go(edit).await;
+        }
+        for place in ["/www", "!www/notes", "apps/*/src"] {
+            let mut edit = ChangeService::new(&id);
+            edit.source = Some(watch(place));
             shop.go(edit).await;
         }
     })

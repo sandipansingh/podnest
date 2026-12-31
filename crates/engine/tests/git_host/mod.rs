@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     process::Stdio,
     sync::{
-        Arc, LazyLock,
+        Arc, LazyLock, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -57,24 +57,41 @@ pub static KEY: LazyLock<String> = LazyLock::new(|| {
 pub struct Host {
     pub address: String,
     pub down: Arc<AtomicBool>,
+    pub statuses: Statuses,
+    /// Whether the token may not write states of commits.
+    pub refuses: Arc<AtomicBool>,
 }
+
+/// What was told about commits: the path and the body.
+pub type Statuses = Arc<Mutex<Vec<(String, Value)>>>;
 
 #[derive(Clone)]
 pub struct Serves {
     pub root: PathBuf,
     pub down: Arc<AtomicBool>,
+    pub statuses: Statuses,
+    /// Whether the token may not write states of commits.
+    pub refuses: Arc<AtomicBool>,
 }
 
 impl Host {
     pub async fn start(app: &App<'_>) -> Self {
         podnest_integrations::network::allow_this_machine();
         let down = Arc::new(AtomicBool::new(false));
+        let statuses = Statuses::default();
         let root = app.folder.parent().unwrap().to_owned();
-        let router = Router::new().fallback(answer).with_state(Serves { root, down: down.clone() });
+        let refuses = Arc::new(AtomicBool::new(false));
+        let serves = Serves {
+            root,
+            down: down.clone(),
+            statuses: statuses.clone(),
+            refuses: refuses.clone(),
+        };
+        let router = Router::new().fallback(answer).with_state(serves);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, router).await });
-        Self { address, down }
+        Self { address, down, statuses, refuses }
     }
 }
 
@@ -95,6 +112,14 @@ pub async fn answer(
     }
     if path == "/api/v3/app/installations/7/access_tokens" {
         return axum::Json(json!({ "token": TOKEN })).into_response();
+    }
+    if method == Method::POST && path.contains("/statuses") {
+        if serves.refuses.load(Ordering::Relaxed) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        let body = serde_json::from_slice(&body).unwrap();
+        serves.statuses.lock().unwrap().push((path.to_owned(), body));
+        return axum::Json(json!({})).into_response();
     }
     let login = headers.get(AUTHORIZATION).and_then(|value| value.to_str().ok());
     let login = login.and_then(|login| BASE64_STANDARD.decode(login.strip_prefix("Basic ")?).ok());
@@ -180,7 +205,9 @@ pub fn settings(provider: &str, host: &Host, repo: &str) -> Value {
 
 /// The message of each host, cut to what counts, as in their own docs.
 pub fn message(provider: &str, secret: &str, repo: &str, branch: &str, commit: &str) -> Sent {
-    let name = format!("refs/heads/{branch}");
+    // A tag is written with its whole name.
+    let whole = branch.starts_with("refs/");
+    let name = if whole { branch.to_owned() } else { format!("refs/heads/{branch}") };
     let head = json!({ "id": commit, "message": "from the push", "author": { "name": "Ada" } });
     let common = json!({
         "ref": name, "after": commit, "repository": { "full_name": repo }, "head_commit": head,
@@ -188,7 +215,7 @@ pub fn message(provider: &str, secret: &str, repo: &str, branch: &str, commit: &
     let body = match provider {
         "github" | "plain" | "gitea" | "forgejo" => common,
         "gitlab" => json!({
-            "object_kind": "push", "ref": name, "checkout_sha": commit,
+            "object_kind": if whole { "tag_push" } else { "push" }, "ref": name, "checkout_sha": commit,
             "project": { "path_with_namespace": repo }, "commits": [head],
         }),
         "azure_devops" => {
@@ -202,7 +229,8 @@ pub fn message(provider: &str, secret: &str, repo: &str, branch: &str, commit: &
         "bitbucket" => json!({
             "repository": { "full_name": repo },
             "push": { "changes": [{ "new": {
-                "type": "branch", "name": branch,
+                "type": if whole { "tag" } else { "branch" },
+                "name": branch.trim_start_matches("refs/tags/"),
                 "target": { "hash": commit, "message": "from the push\n" },
             }}]},
         }),
@@ -326,6 +354,12 @@ pub struct Sent {
     pub body: String,
 }
 
+async fn change_source(world: &World, service_id: &str, source: SourceSpec) {
+    let mut change = ChangeService::new(service_id);
+    change.source = Some(source);
+    world.act(change).await;
+}
+
 /// An app whose private code is at the stand-in of a Git host.
 pub struct Shop<'a> {
     pub world: &'a World,
@@ -363,13 +397,28 @@ impl<'a> Shop<'a> {
         source.connection_id = Some(connection.clone());
         source.repo = Some(repo.clone());
         source.branch = Some("main".into());
-        let mut change = ChangeService::new(&app.id);
-        change.source = Some(source);
-        world.act(change).await;
+        change_source(world, &app.id, source).await;
         // So that the images are removed with the world.
         let images = app.folder.parent().unwrap().join("images").join(&app.id);
         fs::create_dir_all(images).unwrap();
         Self { world, app, host, provider, connection, repo }
+    }
+
+    /// Changes what of the repository deploys.
+    pub async fn follow(&self, change: impl FnOnce(&mut SourceSpec)) {
+        let source = SourceSpec::find(self.world.cx.db.read(), &self.app.id).await.unwrap();
+        let mut source = source.unwrap();
+        change(&mut source);
+        change_source(self.world, &self.app.id, source).await;
+    }
+
+    /// Someone pushes a tag for the newest commit, and the host tells about it.
+    pub async fn tagged(&self, tag: &str) {
+        crate::world::git(&self.app.folder, &["tag", "-a", "-m", "a release", tag]);
+        let commit = crate::world::git(&self.app.folder, &["rev-parse", "HEAD"]);
+        let answer = self.send(self.message(&format!("refs/tags/{tag}"), &commit)).await;
+        assert_eq!(answer.0, 200, "{}", answer.1);
+        self.world.finish().await;
     }
 
     pub fn message(&self, branch: &str, commit: &str) -> Sent {

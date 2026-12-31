@@ -27,6 +27,19 @@ containers and their data. To do several, name them all, or use `--letters a-c`.
 above when you use `--letters`, which includes them.** Add `--prune-images` to save disk. It deletes
 every unused image on the machine.
 
+## Test many on GitHub's machines
+
+The workflow `templates` starts each named template on a machine of its own, without the limits of
+the cloud machines below. Start it by hand, wait, and copy the files of `template-checks` into
+`templates/checks`:
+
+```
+gh workflow run templates -f templates="ghost n8n"
+gh run download <run> -n template-checks -D templates/checks
+```
+
+A template whose machine was stopped has no file. Do not write one for it.
+
 ## Record the result
 
 The command writes `templates/checks/<slug>.json`, one file per template. Commit that file, also when

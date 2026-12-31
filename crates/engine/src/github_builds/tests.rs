@@ -3,8 +3,10 @@ use std::io::Write as _;
 use flate2::{Compression, write::GzEncoder};
 use tar::{Builder, EntryType, Header};
 
-use super::{image::rewritten, quote};
+use super::{image::rewritten, is_possible, quote};
 use crate::host::{Host, LocalHost};
+use podnest_actions::areas::services::SourceSpec;
+use podnest_db::kinds::SourceKind;
 
 const NAME: &str = "podnest-app/svc_1:dep_1";
 
@@ -186,4 +188,18 @@ fn the_script_gets_every_setting_as_it_is() {
             .unwrap();
         assert_eq!(String::from_utf8(out.stdout).unwrap(), odd);
     }
+}
+
+#[test]
+fn only_a_branch_of_the_repository_is_built_there() {
+    let source = |branch: Option<&str>, tag: Option<&str>| SourceSpec {
+        branch: branch.map(Into::into),
+        tag_pattern: tag.map(Into::into),
+        ..SourceSpec::of(SourceKind::Github)
+    };
+    assert!(is_possible(&source(None, None)) && is_possible(&source(Some("next"), None)));
+    assert!(!is_possible(&source(Some("refs/pull/7/head"), None)));
+    assert!(
+        !is_possible(&source(None, Some("v*"))) && !is_possible(&source(Some("main"), Some("v*")))
+    );
 }

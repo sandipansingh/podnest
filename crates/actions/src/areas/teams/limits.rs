@@ -3,11 +3,13 @@
 //! The limit of a whole team is set by the owner of the install, so a team cannot raise its own.
 //! The limits inside a team are set by that team's Owner.
 
+use std::{collections::HashMap, slice};
+
 use async_trait::async_trait;
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{environments, limits, projects, services, teams},
+    entities::{deploys, environments, limits, projects, services, teams},
     kinds::ScopeType,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
@@ -302,6 +304,51 @@ pub fn grows(old: &Value, new: &Value) -> bool {
 /// memory or processor. When it fails, the whole change is taken back. Do not call it when a
 /// service gets smaller, so that people can always go below a limit that was lowered.
 pub async fn hold(tx: &WriteTx, environment_id: &str, service_id: Option<&str>) -> Result<()> {
+    hold_all(tx, environment_id, service_id, None).await
+}
+
+/// The same before an earlier version of a service runs again, which may be larger than the one
+/// that runs now.
+pub async fn hold_version(
+    tx: &WriteTx,
+    service: &services::Model,
+    version: &deploys::Model,
+) -> Result<()> {
+    let live = live_settings(tx, slice::from_ref(service)).await?;
+    let now = live.get(&service.id).unwrap_or(&service.settings.0);
+    if !grows(now, &version.settings.0) {
+        return Ok(());
+    }
+    hold_all(tx, &service.environment_id, Some(&service.id), Some(version)).await
+}
+
+/// What the live versions were deployed with. By the ID of their service.
+async fn live_settings(
+    tx: &WriteTx,
+    services: &[services::Model],
+) -> Result<HashMap<String, Value>> {
+    let mut found = HashMap::new();
+    let ids: Vec<&String> = services.iter().filter_map(|one| one.live_deploy_id.as_ref()).collect();
+    // A database takes only so many values in one question.
+    for some in ids.chunks(500) {
+        let live = deploys::Entity::find().filter(deploys::Column::Id.is_in(some.iter().copied()));
+        let live = live.all(&**tx).await?;
+        found.extend(live.into_iter().map(|deploy| (deploy.service_id, deploy.settings.0)));
+    }
+    Ok(found)
+}
+
+/// Without a processor limit, there is nothing larger.
+fn larger(one: (i64, Option<i64>), other: (i64, Option<i64>)) -> (i64, Option<i64>) {
+    (one.0.max(other.0), one.1.zip(other.1).map(|(one, other)| one.max(other)))
+}
+
+async fn hold_all(
+    tx: &WriteTx,
+    environment_id: &str,
+    service_id: Option<&str>,
+    version: Option<&deploys::Model>,
+) -> Result<()> {
     let place = Place::find(&**tx, environment_id).await?;
     let mut scopes = vec![
         (ScopeType::Team, "team", place.project.team_id.as_str()),
@@ -320,7 +367,14 @@ pub async fn hold(tx: &WriteTx, environment_id: &str, service_id: Option<&str>) 
         {
             return over(format!("{most} services"));
         }
-        let amounts = services.iter().map(|service| amounts(&service.settings.0));
+        // New settings only count from the next deploy on. Until then the live version still runs
+        // with those it was deployed with.
+        let live = live_settings(tx, &services).await?;
+        let amounts = services.iter().map(|service| {
+            let version = version.filter(|version| version.service_id == service.id);
+            let runs = [live.get(&service.id), version.map(|version| &version.settings.0)];
+            runs.into_iter().flatten().map(amounts).fold(amounts(&service.settings.0), larger)
+        });
         if let Some(most) = limit.memory_mb {
             let used = amounts.clone().map(|(memory, _)| memory).fold(0, i64::saturating_add);
             if used > most {
@@ -332,7 +386,7 @@ pub async fn hold(tx: &WriteTx, environment_id: &str, service_id: Option<&str>) 
             let Some(used) = used else {
                 return Err(Error::conflict(format!(
                     "This {word} has a processor limit, so each service in it needs its own \
-                     cpu_milli."
+                     cpu_milli, also the version of it that runs now."
                 )));
             };
             if used.into_iter().fold(0, i64::saturating_add) > most {

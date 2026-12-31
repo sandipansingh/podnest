@@ -22,7 +22,7 @@ use podnest_actions::{
     LOCAL_SERVER,
     areas::{
         deploys::{DeployEnv, RUNNING, is_stopped, open_env},
-        services::{AppSettings, BuildMethod, Found, SourceSpec},
+        services::{AppSettings, BuildMethod, BuildPlace, Found, SourceSpec},
         volumes,
     },
 };
@@ -43,6 +43,7 @@ use crate::{
     Engine,
     build::{BuildRequest, Commit, Method},
     engine::BUILDS,
+    git,
     github_builds::{self, Progress},
     host::Host,
     network, patches, repo_settings, server_safety,
@@ -110,6 +111,7 @@ pub async fn deploy(
         tracing::warn!("the files of {deploy_id} from GitHub stay for now: {error}");
     }
     log.finish().await;
+    git::tell(engine, &row.service_id, deploy_id).await;
     ended
 }
 
@@ -273,6 +275,7 @@ async fn build(
         change.commit_sha = Set(Some(commit.id));
     }
     advance(engine, &row.id, DeployState::Building, change).await?;
+    git::tell(engine, &row.service_id, &row.id).await;
 
     if let Some(patch) = &settings.patch {
         patches::apply(code.path(), patch).await?;
@@ -283,7 +286,12 @@ async fn build(
         log.say(&format!("From {}: {}", repo_settings::FILE, names.join(", "))).await;
     }
     // Uploaded files have no commit, so GitHub does not have them.
-    if has_commit && github_builds::is_wanted(settings, &source) {
+    let possible = has_commit && github_builds::is_possible(&source);
+    let wanted = settings.build_on == BuildPlace::Github;
+    if wanted && !possible {
+        log.say("GitHub can only build a branch of the repository, so this server builds it").await;
+    }
+    if wanted && possible {
         drop(code);
         // The deploy goes on without the code, so it must remember what the file there says.
         let mut change = find(engine, &row.id).await?.into_active_model();

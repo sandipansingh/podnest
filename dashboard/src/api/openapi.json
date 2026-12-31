@@ -3057,6 +3057,39 @@
         ],
         "type": "object"
       },
+      "FileCron": {
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "limit_minutes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "overlap": {
+            "type": "boolean"
+          },
+          "run_if_missed": {
+            "type": "boolean"
+          },
+          "schedule": {
+            "type": "string"
+          },
+          "time_zone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "schedule",
+          "time_zone",
+          "command"
+        ],
+        "type": "object"
+      },
       "FileEntry": {
         "properties": {
           "changed_at": {
@@ -3081,6 +3114,267 @@
           "path",
           "folder",
           "size_bytes"
+        ],
+        "type": "object"
+      },
+      "FileEnvironment": {
+        "properties": {
+          "env_vars": {
+            "items": {
+              "$ref": "#/components/schemas/FileVar"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "production": {
+            "type": "boolean"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/FileService"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "FileKind": {
+        "oneOf": [
+          {
+            "properties": {
+              "auto_deploy": {
+                "type": "boolean"
+              },
+              "kind": {
+                "enum": [
+                  "app"
+                ],
+                "type": "string"
+              },
+              "private_source": {
+                "description": "The source needs a connection, such as for a private repository.",
+                "type": "boolean"
+              },
+              "settings": {
+                "$ref": "#/components/schemas/AppSettings"
+              },
+              "source": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SourceSpec",
+                    "description": "Without its connection, which belongs to one team."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "An import gives it a new password.",
+            "properties": {
+              "database_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "engine": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "database"
+                ],
+                "type": "string"
+              },
+              "settings": {
+                "type": "object"
+              },
+              "username": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "engine",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Podnest cannot put this into a file yet.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "other"
+                ],
+                "type": "string"
+              },
+              "was": {
+                "$ref": "#/components/schemas/ServiceKind"
+              }
+            },
+            "required": [
+              "was",
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "FileRules": {
+        "properties": {
+          "allow_ips": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "block_ips": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "pages": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "HTML by the status it is for, such as `404`, or `5xx` or `maintenance`.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "FileService": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/FileKind"
+          },
+          {
+            "properties": {
+              "address": {
+                "description": "The host name other services reach it by. An import gives the new one to the env vars.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "cron_jobs": {
+                "items": {
+                  "$ref": "#/components/schemas/FileCron"
+                },
+                "type": "array"
+              },
+              "env_vars": {
+                "items": {
+                  "$ref": "#/components/schemas/FileVar"
+                },
+                "type": "array"
+              },
+              "login_gate": {
+                "description": "Only people of the team can open it.",
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string"
+              },
+              "password": {
+                "description": "Visitors need a password, which is not in the file. An import switches the login gate on\ninstead.",
+                "type": "boolean"
+              },
+              "site_rules": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/FileRules",
+                    "description": "Empty if visitors get what the app sends, from everywhere."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "volumes": {
+                "items": {
+                  "$ref": "#/components/schemas/FileVolume"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "FileVar": {
+        "properties": {
+          "build_time": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "value": {
+            "description": "Empty for a secret one. An import leaves out the ones without a value, and says so.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "FileVolume": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "path"
         ],
         "type": "object"
       },
@@ -3440,9 +3734,11 @@
       "ImportProject": {
         "properties": {
           "export": {
-            "description": "What `GET /projects/{id}/export` gave."
+            "$ref": "#/components/schemas/PodnestFile",
+            "description": "What `GET /projects/{id}/export` gave. You can add the values of the secret env vars first."
           },
           "name": {
+            "description": "Instead of the name in the file.",
             "type": [
               "string",
               "null"
@@ -3925,6 +4221,24 @@
         ],
         "type": "object"
       },
+      "MapServer": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "description": "Empty if you may not see this server",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
       "MapService": {
         "properties": {
           "engine": {
@@ -3959,6 +4273,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "servers": {
+            "description": "Where it runs. Its own server comes first, and after it those with a copy of the app",
+            "items": {
+              "$ref": "#/components/schemas/MapServer"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -3966,7 +4287,8 @@
           "environment_id",
           "kind",
           "name",
-          "live"
+          "live",
+          "servers"
         ],
         "type": "object"
       },
@@ -8318,6 +8640,38 @@
         ],
         "type": "string"
       },
+      "PodnestFile": {
+        "description": "A project with everything that Podnest can create again somewhere else. Not in it: data,\ndomains, deploys, people, tags, limits and backup plans.",
+        "properties": {
+          "env_vars": {
+            "items": {
+              "$ref": "#/components/schemas/FileVar"
+            },
+            "type": "array"
+          },
+          "environments": {
+            "items": {
+              "$ref": "#/components/schemas/FileEnvironment"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "podnest": {
+            "description": "The version of this format.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "podnest",
+          "name",
+          "environments"
+        ],
+        "type": "object"
+      },
       "Preview": {
         "properties": {
           "author": {
@@ -8591,7 +8945,7 @@
       "Received": {
         "properties": {
           "accepted": {
-            "description": "Whether something here follows this repository and branch",
+            "description": "Whether something here follows this repository, and this branch or tag",
             "type": "boolean"
           }
         },
@@ -15019,7 +15373,7 @@
             }
           }
         },
-        "summary": "Start a deploy of the newest commit. The secret address is the only thing it needs"
+        "summary": "Start a deploy of the newest commit, also if an older one was chosen before. The secret address\nis the only thing it needs, and it works until someone deletes the hook"
       }
     },
     "/hooks/git/{connection}": {
@@ -17817,7 +18171,8 @@
     },
     "/projects/import": {
       "post": {
-        "operationId": "post_projects_import",
+        "description": "Creates everything that is in the file, and deploys nothing. A look first (`?plan=true`) lists\nit, with a note for everything that needs you.",
+        "operationId": "import_project",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -17844,26 +18199,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -17910,8 +18249,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Import an export",
-        "x-podnest-planned": true
+        "summary": "Import a project",
+        "x-podnest-action": "imports.run",
+        "x-podnest-permission": "projects.create"
       }
     },
     "/projects/{id}": {
@@ -18206,7 +18546,8 @@
     },
     "/projects/{id}/export": {
       "get": {
-        "operationId": "get_projects_id_export",
+        "description": "Secret env vars are in it by name, without their value. Data, domains and previews are not in it.",
+        "operationId": "export_project",
         "parameters": [
           {
             "in": "path",
@@ -18215,20 +18556,33 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "`podnest` for another Podnest, which is the default.",
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "enum": [
+                "podnest",
+                "compose"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PodnestFile"
+                }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Export for Podnest or Docker Compose",
-        "x-podnest-planned": true
+        "summary": "Export a project"
       }
     },
     "/projects/{id}/map": {

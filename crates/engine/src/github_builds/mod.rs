@@ -10,7 +10,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 use podnest_actions::areas::{
     deploys::{DeployEnv, RUNNING, deploy_group},
     github_builds::{FOLDER, Folder, WAITS_MS, WORKFLOW, address},
-    services::{AppSettings, BuildMethod, BuildPlace, Found, SourceSpec},
+    services::{AppSettings, BuildMethod, Found, SourceSpec},
 };
 use podnest_core::{Error, OrInternal, Result};
 use podnest_db::{
@@ -70,10 +70,10 @@ pub(crate) fn progress(engine: &Engine, row: &deploys::Model) -> Result<Progress
     Ok(until.map_or(Progress::New, |until| Progress::Waits { until }))
 }
 
-/// Whether GitHub builds this app. The code of a fork is always built here, because a workflow runs
-/// only on a branch of the repository itself.
-pub(crate) fn is_wanted(settings: &AppSettings, source: &SourceSpec) -> bool {
-    settings.build_on == BuildPlace::Github
+/// Whether GitHub can build the code of this app. A workflow runs only on a branch of the repository
+/// itself, so the code of a fork, and of a tag, is always built here.
+pub(crate) fn is_possible(source: &SourceSpec) -> bool {
+    source.tag_pattern.is_none()
         && !source.branch.as_ref().is_some_and(|branch| branch.starts_with("refs/"))
 }
 
