@@ -19,14 +19,15 @@ use podnest_actions::{
     areas::{
         password::account,
         sign_in_with::{Connection, find},
+        teams::invites,
     },
     record,
 };
 use podnest_core::{Error, Result, Secret, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{linked_accounts, sessions, users},
-    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
+    entities::{invites::Model as Invite, linked_accounts, sessions, teams, users},
+    sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
 };
 use podnest_integrations::sign_in::{Callback, Kept, SignInProvider};
 use serde::{Deserialize, Serialize};
@@ -55,7 +56,7 @@ const MOST_ADDRESSES: usize = 10_000;
 /// nobody has to be signed in for it.
 static STARTS: LazyLock<Mutex<HashMap<String, (i64, usize)>>> = LazyLock::new(Mutex::default);
 
-fn may_start(visitor: &Visitor, now_ms: i64) -> bool {
+pub(super) fn may_start(visitor: &Visitor, now_ms: i64) -> bool {
     // Not known in tests.
     let Some(address) = known(visitor).map(guard::counted_address) else { return true };
     let mut starts = STARTS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -87,12 +88,17 @@ pub(super) enum Purpose {
         user_id: String,
         session_id: String,
     },
+    /// Somebody new joins with the link of an invite.
+    Join {
+        token_hash: String,
+        name: String,
+    },
 }
 
 /// Why nobody was signed in. The sign-in page shows a text for each: `/sign-in?problem=<code>`.
 /// Company login uses the same names for the same problems.
 #[derive(Clone, Copy)]
-enum Problem {
+pub(super) enum Problem {
     /// The provider was not set up, or not any more.
     Off,
     /// The provider cannot be reached, or the settings are wrong.
@@ -106,6 +112,10 @@ enum Problem {
     Unknown,
     /// The account already belongs to somebody else here.
     Taken,
+    /// The invite was used, taken back, or is too old.
+    Invite,
+    /// The invited person has an account. They have to sign in to it.
+    HasAccount,
     CompanyLoginNeeded,
 }
 
@@ -119,6 +129,8 @@ impl IntoResponse for Problem {
             Self::Refused => "refused",
             Self::Unknown => "unknown",
             Self::Taken => "taken",
+            Self::Invite => "invite",
+            Self::HasAccount => "has_account",
             Self::CompanyLoginNeeded => "company_login_needed",
         };
         go_to(&format!("/sign-in?problem={code}"), Vec::new())
@@ -285,6 +297,27 @@ async fn finish(
             connect(&tx, &row, &user_id, profile.subject, visitor).await?;
             go_to("/", Vec::new())
         }
+        Purpose::Join { token_hash, name } => {
+            // Without a commit nothing is made, and the invite stays open.
+            let invite = invited(&*tx, &token_hash, now).await??;
+            if known.is_some() {
+                return Err(Problem::Taken);
+            }
+            let user_id = new_id("usr");
+            users::Entity::insert(users::ActiveModel {
+                id: Set(user_id.clone()),
+                email: Set(invite.email),
+                name: Set(name),
+                ..Default::default()
+            })
+            .exec_without_returning(&*tx)
+            .await?;
+            let actor = Actor::person(&user_id, self::known(visitor));
+            invites::accept(&tx, &actor, &token_hash, now).await?;
+            connect(&tx, &row, &user_id, profile.subject, visitor).await?;
+            let session = let_in(&tx, &user_id, visitor, provider, now).await?;
+            go_to("/", vec![session.ok_or(Problem::CompanyLoginNeeded)?])
+        }
         Purpose::SignIn => {
             let user = match known {
                 Some(known) => active(&tx, &known.user_id).await?,
@@ -310,6 +343,26 @@ async fn finish(
     tx.commit().await?;
     names.iter().for_each(|name| state.tries.right(name));
     Ok(done)
+}
+
+/// The invite, if somebody new can join with it and an account from elsewhere.
+pub(super) async fn invited(
+    db: &impl ConnectionTrait,
+    token_hash: &str,
+    now_ms: i64,
+) -> Result<Result<Invite, Problem>> {
+    let Some(invite) = invites::find_open(db, token_hash, now_ms).await? else {
+        return Ok(Err(Problem::Invite));
+    };
+    let user = users::Entity::find().filter(users::Column::Email.eq(&*invite.email)).one(db);
+    if user.await?.is_some() {
+        return Ok(Err(Problem::HasAccount));
+    }
+    let team = teams::Entity::find_by_id(&*invite.team_id).one(db).await?;
+    if team.is_none_or(|team| team.require_sso) {
+        return Ok(Err(Problem::CompanyLoginNeeded));
+    }
+    Ok(Ok(invite))
 }
 
 async fn active(tx: &WriteTx, user_id: &str) -> Result<Option<users::Model>> {
