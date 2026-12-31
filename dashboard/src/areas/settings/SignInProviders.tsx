@@ -143,7 +143,7 @@ function buttons({ provider: { id, name }, saved }: One, open: (open: Open) => v
         Change
       </Button>
       <Button
-        look="plain"
+        look="warn-soft"
         aria-label={`Switch ${name} off`}
         onClick={() => open({ id, what: 'off' })}
       >
@@ -164,6 +164,7 @@ function SwitchOff({ provider: { id, name }, close }: { provider: Provider; clos
   })
   return (
     <Confirm
+      look="warn"
       title={`Switch off signing in with ${name}?`}
       action="Switch off"
       pending={remove.isPending}

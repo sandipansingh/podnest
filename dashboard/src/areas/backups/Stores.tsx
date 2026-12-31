@@ -118,6 +118,7 @@ function StoreTable({ stores, kinds }: { stores: BackupStore[]; kinds: Provider[
               )}
             {can('backups.delete', store) && (
               <IconButton
+                look="danger-soft"
                 icon={Trash2}
                 label={`Delete ${store.name}`}
                 disabled={remove.isPending}

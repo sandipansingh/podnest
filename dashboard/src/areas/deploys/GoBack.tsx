@@ -46,6 +46,7 @@ export function GoBack({ deploy, service, project, onBack, close }: Props) {
   const unseen = withDatabase && (plan.isFetching || from === undefined)
   return (
     <Confirm
+      look={withDatabase ? 'danger' : 'warn'}
       title={`Go back to deploy ${deploy.number} of ${service.name}?`}
       action={withDatabase ? 'Go back and replace the data' : 'Go back'}
       pending={back.isPending || unseen}

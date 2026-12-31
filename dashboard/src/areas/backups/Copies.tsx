@@ -144,7 +144,7 @@ function Copy(props: {
         >
           {restoreFirst && (
             <Button
-              look="plain"
+              look="warn-soft"
               aria-label={`Restore the backup of ${name} from ${at}`}
               onClick={() => setAsks(source ? 'restore' : 'elsewhere')}
             >
@@ -164,8 +164,8 @@ function Copy(props: {
                 </MoreItem>
               )}
               {mayRestore && !restoreFirst && source && (
-                <MoreItem onClick={() => setAsks('restore')}>
-                  <RotateCcw size={16} className="text-muted" />
+                <MoreItem look="warn" onClick={() => setAsks('restore')}>
+                  <RotateCcw size={16} />
                   Restore anyway
                 </MoreItem>
               )}
@@ -176,8 +176,8 @@ function Copy(props: {
                 </MoreItem>
               )}
               {mayDelete && (
-                <MoreItem onClick={() => setAsks('delete')}>
-                  <Trash2 size={16} className="text-muted" />
+                <MoreItem look="danger" onClick={() => setAsks('delete')}>
+                  <Trash2 size={16} />
                   Delete
                 </MoreItem>
               )}
@@ -225,6 +225,7 @@ function Restore(props: { backup: Backup; source: Source; close: () => void }) {
   const { title, lines } = restoreWarning(backup, source, now, copy)
   return (
     <Confirm
+      look="warn"
       title={title}
       action={`Restore ${source.name}`}
       pending={restore.isPending}
@@ -283,6 +284,7 @@ function RestoreElsewhere(props: {
   })
   return (
     <Confirm
+      look="warn"
       title="Restore into another service?"
       action={target ? `Restore into ${target.name}` : 'Restore'}
       // Nobody may replace data without having seen what is lost.
@@ -332,6 +334,7 @@ function Delete(props: { backup: Backup; name: string; from: string; close: () =
   })
   return (
     <Confirm
+      look="danger"
       title={`Delete the backup of ${name}?`}
       action="Delete backup"
       pending={remove.isPending}
