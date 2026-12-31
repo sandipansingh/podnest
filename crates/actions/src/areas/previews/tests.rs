@@ -419,3 +419,26 @@ async fn what_belongs_to_nothing_is_forgotten() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn an_older_plan_is_no_way_around_the_yes() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.hear(&fork(ONE)).await;
+        let (row, _, copy) = shop.one().await;
+        shop.act(approve(&row.id, ONE)).await;
+        let ai = Actor { kind: ActorKind::Mcp, ..shop.team.key.clone() };
+        // Fine now, but no longer when a person gets to it.
+        let build = CreateDeploy::new(&copy.id, Some(ONE.into()));
+        let Outcome::Waiting { plan_id, .. } = run(&shop.cx, &ai, build).await.unwrap() else {
+            panic!("it did not wait")
+        };
+        shop.hear(&fork(TWO)).await;
+        shop.act(approve(&row.id, TWO)).await;
+        let late = crate::approve(&shop.cx, &shop.team.owner, &plan_id).await;
+        assert_eq!(late.unwrap_err().code(), "conflict");
+        let commits = shop.deploys().await.into_iter().map(|row| row.commit_sha.unwrap());
+        assert_eq!(commits.collect::<Vec<_>>(), [ONE, TWO]);
+    })
+    .await;
+}

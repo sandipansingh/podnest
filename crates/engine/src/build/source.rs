@@ -108,6 +108,16 @@ pub async fn is_on(url: &Secret, branch: Option<&str>, commit: &str) -> Result<b
 /// `url` is `https://`, `http://`, `git://`, `ssh://` or `user@host:path`, and may hold a token.
 /// `commit` is the full hash. Neither the token nor the address appears in an error.
 pub async fn fetch(url: &Secret, commit: &str, into: &Path) -> Result<Commit> {
+    get(url, commit, into, true).await
+}
+
+/// Like [`fetch`], for a commit that a stranger wrote. Its submodules are read without the token,
+/// or it could name another private repository and get the code.
+pub async fn fetch_fork(url: &Secret, commit: &str, into: &Path) -> Result<Commit> {
+    get(url, commit, into, false).await
+}
+
+async fn get(url: &Secret, commit: &str, into: &Path, trusted: bool) -> Result<Commit> {
     if !matches!(commit.len(), 40 | 64) || !commit.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(Error::invalid("commit", "The commit must be a full commit hash."));
     }
@@ -117,6 +127,8 @@ pub async fn fetch(url: &Secret, commit: &str, into: &Path) -> Result<Commit> {
     let mut config = tempfile::NamedTempFile::new()?;
     config.write_all(remote.config.expose().as_bytes())?;
     let git = Git { config: config.path(), folder: into, remote: &remote };
+    let nothing = tempfile::NamedTempFile::new()?;
+    let modules = Git { config: if trusted { git.config } else { nothing.path() }, ..git };
 
     let steps = async {
         git.run(&["init", "-q"]).await?;
@@ -126,7 +138,17 @@ pub async fn fetch(url: &Secret, commit: &str, into: &Path) -> Result<Commit> {
             .map_err(|failure| failure.explain(Some(commit)))?;
         git.run(&["checkout", "-q", "--detach", "FETCH_HEAD"]).await?;
         if into.join(".gitmodules").exists() {
-            git.run(&["submodule", "update", "-q", "--init", "--recursive", "--depth=1"]).await?;
+            let args = ["submodule", "update", "-q", "--init", "--recursive", "--depth=1"];
+            let done = modules.run(&args).await;
+            if trusted {
+                done?;
+            } else if done.is_err() {
+                return Err(Error::invalid(
+                    "source",
+                    "A submodule could not be read. Code from another repository can only use \
+                     public ones.",
+                ));
+            }
         }
         Ok::<_, Error>(git.run(&["log", "-1", "--format=%s"]).await?)
     };

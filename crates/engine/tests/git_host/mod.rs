@@ -1,0 +1,413 @@
+//! A stand-in for every Git host, which only gives out code for the right token, and an app whose
+//! private code is there.
+#![allow(dead_code)]
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use aws_lc_rs::{
+    encoding::{AsDer, Pkcs8V1Der},
+    rsa::KeySize,
+    signature::RsaKeyPair,
+};
+use axum::{
+    Router,
+    body::{Body, Bytes},
+    extract::State,
+    http::{HeaderMap, Method, Request, StatusCode, Uri, header::AUTHORIZATION},
+    response::{IntoResponse, Response},
+};
+use base64::{Engine as _, prelude::BASE64_STANDARD};
+use hmac::{Hmac, KeyInit, Mac};
+use podnest_actions::areas::services::{ChangeService, SourceSpec};
+use podnest_api::EngineClient;
+use podnest_core::new_id;
+use podnest_db::{
+    entities::{connections, deploys},
+    kinds::{ConnectionKind, SourceKind},
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
+};
+use serde_json::{Value, json};
+use sha2::Sha256;
+use tokio::{io::AsyncWriteExt, net::TcpListener, process::Command};
+use tower::ServiceExt;
+
+use crate::world::{App, World};
+
+/// What the stand-in wants to see before it gives out code.
+pub const TOKEN: &str = "ghs-Token_4711";
+pub const HOOK_SECRET: &str = "s3cret-of-the-hook";
+
+pub static KEY: LazyLock<String> = LazyLock::new(|| {
+    let key = RsaKeyPair::generate(KeySize::Rsa2048).unwrap();
+    let der = AsDer::<Pkcs8V1Der>::as_der(&key).unwrap();
+    let text = BASE64_STANDARD.encode(der.as_ref());
+    format!("-----BEGIN PRIVATE KEY-----\n{text}\n-----END PRIVATE KEY-----\n")
+});
+
+/// A Git host with one private repository, whose name there is `acme/<folder>`.
+pub struct Host {
+    pub address: String,
+    pub down: Arc<AtomicBool>,
+}
+
+#[derive(Clone)]
+pub struct Serves {
+    root: PathBuf,
+    pub down: Arc<AtomicBool>,
+}
+
+impl Host {
+    pub async fn start(app: &App<'_>) -> Self {
+        let down = Arc::new(AtomicBool::new(false));
+        let root = app.folder.parent().unwrap().to_owned();
+        let router = Router::new().fallback(answer).with_state(Serves { root, down: down.clone() });
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        Self { address, down }
+    }
+}
+
+pub async fn answer(
+    State(serves): State<Serves>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if serves.down.load(Ordering::Relaxed) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    // What GitHub needs before it gives out a token. All other hosts have one from the start.
+    let path = uri.path();
+    if path.starts_with("/api/v3/repos/") && path.ends_with("/installation") {
+        return axum::Json(json!({ "id": 7 })).into_response();
+    }
+    if path == "/api/v3/app/installations/7/access_tokens" {
+        return axum::Json(json!({ "token": TOKEN })).into_response();
+    }
+    let login = headers.get(AUTHORIZATION).and_then(|value| value.to_str().ok());
+    let login = login.and_then(|login| BASE64_STANDARD.decode(login.strip_prefix("Basic ")?).ok());
+    if !login.is_some_and(|login| login.ends_with(format!(":{TOKEN}").as_bytes())) {
+        let ask = [("www-authenticate", "Basic realm=\"private\"")];
+        return (StatusCode::UNAUTHORIZED, ask).into_response();
+    }
+    if let Some(start) = path.strip_prefix("/2.0/repositories/acme/shop/commit/") {
+        let folder = serves.root.join("shop");
+        let whole = crate::world::git(&folder, &["rev-parse", &format!("{start}^{{commit}}")]);
+        return axum::Json(json!({ "hash": whole })).into_response();
+    }
+    // `/acme/shop.git/info/refs`, or `/acme/_git/shop/info/refs` at Azure DevOps.
+    let path = path.trim_start_matches("/acme/").trim_start_matches("_git/");
+    let (name, rest) = path.split_once('/').unwrap();
+    let folder = format!("/{}/.git/{rest}", name.trim_end_matches(".git"));
+    backend(&serves.root, &folder, method, &uri, &headers, &body).await
+}
+
+/// The program that Git ships for serving repositories over HTTP.
+pub async fn backend(
+    root: &Path,
+    path: &str,
+    method: Method,
+    uri: &Uri,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Response {
+    let header = |name: &str| headers.get(name).map_or("", |value| value.to_str().unwrap());
+    let mut program = Command::new("git")
+        .arg("http-backend")
+        .env("GIT_PROJECT_ROOT", root)
+        .env("GIT_HTTP_EXPORT_ALL", "1")
+        .env("REQUEST_METHOD", method.as_str())
+        .env("PATH_INFO", path)
+        .env("QUERY_STRING", uri.query().unwrap_or_default())
+        .env("CONTENT_TYPE", header("content-type"))
+        .env("CONTENT_LENGTH", body.len().to_string())
+        .env("HTTP_CONTENT_ENCODING", header("content-encoding"))
+        .env("GIT_PROTOCOL", header("git-protocol"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    program.stdin.take().unwrap().write_all(body).await.unwrap();
+    let out = program.wait_with_output().await.unwrap().stdout;
+    let end = out.windows(4).position(|part| part == b"\r\n\r\n").unwrap();
+    let mut answer = Response::builder();
+    for line in std::str::from_utf8(&out[..end]).unwrap().lines() {
+        let (name, value) = line.split_once(": ").unwrap();
+        answer = match name {
+            "Status" => answer.status(&value[..3]),
+            _ => answer.header(name, value),
+        };
+    }
+    answer.body(Body::from(out[end + 4..].to_vec())).unwrap()
+}
+
+pub fn sign(secret: &str, body: &str) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+    mac.update(body.as_bytes());
+    hex::encode(mac.finalize().into_bytes())
+}
+
+/// The settings of a connection to the stand-in.
+pub fn settings(provider: &str, host: &Host, repo: &str) -> Value {
+    let url = &host.address;
+    let mut settings = match provider {
+        "github" => json!({ "url": url, "app_id": "4711", "private_key": *KEY }),
+        "plain" => json!({ "url": format!("{url}/{repo}.git"), "password": TOKEN }),
+        "gitlab" | "gitea" | "forgejo" => json!({ "url": url, "token": TOKEN }),
+        "azure_devops" => json!({ "url": url, "token": TOKEN }),
+        "bitbucket" => json!({ "url": url, "email": "ada@acme.test", "api_token": TOKEN }),
+        _ => panic!("no stand-in for {provider}"),
+    };
+    settings["hook_secret"] = json!(HOOK_SECRET);
+    settings
+}
+
+/// The message of each host, cut to what counts, as in their own docs.
+pub fn message(provider: &str, secret: &str, repo: &str, branch: &str, commit: &str) -> Sent {
+    let name = format!("refs/heads/{branch}");
+    let head = json!({ "id": commit, "message": "from the push", "author": { "name": "Ada" } });
+    let common = json!({
+        "ref": name, "after": commit, "repository": { "full_name": repo }, "head_commit": head,
+    });
+    let body = match provider {
+        "github" | "plain" | "gitea" | "forgejo" => common,
+        "gitlab" => json!({
+            "object_kind": "push", "ref": name, "checkout_sha": commit,
+            "project": { "path_with_namespace": repo }, "commits": [head],
+        }),
+        "azure_devops" => {
+            let (project, repo) = repo.split_once('/').unwrap();
+            json!({ "eventType": "git.push", "resource": {
+                "refUpdates": [{ "name": name, "newObjectId": commit }],
+                "repository": { "name": repo, "project": { "name": project } },
+                "commits": [{ "commitId": commit, "comment": "from the push" }],
+            }})
+        }
+        "bitbucket" => json!({
+            "repository": { "full_name": repo },
+            "push": { "changes": [{ "new": {
+                "type": "branch", "name": branch,
+                "target": { "hash": commit, "message": "from the push\n" },
+            }}]},
+        }),
+        _ => panic!("no message of {provider}"),
+    };
+    let event = if provider == "bitbucket" { "repo:push" } else { "push" };
+    signed(provider, secret, event, &body)
+}
+
+/// A pull request at the host.
+#[derive(Clone)]
+pub struct Pull<'a> {
+    pub number: u64,
+    pub branch: &'a str,
+    pub commit: &'a str,
+    /// The repository with the change.
+    pub from: &'a str,
+    pub open: bool,
+}
+
+/// The message about a pull request that is new or has a new commit, or was closed.
+pub fn pull_message(provider: &str, secret: &str, repo: &str, pull: &Pull) -> Sent {
+    let Pull { number, branch, commit, from, open } = *pull;
+    let title = "Make it blue";
+    let mut event = "pull_request";
+    let body = match provider {
+        "github" | "gitea" | "forgejo" => json!({
+            "action": match (open, provider) {
+                (false, _) => "closed",
+                (true, "github") => "synchronize",
+                (true, _) => "synchronized",
+            },
+            "number": number,
+            "repository": { "full_name": repo },
+            "pull_request": {
+                "title": title,
+                "state": if open { "open" } else { "closed" },
+                "head": { "ref": branch, "sha": commit, "repo": { "full_name": from } },
+                "base": { "ref": "main", "sha": commit, "repo": { "full_name": repo } },
+            },
+        }),
+        "gitlab" => json!({
+            "object_kind": "merge_request",
+            "project": { "path_with_namespace": repo },
+            "object_attributes": {
+                "iid": number, "title": title, "source_branch": branch, "target_branch": "main",
+                "action": if open { "update" } else { "close" },
+                "state": if open { "opened" } else { "closed" },
+                "source_project_id": if from == repo { 1 } else { 2 }, "target_project_id": 1,
+                "last_commit": { "id": commit }, "oldrev": commit,
+            },
+        }),
+        "azure_devops" => {
+            let (project, name) = repo.split_once('/').unwrap();
+            let mut body = json!({ "eventType": "git.pullrequest.updated", "resource": {
+                "repository": { "name": name, "project": { "name": project } },
+                "pullRequestId": number, "title": title,
+                "status": if open { "active" } else { "completed" },
+                "sourceRefName": format!("refs/heads/{branch}"),
+                "targetRefName": "refs/heads/main",
+                "lastMergeSourceCommit": { "commitId": commit },
+            }});
+            if from != repo {
+                body["resource"]["forkSource"] = json!({ "name": "refs/heads/main" });
+            }
+            body
+        }
+        "bitbucket" => {
+            event = if open { "pullrequest:updated" } else { "pullrequest:fulfilled" };
+            json!({
+                "repository": { "full_name": repo },
+                "pullrequest": {
+                    "id": number, "title": title,
+                    "state": if open { "OPEN" } else { "MERGED" },
+                    "source": {
+                        "branch": { "name": branch }, "repository": { "full_name": from },
+                        // Bitbucket sends only the start of it.
+                        "commit": { "hash": &commit[..12] },
+                    },
+                    "destination": { "branch": { "name": "main" } },
+                },
+            })
+        }
+        _ => panic!("no pull requests at {provider}"),
+    };
+    signed(provider, secret, event, &body)
+}
+
+fn signed(provider: &str, secret: &str, event: &str, body: &Value) -> Sent {
+    let body = body.to_string();
+    let signature = sign(secret, &body);
+    let headers = match provider {
+        "github" => vec![
+            ("x-github-event", event.to_owned()),
+            ("x-github-hook-installation-target-id", "4711".to_owned()),
+            ("x-hub-signature-256", format!("sha256={signature}")),
+        ],
+        "plain" => vec![("x-hub-signature-256", format!("sha256={signature}"))],
+        "gitlab" => vec![("x-gitlab-token", secret.to_owned())],
+        "gitea" => vec![("x-gitea-event", event.into()), ("x-gitea-signature", signature)],
+        "forgejo" => vec![("x-forgejo-event", event.into()), ("x-forgejo-signature", signature)],
+        "azure_devops" => {
+            let login = BASE64_STANDARD.encode(format!("podnest:{secret}"));
+            vec![("authorization", format!("Basic {login}"))]
+        }
+        "bitbucket" => vec![
+            ("x-event-key", event.to_owned()),
+            ("x-hub-signature", format!("sha256={signature}")),
+        ],
+        _ => panic!("no message of {provider}"),
+    };
+    Sent { headers, body }
+}
+
+pub struct Sent {
+    pub headers: Vec<(&'static str, String)>,
+    pub body: String,
+}
+
+/// An app whose private code is at the stand-in of a Git host.
+pub struct Shop<'a> {
+    pub world: &'a World,
+    pub app: App<'a>,
+    pub host: Host,
+    pub provider: &'static str,
+    pub connection: String,
+    pub repo: String,
+}
+
+impl<'a> Shop<'a> {
+    pub async fn new(world: &'a World, provider: &'static str) -> Self {
+        let app = world.app("shop").await;
+        let repo = "acme/shop".to_owned();
+        let host = Host::start(&app).await;
+        // Not with the action, because that refuses the address of this machine.
+        let connection = new_id("con");
+        let plain = settings(provider, &host, &repo).to_string();
+        let place = format!("connections:{connection}");
+        let row = connections::ActiveModel {
+            id: Set(connection.clone()),
+            team_id: Set(world.team.id.clone()),
+            kind: Set(ConnectionKind::Git),
+            provider: Set(provider.into()),
+            name: Set(provider.into()),
+            settings_sealed: Set(world.cx.secrets.seal(plain.as_bytes(), &place).unwrap().into()),
+            status: Set("unchecked".into()),
+        };
+        let tx = world.cx.db.begin_write().await.unwrap();
+        connections::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let kind = if provider == "github" { SourceKind::Github } else { SourceKind::Git };
+        let mut source = SourceSpec::of(kind);
+        source.connection_id = Some(connection.clone());
+        source.repo = Some(repo.clone());
+        source.branch = Some("main".into());
+        let mut change = ChangeService::new(&app.id);
+        change.source = Some(source);
+        world.act(change).await;
+        // So that the images are removed with the world.
+        let images = app.folder.parent().unwrap().join("images").join(&app.id);
+        fs::create_dir_all(images).unwrap();
+        Self { world, app, host, provider, connection, repo }
+    }
+
+    pub fn message(&self, branch: &str, commit: &str) -> Sent {
+        message(self.provider, HOOK_SECRET, &self.repo, branch, commit)
+    }
+
+    /// Sends a message to `web`, and gives its answer.
+    pub async fn send(&self, message: Sent) -> (u16, Value) {
+        let path = match self.provider {
+            "github" => "github".to_owned(),
+            _ => format!("git/{}", self.connection),
+        };
+        let mut request = Request::post(format!("/api/v1/hooks/{path}"))
+            .header("content-type", "application/json");
+        for (name, value) in message.headers {
+            request = request.header(name, value);
+        }
+        // Nobody listens at this address. The test does the work of `engine` itself.
+        let engine = EngineClient::new(&self.world.config.engine_socket);
+        let web = podnest_api::app(self.world.cx.clone(), engine, &self.world.config).0;
+        let answer = web.oneshot(request.body(Body::from(message.body)).unwrap()).await.unwrap();
+        let status = answer.status().as_u16();
+        let body = axum::body::to_bytes(answer.into_body(), 1 << 20).await.unwrap();
+        (status, serde_json::from_slice(&body).unwrap())
+    }
+
+    /// The host tells about a commit, and all work that is due gets done.
+    pub async fn pushed(&self, commit: &str) {
+        let answer = self.send(self.message("main", commit)).await;
+        assert_eq!(answer, (200, json!({ "accepted": true })));
+        self.world.finish().await;
+    }
+
+    pub async fn deploys(&self) -> Vec<deploys::Model> {
+        deploys::Entity::find()
+            .filter(deploys::Column::ServiceId.eq(&self.app.id))
+            .order_by_asc(deploys::Column::Number)
+            .all(self.world.cx.db.read())
+            .await
+            .unwrap()
+    }
+
+    /// Lets all the time pass in which Podnest looks again.
+    pub async fn wait(&self) {
+        for _ in 0..6 {
+            self.world.team.clock.advance(Duration::from_secs(300));
+            self.world.finish().await;
+        }
+    }
+}

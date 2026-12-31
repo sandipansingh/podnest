@@ -2,13 +2,16 @@
 
 use std::path::Path;
 
-use podnest_actions::areas::services::{Found, SourceSpec};
+use podnest_actions::areas::{
+    previews,
+    services::{Found, SourceSpec},
+};
 use podnest_core::{Error, Result, Secret};
 use podnest_db::kinds::SourceKind;
 
 use crate::{
     Engine,
-    build::{Commit, fetch, is_on, newest},
+    build::{Commit, fetch, fetch_fork, is_on, newest},
     git,
 };
 
@@ -42,7 +45,12 @@ pub async fn get(
         }
         None => wanted = newest(&url, source.branch.as_deref()).await?,
     }
-    let got = fetch(&url, &wanted.id, into).await?;
+    let fork = previews::is_fork(engine.cx.db.read(), &found.service.id).await?;
+    let got = if fork {
+        fetch_fork(&url, &wanted.id, into).await?
+    } else {
+        fetch(&url, &wanted.id, into).await?
+    };
     Ok(Commit { branch: wanted.branch, ..got })
 }
 

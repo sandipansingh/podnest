@@ -22,8 +22,8 @@ use serde::{Deserialize, Serialize};
 use crate::{Actor, Cx, areas::services::Found, run};
 
 pub use actions::{ApprovePreview, ClosePreview, PreviewsState, SetPreviews, UpdatePreview};
-pub use state::{CLEAN, Details, all_details, clean_later, forget_lost, is_on};
-pub(crate) use state::{check_commit, is_fork};
+pub use state::{CLEAN, Details, all_details, clean_later, forget_lost, is_fork, is_on};
+pub(crate) use state::check_commit;
 
 /// How many previews one app may have at once, because each needs memory.
 pub const MOST_OPEN: usize = 10;

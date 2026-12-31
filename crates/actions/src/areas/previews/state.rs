@@ -90,7 +90,7 @@ pub(super) async fn turn(tx: &WriteTx, service_id: &str, on: bool) -> Result<()>
 }
 
 /// Whether a service runs code from a fork. It gets no env vars of the team or the project.
-pub(crate) async fn is_fork(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
+pub async fn is_fork(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
     Ok(read(db, &format!("{FORK}{service_id}")).await?.is_some())
 }
 
