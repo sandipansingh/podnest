@@ -99,28 +99,30 @@ export function PlanForm(props: {
           </option>
         ))}
       </datalist>
-      <Field
-        label="How many to keep"
-        name="keep_count"
-        type="number"
-        min={1}
-        step={1}
-        value={count}
-        error={error}
-        hint="Older ones are deleted. Leave it empty for no limit."
-        onChange={(event) => setCount(event.target.value)}
-      />
-      <Field
-        label="How many days to keep them"
-        name="keep_days"
-        type="number"
-        min={1}
-        step={1}
-        value={days}
-        error={error}
-        hint="Leave it empty for no limit."
-        onChange={(event) => setDays(event.target.value)}
-      />
+      <div className="grid items-start gap-4 sm:grid-cols-2">
+        <Field
+          label="How many to keep"
+          name="keep_count"
+          type="number"
+          min={1}
+          step={1}
+          value={count}
+          error={error}
+          hint="Older ones are deleted. Leave it empty for no limit."
+          onChange={(event) => setCount(event.target.value)}
+        />
+        <Field
+          label="How many days to keep them"
+          name="keep_days"
+          type="number"
+          min={1}
+          step={1}
+          value={days}
+          error={error}
+          hint="Leave it empty for no limit."
+          onChange={(event) => setDays(event.target.value)}
+        />
+      </div>
     </FormWindow>
   )
 }

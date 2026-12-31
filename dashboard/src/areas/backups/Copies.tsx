@@ -103,6 +103,11 @@ function Copy(props: {
   ]
     .filter(Boolean)
     .join(', ')
+  const mayRestore = source !== undefined && can('backups.restore', place) && !problem
+  // One that failed its check is not offered like a good one.
+  const restoreFirst = mayRestore && !warning
+  // In line with the name, which stands after the picture.
+  const under = ofOne ? '' : 'pl-11'
   const mayCheck = can('backups.verify', place) && canBeChecked(backup, source)
   const mayDelete =
     can('backups.delete', place) && (backup.state === 'done' || backup.state === 'failed')
@@ -110,7 +115,7 @@ function Copy(props: {
   return (
     <li className="flex flex-col gap-2 px-5 py-3 transition-colors hover:bg-raised">
       <div
-        className={`flex flex-wrap items-center gap-x-4 gap-y-2 md:grid ${ofOne ? columns.one : columns.all}`}
+        className={`flex flex-wrap items-center gap-x-2 gap-y-2 md:grid md:gap-x-4 ${ofOne ? columns.one : columns.all}`}
       >
         <div className="flex min-w-0 items-start gap-3 max-md:w-full">
           {!ofOne && <SourceTile source={source} podnest={own} />}
@@ -132,8 +137,10 @@ function Copy(props: {
         >
           <Status look={status.look}>{status.word}</Status>
         </div>
-        <div className="flex items-center gap-1 max-md:w-full md:justify-end">
-          {source && can('backups.restore', place) && !problem && (
+        <div
+          className={`flex items-center gap-1 md:justify-end ${restoreFirst ? 'max-md:w-full' : 'max-md:ml-auto'}`}
+        >
+          {restoreFirst && (
             <Button
               look="plain"
               aria-label={`Restore the backup of ${name} from ${at}`}
@@ -143,7 +150,7 @@ function Copy(props: {
               Restore
             </Button>
           )}
-          {(mayCheck || mayDelete) && (
+          {(mayCheck || mayDelete || (mayRestore && !restoreFirst)) && (
             <More label={`More for the backup of ${name} from ${at}`}>
               {mayCheck && (
                 <MoreItem
@@ -152,6 +159,12 @@ function Copy(props: {
                 >
                   <ShieldCheck size={16} className="text-muted" />
                   Check now
+                </MoreItem>
+              )}
+              {mayRestore && !restoreFirst && (
+                <MoreItem onClick={() => setAsks('restore')}>
+                  <RotateCcw size={16} className="text-muted" />
+                  Restore anyway
                 </MoreItem>
               )}
               {mayDelete && (
@@ -165,17 +178,19 @@ function Copy(props: {
         </div>
       </div>
       {failures(backup).map(({ word, detail }) => (
-        <p key={word} className="text-failed wrap-anywhere">
+        <p key={word} className={`text-failed wrap-anywhere ${under}`}>
           {word}: <span className="font-mono text-[13px]">{detail}</span>
         </p>
       ))}
       {warning && (
-        <p role="alert" className="text-failed">
+        <p role="alert" className={`text-failed ${under}`}>
           {warning}
         </p>
       )}
       <Problem error={check.error} />
-      {backup.state === 'done' && !source && problem && <p className="text-muted">{problem}</p>}
+      {backup.state === 'done' && !source && problem && (
+        <p className={`text-muted ${under}`}>{problem}</p>
+      )}
       {asks === 'restore' && source && <Restore backup={backup} source={source} close={close} />}
       {asks === 'delete' && <Delete backup={backup} name={name} from={at} close={close} />}
     </li>

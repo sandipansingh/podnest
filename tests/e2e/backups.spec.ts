@@ -164,7 +164,10 @@ test('a broken backup warns, and can be checked again', async ({ page, podnest }
   await expect(row).toContainText('Check failed: A table is missing.')
   await expect(row.getByRole('alert')).toContainText('Do not rely on this backup')
 
+  // It is not offered like a good one, but nobody is kept from it.
+  await expect(row.getByRole('button', { name: /^Restore the backup/ })).toHaveCount(0)
   await row.getByRole('button', { name: /^More for the backup of shop-db/ }).click()
+  await expect(row.getByRole('button', { name: 'Restore anyway' })).toBeVisible()
   await row.getByRole('button', { name: 'Check now' }).click()
   await expect(row).toContainText('Checking')
   await row.getByRole('button', { name: /^More/ }).click()
