@@ -183,6 +183,9 @@ impl Backups<'_> {
         // From here on it is not stopped halfway, because that is worse than any end. A repair must
         // not touch the container either, which may stop on purpose.
         let _held = databases::hold(&service.id).await;
+        if half && let Err(error) = self.end_old_work(service).await {
+            return Err(Failed { error, kept: false });
+        }
         let error = match prepared {
             Ok(()) => match self.load(service, &row.id).await {
                 Ok(()) => return Ok(()),
@@ -266,6 +269,26 @@ impl Backups<'_> {
         tx.commit().await
     }
 
+    /// Ends commands that an earlier try left in the container of a database. Some have the whole copy
+    /// there, so they go on without engine, in the middle of what comes next. The caller has
+    /// `databases::hold`.
+    pub(super) async fn end_old_work(&self, service: &services::Model) -> Result<()> {
+        if has_files(service) {
+            // Its helper is removed before each use.
+            return Ok(());
+        }
+        let restarted = async {
+            let databases = self.databases(&service.id).await?.0;
+            databases.take_down(&service.id).await?;
+            databases.apply_held(&service.id).await?;
+            self.source(&service.id).await?.wait().await
+        };
+        restarted.await.map_err(|error| {
+            let reason = sentence(&error);
+            Error::conflict(format!("The database could not be restarted: {reason}"))
+        })
+    }
+
     async fn fill(&self, service: &services::Model, backup_id: &str) -> Result<()> {
         if has_files(service) {
             return self.load_project(&service.id, self.read(backup_id).await?).await;
@@ -275,16 +298,9 @@ impl Backups<'_> {
         let Err(NotLoaded { error, overdue }) = loaded else { return Ok(()) };
         if overdue {
             // The command may still wait there, and would go on in the middle of what comes next.
-            let databases = self.databases(&service.id).await?.0;
-            let restarted = async {
-                databases.take_down(&service.id).await?;
-                databases.apply_held(&service.id).await
-            };
-            if let Err(failed) = restarted.await {
+            if let Err(failed) = self.end_old_work(service).await {
                 let (error, failed) = (sentence(&error), sentence(&failed));
-                return Err(Error::conflict(format!(
-                    "{error} The database could not be restarted after that: {failed}"
-                )));
+                return Err(Error::conflict(format!("{error} {failed}")));
             }
         }
         Err(error)
