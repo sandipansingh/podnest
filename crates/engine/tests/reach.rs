@@ -148,3 +148,47 @@ fn a_version_without_a_port_stays_closed_until_the_next_deploy() {
         assert!(change.warnings.iter().any(|text| text.contains("opens no port")), "{change:?}");
     });
 }
+
+#[test]
+fn a_worker_and_a_private_app_can_have_several_copies() {
+    run(async {
+        let world = World::new().await;
+        let (worker, api) = (world.app("worker").await, world.app("api").await);
+        let second = |id: &str| format!("{id}-2");
+        worker.set("reach", json!("nobody")).await;
+        worker.set("copies", json!(2)).await;
+        worker.push(&[("Dockerfile", &runs_only("sleep 600"))]);
+        let good = worker.deploy().await;
+        is_live(&good);
+        assert_eq!(runs(&second(&good.id)), Some(true));
+
+        // Each copy is looked at. This one works only as long as it is the first of its version.
+        let alone = "sh -c 'n=$(nslookup worker 127.0.0.11 | grep -c ^Address); \
+                     [ $n -gt 4 ] && exit 7; sleep 600'";
+        worker.push(&[("Dockerfile", &runs_only(alone))]);
+        let bad = worker.deploy().await;
+        let reason = bad.reason.unwrap_or_default();
+        assert_eq!(bad.state, DeployState::Failed);
+        assert!(reason.starts_with("Copy 2: ") && reason.contains("7"), "{reason}");
+        assert_eq!((runs(&bad.id), runs(&second(&bad.id))), (None, None));
+
+        // No copy of the version before goes on with the work.
+        worker.push(&[("Dockerfile", &runs_only("sleep 601"))]);
+        is_live(&worker.deploy().await);
+        for old in [good.id.clone(), second(&good.id)] {
+            assert_ne!(runs(&old), Some(true));
+        }
+
+        // The copies of a private app share its name, and visitors get to none of them.
+        api.set("reach", json!("private")).await;
+        api.set("copies", json!(2)).await;
+        api.push_text("the api");
+        let deploy = api.deploy().await;
+        is_live(&deploy);
+        assert_eq!(runs(&second(&deploy.id)), Some(true));
+        let names = docker(&["exec", &deploy.id, "nslookup", "api", "127.0.0.11"]);
+        assert_eq!(names.matches("Address").count(), 3, "{names}");
+        assert!(api.visit_error().await);
+        assert!(!world.caddy_config().contains(&deploy.id), "Caddy knows it");
+    });
+}

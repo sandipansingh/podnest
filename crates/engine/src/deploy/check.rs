@@ -3,13 +3,17 @@
 
 use std::time::Duration;
 
-use futures_util::TryStreamExt;
+use futures_util::{TryStreamExt, future::join_all};
 use podnest_actions::areas::services::{AppSettings, Reach};
 use podnest_core::{Error, Result};
 use podnest_db::entities::deploys;
 use tokio::time::{Instant, sleep, timeout};
 
-use crate::host::{ContainerState, Host, KILLED};
+use super::copies;
+use crate::{
+    Engine,
+    host::{ContainerState, Host, KILLED},
+};
 
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 /// Some apps crash until their database is ready.
@@ -37,18 +41,48 @@ echo "status $status"
 cat /proc/net/tcp /proc/net/tcp6 2>/dev/null
 "#;
 
-/// Fails with the reason a person should read.
+/// Looks at the first copy. Fails with the reason a person should read.
 pub async fn check(host: &dyn Host, row: &deploys::Model) -> Result<()> {
+    check_one(host, row, &row.id).await
+}
+
+/// Looks at all copies that have to run.
+pub(crate) async fn check_wanted(
+    engine: &Engine,
+    host: &dyn Host,
+    row: &deploys::Model,
+) -> Result<()> {
+    check_all(host, row, &copies::wanted(engine, row).await?).await
+}
+
+/// Looks at several copies at the same time.
+pub(crate) async fn check_all(
+    host: &dyn Host,
+    row: &deploys::Model,
+    names: &[String],
+) -> Result<()> {
+    let checks = names.iter().map(async |name| {
+        let result = check_one(host, row, name).await;
+        let Some(copy) = name.strip_prefix(&format!("{}-", row.id)) else { return result };
+        result.map_err(|error| match error {
+            Error::Internal(_) => error,
+            error => Error::conflict(format!("Copy {copy}: {}", error.public_message())),
+        })
+    });
+    join_all(checks).await.into_iter().collect()
+}
+
+async fn check_one(host: &dyn Host, row: &deploys::Model, name: &str) -> Result<()> {
     let settings = AppSettings::read(&row.settings.0)?;
     if settings.reach == Reach::Nobody {
-        return keeps_running(host, &row.id, &settings).await;
+        return keeps_running(host, name, &settings).await;
     }
     let port = super::port(row);
     let end = Instant::now() + Duration::from_secs(settings.health_timeout_seconds.into());
     let mut problem = None;
     loop {
         let gone = || Error::conflict("The container of the new version is gone.");
-        let state = host.state(&row.id).await?.ok_or_else(gone)?;
+        let state = host.state(name).await?.ok_or_else(gone)?;
         let over = Instant::now() >= end;
         if state.out_of_memory || state.restarts >= CRASHES_ALLOWED || (over && crashed(&state)) {
             return Err(explain_crash(host, &state, settings.memory_mb).await);
@@ -73,14 +107,14 @@ pub async fn check(host: &dyn Host, row: &deploys::Model) -> Result<()> {
         let crashes = async {
             loop {
                 sleep(LOOK_EVERY).await;
-                match host.state(&row.id).await {
+                match host.state(name).await {
                     Ok(Some(now)) if now.running && now.restarts == state.restarts => {}
                     _ => return,
                 }
             }
         };
         let asked = tokio::select! {
-            asked = host.run_beside(&row.id, &command) => asked,
+            asked = host.run_beside(name, &command) => asked,
             () = crashes => continue,
         };
         match asked {
@@ -99,14 +133,14 @@ pub async fn check(host: &dyn Host, row: &deploys::Model) -> Result<()> {
     }
 }
 
-async fn keeps_running(host: &dyn Host, id: &str, settings: &AppSettings) -> Result<()> {
+async fn keeps_running(host: &dyn Host, name: &str, settings: &AppSettings) -> Result<()> {
     let wanted = Duration::from_secs(settings.health_timeout_seconds.into());
     let end = Instant::now() + wanted.max(STEADY * 2);
     // Since when, and how often it had crashed by then.
     let mut steady: Option<(Instant, u32)> = None;
     loop {
         let gone = || Error::conflict("The container of the new version is gone.");
-        let state = host.state(id).await?.ok_or_else(gone)?;
+        let state = host.state(name).await?.ok_or_else(gone)?;
         let runs = state.running && !state.restarting;
         steady = steady.filter(|(_, crashes)| runs && *crashes == state.restarts);
         if runs {
@@ -117,7 +151,7 @@ async fn keeps_running(host: &dyn Host, id: &str, settings: &AppSettings) -> Res
         }
         if state.out_of_memory || state.restarts >= CRASHES_ALLOWED || Instant::now() >= end {
             let error = explain_crash(host, &state, settings.memory_mb).await;
-            let ended = host.state(id).await?.is_some_and(|now| now.exit_code == Some(0));
+            let ended = host.state(name).await?.is_some_and(|now| now.exit_code == Some(0));
             return Err(if ended && !state.out_of_memory {
                 Error::conflict(format!(
                     "{} An app without a port must keep running. Use a scheduled job for something \

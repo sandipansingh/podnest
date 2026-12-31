@@ -27,7 +27,7 @@ use self::{
     coolify::{__path_from_coolify, from_coolify},
     dokploy::{__path_from_dokploy, from_dokploy},
 };
-use crate::{Answer, ApiError, AppState, Caller, Routes};
+use crate::{Answer, ApiError, AppState, Caller, Routes, routes::site_rules::SiteRedirect};
 
 /// For a build method that is newer than this code. It does not name the method, because the file or
 /// the server can say anything there, and notes stay in the audit log.
@@ -82,6 +82,8 @@ pub struct ImportedRules {
     pub headers: BTreeMap<String, String>,
     /// How many bytes each page has
     pub pages: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub redirects: Vec<SiteRedirect>,
 }
 
 pub fn routes() -> Routes {

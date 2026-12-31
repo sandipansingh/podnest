@@ -8,7 +8,7 @@ use std::{
 };
 
 use base64::{Engine, prelude::BASE64_STANDARD};
-use podnest_actions::areas::site_rules::{ChangeSiteRules, Login, MAINTENANCE};
+use podnest_actions::areas::site_rules::{ChangeSiteRules, Login, MAINTENANCE, Redirect};
 use podnest_core::Secret;
 use podnest_db::{
     entities::domains,
@@ -67,6 +67,19 @@ impl Shop<'_> {
         self.world.ask("GET", host, path).send().await.unwrap()
     }
 
+    /// Without tidying up the path, as browsers and `reqwest` do. The header of the answer.
+    fn untidy(&self, host: &str, path: &str) -> String {
+        let port = self.world.caddy_at(443).port();
+        let to = format!("{host}:{port}:{}", self.world.caddy_at(443).ip());
+        let ask = std::process::Command::new("curl")
+            .args(["-sSkI", "--http1.1", "-X", "GET", "--noproxy", host, "--resolve", &to])
+            .args(["--request-target", path, &format!("https://{host}:{port}/")])
+            .output()
+            .unwrap();
+        assert!(ask.status.success(), "{ask:?}");
+        String::from_utf8(ask.stdout).unwrap().to_lowercase()
+    }
+
     /// As a browser does when a person opens a page.
     async fn open(&self, method: &str, path: &str) -> (u16, String) {
         let ask = self.world.ask(method, OPEN[0], path);
@@ -114,9 +127,88 @@ fn rules_hold_at_every_address() {
         only_some_addresses_get_in(&shop).await;
         own_headers_are_sent_as_typed(&shop).await;
         people_see_the_own_pages(&shop).await;
+        paths_lead_elsewhere(&shop).await;
         maintenance_hides_the_app(&shop).await;
         an_app_that_is_down_shows_the_own_page(&shop).await;
     });
+}
+
+async fn paths_lead_elsewhere(shop: &Shop<'_>) {
+    let to =
+        |from: &str, to: &str, permanent| Redirect { from: from.into(), to: to.into(), permanent };
+    shop.rules(|rules| {
+        rules.redirects = Some(vec![
+            to("/old", "/new", false),
+            to("/über.uns", "/about?from=old#top", true),
+            to("/part", "/other#top", false),
+            to("/blog/special", "/special", false),
+            to("/blog/*", "https://blog.test/posts/*", true),
+            to("/up/*", "/*", false),
+            to("/all/*", "/one", false),
+            to("/odd", "/{env.PATH}?{file./etc/passwd}={http.request.host}", false),
+        ]);
+    })
+    .await;
+    let odd = "/%7Benv.PATH%7D?{file./etc/passwd}={http.request.host}";
+    for (path, status, wanted) in [
+        ("/old", 307, "/new"),
+        ("/old/", 307, "/new"),
+        ("/old?a=1&b={env.PATH}", 307, "/new?a=1&b={env.PATH}"),
+        ("/%c3%bcber.uns", 308, "/about?from=old#top"),
+        ("/%C3%BCber.uns?a=1", 308, "/about?from=old#top"),
+        ("/part?a=1", 307, "/other?a=1#top"),
+        ("/blog/special", 307, "/special"),
+        ("/blog", 308, "https://blog.test/posts/"),
+        (
+            "/blog/2026/a%20b%2Fc?d=%0d%0aX:1",
+            308,
+            "https://blog.test/posts/2026/a%20b%2Fc?d=%0d%0aX:1",
+        ),
+        ("/up/x/y", 307, "/x/y"),
+        // A browser would take two slashes for the name of another site.
+        ("/up//evil.com/x", 307, "/evil.com/x"),
+        ("/up///evil.com", 307, "/evil.com"),
+        ("/up/%5Cevil.com", 307, "/%5Cevil.com"),
+        ("/all/a/b", 307, "/one"),
+        ("/odd", 307, odd),
+    ] {
+        for host in OPEN {
+            let answer = shop.get(host, path).await;
+            let location = answer.headers().get("location").map(|to| to.to_str().unwrap());
+            assert_eq!((answer.status().as_u16(), location), (status, Some(wanted)), "{path}");
+        }
+    }
+    for path in ["/up/\\evil.com", "/up/\\/evil.com", "/up//\\evil.com", "/up/\t/evil.com"] {
+        let answer = shop.untidy(OPEN[0], path);
+        let to = answer.lines().find_map(|line| line.strip_prefix("location: "));
+        let safe = to.is_none_or(|to| !to[1..].starts_with(['/', '\\', '\t']));
+        assert!(safe && !answer.starts_with("http/1.1 200"), "{path:?} {answer}");
+    }
+    for path in
+        ["/older", "/Old", "/new", "/x/old", "/xber.uns", "/%C3%BCberXuns", "/blogs", "/?/old"]
+    {
+        assert_eq!(shop.get(OPEN[0], path).await.status(), 200, "{path}");
+    }
+    // A form keeps what a person wrote.
+    let sent = shop.world.ask("POST", OPEN[0], "/old").body("a=1").send().await.unwrap();
+    assert_eq!(sent.status(), 307);
+
+    // Neither the password nor the maintenance has a way around it.
+    let login = Login::new("guest", &Secret::from(PASSWORD)).unwrap();
+    shop.rules(|rules| rules.login = Some(Some(login))).await;
+    assert_eq!(shop.get(OPEN[0], "/old").await.status(), 401);
+    shop.rules(|rules| {
+        rules.login = Some(None);
+        rules.maintenance = Some(true);
+    })
+    .await;
+    assert_eq!(shop.get(OPEN[0], "/old").await.status(), 503);
+    shop.rules(|rules| {
+        rules.maintenance = Some(false);
+        rules.redirects = Some(vec![]);
+    })
+    .await;
+    assert_eq!(shop.get(OPEN[0], "/old").await.status(), 200);
 }
 
 async fn a_password_is_needed(shop: &Shop<'_>) {

@@ -3,7 +3,7 @@ import type { AppSettings, SourceSpec } from '../../api/schema'
 import { Field } from '../../ui'
 import { Select, TextArea } from '../../ui/fields'
 import { FieldGroup } from './parts'
-import { ReachChoice } from './Reach'
+import { type Reach, ReachChoice } from './Reach'
 import { BaseImages } from './RegistryChoice'
 import { SaveDatabase } from './SaveDatabase'
 import { type SavedApp, UndoOnErrors } from './UndoOnErrors'
@@ -20,6 +20,7 @@ export const SETTINGS = [
   'health_timeout_seconds',
   'memory_mb',
   'cpu_milli',
+  'copies',
 ]
 
 /** The same for `GitFields` and `DeployWhen`. */
@@ -152,8 +153,42 @@ export function AppFields({ settings = {}, error, builds, teamId, app }: Props) 
           hint="Such as 0.5. Empty means no limit."
           error={error}
         />
+        <Copies saved={settings.copies ?? 1} reach={reach} error={error} />
       </FieldGroup>
     </>
+  )
+}
+
+const SHARED: { [reach in Reach]: string } = {
+  public: 'Visitors are shared between them.',
+  private: 'The other apps are shared between them.',
+  nobody: 'All of them do the same work, which suits a queue that gives each task to one of them.',
+}
+
+function Copies({ saved, reach, error }: { saved: number; reach: Reach; error: unknown }) {
+  const [copies, setCopies] = useState(String(saved))
+  return (
+    <div className="flex flex-col gap-2">
+      <Field
+        label="Copies"
+        name="copies"
+        type="number"
+        required
+        min={1}
+        max={10}
+        value={copies}
+        onChange={(event) => setCopies(event.target.value)}
+        hint={`How many run side by side on each server. ${SHARED[reach]} Each may use the whole memory and processor limit.`}
+        error={error}
+      />
+      {Number(copies) > 1 && (
+        <p className="text-sm text-muted">
+          {reach === 'nobody'
+            ? 'Each copy has its own memory and files. A chat bot needs one copy, or it answers twice.'
+            : 'Each copy has its own memory and files. Keep sign-ins in a database and uploads in S3 storage, or visitors lose them when another copy answers.'}
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -248,7 +283,7 @@ export function DeployWhen({ source, error }: { source: SourceSpec; error: unkno
         name="deploy_on"
         value={on}
         onChange={(event) => setOn(event.target.value)}
-        hint="Needs a connection to the Git host, with its messages switched on."
+        hint={`Needs a connection to the Git host, with its messages switched on.${on === 'push' ? ' A commit with [skip ci] or [skip deploy] in its message is not deployed.' : ''}`}
       >
         <option value="push">New commits on the branch</option>
         <option value="tag">A new tag</option>

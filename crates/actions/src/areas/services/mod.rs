@@ -27,14 +27,19 @@ use serde_json::{Value, json};
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
     areas::{
-        environments::Place, gate, ports, previews::open_copies, projects::move_services,
-        spread::copies_of, teams::limits, volumes::beside_folders,
+        environments::Place,
+        gate, ports,
+        previews::open_copies,
+        projects::move_services,
+        spread::{copies_of, refuse_several},
+        teams::limits,
+        volumes::beside_folders,
     },
     register_action,
 };
 
 pub use docker::{DockerOptions, Ulimit};
-pub use settings::{AppSettings, BaseImage, BuildMethod, BuildPlace, Reach};
+pub use settings::{AppSettings, BaseImage, BuildMethod, BuildPlace, MOST_COPIES, Reach, copies};
 pub use source::SourceSpec;
 
 /// A service with everything around it.
@@ -253,6 +258,9 @@ impl Action for ChangeService {
             if self.settings.contains_key("base_images") {
                 let team_id = &found.place.project.team_id;
                 BaseImage::check_connections(&settings.base_images, tx, team_id).await?;
+            }
+            if copies(&merged) > copies(&found.service.settings.0) {
+                refuse_several(tx, &self.id).await?;
             }
             after["settings"] = json!(self.settings);
             warnings.extend(self.check_reach(tx, &found, settings.reach).await?);

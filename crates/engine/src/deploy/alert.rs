@@ -1,4 +1,4 @@
-//! Tells the team that a deploy failed, once for each. A deploy that a person stopped is no news.
+//! Tells the team how a deploy went, once for each. A deploy that a person stopped is no news.
 
 use podnest_actions::areas::{
     deploys::is_stopped, environments::Place, notifications, services::Found,
@@ -44,6 +44,19 @@ pub(crate) async fn failed(engine: &Engine, tx: &WriteTx, row: &deploys::Model) 
     text.push_str(" The page of the deploy says why.");
     let title = format!("{} did not deploy", service.name);
     say(engine, tx, row, &place, ("deploy.failed", Level::Error, title, text)).await
+}
+
+/// Call this in the transaction that makes a new version live.
+pub(super) async fn worked(
+    engine: &Engine,
+    tx: &WriteTx,
+    row: &deploys::Model,
+    found: &Found,
+) -> Result<()> {
+    let title = format!("{} was deployed", found.service.name);
+    let text = "The new version is live.".to_owned();
+    let what = (notifications::DEPLOY_LIVE, Level::Success, title, text);
+    say(engine, tx, row, &found.place, what).await
 }
 
 /// A message about one deploy. It leaves the server, so nothing that an app printed belongs in it.

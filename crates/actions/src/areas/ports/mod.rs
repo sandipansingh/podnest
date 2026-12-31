@@ -33,7 +33,7 @@ use crate::{
         deploys::restart_later,
         gate,
         moves::is_moving,
-        services::{Found, Reach},
+        services::{Found, Reach, copies},
         site_rules,
     },
     instance_team, register_action,
@@ -260,6 +260,12 @@ impl SetPorts {
             }
         }
         if !ports.is_empty() {
+            if copies(&app.service.settings.0) > 1 {
+                return Err(Error::conflict(
+                    "This app has several copies, and only one program can have a port. Set it to \
+                     one copy in its settings first.",
+                ));
+            }
             // A preview can hold a stranger's code.
             if app.place.environment.kind == EnvironmentKind::Preview {
                 return Err(Error::conflict("A preview cannot have ports of the server."));

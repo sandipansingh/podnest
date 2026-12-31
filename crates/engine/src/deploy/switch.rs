@@ -19,7 +19,7 @@ use podnest_db::{
 use tokio::sync::OwnedMutexGuard;
 
 use super::{
-    deploy_id, log,
+    alert, deploy_id, log,
     ports::follow,
     rollback::{is_stack, wake_to_go_live},
     sleep_later, values,
@@ -121,7 +121,8 @@ async fn save(engine: &Engine, tx: &WriteTx, id: &str, who: Who<'_>) -> Result<(
     let now = engine.cx.clock.now_ms();
     let row = deploys::Entity::find_by_id(id).one(&**tx).await?;
     let row = row.ok_or_else(|| Error::not_found("deploy"))?;
-    let service = Found::find_active(&**tx, &row.service_id).await?.service;
+    let found = Found::find_active(&**tx, &row.service_id).await?;
+    let service = &found.service;
     let ends = who == Who::Automatic && RUNNING.contains(&row.state);
     if !ends && row.state != DeployState::Ready {
         return Err(super::stopped());
@@ -134,13 +135,13 @@ async fn save(engine: &Engine, tx: &WriteTx, id: &str, who: Who<'_>) -> Result<(
     let live = match who {
         Who::Chosen => true,
         Who::Newer => newer,
-        Who::Automatic => newer && !holds(&service, &row),
+        Who::Automatic => newer && !holds(service, &row),
         Who::InsteadOf(other) => {
             service.live_deploy_id.as_deref() == Some(other)
                 && !is_stopped(&**tx, &service.id).await?
         }
     };
-    let mut change = row.into_active_model();
+    let mut change = row.clone().into_active_model();
     if ends {
         change.state = Set(DeployState::Ready);
         change.ready_at = Set(Some(now));
@@ -154,26 +155,29 @@ async fn save(engine: &Engine, tx: &WriteTx, id: &str, who: Who<'_>) -> Result<(
     // A person stopped the app. Only a version that a person chose starts it again: the others come
     // from a push or an AI, and those may not undo a stop.
     if live && who == Who::Automatic && is_stopped(&**tx, &service.id).await? {
-        sleep_later(engine, tx, &service, id, 0).await?;
+        sleep_later(engine, tx, service, id, 0).await?;
     } else if live {
         set_stopped(tx, &service.id, false).await?;
+        if ends {
+            alert::worked(engine, tx, &row, &found).await?;
+        }
     }
     if live && !copies_of(&**tx, &service.id).await?.is_empty() {
         // The other servers may still miss this version.
-        ask(&engine.cx, tx, &service).await?;
+        ask(&engine.cx, tx, service).await?;
     }
     if !live {
-        sleep_later(engine, tx, &service, id, 0).await?;
+        sleep_later(engine, tx, service, id, 0).await?;
     } else if last.as_ref().is_none_or(|last| last.id != id) {
         if let Some(last) = last {
             // It has no visitors who could still wait for an answer, and two chat bots would both
             // write one.
             let grace = if Reach::opens_no_port(&last) { 0 } else { super::sleep::GRACE_MS };
-            sleep_later(engine, tx, &service, &last.id, grace).await?;
+            sleep_later(engine, tx, service, &last.id, grace).await?;
         }
         let mut change: services::ActiveModel = service.clone().into_active_model();
         change.live_deploy_id = Set(Some(id.to_owned()));
         change.update(&**tx).await?;
     }
-    Ok((live, service.server_id))
+    Ok((live, found.service.server_id))
 }

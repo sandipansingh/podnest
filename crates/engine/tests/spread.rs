@@ -597,6 +597,52 @@ fn emptying_the_bin_removes_an_app_from_all_of_its_servers() {
     });
 }
 
+#[test]
+#[ignore = "needs PODNEST_TEST_MORE_DOCKERS"]
+fn each_server_runs_as_many_copies_as_the_app_has() {
+    run(async {
+        let mut world = World::new().await;
+        let folder = tempfile::tempdir().unwrap();
+        let servers = Server::two(&mut world, folder.path()).await;
+        let [b, _] = &servers;
+        let app = world.app("shop").await;
+        app.set("copies", json!(2)).await;
+        app.push_text("hello");
+        let one = app.deploy().await;
+        world.act(Spread::new(&app.id, [&b.id])).await;
+        world.finish().await;
+        let second = format!("{}-2", one.id);
+        assert_eq!((b.runs(&one.id), b.runs(&second)), (Some(true), Some(true)));
+        assert_eq!(seen(&world, &app).await[&b.id].state, State::Running);
+        let say = |name: &str| format!("echo {name} > /app/www/index.html");
+        let every = [("own", &one.id), ("own2", &second)];
+        for (name, container) in every {
+            docker(&["exec", container, "sh", "-c", &say(name)]);
+        }
+        for (name, container) in [("b", &one.id), ("b2", &second)] {
+            b.elsewhere.docker(&["exec", container, "sh", "-c", &say(name)]).unwrap();
+        }
+        until_answers(&app, &["own", "own2", "b", "b2"]).await;
+
+        // Only the one that is gone is made again.
+        b.elsewhere.docker(&["rm", "-f", &second]).unwrap();
+        until_answers(&app, &["own", "own2", "b"]).await;
+        look(&world.engine).await.unwrap();
+        world.finish().await;
+        until_answers(&app, &["own", "own2", "b", "hello"]).await;
+
+        world.act(StopApp { id: app.id.clone() }).await;
+        world.finish().await;
+        assert_eq!((b.runs(&one.id), b.runs(&second)), (Some(false), Some(false)));
+        world.act(Spread::new(&app.id, Vec::<String>::new())).await;
+        world.finish().await;
+        world.team.clock.advance(Duration::from_secs(31));
+        world.finish().await;
+        assert_eq!((b.runs(&one.id), b.runs(&second)), (None, None));
+        assert_eq!(b.images(&app), 0);
+    });
+}
+
 /// Another program may have the same port there, and the page only names the app's own server.
 #[test]
 #[ignore = "needs PODNEST_TEST_MORE_DOCKERS"]
