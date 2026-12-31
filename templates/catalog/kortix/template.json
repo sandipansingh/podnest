@@ -1,7 +1,7 @@
 {
   "slug": "kortix",
   "name": "Kortix",
-  "description": "Kortix is an open source AI Operating System: AI agents that do real work for your team, with your own models and tools. Self-host it on your own server with Dokploy in a few clicks.",
+  "description": "Kortix is an open source AI Operating System: AI agents that do real work for your team, with your own models and tools.",
   "category": "ai",
   "tags": [
     "ai",

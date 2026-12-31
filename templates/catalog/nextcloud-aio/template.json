@@ -1,7 +1,7 @@
 {
   "slug": "nextcloud-aio",
   "name": "Nextcloud",
-  "description": "Nextcloud is a self-hosted file storage and sync platform with powerful collaboration capabilities. It integrates Files, Talk, Groupware, Office, Assistant, and more into a single platform. Self-host it on your own server with Dokploy, which deploys Nextcloud as a Docker Compose service in a few clicks.",
+  "description": "Nextcloud is a self-hosted file storage and sync platform with powerful collaboration capabilities. It integrates Files, Talk, Groupware, Office, Assistant, and more into a single platform.",
   "category": "file-manager",
   "tags": [
     "file-manager",

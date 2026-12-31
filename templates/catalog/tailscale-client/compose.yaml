@@ -2,9 +2,9 @@
 services:
   tailscale-client:
     image: tailscale/tailscale:v1.104.7
-    hostname: ${TS_HOSTNAME:-coolify-ts}
+    hostname: ${TS_HOSTNAME:-podnest}
     environment:
-      TS_HOSTNAME: ${TS_HOSTNAME:-coolify-ts}
+      TS_HOSTNAME: ${TS_HOSTNAME:-podnest}
       TS_AUTHKEY: ${TS_AUTHKEY:?}
       TS_STATE_DIR: ${TS_STATE_DIR:-/var/lib/tailscale}
       TS_USERSPACE: ${TS_USERSPACE:-false}

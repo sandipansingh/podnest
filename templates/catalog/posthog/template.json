@@ -1,7 +1,7 @@
 {
   "slug": "posthog",
   "name": "PostHog",
-  "description": "PostHog is an open-source product analytics platform with feature flags and session replay. Self-host it on your own server with Dokploy, which deploys PostHog as a Docker Compose service in a few clicks.",
+  "description": "PostHog is an open-source product analytics platform with feature flags and session replay.",
   "category": "analytics",
   "tags": [
     "analytics",

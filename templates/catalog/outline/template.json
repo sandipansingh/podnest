@@ -1,7 +1,7 @@
 {
   "slug": "outline",
   "name": "Outline",
-  "description": "Outline is a self-hosted knowledge base for team documentation. Self-host it on your own server with Dokploy, which deploys Outline as a Docker Compose service in a few clicks.",
+  "description": "Outline is a self-hosted knowledge base for team documentation.",
   "category": "documentation",
   "tags": [
     "documentation",

@@ -1,8 +1,12 @@
 {
-  "listed": 956,
-  "from_dokploy": 622,
+  "listed": 951,
+  "from_dokploy": 617,
   "from_coolify": 334,
   "skipped": [
+    {
+      "slug": "3dokploy",
+      "reason": "works only with another platform"
+    },
     {
       "slug": "almog-evolution-api",
       "reason": "almog-evolution-api has to build its image"
@@ -26,6 +30,14 @@
     {
       "slug": "creed",
       "reason": "creed has to build its image"
+    },
+    {
+      "slug": "dokploy-actions-runner",
+      "reason": "works only with another platform"
+    },
+    {
+      "slug": "dokploy-prom-monitoring-extension",
+      "reason": "works only with another platform"
     },
     {
       "slug": "edgedb",
@@ -112,6 +124,10 @@
       "reason": "pocketpress has to build its image"
     },
     {
+      "slug": "pre0-22-5-supabase",
+      "reason": "an old copy of supabase, for an old version of another platform"
+    },
+    {
       "slug": "snapdrop",
       "reason": "hidden by its own project"
     },
@@ -146,6 +162,10 @@
     {
       "slug": "zep",
       "reason": "hidden by its own project"
+    },
+    {
+      "slug": "zeqqat",
+      "reason": "works only with another platform"
     }
   ]
 }

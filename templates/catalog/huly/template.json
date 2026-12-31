@@ -1,7 +1,7 @@
 {
   "slug": "huly",
   "name": "Huly",
-  "description": "Huly is an all-in-one project management platform and an alternative to Linear and Jira. Self-host it on your own server with Dokploy, which deploys Huly as a Docker Compose service in a few clicks.",
+  "description": "Huly is an all-in-one project management platform and an alternative to Linear and Jira.",
   "category": "project-management",
   "tags": [
     "project-management",

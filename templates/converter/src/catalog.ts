@@ -46,6 +46,9 @@ function fixed(template: Template, fix: any): Template {
   return { ...template, ...rest, fixed: true, variables: [...byName.values()], compose: merge(template.compose, compose ?? {}) };
 }
 
+/** Many descriptions end with an advertisement for the platform they were written for. */
+const AD = /\s+(Self-host|Deploy) it\b.*\b(Dokploy|Coolify)\b.*$/s;
+
 /** Whether the services people reach say themselves that they are up. Safe updates depend on it. */
 const healthy = (t: Template) => {
   const services = t.web.length ? t.web.map((r) => r.service) : Object.keys(t.compose.services).slice(0, 1);
@@ -109,6 +112,7 @@ export function build({ dokploy, coolify, out, fixes, commits }: BuildOptions) {
     const other = chosen === c ? d : c;
     let template: Template = { ...chosen, slug };
     if (other) template.also = { collection: other.source.collection, path: other.source.path };
+    if (template.description) template.description = template.description.replace(AD, "");
     if (fix) template = fixed(template, fix);
     listed.push(template);
 

@@ -55,6 +55,9 @@ A fix can hold any of these:
 }
 ```
 
+`name`, `description`, `tags`, `docs` and `files` replace the original ones. No text that people read
+may name the platform a template was written for; a test checks this. The credits stay.
+
 `compose` is merged into the file: objects merge, `null` removes, anything else replaces. `use` picks
 the other collection's version. Change what is wrong in the converter instead, with a test, when many
 templates fail the same way.

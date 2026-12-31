@@ -1,1 +1,19 @@
-{"compose": {"services": {"searxng": {"environment": {"GRANIAN_HOST": "0.0.0.0"}}}}}
+{
+  "compose": {
+    "services": {
+      "searxng": {
+        "environment": {
+          "GRANIAN_HOST": "0.0.0.0",
+          "INSTANCE_NAME": "${INSTANCE_NAME:-SearXNG}"
+        }
+      }
+    }
+  },
+  "variables": [
+    {
+      "name": "INSTANCE_NAME",
+      "make": "input",
+      "value": "SearXNG"
+    }
+  ]
+}
