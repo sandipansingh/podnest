@@ -13,8 +13,9 @@ use crate::{
     Action, ActorKind, Outcome,
     areas::{
         connections::CreateConnection,
+        databases::{CreateDatabase, NewDatabase},
         deploys::{CreateDeploy, open_env},
-        env_vars::{CreateEnvVar, FromStore},
+        env_vars::{ConnectDatabase, CreateEnvVar, DatabasePart, FromStore},
         gate,
         git::Pushed,
         projects::CreateProject,
@@ -242,6 +243,30 @@ async fn a_copy_reads_from_the_same_secret_store() {
         let deploy = deploys::Entity::find_by_id(deploy).one(shop.cx.db.read()).await.unwrap();
         let env = open_env(&shop.cx, &deploy.unwrap()).unwrap();
         assert_eq!(env["KEY"].store, Some(store));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_preview_does_not_get_the_database_of_its_app() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let original = Found::find(shop.cx.db.read(), &shop.app).await.unwrap();
+        let database = CreateDatabase::new(NewDatabase {
+            environment_id: original.place.environment.id,
+            server_id: crate::LOCAL_SERVER.into(),
+            name: "db".into(),
+            engine: "postgres".into(),
+            ..Default::default()
+        });
+        let database = shop.act(database.unwrap()).await.id;
+        let url = [("DATABASE_URL", DatabasePart::Url)];
+        shop.act(ConnectDatabase::new(&shop.app, database, url)).await;
+        shop.env(ScopeType::Service, &shop.app, "OWN", "value").await;
+        shop.hear(&pull(ONE)).await;
+        let copy = shop.one().await.2;
+        let deploy = shop.act(CreateDeploy::new(&copy.id, None)).await.id;
+        assert_eq!(shop.env_of(&deploy).await, pairs(&[("OWN", "value")]));
     })
     .await;
 }

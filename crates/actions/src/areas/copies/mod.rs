@@ -14,7 +14,7 @@ use podnest_db::{
     WriteTx,
     entities::{env_vars, environments, projects, services, volumes},
     kinds::{EnvironmentKind, ScopeType, ServiceKind, VolumeKind},
-    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -365,6 +365,9 @@ impl Action for DuplicateService {
             "environment": place.environment.name,
         });
         let mut warnings = warnings(tx, &[original.service]).await?;
+        if place.environment.id != original.place.environment.id {
+            warnings.extend(databases_stay(tx, &self.service_id).await?);
+        }
         let other = place.environment.id != original.place.environment.id;
         if other && place.project.id == original.place.project.id {
             warnings.extend(shared_vars(tx, &place.project.id).await?);
@@ -411,6 +414,25 @@ fn same_team(from: &Place, to: &Place) -> Result<()> {
         return Err(Error::conflict("Both environments must belong to the same team."));
     }
     Ok(())
+}
+
+/// An app reaches only the databases of its own environment.
+async fn databases_stay(tx: &WriteTx, service_id: &str) -> Result<Option<String>> {
+    let vars = env_vars::Entity::find()
+        .filter(env_vars::Column::ScopeType.eq(ScopeType::Service))
+        .filter(env_vars::Column::ScopeId.eq(service_id))
+        .filter(env_vars::Column::DatabaseId.is_not_null())
+        .order_by_asc(env_vars::Column::Name)
+        .all(&**tx)
+        .await?;
+    let names: Vec<_> = vars.iter().map(|var| &*var.name).collect();
+    Ok((!names.is_empty()).then(|| {
+        format!(
+            "The copy does not get {}, because the database stays in its environment. Connect the \
+             copy to another one.",
+            names.join(", ")
+        )
+    }))
 }
 
 /// Env vars of a project are not copied inside it, so they cannot name what was copied.

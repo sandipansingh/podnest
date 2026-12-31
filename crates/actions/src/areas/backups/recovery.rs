@@ -1,11 +1,11 @@
 //! Whether the owner could get everything back if the server is lost.
 
 use async_trait::async_trait;
-use podnest_core::{Error, Result, new_id};
+use podnest_core::{Clock, Error, OrInternal, Result, SystemClock, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{backup_plans, backup_stores, settings},
-    kinds::StoreKind,
+    entities::{backup_plans, backup_stores, backups, settings},
+    kinds::{BackupState, StoreKind},
     sea_orm::{
         ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
         sea_query::OnConflict,
@@ -15,7 +15,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::team_target;
+use super::{is_own, team_target};
 use crate::{Action, Change, Cx, Risk, Target, Undo, instance_team, mark, register_action};
 
 const SETTING: &str = "backups.recovery_file";
@@ -58,28 +58,76 @@ impl Action for RecoveryFileMade {
             "settings_mark": self.settings_mark,
             "made_at": cx.clock.now_ms(),
         });
-        settings::Entity::insert(settings::ActiveModel {
-            id: Set(new_id("set")),
-            key: Set(SETTING.to_owned()),
-            value: Set(Some(Json(value))),
-            ..Default::default()
-        })
-        .on_conflict(
-            OnConflict::column(settings::Column::Key)
-                .update_column(settings::Column::Value)
-                .to_owned(),
-        )
-        .exec_without_returning(&**tx)
-        .await?;
+        save(tx, SETTING, value).await?;
         let reason = "A recovery file that was printed cannot be taken back.".to_owned();
         Ok(((), Undo::Impossible { reason }))
     }
 }
 
+/// The backup whose data a service got last.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Held {
+    pub backup_id: String,
+    pub at: i64,
+}
+
+fn held_key(service_id: &str) -> String {
+    format!("backups.held:{service_id}")
+}
+
+/// Remembers which data a service holds after a restore. Without it, the newest backup would be the
+/// copy from right before, with just the data that somebody did not want any more.
+pub async fn hold_data(tx: &WriteTx, service_id: &str, backup_id: &str) -> Result<()> {
+    // The time that new IDs have too, because it is compared with those of backups.
+    let held = Held { backup_id: backup_id.to_owned(), at: SystemClock.now_ms() };
+    save(tx, &held_key(service_id), json!(held)).await
+}
+
+pub async fn held_data(db: &impl ConnectionTrait, service_id: &str) -> Result<Option<Held>> {
+    let key = settings::Column::Key.eq(held_key(service_id));
+    let saved = settings::Entity::find().filter(key).one(db).await?;
+    let Some(Json(held)) = saved.and_then(|row| row.value) else { return Ok(None) };
+    serde_json::from_value(held).map(Some).internal()
+}
+
+/// The same for all services, with their IDs.
+pub async fn all_held_data(db: &impl ConnectionTrait) -> Result<Vec<(String, Held)>> {
+    let start = held_key("");
+    let saved = settings::Entity::find().filter(settings::Column::Key.starts_with(&start));
+    let held = saved.all(db).await?.into_iter().filter_map(|row| {
+        let (id, Json(held)) = (row.key.strip_prefix(&start)?.to_owned(), row.value?);
+        Some(serde_json::from_value(held).map(|held| (id, held)).internal())
+    });
+    held.collect()
+}
+
+pub(super) async fn forget_data(tx: &WriteTx, service_ids: &[String]) -> Result<()> {
+    settings::Entity::delete_many()
+        .filter(settings::Column::Key.is_in(service_ids.iter().map(|id| held_key(id))))
+        .exec(&**tx)
+        .await?;
+    Ok(())
+}
+
+async fn save(tx: &WriteTx, key: &str, value: serde_json::Value) -> Result<()> {
+    settings::Entity::insert(settings::ActiveModel {
+        id: Set(new_id("set")),
+        key: Set(key.to_owned()),
+        value: Set(Some(Json(value))),
+        ..Default::default()
+    })
+    .on_conflict(
+        OnConflict::column(settings::Column::Key).update_column(settings::Column::Value).to_owned(),
+    )
+    .exec_without_returning(&**tx)
+    .await?;
+    Ok(())
+}
+
 /// What is still missing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Recovery {
-    /// Podnest itself is not backed up to a place outside the server.
+    /// No backup of Podnest itself is in a place outside the server, or no plan makes new ones.
     NoBackup,
     NoFile,
     /// The place has changed since the file was made.
@@ -95,8 +143,18 @@ pub async fn recovery(db: &impl ConnectionTrait) -> Result<Recovery> {
         .filter(backup_plans::Column::Enabled.eq(true))
         .all(db)
         .await?;
+    // A plan alone brings nothing back.
+    let made = backups::Entity::find()
+        .filter(backups::Column::State.eq(BackupState::Done))
+        .filter(backups::Column::ServiceId.is_null())
+        .filter(backups::Column::StoreId.is_in(plans.into_iter().map(|plan| plan.store_id)))
+        .all(db)
+        .await?;
     let places = backup_stores::Entity::find()
-        .filter(backup_stores::Column::Id.is_in(plans.into_iter().map(|plan| plan.store_id)))
+        .filter(
+            backup_stores::Column::Id
+                .is_in(made.into_iter().filter(is_own).map(|row| row.store_id)),
+        )
         .filter(backup_stores::Column::Kind.ne(StoreKind::Local))
         .all(db)
         .await?;

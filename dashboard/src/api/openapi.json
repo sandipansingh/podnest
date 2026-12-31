@@ -751,6 +751,22 @@
         ],
         "type": "object"
       },
+      "BackupStoreCheck": {
+        "properties": {
+          "finished": {
+            "description": "`false` if the place has not answered after 15 seconds",
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "finished"
+        ],
+        "type": "object"
+      },
       "BackupStoreField": {
         "properties": {
           "name": {
@@ -1214,6 +1230,39 @@
             "required": [
               "text",
               "steps"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
+      "Changed_BackupStoreCheck": {
+        "allOf": [
+          {
+            "properties": {
+              "finished": {
+                "description": "`false` if the place has not answered after 15 seconds",
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "finished"
             ],
             "type": "object"
           },
@@ -2236,6 +2285,30 @@
         ],
         "type": "object"
       },
+      "ConnectedApp": {
+        "description": "An app that gets env vars from a database",
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "env_vars": {
+            "description": "The names of its env vars",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "service_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service_id",
+          "app",
+          "env_vars"
+        ],
+        "type": "object"
+      },
       "Connection": {
         "properties": {
           "id": {
@@ -2648,6 +2721,13 @@
       },
       "DatabaseConnection": {
         "properties": {
+          "apps": {
+            "description": "The apps that are connected to it. Empty if you may not read env vars",
+            "items": {
+              "$ref": "#/components/schemas/ConnectedApp"
+            },
+            "type": "array"
+          },
           "certificate": {
             "description": "With this file, a program can check that it talks to this database, such as with\n`sslmode=verify-ca` and `sslrootcert` for PostgreSQL. Empty if it is closed, or open without\nTLS",
             "type": [
@@ -2715,6 +2795,13 @@
               "null"
             ]
           },
+          "variables": {
+            "description": "The env vars that an app can get from it, each with the name that most programs look for. The\nwhole address comes first. Empty for a file",
+            "items": {
+              "$ref": "#/components/schemas/DatabaseVariable"
+            },
+            "type": "array"
+          },
           "version": {
             "type": "string"
           }
@@ -2728,7 +2815,9 @@
           "tls_only",
           "url_without_password",
           "is_file",
-          "folders"
+          "folders",
+          "variables",
+          "apps"
         ],
         "type": "object"
       },
@@ -2797,6 +2886,18 @@
         ],
         "type": "object"
       },
+      "DatabasePart": {
+        "description": "A part of what an app needs to connect to a database.",
+        "enum": [
+          "url",
+          "host",
+          "port",
+          "username",
+          "password",
+          "name"
+        ],
+        "type": "string"
+      },
       "DatabaseState": {
         "description": "How a database is",
         "enum": [
@@ -2807,6 +2908,22 @@
           "failed"
         ],
         "type": "string"
+      },
+      "DatabaseVariable": {
+        "description": "An env var that an app gets from a database",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "part": {
+            "$ref": "#/components/schemas/DatabasePart"
+          }
+        },
+        "required": [
+          "name",
+          "part"
+        ],
+        "type": "object"
       },
       "Deploy": {
         "properties": {
@@ -3570,6 +3687,17 @@
               "null"
             ]
           },
+          "database": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FromDatabase",
+                "description": "The same, from a database"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "secret": {
             "type": [
               "boolean",
@@ -4162,6 +4290,17 @@
           "build_time": {
             "type": "boolean"
           },
+          "database": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FromDatabase",
+                "description": "Where the value is, if it comes from a database"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "type": "string"
           },
@@ -4734,6 +4873,23 @@
         },
         "required": [
           "available"
+        ],
+        "type": "object"
+      },
+      "FromDatabase": {
+        "description": "A part of the address of a database in the app's environment. Podnest reads it there at each\ndeploy",
+        "properties": {
+          "database_id": {
+            "description": "The ID of the database's service",
+            "type": "string"
+          },
+          "part": {
+            "$ref": "#/components/schemas/DatabasePart"
+          }
+        },
+        "required": [
+          "database_id",
+          "part"
         ],
         "type": "object"
       },
@@ -6033,6 +6189,35 @@
         ],
         "type": "object"
       },
+      "NewAppConnection": {
+        "properties": {
+          "build_time": {
+            "description": "Whether its builds get them too. Off by default. The builds of a Compose project always do",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "service_id": {
+            "description": "The app or Compose project. It must be in the same environment and on the same server",
+            "type": "string"
+          },
+          "variables": {
+            "description": "The whole address under the usual name by default, such as `DATABASE_URL`",
+            "items": {
+              "$ref": "#/components/schemas/DatabaseVariable"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "service_id"
+        ],
+        "type": "object"
+      },
       "NewAssistant": {
         "additionalProperties": false,
         "properties": {
@@ -6556,10 +6741,21 @@
       "NewEnvVar": {
         "properties": {
           "build_time": {
-            "description": "On by default",
+            "description": "On by default, but not from a database. The builds of a Compose project get all of them",
             "type": [
               "boolean",
               "null"
+            ]
+          },
+          "database": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FromDatabase",
+                "description": "For a part of the address of a database in the same environment, which is read at each deploy.\nOnly for the service itself. Takes the permission to change the database"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "name": {
@@ -6577,7 +6773,7 @@
             ]
           },
           "secret": {
-            "description": "On by default",
+            "description": "On by default. From a database, only the address and the password are secret",
             "type": [
               "boolean",
               "null"
@@ -6595,7 +6791,7 @@
             ]
           },
           "value": {
-            "description": "Left out if it comes from a store",
+            "description": "Left out if it comes from a store or a database",
             "type": [
               "string",
               "null"
@@ -8717,6 +8913,17 @@
               "properties": {
                 "build_time": {
                   "type": "boolean"
+                },
+                "database": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/FromDatabase",
+                      "description": "Where the value is, if it comes from a database"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "id": {
                   "type": "string"
@@ -16296,6 +16503,89 @@
         "x-podnest-permission": "backups.update"
       }
     },
+    "/backup-stores/{id}/check": {
+      "post": {
+        "description": "Writes a small file there, reads it and removes it. If that does not work, the error says why.",
+        "operationId": "check_backup_store",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_BackupStoreCheck"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Try a place for backups",
+        "x-podnest-action": "backups.stores.check",
+        "x-podnest-permission": "backups.update"
+      }
+    },
     "/backups": {
       "get": {
         "operationId": "list_backups",
@@ -18323,6 +18613,191 @@
           }
         },
         "summary": "The kinds of databases you can create"
+      }
+    },
+    "/databases/{id}/apps": {
+      "post": {
+        "description": "The app gets the address and the password as env vars with its next deploy, without anybody\ncopying them. After a change of the password, the next deploy or restart uses the new one. Takes\nthe permission to change the database, and to add env vars to the app.",
+        "operationId": "connect_database",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAppConnection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Connect an app to a database",
+        "x-podnest-action": "env_vars.connect_database",
+        "x-podnest-permission": "env_vars.create"
+      }
+    },
+    "/databases/{id}/apps/{item}": {
+      "delete": {
+        "description": "Deletes all env vars that the app has from it. The app keeps the connection until its next deploy.",
+        "operationId": "disconnect_database",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The app's ID",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Take a database away from an app",
+        "x-podnest-action": "env_vars.disconnect_database",
+        "x-podnest-permission": "env_vars.delete"
       }
     },
     "/databases/{id}/backup-from-file": {

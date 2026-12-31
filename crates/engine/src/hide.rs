@@ -14,7 +14,7 @@ use crate::deploy::{DEPLOY, SERVICE};
 
 /// After an error, the lines of this container must not be shown.
 ///
-/// The values of a deploy never change. The password of a database can, so ask again for it.
+/// They can change whenever the container starts again, so ask again for each new one.
 pub async fn of_container(cx: &Cx, labels: &BTreeMap<String, String>) -> Result<Hidden> {
     match (labels.get(DEPLOY), labels.get(SERVICE)) {
         (Some(deploy), _) => hidden_of_deploy(cx, deploy).await,

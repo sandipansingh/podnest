@@ -33,7 +33,7 @@ use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
         backups::{refuse_while_going_back, warn_of_new_structure},
-        env_vars::{FromStore, open},
+        env_vars::{FromDatabase, FromStore, open},
         previews,
         services::{Found, SourceSpec},
         teams::limits,
@@ -67,6 +67,10 @@ pub struct EnvValue {
     /// Where `engine` still has to read the value, before anything uses it. Until then it is empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store: Option<FromStore>,
+    /// Which part of a database's address it is. It stays there after `engine` has read the value,
+    /// which it does again whenever it starts this version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database: Option<FromDatabase>,
 }
 
 fn yes() -> bool {
@@ -562,7 +566,8 @@ async fn current_env(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<DeployEnv> 
     // First, so that what a person sets wins.
     if let Some(number) = previews::number_of(&**tx, &found.service.environment_id).await? {
         let value = number.to_string().into();
-        let value = EnvValue { value, build_time: true, secret: false, store: None };
+        let value =
+            EnvValue { value, build_time: true, secret: false, store: None, database: None };
         env.insert(previews::NUMBER.to_owned(), value);
     }
     let fork = previews::is_fork(&**tx, &found.service.id).await?;
@@ -585,11 +590,18 @@ async fn current_env(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<DeployEnv> 
             {
                 value = swap.apply(&var.name, value.expose()).into();
             }
+            let mut database = FromDatabase::of(&var);
+            if let (Some(from), Some(swap)) = (&mut database, &swap)
+                && let Some(own) = swap.own_instead_of(&from.database_id)
+            {
+                from.database_id = own;
+            }
             let value = EnvValue {
                 value,
                 build_time: var.build_time,
                 secret: var.secret,
                 store: FromStore::of(&var),
+                database,
             };
             env.insert(var.name, value);
         }

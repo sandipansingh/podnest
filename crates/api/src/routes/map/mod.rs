@@ -270,8 +270,11 @@ async fn links(
     let mut by_scope: HashMap<&str, Vec<(&str, BTreeSet<String>)>> = HashMap::new();
     for var in &vars {
         // One that cannot be opened links nothing, but still hides a farther one of its name.
-        let hosts = open(&state.cx, var)
-            .map(|value| value.map(|value| hosts::hosts(&var.name, value.expose())));
+        let hosts = match rows.iter().find(|row| Some(&row.id) == var.database_id.as_ref()) {
+            Some(database) => Ok(Some(BTreeSet::from([database.slug.clone()]))),
+            None => open(&state.cx, var)
+                .map(|value| value.map(|value| hosts::hosts(&var.name, value.expose()))),
+        };
         by_scope
             .entry(&var.scope_id)
             .or_default()
