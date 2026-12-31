@@ -237,7 +237,7 @@ async fn nothing_goes_while_a_service_moves_goes_back_or_updates() {
         shop.versions(&template, 4).await;
         assert_eq!(shop.spare(&template, 1).await, [1, 2]);
         let mut row = shop.row(&template).await;
-        row.settings.0["update"] = json!({ "deploy_id": all[0], "over": false });
+        row.settings.0["update"] = json!({ "deploy_id": all[0], "version": "1", "volumes": [] });
         let settings = row.settings.clone();
         let mut change = row.into_active_model();
         change.settings = Set(settings);
