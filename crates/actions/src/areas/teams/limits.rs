@@ -3,15 +3,17 @@
 //! The limit of a whole team is set by the owner of the install, so a team cannot raise its own.
 //! The limits inside a team are set by that team's Owner.
 
+use std::collections::HashMap;
+
 use async_trait::async_trait;
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{environments, limits, projects, services, teams},
-    kinds::ScopeType,
+    entities::{deploys, environments, jobs, limits, projects, service_servers, services, teams},
+    kinds::{JobState, ScopeType},
     sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
-        QuerySelect, QueryTrait,
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, IntoActiveModel,
+        QueryFilter, QuerySelect, QueryTrait,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -19,7 +21,12 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::{env_vars::scope_target, environments::Place, services::AppSettings},
+    areas::{
+        deploys::{RUNNING, switch_group},
+        env_vars::scope_target,
+        environments::Place,
+        services::AppSettings,
+    },
     instance_team, register_action,
 };
 
@@ -302,6 +309,83 @@ pub fn grows(old: &Value, new: &Value) -> bool {
 /// memory or processor. When it fails, the whole change is taken back. Do not call it when a
 /// service gets smaller, so that people can always go below a limit that was lowered.
 pub async fn hold(tx: &WriteTx, environment_id: &str, service_id: Option<&str>) -> Result<()> {
+    hold_all(tx, environment_id, service_id, None).await
+}
+
+/// The same before an earlier version of a service runs again, which may be larger than the one
+/// that runs now.
+pub async fn hold_version(
+    tx: &WriteTx,
+    service: &services::Model,
+    version: &deploys::Model,
+) -> Result<()> {
+    let live = match &service.live_deploy_id {
+        Some(id) => deploys::Entity::find_by_id(id).one(&**tx).await?,
+        None => None,
+    };
+    let now = live.map_or_else(|| service.settings.0.clone(), |live| live.settings.0);
+    if !grows(&now, &version.settings.0) {
+        return Ok(());
+    }
+    hold_all(tx, &service.environment_id, Some(&service.id), Some(version)).await
+}
+
+/// What each service was deployed with, for every version that runs or is about to: the live one,
+/// those that are still built, and one that `engine` was asked to go to. By the ID of the service.
+async fn versions(
+    tx: &WriteTx,
+    services: &[services::Model],
+) -> Result<HashMap<String, Vec<Value>>> {
+    let mut found: HashMap<String, Vec<Value>> = HashMap::new();
+    // A database takes only so many values in one question.
+    for some in services.chunks(500) {
+        let open = jobs::Entity::find()
+            .filter(jobs::Column::GroupKey.is_in(some.iter().map(|one| switch_group(&one.id))))
+            .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));
+        let chosen: Vec<String> = open
+            .all(&**tx)
+            .await?
+            .iter()
+            .filter_map(|job| job.payload.0["deploy_id"].as_str().map(str::to_owned))
+            .collect();
+        let live = some.iter().filter_map(|one| one.live_deploy_id.clone());
+        let ids: Vec<String> = live.chain(chosen).collect();
+        let building = Condition::all()
+            .add(deploys::Column::ServiceId.is_in(some.iter().map(|one| &one.id)))
+            .add(deploys::Column::State.is_in(RUNNING));
+        let rows = deploys::Entity::find()
+            .filter(Condition::any().add(deploys::Column::Id.is_in(ids)).add(building));
+        for row in rows.all(&**tx).await? {
+            found.entry(row.service_id).or_default().push(row.settings.0);
+        }
+    }
+    Ok(found)
+}
+
+/// How many copies of each service run on other servers, besides the one on its own.
+async fn copies(tx: &WriteTx, services: &[services::Model]) -> Result<HashMap<String, i64>> {
+    let mut found = HashMap::new();
+    for some in services.chunks(500) {
+        let rows = service_servers::Entity::find()
+            .filter(service_servers::Column::ServiceId.is_in(some.iter().map(|one| &one.id)));
+        for row in rows.all(&**tx).await? {
+            *found.entry(row.service_id).or_default() += row.replicas;
+        }
+    }
+    Ok(found)
+}
+
+/// Without a processor limit, there is nothing larger.
+fn larger(one: (i64, Option<i64>), other: (i64, Option<i64>)) -> (i64, Option<i64>) {
+    (one.0.max(other.0), one.1.zip(other.1).map(|(one, other)| one.max(other)))
+}
+
+async fn hold_all(
+    tx: &WriteTx,
+    environment_id: &str,
+    service_id: Option<&str>,
+    version: Option<&deploys::Model>,
+) -> Result<()> {
     let place = Place::find(&**tx, environment_id).await?;
     let mut scopes = vec![
         (ScopeType::Team, "team", place.project.team_id.as_str()),
@@ -320,7 +404,19 @@ pub async fn hold(tx: &WriteTx, environment_id: &str, service_id: Option<&str>) 
         {
             return over(format!("{most} services"));
         }
-        let amounts = services.iter().map(|service| amounts(&service.settings.0));
+        // New settings only count from the next deploy on. A version keeps those it was started with,
+        // also when they are changed while it is still built.
+        let versions = versions(tx, &services).await?;
+        let copies = copies(tx, &services).await?;
+        let amounts = services.iter().map(|service| {
+            let version = version.filter(|version| version.service_id == service.id);
+            let runs = versions.get(&service.id).into_iter().flatten();
+            let runs = runs.chain(version.map(|version| &version.settings.0));
+            let (memory, cpu) = runs.map(amounts).fold(amounts(&service.settings.0), larger);
+            // Each copy may use as much as the first one.
+            let times = copies.get(&service.id).map_or(1, |copies| copies.saturating_add(1));
+            (memory.saturating_mul(times), cpu.map(|cpu| cpu.saturating_mul(times)))
+        });
         if let Some(most) = limit.memory_mb {
             let used = amounts.clone().map(|(memory, _)| memory).fold(0, i64::saturating_add);
             if used > most {
@@ -332,7 +428,7 @@ pub async fn hold(tx: &WriteTx, environment_id: &str, service_id: Option<&str>) 
             let Some(used) = used else {
                 return Err(Error::conflict(format!(
                     "This {word} has a processor limit, so each service in it needs its own \
-                     cpu_milli."
+                     cpu_milli, also the version of it that runs now."
                 )));
             };
             if used.into_iter().fold(0, i64::saturating_add) > most {

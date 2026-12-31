@@ -31,7 +31,8 @@ use podnest_db::{
     entities::{domains, servers, services},
     queue::JobKind,
     sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
+        IntoActiveModel, QueryFilter,
     },
 };
 use tokio::{
@@ -41,10 +42,13 @@ use tokio::{
 };
 
 pub use dns::{Dns, Silent};
+pub(crate) use place::cloudflare;
 
 use crate::{
     Engine,
-    routes::{HERE, Tls},
+    routes::{Certificate, HERE, Site, Tls},
+    site_rules::certificates,
+    sites,
     work::{Every, Handler},
 };
 
@@ -182,6 +186,22 @@ async fn remove_unproven(engine: &Engine, rows: &[domains::Model]) -> Result<()>
     Ok(())
 }
 
+/// Of the sites with a domain of their own, those whose DNS leads to Cloudflare and nowhere else.
+pub(crate) async fn behind_cloudflare(
+    db: &DatabaseConnection,
+    sites: &[Site],
+) -> Result<Vec<String>> {
+    let hosts = sites.iter().map(|site| &*site.host);
+    let rows = domains::Entity::find()
+        .filter(domains::Column::Host.is_in(hosts))
+        .filter(domains::Column::Status.eq(ACTIVE))
+        .all(db)
+        .await?;
+    let checks = checks(db, rows.iter().map(|row| &*row.id)).await?;
+    let is_behind = |id: &str| checks.get(id).is_some_and(|check| check.cloudflare);
+    Ok(rows.into_iter().filter(|row| is_behind(&row.id)).map(|row| row.host).collect())
+}
+
 /// How long to wait before the next look. Somebody waits in the first minutes.
 fn pause(row: &domains::Model, check: &Check, now: i64) -> i64 {
     let since = if row.status == ACTIVE { check.active_since } else { created_at_ms(&row.id) };
@@ -202,6 +222,8 @@ struct Server<'a> {
     addresses: Vec<IpAddr>,
     /// Empty if no certificates are needed.
     certificates: Option<HashSet<String>>,
+    /// The ones that people brought and that Caddy gets.
+    own: Vec<Certificate>,
     /// Visitors come through Cloudflare's tunnel.
     tunnel: bool,
     /// Then a team has to show that a name is its own.
@@ -233,12 +255,15 @@ impl<'a> Server<'a> {
             },
         };
         let tls = engine.tls(id).await?;
-        let certificates = match tls {
-            // A tunnel that is not ready yet changes nothing about them.
-            Tls::Public { .. } | Tls::Internal | Tls::TunnelAway(_) => {
-                Some(caddy.certificates().await?)
+        let (certificates, own) = match tls {
+            Tls::Public { .. } | Tls::Internal => {
+                let mut own = certificates::of(engine, &sites::of(engine, id).await?).await?;
+                if let Some(refused) = engine.refused.lock().await.get(id) {
+                    own.retain(|own| !refused.contains(&own.id));
+                }
+                (Some(caddy.certificates().await?), own)
             }
-            Tls::Tunnel { .. } | Tls::Off => None,
+            Tls::Tunnel { .. } | Tls::Off => (None, Vec::new()),
         };
         Ok(Self {
             engine,
@@ -246,12 +271,13 @@ impl<'a> Server<'a> {
             // Behind Cloudflare's proxy, the DNS does not say where the server is.
             addresses: addresses.into_iter().filter(|ip| !place::is_cloudflare(*ip)).collect(),
             certificates,
+            own,
             tunnel: matches!(tls, Tls::Tunnel { .. }),
             several_teams,
         })
     }
 
-    /// Looks at one domain and saves what it finds. Returns whether visitors may come in now.
+    /// Looks at one domain and saves what it finds. Returns whether Caddy has to know.
     async fn check(&self, row: domains::Model, shown: bool, before: Check) -> Result<bool> {
         let (host, now) = (&*row.host, self.engine.cx.clock.now_ms());
         let team = if self.several_teams && row.status == WAITING {
@@ -281,7 +307,9 @@ impl<'a> Server<'a> {
             ));
         }
         let active = (right && proven) || row.status == ACTIVE;
-        let ready = active && self.certificates.as_ref().is_none_or(|names| covers(names, host));
+        let brought = self.own.iter().any(|own| own.facts.covers(host));
+        let ready = active
+            && (brought || self.certificates.as_ref().is_none_or(|names| covers(names, host)));
         // Caddy only asks for certificates of names that lead somewhere.
         let since = if shown { before.active_since.unwrap_or(now) } else { now };
         if active && !ready && problem.is_none() {
@@ -306,7 +334,26 @@ impl<'a> Server<'a> {
                 None
             };
         }
+        let chosen = row.certificate_id.as_ref().filter(|_| self.certificates.is_some());
+        // Before it is active, Caddy gets no certificate for it.
+        let unused = row.status == ACTIVE
+            && chosen.is_some_and(|id| self.own.iter().all(|own| own.id != *id));
+        if problem.is_none() && shown && unused {
+            problem = Some(format!(
+                "Podnest does not use the certificate that you chose for {host}. It ended or \
+                 ends in a few hours, it is also for an address that belongs to another team here, \
+                 or it cannot be read. Podnest gets one by itself instead. Choose another \
+                 certificate, or replace this one."
+            ));
+        }
+        let cloudflare = if seen.silent {
+            before.cloudflare
+        } else {
+            !seen.leads.is_empty() && seen.leads.iter().all(|(ip, _)| place::is_cloudflare(*ip))
+        };
+        let changed = row.status == ACTIVE && cloudflare != before.cloudflare;
         let check = Check {
+            cloudflare,
             record: self.record(host),
             unproven_since: proof.as_ref().map(|_| before.unproven_since.unwrap_or(now)),
             proof: proof.map(|(name, value)| format!("TXT {name} {value}")),
@@ -315,7 +362,9 @@ impl<'a> Server<'a> {
             active_since: active.then_some(since),
             checked_at: now,
         };
-        self.save(&row, active, check).await
+        let new = self.save(&row, active, check).await?;
+        // Caddy may still have the one that ends. It ignores a config that changes nothing.
+        Ok(new || changed || unused)
     }
 
     async fn see(&self, host: &str) -> Seen {

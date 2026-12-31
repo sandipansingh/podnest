@@ -77,7 +77,8 @@ impl Browser {
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        panic!("it is still not {state}");
+        let service = self.ask(&format!("GET /services/{id}"), Value::Null).await;
+        panic!("it is still not {state}: {service}");
     }
 }
 

@@ -23,6 +23,13 @@ const ASK_EVERY: Duration = Duration::from_millis(500);
 const STILL_SAVED: &str = "The data from right before is still saved as a backup, so restore that \
                            one.";
 
+/// A restore that did not work.
+pub struct Failed {
+    pub error: Error,
+    /// Whether the database holds what it held before the restore.
+    pub kept: bool,
+}
+
 impl Backups<'_> {
     /// Replaces the data of a database with that of a backup.
     ///
@@ -39,15 +46,32 @@ impl Backups<'_> {
         again: bool,
         stop: &CancellationToken,
     ) -> Result<()> {
-        let row = self.find(backup_id).await?;
-        let service_id = row.service_id.as_deref().ok_or_else(|| Error::not_found("database"))?;
+        self.try_restore(backup_id, before_id, again, stop).await.map_err(|failed| failed.error)
+    }
+
+    /// Like `restore`. If it fails, it says what became of the data.
+    pub async fn try_restore(
+        &self,
+        backup_id: &str,
+        before_id: Option<&str>,
+        again: bool,
+        stop: &CancellationToken,
+    ) -> std::result::Result<(), Failed> {
+        // Before this try has done anything.
+        let early = |error| Failed { error, kept: !again };
+        let row = self.find(backup_id).await.map_err(early)?;
+        let missing = || early(Error::not_found("database"));
+        let service_id = row.service_id.as_deref().ok_or_else(missing)?;
         let half = match before_id {
-            Some(id) => self.find(id).await?.state == BackupState::Done,
+            Some(id) => self.find(id).await.map_err(early)?.state == BackupState::Done,
             None => again,
         };
         let prepared = tokio::select! {
             prepared = self.prepare(&row, before_id, stop) => prepared,
-            () = stop.cancelled() => return Err(Error::conflict("The restore was stopped.")),
+            () = stop.cancelled() => {
+                let error = Error::conflict("The restore was stopped.");
+                return Err(Failed { error, kept: !half });
+            }
         };
         // From here on it is not stopped halfway, because that is worse than any end. A repair must
         // not touch the container either, which may stop on purpose.
@@ -60,28 +84,31 @@ impl Backups<'_> {
             Err(error) if half => error,
             Err(error) => {
                 let reason = sentence(&error);
-                return Err(Error::conflict(format!("{reason} So nothing was changed.")));
+                let error = Error::conflict(format!("{reason} So nothing was changed."));
+                return Err(Failed { error, kept: true });
             }
         };
+        let mut kept = false;
         let end = match before_id {
             None => "The data from before was not saved, and the database may now hold only a \
                      part of the data."
                 .to_owned(),
             Some(before_id) => match self.load(service_id, before_id).await {
-                Ok(()) => "The database has its data from right before again.".to_owned(),
+                Ok(()) => {
+                    kept = true;
+                    "The database has its data from right before again.".to_owned()
+                }
                 Err(error) => format!(
                     "Putting the data from right before back failed too: {} {STILL_SAVED}",
                     sentence(&error)
                 ),
             },
         };
-        Err(Error::conflict(format!(
-            "The backup could not be restored: {} {end}",
-            sentence(&error)
-        )))
+        let error = format!("The backup could not be restored: {} {end}", sentence(&error));
+        Err(Failed { error: Error::conflict(error), kept })
     }
 
-    async fn load(&self, service_id: &str, backup_id: &str) -> Result<()> {
+    pub(super) async fn load(&self, service_id: &str, backup_id: &str) -> Result<()> {
         self.source(service_id).await?.load(self.read(backup_id).await?).await
     }
 
@@ -145,11 +172,12 @@ impl Source {
         first.truncate(count);
         let data = tokio::io::AsyncReadExt::chain(std::io::Cursor::new(first), data);
         let command = engine.restore(spec);
-        let mut output = self.host.exec_stream(&spec.name, &command, Some(Box::pin(data))).await?;
+        let mut output =
+            self.host.exec_stream_with(&spec.name, &command, Some(Box::pin(data))).await?;
         let failed = |error: std::io::Error| Error::conflict(self.clean(&error.to_string()));
         copy(&mut output, &mut sink()).await.map_err(failed)?;
         self.wait().await?;
-        let out = self.host.exec(&spec.name, &engine.check(spec)).await?;
+        let out = self.host.exec_with(&spec.name, &engine.check(spec)).await?;
         if out.exit_code != 0 {
             let reason = self.clean(&String::from_utf8_lossy(&out.err));
             return Err(Error::conflict(format!("The data cannot be read afterwards: {reason}")));
@@ -163,7 +191,7 @@ impl Source {
         let ready = self.database.engine.ready(spec);
         loop {
             // It may be between two starts, so an error here only means "not yet".
-            if self.host.exec(&spec.name, &ready).await.is_ok_and(|out| out.exit_code == 0) {
+            if self.host.exec_with(&spec.name, &ready).await.is_ok_and(|out| out.exit_code == 0) {
                 return Ok(());
             }
             if start.elapsed() >= PATIENCE {
@@ -175,7 +203,7 @@ impl Source {
 }
 
 /// So that another sentence can follow.
-fn sentence(error: &Error) -> String {
+pub(super) fn sentence(error: &Error) -> String {
     let text = error.public_message();
     let text = text.trim();
     if text.ends_with(['.', '!', '?']) { text.to_owned() } else { format!("{text}.") }

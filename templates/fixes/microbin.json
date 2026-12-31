@@ -1,0 +1,20 @@
+{
+  "variables": [
+    {
+      "name": "MICROBIN_AUTH_PASSWORD",
+      "value": "${admin_password}"
+    }
+  ],
+  "compose": {
+    "services": {
+      "microbin": {
+        "environment": {
+          "MICROBIN_AUTH_USERNAME": "${MICROBIN_AUTH_USERNAME}",
+          "MICROBIN_AUTH_PASSWORD": "${MICROBIN_AUTH_PASSWORD}",
+          "MICROBIN_EDITABLE": "true",
+          "MICROBIN_TITLE": "MicroBin"
+        }
+      }
+    }
+  }
+}

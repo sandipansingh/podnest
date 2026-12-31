@@ -33,6 +33,7 @@ use tokio::time::timeout;
 use super::{SANDBOX, docker_error, is_missing, name_of};
 use crate::{
     Engine,
+    deploy::source::take_owners_image,
     host::{HELPER_IMAGE, Host, MANAGED},
     network::{self, Reach},
 };
@@ -89,7 +90,12 @@ pub fn image_name(image: &str) -> String {
 }
 
 /// Downloads the image if it is missing or old, and returns the name to start it by.
-pub async fn take_image(host: &dyn Host, docker: &Docker, image: &str) -> Result<String> {
+pub async fn take_image(
+    engine: &Engine,
+    host: &dyn Host,
+    docker: &Docker,
+    image: &str,
+) -> Result<String> {
     let name = image_name(image);
     let old = match docker.inspect_image(&name, None::<InspectImageOptions>).await {
         Ok(found) => Some(found),
@@ -101,7 +107,7 @@ pub async fn take_image(host: &dyn Host, docker: &Docker, image: &str) -> Result
     // The clock of the computer, because Docker uses that too.
     let fresh = tagged.is_some_and(|at| OffsetDateTime::now_utc() - at < FRESH);
     if !fresh {
-        match host.take_image(image, &name).await {
+        match take_owners_image(engine, host, image, &name).await {
             Ok(_) => {}
             Err(error) if old.is_some() => {
                 tracing::warn!("the image {image} for sandboxes could not be renewed: {error}");

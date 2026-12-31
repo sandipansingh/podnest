@@ -55,9 +55,10 @@ async fn end_job(web: &Web, error: Option<&str>) {
     job.update(&*tx).await.unwrap();
     if kind == JobKind::Backup {
         let row = backups::Entity::find_by_id(id).one(&*tx).await.unwrap().unwrap();
+        let folder = if row.service_id.is_some() { "shop-db" } else { "podnest.install" };
         let mut row = row.into_active_model();
         row.state = Set(if error.is_some() { BackupState::Failed } else { BackupState::Done });
-        row.location = Set(Some("shop-db/2027-01-01T03-00Z.backup".into()));
+        row.location = Set(Some(format!("{folder}/2027-01-01T03-00Z.backup")));
         row.update(&*tx).await.unwrap();
     }
     tx.commit().await.unwrap();
@@ -116,6 +117,14 @@ async fn a_backup_is_made_restored_and_deleted() {
         let restore = format!("POST {one}/restore");
         web.call(&owner, &restore, Value::Null).await.fails(409, "conflict");
         end_job(&web, None).await;
+
+        let check = format!("POST {one}/verify");
+        assert_eq!(read().await["check"], Value::Null);
+        web.call(&owner, &check, Value::Null).await.is(200);
+        assert_eq!(read().await["check"]["state"], "waiting");
+        web.call(&owner, &check, Value::Null).await.fails(409, "conflict");
+        end_job(&web, Some("No room.")).await;
+        assert_eq!(read().await["check"]["error"], "No room.");
 
         web.call(&owner, &restore, Value::Null).await.is(200);
         assert_eq!(read().await["restore"]["state"], "waiting");
@@ -202,6 +211,7 @@ async fn others_see_and_change_nothing() {
             format!("GET {backup}"),
             format!("DELETE {backup}"),
             format!("POST {backup}/restore"),
+            format!("POST {backup}/verify"),
             format!("GET /backup-stores/{store}"),
             format!("DELETE /backup-stores/{store}"),
         ] {
@@ -213,7 +223,42 @@ async fn others_see_and_change_nothing() {
         web.call(&member, &format!("GET {backup}"), Value::Null).await.is(200);
         let restore = format!("POST {backup}/restore");
         web.call(&member, &restore, Value::Null).await.fails(403, "forbidden");
+        let check = format!("POST {backup}/verify");
+        web.call(&member, &check, Value::Null).await.fails(403, "forbidden");
         web.call("", &format!("GET {backup}"), Value::Null).await.is(401);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn podnest_itself_is_backed_up_like_a_database() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let [_, store] = shop(&web, &owner, &team).await;
+        let state = web.call(&owner, "GET /backup-recovery", Value::Null).await.is(200);
+        assert_eq!(state, json!({ "state": "no_backup", "file_made_at": null }));
+
+        let plan = json!({ "service_id": "podnest", "store_id": store, "schedule": "0 3 * * *" });
+        web.call(&owner, "POST /backup-plans", plan).await.is(200);
+        let state = web.call(&owner, "GET /backup-recovery", Value::Null).await.is(200);
+        assert_eq!(state["state"], "no_file");
+        let backup = json!({ "service_id": "podnest", "store_id": store });
+        let backup = web.call(&owner, "POST /backups", backup).await.is(200);
+        let one = format!("GET /backups/{}", backup["id"].as_str().unwrap());
+        let backup = web.call(&owner, &one, Value::Null).await.is(200);
+        assert_eq!((&backup["of_podnest"], &backup["service_id"]), (&json!(true), &Value::Null));
+        end_job(&web, None).await;
+        let restore = format!("POST /backups/{}/restore", backup["id"].as_str().unwrap());
+        let answer = web.call(&owner, &restore, Value::Null).await.fails(409, "conflict");
+        assert!(answer.to_string().contains("podnest-admin restore-server"), "{answer}");
+
+        // It belongs to the first team alone.
+        let other = Team::add(&web.cx, "other").await;
+        let stranger = web.session(&other.owner).await;
+        web.call(&stranger, "GET /backup-recovery", Value::Null).await.fails(404, "not_found");
+        let list = web.call(&stranger, "GET /backups", Value::Null).await.is(200);
+        assert_eq!(list["items"], json!([]));
     })
     .await;
 }

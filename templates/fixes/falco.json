@@ -1,0 +1,15 @@
+{
+  "variables": [
+    {
+      "name": "MONITORED_HOST",
+      "value": "podnest"
+    }
+  ],
+  "compose": {
+    "services": {
+      "falco": {
+        "hostname": "${MONITORED_HOST:-podnest}"
+      }
+    }
+  }
+}

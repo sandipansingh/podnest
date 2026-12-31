@@ -6,7 +6,8 @@
     "import/no-unassigned-import": "off",
     "react/rules-of-hooks": "error",
     "react/exhaustive-deps": "error",
-    "react/no-danger": "error"
+    "react/no-danger": "error",
+    "react/no-unstable-nested-components": ["error", { "allowAsProps": true }]
   },
   "ignorePatterns": ["src/api/schema.d.ts"]
 }

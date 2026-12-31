@@ -1,6 +1,6 @@
 use podnest_core::{Error, Result, Secret};
 use podnest_db::{
-    entities::*,
+    entities::{self, *},
     kinds::{DeployState, ServiceKind},
     sea_orm::EntityTrait,
     testing::both,
@@ -11,6 +11,7 @@ use super::*;
 use crate::{
     Actor, ActorKind, Outcome,
     areas::{
+        crons::{ChangeCron, CreateCron, CronSpec},
         deploys::{CreateDeploy, open_env},
         projects::CreateProject,
         teams::limits::{Amounts, CreateLimit},
@@ -420,6 +421,58 @@ async fn a_git_connection_needs_the_right_to_use_it() {
         let tx = shop.cx.db.begin_write().await.unwrap();
         assert_eq!(names(create.needs(&tx).await.unwrap()), ["connections.read", "servers.mount"]);
         assert_eq!(names(change.needs(&tx).await.unwrap()), ["connections.read"]);
+    })
+    .await;
+}
+
+/// A job that an Admin saved before the owner of the install allowed a folder must not use it.
+#[tokio::test]
+async fn new_folders_of_the_server_switch_the_scheduled_jobs_off() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.made().await;
+        let job = |name: &str, enabled| {
+            let part = Some("web".to_owned());
+            let spec = CronSpec { part, enabled, ..CronSpec::new(name, "0 * * * *", "true") };
+            CreateCron::new(&id, spec)
+        };
+        let on = done(run(&shop.cx, &shop.team.admin, job("Tidy", true)).await).0;
+        let off = done(run(&shop.cx, &shop.team.admin, job("Old", false)).await).0;
+        let is_on = async |id: &str| {
+            let row = entities::crons::Entity::find_by_id(id)
+                .one(shop.cx.db.read())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(row.enabled, row.next_at.is_some());
+            row.enabled
+        };
+        let change = |folders: &[&str]| {
+            let mut change = ChangeCompose::new(&id);
+            change.server_folders = Some(folders.iter().map(|one| one.to_string()).collect());
+            change
+        };
+        let owner = &shop.team.owner;
+        let plan = preview(&shop.cx, owner, change(&["/mnt/films"])).await.unwrap();
+        let told = plan.warnings.iter().find(|text| text.contains("Tidy")).expect("a warning");
+        assert!(!told.contains("Old"), "{told}");
+        let event = done(run(&shop.cx, owner, change(&["/mnt/films"])).await).1;
+        assert!(!is_on(&on).await && !is_on(&off).await);
+        // Without a folder there is nothing to protect any more.
+        // But what runs now may still have it, so the jobs come back only with the owner's yes.
+        let refused = undo(&shop.cx, &shop.team.admin, &event).await.unwrap_err();
+        assert_eq!(refused.code(), "forbidden");
+        undo(&shop.cx, owner, &event).await.unwrap();
+        assert!(is_on(&on).await && !is_on(&off).await);
+
+        done(run(&shop.cx, owner, change(&["/mnt/films"])).await);
+        let mut start = ChangeCron::new(&on);
+        start.enabled = Some(true);
+        done(run(&shop.cx, owner, start).await);
+        // The same folders again change nothing, and neither do fewer.
+        done(run(&shop.cx, owner, change(&["/mnt/films"])).await);
+        done(run(&shop.cx, owner, change(&[])).await);
+        assert!(is_on(&on).await);
     })
     .await;
 }

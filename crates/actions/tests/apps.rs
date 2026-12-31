@@ -29,6 +29,7 @@ use podnest_db::{
     kinds::{
         ConnectionKind, DeployState, DeployTrigger, JobState, ScopeType, ServiceKind, SourceKind,
     },
+    queue::{self, JobKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
         QueryOrder,
@@ -227,6 +228,10 @@ async fn wrong_settings_and_sources_are_refused() {
             branch: Some("--upload-pack=x".into()),
             ..git("https://git.example/shop.git")
         };
+        let watch = |place: &str| SourceSpec {
+            watch_paths: vec![place.into()],
+            ..git("https://git.example/shop.git")
+        };
         for source in [
             git("file:///etc"),
             git("ext::sh -c id"),
@@ -241,6 +246,8 @@ async fn wrong_settings_and_sources_are_refused() {
             github("only-a-name"),
             folder("../other"),
             folder("/etc"),
+            watch("../other"),
+            watch("!../other"),
             branch,
             SourceSpec::of(SourceKind::Image),
         ] {
@@ -253,6 +260,11 @@ async fn wrong_settings_and_sources_are_refused() {
         {
             let mut edit = ChangeService::new(&id);
             edit.source = Some(git(repo));
+            shop.go(edit).await;
+        }
+        for place in ["/www", "!www/notes", "apps/*/src"] {
+            let mut edit = ChangeService::new(&id);
+            edit.source = Some(watch(place));
             shop.go(edit).await;
         }
     })
@@ -474,9 +486,12 @@ async fn a_newer_deploy_cancels_the_ones_that_wait() {
         let shop = Shop::new(db).await;
         let app = shop.app("Web").await;
         let other = shop.app("Other").await;
-        let elsewhere = shop.go(CreateDeploy::new(&other, None)).await.0.id;
         let first = shop.go(CreateDeploy::new(&app, None)).await.0.id;
+        let (clock, server) = (&*shop.cx.clock, shop.service(&app).await.server_id);
+        let job = queue::claim(&shop.db, clock, "worker", &server, JobKind::Deploy, 1).await;
+        assert!(job.unwrap().is_some());
         shop.set_state(&first, DeployState::Building).await;
+        let elsewhere = shop.go(CreateDeploy::new(&other, None)).await.0.id;
         let second = shop.go(CreateDeploy::new(&app, None)).await.0.id;
         let third = shop.go(CreateDeploy::new(&app, None)).await.0.id;
 

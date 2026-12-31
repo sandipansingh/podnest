@@ -65,6 +65,44 @@ async fn a_connection_is_sealed_and_can_be_opened() {
 }
 
 #[tokio::test]
+async fn a_registry_and_an_ai_provider_can_be_connected() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let new = |kind, provider: &str, settings: &[(&str, &str)]| {
+            let name = provider.to_owned();
+            CreateConnection::new(team.id.clone(), kind, name.clone(), name, fields(settings))
+        };
+        let hub = new(
+            ConnectionKind::Registry,
+            "docker_hub",
+            &[("username", "dana"), ("password", "secret-token")],
+        );
+        let (id, _) = done(run(&cx, &team.owner, hub).await);
+        let hub = open::<dyn ImageRegistry>(&cx, &row(&cx, &id).await).await.unwrap();
+        assert_eq!(hub.address(), "docker.io");
+        let ai = new(ConnectionKind::Ai, "mistral", &[("api_key", "secret-token")]);
+        let (id, _) = done(run(&cx, &team.owner, ai).await);
+        let ai = open::<dyn AiProvider>(&cx, &row(&cx, &id).await).await.unwrap();
+        assert_eq!(ai.chat().key.unwrap().expose(), "secret-token");
+
+        // It is written without https://, and is still an address.
+        let own = |address: &str| {
+            let settings = [("address", address), ("username", "dana"), ("password", "x")];
+            new(ConnectionKind::Registry, "plain", &settings)
+        };
+        assert!(run(&cx, &team.owner, own("registry.example.com:5000")).await.is_ok());
+        for wrong in ["127.0.0.1:5000", "https://127.0.0.1:5000", "dana:pw@registry.example.com"] {
+            let error = preview(&cx, &team.owner, own(wrong)).await.unwrap_err();
+            assert!(
+                matches!(&error, Error::Invalid { field, .. } if field == "address"),
+                "{wrong}"
+            );
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn wrong_input_is_explained() {
     both(|db| async move {
         let (cx, team) = Team::new(db).await;
@@ -345,12 +383,13 @@ async fn a_plan_shows_the_address_and_never_the_token() {
 
         let (id, _) = done(run(&cx, &team.owner, gitlab(&team)).await);
         let thief = ("url", "https://thief.example.com");
-        let plan = preview(&cx, &team.owner, change(&id, &[thief, ("token", "abc")])).await;
+        let plan =
+            preview(&cx, &team.owner, change(&id, &[thief, ("token", "new-secret-token")])).await;
         let plan = plan.unwrap();
         assert_eq!(plan.after["settings"], json!({ "url": "https://thief.example.com" }));
         assert_eq!(plan.after["secrets"], json!(["token"]));
         assert_eq!(plan.warnings, Vec::<String>::new());
-        assert!(!format!("{plan:?}").contains("abc"));
+        assert!(!format!("{plan:?}").contains("new-secret-token"));
 
         // A plan can't look into the saved settings, so it can only warn.
         let plan = preview(&cx, &team.owner, change(&id, &[thief])).await.unwrap();

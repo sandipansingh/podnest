@@ -29,8 +29,10 @@ mod source;
 mod static_site;
 mod upload;
 
-pub use source::{Commit, fetch, is_on, newest};
+pub(crate) use buildkit::IMAGE as BUILDKIT_IMAGE;
+pub use source::{Commit, commits, differ, fetch, is_on, newest, tags};
 pub(crate) use source::{file, folder};
+pub(crate) use static_site::{CADDYFILE as STATIC_CADDYFILE, DOCKERFILE as STATIC_DOCKERFILE};
 pub use upload::{LARGEST_UPLOAD, unpack};
 
 /// How long BuildKit stays awake after the last build.
@@ -243,7 +245,12 @@ fn check(req: &BuildRequest) -> Result<()> {
     if req.memory_mb < 64 {
         return Err(Error::invalid("memory_mb", "A build needs at least 64 MB of memory."));
     }
-    for (name, value) in &req.env {
+    check_env(&req.env)
+}
+
+/// Whether a build can take these env vars.
+pub(crate) fn check_env<'a>(env: impl IntoIterator<Item = (&'a String, &'a Secret)>) -> Result<()> {
+    for (name, value) in env {
         let plain = |c: char| c.is_ascii_alphanumeric() || "_.-".contains(c);
         if name.is_empty() || !name.chars().all(plain) {
             return Err(Error::invalid(

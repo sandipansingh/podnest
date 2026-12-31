@@ -66,7 +66,19 @@ services:
     image: ${PODNEST_CADDY_IMAGE:?}
     container_name: podnest-caddy
     user: "10001:10001"
-    command: [caddy, run, --config, /etc/caddy/caddy.json, --resume]
+    # A full disk or a power cut can leave half of the config that Caddy saves. Caddy would then start
+    # without any site, and without the socket over which engine could repair it. So it starts from
+    # the first config instead, and engine brings the sites back within a minute.
+    command:
+      - sh
+      - -c
+      - |
+        saved=/config/caddy/autosave.json
+        if [ -e $$saved ] && ! caddy validate --config $$saved >/dev/null 2>&1; then
+          echo "The saved config is damaged. It is put aside as $$saved.damaged"
+          mv $$saved $$saved.damaged
+        fi
+        exec caddy run --config /etc/caddy/caddy.json --resume
     restart: unless-stopped
     stop_grace_period: 35s # longer than the 30 seconds Caddy gives open requests
     # When the config is replaced, waiting connections move to the new one instead of being reset.

@@ -22,6 +22,7 @@ use serde_json::json;
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
+        compose::DeleteCompose,
         databases::DeleteDatabase,
         environments::{self as environments_area, DeleteEnvironment, Place},
         projects::{self as projects_area, DeleteProject},
@@ -32,6 +33,7 @@ use crate::{
 };
 use copy::{Copy, can_copy, environments_of, services_of, warnings};
 
+pub(crate) use addresses::Renamed;
 pub use moving::{ChangeEnvironment, MOVED};
 
 /// Env vars and code of the original end up in the copy, where whoever made it can read them. So it
@@ -320,7 +322,8 @@ impl Action for DuplicateService {
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let original = self.original(tx).await?;
         if !can_copy(original.service.kind) {
-            return Err(Error::NotBuiltYet);
+            let message = "Install it a second time from the one-click services instead.";
+            return Err(Error::conflict(message));
         }
         not_a_preview(&original.place)?;
         let place = self.place(tx, &original).await?;
@@ -350,13 +353,15 @@ impl Action for DuplicateService {
         copy.finish(cx, tx).await?;
         limits::hold(tx, into, Some(&self.id)).await?;
         let mut expects = json!({ "name": name, "in_bin": false });
-        let action = if original.service.kind == ServiceKind::Database {
-            let (_, connection) =
-                crate::areas::databases::connection(&**tx, &self.service_id).await?;
-            expects["engine"] = json!(connection.engine);
-            DeleteDatabase::NAME
-        } else {
-            DeleteService::NAME
+        let action = match original.service.kind {
+            ServiceKind::Database => {
+                let (_, connection) =
+                    crate::areas::databases::connection(&**tx, &self.service_id).await?;
+                expects["engine"] = json!(connection.engine);
+                DeleteDatabase::NAME
+            }
+            ServiceKind::Compose => DeleteCompose::NAME,
+            _ => DeleteService::NAME,
         };
         let undo = Undo::Run { action, args: json!({ "id": self.id }), expects };
         Ok((Ref { id: self.id.clone() }, undo))

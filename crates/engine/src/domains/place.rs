@@ -41,6 +41,12 @@ pub fn is_cloudflare(ip: IpAddr) -> bool {
     }
 }
 
+/// Its networks, such as `173.245.48.0/20`.
+pub fn cloudflare() -> Vec<String> {
+    let four = CLOUDFLARE_4.iter().map(|(net, bits)| format!("{net}/{bits}"));
+    four.chain(CLOUDFLARE_6.iter().map(|(net, bits)| format!("{net}/{bits}"))).collect()
+}
+
 /// An address on the internet, not one of this server, its network or its cloud.
 pub fn is_public(ip: IpAddr) -> bool {
     match ip {

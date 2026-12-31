@@ -1,10 +1,16 @@
 import { expect, test } from 'vitest'
-import type { Backup, Service } from '../../api/schema'
+import type { Backup, BackupPlan, Service } from '../../api/schema'
 import {
   backupStatus,
+  canBeChecked,
   checkStatus,
+  checkWarning,
+  failures,
   hasOpenWork,
   keepText,
+  mainStatus,
+  nextPlan,
+  nextText,
   restoreProblem,
   restoreStatus,
   restoreWarning,
@@ -71,6 +77,25 @@ test('the result of the automatic check is never better than it is', () => {
   expect(checkStatus({ ...backup, state: 'failed' })).toBeUndefined()
 })
 
+test('only a finished backup with its database can be checked, once at a time', () => {
+  expect(canBeChecked(backup, service)).toBe(true)
+  expect(canBeChecked({ ...backup, verified_at: at, verify_result: 'Bad.' }, service)).toBe(true)
+  expect(canBeChecked({ ...backup, check: { state: 'failed' } }, service)).toBe(true)
+  expect(canBeChecked({ ...backup, check: { state: 'waiting' } }, service)).toBe(false)
+  expect(canBeChecked({ ...backup, state: 'running' }, service)).toBe(false)
+  expect(canBeChecked(backup, undefined)).toBe(false)
+})
+
+test('only a backup that failed its check gets a warning', () => {
+  expect(checkWarning({ ...backup, verified_at: at, verify_result: 'Bad.' })).toContain(
+    'Do not rely on this backup',
+  )
+  expect(checkWarning({ ...backup, verified_at: at })).toBeUndefined()
+  expect(
+    checkWarning({ ...backup, check: { state: 'failed', error: 'No space.' } }),
+  ).toBeUndefined()
+})
+
 test('a restore shows until it is known how it ended', () => {
   expect(restoreStatus(backup)).toBeUndefined()
   expect(restoreStatus({ ...backup, restore: { state: 'waiting' } })?.word).toBe('Restoring')
@@ -128,4 +153,34 @@ test('an app loses its files, not a database', () => {
   const warning = restoreWarning(backup, app, at, true, place)
   expect(warning.title).toBe('Restore the files of blog?')
   expect(warning.lines[0]).toMatch(/^All saved files of blog are replaced with the backup from/)
+})
+
+test('a row shows what goes on now, and otherwise the worst that is known', () => {
+  const good = { ...backup, verified_at: at }
+  const bad = { ...good, verify_result: 'A table is missing.' }
+  expect(mainStatus({ ...backup, state: 'running' }).word).toBe('Running')
+  expect(mainStatus({ ...backup, state: 'failed' }).word).toBe('Failed')
+  expect(mainStatus(backup).word).toBe('Not checked yet')
+  expect(mainStatus(good).word).toBe('Check passed')
+  expect(mainStatus({ ...good, restore: { state: 'done' } }).word).toBe('Check passed')
+  expect(mainStatus({ ...bad, restore: { state: 'done' } }).word).toBe('Check failed')
+  expect(mainStatus({ ...bad, restore: { state: 'running' } }).word).toBe('Restoring')
+  const both = { ...bad, restore: { state: 'failed' as const, error: 'No answer.' } }
+  expect(mainStatus(both).word).toBe('Restore failed')
+  expect(failures(both).map(({ detail }) => detail)).toEqual(['A table is missing.', 'No answer.'])
+})
+
+test('the next backup is the first of the plans that are on', () => {
+  const plan = (id: string, next_run_at: number | null, enabled = true) =>
+    ({ id, next_run_at, enabled }) as BackupPlan
+  const plans = [
+    plan('late', at + 2),
+    plan('off', at, false),
+    plan('none', null),
+    plan('soon', at + 1),
+  ]
+  expect(nextPlan(plans)?.id).toBe('soon')
+  expect(nextPlan([])).toBeUndefined()
+  expect(nextText(at + 5 * 3_600_000, at)).toBe('in 5 hours')
+  expect(nextText(at, at)).toBe('now')
 })

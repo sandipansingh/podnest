@@ -29,7 +29,7 @@ use crate::{
     register_action,
 };
 
-pub use settings::{AppSettings, BuildMethod};
+pub use settings::{AppSettings, BuildMethod, BuildPlace};
 pub use source::SourceSpec;
 
 /// A service with everything around it.
@@ -55,7 +55,8 @@ impl Found {
     }
 
     /// The actions here are only for apps. Other kinds have actions of their own.
-    fn app(self) -> Result<Self> {
+    /// Fails for other kinds of services, which are not changed the same way.
+    pub(crate) fn app(self) -> Result<Self> {
         if self.service.kind == ServiceKind::App { Ok(self) } else { Err(Error::NotBuiltYet) }
     }
 

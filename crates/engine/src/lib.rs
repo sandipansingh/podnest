@@ -2,6 +2,7 @@
 
 pub mod backups;
 pub mod build;
+pub mod ci_runners;
 pub mod compose;
 pub mod crons;
 pub mod databases;
@@ -10,8 +11,10 @@ pub mod doctor;
 pub mod domains;
 mod engine;
 pub mod git;
+mod github_builds;
 pub mod hide;
 pub mod host;
+pub mod inspect;
 pub mod log_export;
 pub mod monitoring;
 pub mod moves;
@@ -25,6 +28,7 @@ mod request_logs;
 pub mod routes;
 pub mod saml;
 pub mod sandboxes;
+pub mod server_moves;
 pub mod server_safety;
 pub mod servers;
 pub mod site_rules;

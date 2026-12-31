@@ -11,11 +11,11 @@ use std::{
 };
 
 use podnest_actions::areas::deploys::{KEEP_FREE, LARGEST_UPLOAD, UPLOADED, upload_file, uploads};
-use podnest_core::{Error, OrInternal, Result};
+use podnest_core::{Error, Result};
 use podnest_db::{
     entities::{deploys, services},
     kinds::DeployState,
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
+    sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder},
 };
 use rustix::fs::OFlags;
 
@@ -99,30 +99,37 @@ pub async fn remove_old(engine: &Engine) -> Result<()> {
     if !is_folder(&uploads) {
         return Ok(());
     }
-    let folders = fs::read_dir(uploads)?;
-    for folder in folders {
-        let folder = folder?;
-        if !folder.file_type()?.is_dir() {
-            fs::remove_file(folder.path())?;
+    for entry in fs::read_dir(uploads)? {
+        // The others still need their turn.
+        if let Err(error) = clean(db, &entry?).await {
+            tracing::warn!("some uploaded files could not be cleaned up: {error}");
+        }
+    }
+    Ok(())
+}
+
+/// One entry of the folder with the uploads, which holds a folder for each service.
+async fn clean(db: &impl ConnectionTrait, folder: &fs::DirEntry) -> Result<()> {
+    if !folder.file_type()?.is_dir() {
+        return Ok(fs::remove_file(folder.path())?);
+    }
+    let Ok(service_id) = folder.file_name().into_string() else { return Ok(()) };
+    if services::Entity::find_by_id(&service_id).one(db).await?.is_none() {
+        return Ok(fs::remove_dir_all(folder.path())?);
+    }
+    for file in fs::read_dir(folder.path())? {
+        let file = file?;
+        let age = SystemTime::now().duration_since(file.metadata()?.modified()?);
+        if age.is_ok_and(|age| age < KEEP_WITHOUT_DEPLOY) {
             continue;
         }
-        let Ok(service_id) = folder.file_name().into_string() else { continue };
-        if services::Entity::find_by_id(&service_id).one(db).await?.is_none() {
-            fs::remove_dir_all(folder.path())?;
-            continue;
-        }
-        for file in fs::read_dir(folder.path())? {
-            let file = file?;
-            let age = SystemTime::now().duration_since(file.metadata()?.modified()?);
-            if age.is_ok_and(|age| age < KEEP_WITHOUT_DEPLOY) {
-                continue;
-            }
-            let path = file.path();
-            let id = path.file_stem().and_then(OsStr::to_str).unwrap_or_default();
-            let whole = path.extension().is_some_and(|end| end == "tgz");
-            if !whole || deploys::Entity::find_by_id(id).one(db).await?.is_none() {
-                fs::remove_file(&path).internal()?;
-            }
+        let path = file.path();
+        let id = path.file_stem().and_then(OsStr::to_str).unwrap_or_default();
+        let whole = path.extension().is_some_and(|end| end == "tgz");
+        if (!whole || deploys::Entity::find_by_id(id).one(db).await?.is_none())
+            && let Err(error) = fs::remove_file(&path)
+        {
+            tracing::warn!("an old upload stays: {error}");
         }
     }
     Ok(())

@@ -41,7 +41,7 @@
     {
       "name": "MINECRAFT_MOTD",
       "make": "input",
-      "value": "Minecraft Server powered by §aCoolify§r"
+      "value": "Minecraft Server"
     },
     {
       "name": "MINECRAFT_DIFFICULTY",
@@ -170,5 +170,6 @@
     }
   ],
   "web": [],
-  "files": []
+  "files": [],
+  "fixed": true
 }

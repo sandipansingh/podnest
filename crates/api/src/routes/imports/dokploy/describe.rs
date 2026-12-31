@@ -113,6 +113,7 @@ pub fn describe(export: &Export) -> Result<Found> {
         found.notes.push("Tags are not brought over.".into());
     }
     Ok(Found {
+        from_podnest: false,
         from: "Dokploy".into(),
         projects: vec![found],
         notes: vec![
@@ -360,20 +361,22 @@ fn source(row: &Row, notes: &mut Vec<String>) -> Option<SourceSpec> {
 /// goes too, because some servers take a token there. An SSH address keeps its user name, which is
 /// needed and no secret.
 pub(in crate::routes::imports) fn without_login(address: &str) -> (String, bool) {
-    let plain = address.split(['?', '#']).next().unwrap_or_default();
-    let (scheme, rest) =
-        plain.split_once("://").map_or(("", plain), |(scheme, rest)| (scheme, rest));
+    let (scheme, rest) = address.split_once("://").unwrap_or(("", address));
     let start = &rest[..rest.find('/').unwrap_or(rest.len())];
-    let port = start.split_once(':').map_or("", |(_, port)| port);
-    let at = match start.find('@') {
-        // Such as `git@example.com:shop.git`, where the path may have an `@` as well.
-        Some(at) if !start[..at].contains(':') => Some(at),
-        Some(_) => start.rfind('@'),
-        // No port, so it is a password that has a `/` in it.
-        None if !port.chars().all(|c| c.is_ascii_digit()) => rest.rfind('@'),
-        None => None,
+    // Such as `git@example.com:shop.git`, where the path may have an `@` as well.
+    let usual = !scheme.starts_with("http") && start.matches('@').count() == 1;
+    let at = if usual && start.starts_with("git@") {
+        start.find('@')
+    } else if start.contains(['@', ':']) {
+        // Perhaps the last `@` is in the path. But a name or a password can hold an `@`, `:` or `/`
+        // too, and a wrong address does less harm than a password that everyone can read.
+        rest.rfind('@')
+    } else {
+        None
     };
     let (login, host) = at.map_or(("", rest), |at| (&rest[..at], &rest[at + 1..]));
+    // Only now, because a password can hold these as well.
+    let host = host.split(['?', '#']).next().unwrap_or_default();
     let (user, password) = login.split_once(':').unwrap_or((login, ""));
     let keeps_user = scheme == "ssh" || (scheme.is_empty() && password.is_empty());
     let user = if keeps_user && !user.is_empty() { format!("{user}@") } else { String::new() };

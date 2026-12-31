@@ -97,7 +97,7 @@ async fn make(engine: &Engine, row: &sandboxes::Model) -> Result<&'static str> {
     if rules.only_gvisor && !gvisor {
         return Err(Error::conflict("This server has no gVisor, and sandboxes must have it here."));
     }
-    let image = container::take_image(&*host, &docker, &row.image).await?;
+    let image = container::take_image(engine, &*host, &docker, &row.image).await?;
     if row.internet {
         let subnet = container::make_network(engine, &docker, &row.id).await?;
         host.pull_image(crate::host::HELPER_IMAGE).await?;
