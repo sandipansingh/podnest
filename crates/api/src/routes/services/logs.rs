@@ -14,7 +14,10 @@ use axum::{
     },
 };
 use futures_util::{Stream, StreamExt, stream};
-use podnest_actions::areas::services::Found;
+use podnest_actions::areas::{
+    deploys::{Hidden, hidden_of_deploy},
+    services::Found,
+};
 use podnest_core::{Error, LogLine, OrInternal, Result};
 use podnest_db::kinds::ServiceKind;
 use tokio::time::{sleep, timeout};
@@ -115,6 +118,8 @@ struct Lines {
     old: bool,
     /// How many lines of the moment in `place` the reader has already.
     skip: usize,
+    /// The secret values that this version was started with.
+    hidden: Hidden,
 }
 
 struct Log {
@@ -167,6 +172,7 @@ impl Log {
                     lines.skip = 0;
                     self.place.add(&line);
                     line.source.clone_from(&self.source);
+                    line.text = lines.hidden.hide(&line.text);
                     return Event::default().id(self.place.id()).json_data(line).internal();
                 }
                 Ok(end) => {
@@ -194,6 +200,8 @@ impl Log {
     async fn open(&mut self, live: Option<String>) -> Result<()> {
         self.lines = None;
         let Some(live) = live else { return Ok(()) };
+        // Without them, no line may be shown.
+        let hidden = hidden_of_deploy(&self.state.cx, &live).await?;
         let engine = &self.state.engine;
         let known = live == self.place.deploy;
         let stream: Result<Pin<Box<dyn Stream<Item = _> + Send>>> = if known {
@@ -215,7 +223,7 @@ impl Log {
         if !known {
             self.place = Position { deploy: live, ..Position::default() };
         }
-        self.lines = Some(Lines { stream, old: !known, skip: self.place.count });
+        self.lines = Some(Lines { stream, old: !known, skip: self.place.count, hidden });
         Ok(())
     }
 }
