@@ -12,11 +12,12 @@ use podnest_actions::{
         },
         gate::SetLoginGate,
         services::{CreateService, SourceSpec},
+        volumes::{CreateVolume, DeleteVolume, RestoreVolume},
     },
     set_instance_team,
 };
 use podnest_db::{
-    entities::{deploys, domains, jobs, settings},
+    entities::{deploys, domains, jobs, services, settings},
     kinds::{DeployState, ServiceKind, SourceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
@@ -252,12 +253,26 @@ fn a_person_stops_starts_and_restarts_an_app() {
         world.finish().await;
         assert_eq!(app.visit("/").await, (200, "version one".into()));
 
-        // A new version starts it too.
+        // A new version does not start it, also not one that was on its way when a person stopped it.
+        // A push or an AI made it, and nobody who may start the app was asked.
+        app.push_text("version two");
+        world.act(StopApp { id: app.id.clone() }).await;
+        let two = app.deploy().await.id;
+        assert_eq!(app.live().await, Some(two.clone()));
+        assert_eq!(runs(&two), Some(false));
+        assert_eq!(app.visit("/").await.0, 503);
+        let log = world.log(&two).await;
+        assert!(log.last().unwrap().contains("the app is stopped"), "{log:?}");
+        world.act(StartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(app.visit("/").await, (200, "version two".into()));
+
+        // Going back does: a person chose that version.
         world.act(StopApp { id: app.id.clone() }).await;
         world.finish().await;
-        app.push_text("version two");
-        app.deploy().await;
-        assert_eq!(app.visit("/").await, (200, "version two".into()));
+        world.act(Rollback { deploy_id: one }).await;
+        world.finish().await;
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
     }));
 }
 
@@ -339,6 +354,63 @@ fn an_old_version_that_hangs_does_not_hold_up_a_person() {
         let log = world.log(&one).await;
         assert!(log.last().unwrap().contains("could not wake up"), "{log:?}");
     });
+}
+
+#[test]
+fn the_files_in_a_volume_stay() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        let one = app.deploy().await.id;
+        let inside = |id: &str, script: &str| docker(&["exec", id, "sh", "-c", script]);
+        let new = CreateVolume::new(&app.id, "Uploads", "/srv/uploads");
+        let volume = world.act(new).await.id;
+        // The running app gets it with a restart.
+        world.act(RestartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        inside(&one, "echo cat > /srv/uploads/picture");
+        let picture = |id: &str| inside(id, "cat /srv/uploads/picture");
+        assert_eq!(picture(&one).trim(), "cat");
+
+        app.push_text("version two");
+        let two = app.deploy().await.id;
+        assert_eq!(picture(&two).trim(), "cat");
+        world.act(StopApp { id: app.id.clone() }).await;
+        world.finish().await;
+        world.act(StartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(picture(&two).trim(), "cat");
+        world.act(Rollback { deploy_id: one.clone() }).await;
+        world.finish().await;
+        assert_eq!(picture(&one).trim(), "cat");
+        // Also when a person removed the container.
+        docker(&["rm", "-f", &one]);
+        repair(&world.engine).await.unwrap();
+        world.finish().await;
+        assert_eq!(picture(&one).trim(), "cat");
+
+        // A deploy that fails takes nothing with it.
+        app.push(&[("Dockerfile", "FROM scratch\nCOPY missing /\n")]);
+        app.deploy().await;
+        assert_eq!(picture(&one).trim(), "cat");
+
+        // In the bin, the app does not see it, and its files wait.
+        let gone = DeleteVolume { service_id: app.id.clone(), id: volume.clone() };
+        world.act(gone).await;
+        world.act(RestartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(inside(&one, "ls /srv/uploads 2>/dev/null || true").trim(), "");
+        world.act(RestoreVolume { id: volume.clone() }).await;
+        world.act(RestartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(picture(&one).trim(), "cat");
+        let row = services::Entity::find_by_id(&app.id).one(world.cx.db.read()).await;
+        let environment = row.unwrap().unwrap().environment_id;
+        let label = r#"{{index .Labels "dev.podnest.environment"}}"#;
+        let label = docker(&["volume", "inspect", "-f", label, &volume]);
+        assert_eq!(label.trim(), environment);
+    }));
 }
 
 #[test]

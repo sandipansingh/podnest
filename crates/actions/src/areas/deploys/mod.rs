@@ -156,7 +156,8 @@ impl Action for CreateDeploy {
             "branch": source.branch,
             "commit_sha": self.commit_sha,
         });
-        Ok(Change { after, ..Default::default() })
+        let warnings = power::stays_stopped(tx, &self.service_id).await?;
+        Ok(Change { after, warnings, ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
@@ -277,7 +278,8 @@ impl Action for UploadDeploy {
             "service": service.name,
             "files": { "size_bytes": self.size_bytes, "sha256": self.sha256 },
         });
-        Ok(Change { after, ..Default::default() })
+        let warnings = power::stays_stopped(tx, &self.deploy.service_id).await?;
+        Ok(Change { after, warnings, ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {

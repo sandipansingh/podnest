@@ -12,6 +12,7 @@ mod engine;
 pub mod git;
 pub mod hide;
 pub mod host;
+pub mod log_export;
 pub mod monitoring;
 pub mod moves;
 pub mod network;

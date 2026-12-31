@@ -105,12 +105,6 @@ async fn from_git_to_live_and_back() {
         visitors.stop("version two").await;
         let two = text(&two["id"]);
 
-        // Podnest is killed in the middle of a build, while another deploy waits. The site stays,
-        // and both deploys go on by themselves.
-        // The folder's name is new each time, so the step does not come from the cache.
-        let step = format!("\nRUN sleep 6 # {}\n", folder.path().display());
-        let slow = SITE.replacen('\n', &step, 1);
-        commit(&code, &[("Dockerfile", &slow), ("www/index.html", "version three")]);
         let other = json!({
             "environment_id": environments["items"][0]["id"],
             "kind": "app",
@@ -118,6 +112,16 @@ async fn from_git_to_live_and_back() {
             "source": { "kind": "git", "repo": format!("http://{address}/my-shop/.git") },
         });
         let other = text(&podnest.post("/services", other).await["id"]);
+        // Live before the visitors come: a new site replaces Caddy's whole config, which can drop a
+        // request of any site (see `Caddy::apply`). This step is about the kill, not about that.
+        podnest.deploy(&other).await;
+
+        // Podnest is killed in the middle of a build, while another deploy waits. The site stays,
+        // and both deploys go on by themselves.
+        // The folder's name is new each time, so the step does not come from the cache.
+        let step = format!("\nRUN sleep 6 # {}\n", folder.path().display());
+        let slow = SITE.replacen('\n', &step, 1);
+        commit(&code, &[("Dockerfile", &slow), ("www/index.html", "version three")]);
         let visitors = Visitors::start(&podnest);
         let three = podnest.start_deploy(&app).await;
         let waits = podnest.start_deploy(&other).await;
@@ -193,6 +197,7 @@ async fn from_git_to_live_and_back() {
             "deploys.create",
             "deploys.create",
             "services.create",
+            "deploys.create",
             "deploys.create",
             "deploys.create",
             "deploys.rollback",

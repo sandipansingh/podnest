@@ -2,6 +2,8 @@
 
 mod domains;
 mod logs;
+mod usage;
+mod volumes;
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -26,7 +28,7 @@ use podnest_actions::{
 use podnest_core::{Error, Secret, created_at_ms};
 use podnest_db::{
     entities::{env_vars, services},
-    kinds::{ScopeType, ServiceKind, VolumeKind},
+    kinds::{ScopeType, ServiceKind},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize};
@@ -133,31 +135,6 @@ pub struct EditEnvVar {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct Volume {
-    pub id: String,
-    pub name: String,
-    pub mount_path: String,
-    pub kind: VolumeKind,
-    pub deleted_at: Option<i64>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct NewVolume {
-    pub name: String,
-    pub mount_path: String,
-    pub kind: VolumeKind,
-    /// Only for a file
-    pub content: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct EditVolume {
-    pub name: Option<String>,
-    pub mount_path: Option<String>,
-    pub content: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct FileEntry {
     pub path: String,
     pub folder: bool,
@@ -171,23 +148,14 @@ pub struct NewFile {
     pub content_base64: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct Usage {
-    pub at: i64,
-    pub cpu_milli: i64,
-    pub memory_bytes: i64,
-    pub disk_bytes: i64,
-    pub net_in: i64,
-    pub net_out: i64,
-}
-
 pub fn routes() -> Routes {
     let base = "/services/{id}";
     let at = |end: &str| format!("{base}{end}");
-    Routes::new()
+    volumes::add(Routes::new())
         .read(routes!(list))
         .read(routes!(read))
         .read(routes!(logs::logs))
+        .read(routes!(usage::usage))
         .change::<CreateService>(routes!(create))
         .change::<ChangeService>(routes!(change))
         .change::<DeleteService>(routes!(delete))
@@ -196,7 +164,6 @@ pub fn routes() -> Routes {
         .change::<StartDatabase>(routes!(start))
         .planned([
             later::change::<MoveService, Id>(Method::POST, &at("/move"), "Move to another server"),
-            later::list::<Usage>(&at("/usage"), "Memory, CPU, disk and network over time"),
             later::read::<serde_json::Value>(&at("/terminal"), "A terminal, as a WebSocket"),
         ])
         .read(routes!(list_env_vars))
@@ -209,7 +176,6 @@ pub fn routes() -> Routes {
         .change::<CreateDomain>(routes!(domains::create))
         .change::<ChangeDomain>(routes!(domains::change))
         .change::<DeleteDomain>(routes!(domains::delete))
-        .planned(later::crud::<Volume, NewVolume, EditVolume>(&at("/volumes"), "volumes"))
         .planned([
             later::list::<FileEntry>(&at("/files"), "Files in a folder of the service"),
             later::change::<NewFile, Id>(Method::POST, &at("/files"), "Upload a file"),
@@ -408,7 +374,7 @@ async fn restart(
     caller.change(&state, plan, RestartApp { id }).await
 }
 
-/// Stop. Its visitors see that it is stopped, until it starts again or a new version goes live
+/// Stop. Its visitors see that it is stopped, until someone starts it or goes back to a version. A new version does not start it
 #[utoipa::path(post, path = "/services/{id}/stop", operation_id = "stop_service",
     params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
 async fn stop(
