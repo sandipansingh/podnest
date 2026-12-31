@@ -7911,13 +7911,35 @@
                   "format": "int64",
                   "type": "integer"
                 },
+                "cpu_total_milli": {
+                  "description": "What the server has: 1000 for each core. Empty if it was not saved then.",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "disk_bytes": {
                   "format": "int64",
                   "type": "integer"
                 },
+                "disk_total_bytes": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "memory_bytes": {
                   "format": "int64",
                   "type": "integer"
+                },
+                "memory_total_bytes": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
                 },
                 "net_in": {
                   "description": "Not measured for servers yet, so always 0.",
@@ -10018,13 +10040,35 @@
             "format": "int64",
             "type": "integer"
           },
+          "cpu_total_milli": {
+            "description": "What the server has: 1000 for each core. Empty if it was not saved then.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "disk_bytes": {
             "format": "int64",
             "type": "integer"
           },
+          "disk_total_bytes": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "memory_bytes": {
             "format": "int64",
             "type": "integer"
+          },
+          "memory_total_bytes": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "net_in": {
             "description": "Not measured for servers yet, so always 0.",
