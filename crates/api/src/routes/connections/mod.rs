@@ -6,9 +6,12 @@ use axum::{
     Json,
     extract::{Path, State},
 };
-use podnest_actions::areas::connections::{
-    ChangeConnection, ConnectionRef, CreateConnection, DeleteConnection, Fields, provider,
-    read_settings, target_of,
+use podnest_actions::areas::{
+    connections::{
+        ChangeConnection, ConnectionRef, CreateConnection, DeleteConnection, Fields, provider,
+        read_settings, target_of,
+    },
+    git::health,
 };
 use podnest_core::{Error, Result, Secret, SecretBox};
 use podnest_db::{
@@ -46,8 +49,12 @@ pub struct Connection {
     /// The `id` of its provider in `GET /providers`.
     pub provider: String,
     pub name: String,
+    /// `ok` if it worked the last time, `failing` if its token or key was refused, and
     /// `unchecked` until it was used.
     pub status: String,
+    /// When a Git host last sent a message that was signed right, such as for a push. Empty if
+    /// none has arrived yet.
+    pub last_message_at: Option<i64>,
     /// The fields that are filled in.
     pub settings: Vec<ConnectionField>,
 }
@@ -79,7 +86,11 @@ pub struct EditConnection {
     pub settings: Option<BTreeMap<String, Value>>,
 }
 
-fn show(secrets: &SecretBox, row: connections::Model) -> Result<Connection> {
+fn show(
+    secrets: &SecretBox,
+    row: connections::Model,
+    last_message_at: Option<i64>,
+) -> Result<Connection> {
     let provider = provider(row.kind, &row.provider);
     // A field nobody knows any more may have been a secret.
     let is_secret = |name: &str| {
@@ -99,6 +110,7 @@ fn show(secrets: &SecretBox, row: connections::Model) -> Result<Connection> {
         provider: row.provider,
         name: row.name,
         status: row.status,
+        last_message_at,
     })
 }
 
@@ -134,7 +146,11 @@ async fn list(
     };
     let (db, id) = (state.cx.db.read(), connections::Column::Id);
     let page = page.read(db, rows, id, Order::OldestFirst, |row| row.id.clone(), visible).await?;
-    let items = page.items.into_iter().map(|row| show(&state.cx.secrets, row));
+    let messages = health::last_messages(db, page.items.iter().map(|row| &*row.id)).await?;
+    let items = page.items.into_iter().map(|row| {
+        let last_message_at = messages.get(&row.id).copied();
+        show(&state.cx.secrets, row, last_message_at)
+    });
     Ok(Json(Page { items: items.collect::<Result<_>>()?, next: page.next }))
 }
 
@@ -151,7 +167,8 @@ async fn read(
         .await?
         .ok_or_else(|| Error::not_found("connection"))?;
     caller.require("connections.read", &target_of(&row.team_id, &row.id))?;
-    Ok(Json(show(&state.cx.secrets, row)?))
+    let last = health::last_messages(state.cx.db.read(), [&*row.id]).await?.remove(&row.id);
+    Ok(Json(show(&state.cx.secrets, row, last)?))
 }
 
 /// Connect a provider. This only saves the settings
