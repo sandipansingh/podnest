@@ -19,6 +19,8 @@ const gap = { x: 104, y: 32 }
 const PER_ROW = 4
 const ROW_GAP = 28
 const NAME_HEIGHT = 26
+/** Between two lines at one side of a box. */
+const MOST_APART = 28
 
 /** A place in a column that keeps a long line away from the boxes there. */
 type Bend = { key: string; x: number; y: number; bend: true }
@@ -105,9 +107,10 @@ export function layout(items: Item[]) {
     }))
   const boxes: Box[] = [...filled.flatMap((column) => column.filter(isBox)), ...rest]
   boxes.sort((a, b) => a.x - b.x || a.y - b.y)
+  const doors = doorsOf(routes, at)
   const lines = routes.map(({ key, from, to, back, stops, envVars }): Line => {
     const slots = stops.map((stop) => at.get(stop)!)
-    return { key, from, to, envVars, ...draw(slots, back) }
+    return { key, from, to, envVars, ...draw(slots, back, doors.get(key)!) }
   })
   spread(lines)
   return {
@@ -123,26 +126,53 @@ const isBox = (slot: Slot): slot is Box => !('bend' in slot)
 
 type Point = [x: number, y: number]
 
-/** Moves names down that would cover each other. Lines into one box meet closely. */
+/** Where a line leaves the box on its left, and where it enters the one on its right. */
+type Doors = { out: number; in: number }
+
+/** Gives every line its own place on the side of a box, in the order of where the lines go. */
+function doorsOf(routes: { key: string; stops: string[] }[], at: Map<string, Slot>) {
+  const doors = new Map(routes.map(({ key }) => [key, { out: 0, in: 0 }]))
+  for (const side of ['out', 'in'] as const) {
+    const end = side === 'out' ? 0 : -1
+    const next = side === 'out' ? 1 : -2
+    for (const box of new Set(routes.map(({ stops }) => stops.at(end)!))) {
+      const here = routes.filter(({ stops }) => stops.at(end) === box)
+      const height = (stop: string) => center(at.get(stop)!)
+      here.sort((a, b) => height(a.stops.at(next)!) - height(b.stops.at(next)!))
+      const step = Math.min(MOST_APART, size.height / (here.length + 1))
+      for (const [i, { key }] of here.entries()) {
+        doors.get(key)![side] = height(box) + (i - (here.length - 1) / 2) * step
+      }
+    }
+  }
+  return doors
+}
+
+const center = (slot: Slot) => (isBox(slot) ? slot.y + size.height / 2 : slot.y)
+
+/** Moves names down that would cover each other. Only the names at one box show together. */
 function spread(lines: Line[]) {
-  const lowest = new Map<number, number>()
-  const named = lines.filter((line) => line.envVars.length > 0)
-  for (const line of named.toSorted((a, b) => a.middle[1] - b.middle[1])) {
+  const done: Line[] = []
+  for (const line of lines.toSorted((a, b) => a.middle[1] - b.middle[1])) {
     const [x, y] = line.middle
-    const free = Math.max(y, (lowest.get(x) ?? -Infinity) + NAME_HEIGHT)
-    lowest.set(x, free)
-    line.middle = [x, free]
+    const taken = done
+      .filter(
+        ({ from, to, middle }) =>
+          middle[0] === x && [from, to].some((id) => id === line.from || id === line.to),
+      )
+      .map(({ middle }) => middle[1] + NAME_HEIGHT)
+    line.middle = [x, Math.max(y, ...taken)]
+    done.push(line)
   }
 }
 
 /** A line from the first slot to the last one, or the other way round. */
-function draw(slots: Slot[], back: boolean) {
+function draw(slots: Slot[], back: boolean, doors: Doors) {
   const points = slots.flatMap((slot, i): Point[] => {
-    const y = isBox(slot) ? slot.y + size.height / 2 : slot.y
-    const enter: Point = [slot.x, y]
-    const leave: Point = [slot.x + size.width, y]
-    if (i === 0) return [leave]
-    return i === slots.length - 1 ? [enter] : [enter, leave]
+    const enter: Point = [slot.x, center(slot)]
+    const leave: Point = [slot.x + size.width, center(slot)]
+    if (i === 0) return [[leave[0], doors.out]]
+    return i === slots.length - 1 ? [[enter[0], doors.in]] : [enter, leave]
   })
   if (back) points.reverse()
   // In the space before the last box, where each line is alone.

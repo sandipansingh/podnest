@@ -20,7 +20,10 @@ async function call(page: Page, method: string, path: string, body?: object) {
 
 async function project(page: Page) {
   const me = await call(page, 'GET', '/me')
-  const { id } = await call(page, 'POST', '/projects', { team_id: me.teams[0].id, name: 'Shop' })
+  const { id } = await call(page, 'POST', '/projects', {
+    team_id: me.teams[0].id,
+    name: 'Shop',
+  })
   const { items } = await call(page, 'GET', `/environments?project_id=${id}`)
   const app = async (name: string, env: Record<string, string> = {}) => {
     const made = await call(page, 'POST', '/services', {
@@ -29,7 +32,10 @@ async function project(page: Page) {
       name,
     })
     for (const [name, value] of Object.entries(env)) {
-      await call(page, 'POST', `/services/${made.id}/env-vars`, { name, value })
+      await call(page, 'POST', `/services/${made.id}/env-vars`, {
+        name,
+        value,
+      })
     }
     return made.id as string
   }
@@ -49,16 +55,24 @@ test('the map shows who uses whom and opens the right screen', async ({ page, po
   await setUp(page, podnest)
   const { id, app, database } = await project(page)
   const web = await app('Web', { API_URL: 'http://token:hunter2@api:3000' })
-  await app('Api', { DATABASE_URL: 'postgres://postgres:hunter2@shop-db:5432/postgres' })
+  await app('Api', {
+    DATABASE_URL: 'postgres://postgres:hunter2@shop-db:5432/postgres',
+  })
   const db = await database('Shop DB')
   await app('Old page')
 
   await page.goto(`${podnest.url}/projects/${id}`)
   const map = page.getByRole('list', { name: 'Map of production' })
   await expect(map.getByRole('listitem')).toHaveCount(4)
-  await expect(map.locator('xpath=..').locator('> svg > path')).toHaveCount(2)
+  const ground = map.locator('xpath=..')
+  await expect(ground.locator('> svg > path[marker-end]')).toHaveCount(2)
+  // The names of env vars show for what somebody points at, or reaches with the keyboard.
+  await expect(ground.getByText('DATABASE_URL')).toBeHidden()
+  await map.getByRole('link', { name: 'Api' }).focus()
+  await expect(ground.getByText('DATABASE_URL')).toBeVisible()
+  await expect(ground.getByText('API_URL')).toBeVisible()
   const shown = map.getByRole('link', { name: 'Shop DB' })
-  await expect(map.getByText('PostgreSQL database')).toBeVisible()
+  await expect(map.getByText(/^PostgreSQL \d+$/)).toBeVisible()
 
   const table = page.getByRole('table', { name: 'Services in production' })
   await expect(table.getByRole('row', { name: 'Web' })).toContainText('Api through API_URL')
@@ -94,7 +108,10 @@ test('each environment has its own tab with its own map', async ({ page, podnest
   await setUp(page, podnest)
   const { id, app } = await project(page)
   await app('Web')
-  await call(page, 'POST', '/environments', { project_id: id, name: 'staging' })
+  await call(page, 'POST', '/environments', {
+    project_id: id,
+    name: 'staging',
+  })
   await page.goto(`${podnest.url}/projects/${id}`)
   const tab = (name: string) =>
     page.getByRole('navigation', { name: 'Parts' }).getByRole('link', { name, exact: true })

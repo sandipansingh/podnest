@@ -32,9 +32,11 @@ export default function ProjectMap({ project, place }: { project: Project; place
         <Empty>Nothing matches “{text.trim()}”.</Empty>
       ) : (
         <>
-          <div className="relative -mx-6 -mt-6 max-md:hidden">
+          <div
+            className={`relative -mx-6 max-md:hidden ${place.items.length >= MANY ? 'border-t border-line' : '-mt-6'}`}
+          >
             <Drawing name={place.name} items={shown} more={of} {...(open && { open })} />
-            <div className="absolute inset-y-4 right-4 w-60 max-xl:hidden">
+            <div className="absolute inset-y-4 right-4 w-60 max-[90rem]:hidden">
               <Activity deploys={deploys} items={place.items} />
             </div>
           </div>

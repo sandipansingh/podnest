@@ -155,3 +155,37 @@ test('the names on a line stand between two boxes, never on one', () => {
     }
   }
 })
+
+test('every line has its own way out of a box and into one', () => {
+  const { boxes, lines, size } = drawn({
+    services: ['api', 'worker', 'db', 'cache'].map((id) => service(id)),
+    links: ['db', 'cache'].flatMap((to) => [link('api', to), link('worker', to)]),
+  })
+  const ends = lines.flatMap(({ path }) => {
+    const numbers = path.match(/-?[\d.]+/g)!.map(Number)
+    return [numbers.slice(0, 2).join(), numbers.slice(-2).join()]
+  })
+  expect(new Set(ends).size).toBe(8)
+  for (const end of ends) {
+    const [x, y] = end.split(',').map(Number) as [number, number]
+    const on = boxes.some(
+      (box) => (x === box.x || x === box.x + size.width) && y > box.y && y < box.y + size.height,
+    )
+    expect(on).toBe(true)
+  }
+})
+
+test('names that show together stand apart', () => {
+  const ids = Array.from({ length: 6 }, (_, i) => `app${i}`)
+  const { lines } = drawn({
+    services: ['web', ...ids, 'db', 'cache'].map((id) => service(id)),
+    links: ids.flatMap((id) => [link('web', id), link(id, 'db'), link(id, 'cache')]),
+  })
+  for (const [i, a] of lines.entries()) {
+    for (const b of lines.slice(i + 1)) {
+      if (![b.from, b.to].some((id) => id === a.from || id === a.to)) continue
+      if (a.middle[0] === b.middle[0])
+        expect(Math.abs(a.middle[1] - b.middle[1])).toBeGreaterThan(20)
+    }
+  }
+})
