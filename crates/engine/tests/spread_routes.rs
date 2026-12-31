@@ -261,6 +261,7 @@ impl World {
             headers: BTreeMap::new(),
             gate: None,
             rules,
+            log: Some("svc_1".into()),
         };
         let numbers = self.keys.iter().map(|key| key.number).collect();
         let shares = match number {
@@ -424,6 +425,18 @@ async fn every_copy_gets_visitors_and_learns_who_they_are() {
         let (status, text) = ask(client.post(&url).body(long.clone())).await.unwrap();
         assert!(status == 200 && text == long, "{status} {}", text.len());
     }
+
+    // The request log names the version, and each visit is in it once.
+    let log = |number| {
+        let out = Command::new("docker").args(["logs", &world.caddy(number)]).output().unwrap();
+        let lines = String::from_utf8(out.stdout).unwrap();
+        lines.lines().filter(|line| line.contains("svc_1")).map(str::to_owned).collect::<Vec<_>>()
+    };
+    sleep(Duration::from_secs(1)).await;
+    let lines: Vec<_> = log(0).into_iter().filter(|line| line.contains("/headers")).collect();
+    assert_eq!(lines.len(), 12, "{lines:?}");
+    assert!(lines.iter().all(|line| line.contains(r#""container":"dep_1."#)), "{lines:?}");
+    assert_eq!((log(1).len(), log(2).len()), (0, 0));
 }
 
 #[tokio::test(flavor = "multi_thread")]

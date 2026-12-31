@@ -32,6 +32,7 @@ use serde_json::json;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
+pub(crate) use share::SHARED;
 pub use share::{Shared, Shares, Way};
 
 use crate::{

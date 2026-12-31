@@ -66,6 +66,9 @@ pub(super) fn port(number: u16) -> u16 {
     FIRST_PORT + number
 }
 
+/// Holds the container that a shared app runs in, for the request log.
+pub(crate) const SHARED: &str = "podnest_shared";
+
 impl Shares {
     /// Adds the listeners, and the way in for the Caddys of other servers.
     pub(crate) fn add_to(&self, config: &mut Value) {
@@ -125,7 +128,8 @@ impl Shares {
         });
         json!({
             "handler": "subroute",
-            "routes": [{ "handle": [proxy] }],
+            // The request log names the version, and not the way to it.
+            "routes": [{ "handle": [{ "handler": "vars", SHARED: to }, proxy] }],
             // If all of them fail their check, visitors see what the app itself says, as they would
             // without copies.
             "errors": { "routes": [
