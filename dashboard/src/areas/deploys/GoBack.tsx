@@ -8,11 +8,8 @@ import { Check } from '../../ui/fields'
 import { sizeText, timeText } from '../backups/words'
 import { useRefresh } from '../projects/data'
 
-/** What the API says would happen, with `plan=true`. */
-type Plan = {
-  after: { database?: string; data_from?: number; size_bytes?: number | null }
-  warnings: string[]
-}
+/** What the API says about the data, if the database goes back too. */
+type Data = { database?: string; data_from?: number; size_bytes?: number | null }
 
 type Props = {
   deploy: Deploy
@@ -36,8 +33,7 @@ export function GoBack({ deploy, service, project, onBack, close }: Props) {
     // What is lost can change, so it is never shown from before.
     { retry: false, gcTime: 0, staleTime: 0, refetchOnWindowFocus: false },
   )
-  // The description of the API only has the answer of the change itself.
-  const found = plan.data as unknown as Plan | undefined
+  const found = plan.data && 'change' in plan.data ? plan.data.change : undefined
   const back = api.useMutation('post', '/deploys/{id}/rollback', {
     onSuccess: async () => {
       close()
@@ -45,7 +41,7 @@ export function GoBack({ deploy, service, project, onBack, close }: Props) {
       await refresh()
     },
   })
-  const { database, data_from: from, size_bytes: size } = found?.after ?? {}
+  const { database, data_from: from, size_bytes: size } = (found?.after ?? {}) as Data
   // Nobody may replace data without having seen what is lost.
   const unseen = withDatabase && (plan.isFetching || from === undefined)
   return (
