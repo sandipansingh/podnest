@@ -136,7 +136,7 @@ pub(super) async fn put(
         // With these, repair finds it if a crash leaves it behind.
         labels: BTreeMap::from([
             (SERVICE.to_owned(), service_id.clone()),
-            (COMPOSE.to_owned(), String::new()),
+            (COMPOSE.to_owned(), FOLDER.to_owned()),
         ]),
         extras: Extras { init: true, ..Default::default() },
         ..Default::default()

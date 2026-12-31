@@ -1,0 +1,165 @@
+//! Compose projects. Their env vars, domains and deploys are those of any other service.
+
+use std::collections::BTreeMap;
+
+use axum::extract::{Path, State};
+use podnest_actions::{
+    Ref,
+    areas::{
+        compose::{
+            ChangeCompose, CreateCompose, DeleteCompose, ShowCompose, Shown, Stack, StackSettings,
+            Web,
+        },
+        services::SourceSpec,
+    },
+};
+use podnest_core::Secret;
+use serde::Deserialize;
+use utoipa::ToSchema;
+use utoipa_axum::routes;
+
+use crate::{
+    ApiError, AppState, Body, Caller, ChangeAnswer, Changed, PlanOnly, Query, Routes, later::Id,
+};
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct NewCompose {
+    pub environment_id: String,
+    /// Empty means the server Podnest runs on
+    pub server_id: Option<String>,
+    pub name: String,
+    /// The Compose file. Leave it out if it comes from Git
+    #[schema(value_type = Option<String>)]
+    pub compose: Option<Secret>,
+    /// The Git repository with the Compose file
+    pub source: Option<SourceSpec>,
+    /// Where the file is in the repository. Empty means one of the usual names
+    pub path: Option<String>,
+    /// Files next to a pasted Compose file, by path. `${NAME}` in them is filled in
+    #[serde(default)]
+    #[schema(value_type = BTreeMap<String, String>)]
+    pub files: BTreeMap<String, Secret>,
+    /// Values for `${NAME}`. They become secret env vars of the project
+    #[serde(default)]
+    #[schema(value_type = BTreeMap<String, String>)]
+    pub env: BTreeMap<String, Secret>,
+    /// The pages visitors can open. Empty means the only one there is
+    #[serde(default)]
+    pub web: Vec<Web>,
+    /// Opens the ports in the file on the server. Websites do not need it
+    #[serde(default)]
+    pub open_ports: bool,
+    /// Lets it use folders of the server. Only the owner of the install may do that
+    #[serde(default)]
+    pub server_folders: bool,
+    /// For each container without a limit of its own
+    pub memory_mb: Option<u64>,
+    /// How long a new version may take until it works
+    pub timeout_seconds: Option<u32>,
+}
+
+/// What is left out stays as it is.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct EditCompose {
+    pub name: Option<String>,
+    #[schema(value_type = Option<String>)]
+    pub compose: Option<Secret>,
+    pub source: Option<SourceSpec>,
+    pub path: Option<String>,
+    /// Replaces all of them
+    #[schema(value_type = Option<BTreeMap<String, String>>)]
+    pub files: Option<BTreeMap<String, Secret>>,
+    pub web: Option<Vec<Web>>,
+    pub open_ports: Option<bool>,
+    pub server_folders: Option<bool>,
+    pub memory_mb: Option<u64>,
+    pub timeout_seconds: Option<u32>,
+}
+
+pub fn routes() -> Routes {
+    Routes::new()
+        .change::<CreateCompose>(routes!(create))
+        .change::<ChangeCompose>(routes!(change))
+        .change::<DeleteCompose>(routes!(delete))
+        .change::<ShowCompose>(routes!(show))
+}
+
+/// Create a Compose project. It runs with its first deploy
+#[utoipa::path(post, path = "/compose", operation_id = "create_compose",
+    request_body = NewCompose, responses((status = 200, body = Changed<Id>)))]
+async fn create(
+    State(state): State<AppState>,
+    caller: Caller,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<NewCompose>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let usual = StackSettings::default();
+    let stack = Stack {
+        compose: new.compose.unwrap_or_default(),
+        env: new.env,
+        files: new.files,
+        web: new.web,
+        path: new.path,
+        open_ports: new.open_ports,
+        server_folders: new.server_folders,
+        memory_mb: new.memory_mb.unwrap_or(usual.memory_mb),
+        timeout_seconds: new.timeout_seconds.unwrap_or(usual.timeout_seconds),
+    };
+    let mut action = CreateCompose::new(new.environment_id, new.name, stack);
+    action.source = new.source;
+    if let Some(server_id) = new.server_id {
+        action.server_id = server_id;
+    }
+    caller.change(&state, plan, action).await
+}
+
+/// Change a Compose project. The next deploy uses it
+#[utoipa::path(patch, path = "/compose/{id}", operation_id = "change_compose",
+    params(("id" = String, Path)), request_body = EditCompose,
+    responses((status = 200, body = Changed<Id>)))]
+async fn change(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(edit): Body<EditCompose>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let mut action = ChangeCompose::new(id);
+    action.name = edit.name;
+    action.compose = edit.compose;
+    action.source = edit.source;
+    action.path = edit.path;
+    action.files = edit.files;
+    action.web = edit.web;
+    action.open_ports = edit.open_ports;
+    action.server_folders = edit.server_folders;
+    action.memory_mb = edit.memory_mb;
+    action.timeout_seconds = edit.timeout_seconds;
+    caller.change(&state, plan, action).await
+}
+
+/// Move a Compose project to the bin. Its containers stop and its data stays
+#[utoipa::path(delete, path = "/compose/{id}", operation_id = "delete_compose",
+    params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
+async fn delete(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, DeleteCompose { id }).await
+}
+
+/// Show the pasted Compose file and its files, to edit them
+///
+/// They may hold passwords, so this is no plain read: it is written to the audit log.
+#[utoipa::path(post, path = "/compose/{id}/show", operation_id = "show_compose",
+    params(("id" = String, Path)), responses((status = 200, body = Changed<Shown>)))]
+async fn show(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Shown>, ApiError> {
+    caller.change(&state, plan, ShowCompose { id }).await
+}

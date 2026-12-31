@@ -22,6 +22,7 @@ use podnest_db::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use utoipa::ToSchema;
 
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
@@ -377,6 +378,51 @@ impl Action for ChangeCompose {
         }
         let expects = self.state(tx).await?;
         Ok((Ref { id: self.id.clone() }, Undo::Run { action: Self::NAME, args, expects }))
+    }
+}
+
+/// Shows the pasted file and the files next to it, to whoever may change them. They may hold
+/// passwords, so this is written down, and an AI needs a person's approval.
+#[derive(Serialize, Deserialize)]
+pub struct ShowCompose {
+    pub id: String,
+}
+
+/// Empty if the project comes from Git.
+#[derive(Serialize, ToSchema)]
+pub struct Shown {
+    pub compose: String,
+    pub files: std::collections::BTreeMap<String, String>,
+}
+
+register_action!(ShowCompose);
+
+#[async_trait]
+impl Action for ShowCompose {
+    const NAME: &'static str = "compose.show";
+    const PERMISSION: &'static str = "services.update";
+    const RISK: Risk = Risk::Risky;
+    type Output = Shown;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        Ok(compose(tx, &self.id, false).await?.target())
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let now = describe(&compose(tx, &self.id, false).await?);
+        let warnings = vec!["The file is shown with everything in it.".to_owned()];
+        Ok(Change { before: now.clone(), after: now, warnings })
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Shown, Undo)> {
+        let service = compose(tx, &self.id, false).await?.service;
+        let content = StackSettings::read(&service.settings.0)?.open(cx, &self.id)?;
+        let files = content.files.iter();
+        let shown = Shown {
+            compose: content.compose.expose().to_owned(),
+            files: files.map(|(path, text)| (path.clone(), text.expose().to_owned())).collect(),
+        };
+        Ok((shown, Undo::Impossible { reason: "Nothing was changed.".to_owned() }))
     }
 }
 

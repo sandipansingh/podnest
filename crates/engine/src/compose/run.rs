@@ -49,9 +49,9 @@ pub(super) enum Mode {
 pub(super) async fn containers(host: &dyn Host) -> Result<HashMap<String, Vec<ContainerState>>> {
     let mut all: HashMap<String, Vec<_>> = HashMap::new();
     for state in host.list().await? {
-        if let (true, Some(service)) =
-            (state.labels.contains_key(COMPOSE), state.labels.get(SERVICE).cloned())
-        {
+        // An image can bring the label, but only without a value.
+        let ours = state.labels.get(COMPOSE).is_some_and(|name| !name.is_empty());
+        if let (true, Some(service)) = (ours, state.labels.get(SERVICE).cloned()) {
             all.entry(service).or_default().push(state);
         }
     }

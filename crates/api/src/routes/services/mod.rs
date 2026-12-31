@@ -10,6 +10,7 @@ use axum::{
 use podnest_actions::{
     Ref, Target,
     areas::{
+        compose::StackSettings,
         deploys::scopes,
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, open},
         services::{AppSettings, ChangeService, CreateService, DeleteService, Found, SourceSpec},
@@ -44,7 +45,8 @@ pub struct Service {
     pub slug: String,
     /// The address that always shows the live deploy
     pub url: Option<String>,
-    /// For an app: `AppSettings`, with the defaults filled in.
+    /// For an app: `AppSettings`, with the defaults filled in. For a Compose project: `web`,
+    /// `path`, `open_ports`, `server_folders`, `memory_mb` and `timeout_seconds`.
     pub settings: Value,
     pub source: Option<SourceSpec>,
     pub live_deploy_id: Option<String>,
@@ -289,13 +291,17 @@ impl Service {
         let Found { service, place } = found;
         let settings = match service.kind {
             ServiceKind::App => AppSettings::read(&service.settings.0).map(|all| json!(all)),
-            _ => Ok(service.settings.0.clone()),
+            // Without the sealed file.
+            ServiceKind::Compose | ServiceKind::Template => {
+                StackSettings::read(&service.settings.0).map(|all| all.shown())
+            }
+            ServiceKind::Database => Ok(service.settings.0.clone()),
         };
         let domain = state.config.apps_domain.as_ref();
         Self {
             created_at: created_at_ms(&service.id).unwrap_or_default(),
             url: domain
-                .filter(|_| service.kind == ServiceKind::App)
+                .filter(|_| service.kind != ServiceKind::Database)
                 .map(|domain| format!("https://{}.{domain}", service.slug)),
             id: service.id,
             environment_id: service.environment_id,
@@ -304,7 +310,7 @@ impl Service {
             kind: service.kind,
             name: service.name,
             slug: service.slug,
-            settings: settings.unwrap_or(service.settings.0),
+            settings: settings.unwrap_or_default(),
             source,
             live_deploy_id: service.live_deploy_id,
             auto_deploy_paused_at: service.auto_deploy_paused_at,

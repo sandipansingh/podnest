@@ -184,7 +184,7 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who) -
     let log = log::Writer::start(engine, &row.id, &hidden).await?;
     let result = async {
         let now = StackSettings::read(&found.service.settings.0)?;
-        let version = Version::open(engine, &found, &row)?;
+        let version = Version::open(engine, &found, row)?;
         if version.settings.server_folders && !now.server_folders {
             return Err(Error::conflict(
                 "This version uses folders of the server, which is not allowed any more.",
