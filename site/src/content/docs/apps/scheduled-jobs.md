@@ -22,7 +22,8 @@ Everyone who may see the app can read the command, so put secrets in an env var.
 
 ## Run a command once
 
-For a database migration or a clean-up, use **Run a command** on the same page. Podnest then:
+For a database migration or a clean-up, use **Run a command** on the same page. This is experimental,
+from version 0.1.5-preview.4. Podnest then:
 
 1. starts a new container from the version that is live, with the env vars, volumes and limits of the app;
 2. runs the command in it, in `/bin/sh`, and shows what it writes while it runs;

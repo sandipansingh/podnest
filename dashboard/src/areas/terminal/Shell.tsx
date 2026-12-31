@@ -5,6 +5,7 @@ import { useEffect, useEffectEvent, useRef } from 'react'
 import { ApiError } from '../../api/client'
 import { Button } from '../../ui'
 import { Frame } from './Frame'
+import { Leave } from './Leave'
 import { applyStyles } from './styles'
 
 type Props = {
@@ -32,6 +33,7 @@ function textOf({ buffer }: Terminal) {
 /** An open terminal. It closes with the page. */
 export function Shell({ path, container, title, end }: Props) {
   const place = useRef<HTMLDivElement>(null)
+  const typed = useRef(false)
   const over = useEffectEvent(end)
 
   useEffect(() => {
@@ -61,9 +63,9 @@ export function Shell({ path, container, title, end }: Props) {
       if (socket.readyState === WebSocket.OPEN) socket.send(data)
     }
     const encoder = new TextEncoder()
-    let typed = false
+    typed.current = false
     terminal.onData((text) => {
-      typed = true
+      typed.current = true
       send(encoder.encode(text))
     })
     // Mouse positions, which are bytes and no text.
@@ -89,7 +91,7 @@ export function Shell({ path, container, title, end }: Props) {
     socket.onclose = () => {
       const refused = 'The terminal could not be opened. Sign in again if this stays.'
       if (!opened) reason ??= new ApiError('unreachable', refused)
-      if (reason || typed || Date.now() - opened > AT_ONCE_MS) return over(reason)
+      if (reason || typed.current || Date.now() - opened > AT_ONCE_MS) return over(reason)
       // It is gone before anybody could read it. This waits until the last text is in the terminal.
       terminal.write('', () => over(new ApiError('conflict', endedAtOnce(textOf(terminal)))))
     }
@@ -117,6 +119,7 @@ export function Shell({ path, container, title, end }: Props) {
       <div className="h-full p-4">
         <div ref={place} className="h-full overflow-hidden font-mono tracking-normal" />
       </div>
+      <Leave typed={typed} />
     </Frame>
   )
 }

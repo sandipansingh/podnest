@@ -278,3 +278,35 @@ test('a member learns why the log of a database is closed', async ({ page, podne
   await page.goto(`${podnest.url}/databases/${id}/logs`)
   await expect(page.getByText('only people who may change the database can read it')).toBeVisible()
 })
+
+test('an app with several copies has a log for each', async ({ page, podnest, stand }) => {
+  let copies = 3
+  await page.route('**/api/v1/services/*/copies-now', (route) =>
+    route.fulfill({ json: { copies, problem: null } }),
+  )
+  const asked: string[] = []
+  await page.route('**/api/v1/services/*/logs?copy=*', (route) => {
+    asked.push(new URL(route.request().url()).search)
+    return route.continue({ url: stand.url })
+  })
+  await openLogs(page, podnest, stand)
+  send(stand, line(1, 'from the first'))
+  const log = page.getByRole('region', { name: 'Log lines' })
+  await expect(log.getByText('from the first')).toBeVisible()
+
+  const choice = page.getByRole('combobox', { name: 'Copy' })
+  await expect(choice.getByRole('option')).toHaveText(['Copy 1', 'Copy 2', 'Copy 3'])
+  const before = stand.connections.length
+  await choice.selectOption('Copy 3')
+  await expect.poll(() => stand.connections.length).toBeGreaterThan(before)
+  expect(asked.at(-1)).toBe('?copy=3')
+  send(stand, line(1, 'from the third'))
+  await expect(log.getByText('from the third')).toBeVisible()
+  await expect(log.getByText('from the first')).toHaveCount(0)
+
+  // It is quiet, so only one is left.
+  copies = 1
+  await page.reload()
+  await expect(page.getByRole('main').getByRole('status')).toContainText('Live')
+  await expect(choice).toHaveCount(0)
+})
