@@ -402,6 +402,20 @@ impl World {
             .collect()
     }
 
+    pub async fn pause(&self, service_id: &str) {
+        let tx = self.cx.db.begin_write().await.unwrap();
+        services::Entity::update_many()
+            .set(services::ActiveModel {
+                auto_deploy_paused_at: Set(Some(self.cx.clock.now_ms())),
+                ..Default::default()
+            })
+            .filter(services::Column::Id.eq(service_id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
     /// The time in the tests stands still, but Caddy writes the real one into the request log.
     pub fn catch_up(&self) {
         let behind = SystemClock.now_ms() - self.cx.clock.now_ms();
@@ -516,6 +530,11 @@ impl App<'_> {
     /// A site that shows this text.
     pub fn push_text(&self, text: &str) -> String {
         self.push(&[("Dockerfile", SITE), ("www/index.html", text)])
+    }
+
+    /// Automatic deploys are paused from the start, as after an import.
+    pub async fn paused(&self) {
+        self.world.pause(&self.id).await;
     }
 
     /// Asks for a deploy of the newest commit. It runs with the next `finish`.

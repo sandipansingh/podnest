@@ -22,7 +22,7 @@ use std::{
 
 use podnest_actions::areas::{
     compose::{StackSettings, count_live, count_version},
-    deploys::{DeployEnv, open_env},
+    deploys::{DeployEnv, holds_new_versions, open_env},
     services::Found,
 };
 use podnest_core::{Error, Result};
@@ -147,7 +147,7 @@ async fn go_live(
 
 async fn may_go_live(engine: &Engine, row: &deploys::Model) -> Result<bool> {
     let found = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
-    Ok(found.service.auto_deploy_paused_at.is_none() && is_newer(engine, &found, row).await?)
+    Ok(!holds_new_versions(&found.service) && is_newer(engine, &found, row).await?)
 }
 
 async fn is_newer(engine: &Engine, found: &Found, row: &deploys::Model) -> Result<bool> {

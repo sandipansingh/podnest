@@ -220,7 +220,7 @@
           },
           "undo_on_errors": {
             "default": false,
-            "description": "Watches a new version for its first 10 minutes. If clearly more visitors get server errors\nthan with the version before, that one goes live again. It needs the app's request log, and\nnever happens if the new version changed the database's structure.",
+            "description": "Watches a new version for its first 10 minutes. If clearly more visitors get server errors\nthan with the version before, that one goes live again. It needs the app's request log. It\ndoes not happen if the structure of the app's database changed, but Podnest knows only a\ndatabase that it runs in the same environment. With another one, leave this off if new\nversions change the structure.",
             "type": "boolean"
           }
         },
@@ -8771,11 +8771,22 @@
             "items": {
               "properties": {
                 "auto_deploy_paused_at": {
-                  "description": "Set after going back to an earlier deploy: new ones do not go live by themselves.",
+                  "description": "If set, new deploys do not go live by themselves. Only the very first one does.",
                   "format": "int64",
                   "type": [
                     "integer",
                     "null"
+                  ]
+                },
+                "auto_deploy_paused_why": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PausedWhy",
+                      "description": "Only while they are paused"
+                    },
+                    {
+                      "type": "null"
+                    }
                   ]
                 },
                 "created_at": {
@@ -9398,6 +9409,13 @@
           "credential"
         ],
         "type": "object"
+      },
+      "PausedWhy": {
+        "enum": [
+          "went_back",
+          "from_the_start"
+        ],
+        "type": "string"
       },
       "PendingSafetyChange": {
         "description": "A change that takes itself back unless it is kept.",
@@ -10877,11 +10895,22 @@
       "Service": {
         "properties": {
           "auto_deploy_paused_at": {
-            "description": "Set after going back to an earlier deploy: new ones do not go live by themselves.",
+            "description": "If set, new deploys do not go live by themselves. Only the very first one does.",
             "format": "int64",
             "type": [
               "integer",
               "null"
+            ]
+          },
+          "auto_deploy_paused_why": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PausedWhy",
+                "description": "Only while they are paused"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "created_at": {

@@ -580,6 +580,29 @@ fn an_app_gets_the_file_of_a_database() {
     }));
 }
 
+/// An imported app can be paused from the start. Its visitors have nothing else to see.
+#[test]
+fn the_first_version_goes_live_although_deploys_are_paused() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.paused().await;
+        app.set("before_live_command", json!("true")).await;
+        app.push_text("version one");
+        let one = app.deploy().await;
+        assert_eq!(one.state, DeployState::Ready, "{:?}", one.reason);
+        assert_eq!(app.live().await, Some(one.id.clone()));
+        assert_eq!(app.visit("/").await, (200, "version one".to_owned()));
+
+        app.set("before_live_command", json!(null)).await;
+        app.push_text("version two");
+        let two = app.deploy().await;
+        assert_eq!(two.state, DeployState::Ready, "{:?}", two.reason);
+        assert_eq!(app.live().await, Some(one.id));
+        assert!(world.service(&app.id).await.auto_deploy_paused_at.is_some());
+    });
+}
+
 #[test]
 fn going_back_does_not_build_and_new_pushes_wait() {
     run(async {

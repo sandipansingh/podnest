@@ -11,7 +11,7 @@ use std::{collections::VecDeque, time::Duration};
 
 use futures_util::{TryStreamExt, future::BoxFuture};
 use podnest_actions::areas::{
-    deploys::RUNNING,
+    deploys::{RUNNING, holds_new_versions},
     services::{AppSettings, Found},
 };
 use podnest_core::{ContainerSpec, Error, Result};
@@ -107,7 +107,7 @@ async fn may_start(engine: &Engine, row: &deploys::Model) -> Result<()> {
     if !RUNNING.contains(&super::find(engine, &row.id).await?.state) {
         return Err(super::stopped());
     }
-    if Found::find_active(db, &row.service_id).await?.service.auto_deploy_paused_at.is_some() {
+    if holds_new_versions(&Found::find_active(db, &row.service_id).await?.service) {
         return Err(Error::conflict(
             "Automatic deploys are paused, so the command before going live did not run. Resume \
              automatic deploys, then deploy again.",

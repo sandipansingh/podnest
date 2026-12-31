@@ -216,6 +216,24 @@ fn a_project_goes_live_changes_and_goes_back() {
 }
 
 #[test]
+fn the_first_version_goes_live_although_deploys_are_paused() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, "shop", shop("version one")).await;
+        world.pause(&shop.id).await;
+        let first = shop.works().await;
+        assert_eq!(shop.live().await.as_ref(), Some(&first.id));
+        assert_eq!(shop.visit("/").await, ok("version one"));
+
+        let files = [("index.html".to_owned(), Secret::from("version two"))].into();
+        shop.change(|change| change.files = Some(files)).await;
+        assert_eq!(shop.deploy().await.state, DeployState::Ready);
+        assert_eq!(shop.live().await, Some(first.id));
+        assert_eq!(shop.visit("/").await, ok("version one"));
+    });
+}
+
+#[test]
 fn a_broken_version_changes_nothing() {
     run(async {
         let world = World::new().await;
