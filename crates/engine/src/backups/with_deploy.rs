@@ -192,7 +192,7 @@ impl Source {
     async fn structure(&self) -> Result<Option<String>> {
         let spec = &self.database.spec;
         let Some(command) = self.database.engine.structure(spec) else { return Ok(None) };
-        let text = self.host.exec_stream(&spec.name, &command, None).await?;
+        let text = self.host.exec_stream_with(&spec.name, &command, None).await?;
         let failed = |error: std::io::Error| Error::conflict(self.clean(&error.to_string()));
         let digest = ReaderStream::new(text).try_fold(Sha256::new(), async |mut digest, part| {
             digest.update(&part);

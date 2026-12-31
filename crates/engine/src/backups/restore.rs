@@ -172,11 +172,12 @@ impl Source {
         first.truncate(count);
         let data = tokio::io::AsyncReadExt::chain(std::io::Cursor::new(first), data);
         let command = engine.restore(spec);
-        let mut output = self.host.exec_stream(&spec.name, &command, Some(Box::pin(data))).await?;
+        let mut output =
+            self.host.exec_stream_with(&spec.name, &command, Some(Box::pin(data))).await?;
         let failed = |error: std::io::Error| Error::conflict(self.clean(&error.to_string()));
         copy(&mut output, &mut sink()).await.map_err(failed)?;
         self.wait().await?;
-        let out = self.host.exec(&spec.name, &engine.check(spec)).await?;
+        let out = self.host.exec_with(&spec.name, &engine.check(spec)).await?;
         if out.exit_code != 0 {
             let reason = self.clean(&String::from_utf8_lossy(&out.err));
             return Err(Error::conflict(format!("The data cannot be read afterwards: {reason}")));
@@ -190,7 +191,7 @@ impl Source {
         let ready = self.database.engine.ready(spec);
         loop {
             // It may be between two starts, so an error here only means "not yet".
-            if self.host.exec(&spec.name, &ready).await.is_ok_and(|out| out.exit_code == 0) {
+            if self.host.exec_with(&spec.name, &ready).await.is_ok_and(|out| out.exit_code == 0) {
                 return Ok(());
             }
             if start.elapsed() >= PATIENCE {

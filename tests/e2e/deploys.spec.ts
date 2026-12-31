@@ -64,7 +64,10 @@ async function standIn(page: Page, deploys: Deploy[], log: object[] = []) {
   await page.route(/\/api\/v1\/services\/[^/]+$/, async (route) => {
     const response = await route.fetch()
     const live = deploys.find((deploy) => deploy.live)
-    const json = { ...(await response.json()), live_deploy_id: live?.id ?? null }
+    const json = {
+      ...(await response.json()),
+      live_deploy_id: live?.id ?? null,
+    }
     return route.fulfill({ response, json })
   })
   await page.route(/\/api\/v1\/deploys\/[^/]+\/logs$/, (route) =>
@@ -246,7 +249,11 @@ test('the page follows a deploy until it is live', async ({ page, podnest }) => 
 test('long texts do not make the page wider than the screen', async ({ page, podnest }) => {
   const app = await addApp(page, podnest)
   const long = 'x'.repeat(400)
-  const failed = { state: 'failed', reason: long, commit_message: 'many words '.repeat(40) + long }
+  const failed = {
+    state: 'failed',
+    reason: long,
+    commit_message: 'many words '.repeat(40) + long,
+  }
   await standIn(page, [deploy(app, 1, failed)], [line(long)])
   for (const width of [1200, 390]) {
     await page.setViewportSize({ width, height: 800 })
@@ -256,6 +263,10 @@ test('long texts do not make the page wider than the screen', async ({ page, pod
       if (path !== '/deploys') await expect(page.getByText(long, { exact: true })).toHaveCount(2)
       const tooWide = await page.evaluate(() => document.body.scrollWidth > window.innerWidth)
       expect(tooWide, `${path} at ${width}`).toBe(false)
+      if (path === '/deploys') continue
+      // A phone has no room for the whole way back, only for the page before.
+      const trail = page.getByRole('navigation', { name: 'Breadcrumb' })
+      await expect(trail.getByRole('link')).toHaveCount(width < 768 ? 1 : 3)
     }
   }
 })

@@ -3,12 +3,12 @@
 //! MariaDB comes from the same code base and is run the same way, so `mariadb.rs` uses what is here.
 //!
 //! The database's administrator, `root`, has no password, and can only sign in from inside the
-//! container. Everything here works as the app's own user, whose password is therefore in the
-//! commands.
+//! container. Everything here works as the app's own user, whose password is in the environment
+//! of the commands.
 
 use std::collections::BTreeMap;
 
-use podnest_core::{ContainerSpec, Mount, Result, Secret};
+use podnest_core::{ContainerCommand, ContainerSpec, Mount, Result, Secret};
 use url::Url;
 
 use super::{DatabaseEngine, DbSpec};
@@ -60,11 +60,8 @@ pub(super) struct Server {
     pub options: &'static [&'static str],
 }
 
-/// Signs in as the app's user. `$1` is the user, `$2` the database and `$3` the password. The
-/// password goes in the environment, so the programs' own process lists do not show it.
-const SIGN_IN: &str = r#"set -eo pipefail
-export MYSQL_PWD="$3"
-"#;
+/// `$1` is the user and `$2` the database. The programs read the password from `MYSQL_PWD`.
+const BEGIN: &str = "set -eo pipefail\n";
 
 /// Runs as root before the image's own start, which then changes to the user `mysql`. The files
 /// are not in the volume, so they are never copied with the data. The folder stays with root: an app
@@ -89,12 +86,11 @@ impl Server {
         if self.escapes_password { password.clone() } else { Secret::from(quoted(password)) }
     }
 
-    /// A bash script that signs in first.
-    fn script(&self, script: &str, name: &str, db: &DbSpec) -> Vec<String> {
-        let script = format!("{SIGN_IN}{script}");
-        ["bash", "-c", &script, name, &db.username, &db.database, db.password.expose()]
-            .map(String::from)
-            .into()
+    /// A bash script that works as the app's user.
+    fn script(&self, script: &str, name: &str, db: &DbSpec) -> ContainerCommand {
+        let script = format!("{BEGIN}{script}");
+        ContainerCommand::new(["bash", "-c", &script, name, &db.username, &db.database])
+            .env("MYSQL_PWD", db.password.clone())
     }
 
     /// The program that writes a copy of everything in the database.
@@ -182,21 +178,21 @@ impl DatabaseEngine for Server {
         })
     }
 
-    fn ready(&self, db: &DbSpec) -> Vec<String> {
+    fn ready(&self, db: &DbSpec) -> ContainerCommand {
         // While the image sets itself up, it answers on its socket only, so this asks over TCP.
         let script =
             format!("exec {} -h 127.0.0.1 --protocol=TCP -e 'SELECT 1' \"$2\"", self.sql());
         self.script(&script, "ready", db)
     }
 
-    fn dump(&self, db: &DbSpec) -> Vec<String> {
+    fn dump(&self, db: &DbSpec) -> ContainerCommand {
         // Compressed, because that also adds a checksum which `restore` can test.
         self.script(&format!("{} | gzip", self.copy()), "dump", db)
     }
 
     /// The whole copy is tested before anything is removed: its checksum, and the line that the
     /// dump program writes last.
-    fn restore(&self, db: &DbSpec) -> Vec<String> {
+    fn restore(&self, db: &DbSpec) -> ContainerCommand {
         let sql = self.sql();
         let script = format!(
             r#"file=$(mktemp)
@@ -214,21 +210,19 @@ gzip -dc "$file" | {sql} "$2"
         self.script(&script, "restore", db)
     }
 
-    fn check(&self, db: &DbSpec) -> Vec<String> {
+    fn check(&self, db: &DbSpec) -> ContainerCommand {
         self.script(&format!("exec {} > /dev/null", self.copy()), "check", db)
     }
 
-    fn structure(&self, db: &DbSpec) -> Option<Vec<String>> {
+    fn structure(&self, db: &DbSpec) -> Option<ContainerCommand> {
         Some(self.script(&self.structure_only(), "structure", db))
     }
 
-    fn set_password(&self, db: &DbSpec, new: &Secret) -> Vec<String> {
+    fn set_password(&self, db: &DbSpec, new: &Secret) -> ContainerCommand {
         let new = quoted(new);
-        let script = format!("exec {} -e \"$4\"", self.sql());
-        let mut command = self.script(&script, "password", db);
+        let script = format!("printf '%s' \"$PODNEST_SQL\" | {}", self.sql());
         let [before, after] = self.set_password;
-        command.push(format!("{before}{new}{after}"));
-        command
+        self.script(&script, "password", db).env("PODNEST_SQL", format!("{before}{new}{after};"))
     }
 
     fn url(&self, db: &DbSpec) -> Secret {
@@ -296,10 +290,14 @@ pub(super) mod tests {
             panic!("it did not start:\n{}", text(&logs.stderr));
         }
 
-        fn run(&self, command: &[String], input: &[u8]) -> Output {
+        fn run(&self, command: &ContainerCommand, input: &[u8]) -> Output {
             let mut child = Command::new("docker")
-                .args(["exec", "-i", &self.0])
-                .args(command)
+                .args(["exec", "-i"])
+                .args(command.env.iter().flat_map(|(name, value)| {
+                    ["-e".to_owned(), format!("{name}={}", value.expose())]
+                }))
+                .arg(&self.0)
+                .args(&command.args)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -310,7 +308,7 @@ pub(super) mod tests {
             child.wait_with_output().unwrap()
         }
 
-        fn ok(&self, command: &[String], input: &[u8]) -> Vec<u8> {
+        fn ok(&self, command: &ContainerCommand, input: &[u8]) -> Vec<u8> {
             let out = self.run(command, input);
             assert!(out.status.success(), "{}", text(&out.stderr));
             out.stdout
@@ -371,7 +369,8 @@ pub(super) mod tests {
         // A damaged copy changes nothing.
         let mut flipped = copy.clone();
         flipped[copy.len() / 2] ^= 1;
-        let plain = container.ok(&["bash", "-c", "echo 'SELECT 1;' | gzip"].map(String::from), b"");
+        let plain =
+            container.ok(&ContainerCommand::new(["bash", "-c", "echo 'SELECT 1;' | gzip"]), b"");
         for damaged in [&copy[..copy.len() / 2], &flipped, &plain, b""] {
             assert!(!container.run(&server.restore(&db), damaged).status.success());
             assert_eq!(query("SELECT count(*) FROM orders"), "3");
@@ -449,7 +448,7 @@ pub(super) mod tests {
         assert_eq!(cipher(plain), "");
 
         let show = |script: &str| {
-            let command = ["bash", "-c", script].map(String::from);
+            let command = ContainerCommand::new(["bash", "-c", script]);
             text(&container.ok(&command, b""))
         };
         // The server presents the certificate it was given.

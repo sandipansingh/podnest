@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{
-    DAY_MS, KEEP_BEFORE_RESTORE_MS, NewBackup, REMOVE, Subject, enqueue, find_backup, insert,
-    open_jobs,
+    DAY_MS, KEEP_BEFORE_RESTORE_MS, NewBackup, REMOVE, Subject, Thing, enqueue, find_backup,
+    insert, open_jobs,
 };
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
@@ -500,7 +500,8 @@ impl Action for GoBackWithDatabase {
             reason: BackupReason::BeforeRestore,
             expires_at: Some(now + KEEP_BEFORE_RESTORE_MS),
         };
-        insert(tx, &self.before_id, new, &database).await?;
+        let thing = Thing::Service(Box::new(database.clone()));
+        insert(tx, &self.before_id, new, &thing).await?;
         queue::cancel_waiting(tx, &switch_group(&app.service.id)).await?;
         let job = NewJob {
             kind: JobKind::Restore,
