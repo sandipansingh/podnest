@@ -3,12 +3,15 @@
 //! A person types the name of an image, and it may name any registry. Docker connects to it from
 //! inside the server, past its firewall.
 
+use std::net::IpAddr;
+
 use podnest_core::{Error, Result};
 use podnest_integrations::network::{Place, Reach, Unreachable, place};
 use tokio::net::lookup_host;
 
-/// Registries that many people use and that nobody can turn against a server: whoever publishes an
-/// image there cannot choose where Docker is sent to sign in or to download.
+/// Registries that many people use. Whoever publishes an image there cannot choose where Docker is
+/// sent to sign in. The image itself can still name other addresses for its layers. Docker may ask
+/// those, but it keeps nothing that does not match the image's own checksums.
 const KNOWN: [&str; 12] = [
     "codeberg.org",
     "docker.elastic.co",
@@ -37,9 +40,11 @@ pub enum Way {
 /// private network.
 ///
 /// Docker looks the name up again by itself, and follows where the registry sends it. So it only
-/// goes to registries that are known, and to those in a private network that the first team named.
+/// downloads for the first team, from registries that are known or that no stranger can own.
 pub async fn check(image: &str, reach: Reach) -> Result<Way> {
-    let Some((host, port)) = registry_of(image) else { return Ok(Way::Docker) };
+    let Some((host, port)) = registry_of(image) else {
+        return Ok(known(reach));
+    };
     let refuse = |why: &str| Err(Error::invalid("image", format!("The image \"{image}\" {why}")));
     let Ok(found) = lookup_host((host, port)).await else {
         return refuse("names a registry that does not exist. Check its name.");
@@ -63,8 +68,34 @@ pub async fn check(image: &str, reach: Reach) -> Result<Way> {
             }
         }
     }
-    let known = port == 443 && KNOWN.iter().any(|known| host.eq_ignore_ascii_case(known));
-    Ok(if public && !known { Way::Builder } else { Way::Docker })
+    if !public {
+        // The owner of a name can have it lead inside now, and elsewhere when Docker asks.
+        return if is_local(host) {
+            Ok(Way::Docker)
+        } else {
+            refuse(
+                "is in a private network, but its registry has a name that somebody on the \
+                 internet can own. Use the registry's IP address instead.",
+            )
+        };
+    }
+    let is_known = port == 443 && KNOWN.iter().any(|known| host.eq_ignore_ascii_case(known));
+    Ok(if is_known { known(reach) } else { Way::Builder })
+}
+
+/// For registries that are known. Other teams get nothing from Docker's own network.
+fn known(reach: Reach) -> Way {
+    if reach.first_team { Way::Docker } else { Way::Builder }
+}
+
+/// Whether nobody on the internet decides where this leads: an address, or a name that exists only
+/// in private networks.
+fn is_local(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let ends = [".lan", ".local", ".internal", ".home.arpa"];
+    host.parse::<IpAddr>().is_ok()
+        || !host.contains('.')
+        || ends.iter().any(|end| host.ends_with(end))
 }
 
 /// The error of a download, without the words of the other side.
@@ -141,13 +172,26 @@ mod tests {
 
     #[tokio::test]
     async fn docker_goes_only_to_registries_that_send_it_nowhere_else() {
-        let way = async |image: &str| check(image, Reach::new(true)).await.unwrap();
-        for image in ["nginx", "docker.io/library/nginx", "10.0.0.5:5000/a"] {
-            assert_eq!(way(image).await, Way::Docker, "{image}");
+        let way = async |image: &str, first| check(image, Reach::new(first)).await.unwrap();
+        for image in ["nginx", "docker.io/library/nginx"] {
+            assert_eq!(way(image, true).await, Way::Docker, "{image}");
+            assert_eq!(way(image, false).await, Way::Builder, "{image}");
         }
+        assert_eq!(way("10.0.0.5:5000/a", true).await, Way::Docker);
         // Needs no name server.
         for image in ["1.1.1.1/a", "1.1.1.1:5000/a", "[2606:4700::1]/a"] {
-            assert_eq!(way(image).await, Way::Builder, "{image}");
+            assert_eq!(way(image, true).await, Way::Builder, "{image}");
+        }
+    }
+
+    #[test]
+    fn a_name_that_a_stranger_can_own_never_leads_docker_inside() {
+        for host in ["10.0.0.5", "fd00::1", "shop", "nas.lan", "NAS.Local", "a.internal."] {
+            assert!(is_local(host), "{host}");
+        }
+        // Docker reads the last one as an address, but it is not written as one.
+        for host in ["evil.example", "lan.evil.example", "evil-lan.example", "10.1"] {
+            assert!(!is_local(host), "{host}");
         }
     }
 

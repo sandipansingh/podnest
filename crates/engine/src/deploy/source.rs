@@ -68,7 +68,8 @@ pub(crate) async fn take_image(
 }
 
 /// Downloads an image without Docker: as a build that adds nothing to it. The builder reaches only
-/// the internet, so it does not matter where the registry sends it.
+/// the internet, so it does not matter where the registry sends it. If the image has ONBUILD lines,
+/// they run now, also behind the firewall.
 #[doc(hidden)]
 pub async fn take_with_builder(
     builder: &Builder,
