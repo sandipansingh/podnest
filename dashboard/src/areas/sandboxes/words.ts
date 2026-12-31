@@ -11,14 +11,12 @@ export const stateOf = ({ state }: Pick<Sandbox, 'state'>): Shown =>
     ended: { look: 'asleep', word: 'Ended' },
   })[state] as Shown
 
-/** A command that worked needs no word more. Another exit code is the program's own answer. */
+/** A program says with another exit code than 0 that it failed. */
 export function runStateOf({ state, exit_code }: Pick<SandboxRun, 'state' | 'exit_code'>): Shown {
   if (state === 'waiting') return { look: 'building', word: 'Waiting' }
   if (state === 'running') return { look: 'building', word: 'Running' }
   if (state === 'failed') return { look: 'failed', word: 'Failed' }
-  return exit_code
-    ? { look: 'failed', word: `Exit code ${exit_code}` }
-    : { look: 'live', word: 'Done' }
+  return exit_code ? { look: 'failed', word: 'Failed' } : { look: 'live', word: 'Done' }
 }
 
 export const isOpen = ({ state }: { state: string }) => state !== 'done' && state !== 'failed'
@@ -26,7 +24,7 @@ export const isOpen = ({ state }: { state: string }) => state !== 'done' && stat
 /** How far it is from the server. Empty until it runs. */
 export function isolationOf({ isolation }: Pick<Sandbox, 'isolation'>): string {
   if (!isolation) return '–'
-  return isolation === 'gvisor' ? 'Own kernel (gVisor)' : "The server's kernel"
+  return isolation === 'gvisor' ? 'Strong (gVisor)' : "Normal (shares the server's kernel)"
 }
 
 /** One image on each line, as the owner types them. */

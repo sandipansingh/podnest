@@ -113,6 +113,7 @@ test('a sandbox is started, runs a command and is stopped', async ({ page, podne
 
   await expect(page.getByRole('heading', { name: 'alpine:3.22' })).toBeVisible()
   const ran = page.getByRole('list', { name: 'What ran' }).getByRole('listitem')
+  await expect(ran).toContainText('Failed')
   await expect(ran).toContainText('Exit code 1')
   await expect(ran).toContainText('<b>not HTML</b>')
   await page.getByLabel('Command', { exact: true }).fill('echo hello')

@@ -18,14 +18,19 @@ import { isolationOf, stateOf } from './words'
 const columns: Column<Sandbox>[] = [
   {
     title: 'Image',
-    cell: ({ id, image }) => (
-      <Link
-        to="/sandboxes/$sandboxId"
-        params={{ sandboxId: id }}
-        className="font-mono text-[13px] font-medium wrap-anywhere hover:underline"
-      >
-        {image}
-      </Link>
+    cell: ({ id, image, created_at }) => (
+      <>
+        <Link
+          to="/sandboxes/$sandboxId"
+          params={{ sandboxId: id }}
+          className="font-mono text-[13px] font-medium wrap-anywhere hover:underline"
+        >
+          {image}
+        </Link>
+        <span className="block font-normal text-muted">
+          Started <Time at={created_at} />
+        </span>
+      </>
     ),
   },
   {
@@ -41,13 +46,16 @@ const columns: Column<Sandbox>[] = [
     wideOnly: true,
     cell: ({ internet }) => (internet ? 'Yes' : <span className="text-muted">No</span>),
   },
-  { title: 'Runs on', wideOnly: true, cell: isolationOf },
+  { title: 'Separation', wideOnly: true, cell: isolationOf },
 ]
 
 export function Ends({ ends_at, ended_at }: Pick<Sandbox, 'ends_at' | 'ended_at'>) {
-  const now = useNow()
   const at = ended_at ?? ends_at
-  if (!at) return <span className="text-muted">–</span>
+  return at ? <Time at={at} /> : <span className="text-muted">–</span>
+}
+
+export function Time({ at }: { at: number }) {
+  const now = useNow()
   return (
     <time dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString()}>
       {when(at, now)}
