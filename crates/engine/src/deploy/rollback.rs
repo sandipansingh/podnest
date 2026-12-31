@@ -37,7 +37,7 @@ pub async fn rollback(engine: &Engine, service_id: &str, deploy_id: &str) -> Res
     if row.service_id == service_id && is_stack(engine, service_id).await? {
         return crate::compose::switch_to(engine, &row, Who::Chosen).await;
     }
-    wake(engine, deploy_id).await?;
+    wake(engine, deploy_id, "go live again").await?;
     switch_to(engine, service_id, deploy_id).await
 }
 
@@ -48,7 +48,8 @@ pub(super) async fn is_stack(engine: &Engine, service_id: &str) -> Result<bool> 
 }
 
 /// Makes sure that a ready deploy runs and answers. Why it does not is added to its log.
-pub(super) async fn wake(engine: &Engine, deploy_id: &str) -> Result<deploys::Model> {
+/// `goal` completes "It could not …".
+pub(super) async fn wake(engine: &Engine, deploy_id: &str, goal: &str) -> Result<deploys::Model> {
     let row = find(engine, deploy_id).await?;
     if row.state != DeployState::Ready {
         return Err(Error::conflict("Only a deploy that was ready can go live again."));
@@ -68,7 +69,7 @@ pub(super) async fn wake(engine: &Engine, deploy_id: &str) -> Result<deploys::Mo
     let hidden = values(&open_env(&engine.cx, &row)?);
     let log = log::Writer::start(engine, deploy_id, &hidden).await?;
     let reason = log.hide(&error.public_message());
-    log.say(&format!("It could not go live again: {reason}")).await;
+    log.say(&format!("It could not {goal}: {reason}")).await;
     log.finish().await;
     if !awake {
         host.remove(&row.id).await.ok();

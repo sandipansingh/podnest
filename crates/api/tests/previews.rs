@@ -125,6 +125,12 @@ async fn previews_are_switched_on_listed_and_closed() {
         web.call(&shop.owner, &close, Value::Null).await.is(200);
         web.call(&shop.owner, &close, Value::Null).await.fails(409, "conflict");
         assert!(shop.list().await[1]["closed_at"].is_i64());
+        for (open, left) in [(true, &new), (false, &old)] {
+            let line = format!("GET /services/{}/previews?open={open}", shop.app);
+            let page = web.call(&shop.member, &line, Value::Null).await.is(200);
+            assert_eq!(page["items"].as_array().unwrap().len(), 1, "{open}");
+            assert_eq!(page["items"][0]["id"], left["id"], "{open}");
+        }
         web.call(&shop.owner, "POST /previews/prv_none/close", Value::Null)
             .await
             .fails(404, "not_found");

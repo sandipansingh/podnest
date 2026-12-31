@@ -9,7 +9,7 @@ use std::time::Duration;
 use futures_util::TryStreamExt;
 use podnest_actions::areas::{
     backups::{GO_BACK, Mark, is_going_back, is_held_back, moment, save_before_deploy, ways_back},
-    deploys::{DeployEnv, open_env},
+    deploys::{DeployEnv, is_stopped, open_env, set_stopped},
     notifications,
     services::{AppSettings, Found},
 };
@@ -333,7 +333,7 @@ impl<'a> Way<'a> {
                 let host = self.engine.host(&found.service.server_id).await?;
                 let Err(mut failure) = self.try_go(&*host, stop).await else { return Ok(()) };
                 if !failure.kept {
-                    failure.reason = format!("{} {}", failure.reason, self.what_now(&found).await?);
+                    failure.reason = format!("{} {}", failure.reason, self.what_now().await?);
                 }
                 if !self.save(&failure).await? {
                     return Err(self.lost());
@@ -467,41 +467,31 @@ impl<'a> Way<'a> {
         job.payload = Set(payload);
         job.update(&*tx).await?;
         if !failure.kept {
-            self.turn_off(&tx).await?;
+            set_stopped(&tx, self.service_id, true).await?;
         }
         tx.commit().await?;
         Ok(true)
     }
 
-    /// Repair starts whatever is live, so nothing is, until a person makes a version live again.
-    async fn turn_off(&self, tx: &WriteTx) -> Result<()> {
-        let id = Set(self.service_id.to_owned());
-        services::ActiveModel { id, live_deploy_id: Set(None), ..Default::default() }
-            .update(&**tx)
-            .await?;
-        Ok(())
-    }
-
     /// For a person who finds the app off.
-    async fn what_now(&self, found: &Found) -> Result<String> {
+    async fn what_now(&self) -> Result<String> {
         let db = self.engine.cx.db.read();
         let copy = backups::Entity::find_by_id(self.before_id).one(db).await?;
         let database = copy.and_then(|copy| copy.service_id).unwrap_or_default();
         let database = services::Entity::find_by_id(database).one(db).await?;
         let database = database.map_or("the database".to_owned(), |service| service.name);
-        let live = match &found.service.live_deploy_id {
-            Some(live) => format!("deploy {}", deploy::find(self.engine, live).await?.number),
-            None => "the version you want".to_owned(),
-        };
         Ok(format!(
             "The app is off, because {database} may not hold the newest data. Restore its backup \
-             from {}, and then go back to {live}.",
+             from {}, and then start the app.",
             moment(created_at_ms(self.before_id).unwrap_or_default())
         ))
     }
 
     async fn start_live(&self, found: &Found) -> Result<()> {
         let Some(live) = &found.service.live_deploy_id else { return Ok(()) };
+        if is_stopped(self.engine.cx.db.read(), self.service_id).await? {
+            return Ok(());
+        }
         let host = self.engine.host(&found.service.server_id).await?;
         if host.state(live).await?.is_some_and(|state| state.running) {
             // Started by an earlier try.
@@ -561,15 +551,12 @@ impl<'a> Way<'a> {
         let failure = match (&found, &self.failed) {
             (None, _) => None,
             (_, Some(failure)) => Some(failure.clone()),
-            (Some(found), None) => {
+            (Some(_), None) => {
                 // The data only changes after this copy is complete.
                 let kept =
                     backup_state(self.engine, self.before_id).await? != Some(BackupState::Done);
-                let end = if kept {
-                    "Nothing was changed.".to_owned()
-                } else {
-                    self.what_now(found).await?
-                };
+                let end =
+                    if kept { "Nothing was changed.".to_owned() } else { self.what_now().await? };
                 let reason = format!("Podnest was interrupted twice while it did this. {end}");
                 Some(Failure { reason, kept })
             }
@@ -584,7 +571,7 @@ impl<'a> Way<'a> {
         job.update(&*tx).await?;
         if let (Some(found), Some(failure)) = (&found, &failure) {
             if !failure.kept {
-                self.turn_off(&tx).await?;
+                set_stopped(&tx, self.service_id, true).await?;
             }
             self.tell(&tx, found, failure).await?;
         }

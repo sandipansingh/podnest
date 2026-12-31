@@ -12,7 +12,7 @@ use podnest_actions::{
     areas::{
         backups::{CreatePlan, CreateStore, Fields, GoBackWithDatabase, VERIFY},
         databases::{CreateDatabase, NewDatabase},
-        deploys::{CreateDeploy, Rollback},
+        deploys::{CreateDeploy, Rollback, StartApp, is_stopped},
     },
     preview, undo,
 };
@@ -473,14 +473,14 @@ fn an_app_stays_off_if_nobody_knows_what_its_database_holds() {
         repair::repair(&world.engine).await.unwrap();
         repair::repair(&world.engine).await.unwrap();
         world.finish().await;
-        assert_eq!(shop.app.live().await, None);
+        assert!(is_stopped(world.cx.db.read(), &shop.app.id).await.unwrap());
         assert_eq!(runs(&two.id), Some(false));
         let told = shop.told().await;
         assert!(told.len() == 2 && told[1].contains("The app is off"), "{told:?}");
         let log = shop.log(&one.id).await;
-        assert!(log.contains("and then go back to deploy 2"), "{log}");
+        assert!(log.contains("and then start the app"), "{log}");
         // A person decides.
-        world.act(Rollback { deploy_id: two.id.clone() }).await;
+        world.act(StartApp { id: shop.app.id.clone() }).await;
         world.finish().await;
         shop.shows("old").await;
     });
