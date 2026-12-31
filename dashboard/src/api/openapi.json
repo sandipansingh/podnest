@@ -6839,7 +6839,6 @@
                 "name",
                 "slug",
                 "settings",
-                "stopped",
                 "created_at"
               ],
               "type": "object"
@@ -8612,7 +8611,6 @@
           "name",
           "slug",
           "settings",
-          "stopped",
           "created_at"
         ],
         "type": "object"
