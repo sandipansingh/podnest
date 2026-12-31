@@ -43,13 +43,14 @@ struct Raw {
     run_time: bool,
 }
 
-pub fn read(rows: &[Row]) -> Env {
+/// Env vars that only Nixpacks reads are left out, unless it builds the app here too.
+pub fn read(rows: &[Row], with_nixpacks: bool) -> Env {
     let mut env = Env::default();
     let mut all: Vec<Raw> = Vec::new();
     let mut only_build = false;
     for row in rows.iter().filter(|row| !row.yes("is_preview")) {
         let Some(name) = row.owned("key") else { continue };
-        if name.starts_with("NIXPACKS_") {
+        if name.starts_with("NIXPACKS_") && !with_nixpacks {
             env.notes.push(format!(
                 "{} is left out, because Nixpacks does not build it here.",
                 short(&name)
@@ -191,7 +192,7 @@ mod tests {
 
     fn read_all(rows: Value) -> Env {
         let rows = rows.as_array().unwrap().iter().map(|row| Row(row.as_object().unwrap().clone()));
-        read(&rows.collect::<Vec<_>>())
+        read(&rows.collect::<Vec<_>>(), false)
     }
 
     fn values(env: &Env) -> Vec<(&str, &str)> {
