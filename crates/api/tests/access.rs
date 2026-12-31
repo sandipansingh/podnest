@@ -16,9 +16,10 @@ const SECRET: &str = "hunter2-never-show-this";
 /// All that a Member may change.
 const MEMBER_MAY: [&str; 3] = ["deploys.create", "deploys.rollback", "services.restart"];
 
-/// What someone who is not signed in may read, because the sign-in page needs it. A new address
-/// here is open to the whole internet, so add one only when it must be.
-const OPEN: [&str; 3] = ["/system/health", "/branding", "/sso/"];
+/// What someone who is not signed in may read, because the sign-in page needs it, or because it
+/// sends visitors of a hosted app to that page. A new address here is open to the whole internet,
+/// so add one only when it must be.
+const OPEN: [&str; 4] = ["/system/health", "/branding", "/sso/", "/gate/"];
 
 /// Takes only a token of its own, never a session.
 const SCIM: &str = "/scim/v2/";
@@ -84,6 +85,13 @@ impl Route {
     /// Everyone may change their own account, and no role gives more than that.
     fn is_own_account(&self) -> bool {
         self.path.starts_with("/me/")
+    }
+
+    /// Everyone may also make some things for themselves, such as an API key that can do no more
+    /// than they can. Changing somebody else's names its ID, so that is still tested.
+    fn makes_own(&self) -> bool {
+        self.permission.as_ref().is_some_and(|permission| permission.starts_with("me."))
+            && !self.path.contains('{')
     }
 
     fn is_open(&self) -> bool {
@@ -279,6 +287,9 @@ async fn no_role_can_do_more_than_it_may_on_any_route() {
             let cookie = web.session(person).await;
             for route in routes.all.iter().filter(|route| !route.is_own_account()) {
                 let Some(permission) = &route.permission else { continue };
+                if route.makes_own() {
+                    continue;
+                }
                 let (line, body) = (routes.line(route), routes.body(route));
                 if route.path.starts_with(SCIM) {
                     if web.call(&cookie, &line, body).await.status != 401 {
@@ -317,6 +328,15 @@ async fn no_role_can_do_more_than_it_may_on_any_route() {
     .await;
 }
 
+/// People see the record of what they tried themselves. It holds the ID that they sent.
+fn without_own_records(text: &str, person: &str) -> String {
+    let Ok(mut answer) = serde_json::from_str::<Value>(text) else { return text.to_owned() };
+    if let Some(items) = answer["items"].as_array_mut() {
+        items.retain(|item| item["actor_id"] != person);
+    }
+    answer.to_string()
+}
+
 #[tokio::test]
 async fn another_team_and_a_stranger_reach_nothing_on_any_route() {
     both(|db| async move {
@@ -348,9 +368,10 @@ async fn another_team_and_a_stranger_reach_nothing_on_any_route() {
                 if !fine {
                     wrong.push(format!("other team: {line}: {} {}", answer.status, answer.text));
                 }
-            } else if let Some((list, _)) =
-                routes.ids.iter().find(|(_, id)| answer.text.contains(&format!("\"{id}\"")))
-            {
+            } else if let Some((list, _)) = {
+                let shown = without_own_records(&answer.text, &other.owner.id);
+                routes.ids.iter().find(|(_, id)| shown.contains(&format!("\"{id}\"")))
+            } {
                 wrong.push(format!("other team: {line} shows {list}: {}", answer.text));
             }
         }
