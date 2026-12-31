@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { KeyRound, Lock, Plus } from 'lucide-react'
+import { Database, KeyRound, Lock, Plug, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api, client } from '../../api/client'
@@ -10,6 +10,8 @@ import { Confirm, offerUndo } from '../../ui/changes'
 import { Check, focus, Select, TextArea } from '../../ui/fields'
 import { type Column, Table, Tools } from '../../ui/Table'
 import { Window } from '../../ui/Window'
+import { canConnect, partName, useBeside } from '../databases/connecting'
+import { ConnectWindow } from '../databases/ConnectWindow'
 import { useRefresh } from './data'
 import { envLine, readEnvFile } from './env-file'
 import { nounOf } from './noun'
@@ -37,21 +39,23 @@ function placeOf(scope: ScopeType, { app, project }: Props) {
   }
 }
 
-type Open = { what: 'add' } | { what: 'change' | 'delete'; item: EnvVar }
+type Open = { what: 'add' | 'connect' } | { what: 'change' | 'delete'; item: EnvVar }
 
-const columnsOf = (app: Service, items: EnvVar[], stores: Connection[]): Column<EnvVar>[] => [
+type Sources = { stores: Connection[]; beside: Service[] }
+
+const columnsOf = (app: Service, items: EnvVar[], sources: Sources): Column<EnvVar>[] => [
   {
     title: 'Name',
     cell: (item) => (
       <div className="md:min-w-40">
         <span className="font-mono break-all">{item.name}</span>
         <div className="font-normal md:hidden">
-          <Value item={item} stores={stores} />
+          <Value item={item} {...sources} />
         </div>
       </div>
     ),
   },
-  { title: 'Value', wideOnly: true, cell: (item) => <Value item={item} stores={stores} /> },
+  { title: 'Value', wideOnly: true, cell: (item) => <Value item={item} {...sources} /> },
   {
     title: 'Who gets it',
     wideOnly: true,
@@ -79,6 +83,7 @@ const columnsOf = (app: Service, items: EnvVar[], stores: Connection[]): Column<
 export default function EnvVars(props: Props) {
   const { app, project } = props
   const { stores } = useStores(project.team_id)
+  const beside = useBeside(app)
   const [open, setOpen] = useState<Open>()
   const [text, setText] = useState('')
   const can = useCan()
@@ -117,10 +122,20 @@ export default function EnvVars(props: Props) {
       about="The next deploy uses what you change here."
       actions={
         scopes.length > 0 && (
-          <Button look="plain" onClick={() => setOpen({ what: 'add' })}>
-            <Plus size={16} />
-            Add env vars
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {canConnect(app) &&
+              scopes.includes('service') &&
+              can('databases.update', placeOf('service', props)) && (
+                <Button look="plain" onClick={() => setOpen({ what: 'connect' })}>
+                  <Plug size={16} />
+                  Connect a database
+                </Button>
+              )}
+            <Button look="plain" onClick={() => setOpen({ what: 'add' })}>
+              <Plus size={16} />
+              Add env vars
+            </Button>
+          </div>
         )
       }
     >
@@ -137,13 +152,14 @@ export default function EnvVars(props: Props) {
                   ? 'No env var has this in its name.'
                   : `This ${nounOf(app)} has no env vars yet.`
               }
-              columns={columnsOf(app, items, stores)}
+              columns={columnsOf(app, items, { stores, beside: beside.data ?? [] })}
               actions={buttons}
             />
           </>
         )}
       </Load>
       {open?.what === 'add' && <Add app={app} project={project} scopes={scopes} close={close} />}
+      {open?.what === 'connect' && <ConnectWindow from={app} close={close} />}
       {open?.what === 'change' && (
         <Change app={app} project={project} item={open.item} close={close} />
       )}
@@ -152,8 +168,20 @@ export default function EnvVars(props: Props) {
   )
 }
 
-function Value({ item, stores }: { item: EnvVar; stores: Connection[] }) {
-  const { store } = item
+function Value({ item, stores, beside }: { item: EnvVar } & Sources) {
+  const { store, database } = item
+  if (database) {
+    // Its name is only there for people who may see it, and while it is not in the bin.
+    const name = beside.find(({ id }) => id === database.database_id)?.name ?? 'a database'
+    return (
+      <span className="flex items-start gap-2 text-muted">
+        <Database size={14} className="mt-1 shrink-0" />
+        <span className="wrap-anywhere">
+          From {name}: {partName(database.part).toLowerCase()}
+        </span>
+      </span>
+    )
+  }
   if (store) {
     // Its name is only there for people who may see the connections.
     const name = stores.find(({ id }) => id === store.connection_id)?.name ?? 'a secret store'
@@ -319,6 +347,8 @@ type OneProps = { app: Service; item: EnvVar; close: () => void }
 
 function Change({ app, project, item, close }: OneProps & Props) {
   const [fromStore, setFromStore] = useState(Boolean(item.store))
+  // It stays connected until somebody asks for a value of its own.
+  const [connected, setConnected] = useState(Boolean(item.database))
   const { may } = useStores(project.team_id)
   const refresh = useRefresh()
   const save = api.useMutation('patch', '/services/{id}/env-vars/{item}', {
@@ -336,6 +366,11 @@ function Change({ app, project, item, close }: OneProps & Props) {
           event.preventDefault()
           const form = new FormData(event.currentTarget)
           const build_time = form.get('build_time') === 'on'
+          if (connected) {
+            if (build_time === item.build_time) return close()
+            save.mutate({ params: { path: { id: app.id, item: item.id } }, body: { build_time } })
+            return
+          }
           // Whoever may not see the stores can still change the rest.
           const store = fromStore ? (may ? storeOf(form) : item.store) : undefined
           if (fromStore && !store) return
@@ -345,7 +380,15 @@ function Change({ app, project, item, close }: OneProps & Props) {
           save.mutate({ params: { path: { id: app.id, item: item.id } }, body })
         }}
       >
-        {(may || item.store) && (
+        {connected && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-line px-3 py-2">
+            <p className="text-muted">Its value comes from a database.</p>
+            <Button look="plain" onClick={() => setConnected(false)}>
+              Use another value
+            </Button>
+          </div>
+        )}
+        {!connected && (may || item.store) && (
           <WhereFrom
             store={fromStore}
             choose={(store) => {
@@ -354,18 +397,23 @@ function Change({ app, project, item, close }: OneProps & Props) {
             }}
           />
         )}
-        {fromStore && may && (
+        {!connected && fromStore && may && (
           <StoreFields team_id={project.team_id} saved={item.store} error={save.error} />
         )}
-        {!fromStore && (
+        {!connected && !fromStore && (
           <TextArea
             label="New value"
             name="value"
             rows={3}
             ref={focus}
-            required={Boolean(item.store)}
+            required={Boolean(item.store ?? item.database)}
             defaultValue={item.value ?? ''}
-            hint={item.secret && !item.store && 'Leave it empty to keep the saved one.'}
+            hint={
+              item.secret &&
+              !item.store &&
+              !item.database &&
+              'Leave it empty to keep the saved one.'
+            }
             error={save.error}
           />
         )}

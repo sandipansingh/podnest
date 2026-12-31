@@ -80,7 +80,7 @@ impl SetPassword {
 register_action!(SetPassword);
 
 /// The one it has, or will have soon.
-fn newest(database: &databases::Model) -> Result<&podnest_db::values::Sealed> {
+pub(super) fn newest(database: &databases::Model) -> Result<&podnest_db::values::Sealed> {
     let newest = database.next_password_sealed.as_ref().or(database.password_sealed.as_ref());
     newest.ok_or_else(|| Error::conflict("This database has no password."))
 }
@@ -100,12 +100,14 @@ impl Action for SetPassword {
         let found = find_active(&**tx, &self.id).await?;
         folder::must_be_a_server(&found.database, "given a password")?;
         check(&self.password)?;
+        let mut warnings =
+            vec!["The database restarts. Apps need the new password to connect again.".to_owned()];
+        let start = "These are connected, and get it with their next deploy or restart:";
+        warnings.extend(apps::warning(tx, &self.id, start).await?);
         Ok(Change {
             before: json!({ "password": mark(newest(&found.database)?) }),
             after: json!({ "password": "a new one" }),
-            warnings: vec![
-                "The database restarts. Apps need the new password to connect again.".to_owned(),
-            ],
+            warnings,
         })
     }
 
