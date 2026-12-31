@@ -1,0 +1,19 @@
+{
+  "variables": [
+    {
+      "name": "cookie_secret",
+      "make": "hex",
+      "length": 64
+    },
+    {
+      "name": "core_secret",
+      "make": "hex",
+      "length": 64
+    },
+    {
+      "name": "assets_secret",
+      "make": "hex",
+      "length": 64
+    }
+  ]
+}
