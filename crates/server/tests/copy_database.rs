@@ -157,8 +157,16 @@ async fn it_only_goes_from_sqlite_to_postgresql() {
         assert!(!ok);
         assert!(text.contains(says), "{text}");
     }
-    let empty = way.from.replace("podnest.db", "empty.db");
-    let (ok, text) = way.run(&empty, Some(&way.to));
-    assert!(!ok);
-    assert!(text.contains("not set up yet"), "{text}");
+}
+
+/// Many people choose PostgreSQL right after the install.
+#[tokio::test]
+async fn a_new_install_moves_before_anyone_has_an_account() {
+    let way = Move::new().await;
+    Db::connect(&way.from).await.unwrap();
+    let (ok, text) = way.run(&way.from, Some(&way.to));
+    assert!(ok, "{text}");
+    // The first account can still be made there.
+    let (cx, _) = Team::new(Db::connect(&way.to).await.unwrap()).await;
+    assert_eq!(first_broken_record(&cx.db).await.unwrap(), None);
 }
