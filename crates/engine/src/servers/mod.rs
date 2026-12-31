@@ -7,6 +7,7 @@ mod door;
 mod host;
 mod link;
 mod set_up;
+mod work;
 
 use std::{
     collections::HashMap,
