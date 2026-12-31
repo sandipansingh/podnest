@@ -10,7 +10,9 @@ import { formOf } from '../projects/settings'
 import { Trail } from '../projects/tabs'
 import { useRefreshServers, useServer } from './data'
 import { Copy, State } from './parts'
+import { orderWord, priceOf } from './order'
 import { addressOf, commandFor, editOf } from './server'
+import { Usage } from './ServerUsage'
 
 export default function ServerPage() {
   const { serverId = '' } = useParams({ strict: false })
@@ -28,7 +30,7 @@ function Page({ server }: { server: ServerDetails }) {
   const place = server.team_id ? { team_id: server.team_id } : undefined
   const remote = server.kind !== 'local'
   // People who may use a shared server, but not manage it, do not get its address.
-  const known = !remote || Boolean(server.host)
+  const known = !remote || Boolean(server.host) || Boolean(server.rented)
   const mayEdit = known && can('servers.update', place)
   const check = useCheck(server.id)
   const { name, host, port, username } = server
@@ -51,11 +53,17 @@ function Page({ server }: { server: ServerDetails }) {
           </output>
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-1">
             <dt className="text-muted">Address</dt>
-            <dd className="break-all">
-              {remote ? (addressOf(server) ?? 'Only its owners see it') : 'Podnest runs here'}
-            </dd>
+            <dd className="break-all">{whereIs(server)}</dd>
             <dt className="text-muted">Used by</dt>
             <dd>{server.team_id ? 'One team' : 'Every team'}</dd>
+            {server.rented && (
+              <>
+                <dt className="text-muted">Price</dt>
+                <dd>{priceOf(server.rented.monthly_price)}</dd>
+                <dt className="text-muted">Order</dt>
+                <dd>{orderWord(server.rented.order)}</dd>
+              </>
+            )}
             {server.last_seen_at && (
               <>
                 <dt className="text-muted">Last answer</dt>
@@ -79,21 +87,34 @@ function Page({ server }: { server: ServerDetails }) {
           <Problem error={check.error} />
         </div>
       </Panel>
-      {mayEdit && server.public_key && server.status === 'waiting' && (
+      {mayEdit && !server.rented && server.public_key && server.status === 'waiting' && (
         <AddKey publicKey={server.public_key} username={username ?? 'root'} />
       )}
       {mayEdit && (
-        <Edit key={JSON.stringify([name, host, port, username])} server={server} remote={remote} />
+        <Edit
+          key={JSON.stringify([name, host, port, username])}
+          server={server}
+          remote={Boolean(host)}
+        />
       )}
       {mayEdit && server.fingerprint && <NewKey server={server} check={check.run} />}
+      {can('usage.read', place) && <Usage id={server.id} />}
       <OnServer serverId={server.id} />
       <Panel>
-        <h2 className="font-medium">Usage and terminal</h2>
+        <h2 className="font-medium">Terminal</h2>
         <p className="text-muted">Planned. This part of Podnest is not built yet.</p>
       </Panel>
+      {can('servers.delete', place) && server.rented?.order === 'placed' && (
+        <GiveBack server={server} />
+      )}
       {remote && known && can('servers.delete', place) && <Forget server={server} />}
     </Screen>
   )
+}
+
+function whereIs(server: ServerDetails): string {
+  if (server.kind === 'local') return 'Podnest runs here'
+  return addressOf(server) ?? (server.rented ? 'None yet' : 'Only its owners see it')
 }
 
 function useCheck(id: string) {
@@ -238,6 +259,47 @@ function NewKey({ server, check }: { server: ServerDetails; check: () => void })
   )
 }
 
+function GiveBack({ server }: { server: ServerDetails }) {
+  const [open, setOpen] = useState(false)
+  const refresh = useRefreshServers()
+  const give = api.useMutation('post', '/servers/{id}/remove-from-cloud', {
+    onSuccess: async () => {
+      await refresh()
+      setOpen(false)
+    },
+  })
+  return (
+    <section aria-labelledby="give-back" className="flex flex-col items-start gap-3">
+      <h2 id="give-back" className="font-medium">
+        Give this server back
+      </h2>
+      <p className="text-muted">
+        The cloud host deletes it. It stays in the list until the host confirms that, so look here
+        again. Some hosts, such as Hostinger, only stop the renewal, and the server runs until the
+        paid time is over.
+      </p>
+      <Button look="plain" onClick={() => setOpen(true)}>
+        Give back
+      </Button>
+      {open && (
+        <Confirm
+          title={`Give the server ${server.name} back?`}
+          action="Delete everything on it"
+          pending={give.isPending}
+          error={give.error}
+          onConfirm={() => give.mutate({ params: { path: { id: server.id } } })}
+          close={() => {
+            give.reset()
+            setOpen(false)
+          }}
+        >
+          <p>The server and everything on its disk are deleted forever. You cannot undo this.</p>
+        </Confirm>
+      )}
+    </section>
+  )
+}
+
 function Forget({ server }: { server: ServerDetails }) {
   const [open, setOpen] = useState(false)
   const navigate = useNavigate()
@@ -250,7 +312,9 @@ function Forget({ server }: { server: ServerDetails }) {
       await refresh()
     },
   })
-  const text = 'Podnest forgets it. Nothing on it is touched, and a host keeps charging for it.'
+  const text = server.rented
+    ? 'Podnest only forgets it. It keeps running at the cloud host, and you keep paying for it.'
+    : 'Podnest forgets it. Nothing on it is touched, and a host keeps charging for it.'
   return (
     <section aria-labelledby="remove" className="flex flex-col items-start gap-3">
       <h2 id="remove" className="font-medium">

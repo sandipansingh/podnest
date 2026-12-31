@@ -1,11 +1,11 @@
 //! Servers, and what runs on them.
 
+mod cloud;
 mod tunnel;
 
 use axum::{
     Json,
     extract::{Path, State},
-    http::Method,
 };
 use podnest_actions::{
     Target,
@@ -17,7 +17,7 @@ use podnest_actions::{
 };
 use podnest_core::{Error, Result, Secret};
 use podnest_db::{
-    entities::{jobs, servers},
+    entities::{jobs, servers, usage_samples},
     kinds::{JobState, ServerKind},
     sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QueryOrder},
 };
@@ -32,26 +32,19 @@ use crate::{
 };
 
 pub fn routes() -> Routes {
-    tunnel::add_to(Routes::new())
+    cloud::add_to(tunnel::add_to(Routes::new()))
         .read(routes!(list))
         .read(routes!(read))
+        .read(routes!(usage))
         .change::<AddServer>(routes!(create))
         .change::<UpdateServer>(routes!(change))
         .change::<DeleteServer>(routes!(delete))
         .change::<CheckServer>(routes!(check))
         .change::<TrustNewKey>(routes!(trust_new_key))
-        .planned([
-            later::change::<NewCloudServer, Id>(
-                Method::POST,
-                "/servers/create-in-cloud",
-                "Rent a new server and add it",
-            ),
-            later::list::<ServerUsage>("/servers/{id}/usage", "Memory, CPU and disk over time"),
-            later::read::<serde_json::Value>(
-                "/servers/{id}/terminal",
-                "A terminal, as a WebSocket",
-            ),
-        ])
+        .planned([later::read::<serde_json::Value>(
+            "/servers/{id}/terminal",
+            "A terminal, as a WebSocket",
+        )])
 }
 
 /// Other teams see a shared server too, but its address stays empty for them.
@@ -104,6 +97,8 @@ pub struct ServerDetails {
     pub checking: bool,
     /// Why the last check failed, for people.
     pub problem: Option<String>,
+    /// Only if Podnest rented it from a cloud.
+    pub rented: Option<cloud::RentedServer>,
 }
 
 fn target(server: &servers::Model, instance_team: &str) -> Target {
@@ -175,15 +170,16 @@ async fn read(
             fingerprint: None,
             checking: false,
             problem: None,
+            rented: None,
         }));
     }
     allowed?;
 
-    let (public_key, host_key) = match row.kind {
-        ServerKind::Local => (None, None),
+    let (public_key, host_key, rented) = match row.kind {
+        ServerKind::Local => (None, None, None),
         _ => {
             let credentials = Credentials::open(&state.cx.secrets, &row)?;
-            (Some(credentials.public_key), credentials.host_key)
+            (Some(credentials.public_key), credentials.host_key, credentials.rented)
         }
     };
     let last = jobs::Entity::find()
@@ -197,6 +193,7 @@ async fn read(
         fingerprint: host_key.as_deref().map(fingerprint).transpose()?,
         checking: is(JobState::Waiting) || is(JobState::Running),
         problem: if is(JobState::Failed) { last.and_then(|job| job.error) } else { None },
+        rented: rented.map(Into::into),
         server: row.into(),
     }))
 }
@@ -329,19 +326,55 @@ async fn trust_new_key(
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct NewCloudServer {
-    pub connection_id: String,
-    pub name: String,
-    pub region: String,
-    pub size: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct ServerUsage {
     pub at: i64,
+    /// Thousandths of one core that were busy.
     pub cpu_milli: i64,
     pub memory_bytes: i64,
     pub disk_bytes: i64,
+    /// Not measured for servers yet, so always 0.
     pub net_in: i64,
+    /// Not measured for servers yet, so always 0.
     pub net_out: i64,
+}
+
+impl From<usage_samples::Model> for ServerUsage {
+    fn from(row: usage_samples::Model) -> Self {
+        Self {
+            at: row.at,
+            cpu_milli: row.cpu_milli,
+            memory_bytes: row.memory_bytes,
+            disk_bytes: row.disk_bytes,
+            net_in: row.net_in,
+            net_out: row.net_out,
+        }
+    }
+}
+
+/// Memory, CPU and disk over time
+///
+/// The newest first. It is empty while monitoring is switched off.
+#[utoipa::path(get, path = "/servers/{id}/usage", operation_id = "get_servers_id_usage",
+    params(("id" = String, Path), PageQuery),
+    responses((status = 200, body = Page<ServerUsage>)))]
+async fn usage(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(page): Query<PageQuery>,
+) -> Answer<Page<ServerUsage>> {
+    let db = state.cx.db.read();
+    let row = servers::Entity::find_by_id(&id).one(db).await?;
+    let row = row.ok_or_else(|| Error::not_found("server"))?;
+    caller.require("usage.read", &target(&row, &instance_team(db).await?))?;
+    let samples = usage_samples::Entity::find().filter(usage_samples::Column::ServerId.eq(id));
+    let page = page.read(
+        state.cx.db.usage(),
+        samples,
+        usage_samples::Column::Id,
+        Order::NewestFirst,
+        |row| row.id.clone(),
+        |row| Some(row.into()),
+    );
+    Ok(Json(page.await?))
 }
