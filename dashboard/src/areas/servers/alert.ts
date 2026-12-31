@@ -3,6 +3,9 @@ import type { Alert } from '../../api/schema'
 /** The groups of messages that Podnest sends. */
 export const GROUPS = [
   { event: 'site.*', label: 'A site is down, or back' },
+  { event: 'app.*', label: 'An app keeps crashing, or runs again' },
+  { event: 'backup.*', label: 'A backup failed or cannot be restored, or works again' },
+  { event: 'deploy.*', label: 'Going back to an earlier deploy failed' },
   { event: 'server.*', label: 'A server does not answer, is back, or was restarted' },
   { event: 'disk.*', label: 'A disk is almost full, or has space again' },
   { event: 'tunnel.*', label: 'The Cloudflare Tunnel is away, or back' },
@@ -36,6 +39,14 @@ export function describeEvents(events: string[]): string {
 export function describeAlert(alert: Alert, name: string | undefined): string {
   const closed = alert.state === 'closed'
   if (alert.rule === 'site.down') return `${name ?? 'A site'} ${closed ? 'was' : 'is'} down`
+  if (alert.rule === 'app.crashing') {
+    return `${name ?? 'An app'} ${closed ? 'kept' : 'keeps'} crashing`
+  }
+  if (alert.rule === 'backup.failed') {
+    // Without a service it is Podnest's own backup.
+    const what = name ?? (alert.service_id ? 'a service' : 'Podnest itself')
+    return `The backup of ${what} ${closed ? 'failed' : 'fails'}`
+  }
   if (alert.rule === 'server.lost') {
     return `${name ?? 'A server'} ${closed ? 'did' : 'does'} not answer`
   }

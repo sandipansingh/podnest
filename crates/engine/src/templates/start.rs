@@ -228,7 +228,7 @@ impl<'a> Start<'a> {
     /// Under the name that `compose::up` gives them, so nothing is left if that never comes.
     async fn download(&self, host: &dyn Host) -> Result<()> {
         for (name, image) in self.images()? {
-            host.take_image(&image, &name).await?;
+            host.take_image(&image, None, &name).await?;
         }
         Ok(())
     }

@@ -20,12 +20,17 @@ environments, such as production.
 2. Under **Where it comes from**, choose **Docker image**.
 3. Type `nginx:1.29` as the image.
 4. Type a name, such as `welcome`. It is also the start of the app's address.
-5. Open **More settings** and set **Port** to `80`.
-6. Choose **Create and deploy**.
+5. Choose **Create and deploy**.
+
+Podnest uses the port that the image names. For nginx that is 80, so there is nothing to set.
+
+![The New app page with a Docker image and a name filled in](../../../assets/docs/new-app.png)
 
 When the app says **Live**, choose **Visit**. You see nginx's welcome page at
 `https://welcome.apps.example.com`, under your own apps domain. The first visit can take a moment,
 while the certificate is made.
+
+![The app page of welcome, which says Live](../../../assets/docs/app-live.png)
 
 ## Deploy from Git
 

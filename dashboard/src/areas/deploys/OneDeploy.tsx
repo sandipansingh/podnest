@@ -23,7 +23,7 @@ import { useRefresh } from '../projects/data'
 import { useMembers } from '../teams/data'
 import { useDeploy, useService } from './data'
 import { GoBack } from './GoBack'
-import { Commit, grounds, Took, useStartDeploy, When } from './parts'
+import { Answer, Commit, grounds, Took, useStartDeploy, When } from './parts'
 import { failedWhere, isRunning, reasonOf, startedBy, statusOf, stepsOf, summaryOf } from './words'
 
 export default function OneDeploy() {
@@ -125,7 +125,9 @@ function Strip(props: {
       title: 'Status',
       value: (
         <output aria-label="State of the deploy">
-          <StateLine look={look} word={word} />
+          <Answer to={word}>
+            <StateLine look={look} word={word} />
+          </Answer>
         </output>
       ),
     },
@@ -323,7 +325,7 @@ function Progress({ deploy }: { deploy: Deploy }) {
   const reason = deploy.reason ? reasonOf(deploy.reason) : undefined
   return (
     <div
-      className={`contain-inline-size rounded-lg border ${grounds[isRunning(deploy) ? 'building' : look]}`}
+      className={`contain-inline-size rounded-lg border motion-safe:transition-colors motion-safe:duration-300 ${grounds[isRunning(deploy) ? 'building' : look]}`}
     >
       {steps && (
         <ol
@@ -339,7 +341,9 @@ function Progress({ deploy }: { deploy: Deploy }) {
               {at > 0 && (
                 <span aria-hidden="true" className="mr-1 h-px w-6 bg-line-strong max-md:hidden" />
               )}
-              <StateIcon look={STEP_LOOKS[place].look} />
+              <Answer to={place}>
+                <StateIcon look={STEP_LOOKS[place].look} />
+              </Answer>
               {title}
               <span className="sr-only">({STEP_LOOKS[place].word})</span>
             </li>

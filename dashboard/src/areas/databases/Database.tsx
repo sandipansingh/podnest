@@ -13,7 +13,6 @@ import { Trail } from '../../ui/Trail'
 import { ago } from '../deploys/words'
 import {
   type Database as Saved,
-  isFile,
   nameOf,
   type Place,
   targetOf,
@@ -132,8 +131,7 @@ function Page({ database, place }: { database: Saved; place: Place | undefined }
 }
 
 function DatabaseFacts({ database }: { database: Saved }) {
-  const { engine, engine_name } = database.database
-  const file = isFile(engine)
+  const { is_file: file, engine_name } = database.database
   const connection = useConnection(database.id, !file).data
   const now = useNow()
   const { memory_mb, cpu_milli } = limitsOf(database.settings)
@@ -176,6 +174,7 @@ type Question = 'stop' | 'restart'
 /** Start, or stop and restart. They stand in the bar on top. */
 function Actions({ database, waits }: { database: Saved; waits: () => void }) {
   const { id, name, settings } = database
+  const file = database.database.is_file
   const [ask, setAsk] = useState<Question>()
   const changed = useChanged()
   const close = () => setAsk(undefined)
@@ -208,10 +207,12 @@ function Actions({ database, waits }: { database: Saved; waits: () => void }) {
         <RotateCw size={16} />
         Restart
       </Button>
-      <Button look="plain" onClick={() => setAsk('stop')}>
-        <Square size={16} />
-        Stop
-      </Button>
+      {!file && (
+        <Button look="plain" onClick={() => setAsk('stop')}>
+          <Square size={16} />
+          Stop
+        </Button>
+      )}
       {ask === 'restart' && (
         <Confirm
           title={`Restart ${name}?`}
@@ -221,7 +222,9 @@ function Actions({ database, waits }: { database: Saved; waits: () => void }) {
           onConfirm={() => restart.mutate(params)}
           close={close}
         >
-          Apps lose the database for a moment.
+          {file
+            ? 'Apps keep the file. Only backups have to wait for a moment.'
+            : 'Apps lose the database for a moment.'}
         </Confirm>
       )}
       {ask === 'stop' && (
