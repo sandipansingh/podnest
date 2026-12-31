@@ -57,5 +57,11 @@ change `converter/` yourself.
 
 - **Some downloads are refused.** Images on `lscr.io`, and many on `ghcr.io`, cannot be fetched
   until the environment's network settings allow their hosts. The result says `not tested`.
+- **Downloads at start fail.** Containers do not trust the cloud machine's proxy certificate, so an app
+  that downloads something when it starts fails with a certificate error. In its result file, change
+  the reason to start with `not tested:`, for example `not tested: downloads at start, and the
+  proxy's certificate is not trusted`. It is not a fault in the template.
+- **`minio/minio` is gone from Docker Hub.** The converter replaces it with `pgsty/minio`, so no fix
+  is needed.
 - **No IPv6.** An app that listens on `::` fails with "address family not supported" or similar.
   Set it to listen on `0.0.0.0` in its fix. See `fixes/n8n.json` and `fixes/ghost.json`.
