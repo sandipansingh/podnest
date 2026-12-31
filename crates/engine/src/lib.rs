@@ -18,6 +18,7 @@ pub mod git;
 mod github_builds;
 pub mod gpu;
 pub mod hide;
+pub mod hole_watch;
 pub mod host;
 pub mod inspect;
 pub mod log_export;
