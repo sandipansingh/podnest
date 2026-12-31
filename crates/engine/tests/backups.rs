@@ -1,5 +1,8 @@
 //! Backups with a real Docker and real databases. Everything a test makes is removed when it ends.
 
+#[path = "backups/verify.rs"]
+mod verify;
+
 use std::{fs, path::PathBuf, process::Command, sync::Arc, time::Duration};
 
 use podnest_actions::{
@@ -315,7 +318,7 @@ impl Shop {
         let (cx, mut last) = (&self.engine.cx, None);
         loop {
             let mut claimed = None;
-            for kind in [JobKind::Backup, JobKind::Restore] {
+            for kind in [JobKind::Backup, JobKind::Restore, JobKind::Verify] {
                 if claimed.is_none() {
                     let worker = &self.engine.worker;
                     claimed = queue::claim(&cx.db, &*cx.clock, worker, LOCAL_SERVER, kind, 9)
@@ -437,7 +440,9 @@ async fn gets_its_data_back(db: Db, sample: &'static Sample) {
     let file = fs::read(shop.file(&made)).unwrap();
     assert_eq!(made.size_bytes, Some(file.len() as i64));
     assert_eq!(made.checksum.as_ref().map(String::len), Some(64));
-    for text in ["first", "PGDMP", &shop.login[0], PASSWORD] {
+    // Random bytes hold three letters such as `app` now and then, but not five.
+    let texts = ["first", "PGDMP", &shop.login[0], PASSWORD];
+    for text in texts.into_iter().filter(|text| text.len() > 4) {
         let found = file.windows(text.len()).any(|part| part == text.as_bytes());
         assert!(!found, "{text} can be read in the file");
     }

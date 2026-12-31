@@ -1,5 +1,6 @@
 //! Services: apps, databases, Compose stacks and one-click services, with their settings.
 
+mod domains;
 mod logs;
 
 use std::collections::BTreeMap;
@@ -12,11 +13,17 @@ use axum::{
 use podnest_actions::{
     Ref, Target,
     areas::{
-        compose::{RestartCompose, StackSettings, StartCompose, StopCompose},
-        databases::{DeleteDatabase, RestartDatabase, StartDatabase, StopDatabase},
+        compose::{
+            ChangeCompose, DeleteCompose, RestartCompose, StackSettings, StartCompose, StopCompose,
+        },
+        databases::{
+            DeleteDatabase, Overview, RestartDatabase, StartDatabase, StopDatabase, overviews,
+        },
         deploys::scopes,
+        domains::{ChangeDomain, CreateDomain, DeleteDomain},
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, open},
         services::{AppSettings, ChangeService, CreateService, DeleteService, Found, SourceSpec},
+        templates::{DeleteTemplateService, RenameTemplateService},
     },
 };
 use podnest_core::{Error, Secret, created_at_ms};
@@ -35,7 +42,7 @@ use crate::{
     Routes,
     later::{self, Id},
     list::{Order, PageQuery},
-    routes::databases::{self, DatabaseChoice, MadeService},
+    routes::databases::{self, DatabaseChoice, DatabaseOverview, MadeService},
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -49,11 +56,16 @@ pub struct Service {
     pub slug: String,
     /// The address that always shows the live deploy
     pub url: Option<String>,
+    /// Only for a database
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub database: Option<DatabaseOverview>,
     /// For an app: `AppSettings`, with the defaults filled in. For a Compose project: `web`,
     /// `path`, `open_ports`, `server_folders`, `memory_mb` and `timeout_seconds`.
     pub settings: Value,
     pub source: Option<SourceSpec>,
     pub live_deploy_id: Option<String>,
+    /// The version of a one-click service that is installed
+    pub version: Option<String>,
     /// Set after going back to an earlier deploy: new ones do not go live by themselves.
     pub auto_deploy_paused_at: Option<i64>,
     pub created_at: i64,
@@ -123,39 +135,6 @@ pub struct EditEnvVar {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct Domain {
-    pub id: String,
-    pub host: String,
-    pub path: String,
-    pub port: Option<i64>,
-    pub redirect_to: Option<String>,
-    pub certificate_id: Option<String>,
-    pub headers: Value,
-    pub access_rules: Value,
-    pub status: String,
-    /// What to add at the DNS provider
-    pub dns_record: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct NewDomain {
-    pub host: String,
-    pub path: Option<String>,
-    pub port: Option<i64>,
-    pub redirect_to: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct EditDomain {
-    pub path: Option<String>,
-    pub port: Option<i64>,
-    pub redirect_to: Option<String>,
-    pub certificate_id: Option<String>,
-    pub headers: Option<Value>,
-    pub access_rules: Option<Value>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct Volume {
     pub id: String,
     pub name: String,
@@ -178,25 +157,6 @@ pub struct EditVolume {
     pub name: Option<String>,
     pub mount_path: Option<String>,
     pub content: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct DeployHook {
-    pub id: String,
-    pub name: String,
-    pub last_used_at: Option<i64>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct NewDeployHook {
-    pub name: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct MadeDeployHook {
-    pub id: String,
-    /// Shown only this once
-    pub url: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -246,16 +206,13 @@ pub fn routes() -> Routes {
         .change::<CreateEnvVar>(routes!(create_env_var))
         .change::<ChangeEnvVar>(routes!(change_env_var))
         .change::<DeleteEnvVar>(routes!(delete_env_var))
-        .planned(later::crud::<Domain, NewDomain, EditDomain>(&at("/domains"), "domains"))
+        .read(routes!(domains::list))
+        .read(routes!(domains::read))
+        .change::<CreateDomain>(routes!(domains::create))
+        .change::<ChangeDomain>(routes!(domains::change))
+        .change::<DeleteDomain>(routes!(domains::delete))
         .planned(later::crud::<Volume, NewVolume, EditVolume>(&at("/volumes"), "volumes"))
         .planned([
-            later::list::<DeployHook>(&at("/deploy-hooks"), "Addresses that start a deploy"),
-            later::change::<NewDeployHook, MadeDeployHook>(
-                Method::POST,
-                &at("/deploy-hooks"),
-                "Create a deploy hook",
-            ),
-            later::act::<Id>(Method::DELETE, &at("/deploy-hooks/{item}"), "Delete a deploy hook"),
             later::list::<FileEntry>(&at("/files"), "Files in a folder of the service"),
             later::change::<NewFile, Id>(Method::POST, &at("/files"), "Upload a file"),
             later::act::<Id>(Method::DELETE, &at("/files"), "Delete a file"),
@@ -263,15 +220,18 @@ pub fn routes() -> Routes {
 }
 
 impl Service {
-    fn new(state: &AppState, found: Found, source: Option<SourceSpec>) -> Self {
+    fn new(
+        state: &AppState,
+        found: Found,
+        source: Option<SourceSpec>,
+        database: Option<Overview>,
+    ) -> Self {
         let Found { service, place } = found;
         let settings = match service.kind {
             ServiceKind::App => AppSettings::read(&service.settings.0).map(|all| json!(all)),
             // Without the sealed file.
-            ServiceKind::Compose | ServiceKind::Template => {
-                StackSettings::read(&service.settings.0).map(|all| all.shown())
-            }
-            ServiceKind::Database => Ok(service.settings.0.clone()),
+            ServiceKind::Compose => StackSettings::read(&service.settings.0).map(|all| all.shown()),
+            ServiceKind::Database | ServiceKind::Template => Ok(service.settings.0.clone()),
         };
         let domain = state.config.apps_domain.as_ref();
         Self {
@@ -288,7 +248,9 @@ impl Service {
             slug: service.slug,
             settings: settings.unwrap_or_default(),
             source,
+            database: database.map(Into::into),
             live_deploy_id: service.live_deploy_id,
+            version: service.version,
             auto_deploy_paused_at: service.auto_deploy_paused_at,
         }
     }
@@ -328,10 +290,13 @@ async fn list(
     };
     let id_of = |row: &services::Model| row.id.clone();
     let page = page.read(db, rows, services::Column::Id, Order::OldestFirst, id_of, show).await?;
+    let all: Vec<_> = page.items.iter().map(|found| &found.service).collect();
+    let mut databases = overviews(db, &all).await?;
     let mut items = Vec::new();
     for found in page.items {
         let source = SourceSpec::find(db, &found.service.id).await?;
-        items.push(Service::new(&state, found, source));
+        let database = databases.remove(&found.service.id);
+        items.push(Service::new(&state, found, source, database));
     }
     Ok(Json(Page { items, next: page.next }))
 }
@@ -348,7 +313,8 @@ async fn read(
     let found = Found::find_active(db, &id).await?;
     caller.require("services.read", &found.target())?;
     let source = SourceSpec::find(db, &id).await?;
-    Ok(Json(Service::new(&state, found, source)))
+    let database = overviews(db, &[&found.service]).await?.remove(&id);
+    Ok(Json(Service::new(&state, found, source, database)))
 }
 
 /// Create a service. Only apps and databases for now
@@ -373,7 +339,15 @@ async fn create(
     if let Some(server_id) = new.server_id {
         action.server_id = server_id;
     }
-    Ok(databases::made(caller.change(&state, plan, action).await?, None))
+    Ok(databases::made(caller.change(&state, plan, action).await?))
+}
+
+/// Which action fits a service. Whoever may not see it gets the same answer as for one that does not
+/// exist, whatever kind it is.
+async fn kind_of(state: &AppState, caller: &Caller, id: &str) -> Result<ServiceKind, ApiError> {
+    let found = Found::find_active(state.cx.db.read(), id).await?;
+    caller.require("services.read", &found.target())?;
+    Ok(found.service.kind)
 }
 
 /// Change a service. The next deploy uses it
@@ -389,6 +363,20 @@ async fn change(
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     if let Some(database) = databases::find(&state, &caller, &id).await? {
         return databases::change(&state, &caller, plan, &database, edit).await;
+    }
+    let kind = kind_of(&state, &caller, &id).await?;
+    if matches!(kind, ServiceKind::Compose | ServiceKind::Template) {
+        if edit.source.is_some() || edit.settings.is_some() {
+            let message = "Only the name of this service can be changed here.";
+            return Err(Error::invalid("settings", message).into());
+        }
+        if kind == ServiceKind::Template {
+            let name = edit.name.unwrap_or_default();
+            return caller.change(&state, plan, RenameTemplateService { id, name }).await;
+        }
+        let mut action = ChangeCompose::new(id);
+        action.name = edit.name;
+        return caller.change(&state, plan, action).await;
     }
     let mut action = ChangeService::new(id);
     action.name = edit.name;
@@ -406,10 +394,12 @@ async fn delete(
     Path(id): Path<String>,
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    if databases::find(&state, &caller, &id).await?.is_some() {
-        return caller.change(&state, plan, DeleteDatabase { id }).await;
+    match kind_of(&state, &caller, &id).await? {
+        ServiceKind::App => caller.change(&state, plan, DeleteService { id }).await,
+        ServiceKind::Database => caller.change(&state, plan, DeleteDatabase { id }).await,
+        ServiceKind::Compose => caller.change(&state, plan, DeleteCompose { id }).await,
+        ServiceKind::Template => caller.change(&state, plan, DeleteTemplateService { id }).await,
     }
-    caller.change(&state, plan, DeleteService { id }).await
 }
 
 /// Whether it is a Compose project or a one-click service. The action checks who may change it.

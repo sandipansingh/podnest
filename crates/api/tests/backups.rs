@@ -118,6 +118,14 @@ async fn a_backup_is_made_restored_and_deleted() {
         web.call(&owner, &restore, Value::Null).await.fails(409, "conflict");
         end_job(&web, None).await;
 
+        let check = format!("POST {one}/verify");
+        assert_eq!(read().await["check"], Value::Null);
+        web.call(&owner, &check, Value::Null).await.is(200);
+        assert_eq!(read().await["check"]["state"], "waiting");
+        web.call(&owner, &check, Value::Null).await.fails(409, "conflict");
+        end_job(&web, Some("No room.")).await;
+        assert_eq!(read().await["check"]["error"], "No room.");
+
         web.call(&owner, &restore, Value::Null).await.is(200);
         assert_eq!(read().await["restore"]["state"], "waiting");
         end_job(&web, Some("It did not fit.")).await;
@@ -203,6 +211,7 @@ async fn others_see_and_change_nothing() {
             format!("GET {backup}"),
             format!("DELETE {backup}"),
             format!("POST {backup}/restore"),
+            format!("POST {backup}/verify"),
             format!("GET /backup-stores/{store}"),
             format!("DELETE /backup-stores/{store}"),
         ] {
@@ -214,6 +223,8 @@ async fn others_see_and_change_nothing() {
         web.call(&member, &format!("GET {backup}"), Value::Null).await.is(200);
         let restore = format!("POST {backup}/restore");
         web.call(&member, &restore, Value::Null).await.fails(403, "forbidden");
+        let check = format!("POST {backup}/verify");
+        web.call(&member, &check, Value::Null).await.fails(403, "forbidden");
         web.call("", &format!("GET {backup}"), Value::Null).await.is(401);
     })
     .await;

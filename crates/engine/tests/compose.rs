@@ -12,6 +12,7 @@ use podnest_actions::{
         deploys::{CreateDeploy, Rollback},
         gate,
         services::SourceSpec,
+        site_rules::ChangeSiteRules,
     },
 };
 use podnest_core::{Secret, new_id};
@@ -357,6 +358,21 @@ fn repair_follows_the_database() {
         assert_eq!(visit("extra.example.com").await, "extra");
         assert_eq!(visit("shop--extra.apps.test").await, "extra");
 
+        // Its rules hold at every address too, also at the one that a domain brought.
+        let mut block = ChangeSiteRules::new(&shop.id);
+        block.maintenance = Some(true);
+        world.act(block).await;
+        world.finish().await;
+        for host in
+            ["shop.example.com", "extra.example.com", "shop.apps.test", "shop--extra.apps.test"]
+        {
+            assert_eq!(world.visit(host, "/").await.unwrap().0, 503, "{host}");
+        }
+        let mut open = ChangeSiteRules::new(&shop.id);
+        open.maintenance = Some(false);
+        world.act(open).await;
+        world.finish().await;
+
         // The login gate is in front of every address of the project, and only while it is on.
         let gates = async || {
             let sites = sites::of(&world.engine, LOCAL_SERVER).await.unwrap();
@@ -551,6 +567,20 @@ fn an_image_that_is_only_on_the_server_is_refused() {
     });
 }
 
+/// A cloud hands out the server's own keys at this address.
+#[test]
+fn an_image_cannot_name_an_address_that_only_the_server_reaches() {
+    run(async {
+        let world = World::new().await;
+        let file = "services:\n  web:\n    image: '169.254.169.254/latest/meta-data:1'\n";
+        let shop = Shop::new(&world, "shop", Stack::new(file.to_owned())).await;
+        let deploy = shop.deploy().await;
+        assert_eq!(deploy.state, DeployState::Failed);
+        let reason = deploy.reason.unwrap();
+        assert!(reason.contains("on this server itself"), "{reason}");
+    });
+}
+
 /// `latest` moves on, and what did not change keeps running.
 #[test]
 fn a_ready_made_image_is_downloaded_again_and_can_come_back() {
@@ -583,5 +613,38 @@ fn a_ready_made_image_is_downloaded_again_and_can_come_back() {
         assert_eq!(shop.live().await, Some(first.id));
         assert_eq!(shop.visit("/").await, ok("one"));
         assert_eq!(shop.docker_id("still"), before);
+    });
+}
+
+#[test]
+fn what_runs_counts_in_the_limits() {
+    run(async {
+        let world = World::new().await;
+        let file = |memory: u32, page: &str| {
+            site(page).replace("init: true", &format!("init: true\n    mem_limit: {memory}m"))
+        };
+        let shop = Shop::new(&world, "shop", Stack::new(file(900, "big"))).await;
+        let total = async || {
+            let row = services::Entity::find_by_id(&shop.id).one(world.cx.db.read()).await;
+            row.unwrap().unwrap().settings.0["total_memory_mb"].clone()
+        };
+        let big = shop.works().await;
+        // Neither a file that nobody deployed nor one that fails makes room.
+        let broken = file(20, "x").replace("httpd -f", "exit 1 #");
+        shop.change(|change| {
+            change.timeout_seconds = Some(8);
+            change.compose = Some(broken.into());
+        })
+        .await;
+        assert_eq!(total().await, json!(900));
+        assert_eq!(shop.deploy().await.state, DeployState::Failed);
+        assert_eq!((total().await, shop.visit("/").await), (json!(900), ok("big")));
+
+        shop.change(|change| change.compose = Some(file(20, "small").into())).await;
+        shop.works().await;
+        assert_eq!(total().await, json!(20));
+        world.act(Rollback { deploy_id: big.id }).await;
+        world.finish().await;
+        assert_eq!((total().await, shop.visit("/").await), (json!(900), ok("big")));
     });
 }

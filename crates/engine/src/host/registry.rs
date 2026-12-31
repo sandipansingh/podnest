@@ -1,0 +1,122 @@
+//! Where an image comes from, before Docker connects there.
+//!
+//! A person types the name of an image, and it may name any registry. Docker connects to it from
+//! inside the server, past its firewall.
+
+use podnest_core::{Error, Result};
+use podnest_integrations::network::{Place, Reach, Unreachable};
+use tokio::net::lookup_host;
+
+/// Refuses an image whose registry is on this server or, for other teams than the first, in a
+/// private network.
+///
+/// Docker looks the name up again by itself, and follows where the registry sends it. So this stops
+/// a wrong address, but not somebody with a registry and a DNS server of their own. That is why
+/// other teams never see what the other side answered, see `without_answer`.
+pub async fn check(image: &str, reach: Reach) -> Result<()> {
+    let Some((host, port)) = registry_of(image) else { return Ok(()) };
+    let refuse = |why: &str| Err(Error::invalid("image", format!("The image \"{image}\" {why}")));
+    let Ok(found) = lookup_host((host, port)).await else {
+        return refuse("names a registry that does not exist. Check its name.");
+    };
+    // Docker may take any of them, so one that is not allowed is enough.
+    for address in found {
+        match reach.check(address.ip()) {
+            Ok(()) => {}
+            Err(Unreachable::Refused(Place::Private)) => {
+                return refuse(
+                    "is in a private network. Only the team that owns this install can use images \
+                     from there.",
+                );
+            }
+            Err(_) => {
+                return refuse(
+                    "names a registry on this server itself. Podnest never downloads from there.",
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The error of a download, without the words of the other side.
+pub fn without_answer(error: Error, image: &str) -> Error {
+    match error {
+        Error::Conflict { .. } => Error::conflict(format!(
+            "The image {image} could not be downloaded. Check that its registry works and that \
+             the image is public."
+        )),
+        error => error,
+    }
+}
+
+/// The host and port in an image's name, as Docker reads it. `None` for Docker Hub.
+fn registry_of(image: &str) -> Option<(&str, u16)> {
+    let (first, _) = image.split_once('/')?;
+    let is_host = first.contains(['.', ':'])
+        || first == "localhost"
+        || first.chars().any(|c| c.is_ascii_uppercase());
+    if !is_host || matches!(first, "docker.io" | "index.docker.io") {
+        return None;
+    }
+    // An IPv6 address stands in brackets.
+    let (host, port) = match first.rsplit_once(':') {
+        Some((host, port)) if !port.ends_with(']') => (host, port.parse().unwrap_or(443)),
+        _ => (first, 443),
+    };
+    Some((host.trim_start_matches('[').trim_end_matches(']'), port))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_registry_is_found_as_docker_does() {
+        for hub in ["nginx", "nginx:1.27", "library/nginx", "docker.io/library/nginx", "a/b/c:1"] {
+            assert_eq!(registry_of(hub), None, "{hub}");
+        }
+        for (image, registry) in [
+            ("ghcr.io/a/b:1", ("ghcr.io", 443)),
+            ("localhost/a", ("localhost", 443)),
+            ("shop:5000/a@sha256:00", ("shop", 5000)),
+            ("SHOP/a", ("SHOP", 443)),
+            ("10.0.0.5:5000/a", ("10.0.0.5", 5000)),
+            ("[::1]:5000/a", ("::1", 5000)),
+            ("[fd00::1]/a", ("fd00::1", 443)),
+        ] {
+            assert_eq!(registry_of(image), Some(registry), "{image}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_first_team_downloads_from_the_private_network_and_nobody_from_here() {
+        let said = async |image: &str, first_team| {
+            let done = check(image, Reach::new(first_team)).await;
+            done.map_err(|error| error.public_message()).err().unwrap_or_default()
+        };
+        for first_team in [true, false] {
+            for image in ["169.254.169.254/a", "0.0.0.0:5000/a", "[::]/a", "[fe80::1]/a", "0:80/a"]
+            {
+                assert!(said(image, first_team).await.contains("this server itself"), "{image}");
+            }
+            for image in ["nginx:1.27", "1.1.1.1/a"] {
+                assert_eq!(said(image, first_team).await, "");
+            }
+            assert!(said("registry.invalid/a", first_team).await.contains("does not exist"));
+        }
+        for image in ["10.0.0.5:5000/a", "192.168.1.1/a", "[fd12::1]/a"] {
+            assert_eq!(said(image, true).await, "");
+            assert!(said(image, false).await.contains("private network"), "{image}");
+        }
+    }
+
+    #[test]
+    fn other_teams_do_not_see_what_the_other_side_said() {
+        let told = without_answer(Error::conflict("could not: -ERR secret"), "a.example/b");
+        assert!(!told.public_message().contains("secret"));
+        assert!(told.public_message().contains("a.example/b"));
+        let kept = without_answer(Error::invalid("image", "was not found"), "a.example/b");
+        assert!(kept.public_message().contains("was not found"));
+    }
+}

@@ -9,7 +9,7 @@ use podnest_actions::areas::notifications;
 use podnest_db::{
     entities::{alerts, domains, environments, jobs, projects, services, uptime_checks},
     kinds::AlertState,
-    sea_orm::{EntityTrait, PaginatorTrait, sea_query::Expr},
+    sea_orm::{ActiveValue::Set, EntityTrait, PaginatorTrait, sea_query::Expr},
     testing::both,
 };
 use podnest_integrations::notifications::{Fact, Level, Notice};
@@ -244,6 +244,46 @@ async fn text_of(install: &Install) -> String {
     let requests = install.webhook.received_requests().await.unwrap();
     let body: serde_json::Value = requests[0].body_json().unwrap();
     body["text"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn an_app_that_is_known_to_crash_is_not_also_reported_as_down() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        let service = services::Entity::find().one(install.db.read()).await.unwrap().unwrap();
+        let project = projects::Entity::find().one(install.db.read()).await.unwrap().unwrap();
+        let tx = install.db.begin_write().await.unwrap();
+        alerts::Entity::insert(alerts::ActiveModel {
+            id: Set("alr_crash".into()),
+            team_id: Set(project.team_id),
+            service_id: Set(Some(service.id)),
+            server_id: Set(None),
+            rule: Set("app.crashing".into()),
+            state: Set(AlertState::Open),
+            opened_at: Set(1),
+            closed_at: Set(None),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        answer(&install.site, 502).await;
+        install.minute().await;
+        install.minute().await;
+        assert_eq!(install.work().await, 0);
+
+        // It stopped crashing, but still does not work.
+        let tx = install.db.begin_write().await.unwrap();
+        alerts::Entity::update_many()
+            .col_expr(alerts::Column::State, Expr::value(AlertState::Closed))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        install.minute().await;
+        assert_eq!(install.work().await, 1);
+    })
+    .await;
 }
 
 #[tokio::test]

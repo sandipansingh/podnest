@@ -11,13 +11,15 @@ type Props = {
   email?: string
   /** Where to go after the company login, such as `?next=/projects`. */
   search: string
+  /** For the second step, from an account that was right but needs a code too. */
+  ticket?: string
   /** Gets the ID of the person. */
   done: (userId: string) => void
 }
 
 /** Every way to sign in: a password and maybe a code, a passkey, or the company login. */
-export function SignInForm({ email, search, done }: Props) {
-  const [ticket, setTicket] = useState<string>()
+export function SignInForm({ email, search, ticket: given, done }: Props) {
+  const [ticket, setTicket] = useState(given)
   if (ticket) return <Code ticket={ticket} done={done} again={() => setTicket(undefined)} />
   return <FirstStep email={email} search={search} done={done} needsCode={setTicket} />
 }
@@ -94,8 +96,24 @@ function FirstStep({
       ) : (
         <Companies email={company} search={search} close={() => setCompany(undefined)} />
       )}
+      <Providers search={search} />
     </form>
   )
+}
+
+/** Google, GitHub and others. Without them, or if they cannot be read, there is nothing to show. */
+function Providers({ search }: { search: string }) {
+  const providers = api.useQuery('get', '/sign-in/providers')
+  return providers.data?.items.map(({ id, name }) => (
+    <a
+      key={id}
+      href={`/api/v1/sign-in/with/${encodeURIComponent(id)}/start`}
+      onClick={() => keepNext(search)}
+      className="rounded-sm border border-line-strong px-3 py-1.5 text-center font-medium"
+    >
+      Continue with {name}
+    </a>
+  ))
 }
 
 function Companies(props: { email: string; search: string; close: () => void }) {
