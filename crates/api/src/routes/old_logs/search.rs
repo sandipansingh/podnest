@@ -69,9 +69,9 @@ impl Filter {
     }
 
     fn may_be_in(&self, segment: &Segment) -> bool {
-        segment.times.is_none_or(|(from, to)| {
-            to >= self.from && self.to.is_none_or(|wanted| from <= wanted)
-        })
+        segment
+            .times
+            .is_none_or(|(from, to)| to >= self.from && self.to.is_none_or(|wanted| from <= wanted))
     }
 }
 
@@ -129,7 +129,8 @@ pub fn search(
             found.next = Some(Place { file: segment.number, line: before });
             break;
         }
-        let room = Room { lines: limit - found.lines.len(), bytes: budget.page.saturating_sub(size) };
+        let room =
+            Room { lines: limit - found.lines.len(), bytes: budget.page.saturating_sub(size) };
         let part = match read(segment, filter, hidden, before, room) {
             Ok(part) => part,
             // It was deleted just now, because it is too old or there was no more room.

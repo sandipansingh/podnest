@@ -18,9 +18,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub use self::files::{
-    SavedLine, Segment, folder, folder_of, open_name, packed_name, segments,
-};
+pub use self::files::{SavedLine, Segment, folder, folder_of, open_name, packed_name, segments};
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo,
     areas::{databases, services::Found},

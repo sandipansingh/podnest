@@ -281,7 +281,8 @@ impl Keeper<'_> {
             };
             for container in containers {
                 let Some(service_id) = container.labels.get(SERVICE) else { continue };
-                let wants = wanted.get(service_id).is_some_and(|one| one.servers.contains(*server_id));
+                let wants =
+                    wanted.get(service_id).is_some_and(|one| one.servers.contains(*server_id));
                 // One that only checks a backup holds a copy of the data and says nothing new.
                 if wants && !container.labels.contains_key(CHECK) {
                     seen.insert(&*container.id);
@@ -377,8 +378,7 @@ impl Follow {
         let saved = self.store.position(&self.service_id, &self.container).await?;
         let mut at = saved.max(Position { at_ms: self.oldest, lines: 0 });
         let open = timeout(LONGEST_OPEN, self.host.logs(&self.container, at.at_ms, true));
-        let log =
-            open.await.map_err(|_| Error::conflict("The log did not open in time."))??;
+        let log = open.await.map_err(|_| Error::conflict("The log did not open in time."))??;
         let (start, mut known) = (at.at_ms, at.lines);
         let log = log.filter(move |line| {
             let is_known = known > 0 && line.as_ref().is_ok_and(|line| line.at_ms == start);

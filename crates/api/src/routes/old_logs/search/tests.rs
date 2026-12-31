@@ -83,8 +83,7 @@ fn a_search_that_finds_little_stops_and_goes_on_when_asked() {
     let filter = Filter { text: "line 3 ".into(), ..Filter::default() };
     let one_file = Budget { bytes: 1, ..Budget::NORMAL };
     assert_eq!(pages(&folder, &filter, 200, one_file), [vec![], vec![], vec![3]]);
-    let first =
-        search(folder.path(), &filter, &hidden(), Place::NEWEST, 200, one_file).unwrap();
+    let first = search(folder.path(), &filter, &hidden(), Place::NEWEST, 200, one_file).unwrap();
     assert_eq!(first.searched_to, Some(20));
 }
 
@@ -95,11 +94,8 @@ fn filters_work_together() {
     assert_eq!(found(Filter { from: 8, to: Some(11), ..Filter::default() }), [11, 10, 9, 8]);
     let errors = Filter { stream: Some(Stream::Err), ..Filter::default() };
     assert_eq!(found(errors), [23, 13, 3]);
-    let web = Filter {
-        source: Some("web".into()),
-        deploy_id: Some("dep_1".into()),
-        ..Filter::default()
-    };
+    let web =
+        Filter { source: Some("web".into()), deploy_id: Some("dep_1".into()), ..Filter::default() };
     assert_eq!(found(web), [18, 16, 14, 12, 10]);
     assert_eq!(found(Filter { text: "line 29".into(), ..Filter::default() }), [29]);
 }

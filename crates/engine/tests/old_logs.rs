@@ -28,7 +28,10 @@ use podnest_db::{
     Db,
     entities::{databases, deploys, environments, services},
     kinds::{DeployState, DeployTrigger, ServiceKind},
-    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        sea_query::Expr,
+    },
     testing::both,
     values::Json,
 };
@@ -89,7 +92,15 @@ impl Install {
             .unwrap()
             .unwrap()
             .id;
-        Self { cx, team, environment, data: tempfile::tempdir().unwrap() }
+        let install = Self { cx, team, environment, data: tempfile::tempdir().unwrap() };
+        install.now();
+        install
+    }
+
+    /// Docker's times are real ones, so the clock must be right too.
+    fn now(&self) {
+        let behind = now_ms() - self.cx.clock.now_ms();
+        self.team.clock.advance(Duration::from_millis(behind.try_into().unwrap()));
     }
 
     async fn service(&self, name: &str) -> String {
@@ -287,8 +298,7 @@ async fn secrets_are_hidden_and_unknown_ones_save_nothing() {
         let (_app, _) =
             install.app(&shop, "hunter2-hunter2", "echo key=hunter2-hunter2.; echo end").await;
         // Its deploy is not known, so nobody can tell which values are secret.
-        let _unknown =
-            App::run(&[("service", &shop), ("deploy", "dep_unknown")], "echo who knows");
+        let _unknown = App::run(&[("service", &shop), ("deploy", "dep_unknown")], "echo who knows");
         let _engine = install.engine();
         install.wait_for(&shop, "end").await;
         sleep(Duration::from_secs(1)).await;
@@ -313,14 +323,13 @@ async fn a_new_password_of_a_database_is_hidden_too() {
         let app = App::run(&[("service", &orders)], QUIET);
         let _engine = install.engine();
         for password in ["first-password-1", "second-password-2"] {
-            let sealed = install.cx.secrets.seal(password.as_bytes(), &password_place(&orders));
+            let row = databases::Entity::find().filter(databases::Column::ServiceId.eq(&orders));
+            let row = row.one(install.cx.db.read()).await.unwrap().unwrap();
+            let mut change = row.clone().into_active_model();
+            let sealed = install.cx.secrets.seal(password.as_bytes(), &password_place(&row.id));
+            change.password_sealed = Set(Some(sealed.unwrap().into()));
             let tx = install.cx.db.begin_write().await.unwrap();
-            databases::Entity::update_many()
-                .col_expr(databases::Column::PasswordSealed, Expr::value(sealed.unwrap()))
-                .filter(databases::Column::ServiceId.eq(&orders))
-                .exec(&*tx)
-                .await
-                .unwrap();
+            change.update(&*tx).await.unwrap();
             tx.commit().await.unwrap();
             app.say(&format!("echo with {password}; echo end of {}", &password[..5]));
             install.wait_for(&orders, &format!("end of {}", &password[..5])).await;
@@ -348,14 +357,14 @@ async fn off_means_off_and_cleared_lines_do_not_come_back() {
         (&mut engine.0).await.unwrap().unwrap();
         app.say("echo while it was off");
         sleep(Duration::from_millis(50)).await;
-        install.team.clock.set(now_ms());
+        install.now();
         install.keep(&shop, true).await;
         let engine = install.engine();
         app.say("echo b");
         assert_eq!(install.wait_for(&shop, "b").await, ["a", "b"]);
 
         sleep(Duration::from_millis(50)).await;
-        install.team.clock.set(now_ms());
+        install.now();
         make(&install.cx, &install.team, ClearOldLogs { service_id: shop.clone() }).await;
         let keep = of(install.cx.db.read(), &shop).await.unwrap();
         install.store().tidy(&shop, keep, now_ms()).await.unwrap();
@@ -397,8 +406,5 @@ async fn an_app_in_the_bin_is_not_followed() {
 }
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64
 }

@@ -1,10 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, Download, Pause, Play, Search } from 'lucide-react'
+import { Download, Pause, Play, Search } from 'lucide-react'
 import { useEffect, useReducer, useState } from 'react'
 import { client, codeOf } from '../../api/client'
 import type { Stream } from '../../api/schema'
 import { Button, Planned, Problem } from '../../ui'
+import { Choice, control } from './Choice'
 import { forFile } from './clean'
+import { download } from './download'
 import { type Connection, follow, type Open } from './follow'
 import { type Filter, LogLines } from './lines'
 import { LogRows } from './LogRows'
@@ -252,50 +254,4 @@ function countText(lines: LogLines) {
   ]
     .filter(Boolean)
     .join(' · ')
-}
-
-function download(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = `${name}-${new Date().toISOString().slice(0, 19).replaceAll(':', '-')}.txt`
-  link.click()
-  // The browser reads it a moment later.
-  setTimeout(() => URL.revokeObjectURL(url), 60_000)
-}
-
-const control =
-  'h-9 rounded-md border border-line-strong/80 bg-page transition-colors hover:border-line-strong'
-
-function Choice(props: {
-  label: string
-  /** The choice for "no filter". */
-  all: string
-  value: string | null
-  options: [value: string, text: string][]
-  onChoose: (value: string | null) => void
-}) {
-  return (
-    <div className="relative max-w-48">
-      <select
-        aria-label={props.label}
-        value={props.value === null ? '' : `=${props.value}`}
-        onChange={({ target }) =>
-          props.onChoose(target.value === '' ? null : target.value.slice(1))
-        }
-        className={`w-full cursor-pointer appearance-none truncate pr-9 pl-3 font-medium ${control}`}
-      >
-        <option value="">{props.all}</option>
-        {props.options.map(([value, text]) => (
-          <option key={value} value={`=${value}`}>
-            {text}
-          </option>
-        ))}
-      </select>
-      <ChevronDown
-        size={16}
-        className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-muted"
-      />
-    </div>
-  )
 }

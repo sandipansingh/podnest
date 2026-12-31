@@ -4,7 +4,7 @@ mod common;
 
 use std::fs;
 
-use common::Web;
+use common::{Web, request};
 use podnest_actions::{
     areas::old_logs::{DAY_MS, SavedLine, folder_of, open_name},
     testing::Team,
@@ -19,8 +19,7 @@ async fn service(web: &Web, owner: &str, team: &Team, what: Value) -> String {
     let environments = web.call(owner, &line, Value::Null).await.is(200);
     let mut new = json!({ "environment_id": environments["items"][0]["id"], "name": "Web" });
     new.as_object_mut().unwrap().extend(what.as_object().unwrap().clone());
-    let path = if new.get("engine").is_some() { "POST /databases" } else { "POST /services" };
-    let made = web.call(owner, path, new).await.is(200);
+    let made = web.call(owner, "POST /services", new).await.is(200);
     made["id"].as_str().unwrap().to_owned()
 }
 
@@ -57,8 +56,14 @@ async fn older_lines_are_found_until_they_are_too_old_or_cleared() {
             web.call(&owner, &format!("GET {path}/lines?{query}"), Value::Null).await
         };
         let about = read().await;
-        assert_eq!((&about["on"], &about["days"], &about["bytes"]), (&json!(false), &json!(7), &json!(0)));
-        assert_eq!(list("").await.is(200), json!({ "items": [], "next": null, "searched_to": null }));
+        assert_eq!(
+            (&about["on"], &about["days"], &about["bytes"]),
+            (&json!(false), &json!(7), &json!(0))
+        );
+        assert_eq!(
+            list("").await.is(200),
+            json!({ "items": [], "next": null, "searched_to": null })
+        );
 
         let set = json!({ "on": true, "days": 7 });
         assert_eq!(web.call(&owner, &format!("PUT {path}"), set).await.is(200)["on"], true);
@@ -105,10 +110,9 @@ async fn a_secret_of_today_is_hidden_in_lines_of_yesterday() {
         let now = web.cx.clock.now_ms();
         write(&web, &id, &[(now - DAY_MS, "key hunter2-hunter2")]);
         let var = json!({
-            "scope_type": "service", "scope_id": id, "key": "KEY", "value": "hunter2-hunter2",
-            "secret": true
+            "name": "KEY", "value": "hunter2-hunter2", "secret": true
         });
-        web.call(&owner, "POST /env-vars", var).await.is(200);
+        web.call(&owner, &format!("POST /services/{id}/env-vars"), var).await.is(200);
         let list = async |query: &str| {
             let line = format!("GET /services/{id}/old-logs/lines?{query}");
             web.call(&owner, &line, Value::Null).await.is(200)
@@ -127,7 +131,7 @@ async fn only_who_may_read_the_live_log_reads_the_older_one() {
         let owner = web.session(&team.owner).await;
         let (member, stranger) = (web.session(&team.member).await, web.session(&other.owner).await);
         let app = service(&web, &owner, &team, json!({ "kind": "app" })).await;
-        let postgres = json!({ "engine": "postgres", "server_id": "srv_local" });
+        let postgres = json!({ "kind": "database", "database": { "engine": "postgres" } });
         let orders = service(&web, &owner, &team, postgres).await;
         let now = web.cx.clock.now_ms();
         for id in [&app, &orders] {
@@ -135,15 +139,26 @@ async fn only_who_may_read_the_live_log_reads_the_older_one() {
             for end in ["old-logs", "old-logs/lines"] {
                 let line = format!("GET /services/{id}/{end}");
                 web.call(&stranger, &line, Value::Null).await.is(404);
-                let live = web.call(&member, &format!("GET /services/{id}/logs"), Value::Null);
-                let refused = live.await.status == 403;
-                let status = if refused { 403 } else { 200 };
+                // As for the live log: the one of a database can hold its data.
+                let status = if *id == orders { 403 } else { 200 };
                 web.call(&member, &line, Value::Null).await.is(status);
                 web.call(&owner, &line, Value::Null).await.is(200);
             }
             let line = format!("PUT /services/{id}/old-logs");
             web.call(&member, &line, json!({ "on": true, "days": 7 })).await.is(403);
-            web.call(&member, &format!("DELETE /services/{id}/old-logs"), Value::Null).await.is(403);
+            web.call(&member, &format!("DELETE /services/{id}/old-logs"), Value::Null)
+                .await
+                .is(403);
+        }
+
+        let new = json!({ "team_id": team.id, "name": "AI", "permissions": ["*"], "for_ai": true });
+        let made = web.call(&owner, "POST /api-keys", new).await.is(200);
+        let ai = format!("Bearer {}", made["token"].as_str().unwrap());
+        for (id, status) in [(&app, 200), (&orders, 403)] {
+            let line = format!("GET /services/{id}/old-logs/lines");
+            let mut ask = request("", &line, Value::Null);
+            ask.headers_mut().insert("authorization", ai.parse().unwrap());
+            web.send(ask).await.is(status);
         }
     })
     .await;
