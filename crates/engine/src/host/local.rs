@@ -13,8 +13,8 @@ use bollard::{
     exec::{CreateExecOptions, StartExecOptions, StartExecResults},
     models::{
         ContainerCreateBody, ContainerInspectResponse, ContainerSummary, EndpointSettings,
-        HostConfig, HostConfigLogConfig, Ipam, IpamConfig, Mount, MountType, NetworkCreateRequest,
-        NetworkingConfig, PortBinding, RestartPolicy, RestartPolicyNameEnum, VolumeCreateRequest,
+        HostConfig, HostConfigLogConfig, Mount, MountType, NetworkingConfig, PortBinding,
+        RestartPolicy, RestartPolicyNameEnum, VolumeCreateRequest,
     },
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ImportImageOptions,
@@ -36,7 +36,7 @@ use super::{
     logs::Lines,
     usage::{of_container, of_server},
 };
-use crate::network::network_name;
+use crate::network::{self, network_name};
 
 const DEFAULT_SOCKET: &str = "/var/run/docker.sock";
 /// For everything that Docker should answer quickly.
@@ -193,14 +193,7 @@ impl Host for LocalHost {
         if self.has_network(&name, subnet).await? {
             return Ok(());
         }
-        let range = IpamConfig { subnet: Some(subnet.to_owned()), ..Default::default() };
-        let network = NetworkCreateRequest {
-            name: name.clone(),
-            driver: Some("bridge".into()),
-            ipam: Some(Ipam { config: Some(vec![range]), ..Default::default() }),
-            labels: Some(labels(environment_id)),
-            ..Default::default()
-        };
+        let network = network::request(&name, subnet, labels(environment_id))?;
         match self.docker().await?.create_network(network).await {
             Ok(_) => Ok(()),
             // Somebody else made it in between.

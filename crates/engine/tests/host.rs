@@ -29,7 +29,7 @@ use podnest_engine::{
         LocalHost, MANAGED, ServerUsage,
     },
     monitoring::Hosts,
-    network::{network_name, next_subnet},
+    network::{BUILDS, Reach, bridge_name, ensure_builds, network_name, next_subnet},
     start::{self, Look},
 };
 use tokio::{
@@ -39,6 +39,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 const IMAGE: &str = "busybox:1.37";
+const BRIDGE: &str = r#"{{index .Options "com.docker.network.bridge.name"}}"#;
 const DOCKER: &str = "/var/run/docker.sock";
 
 fn try_docker(args: &[&str]) -> std::result::Result<String, String> {
@@ -87,7 +88,7 @@ impl Env {
         let id = new_id("env");
         // Tests run side by side, so another one may take the same range in between.
         for _ in 0..200 {
-            let subnet = next_subnet(&taken_subnets()).unwrap();
+            let subnet = next_subnet(&taken_subnets(), Reach::Internet).unwrap();
             match host.ensure_network(&id, &subnet).await {
                 Ok(()) => return Self { id, subnet },
                 Err(Error::Conflict { .. }) => {}
@@ -282,12 +283,27 @@ async fn forty_environments_fit() {
 }
 
 #[tokio::test]
+async fn builds_have_a_network_that_never_reaches_the_private_one() {
+    let docker = bollard::Docker::connect_with_defaults().unwrap();
+    for _ in 0..2 {
+        ensure_builds(&docker).await.unwrap();
+        assert_eq!(inspect(BUILDS, BRIDGE), "podnest-x511");
+    }
+    // Unless a build test uses it right now.
+    try_docker(&["network", "rm", BUILDS]).ok();
+}
+
+#[tokio::test]
 async fn making_a_network_twice_changes_nothing() {
     let host = local();
     let env = Env::new(&host).await;
     let id = inspect(&network_name(&env.id), "{{.Id}}");
     host.ensure_network(&env.id, &env.subnet).await.unwrap();
     assert_eq!(inspect(&network_name(&env.id), "{{.Id}}"), id);
+    // The firewall goes by the name of the bridge.
+    assert_eq!(inspect(&network_name(&env.id), BRIDGE), bridge_name(&env.subnet).unwrap());
+    // It has no rules for IPv6.
+    assert_eq!(inspect(&network_name(&env.id), "{{.EnableIPv6}}"), "false");
 
     let error = host.ensure_network(&env.id, "10.211.255.192/26").await.unwrap_err();
     assert_eq!(error.code(), "conflict", "{error}");
