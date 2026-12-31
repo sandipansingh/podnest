@@ -19,7 +19,7 @@ async function standIn(page: Page, start: { enabled: boolean; sandboxes?: Item[]
     at_once: 5,
     images: ['python:3.13-slim', 'alpine:3.22'],
   }
-  const sandboxes = (start.sandboxes ?? []).map((one) => ({ ...one, team_id }))
+  const sandboxes: Item[] = (start.sandboxes ?? []).map((one) => ({ ...one, team_id }))
   const runs = [...(start.runs ?? [])]
   await page.route(/\/api\/v1\/sandbox(es|-settings)(\/|\?|$)/, (route) => {
     const request = route.request()
