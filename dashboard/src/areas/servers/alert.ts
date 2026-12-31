@@ -98,6 +98,9 @@ export function describeAlert(alert: Alert, name: string | undefined): string {
   if (alert.rule === 'server.lost') {
     return `${name ?? 'A server'} ${closed ? 'did' : 'does'} not answer`
   }
+  if (alert.rule === 'server.front_down') {
+    return `Nobody ${closed ? 'could' : 'can'} open the sites on ${name ?? 'a server'}`
+  }
   if (alert.rule === 'disk.full') {
     return `The disk of ${name ?? 'a server'} ${closed ? 'was' : 'is'} almost full`
   }
