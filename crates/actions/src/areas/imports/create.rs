@@ -23,6 +23,7 @@ use crate::{
         gate,
         projects::CreateProject,
         services::{CreateService, SourceSpec},
+        teams::limits,
     },
 };
 
@@ -266,9 +267,17 @@ impl Walk<'_> {
             create.apply(cx, self.tx).await?;
             let row = services::Entity::find().filter(services::Column::Slug.eq(address));
             let row = row.one(&**self.tx).await?.ok_or_else(|| Error::not_found("service"))?;
+            limits::hold(self.tx, &place.id, Some(&row.id)).await?;
             return Ok(Ok((row.id, row.slug)));
         }
         let id = new_id("svc");
+        let settings = match &shown["settings"] {
+            Value::Null => json!({
+                "memory_mb": shown["memory_mb"],
+                "cpu_milli": shown["cpu_milli"],
+            }),
+            settings => settings.clone(),
+        };
         services::Entity::insert(services::ActiveModel {
             id: Set(id.clone()),
             environment_id: Set(place.id.clone()),
@@ -276,11 +285,12 @@ impl Walk<'_> {
             kind: Set(kind),
             name: Set(name.to_owned()),
             slug: Set(address.to_owned()),
-            settings: Set(Json(json!({}))),
+            settings: Set(Json(settings)),
             ..Default::default()
         })
         .exec_without_returning(&**self.tx)
         .await?;
+        limits::hold(self.tx, &place.id, Some(&id)).await?;
         Ok(Ok((id, address.to_owned())))
     }
 

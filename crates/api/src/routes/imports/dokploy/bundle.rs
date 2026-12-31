@@ -102,7 +102,7 @@ mod tests {
     fn it_opens_what_dokploy_sealed() {
         for file in [SAMPLE.into(), sample()] {
             let export = open(file, &PASSPHRASE.into()).unwrap();
-            assert_eq!(export.project.name.as_deref(), Some("Corner Shop"));
+            assert_eq!(export.project.text("name"), Some("Corner Shop"));
             assert_eq!(export.services.len(), 7);
         }
     }

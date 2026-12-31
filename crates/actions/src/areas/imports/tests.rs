@@ -361,3 +361,30 @@ async fn an_import_that_is_too_large_or_empty_is_refused() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn it_stays_below_the_limits_of_the_team() {
+    use crate::areas::teams::limits::{Amounts, CreateLimit};
+    use podnest_db::kinds::ScopeType;
+
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        // Two apps with 512 MB each, and a database with 1024 MB.
+        for (memory_mb, fits) in [(2047, false), (2048, true)] {
+            let amounts = Amounts { memory_mb: Some(memory_mb), ..Default::default() };
+            let limit = CreateLimit::new(ScopeType::Team, &team.id, amounts);
+            let Outcome::Done { audit_event_id, .. } = run(&cx, &team.owner, limit).await.unwrap()
+            else {
+                panic!()
+            };
+            let shown = preview(&cx, &team.owner, RunImport::new(&team.id, shop())).await;
+            assert_eq!(shown.is_ok(), fits, "{memory_mb}");
+            let made = run(&cx, &team.owner, RunImport::new(&team.id, shop())).await;
+            assert_eq!(made.is_ok(), fits, "{memory_mb}");
+            if !fits {
+                undo(&cx, &team.owner, &audit_event_id).await.unwrap();
+            }
+        }
+    })
+    .await;
+}

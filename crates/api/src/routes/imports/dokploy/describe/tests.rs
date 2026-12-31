@@ -1,0 +1,212 @@
+use super::*;
+
+fn export(value: Value) -> Export {
+    serde_json::from_value(value).unwrap()
+}
+
+/// One service, in a project with nothing else.
+fn one(mut fields: Value) -> FoundService {
+    let kind = fields["kind"].as_str().unwrap_or("application").to_owned();
+    fields["kind"] = kind.into();
+    let mut found = describe(&export(json!({ "services": [fields] })));
+    found.projects.remove(0).environments.remove(0).services.remove(0)
+}
+
+fn app_of(service: &FoundService) -> (Option<&SourceSpec>, &BTreeMap<String, Value>) {
+    match &service.what {
+        What::App { source, settings, .. } => (source.as_ref(), settings),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn noted(service: &FoundService, text: &str) -> bool {
+    service.notes.iter().any(|note| note.contains(text))
+}
+
+#[test]
+fn the_sample_has_everything() {
+    let sample = serde_json::from_str(include_str!("../sample.json")).unwrap();
+    let found = describe(&sample);
+    let project = &found.projects[0];
+    assert_eq!(project.name, "Corner Shop");
+    let [staging, production] = &project.environments[..] else { panic!() };
+    assert!(production.production && !staging.production);
+    assert_eq!((staging.services.len(), production.services.len()), (1, 6));
+
+    let web = &production.services[0];
+    let (source, settings) = app_of(web);
+    let source = source.unwrap();
+    assert_eq!(source.kind, SourceKind::Github);
+    assert_eq!(source.repo.as_deref(), Some("corner-shop/web"));
+    assert_eq!(source.root_dir, "apps/web");
+    assert_eq!(source.watch_paths, ["apps/web/**"]);
+    let expected = json!({
+        "build": { "method": "railpack" }, "port": 3000, "memory_mb": 1024, "cpu_milli": 1500,
+    });
+    assert_eq!(json!(settings), expected);
+    let value = |name: &str| {
+        web.env.iter().find(|var| var.name == name).map(|var| var.value.expose().to_owned())
+    };
+    assert_eq!(value("CONTACT").as_deref(), Some("help@shop.example.com"));
+    assert_eq!(value("BASE_URL").as_deref(), Some("https://shop.example.com"));
+    assert_eq!(value("MOTTO").as_deref(), Some("Fresh\nevery day"));
+    assert_eq!(value("BROKEN"), None);
+    for note in ["BROKEN", "2 times", "Nixpacks", "Previews", "traefik.me"] {
+        assert!(noted(web, note), "{note}: {:?}", web.notes);
+    }
+    assert_eq!(web.domains.len(), 1);
+
+    let admin = &production.services[1];
+    let (source, settings) = app_of(admin);
+    let source = source.unwrap();
+    let address = "https://git.example.com/corner-shop/admin.git";
+    assert_eq!(source.repo.as_deref(), Some(address));
+    // The build sees the folder of the Dockerfile, as it did there.
+    assert_eq!(source.root_dir, "docker");
+    assert_eq!(settings["build"], json!({ "method": "dockerfile", "path": "Dockerfile.prod" }));
+    assert_eq!(settings["start_command"], "node server.js --name 'Corner Shop'");
+    assert!(admin.protected);
+    let names: Vec<_> = admin.env.iter().map(|var| var.name.as_str()).collect();
+    assert_eq!(names, ["WEB_URL", "NPM_TOKEN", "THEME"]);
+
+    let What::Database { engine, version, limits, .. } = &production.services[3].what else {
+        panic!()
+    };
+    assert_eq!((engine.as_str(), version.as_deref()), ("postgres", Some("17-alpine")));
+    assert_eq!((limits.memory_mb, &limits.image), (512, &None));
+    assert!(matches!(&production.services[5].what, What::Compose { source: None, .. }));
+}
+
+#[test]
+fn no_note_holds_a_secret() {
+    let sample = serde_json::from_str(include_str!("../sample.json")).unwrap();
+    let found = describe(&sample);
+    let project = &found.projects[0];
+    let services = project.environments.iter().flat_map(|environment| &environment.services);
+    let notes: Vec<_> = services.flat_map(|service| &service.notes).collect();
+    let all = format!("{notes:?}{:?}{:?}", project.notes, found.notes);
+    assert!(!all.contains("invented"), "{all}");
+}
+
+#[test]
+fn code_from_other_places() {
+    let gitlab = one(json!({
+        "sourceType": "gitlab", "gitlabPathNamespace": "group/sub/shop", "gitlabBranch": "main",
+        "gitlabBuildPath": "/", "buildPath": "/wrong",
+    }));
+    let source = app_of(&gitlab).0.unwrap();
+    assert_eq!(source.repo.as_deref(), Some("https://gitlab.com/group/sub/shop.git"));
+    assert_eq!((source.branch.as_deref(), source.root_dir.as_str()), (Some("main"), ""));
+    assert!(noted(&gitlab, "gitlab.com"));
+
+    let bitbucket = one(json!({
+        "sourceType": "bitbucket", "bitbucketOwner": "o", "bitbucketRepository": "My Shop",
+        "bitbucketRepositorySlug": "my-shop",
+    }));
+    let address = "https://bitbucket.org/o/my-shop.git";
+    assert_eq!(app_of(&bitbucket).0.unwrap().repo.as_deref(), Some(address));
+
+    for kind in ["gitea", "azure-devops", "github", "git", "docker", "new-one"] {
+        let unknown = one(json!({ "sourceType": kind }));
+        assert!(app_of(&unknown).0.is_none(), "{kind}");
+        assert!(noted(&unknown, "Choose its source"), "{kind}");
+    }
+
+    let tagged = one(json!({
+        "sourceType": "git", "customGitUrl": "git@example.com:o/shop.git",
+        "triggerType": "tag", "triggerTags": ["v*", "x*"],
+    }));
+    let source = app_of(&tagged).0.unwrap();
+    assert_eq!(source.repo.as_deref(), Some("git@example.com:o/shop.git"));
+    assert_eq!(source.tag_pattern.as_deref(), Some("v*"));
+    assert!(noted(&tagged, "Several tag patterns"));
+}
+
+#[test]
+fn a_login_in_the_address_is_taken_out() {
+    for (address, clean) in [
+        ("https://a:b@git.example.com/x.git", "https://git.example.com/x.git"),
+        ("http://t@git.example.com/x@y", "http://git.example.com/x@y"),
+        ("https://a:p@ss@git.example.com", "https://git.example.com"),
+    ] {
+        assert_eq!(without_login(address), (clean.to_owned(), true), "{address}");
+    }
+    for address in ["https://git.example.com/x@y", "ssh://git@example.com/x", "git@example.com:x"] {
+        assert_eq!(without_login(address), (address.to_owned(), false), "{address}");
+    }
+}
+
+#[test]
+fn a_dockerfile_keeps_the_folder_its_build_sees() {
+    // The folder of the app, the Dockerfile, the context, then what it is here.
+    for (folder, file, context, root, path) in [
+        ("/", "Dockerfile", None, "", "Dockerfile"),
+        ("/", "./docker/Dockerfile", None, "docker", "Dockerfile"),
+        ("/web", "Dockerfile", None, "web", "Dockerfile"),
+        ("/web", "docker/Dockerfile", Some("/"), "", "web/docker/Dockerfile"),
+        ("/", "docker/Dockerfile", Some("."), "", "docker/Dockerfile"),
+        ("/", "web/docker/Dockerfile", Some("web"), "web", "docker/Dockerfile"),
+    ] {
+        let found = one(json!({
+            "sourceType": "github", "owner": "o", "repository": "r", "buildPath": folder,
+            "buildType": "dockerfile", "dockerfile": file, "dockerContextPath": context,
+        }));
+        let (source, settings) = app_of(&found);
+        assert_eq!(source.unwrap().root_dir, root, "{folder} {file} {context:?}");
+        assert_eq!(settings["build"]["path"], path, "{folder} {file} {context:?}");
+        assert!(found.notes.is_empty(), "{:?}", found.notes);
+    }
+    let outside = one(json!({
+        "sourceType": "github", "owner": "o", "repository": "r", "buildType": "dockerfile",
+        "dockerfile": "docker/Dockerfile", "dockerContextPath": "/web",
+    }));
+    assert!(noted(&outside, "outside"));
+}
+
+#[test]
+fn limits_are_converted() {
+    for (memory, cpu, expected) in [
+        (json!("1073741824"), json!("500000000"), (Some(1024), Some(500))),
+        (json!(268_435_457_u64), json!(1_000_000_000), (Some(257), Some(1000))),
+        (Value::Null, json!(""), (None, None)),
+        (json!("0"), json!("0"), (None, None)),
+        (json!("512m"), json!("1"), (None, None)),
+    ] {
+        let row = Row(Map::from_iter([
+            ("memoryLimit".to_owned(), memory.clone()),
+            ("cpuLimit".to_owned(), cpu),
+        ]));
+        let mut notes = Vec::new();
+        assert_eq!(limits(&row, 16, &mut notes), expected, "{memory}");
+        assert_eq!(notes.len(), if memory == "512m" { 2 } else { 0 }, "{memory}: {notes:?}");
+    }
+}
+
+#[test]
+fn databases_keep_their_version_or_image() {
+    for (kind, image, version, own) in [
+        ("postgres", "postgres:17", Some("17"), None),
+        ("mongo", "docker.io/library/mongo:8", Some("8"), None),
+        ("redis", "redis", None, None),
+        ("mysql", "", None, None),
+        ("postgres", "pgvector/pgvector:pg17", Some("pg17"), Some("pgvector/pgvector:pg17")),
+        ("postgres", "r.example.com:5000/pg", None, Some("r.example.com:5000/pg")),
+        ("postgres", "postgresql:1", Some("1"), Some("postgresql:1")),
+    ] {
+        let found = one(json!({ "kind": kind, "dockerImage": image, "databasePassword": "x" }));
+        let What::Database { version: got, limits, .. } = &found.what else { panic!() };
+        assert_eq!((got.as_deref(), limits.image.as_deref()), (version, own), "{image}");
+    }
+}
+
+#[test]
+fn odd_files_do_not_stop_it() {
+    assert_eq!(describe(&Export::default()).projects[0].environments[0].name, "production");
+    let odd = one(json!({
+        "kind": "kubernetes", "name": 5, "appName": "x", "domains": "no", "mounts": [1, {}],
+    }));
+    assert_eq!(odd.name, "x");
+    assert!(matches!(odd.what, What::LeftOut { .. }));
+    let stack = one(json!({ "kind": "compose", "composeType": "stack" }));
+    assert!(matches!(stack.what, What::LeftOut { .. }));
+}
