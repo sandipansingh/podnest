@@ -42,7 +42,7 @@ With **Only what I choose**, tick what the place gets:
 | Choice | Events | When |
 |---|---|---|
 | A site is down, or back | `site.*` | Needs [site checks](/docs/servers/monitoring/) on |
-| An app keeps crashing or takes too much disk space, or is fine again | `app.*` | [Disk space](/docs/apps/disk-space/) only for apps that are measured |
+| An app keeps crashing, takes too much disk space or has a new security hole, or is fine again | `app.*` | [Disk space](/docs/apps/disk-space/) and [security holes](/docs/servers/security-holes/) need to be switched on |
 | A backup failed or cannot be restored, or works again | `backup.*` | |
 | A deploy failed, or went back by itself | `deploy.*` | |
 | A server does not answer, is back, or was restarted | `server.*` | |
@@ -56,7 +56,7 @@ has it.
 ## Alerts for some apps only
 
 Under **What it is for**, a place is for **The whole team**, or for **Only some apps or projects**.
-This is newer than version 0.1.5-preview.3.
+This works from version 0.1.5-preview.4.
 
 - A chosen project includes the apps that you add to it later, and previews count as their app.
   Databases and Compose projects can be chosen too.
