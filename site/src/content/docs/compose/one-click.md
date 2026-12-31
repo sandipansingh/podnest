@@ -19,6 +19,25 @@ The templates are adapted from the open collections of Dokploy (MIT) and Coolify
 
 Podnest makes the passwords and shows them once. Save them then.
 
+## Your own templates
+
+Save a Compose file once, and everyone in your team can install it. This comes after version
+0.1.5-preview.4, and is experimental.
+
+1. Choose **One-click service**, then **New template**.
+2. Paste a Compose file, or start from a Compose project of yours whose file was pasted in.
+3. Say what each `${NAME}` gets: asked at the install, a new password, the web address, or always the
+   same.
+4. Choose **Save template**.
+
+- You need the right to change services in the whole team. People limited to one project cannot use
+  these templates.
+- A template never holds passwords or keys. Podnest refuses the ones that it recognizes by name or
+  form, so look yourself too.
+- No server folders, builds or fixed domains.
+- Services made from it change only when somebody presses **Update**. If you delete the template, they
+  keep running without updates.
+
 ## Private images
 
 If a service needs an image that needs a login, [save the login](/docs/apps/private-images/#save-the-login)

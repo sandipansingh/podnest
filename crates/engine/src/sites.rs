@@ -1,6 +1,9 @@
 //! The addresses of a server, from the database.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::PoisonError,
+};
 
 use podnest_actions::{
     LOCAL_SERVER,
@@ -17,7 +20,7 @@ use podnest_core::Result;
 use podnest_db::{
     entities::{deploys, domains, environments, projects, services},
     kinds::ServiceKind,
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{ColumnTrait, EntityTrait, ExprTrait, QueryFilter},
 };
 
 use crate::{
@@ -181,11 +184,18 @@ pub(crate) async fn live_of(
             .filter(services::Column::Kind.is_in(kinds.iter().copied()))
             .filter(services::Column::DeletedAt.is_null())
     };
+    let soon = engine.soon.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let is_live = services::Column::LiveDeployId.is_not_null();
     let mut services = apps()
         .filter(services::Column::ServerId.eq(server_id))
-        .filter(services::Column::LiveDeployId.is_not_null())
+        .filter(is_live.or(services::Column::Id.is_in(soon.keys())))
         .all(db)
         .await?;
+    for service in &mut services {
+        if service.live_deploy_id.is_none() {
+            service.live_deploy_id = soon.get(&service.id).cloned();
+        }
+    }
     let still: HashMap<String, String> =
         server_moves::still_on(engine, server_id).await?.into_iter().collect();
     if !still.is_empty() {

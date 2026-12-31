@@ -361,6 +361,16 @@
             "minimum": 0,
             "type": "integer"
           },
+          "most_copies": {
+            "default": null,
+            "description": "Lets Podnest run more copies while they are busy, up to this number, and fewer again when it is\nquiet, but never fewer than `copies`. Busy means 70 percent of `cpu_milli`, or of one core.\nEmpty means always `copies`. All of them count for the limits of the team. Only on one server.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "output_dir": {
             "default": null,
             "description": "The folder with the finished files of a website, such as `dist`. Only these files are then\nserved, and no program of the app runs.",
@@ -2135,6 +2145,34 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_SelfHealState": {
+        "allOf": [
+          {
+            "properties": {
+              "on": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "on"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_ServerTerminalState": {
         "allOf": [
           {
@@ -3010,6 +3048,27 @@
         "required": [
           "database_id"
         ],
+        "type": "object"
+      },
+      "CopiesNow": {
+        "properties": {
+          "copies": {
+            "description": "How many copies of the live version Podnest wants to run now. Empty without a live version",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "Why there are not more, although the app is busy",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "Cron": {
@@ -4551,6 +4610,17 @@
         },
         "type": "object"
       },
+      "EditSelfHeal": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
       "EditServer": {
         "properties": {
           "builds_at_once": {
@@ -6081,6 +6151,110 @@
         },
         "required": [
           "working"
+        ],
+        "type": "object"
+      },
+      "ImageUpdateMode": {
+        "enum": [
+          "off",
+          "tell",
+          "auto"
+        ],
+        "type": "string"
+      },
+      "ImageUpdateState": {
+        "description": "How what runs compares with what the registry has.",
+        "enum": [
+          "unknown",
+          "nothing_newer",
+          "newest",
+          "newer"
+        ],
+        "type": "string"
+      },
+      "ImageUpdates": {
+        "properties": {
+          "failed": {
+            "description": "Podnest tried the newest version, and it did not stay live. It does not try it again.",
+            "type": "boolean"
+          },
+          "held_back": {
+            "description": "Why it does not update by itself right now.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hour": {
+            "description": "From 0 to 23, read in `time_zone`. Only for `auto`.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "image": {
+            "description": "The name of the image, or of the one-click service, that `state` is about.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "impossible": {
+            "description": "Why Podnest cannot look for newer versions of this service.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "looked_at": {
+            "description": "When the registry last answered, in milliseconds.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ImageUpdateMode"
+          },
+          "newest": {
+            "description": "The newest version of a one-click service.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "Why the last look found nothing out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/ImageUpdateState"
+          },
+          "time_zone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "update_at": {
+            "description": "When it updates by itself, in milliseconds.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "mode",
+          "state",
+          "failed"
         ],
         "type": "object"
       },
@@ -14436,6 +14610,61 @@
         ],
         "type": "object"
       },
+      "SelfHeal": {
+        "properties": {
+          "cannot": {
+            "description": "Why it does nothing for this app. Also when it was switched on before the reason came",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "gave_up": {
+            "description": "Podnest leaves the app alone until it answers again, because more restarts would not help",
+            "type": "boolean"
+          },
+          "most_in_a_day": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "most_in_an_hour": {
+            "description": "How often it does that at most",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "on": {
+            "description": "Off by default",
+            "type": "boolean"
+          },
+          "restarts": {
+            "description": "When Podnest restarted the live version in the last 24 hours, the newest first",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "on",
+          "gave_up",
+          "restarts",
+          "most_in_an_hour",
+          "most_in_a_day"
+        ],
+        "type": "object"
+      },
+      "SelfHealState": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
       "Server": {
         "description": "Other teams see a shared server too, but its address stays empty for them.",
         "properties": {
@@ -16465,6 +16694,32 @@
         ],
         "type": "object"
       },
+      "TunnelAddress": {
+        "description": "An address that visitors reach only through the Cloudflare Tunnel once it is on.",
+        "properties": {
+          "host": {
+            "description": "Such as `shop.example.com` or `*.apps.example.com`.",
+            "type": "string"
+          },
+          "known": {
+            "description": "The DNS answered. If not, `leads_to` says nothing.",
+            "type": "boolean"
+          },
+          "leads_to": {
+            "description": "The IP addresses that its DNS record leads to now. Podnest does not change that record, so\nremove it when the tunnel is on. Empty if there is none.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "host",
+          "leads_to",
+          "known"
+        ],
+        "type": "object"
+      },
       "TunnelChange": {
         "properties": {
           "open_when_away": {
@@ -16982,6 +17237,34 @@
         },
         "required": [
           "count"
+        ],
+        "type": "object"
+      },
+      "WantedImageUpdates": {
+        "additionalProperties": false,
+        "properties": {
+          "hour": {
+            "description": "From 0 to 23. Needed for `auto`.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ImageUpdateMode"
+          },
+          "time_zone": {
+            "description": "Such as `Asia/Kolkata`. Needed for `auto`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "mode"
         ],
         "type": "object"
       },
@@ -31076,6 +31359,37 @@
         "x-podnest-permission": "servers.update"
       }
     },
+    "/servers/{id}/tunnel/addresses": {
+      "get": {
+        "description": "Changes nothing. An address with a DNS record stops working when the tunnel connects, until that\nrecord is removed.",
+        "operationId": "read_tunnel_addresses",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TunnelAddress"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Look where your addresses lead now, before you switch the Cloudflare Tunnel on"
+      }
+    },
     "/servers/{id}/usage": {
       "get": {
         "description": "The newest first. It is empty while monitoring is switched off.",
@@ -32100,6 +32414,33 @@
           }
         },
         "summary": "The containers of a service"
+      }
+    },
+    "/services/{id}/copies-now": {
+      "get": {
+        "operationId": "read_copies_now",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopiesNow"
+                }
+              }
+            }
+          }
+        },
+        "summary": "How many copies of an app run now"
       }
     },
     "/services/{id}/crons": {
@@ -34956,6 +35297,123 @@
         "x-podnest-permission": "services.update"
       }
     },
+    "/services/{id}/image-updates": {
+      "get": {
+        "operationId": "read_image_updates",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageUpdates"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether there is a newer version of a service's image"
+      },
+      "put": {
+        "operationId": "change_image_updates",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WantedImageUpdates"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Tell the team about newer versions of an image, or also deploy them at an hour you choose",
+        "x-podnest-action": "image_updates.change",
+        "x-podnest-permission": "services.update"
+      }
+    },
     "/services/{id}/log-targets": {
       "get": {
         "operationId": "list_log_targets",
@@ -36713,6 +37171,124 @@
         "summary": "Let new deploys go live by themselves again after going back",
         "x-podnest-action": "deploys.resume",
         "x-podnest-permission": "deploys.rollback"
+      }
+    },
+    "/services/{id}/self-heal": {
+      "get": {
+        "operationId": "read_self_heal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelfHeal"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether Podnest restarts an app that runs but no longer answers"
+      },
+      "put": {
+        "description": "It needs three failed checks in a row, a minute apart. Any answer counts, also an error. An app\nthat a person stopped is never started.",
+        "operationId": "set_self_heal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditSelfHeal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_SelfHealState"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Let Podnest restart an app that runs but no longer answers, or stop that",
+        "x-podnest-action": "self_heal.set",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/server-folders": {
