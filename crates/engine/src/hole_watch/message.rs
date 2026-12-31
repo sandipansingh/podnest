@@ -52,8 +52,9 @@ fn name(hole: &Hole) -> String {
     format!("{program} {version} ({id}, {severity}, closed in {fixed_in})")
 }
 
-/// The names come from the image, which can be a stranger's. So nothing in them may become a link, a
-/// mention of a person or formatting in a chat.
+/// The names come from the image, which can be a stranger's. So nothing in them may mention a person
+/// or format a message. A program named after a website, such as `golang.org/x/net`, stays readable,
+/// so an app that makes links of bare names can still make one of it.
 fn plain(text: &str) -> String {
     let allowed = |c: &char| c.is_ascii_alphanumeric() || " .,+-_~/".contains(*c);
     text.chars().filter(allowed).take(60).collect::<String>().replace("//", "/")

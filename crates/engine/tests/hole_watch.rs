@@ -128,7 +128,7 @@ fn hole(severity: Severity, id: &str) -> Hole {
 
 fn holes(ids: &[&str]) -> Holes {
     let all = ids.iter().map(|id| hole(Severity::Critical, id)).collect::<HashSet<_>>();
-    Holes { known: true, all }
+    Holes { known: true, all, too_many: false }
 }
 
 #[tokio::test]

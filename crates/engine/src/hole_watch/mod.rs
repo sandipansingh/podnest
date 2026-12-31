@@ -87,10 +87,11 @@ pub async fn order_due(engine: &Engine) -> Result<()> {
 /// Checks everything that runs on a server.
 #[doc(hidden)]
 pub async fn check(engine: &Engine, host: &dyn Host, image: &str, server_id: &str) -> Result<()> {
-    if area::watch(engine.cx.db.read(), server_id).await?.is_none() {
-        return Ok(());
-    }
     let scanner = Scanner { host, image };
+    if area::watch(engine.cx.db.read(), server_id).await?.is_none() {
+        // Podnest may have ended in the middle of a check, and the list is large.
+        return leave(engine, &scanner, server_id).await;
+    }
     let result = timeout(LIMIT, look_at_all(engine, &scanner, server_id)).await;
     leave(engine, &scanner, server_id).await?;
     let problem = match result {
@@ -150,8 +151,11 @@ async fn look_at_all(engine: &Engine, scanner: &Scanner<'_>, server_id: &str) ->
     }
     for (_, service_id, containers) in services {
         let result = look_at(scanner, server_id, containers).await;
-        if !save(engine, server_id, &service_id, result).await? {
-            break;
+        match save(engine, server_id, &service_id, result).await {
+            Ok(true) => {}
+            Ok(false) => break,
+            // The other apps do not have to wait for the next night.
+            Err(error) => tracing::warn!("the holes of {service_id} were not saved: {error}"),
         }
     }
     Ok(())
@@ -191,9 +195,10 @@ async fn look_at(scanner: &Scanner<'_>, server_id: &str, containers: Vec<String>
     let mut holes = Holes::default();
     for container in containers {
         let _turn = turn(server_id).await;
-        let found = scanner.holes(Files::OfContainer(container)).await?;
-        holes.known |= found.known;
-        holes.all.extend(found.all);
+        scanner.holes(Files::OfContainer(container), &mut holes).await?;
+        if let Some(problem) = holes.problem() {
+            return Err(Error::conflict(problem));
+        }
     }
     Ok(holes)
 }

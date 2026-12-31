@@ -49,6 +49,9 @@ const QUIET: [&str; 4] =
 /// One line for each kind of program that it knows, and one for each hole.
 const TEMPLATE: &str = r#"{{range .}}{{printf "part\t%s\n" .Type}}{{range .Vulnerabilities}}{{printf "%s\t%s\t%s\t%s\t%s\n" .Severity .VulnerabilityID .PkgName .InstalledVersion .FixedVersion}}{{end}}{{end}}"#;
 
+/// Of one app, over all its images. No honest one comes near it.
+const MOST_HOLES: usize = 20_000;
+
 /// How many holes a refused deploy names.
 const MOST_NAMED: usize = 5;
 
@@ -105,11 +108,13 @@ impl Scanner<'_> {
 
     /// What is known about an image.
     pub async fn look(&self, files: Files) -> Result<ScannedApp> {
-        Ok(self.holes(files).await?.sum_up())
+        let mut holes = Holes::default();
+        self.holes(files, &mut holes).await?;
+        Ok(holes.sum_up())
     }
 
-    /// The same with every hole, not only the worst.
-    pub async fn holes(&self, files: Files) -> Result<Holes> {
+    /// The same with every hole, not only the worst. Adds them to those of the app's other images.
+    pub async fn holes(&self, files: Files, found: &mut Holes) -> Result<()> {
         let command = [
             "rootfs",
             FILES,
@@ -131,7 +136,8 @@ impl Scanner<'_> {
             tracing::warn!("no scan: {}", String::from_utf8_lossy(&output.err));
             return Err(Error::conflict("The scanner could not read the image of this app."));
         }
-        Ok(Holes::read(&String::from_utf8_lossy(&output.out)))
+        found.read(&String::from_utf8_lossy(&output.out));
+        Ok(())
     }
 
     pub async fn clean_up(&self) -> Result<()> {
@@ -147,16 +153,20 @@ pub struct Holes {
     /// Whether the scanner found any programs it knows.
     pub known: bool,
     pub all: HashSet<Hole>,
+    /// More than Podnest keeps, so the rest is not in `all`.
+    pub too_many: bool,
 }
 
 impl Holes {
     /// The names in it come from the image, so an app can only spoil what is said about itself.
-    fn read(output: &str) -> Self {
-        let mut found = Self::default();
+    fn read(&mut self, output: &str) {
         for line in output.lines() {
+            if self.too_many {
+                return;
+            }
             let parts: Vec<_> = line.split('\t').collect();
             match parts[..] {
-                ["part", _] => found.known = true,
+                ["part", _] => self.known = true,
                 [severity, id, program, version, fixed_in] => {
                     let short = |text: &str| text.chars().take(100).collect::<String>();
                     let severity = match severity {
@@ -167,21 +177,30 @@ impl Holes {
                         _ => Severity::Unknown,
                     };
                     // The same program is often in an image more than once.
-                    found.all.insert(Hole {
+                    self.all.insert(Hole {
                         severity,
                         id: short(id),
                         program: short(program),
                         version: short(version),
                         fixed_in: Some(short(fixed_in)).filter(|version| !version.is_empty()),
                     });
+                    self.too_many = self.all.len() > MOST_HOLES;
                 }
                 _ => {}
             }
         }
-        found
+    }
+
+    pub fn problem(&self) -> Option<String> {
+        self.too_many.then(|| {
+            format!("It has more than {MOST_HOLES} known holes, which is too many for a check.")
+        })
     }
 
     pub fn sum_up(self) -> ScannedApp {
+        if let Some(problem) = self.problem() {
+            return ScannedApp { known: self.known, problem: Some(problem), ..Default::default() };
+        }
         let mut app = ScannedApp { known: self.known, ..Default::default() };
         for hole in &self.all {
             *match hole.severity {
@@ -331,8 +350,15 @@ pub async fn allow_with(
     }
 }
 
-/// Only for holes that somebody can close now. Otherwise nothing could be deployed for weeks.
+/// Only for holes that somebody can close now. Otherwise nothing could be deployed for weeks. An
+/// image with too many to read is refused as well, or that would be a way around this check.
 fn refuse_risky(app: &ScannedApp) -> Result<Option<String>> {
+    if let Some(problem) = &app.problem {
+        return Err(Error::conflict(format!(
+            "This version was not started, because its image could not be checked. {problem} An \
+             owner can switch this check off under Server safety."
+        )));
+    }
     if !app.known {
         let text = "The scanner knows none of the programs in this image, so it cannot tell \
                     whether they have known holes.";
@@ -362,7 +388,29 @@ mod tests {
     use super::*;
 
     fn sum_up(output: &str) -> ScannedApp {
-        Holes::read(output).sum_up()
+        let mut holes = Holes::default();
+        holes.read(output);
+        holes.sum_up()
+    }
+
+    #[test]
+    fn an_app_with_too_many_holes_is_not_kept_in_memory() {
+        let lines = |of: std::ops::Range<usize>| {
+            of.map(|n| format!("CRITICAL\tCVE-{n}\tzlib\t1\t2\n")).collect::<String>()
+        };
+        let mut holes = Holes::default();
+        holes.read(&lines(0..MOST_HOLES));
+        assert!(!holes.too_many);
+        // The limit is for all images of an app together, and the same holes again are no news.
+        holes.read(&lines(0..10));
+        assert!(!holes.too_many);
+        holes.read(&lines(MOST_HOLES..3 * MOST_HOLES));
+        assert!(holes.too_many);
+        assert_eq!(holes.all.len(), MOST_HOLES + 1);
+        let app = holes.sum_up();
+        assert!(app.problem.as_ref().unwrap().contains("too many"));
+        assert!(app.worst.is_empty());
+        assert!(refuse_risky(&app).is_err());
     }
 
     #[test]
