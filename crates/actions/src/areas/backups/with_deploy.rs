@@ -500,8 +500,7 @@ impl Action for GoBackWithDatabase {
             reason: BackupReason::BeforeRestore,
             expires_at: Some(now + KEEP_BEFORE_RESTORE_MS),
         };
-        let thing = Thing::Service(Box::new(database.clone()));
-        insert(tx, &self.before_id, new, &thing).await?;
+        insert(tx, &self.before_id, new, &Thing::Service(Box::new(database.clone()))).await?;
         queue::cancel_waiting(tx, &switch_group(&app.service.id)).await?;
         let job = NewJob {
             kind: JobKind::Restore,
