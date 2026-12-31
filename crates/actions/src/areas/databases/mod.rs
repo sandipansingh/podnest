@@ -37,8 +37,8 @@ use crate::{
     register_action,
 };
 
+use overview::shows_password;
 pub use overview::{DOWNLOADING, Kind, Overview, State, kinds, overviews};
-use overview::{refuses_plain, shows_password};
 pub use password::SetPassword;
 pub use public::{SetPublicAccess, certificate, open_certificate};
 pub use state::{DeleteDatabase, RestartDatabase, RestoreDatabase, StartDatabase, StopDatabase};
@@ -448,6 +448,7 @@ pub struct Connection {
     pub database_name: Option<String>,
     pub host: String,
     pub port: u16,
+    pub server_id: String,
     pub public_port: Option<i64>,
     pub tls: bool,
     /// Whether a program outside that does not ask for TLS is refused.
@@ -481,13 +482,14 @@ pub async fn connection(db: &impl ConnectionTrait, id: &str) -> Result<(Target, 
         url_without_password: url,
         port: engine.port(),
         host: spec.name,
+        server_id: found.service.server_id.clone(),
         engine: found.database.engine.clone(),
         version: spec.version,
         username: found.database.username.clone(),
         database_name: found.database.database_name.clone(),
         public_port: found.database.public_port,
         tls: found.database.tls,
-        tls_only: found.database.tls && refuses_plain(&*engine),
+        tls_only: found.database.tls && engine.refuses_plain(),
         certificate,
         server_host: server.and_then(|server| server.host),
     };

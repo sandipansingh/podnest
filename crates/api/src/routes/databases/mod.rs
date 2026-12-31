@@ -203,8 +203,8 @@ async fn open_tunnel(
 
     let environment_id = target.environment_id.unwrap_or_default();
     let path = format!(
-        "/databases/{id}/tunnel?name={}&environment_id={environment_id}&port={}",
-        found.host, found.port
+        "/servers/{}/databases/{id}/tunnel?name={}&environment_id={environment_id}&port={}",
+        found.server_id, found.host, found.port
     );
     let database = tunnel::connect(&state.config.engine_socket, &path).await?;
     let record = OpenTunnel { id: id.clone() };

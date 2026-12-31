@@ -5,6 +5,10 @@ use std::{
 
 use bytes::Bytes;
 use futures_util::TryStreamExt;
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::backups::{self as area, OWN_FOLDER},
+};
 use podnest_core::{Error, Result, created_at_ms};
 use podnest_db::{
     entities::{backup_stores, backups},
@@ -17,7 +21,7 @@ use tokio_util::{
     sync::CancellationToken,
 };
 
-use super::{Backups, BoxRead, Source, seal};
+use super::{Backups, BoxRead, Source, own, seal};
 use crate::host::Host;
 
 /// What was learned while a file went by.
@@ -71,6 +75,10 @@ impl Backups<'_> {
                     Err(error)
                 }
             };
+            let failed = made.as_ref().err().map(Error::public_message);
+            if let Err(error) = self.tell(&row, failed.as_deref()).await {
+                tracing::warn!("nobody was told how the backup {} ended: {error}", row.id);
+            }
             if let Err(error) = self.tidy().await {
                 tracing::warn!("old backups could not be tidied: {error}");
             }
@@ -84,32 +92,46 @@ impl Backups<'_> {
     }
 
     async fn try_make(&self, row: &backups::Model) -> Result<(u64, String)> {
-        let service_id = row.service_id.as_deref().ok_or_else(|| Error::not_found("database"))?;
-        let source = self.source(service_id).await?;
+        // Empty for Podnest itself.
+        let source = match &row.service_id {
+            Some(id) => Some(self.source(id).await?),
+            None if area::is_own(row) => None,
+            None => return Err(Error::not_found("database")),
+        };
         let db = self.engine.cx.db.read();
         let place = backup_stores::Entity::find_by_id(&row.store_id).one(db).await?;
-        if place.is_some_and(|place| place.kind == StoreKind::Local) {
-            check_room(&*source.host).await?;
+        if source.is_none() || place.is_some_and(|place| place.kind == StoreKind::Local) {
+            let host = match &source {
+                Some(source) => source.host.clone(),
+                None => self.engine.host(LOCAL_SERVER).await?,
+            };
+            check_room(&*host).await?;
         }
         let store = self.store(&row.store_id).await?;
-        let name = format!("{}/{}.backup", source.database.spec.name, file_name(&row.id));
+        let folder = source.as_ref().map_or(OWN_FOLDER, |source| &source.database.spec.name);
+        let name = format!("{folder}/{}.backup", file_name(&row.id));
         self.start(&row.id, &name).await?;
         // What an interrupted try may have left behind. Some stores keep half a file out of sight.
         store.remove(&name).await.ok();
 
-        let dump = source.dump().await?;
-        let (dumped, stored) = (Arc::default(), Arc::<Mutex<Seen>>::default());
-        let sealed =
-            seal::seal(&self.engine.cx.secrets, &row.id, watch(dump, Arc::clone(&dumped)))?;
+        let data: BoxRead = match &source {
+            Some(source) => source.dump().await?,
+            None => {
+                let copy = own::copy(&self.engine.cx.db, &self.engine.config.data_dir).await?;
+                Box::pin(tokio::fs::File::from_std(copy))
+            }
+        };
+        let (read, stored) = (Arc::default(), Arc::<Mutex<Seen>>::default());
+        let sealed = seal::seal(&self.engine.cx.secrets, &row.id, watch(data, Arc::clone(&read)))?;
         let saved = store.put(&name, watch(sealed, stored.clone())).await;
 
-        let failed = dumped.lock().unwrap_or_else(PoisonError::into_inner).error.take();
+        let failed = read.lock().unwrap_or_else(PoisonError::into_inner).error.take();
         if saved.is_err() || failed.is_some() {
             store.remove(&name).await.ok();
         }
         // The store only knows that its input broke off. The reason is with the database.
         if let Some(reason) = failed {
-            let reason = source.clean(&reason);
+            let reason = source.map_or(reason.clone(), |source| source.clean(&reason));
             return Err(Error::conflict(format!("The database could not be copied: {reason}")));
         }
         let size = saved?;
@@ -148,7 +170,7 @@ impl Source {
     /// A full copy of the data. It must be read to the end.
     pub async fn dump(&self) -> Result<BoxRead> {
         let command = self.database.engine.dump(&self.database.spec);
-        self.host.exec_stream(&self.database.spec.name, &command, None).await
+        self.host.exec_stream_with(&self.database.spec.name, &command, None).await
     }
 }
 
