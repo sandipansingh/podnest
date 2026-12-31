@@ -123,6 +123,7 @@ export default function Domains() {
           app={chosen.app}
           domain={chosen.domain}
           what={opened.what}
+          mayChange={may('update', chosen.app)}
           close={() => setOpened(undefined)}
         />
       )}
