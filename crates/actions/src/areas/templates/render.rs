@@ -120,10 +120,9 @@ impl Fill<'_> {
         let from = from.as_bytes();
         // Two bytes for each character, so that all of them come up equally often.
         let bytes = self.random(name, length * 2);
-        let pick = |pair: &[u8]| {
-            char::from(from[usize::from(u16::from_be_bytes([pair[0], pair[1]])) % from.len()])
-        };
-        bytes.chunks_exact(2).map(pick).collect()
+        let pick =
+            |pair: &[u8; 2]| char::from(from[usize::from(u16::from_be_bytes(*pair)) % from.len()]);
+        bytes.as_chunks().0.iter().map(pick).collect()
     }
 }
 

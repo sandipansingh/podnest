@@ -3,6 +3,9 @@
 mod catalog;
 #[cfg(test)]
 mod collect;
+mod copies;
+
+pub use copies::Copies;
 
 use crate::work::Every;
 
