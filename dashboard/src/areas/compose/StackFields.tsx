@@ -138,10 +138,17 @@ type RegistriesProps = {
   teamId: string
   chosen: string[]
   change: (chosen: string[]) => void
+  /** Who gets the images of a login with this choice. */
+  who?: string
 }
 
 /** The logins for private images. */
-export function Registries({ teamId, chosen, change }: RegistriesProps) {
+export function Registries({
+  teamId,
+  chosen,
+  change,
+  who = 'deploy this project, push to its repository or change its env vars',
+}: RegistriesProps) {
   const can = useCan()
   const connections = api.useQuery('get', '/connections', { params: { query: { limit: 100 } } })
   if (!connections.data) return <Problem error={connections.error} />
@@ -169,7 +176,7 @@ export function Registries({ teamId, chosen, change }: RegistriesProps) {
       )}
       <p className="text-muted">
         {all.length > 0
-          ? 'Everyone who can deploy this project, push to its repository or change its env vars can use every image that the login can read.'
+          ? `Everyone who can ${who} can use every image that the login can read.`
           : can('connections.create', { team_id: teamId })
             ? 'Public images need none. For private ones, add a registry under Connections first.'
             : 'Public images need none. For private ones, an Owner of the team can add a registry.'}
