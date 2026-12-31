@@ -18,7 +18,7 @@ use podnest_actions::areas::{
 use podnest_core::Result;
 use podnest_db::{
     entities::{deploys, environments, jobs, servers, services},
-    kinds::{DeployState, JobState},
+    kinds::{DeployState, JobState, ServiceKind},
     queue::JobKind,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
@@ -33,10 +33,10 @@ use crate::{
         self,
         copies::{names, wanted},
     },
-    host::{ContainerState, ENVIRONMENT},
+    host::{ContainerState, ENVIRONMENT, Host},
     server_moves,
     sites::live,
-    spread,
+    spread, swarm,
     work::{Every, Handler},
 };
 
@@ -91,16 +91,19 @@ inventory::submit! {
         name: "routes.apply",
         run: |engine, job, _| Box::pin(async move {
             // The job itself always runs here, but the app's Caddy is on the app's server.
-            let service = job.payload["service_id"].as_str().unwrap_or_default();
-            let left = left(engine.cx.db.read(), service).await?;
-            let service = services::Entity::find_by_id(service).one(engine.cx.db.read()).await?;
+            let id = job.payload["service_id"].as_str().unwrap_or_default();
+            let left = left(engine.cx.db.read(), id).await?;
+            let service = services::Entity::find_by_id(id).one(engine.cx.db.read()).await?;
             let server = service.map_or(job.server_id, |service| service.server_id);
-            engine.apply_routes(&server).await?;
+            let own = engine.apply_routes(&server).await;
+            // A login or a blocked address counts on every server that visitors can come through.
+            let others = swarm::lead_visitors(&engine, id).await;
+            own?;
             // Those that the app has just left still send visitors to it.
             for left in left {
                 engine.apply_routes(&left.server_id).await?;
             }
-            Ok(())
+            others
         }),
     }
 }
@@ -153,6 +156,12 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
     for (service, row) in &live {
         let wanted = wanted(engine, row).await?;
         if wanted.iter().all(|name| containers.get(name).is_some_and(runs)) {
+            if service.kind == ServiceKind::App
+                && service.server_id == server_id
+                && let Err(error) = ports_of(engine, &*host, service, row).await
+            {
+                tracing::error!("the ports of {} are not right: {error}", row.id);
+            }
             continue;
         }
         // Its files are copied now, or somebody starts it.
@@ -247,6 +256,19 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
     Ok(report)
 }
 
+async fn ports_of(
+    engine: &Engine,
+    host: &dyn Host,
+    service: &services::Model,
+    row: &deploys::Model,
+) -> Result<()> {
+    let found = Found::find_active(engine.cx.db.read(), &service.id).await?;
+    if is_going_back(engine.cx.db.read(), &service.id).await? {
+        return Ok(());
+    }
+    deploy::ports::repair(engine, host, &found, row).await
+}
+
 /// Lets an old version finish its requests, unless a job already decides about it.
 async fn stop_later(engine: &Engine, row: &deploys::Model) -> Result<bool> {
     let group = podnest_actions::areas::deploys::switch_group(&row.service_id);
@@ -297,6 +319,7 @@ async fn give_up(engine: &Engine, server_id: &str) -> Result<Vec<String>> {
             continue;
         }
         failed.push(row.id.clone());
+        deploy::alert::failed(engine, &tx, &row).await?;
         let step = row.state;
         let mut row = row.into_active_model();
         row.state = Set(DeployState::Failed);

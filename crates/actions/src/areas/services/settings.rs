@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
 
+use super::docker::DockerOptions;
 use crate::{
     Target,
     areas::connections::{find_in_team, target_of},
@@ -42,6 +43,18 @@ pub struct AppSettings {
     /// Saves a copy of the app's database before each new version starts. If that fails, the new
     /// version does not start.
     pub save_database: bool,
+    /// Watches a new version for its first 10 minutes. If clearly more visitors get server errors
+    /// than with the version before, that one goes live again. It needs the app's request log. It
+    /// does not happen if the structure of the app's database changed, but Podnest knows only a
+    /// database that it runs in the same environment. With another one, leave this off if new
+    /// versions change the structure.
+    pub undo_on_errors: bool,
+    #[serde(skip_serializing_if = "is_usual")]
+    pub docker: Box<DockerOptions>,
+}
+
+fn is_usual(options: &DockerOptions) -> bool {
+    *options == DockerOptions::default()
 }
 
 /// A private image that a Dockerfile starts from or copies from.
@@ -117,6 +130,8 @@ impl Default for AppSettings {
             cpu_milli: None,
             copies: 1,
             save_database: false,
+            docker: Box::default(),
+            undo_on_errors: false,
         }
     }
 }
@@ -158,6 +173,7 @@ impl AppSettings {
         if !(1..=MOST_COPIES).contains(&self.copies) {
             return Err(wrong("copies", &format!("It must be between 1 and {MOST_COPIES}.")));
         }
+        self.docker.check(self.memory_mb)?;
         if self.start_command.as_deref().is_some_and(|command| command.trim().is_empty()) {
             return Err(wrong("start_command", "It is empty. Remove it to use the default."));
         }

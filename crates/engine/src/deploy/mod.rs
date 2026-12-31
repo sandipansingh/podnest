@@ -3,23 +3,27 @@
 //! The container of a deploy has the deploy's ID as its name, see `copies.rs`. A live site is never
 //! touched before the new version has passed its check.
 
+pub(crate) mod alert;
 mod before;
 pub mod check;
 pub(crate) mod copies;
+mod files;
 pub(crate) mod log;
+pub(crate) mod ports;
 mod power;
 mod rollback;
 mod sleep;
 pub(crate) mod source;
 mod stores;
 pub(crate) mod switch;
+pub mod undo;
 mod upload;
 mod visit;
 
 #[doc(hidden)]
 pub use source::take_with_builder;
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use podnest_actions::{
     LOCAL_SERVER,
@@ -31,7 +35,7 @@ use podnest_actions::{
         volumes,
     },
 };
-use podnest_core::{ContainerSpec, Error, Mount, Result, Secret};
+use podnest_core::{ContainerSpec, Error, Extras, Mount, Result, Secret};
 use podnest_db::{
     entities::deploys,
     kinds::{DeployState, ServiceKind, SourceKind, VolumeKind},
@@ -42,6 +46,7 @@ use podnest_db::{
     values::Json,
 };
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use tokio::sync::OwnedMutexGuard;
 use tokio_util::sync::CancellationToken;
 
@@ -63,8 +68,8 @@ pub use before::BeforeCommand;
 pub(crate) use before::end_forgotten;
 pub(crate) use podnest_actions::areas::deploys::port;
 pub use rollback::rollback;
-pub(crate) use sleep::GRACE_MS;
 pub use sleep::sleep_later;
+pub(crate) use sleep::{GRACE_MS, stop_container, stop_version};
 pub use switch::switch_to;
 pub use upload::remove_old as remove_old_uploads;
 
@@ -72,6 +77,9 @@ pub use upload::remove_old as remove_old_uploads;
 pub const DEPLOY: &str = "dev.podnest.deploy";
 /// The label with a service's ID on each of its containers.
 pub const SERVICE: &str = "dev.podnest.service";
+
+/// The label that says which volumes, files and folders a container has.
+const STORAGE: &str = "dev.podnest.storage";
 
 inventory::submit! {
     Handler {
@@ -218,6 +226,9 @@ async fn steps(
     spread::start(engine, found, &row, log, stop).await?;
 
     let live = switch::finish(engine, &row).await?;
+    if live {
+        switch::take_ports(engine, &row, Some(&held)).await;
+    }
     if let Err(error) = before::remove(&*host, &row).await {
         tracing::warn!("the command of {id} stays for now: {error}");
     }
@@ -225,6 +236,9 @@ async fn steps(
         log.say("This version is ready, but the app is stopped. Start the app to see it").await;
     } else if live {
         log.say("This version is live").await;
+        if let Some(line) = undo::says(engine, &row).await? {
+            log.say(line).await;
+        }
     } else {
         log.say("This version is ready, but not live: automatic deploys are paused, or a newer version is live").await;
     }
@@ -402,15 +416,30 @@ pub(crate) async fn spec(
     env.insert("PORT".to_owned(), port(row).to_string().into());
     let command = settings.start_command;
     let db = engine.cx.db.read();
-    let mut mounts = Vec::new();
+    let (mut mounts, mut parts, mut server_folders) = (Vec::new(), Vec::new(), false);
     for volume in volumes::of(db, &found.service.id).await? {
         let source = match volume.kind {
             VolumeKind::Volume => volume.id,
             VolumeKind::Database => databases::volume_of(db, &found.service, &volume).await?,
-            VolumeKind::Folder | VolumeKind::File => continue,
+            VolumeKind::File => {
+                parts.push(files::part(volume));
+                continue;
+            }
+            VolumeKind::Folder => {
+                // Only someone with `servers.mount` can save such a row.
+                let (source, read_only) =
+                    volumes::server_folder_of(&volume).ok_or_else(|| Error::not_found("folder"))?;
+                server_folders = true;
+                mounts.push(Mount { source, target: volume.mount_path, read_only });
+                continue;
+            }
         };
         mounts.push(Mount { source, target: volume.mount_path, read_only: false });
     }
+    let storage: String = Sha256::digest(format!("{mounts:?}{parts:?}"))
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     Ok(ContainerSpec {
         name: row.id.clone(),
         image: row.image.clone().ok_or_else(gone)?,
@@ -420,13 +449,16 @@ pub(crate) async fn spec(
         environment_id: found.service.environment_id.clone(),
         aliases: vec![found.service.slug.clone()],
         mounts,
+        server_folders,
         memory_mb: settings.memory_mb,
         cpu_milli: settings.cpu_milli,
         labels: BTreeMap::from([
             (DEPLOY.to_owned(), row.id.clone()),
             (SERVICE.to_owned(), found.service.id.clone()),
+            (STORAGE.to_owned(), storage),
         ]),
         restart: true,
+        extras: Extras { parts, ..settings.docker.extras() },
         ..Default::default()
     })
 }
@@ -472,7 +504,20 @@ pub(crate) async fn start_these(
     if !surplus.is_empty() {
         copies::remove(&*engine.host(&found.service.server_id).await?, &surplus).await?;
     }
-    run(engine, found, spec(engine, found, row).await?, names).await
+    let spec = spec(engine, found, row).await?;
+    let (host, mut spec) = prepare(engine, found, spec).await?;
+    let rows = volumes::of(engine.cx.db.read(), &found.service.id).await?;
+    files::put(engine, &*host, found, &rows).await?;
+    for name in names {
+        copies::set_name(&mut spec, &row.id, name);
+        host.remove(name).await?;
+        if *name == row.id {
+            ports::start_with(engine, &*host, found, row, spec.clone()).await.map_err(explain)?;
+        } else {
+            host.start(&spec).await.map_err(explain)?;
+        }
+    }
+    Ok(())
 }
 
 /// The same for a copy on one more server. It needs no lock, because it has no files that somebody
@@ -484,39 +529,39 @@ pub(crate) async fn start_copy(
     names: &[String],
 ) -> Result<()> {
     let spec = spec(engine, found, row).await?;
-    if !spec.mounts.is_empty() {
+    if !spec.mounts.is_empty() || !spec.extras.parts.is_empty() {
         return Err(Error::conflict("An app with volumes can only run on one server."));
     }
-    run(engine, found, spec, names).await
+    let (host, mut spec) = prepare(engine, found, spec).await?;
+    for name in names {
+        copies::set_name(&mut spec, &row.id, name);
+        host.remove(name).await?;
+        // Without the ports of the app: only its own server opens them.
+        host.start(&spec).await.map_err(explain)?;
+    }
+    Ok(())
 }
 
-async fn run(
+async fn prepare(
     engine: &Engine,
     found: &Found,
     mut spec: ContainerSpec,
-    names: &[String],
-) -> Result<()> {
+) -> Result<(Arc<dyn Host>, ContainerSpec)> {
     let server = &found.service.server_id;
     let host = engine.host(server).await?;
     spec.extras.gpus = gpu::cards(engine, &*host, found).await?;
     network::ensure(&engine.cx.db, &*host, &spec.environment_id).await?;
     engine.caddy(server).await?.join(&spec.environment_id).await?;
-    let first = spec.name.clone();
-    for name in names {
-        spec.name.clone_from(name);
-        match name.strip_prefix(&format!("{first}-")) {
-            Some(copy) => spec.labels.insert(copies::COPY.to_owned(), copy.to_owned()),
-            None => spec.labels.remove(copies::COPY),
-        };
-        host.remove(name).await?;
-        host.start(&spec).await.map_err(|error| match error {
-            Error::NotFound { what } if what == "image" => Error::conflict(
-                "This version is not on the server any more. Please deploy it again.",
-            ),
-            error => error,
-        })?;
+    Ok((host, spec))
+}
+
+fn explain(error: Error) -> Error {
+    match error {
+        Error::NotFound { what } if what == "image" => {
+            Error::conflict("This version is not on the server any more. Please deploy it again.")
+        }
+        error => error,
     }
-    Ok(())
 }
 
 pub(crate) async fn find(engine: &Engine, id: &str) -> Result<deploys::Model> {
@@ -557,6 +602,7 @@ pub(crate) async fn advance(
     };
     if state == DeployState::Failed {
         change.failed_step = Set(Some(now.state));
+        alert::failed(engine, &tx, &now).await?;
     }
     change.state = Set(state);
     change.update(&*tx).await?;

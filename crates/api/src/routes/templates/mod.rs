@@ -8,7 +8,7 @@ use axum::{
 };
 use podnest_actions::{
     ActorKind, Ref,
-    areas::templates::{self, Definition, UpdateTemplateService},
+    areas::templates::{self, ChangeTemplateRegistries, Definition, UpdateTemplateService},
 };
 use podnest_core::{Error, Secret};
 use podnest_db::{
@@ -71,6 +71,15 @@ pub struct InstallTemplate {
     #[serde(default)]
     #[schema(value_type = BTreeMap<String, String>)]
     pub variables: BTreeMap<String, Secret>,
+    /// Connections to registries, for private images. Each image gets the login of its own registry
+    #[serde(default)]
+    pub registries: Vec<String>,
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct TemplateRegistries {
+    /// Replaces all of them
+    pub registries: Vec<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -87,6 +96,7 @@ pub fn routes() -> Routes {
         .read(routes!(read))
         .change::<templates::InstallTemplate>(routes!(install))
         .change::<UpdateTemplateService>(routes!(update))
+        .change::<ChangeTemplateRegistries>(routes!(change_registries))
 }
 
 impl From<Definition> for Template {
@@ -197,6 +207,7 @@ async fn install(
         action.server_id = server_id;
     }
     action.variables = new.variables;
+    action.registries = new.registries;
     action.apps_domain.clone_from(&state.config.apps_domain);
     Ok(match caller.change(&state, plan, action).await? {
         ChangeAnswer::Done(Changed { value, audit_event_id }) => {
@@ -224,5 +235,22 @@ async fn update(
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let mut action = UpdateTemplateService::new(&state.cx, id);
     action.apps_domain.clone_from(&state.config.apps_domain);
+    caller.change(&state, plan, action).await
+}
+
+/// Choose the registries for the private images of a one-click service
+///
+/// The next version that starts uses a new one. One that is taken away is not used any more.
+#[utoipa::path(put, path = "/services/{id}/registries", operation_id = "change_template_registries",
+    params(("id" = String, Path)), request_body = TemplateRegistries,
+    responses((status = 200, body = Changed<Id>)))]
+async fn change_registries(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<TemplateRegistries>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let action = ChangeTemplateRegistries { id, registries: new.registries };
     caller.change(&state, plan, action).await
 }

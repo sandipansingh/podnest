@@ -11,8 +11,10 @@ import { AppTags } from '../tags/AppTags'
 import { AppFields, DeployWhen, GIT, GitFields, SETTINGS } from './AppFields'
 import { BuildPlace } from './BuildPlace'
 import { useRefresh } from './data'
+import { DockerSettings } from './DockerSettings'
 import { GraphicsCards } from './GraphicsCards'
 import { DeletePart, FieldGroup } from './parts'
+import { Ports } from './Ports'
 import { RegistryChoice } from './RegistryChoice'
 import { editOf, formOf } from './settings'
 
@@ -26,7 +28,8 @@ export default function AppSettings({ app, project }: Props) {
     environment_id: app.environment_id,
   }
   // New values from the server, for example after an undo, start the form again.
-  const saved = JSON.stringify([app.name, app.source, app.settings])
+  const settings = { ...(app.settings as Partial<Settings>), docker: undefined }
+  const saved = JSON.stringify([app.name, app.source, settings])
   return (
     <>
       <SettingsForm
@@ -35,6 +38,8 @@ export default function AppSettings({ app, project }: Props) {
         teamId={project.team_id}
         mayEdit={can('services.update', place)}
       />
+      <Ports app={app} project={project} />
+      <DockerSettings app={app} project={project} />
       <GraphicsCards app={app} project={project} />
       <DeployHooks app={app} project={project} />
       <AppTags app={app} project={project} />
@@ -102,7 +107,13 @@ function SettingsForm({ app, teamId, mayEdit }: FormProps) {
             </div>
           )}
         </FieldGroup>
-        <AppFields teamId={teamId} settings={settings} error={error} builds={kind !== 'image'} />
+        <AppFields
+          teamId={teamId}
+          app={{ ...app, team_id: teamId }}
+          settings={settings}
+          error={error}
+          builds={kind !== 'image'}
+        />
         {mayEdit && (
           <div className="sticky bottom-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-line-strong bg-raised px-5 py-3 shadow-over">
             <output className="text-muted">

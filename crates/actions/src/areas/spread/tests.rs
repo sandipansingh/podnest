@@ -9,6 +9,7 @@ use crate::{
     LOCAL_SERVER, Outcome,
     areas::{
         moves::MoveService,
+        ports::{PortProtocol, SetPorts, WantedPort},
         projects::CreateProject,
         servers::{OFFLINE, WAITING},
         services::{AppSettings, ChangeService, CreateService},
@@ -338,6 +339,27 @@ async fn several_copies_and_a_volume_exclude_each_other() {
         done(run(&shop.cx, owner, copies_here(app, 2)).await);
         let new = refused(run(&shop.cx, owner, CreateVolume::new(app, "more", "/more")).await);
         assert!(new.contains("one copy"), "{new}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn several_copies_and_a_port_exclude_each_other() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (app, owner) = (&shop.app, &shop.team.owner);
+        let refused = |result: Result<Outcome<Ref>>| {
+            result.map(|_| ()).expect_err("refused").public_message()
+        };
+        let ports = |ports: Vec<WantedPort>| SetPorts { service_id: app.clone(), ports };
+        let game = WantedPort { container: 7777, server: None, protocol: PortProtocol::Udp };
+        done(run(&shop.cx, owner, ports(vec![game])).await);
+        let two = refused(run(&shop.cx, owner, copies_here(app, 2)).await);
+        assert!(two.contains("ports of the server"), "{two}");
+        done(run(&shop.cx, owner, ports(vec![])).await);
+        done(run(&shop.cx, owner, copies_here(app, 2)).await);
+        let game = refused(run(&shop.cx, owner, ports(vec![game])).await);
+        assert!(game.contains("several copies"), "{game}");
     })
     .await;
 }

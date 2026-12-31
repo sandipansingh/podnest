@@ -45,7 +45,8 @@ export function editOf(app: Service, form: Form): EditService | undefined {
 
 /**
  * Empty fields are `null`, which means the default. Without their fields, private base images are
- * left out, because naming them would delete the saved ones.
+ * left out, because naming them would delete the saved ones. The Docker options have a form of
+ * their own.
  */
 export function settingsOf(form: Form) {
   const number = (text?: string) => (text ? Number(text) : null)
@@ -64,9 +65,10 @@ export function settingsOf(form: Form) {
     health_timeout_seconds: number(form.health_timeout_seconds),
     memory_mb: number(form.memory_mb),
     save_database: form.save_database ? true : null,
+    undo_on_errors: form.undo_on_errors ? true : null,
     // People think in cores, the API in thousandths of one.
     cpu_milli: cores === null ? null : Math.round(cores * 1000),
-  } satisfies { [name in keyof Omit<AppSettings, 'base_images' | 'copies'>]: unknown }
+  } satisfies { [name in Exclude<keyof AppSettings, 'base_images' | 'copies' | 'docker'>]: unknown }
 }
 
 /** Each connection has its own field, with one image on each line. */

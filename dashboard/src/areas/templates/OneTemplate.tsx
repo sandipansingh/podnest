@@ -18,12 +18,13 @@ import { List, Row } from '../../ui/Table'
 import { Copy, CopyButton } from '../../ui/Copy'
 import { Tile } from '../../ui/Tile'
 import { Trail } from '../../ui/Trail'
+import { Registries } from '../compose/StackFields'
 import { ago } from '../deploys/words'
 import { useEnvironments, useProjects, useRefresh } from '../projects/data'
 import { useTemplate } from './data'
 import { markFor } from './marks'
 import { Parts } from './Parts'
-import { needText, valuesOf, webAddress } from './words'
+import { needText, valuesOf, webAddress, WHO_USES_THEM } from './words'
 
 export default function OneTemplate() {
   const { slug = '' } = useParams({ strict: false }) as { slug?: string }
@@ -185,15 +186,22 @@ function InProject({ project, ...props }: InstallProps & { project: Project }) {
         return allowed.length === 0 ? (
           <Empty>Your role does not allow new services in this project.</Empty>
         ) : (
-          <InstallForm environments={allowed} {...props} />
+          <InstallForm
+            // The registries belong to the team.
+            key={project.team_id}
+            teamId={project.team_id}
+            environments={allowed}
+            {...props}
+          />
         )
       }}
     </Load>
   )
 }
 
-function InstallForm(props: InstallProps & { environments: Environment[] }) {
-  const { template, environments, onMade } = props
+function InstallForm(props: InstallProps & { teamId: string; environments: Environment[] }) {
+  const { template, teamId, environments, onMade } = props
+  const [registries, setRegistries] = useState<string[]>([])
   const navigate = useNavigate()
   const refresh = useRefresh()
   // A second click can come before the button is off, and would install it twice.
@@ -231,6 +239,7 @@ function InstallForm(props: InstallProps & { environments: Environment[] }) {
             name: String(form.get('name')),
             environment_id: String(form.get('environment_id')),
             variables: valuesOf(template.variables, form),
+            registries,
           },
         })
       }}
@@ -253,6 +262,7 @@ function InstallForm(props: InstallProps & { environments: Environment[] }) {
       {template.variables.map((variable) => (
         <Asked key={variable.name} variable={variable} />
       ))}
+      <Registries teamId={teamId} chosen={registries} change={setRegistries} who={WHO_USES_THEM} />
       <Problem error={install.error} fields={['name']} />
       <Button look="go" type="submit" className="mt-1 h-10" disabled={install.isPending}>
         Install

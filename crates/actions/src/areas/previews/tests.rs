@@ -16,6 +16,7 @@ use crate::{
         deploys::{CreateDeploy, open_env},
         env_vars::{CreateEnvVar, FromStore},
         gate,
+        git::Pushed,
         projects::CreateProject,
         services::{ChangeService, CreateService, DeleteService, SourceSpec},
         site_rules::{self, ChangeSiteRules},
@@ -75,7 +76,7 @@ impl Shop {
             ..SourceSpec::of(kind)
         });
         let app = done(&cx, &team.owner, new).await.id;
-        done(&cx, &team.owner, SetPreviews { service_id: app.clone(), on: true }).await;
+        done(&cx, &team.owner, SetPreviews::of_pulls(app.clone(), true)).await;
         Self { cx, team, connection, project, app }
     }
 
@@ -304,7 +305,7 @@ async fn an_ai_needs_a_person_for_all_of_it() {
         let waits = |outcome| matches!(outcome, Outcome::Waiting { .. });
         assert!(waits(run(&shop.cx, &ai, approve(&row.id, ONE)).await.unwrap()));
         let close = ClosePreview { id: row.id, changed_at: None };
-        let set = SetPreviews { service_id: shop.app.clone(), on: false };
+        let set = SetPreviews::of_pulls(shop.app.clone(), false);
         assert!(matches!(run(&shop.cx, &ai, close).await.unwrap(), Outcome::Waiting { .. }));
         assert!(matches!(run(&shop.cx, &ai, set).await.unwrap(), Outcome::Waiting { .. }));
         assert!(shop.deploys().await.is_empty());
@@ -407,7 +408,7 @@ async fn only_what_is_wanted_gets_a_preview() {
             assert_eq!(count, usize::from(number <= MOST_OPEN as u64));
         }
         // Off closes all of them, and nothing new comes.
-        shop.act(SetPreviews { service_id: shop.app.clone(), on: false }).await;
+        shop.act(SetPreviews::of_pulls(shop.app.clone(), false)).await;
         assert!(shop.all().await.iter().all(|row| row.closed_at.is_some()));
         assert_eq!(shop.hear(&pull(ONE)).await, 0);
     })
@@ -569,6 +570,308 @@ async fn switching_on_the_login_gate_covers_open_previews() {
             shop.act(gate::SetLoginGate { service_id: shop.app.clone(), on }).await;
             assert!(gate::is_on(shop.cx.db.read(), &copy).await.unwrap());
         }
+    })
+    .await;
+}
+
+fn branches(names: &[&str], most: usize) -> Branches {
+    Branches { on: true, names: names.iter().map(|name| (*name).to_owned()).collect(), most }
+}
+
+fn branch(shop: &Shop, name: &str, commit: &str) -> UpdatePreview {
+    UpdatePreview::of_branch(&shop.app, "acme/shop", name, commit, "Add search")
+}
+
+impl Shop {
+    /// What `engine` does after a push. Says whether there is a preview.
+    async fn push(&self, name: &str, commit: &str) -> bool {
+        match run(&self.cx, &Actor::system("git"), branch(self, name, commit)).await {
+            Ok(_) => true,
+            Err(error) => {
+                assert_eq!(error.code(), "conflict", "{error}");
+                false
+            }
+        }
+    }
+
+    async fn open(&self) -> Vec<(i64, String)> {
+        let mut rows = self.all().await;
+        rows.retain(|row| row.closed_at.is_none());
+        rows.into_iter().map(|row| (row.pull_request, row.branch)).collect()
+    }
+}
+
+#[tokio::test]
+async fn a_branch_gets_a_copy_that_follows_the_app() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.env(ScopeType::Service, &shop.app, "A", "one").await;
+        assert!(!shop.push("fix/login", ONE).await, "it is not switched on");
+        shop.act(SetPreviews::of_branches(&shop.app, branches(&[], 3))).await;
+        assert!(shop.push("fix/login", ONE).await);
+        let (row, details, copy) = shop.one().await;
+        assert_eq!((row.pull_request, &*row.branch), (OF_BRANCH, "fix/login"));
+        assert_eq!((&*details.commit, details.from_fork), (ONE, false));
+        assert_eq!(copy.slug, "web-git-fix-login");
+        let place = Found::find_active(shop.cx.db.read(), &copy.id).await.unwrap().place;
+        assert_eq!(place.environment.name, "Web fix/login");
+        let source = SourceSpec::find(shop.cx.db.read(), &copy.id).await.unwrap().unwrap();
+        assert_eq!(source.branch.as_deref(), Some("fix/login"));
+        assert_eq!(shop.waiting("git.push").await[0]["commit"], ONE);
+
+        shop.env(ScopeType::Service, &shop.app, "B", "two").await;
+        assert!(shop.push("fix/login", TWO).await);
+        assert_eq!(shop.one().await.0.id, row.id);
+        assert_eq!(shop.waiting("git.push").await[0]["commit"], TWO);
+        let deploy = shop.act(CreateDeploy::new(&copy.id, None)).await.id;
+        assert_eq!(shop.env_of(&deploy).await, pairs(&[("A", "one"), ("B", "two")]));
+
+        // Closed by a person, it comes back with the next push, at the same address.
+        shop.act(ClosePreview { id: row.id.clone(), changed_at: None }).await;
+        assert!(shop.open().await.is_empty());
+        assert!(shop.push("fix/login", ONE).await);
+        let (again, _, copy) = shop.one().await;
+        assert_eq!((again.id, again.closed_at, &*copy.slug), (row.id, None, "web-git-fix-login"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_wanted_branches_get_a_preview() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.act(SetPreviews::of_branches(&shop.app, branches(&["fix/*", " v? "], 2))).await;
+        for (name, wanted) in [("next", false), ("fix/a", true), ("v10", false), ("v1", true)] {
+            assert_eq!(shop.push(name, ONE).await, wanted, "{name}");
+        }
+        // The limit is for branches only, and an open one still gets its pushes.
+        assert!(!shop.push("fix/b", ONE).await);
+        assert!(shop.push("fix/a", TWO).await);
+        assert_eq!(shop.hear(&pull(ONE)).await, 1);
+        // A name that means the code of a fork or a tag elsewhere.
+        shop.act(SetPreviews::of_branches(&shop.app, branches(&[], 10))).await;
+        assert!(!shop.push("refs/pull/7/head", ONE).await);
+
+        // Those that no longer fit go, and nothing else.
+        shop.act(SetPreviews::of_branches(&shop.app, branches(&["v*"], 2))).await;
+        assert_eq!(shop.open().await, [(OF_BRANCH, "v1".into()), (12, "search".into())]);
+        shop.act(SetPreviews::of_pulls(&shop.app, false)).await;
+        assert_eq!(shop.open().await, [(OF_BRANCH, "v1".into())]);
+        shop.act(SetPreviews::of_branches(&shop.app, Branches::default())).await;
+        assert!(shop.open().await.is_empty());
+
+        for wrong in [branches(&[""], 2), branches(&[], 0), branches(&[], MOST_OPEN + 1)] {
+            let wrong = SetPreviews::of_branches(&shop.app, wrong);
+            let error = run(&shop.cx, &shop.team.owner, wrong).await.unwrap_err();
+            assert_eq!(error.code(), "invalid", "{error}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn branches_and_pull_requests_share_the_places() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.act(SetPreviews::of_branches(&shop.app, branches(&[], MOST_OPEN))).await;
+        for number in 1..MOST_OPEN {
+            assert!(shop.push(&format!("fix/{number}"), ONE).await);
+        }
+        assert!(shop.push("search", ONE).await);
+        assert_eq!(shop.hear(&Pull { branch: "other".into(), ..pull(ONE) }).await, 0);
+        // This one takes the place of its branch.
+        assert_eq!(shop.hear(&pull(ONE)).await, 1);
+        assert!(shop.open().await.contains(&(12, "search".into())));
+        assert!(!shop.open().await.contains(&(OF_BRANCH, "search".into())));
+        // Until the pull request is closed, the branch gets none of its own.
+        assert!(!shop.push("search", TWO).await);
+        shop.hear(&Pull { open: false, ..pull(ONE) }).await;
+        assert!(shop.push("search", TWO).await);
+    })
+    .await;
+}
+
+/// The branch of a fork can have the name of one here.
+#[tokio::test]
+async fn a_fork_does_not_take_the_place_of_a_branch() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.act(SetPreviews::of_branches(&shop.app, branches(&[], 2))).await;
+        assert!(shop.push("search", ONE).await);
+        assert_eq!(shop.hear(&fork(ONE)).await, 1);
+        let mut open = shop.open().await;
+        open.sort();
+        assert_eq!(open, [(OF_BRANCH, "search".into()), (12, "search".into())]);
+        assert!(shop.push("search", TWO).await);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_push_is_for_every_app_that_wants_the_branch() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let push = |branch: &str| Pushed {
+            repo: "Acme/Shop".into(),
+            branch: branch.into(),
+            commit: ONE.into(),
+            message: Some("Add search\n\nMore".into()),
+        };
+        let hear =
+            async |branch: &str| pushed(&shop.cx, &shop.connection, &push(branch)).await.unwrap();
+        assert_eq!(hear("search").await, 0);
+        shop.act(SetPreviews::of_branches(&shop.app, branches(&[], 2))).await;
+        // The app itself follows this one.
+        assert_eq!(hear("main").await, 0);
+        assert_eq!(hear("refs/tags/v1").await, 0);
+        assert_eq!((hear("search").await, hear("search").await), (1, 1));
+        let [job] = shop.waiting(BRANCHES).await.try_into().unwrap();
+        assert_eq!(job["pushes"].as_array().unwrap().len(), 1);
+        let first = &job["pushes"][0];
+        assert_eq!((&first["branch"], &first["commit"]), (&json!("search"), &json!(ONE)));
+        assert_eq!(first["message"], "Add search");
+        // Nothing to look at yet.
+        assert_eq!(look_later(&shop.cx, &shop.connection).await.unwrap(), 0);
+
+        shop.push("search", ONE).await;
+        assert_eq!(look_later(&shop.cx, &shop.connection).await.unwrap(), 1);
+        let stranger = Team::add(&shop.cx, "other").await;
+        let foreign = connections::Model { team_id: stranger.id, ..shop.connection.clone() };
+        assert_eq!(look_later(&shop.cx, &foreign).await.unwrap(), 0);
+        assert_eq!(pushed(&shop.cx, &foreign, &push("search")).await.unwrap(), 0);
+        // The copy first takes over the settings of its app, so it does not hear of the push itself.
+        let actor = Actor::system("git");
+        let push = push("search");
+        let direct = crate::areas::git::received(&shop.cx, &actor, &shop.connection, &push);
+        assert_eq!(direct.await.unwrap(), 0);
+    })
+    .await;
+}
+
+/// Whoever knows the hook secret of a connection can make up names, and all teams share the queue.
+#[tokio::test]
+async fn made_up_branches_do_not_fill_the_queue() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.act(SetPreviews::of_branches(&shop.app, branches(&[], 10))).await;
+        let hear = async |branch: String, commit: &str| {
+            let (repo, commit) = ("acme/shop".to_owned(), commit.to_owned());
+            let push = Pushed { repo, branch, commit, message: None };
+            pushed(&shop.cx, &shop.connection, &push).await.unwrap()
+        };
+        for number in 0..100 {
+            hear(format!("made-up-{number}"), ONE).await;
+        }
+        assert_eq!(hear("long".repeat(100), ONE).await, 0);
+        hear("made-up-3".into(), TWO).await;
+        let [job] = shop.waiting(BRANCHES).await.try_into().unwrap();
+        let mut job: BranchJob = serde_json::from_value(job).unwrap();
+        assert_eq!(job.pushes.len(), 20);
+        assert_eq!((&*job.pushes[3].branch, &*job.pushes[3].commit), ("made-up-3", TWO));
+
+        // What `engine` looks for again gives way to a newer push, and keeps what is missing.
+        job.pushes.truncate(4);
+        job.pushes[3] = BranchPush { commit: ONE.into(), tries: 2, ..job.pushes[3].clone() };
+        job.missing.insert("gone".into(), 5);
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let app = Found::find(&*tx, &shop.app).await.unwrap().service;
+        save_job(&tx, &app.server_id, job, i64::MAX).await.unwrap();
+        tx.commit().await.unwrap();
+        let [job] = shop.waiting(BRANCHES).await.try_into().unwrap();
+        assert_eq!(
+            (&job["pushes"][3]["commit"], &job["missing"]["gone"]),
+            (&json!(TWO), &json!(5))
+        );
+    })
+    .await;
+}
+
+/// Such as another database than the real one, which nobody may lose without noticing.
+#[tokio::test]
+async fn what_a_person_set_on_a_preview_stays_when_it_gets_a_pull_request() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.env(ScopeType::Service, &shop.app, "DATABASE_URL", "real").await;
+        shop.act(SetPreviews::of_branches(&shop.app, branches(&[], 2))).await;
+        assert!(shop.push("search", ONE).await);
+        let (row, _, copy) = shop.one().await;
+        shop.env(ScopeType::Service, &copy.id, "DATABASE_URL", "for-tests").await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        gate::save(&tx, &copy.id, true).await.unwrap();
+        tx.commit().await.unwrap();
+        let same = async |number: i64, open: bool| {
+            let (now, details, service) = shop.one().await;
+            assert_eq!(
+                (&now.id, now.pull_request, now.closed_at.is_none()),
+                (&row.id, number, open)
+            );
+            assert_eq!((&details.copy_id, &service.slug), (&copy.id, &copy.slug));
+            assert!(!open || gate::is_on(shop.cx.db.read(), &copy.id).await.unwrap());
+        };
+
+        assert_eq!(shop.hear(&pull(TWO)).await, 1);
+        same(12, true).await;
+        let deploy = shop.act(CreateDeploy::new(&copy.id, None)).await.id;
+        assert_eq!(shop.env_of(&deploy).await, pairs(&[("DATABASE_URL", "for-tests")]));
+        assert_eq!(shop.hear(&Pull { open: false, ..pull(TWO) }).await, 1);
+        same(12, false).await;
+        // The branch goes on without its pull request, and a new one takes it over again.
+        assert!(shop.push("search", ONE).await);
+        same(OF_BRANCH, true).await;
+        assert_eq!(shop.hear(&Pull { number: 13, ..pull(TWO) }).await, 1);
+        same(13, true).await;
+        let deploy = shop.act(CreateDeploy::new(&copy.id, None)).await.id;
+        assert_eq!(shop.env_of(&deploy).await, pairs(&[("DATABASE_URL", "for-tests")]));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_pull_request_has_one_preview() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        assert_eq!(shop.hear(&pull(ONE)).await, 1);
+        let first = shop.one().await.0.id;
+        // Its branch has another name now, and one with that name has a preview already.
+        shop.act(SetPreviews::of_branches(&shop.app, branches(&[], 5))).await;
+        assert!(shop.push("renamed", ONE).await);
+        shop.hear(&Pull { open: false, ..pull(ONE) }).await;
+        assert_eq!(shop.hear(&Pull { branch: "renamed".into(), ..pull(TWO) }).await, 1);
+        let all = shop.all().await;
+        let of_pull: Vec<_> = all.iter().filter(|row| row.pull_request == 12).collect();
+        let [row] = of_pull.try_into().unwrap();
+        assert!(row.closed_at.is_none() && row.id != first && row.branch == "renamed");
+        assert_eq!(all.len(), 2);
+
+        // The code of a fork never gets a copy that had the env vars, nor the other way round.
+        assert_eq!(shop.hear(&Pull { number: 14, ..fork(ONE) }).await, 1);
+        let strange = shop.all().await.into_iter().find(|row| row.pull_request == 14).unwrap();
+        shop.hear(&Pull { number: 14, open: false, ..fork(ONE) }).await;
+        assert!(shop.push("search", TWO).await);
+        let all = shop.all().await;
+        let kept = all.iter().find(|row| row.id == strange.id).unwrap();
+        assert!(kept.pull_request == 14 && kept.closed_at.is_some());
+        assert_eq!(all.iter().find(|row| row.id == first).unwrap().closed_at, None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn undo_brings_back_what_was_wanted() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.act(SetPreviews::of_branches(&shop.app, branches(&["fix/*"], 2))).await;
+        let before = Wanted::read(shop.cx.db.read(), &shop.app).await.unwrap();
+        let change = SetPreviews {
+            service_id: shop.app.clone(),
+            on: Some(false),
+            branches: Some(Branches::default()),
+        };
+        let outcome = run(&shop.cx, &shop.team.owner, change).await.unwrap();
+        let Outcome::Done { audit_event_id, .. } = outcome else { panic!("it waits") };
+        assert_eq!(Wanted::read(shop.cx.db.read(), &shop.app).await.unwrap(), Wanted::default());
+        crate::undo(&shop.cx, &shop.team.owner, &audit_event_id).await.unwrap();
+        assert_eq!(Wanted::read(shop.cx.db.read(), &shop.app).await.unwrap(), before);
     })
     .await;
 }

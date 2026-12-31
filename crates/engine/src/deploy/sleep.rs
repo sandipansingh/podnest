@@ -2,11 +2,12 @@
 
 use std::time::Duration;
 
+use futures_util::future::join_all;
 use podnest_actions::areas::{
     deploys::{RUNNING, is_stopped, switch_group},
-    services::Found,
+    services::{AppSettings, Found},
 };
-use podnest_core::Result;
+use podnest_core::{Error, Result};
 use podnest_db::{
     WriteTx,
     entities::{deploys, services},
@@ -20,15 +21,60 @@ use podnest_db::{
 use serde_json::json;
 
 use super::{copies, deploy_id, find, start};
-use crate::{Engine, compose, spread, work::Handler};
+use crate::{
+    Engine, compose,
+    host::{ContainerState, Host},
+    spread,
+    work::Handler,
+};
 
 /// The time an old version gets to finish its open requests.
 pub(crate) const GRACE_MS: i64 = 30_000;
 /// The name of the job's handler.
 pub(super) const SLEEP: &str = "sleep";
-pub(super) const STOP: Duration = Duration::from_secs(10);
+/// The time an app gets to end well.
+const STOP: Duration = Duration::from_secs(10);
 /// Besides the live one.
 const IMAGES_KEPT: usize = 10;
+
+/// Stops all copies of a version at once. One that is gone is fine too. Returns whether one was
+/// running.
+pub(crate) async fn stop_version(host: &dyn Host, row: &deploys::Model) -> Result<bool> {
+    let names = copies::names(row);
+    let stops = names.iter().map(async |name| {
+        if !host.state(name).await?.is_some_and(|state| state.running || state.restarting) {
+            return Ok(false);
+        }
+        stop_one(host, name, stop_time(row)).await.map(|()| true)
+    });
+    let stopped: Result<Vec<bool>> = join_all(stops).await.into_iter().collect();
+    Ok(stopped?.contains(&true))
+}
+
+async fn stop_one(host: &dyn Host, name: &str, time: Duration) -> Result<()> {
+    match host.stop(name, time).await {
+        Err(Error::NotFound { .. }) => Ok(()),
+        stopped => stopped,
+    }
+}
+
+/// The same for one of the containers of an app.
+pub(crate) async fn stop_container(
+    engine: &Engine,
+    host: &dyn Host,
+    state: &ContainerState,
+) -> Result<()> {
+    match state.labels.get(super::DEPLOY) {
+        Some(id) => stop_one(host, &state.name, stop_time(&find(engine, id).await?)).await,
+        None => host.stop(&state.id, STOP).await,
+    }
+}
+
+fn stop_time(row: &deploys::Model) -> Duration {
+    let settings = AppSettings::read(&row.settings.0).ok();
+    let seconds = settings.and_then(|settings| settings.docker.stop_seconds);
+    seconds.map_or(STOP, |seconds| Duration::from_secs(seconds.into()))
+}
 
 inventory::submit! {
     Handler {
@@ -67,7 +113,7 @@ async fn sleep(engine: &Engine, deploy_id: &str) -> Result<()> {
         return Ok(());
     }
     let host = engine.host(&service.server_id).await?;
-    if copies::stop(&*host, &row).await? {
+    if stop_version(&*host, &row).await? {
         // Stopping takes a while, and a person may have undone the delete meanwhile. Whoever looked
         // then still saw it running.
         let now = services::Entity::find_by_id(&row.service_id).one(db).await?;

@@ -527,7 +527,7 @@ pub(crate) async fn sleep(engine: &Engine, row: &deploys::Model) -> Result<()> {
 }
 
 async fn sleep_on(engine: &Engine, server: &servers::Model, row: &deploys::Model) -> Result<()> {
-    deploy::copies::stop(&*engine.host(&server.id).await?, row).await.map(drop)
+    deploy::stop_version(&*engine.host(&server.id).await?, row).await.map(drop)
 }
 
 /// Removes versions and their images from the other servers.

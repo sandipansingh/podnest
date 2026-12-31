@@ -18,6 +18,7 @@ use podnest_actions::areas::{
     compose::StackSettings,
     deploys::{Hidden, hidden_of_deploy},
     services::Found,
+    swarm,
 };
 use podnest_core::{Error, LogLine, OrInternal, Result};
 use podnest_db::{
@@ -29,7 +30,7 @@ use serde::Deserialize;
 use tokio::time::{sleep, timeout};
 use utoipa::IntoParams;
 
-use crate::{ApiError, AppState, Caller, Query};
+use crate::{ApiError, AppState, Caller, Query, engine_client::ON_SWARM};
 
 const FIRST_LINES: u32 = 1000;
 /// How soon a new version is followed, or a container that was away.
@@ -78,12 +79,13 @@ pub async fn logs(
         source: part.clone().unwrap_or(found.service.slug),
         part,
         copy: which.copy.unwrap_or(1).max(1),
-        server_id: found.service.server_id,
+        server_id: String::new(),
         place,
         lines: None,
         asked: Instant::now(),
         looked: Instant::now(),
     };
+    log.server_id = log.place_of(&found.service.server_id).await?;
     // A person learns at once that engine does not answer. Later, it may only be restarting.
     log.open(log.container(found.service.live_deploy_id)).await?;
 
@@ -185,7 +187,7 @@ impl Log {
             if self.looked.elapsed() >= LOOK_EVERY {
                 let service = self.find().await?.service;
                 let live = self.container(service.live_deploy_id);
-                self.server_id = service.server_id;
+                self.server_id = self.place_of(&service.server_id).await?;
                 let same = live.as_ref().is_none_or(|live| *live == self.place.container);
                 if (self.lines.is_none() || !same)
                     && let Err(error) = self.open(live).await
@@ -231,6 +233,17 @@ impl Log {
 
     async fn find(&mut self) -> Result<Found> {
         Found::find_active(self.state.cx.db.read(), &self.id).await
+    }
+
+    /// Where to read: on the server, or on all of those in a Docker Swarm.
+    async fn place_of(&mut self, server_id: &str) -> Result<String> {
+        if self.part.is_some()
+            && let Some(placed) = swarm::placed(self.state.cx.db.read(), &self.id).await?
+            && !placed.servers.is_empty()
+        {
+            return Ok(format!("{ON_SWARM}{}", placed.servers.join(",")));
+        }
+        Ok(server_id.to_owned())
     }
 
     /// What to read, if something is live.

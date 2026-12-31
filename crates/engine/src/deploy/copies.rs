@@ -1,11 +1,10 @@
 //! The containers of one version on one server. The first has the deploy's ID as its name, and the
 //! others that ID with a number, such as `dep_1-2`.
 
-use podnest_actions::areas::{services::copies, spread::has_volumes};
-use podnest_core::{Error, Result};
+use podnest_actions::areas::{services::copies, spread::is_single};
+use podnest_core::{ContainerSpec, Result};
 use podnest_db::entities::deploys;
 
-use super::sleep::STOP;
 use crate::{Engine, host::Host};
 
 /// The label with the number of a copy, from 2 on.
@@ -20,11 +19,11 @@ pub(crate) fn name(deploy_id: &str, copy: u16) -> String {
     if copy == 1 { deploy_id.to_owned() } else { format!("{deploy_id}-{copy}") }
 }
 
-/// The containers that have to run when it starts now. The app may have got a volume since its
-/// deploy, and several copies must never write to the same files.
+/// The containers that have to run when it starts now. The app may have got a volume or a port since
+/// its deploy, and several copies must never write to the same files.
 pub(crate) async fn wanted(engine: &Engine, row: &deploys::Model) -> Result<Vec<String>> {
     let mut names = names(row);
-    if names.len() > 1 && has_volumes(engine.cx.db.read(), &row.service_id).await? {
+    if names.len() > 1 && is_single(engine.cx.db.read(), &row.service_id).await? {
         names.truncate(1);
     }
     Ok(names)
@@ -41,22 +40,13 @@ pub(crate) async fn missing(host: &dyn Host, names: &[String]) -> Result<Vec<Str
     Ok(missing)
 }
 
-/// Stops all of them at once. Returns whether one was running.
-pub(crate) async fn stop(host: &dyn Host, row: &deploys::Model) -> Result<bool> {
-    let names = names(row);
-    let stops = names.iter().map(async |name| {
-        if !host.state(name).await?.is_some_and(|state| state.running || state.restarting) {
-            return Ok(false);
-        }
-        match host.stop(name, STOP).await {
-            Ok(()) => Ok(true),
-            Err(Error::NotFound { .. }) => Ok(false),
-            Err(error) => Err(error),
-        }
-    });
-    let stopped: Result<Vec<bool>> =
-        futures_util::future::join_all(stops).await.into_iter().collect();
-    Ok(stopped?.contains(&true))
+/// Makes the container of a version that of one of its copies.
+pub(super) fn set_name(spec: &mut ContainerSpec, deploy_id: &str, name: &str) {
+    name.clone_into(&mut spec.name);
+    match name.strip_prefix(&format!("{deploy_id}-")) {
+        Some(copy) => spec.labels.insert(COPY.to_owned(), copy.to_owned()),
+        None => spec.labels.remove(COPY),
+    };
 }
 
 pub(crate) async fn remove(host: &dyn Host, names: &[String]) -> Result<()> {

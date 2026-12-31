@@ -7,7 +7,7 @@ use serde::{Deserialize, de::DeserializeOwned, de::IgnoredAny};
 use serde_json::{Value, json};
 use url::Url;
 
-use super::{DnsProvider, Record, RecordKind, Zone};
+use super::{DnsProvider, Record, RecordKind, Zone, describe};
 use crate::{
     Field, Label, Provider, Settings,
     http::{Http, join},
@@ -124,8 +124,12 @@ impl Porkbun {
 
     /// The records with the same name and type, whatever their value.
     async fn existing(&self, zone: &Zone, record: &Record) -> Result<Vec<RecordAnswer>> {
+        self.of_type(zone, record, record.kind.as_str()).await
+    }
+
+    async fn of_type(&self, zone: &Zone, record: &Record, kind: &str) -> Result<Vec<RecordAnswer>> {
         let sub = sub_domain(zone, record)?;
-        let mut path = vec!["dns", "retrieveByNameType", &zone.id, record.kind.as_str()];
+        let mut path = vec!["dns", "retrieveByNameType", &zone.id, kind];
         if !sub.is_empty() {
             path.push(&sub);
         }
@@ -135,6 +139,20 @@ impl Porkbun {
     async fn delete(&self, zone: &Zone, id: &str) -> Result<()> {
         self.call::<IgnoredAny>(&["dns", "delete", &zone.id, id], json!({})).await.map(drop)
     }
+}
+
+/// What Porkbun is told about a record.
+fn body(zone: &Zone, record: &Record) -> Result<Value> {
+    let mut body = json!({
+        "name": sub_domain(zone, record)?,
+        "type": record.kind.as_str(),
+        "content": record.value,
+    });
+    if let Some(ttl) = record.ttl_seconds {
+        // Porkbun takes nothing shorter.
+        body["ttl"] = ttl.max(600).to_string().into();
+    }
+    Ok(body)
 }
 
 #[async_trait]
@@ -153,25 +171,37 @@ impl DnsProvider for Porkbun {
         }
     }
 
-    async fn put(&self, zone: &Zone, record: &Record) -> Result<()> {
-        let mut existing = self.existing(zone, record).await?;
-        let same = existing.iter().position(|found| is_same(found, record));
-        let mut body = json!({
-            "name": sub_domain(zone, record)?,
-            "type": record.kind.as_str(),
-            "content": record.value,
-        });
-        if let Some(ttl) = record.ttl_seconds {
-            // Porkbun takes nothing shorter.
-            body["ttl"] = ttl.max(600).to_string().into();
+    async fn found_at(&self, zone: &Zone, name: &str) -> Result<Vec<String>> {
+        let mut all = Vec::new();
+        let [record, ..] = Record::leading(name);
+        // New domains at Porkbun have an ALIAS that shows an advertisement.
+        for kind in ["A", "AAAA", "CNAME", "ALIAS"] {
+            let found = self.of_type(zone, &record, kind).await?;
+            all.extend(found.iter().map(|one| describe(kind, name, &one.content)));
         }
-        let create = ["dns", "create", &zone.id];
-        if record.kind == RecordKind::Txt {
-            if same.is_none() {
-                self.call::<IgnoredAny>(&create, body).await?;
-            }
+        Ok(all)
+    }
+
+    async fn has(&self, zone: &Zone, record: &Record) -> Result<bool> {
+        Ok(self.existing(zone, record).await?.iter().any(|found| is_same(found, record)))
+    }
+
+    async fn add(&self, zone: &Zone, record: &Record) -> Result<()> {
+        if self.has(zone, record).await? {
             return Ok(());
         }
+        let body = body(zone, record)?;
+        self.call::<IgnoredAny>(&["dns", "create", &zone.id], body).await.map(drop)
+    }
+
+    async fn put(&self, zone: &Zone, record: &Record) -> Result<()> {
+        if record.kind == RecordKind::Txt {
+            return self.add(zone, record).await;
+        }
+        let mut existing = self.existing(zone, record).await?;
+        let same = existing.iter().position(|found| is_same(found, record));
+        let body = body(zone, record)?;
+        let create = ["dns", "create", &zone.id];
         // The new value is there before an old one goes, so the name always leads somewhere.
         if let Some(same) = same {
             existing.remove(same);
@@ -343,5 +373,28 @@ mod tests {
         assert!(error.public_message().contains("Porkbun"), "{error}");
         assert!(error.public_message().contains("not opted in"), "{error}");
         assert!(!format!("{error:?}").contains("hunter2"));
+    }
+
+    #[tokio::test]
+    async fn whatever_leads_visitors_somewhere_is_found() {
+        let server = stand_in("ALIAS", &[("1", "pixie.porkbun.com")]).await;
+        Mock::given(path_regex("^/dns/retrieveByNameType/"))
+            .respond_with(ok(json!({ "records": [] })))
+            .mount(&server)
+            .await;
+        let found = porkbun(&server).found_at(&zone(), "x.example.com").await.unwrap();
+        assert_eq!(found, ["ALIAS x.example.com pixie.porkbun.com"]);
+        assert!(changes(&server).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_added_address_leaves_the_others_alone() {
+        let server = stand_in("A", &[("1", "1.1.1.1")]).await;
+        let (old, new) = (record(RecordKind::A, "1.1.1.1"), record(RecordKind::A, "2.2.2.2"));
+        assert!(porkbun(&server).has(&zone(), &old).await.unwrap());
+        porkbun(&server).add(&zone(), &old).await.unwrap();
+        porkbun(&server).add(&zone(), &new).await.unwrap();
+        let body = json!({ "name": "x", "type": "A", "content": "2.2.2.2" });
+        assert_eq!(changes(&server).await, [("/dns/create/example.com".to_owned(), body)]);
     }
 }

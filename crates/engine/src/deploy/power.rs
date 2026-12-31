@@ -8,7 +8,7 @@ use podnest_actions::areas::{
 use podnest_core::{Error, Result};
 use podnest_db::queue::JobKind;
 
-use super::{copies, find, rollback};
+use super::{find, rollback, stop_version};
 use crate::{Engine, server_moves, spread, work::Handler};
 
 inventory::submit! {
@@ -39,7 +39,7 @@ async fn follow(engine: &Engine, service_id: &str, restart: bool) -> Result<()> 
     }
     if stopped || restart {
         let row = find(engine, &live).await?;
-        copies::stop(&*engine.host(server).await?, &row).await?;
+        stop_version(&*engine.host(server).await?, &row).await?;
         spread::sleep(engine, &row).await?;
     }
     if stopped {

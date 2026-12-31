@@ -42,7 +42,6 @@ use crate::{
 
 /// The other moves wait for this one.
 const TIMEOUT: Duration = Duration::from_secs(12 * 60 * 60);
-const STOP: Duration = Duration::from_secs(10);
 const FOLDER: &str = "/data";
 const GB: u64 = 1024 * 1024 * 1024;
 
@@ -320,7 +319,7 @@ impl Move<'_> {
             for state in host.list().await? {
                 if state.labels.get(SERVICE).is_some_and(|id| id == self.id()) {
                     if state.running {
-                        host.stop(&state.id, STOP).await?;
+                        deploy::stop_container(self.engine, &*host, &state).await?;
                     }
                     host.remove(&state.id).await?;
                 }
@@ -545,7 +544,7 @@ async fn last_number(db: &impl ConnectionTrait, found: &Found) -> Result<i64> {
 async fn volumes_of(engine: &Engine, service_id: &str) -> Result<Vec<String>> {
     let rows = volumes::Entity::find()
         .filter(volumes::Column::ServiceId.eq(service_id))
-        .filter(volumes::Column::Kind.eq(VolumeKind::Volume))
+        .filter(volumes::Column::Kind.is_in([VolumeKind::Volume, VolumeKind::File]))
         .all(engine.cx.db.read())
         .await?;
     Ok(rows.into_iter().map(|row| row.id).collect())
