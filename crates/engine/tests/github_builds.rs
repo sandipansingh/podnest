@@ -92,6 +92,7 @@ impl GitHub {
             comments: shop.host.comments.clone(),
             refuses: shop.host.refuses.clone(),
             tests: shop.host.tests.clone(),
+            pulls: shop.host.pulls.clone(),
         };
         let code = Router::new().fallback(git_host::answer).with_state(code);
         let router = Router::new()

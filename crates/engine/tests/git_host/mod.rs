@@ -65,6 +65,7 @@ pub struct Host {
     /// Whether the token may not write states of commits or comments.
     pub refuses: Arc<AtomicBool>,
     pub tests: Tests,
+    pub pulls: Pulls,
 }
 
 /// The end is empty while the test runs.
@@ -108,6 +109,9 @@ impl Tests {
     }
 }
 
+/// The pull requests that GitHub knows of: whether each is open, and when it changed.
+pub type Pulls = Arc<Mutex<HashMap<u64, (bool, &'static str)>>>;
+
 /// What was told about commits: the path and the body.
 pub type Statuses = Arc<Mutex<Vec<(String, Value)>>>;
 
@@ -121,6 +125,7 @@ pub struct Serves {
     /// Whether the token may not write states of commits or comments.
     pub refuses: Arc<AtomicBool>,
     pub tests: Tests,
+    pub pulls: Pulls,
 }
 
 impl Host {
@@ -132,6 +137,7 @@ impl Host {
         let root = app.folder.parent().unwrap().to_owned();
         let refuses = Arc::new(AtomicBool::new(false));
         let tests = Tests::default();
+        let pulls = Pulls::default();
         let serves = Serves {
             root,
             down: down.clone(),
@@ -139,12 +145,13 @@ impl Host {
             comments: comments.clone(),
             refuses: refuses.clone(),
             tests: tests.clone(),
+            pulls: pulls.clone(),
         };
         let router = Router::new().fallback(answer).with_state(serves);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, router).await });
-        Self { address, down, statuses, comments, refuses, tests }
+        Self { address, down, statuses, comments, refuses, tests, pulls }
     }
 }
 
@@ -193,6 +200,15 @@ pub async fn answer(
         path.strip_prefix("/api/v3/repos/acme/shop/commits/").and_then(|rest| rest.split_once('/'))
     {
         return axum::Json(serves.tests.answer(commit, what)).into_response();
+    }
+    if let Some(number) = path.strip_prefix("/api/v3/repos/acme/shop/pulls/") {
+        let known = serves.pulls.lock().unwrap().get(&number.parse().unwrap()).copied();
+        if serves.refuses.load(Ordering::Relaxed) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        let Some((open, at)) = known else { return StatusCode::NOT_FOUND.into_response() };
+        let state = if open { "open" } else { "closed" };
+        return axum::Json(json!({ "state": state, "updated_at": at })).into_response();
     }
     if path == "/api/v3/repos/acme/shop/actions/runs" {
         return axum::Json(json!({ "workflow_runs": [] })).into_response();

@@ -563,6 +563,68 @@ fn a_late_message_does_not_bring_back_a_closed_preview() {
     });
 }
 
+/// The message about it never arrives, such as while Podnest is off.
+#[test]
+fn a_pull_request_that_closed_unnoticed_loses_its_preview() {
+    run(async {
+        let world = World::new().await;
+        let shop = shop(&world, "github").await;
+        let commit = change(&shop, "blue");
+        let opened = async |at| {
+            let from = &shop.repo;
+            let pull =
+                Pull { number: 7, branch: "blue", commit: &commit, from, open: true, at: Some(at) };
+            let answer = shop.send(pull_message("github", HOOK_SECRET, &shop.repo, &pull)).await;
+            assert_eq!(answer, (200, json!({ "accepted": true })));
+            remember(&shop).await;
+            world.finish().await;
+        };
+        let look = async || {
+            shop.check("previews.pulls").await;
+            preview(&shop).await.0.closed_at.is_none()
+        };
+        let says = |open, at| shop.host.pulls.lock().unwrap().insert(7, (open, at));
+        opened("2026-12-31T00:00:02Z").await;
+        shop.shows_at(ADDRESS, "/", "blue").await;
+
+        // Only a clear answer counts.
+        assert!(look().await, "not found");
+        says(true, "2026-12-31T00:00:03Z");
+        assert!(look().await, "still open");
+        says(false, "2026-12-31T00:00:04Z");
+        shop.host.down.store(true, Ordering::Relaxed);
+        assert!(look().await, "host down");
+        shop.host.down.store(false, Ordering::Relaxed);
+        shop.host.refuses.store(true, Ordering::Relaxed);
+        assert!(look().await, "access taken away");
+        shop.host.refuses.store(false, Ordering::Relaxed);
+        // The host's answer is older than the message that it is open again.
+        opened("2026-12-31T00:00:05Z").await;
+        assert!(look().await, "open again");
+        shop.shows_at(ADDRESS, "/", "blue").await;
+
+        says(false, "2026-12-31T00:00:06Z");
+        assert!(!look().await);
+        assert_eq!(left(&shop).await, ["", "", ""]);
+        shop.shows("/", "main").await;
+    });
+}
+
+/// One from a fork that nobody approved goes too.
+#[test]
+fn a_fork_that_closed_unnoticed_does_not_wait_for_ever() {
+    run(async {
+        let world = World::new().await;
+        let shop = shop(&world, "github").await;
+        let commit = change(&shop, "blue");
+        from_fork(&shop, &commit);
+        tell(&shop, &commit, "stranger/shop", true).await;
+        shop.host.pulls.lock().unwrap().insert(7, (false, "2026-12-31T00:00:03Z"));
+        shop.check("previews.pulls").await;
+        assert!(preview(&shop).await.0.closed_at.is_some());
+    });
+}
+
 #[test]
 fn a_message_about_a_branch_is_only_a_hint() {
     run(both(|db| async move {

@@ -5,6 +5,7 @@ mod branches;
 pub(crate) mod comment;
 pub mod data;
 pub mod mask;
+mod pulls;
 
 use podnest_actions::{
     Actor,

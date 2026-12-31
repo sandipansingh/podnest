@@ -16,6 +16,9 @@ open previews, and is where a person approves one from a fork.
   a person approves that commit. Each new commit needs a new approval, and so does a pull request
   that was closed and opened again. Azure DevOps and Bitbucket do not give out the code of forks, so
   they never get a running preview there.
+- Closing or merging the pull request removes the preview. If the message about it gets lost, such as during an
+  update of Podnest, Podnest asks the Git host itself, on every start and once an hour. It removes
+  nothing if the host does not answer or refuses. It cannot ask Azure DevOps, so close the preview by hand there.
 - An app can have 10 previews at once, those of branches too. 10 more pull requests from forks can wait for an approval.
   Previews count for the limits of the team and the project.
 
