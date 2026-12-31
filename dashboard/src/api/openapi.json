@@ -2789,6 +2789,17 @@
               "null"
             ]
           },
+          "store": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FromStore",
+                "description": "Takes the place of the value, and a new value takes the place of it"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "value": {
             "type": [
               "string",
@@ -3288,6 +3299,17 @@
           },
           "secret": {
             "type": "boolean"
+          },
+          "store": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FromStore",
+                "description": "Where the value is, if it is in a secret store"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "value": {
             "description": "Empty if it is secret",
@@ -3806,6 +3828,24 @@
         "required": [
           "id",
           "code"
+        ],
+        "type": "object"
+      },
+      "FromStore": {
+        "description": "A place in a secret store, such as Vault. Podnest reads the value there at each deploy.",
+        "properties": {
+          "connection_id": {
+            "description": "A connection of the kind `secrets`",
+            "type": "string"
+          },
+          "path": {
+            "description": "As the store writes it, such as `shop/production#DATABASE_URL`. The provider's fields say\nwhat a path looks like. It is not a secret",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "path"
         ],
         "type": "object"
       },
@@ -5539,13 +5579,27 @@
               "null"
             ]
           },
+          "store": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FromStore",
+                "description": "For a value that is read from a secret store at each deploy. It is always secret, and takes\nthe permission to read the connection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "value": {
-            "type": "string"
+            "description": "Left out if it comes from a store",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
-          "name",
-          "value"
+          "name"
         ],
         "type": "object"
       },
@@ -7526,6 +7580,17 @@
                 },
                 "secret": {
                   "type": "boolean"
+                },
+                "store": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/FromStore",
+                      "description": "Where the value is, if it is in a secret store"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "value": {
                   "description": "Empty if it is secret",
