@@ -44,6 +44,7 @@ use super::{
 };
 use crate::{
     build::port_of,
+    inspect::Inside,
     network::{self, network_name},
 };
 
@@ -681,6 +682,11 @@ impl Host for LocalHost {
         let stat = tokio::fs::read_to_string("/proc/stat").await?;
         let meminfo = tokio::fs::read_to_string("/proc/meminfo").await?;
         Ok(of_server(&stat, &meminfo).context("/proc has an unknown format")?)
+    }
+
+    async fn inside(&self) -> Result<Inside> {
+        let docker = self.docker().await?.clone();
+        Ok(Inside { streams: docker.clone(), docker, socket: self.socket.clone() })
     }
 }
 
