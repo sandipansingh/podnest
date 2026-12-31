@@ -152,10 +152,8 @@ async fn it_needs_the_right_for_the_terminal() {
             assert!(matches!(refused, Err(Error::Forbidden { .. })), "{refused:?}");
         }
         let other = Team::add(&shop.cx, "other").await;
-        let refused = [
-            shop.run(&other.owner, &shop.app).await,
-            run(&shop.cx, &other.owner, stop()).await,
-        ];
+        let refused =
+            [shop.run(&other.owner, &shop.app).await, run(&shop.cx, &other.owner, stop()).await];
         for refused in refused {
             assert!(matches!(refused, Err(Error::NotFound { .. })), "{refused:?}");
         }

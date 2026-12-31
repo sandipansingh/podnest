@@ -9,7 +9,10 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{command_runs, deploys, environments, jobs, limits, projects, service_servers, services, teams},
+    entities::{
+        command_runs, deploys, environments, jobs, limits, projects, service_servers, services,
+        teams,
+    },
     kinds::{JobState, ScopeType},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, IntoActiveModel,
@@ -381,10 +384,7 @@ async fn copies(tx: &WriteTx, services: &[services::Model]) -> Result<HashMap<St
 }
 
 /// How many commands of each service run in a copy of their own, or are about to.
-async fn open_commands(
-    tx: &WriteTx,
-    services: &[services::Model],
-) -> Result<HashMap<String, i64>> {
+async fn open_commands(tx: &WriteTx, services: &[services::Model]) -> Result<HashMap<String, i64>> {
     let mut found = HashMap::new();
     for some in services.chunks(500) {
         let rows = command_runs::Entity::find()

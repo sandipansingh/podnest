@@ -27,9 +27,10 @@ impl Output {
         // Hidden before it is cut, or a part of a secret could be left. PostgreSQL refuses a zero.
         let mut line = self.hidden.hide(line).replace('\0', "");
         // A progress bar writes over its own line many times.
-        if let Some((_, last)) = line.rsplit_once('\r') {
+        if let Some((_, last)) = line.trim_end_matches('\r').rsplit_once('\r') {
             line = last.to_owned();
         }
+        line.truncate(line.trim_end_matches('\r').len());
         if line.len() > LONGEST_LINE {
             line.truncate(line.floor_char_boundary(LONGEST_LINE));
             line.push('…');

@@ -66,6 +66,8 @@ inventory::submit! {
     Every { name: "commands", seconds: 30, run: |engine| Box::pin(async move { end_lost(&engine).await }) }
 }
 
+const NO_SHELL: &str = "Commands need /bin/sh, and this app does not have it.";
+
 /// How a run ended.
 struct Ended {
     state: CommandState,
@@ -135,7 +137,9 @@ async fn start(
     };
     let db = engine.cx.db.read();
     if engine.cx.clock.now_ms() - row.created_at > LATE_MS {
-        return Err(Error::conflict("Podnest could not start it within 15 minutes, so it did not run."));
+        return Err(Error::conflict(
+            "Podnest could not start it within 15 minutes, so it did not run.",
+        ));
     }
     let found = Found::find_active(db, &row.service_id).await?;
     if found.service.server_id != job.server_id {
@@ -165,7 +169,7 @@ async fn start(
             let said = error.public_message();
             let no_shell = said.contains("/bin/sh") && said.contains("no such file");
             Err(match no_shell {
-                true => Error::conflict("Commands need /bin/sh, and this app does not have it."),
+                true => Error::conflict(NO_SHELL),
                 false => Error::conflict(hidden(engine, &live)?.hide(&said)),
             })
         }
@@ -234,6 +238,8 @@ struct Follow<'a> {
     host: &'a dyn Host,
     row: &'a command_runs::Model,
     output: Output,
+    /// The image has no shell to run it.
+    no_shell: bool,
     /// Why it was stopped, if it was.
     ended: Option<Ended>,
 }
@@ -253,7 +259,7 @@ async fn follow(
     // Without them, nothing that it writes may be shown.
     let live = live.ok_or_else(|| Error::conflict("The version it was made from is gone."))?;
     let output = Output::new(hidden(engine, &live)?);
-    let mut follow = Follow { engine, host, row, output, ended: None };
+    let mut follow = Follow { engine, host, row, output, no_shell: false, ended: None };
     tokio::select! {
         biased;
         () = stop.cancelled() => Ok(None),
@@ -301,7 +307,11 @@ impl Follow<'_> {
                      moves to another server, or the server restarts at the wrong moment.",
                 )
             },
-            |state| how(&state),
+            |state| match state.exit_code {
+                // The words of Docker's `init`, which starts the shell.
+                Some(127) if self.no_shell => Ended { exit_code: None, ..Ended::failed(NO_SHELL) },
+                _ => how(&state),
+            },
         ))
     }
 
@@ -335,6 +345,7 @@ impl Follow<'_> {
                 line = lines.try_next() => match line? {
                     Some(line) => {
                         *since = line.at_ms + 1;
+                        self.no_shell |= line.text.contains("exec /bin/sh failed: No such file");
                         self.output.push(&line.text);
                     }
                     None => return Ok(()),
@@ -383,10 +394,7 @@ impl Follow<'_> {
 }
 
 fn how(state: &ContainerState) -> Ended {
-    let failed = |message: String| Ended {
-        exit_code: state.exit_code,
-        ..Ended::failed(message)
-    };
+    let failed = |message: String| Ended { exit_code: state.exit_code, ..Ended::failed(message) };
     match state.exit_code {
         Some(0) => Ended { state: CommandState::Done, exit_code: Some(0), message: None },
         _ if state.out_of_memory => {
@@ -473,7 +481,12 @@ pub(crate) async fn end_forgotten(
     for state in containers {
         let Some(id) = state.labels.get(COMMAND) else { continue };
         match find(engine, id).await? {
-            Some(row) if !OPEN.contains(&row.state) => remove(host, id).await?,
+            Some(row) if !OPEN.contains(&row.state) => {
+                // It must not keep `repair` from the apps. The next round tries again.
+                if let Err(error) = remove(host, id).await {
+                    tracing::warn!("the container of the command {id} stays for now: {error}");
+                }
+            }
             // Without a row, it may belong to another install that uses the same Docker.
             _ => {}
         }

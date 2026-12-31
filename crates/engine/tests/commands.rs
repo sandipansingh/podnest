@@ -5,13 +5,15 @@ mod world;
 use std::time::Duration;
 
 use podnest_actions::areas::{
+    backups::{CreateBackup, CreateStore, Fields},
     commands::{RunCommand, StopCommand},
     services::DeleteService,
+    volumes::CreateVolume,
 };
-use podnest_core::new_id;
+use podnest_core::{Secret, new_id};
 use podnest_db::{
     entities::{command_runs, jobs},
-    kinds::{CommandState, JobState},
+    kinds::{CommandState, JobState, StoreKind},
     queue,
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait},
     testing::both,
@@ -77,7 +79,7 @@ fn it_runs_in_a_copy_and_the_app_goes_on() {
 
         // It has the env vars, the files and the network of the app, but not its name.
         let command = "echo \"key $API_KEY\"; echo \"${#API_KEY} letters\"; echo bad >&2; \
-                       cat /www/index.html; wget -qO- http://shop:8080/; touch /mine; hostname";
+                       cat /app/www/index.html; wget -qO- http://shop:8080/; touch /mine; hostname";
         let row = world.result(&app.id, command).await;
         let output = row.output.clone().unwrap_or_default();
         assert_eq!((row.state, row.exit_code), (CommandState::Done, Some(0)), "{row:?}");
@@ -99,7 +101,12 @@ fn it_runs_in_a_copy_and_the_app_goes_on() {
                       {{.HostConfig.RestartPolicy.Name}} {{.HostConfig.Privileged}}";
         let limits = docker(&["inspect", "-f", limits, &id]);
         assert_eq!(limits.replace(" no ", "  "), "209715200 500000000 0  false", "{limits}");
-        let address = docker(&["inspect", "-f", "{{range .NetworkSettings.Networks}}{{.Aliases}}{{end}}", &id]);
+        let address = docker(&[
+            "inspect",
+            "-f",
+            "{{range .NetworkSettings.Networks}}{{.Aliases}}{{end}}",
+            &id,
+        ]);
         assert!(!address.contains("shop"), "{address}");
         world.act(StopCommand { id: id.clone() }).await;
         world.finish().await;
@@ -123,7 +130,9 @@ fn a_person_stops_it() {
         assert_eq!((runs(&id), runs(&live)), (None, Some(true)));
 
         // One that does not listen.
-        let id = world.begun(&app.id, "trap '' TERM; echo begun; while :; do sleep 1; done", "begun").await;
+        let id = world
+            .begun(&app.id, "trap '' TERM; echo begun; while :; do sleep 1; done", "begun")
+            .await;
         world.act(StopCommand { id: id.clone() }).await;
         world.finish().await;
         assert_eq!(world.command_run(&id).await.state, CommandState::Stopped);
@@ -168,7 +177,8 @@ fn much_output_does_not_fill_the_database() {
         let app = world.app("shop").await;
         app.env("API_KEY", "hunter2-hunter2").await;
         deploy(&app, "one").await;
-        let command = "i=0; while [ $i -lt 60000 ]; do echo \"$i $API_KEY\"; i=$((i+1)); done; echo last";
+        let command =
+            "i=0; while [ $i -lt 60000 ]; do echo \"$i $API_KEY\"; i=$((i+1)); done; echo last";
         let row = world.result(&app.id, command).await;
         let output = row.output.unwrap();
         assert_eq!(row.state, CommandState::Done);
@@ -241,8 +251,45 @@ fn what_nobody_works_on_is_ended() {
         }
         let row = world.command_run(&id).await;
         assert!(row.message.unwrap().contains("interrupted"));
-        repair(&world.engine).await.unwrap();
-        assert_eq!(runs(&id), None);
+        for _ in 0..50 {
+            repair(&world.engine).await.unwrap();
+            if runs(&id).is_none() {
+                return;
+            }
+            // Engine's own check removes it at this moment.
+            sleep(Duration::from_millis(100)).await;
+        }
+        panic!("the container stayed");
+    });
+}
+
+/// Its files must stand still, as those of the app do.
+#[test]
+fn a_backup_ends_it() {
+    run(async {
+        let world = World::new().await;
+        let places = tempfile::tempdir().unwrap();
+        let folder = Secret::from(places.path().to_str().unwrap());
+        let settings = Fields::from([("folder".into(), Some(folder))]);
+        let team = world.team.id.clone();
+        let store = CreateStore::new(team, StoreKind::Local, "places".into(), settings);
+        let store = world.act(store).await.id;
+        let app = world.app("photos").await;
+        world.act(CreateVolume::new(&app.id, "Uploads", "/srv/uploads")).await;
+        let live = deploy(&app, "one").await;
+
+        // It writes the real files of the app.
+        let row = world.result(&app.id, "echo cat > /srv/uploads/picture").await;
+        assert_eq!(row.state, CommandState::Done, "{row:?}");
+        assert_eq!(docker(&["exec", &live, "cat", "/srv/uploads/picture"]), "cat");
+
+        let id = world.begun(&app.id, "echo begun; sleep 300", "begun").await;
+        world.act(CreateBackup::new(&app.id, &store).offline(true)).await;
+        world.finish().await;
+        let row = world.command_run(&id).await;
+        assert_eq!(row.state, CommandState::Failed);
+        assert!(row.message.unwrap().contains("such as to copy its files for a backup"));
+        assert_eq!((runs(&id), runs(&live)), (None, Some(true)));
     });
 }
 
@@ -254,9 +301,9 @@ fn an_app_without_a_shell_says_so() {
         let app = world.app("shop").await;
         // Only the program, from an image that every test has.
         let dockerfile = "FROM busybox:1.37-musl AS from\nRUN mkdir /www && echo hello > /www/index.html\n\
-                          FROM scratch\nCOPY --from=from /bin/busybox /server\n\
+                          FROM scratch\nCOPY --from=from /bin/busybox /busybox\n\
                           COPY --from=from /www /www\nEXPOSE 8080\n\
-                          CMD [\"/server\", \"httpd\", \"-f\", \"-p\", \"8080\", \"-h\", \"/www\"]\n";
+                          CMD [\"/busybox\", \"httpd\", \"-f\", \"-p\", \"8080\", \"-h\", \"/www\"]\n";
         app.push(&[("Dockerfile", dockerfile)]);
         assert_eq!(app.deploy().await.reason, None);
         let row = world.result(&app.id, "echo hello").await;

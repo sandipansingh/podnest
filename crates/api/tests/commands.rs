@@ -85,7 +85,10 @@ async fn a_command_from_start_to_end() {
         assert_eq!(row["output"], "moved 3 tables");
         // The list is read again and again, so it stays small.
         let list = web.call(&owner, &format!("GET {all}"), Value::Null).await.is(200);
-        assert_eq!((&list["items"][0]["id"], &list["items"][0]["output"]), (&row["id"], &Value::Null));
+        assert_eq!(
+            (&list["items"][0]["id"], &list["items"][0]["output"]),
+            (&row["id"], &Value::Null)
+        );
 
         web.call(&owner, &format!("POST {one}/stop"), Value::Null).await.is(200);
         let row = web.call(&owner, &format!("GET {one}"), Value::Null).await.is(200);
@@ -102,7 +105,8 @@ async fn a_run_is_only_found_at_its_own_app() {
         let owner = web.session(&team.owner).await;
         let app = new_app(&web, &db, &owner, &team).await;
         let new = json!({ "command": "true" });
-        let run = id(&web.call(&owner, &format!("POST /services/{app}/commands"), new).await.is(200));
+        let run =
+            id(&web.call(&owner, &format!("POST /services/{app}/commands"), new).await.is(200));
         let list = web.call(&owner, "GET /environments", Value::Null).await.is(200);
         let environment = &list["items"][0]["id"];
         let new = json!({ "environment_id": environment, "kind": "app", "name": "blog" });

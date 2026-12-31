@@ -17,8 +17,10 @@ use podnest_db::{
     kinds::{CommandState, JobState, ServiceKind},
     queue::{self, JobKind, NewJob},
     sea_orm::{
-        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
-        PaginatorTrait, QueryFilter, QuerySelect, QueryTrait,
+        ActiveModelTrait,
+        ActiveValue::Set,
+        ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, QuerySelect,
+        QueryTrait,
         sea_query::{Expr, SelectStatement, SimpleExpr},
     },
 };
@@ -120,7 +122,8 @@ impl Action for RunCommand {
             return Err(Error::conflict("No version of this app is live yet. Deploy it first."));
         }
         refuse_while_going_back(&**tx, &self.service_id).await?;
-        if open_runs(tx, command_runs::Column::ServiceId.eq(&self.service_id)).await? >= MOST_PER_APP
+        if open_runs(tx, command_runs::Column::ServiceId.eq(&self.service_id)).await?
+            >= MOST_PER_APP
         {
             return Err(Error::conflict(format!(
                 "{MOST_PER_APP} commands of this app are not done yet. Wait for one, or stop it."
@@ -260,8 +263,7 @@ fn services_of_team(team_id: &str) -> SelectStatement {
 }
 
 async fn open_runs(tx: &WriteTx, which: SimpleExpr) -> Result<u64> {
-    let open = command_runs::Entity::find()
-        .filter(which)
-        .filter(command_runs::Column::State.is_in(OPEN));
+    let open =
+        command_runs::Entity::find().filter(which).filter(command_runs::Column::State.is_in(OPEN));
     Ok(open.count(&**tx).await?)
 }
