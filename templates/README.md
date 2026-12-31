@@ -11,7 +11,9 @@ About 950 services, converted from two open collections into files that plain Do
 | `converter/` | The converter and the start test | People |
 
 A template is **not** ready to list just because it is in `catalog/`. List it only when
-`checks/<slug>.json` says `"ok": true` for the same version.
+`checks/<slug>.json` says `"ok": true` for the same version. Do not show the others
+in the beta's list: that covers the ones that fail, the ones not tested yet, and the ones that need
+control over the server, which `check` never starts.
 
 ## Commands
 
@@ -56,6 +58,9 @@ A fix can hold any of these:
 `compose` is merged into the file: objects merge, `null` removes, anything else replaces. `use` picks
 the other collection's version. Change what is wrong in the converter instead, with a test, when many
 templates fail the same way.
+
+The converter replaces `minio/minio`, which is gone from Docker Hub, with the community fork
+`pgsty/minio`.
 
 ## The format
 
