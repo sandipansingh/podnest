@@ -1,5 +1,6 @@
 ---
 import Icon from './Icon.astro';
+import Go from './Go.astro';
 import Mark from './Mark.astro';
 import { menu } from '../../data/menu';
 import { REPO } from '../../data/site';
@@ -23,7 +24,7 @@ const { logo } = Astro.props;
     </nav>
     <div class="nav-end">
       <a class="btn small line gh" href={REPO}><Mark of="siGithub" size={16} />GitHub</a>
-      <a class="btn small solid" href="/docs/">Read the docs<Icon name="chevron-right" size={14} /></a>
+      <a class="btn small solid" href="/docs/">Read the docs<Go /></a>
       <button class="burger" type="button" aria-expanded="false" aria-controls="phone-menu" aria-label="Menu"><Icon name="menu" size={20} /></button>
     </div>
   </div>
