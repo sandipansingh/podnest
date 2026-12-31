@@ -61,6 +61,11 @@ pub struct AppSettings {
     /// How many copies of the app run on each of its servers, 1 to 10. Visitors are shared between
     /// them, and each may use the whole `memory_mb` and `cpu_milli`. Not for an app with volumes.
     pub copies: u16,
+    /// Lets Podnest run more copies while they are busy, up to this number, and fewer again when it is
+    /// quiet, but never fewer than `copies`. Busy means 70 percent of `cpu_milli`, or of one core.
+    /// Empty means always `copies`. All of them count for the limits of the team. Only on one server.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub most_copies: Option<u16>,
     /// Saves a copy of the app's database before each new version starts. If that fails, the new
     /// version does not start.
     pub save_database: bool,
@@ -226,6 +231,7 @@ impl Default for AppSettings {
             memory_mb: 512,
             cpu_milli: None,
             copies: 1,
+            most_copies: None,
             save_database: false,
             docker: Box::default(),
             undo_on_errors: false,
@@ -274,6 +280,10 @@ impl AppSettings {
         }
         if !(1..=MOST_COPIES).contains(&self.copies) {
             return Err(wrong("copies", &format!("It must be between 1 and {MOST_COPIES}.")));
+        }
+        if self.most_copies.is_some_and(|most| !(self.copies..=MOST_COPIES).contains(&most)) {
+            let why = format!("It must be between the number of copies and {MOST_COPIES}.");
+            return Err(wrong("most_copies", &why));
         }
         self.docker.check(self.memory_mb)?;
         if self.start_command.as_deref().is_some_and(|command| command.trim().is_empty()) {
@@ -438,10 +448,16 @@ impl PrivateSubmodule {
     }
 }
 
-/// How many copies saved settings ask for, on each server of the app.
+/// How many copies saved settings ask for at least, on each server of the app.
 pub fn copies(settings: &Value) -> u16 {
     let copies = settings["copies"].as_u64().and_then(|copies| copies.try_into().ok());
     copies.unwrap_or(1).clamp(1, MOST_COPIES)
+}
+
+/// How many there can be while the app is busy.
+pub fn most_copies(settings: &Value) -> u16 {
+    let most = settings["most_copies"].as_u64().and_then(|most| most.try_into().ok());
+    most.unwrap_or(1).clamp(copies(settings), MOST_COPIES)
 }
 
 fn wrong(name: &str, why: &str) -> Error {

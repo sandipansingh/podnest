@@ -1,7 +1,10 @@
 //! A small container in the network of an app. It sees what the app listens on, and can ask it for
 //! a page the way Caddy does.
 
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{LazyLock, Mutex, MutexGuard},
+};
 
 use anyhow::{Context, anyhow};
 use bollard::{
@@ -23,14 +26,39 @@ const MB: i64 = 1024 * 1024;
 /// All output is kept in memory.
 const MOST_OUTPUT: usize = 64 * 1024 * 1024;
 
+/// The names of those that run now. Several parts of Podnest may ask the same app at once.
+static RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+
+fn running() -> MutexGuard<'static, HashSet<String>> {
+    RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+struct Runs(String);
+
+impl Runs {
+    fn new(name: &str) -> Self {
+        running().insert(name.to_owned());
+        Self(name.to_owned())
+    }
+}
+
+impl Drop for Runs {
+    fn drop(&mut self) {
+        running().remove(&self.0);
+    }
+}
+
 /// Needs `IMAGE`. `name` is the name of the app's container.
 pub async fn run(docker: &Docker, id: &str, name: &str, command: &[String]) -> Result<ExecOutput> {
     let start = format!("podnest-beside-{name}-");
-    // Left behind by a crash.
-    let mine = HashMap::from([("name", vec![start.as_str()])]);
+    // Left behind by a crash. With the start of the ID, or `dep_1` would find those of `dep_1-2`.
+    let mine = HashMap::from([("name", vec![format!("{start}_")])]);
     let options = ListContainersOptionsBuilder::default().all(true).filters(&mine).build();
     for old in docker.list_containers(Some(options)).await.internal()? {
-        remove(docker, old.id.as_deref().unwrap_or_default()).await;
+        let names = old.names.unwrap_or_default();
+        if !names.iter().any(|name| running().contains(name.trim_start_matches('/'))) {
+            remove(docker, old.id.as_deref().unwrap_or_default()).await;
+        }
     }
     // A new name each time, because the last one may only be removed in a moment.
     let body = ContainerCreateBody {
@@ -51,6 +79,7 @@ pub async fn run(docker: &Docker, id: &str, name: &str, command: &[String]) -> R
         ..Default::default()
     };
     let helper = Helper { docker: docker.clone(), name: new_id(&start) };
+    let _runs = Runs::new(&helper.name);
     let result = run_to_end(&helper, body).await;
     // Not left to `drop`: on another server, the connection may end before that is done.
     helper.end().await;

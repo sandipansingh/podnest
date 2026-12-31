@@ -5,14 +5,19 @@ mod common;
 use common::Web;
 use podnest_actions::{
     LOCAL_SERVER,
-    areas::{deploys::set_stopped, spread},
+    areas::{
+        autoscale::{Choice, choose},
+        deploys::set_stopped,
+        spread,
+    },
     testing::Team,
 };
 use podnest_db::{
-    entities::{environments, servers},
-    kinds::ServerKind,
-    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
+    entities::{deploys, environments, servers, services},
+    kinds::{DeployState, DeployTrigger, ServerKind},
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
     testing::both,
+    values::Json,
 };
 use serde_json::json;
 
@@ -75,6 +80,61 @@ async fn the_servers_of_an_app_are_chosen_and_listed() {
         tx.commit().await.unwrap();
         let copy = &web.call(&owner, &list, json!(null)).await.is(200)["items"][1];
         assert_eq!((&copy["state"], &copy["problem"]), (&json!("stopped"), &json!(null)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_person_sees_how_many_copies_run_now() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let project = web.new_project(&owner, &team, "Shop").await;
+        let db = &web.cx.db;
+        let environment = environments::Entity::find()
+            .filter(environments::Column::ProjectId.eq(project))
+            .one(db.read())
+            .await
+            .unwrap()
+            .unwrap()
+            .id;
+        let new = json!({
+            "environment_id": environment, "kind": "app", "name": "Web",
+            "settings": { "most_copies": 5 }
+        });
+        let made = web.call(&owner, "POST /services", new).await.is(200);
+        let app = made["id"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+        let read = format!("GET /services/{app}/copies-now");
+        let stranger = web.session(&Team::add(&web.cx, "other").await.owner).await;
+        web.call(&stranger, &read, json!(null)).await.is(404);
+        let now = web.call(&owner, &read, json!(null)).await.is(200);
+        assert_eq!(now, json!({ "copies": null, "problem": null }));
+
+        let tx = db.begin_write().await.unwrap();
+        let settings = Json(json!({ "most_copies": 5 }));
+        deploys::Entity::insert(deploys::ActiveModel {
+            id: Set("dep_1".into()),
+            url_id: Set("dep1".into()),
+            service_id: Set(app.clone()),
+            number: Set(1),
+            state: Set(DeployState::Ready),
+            trigger: Set(DeployTrigger::Push),
+            settings: Set(settings),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        let live = Set(Some("dep_1".to_owned()));
+        services::ActiveModel { id: Set(app.clone()), live_deploy_id: live, ..Default::default() }
+            .update(&*tx)
+            .await
+            .unwrap();
+        let choice = Choice { copies: 3, at_ms: 1, problem: Some("It is full.".into()) };
+        choose(&tx, &app, &choice).await.unwrap();
+        tx.commit().await.unwrap();
+        let now = web.call(&owner, &read, json!(null)).await.is(200);
+        assert_eq!(now, json!({ "copies": 3, "problem": "It is full." }));
     })
     .await;
 }
