@@ -141,7 +141,8 @@ async fn steps(
     let row = find(engine, id).await?;
     // Before anything of it runs. Going back to an older version takes another way, so it always works.
     let image = row.image.as_deref().unwrap_or_default();
-    if let Some(note) = until(stop, server_safety::allow(engine, &*host, image)).await? {
+    let allowed = server_safety::allow(engine, &*host, &found.service.server_id, image);
+    if let Some(note) = until(stop, allowed).await? {
         log.say(&note).await;
     }
     before::run(engine, &*host, found, &row, log, stop).await?;

@@ -135,6 +135,7 @@ fn apart(command: &str, files_of: Option<&str>) -> Apart {
         volume: "podnest-test-apart".into(),
         files: files_of.map(|id| Files::OfContainer(id.to_owned())),
         memory_mb: 32,
+        limit: Duration::from_secs(60),
     }
 }
 
@@ -176,7 +177,7 @@ async fn a_program_apart_gets_no_right_that_reaches_the_server() {
     let host = local();
     host.pull_image("busybox:1.37").await.unwrap();
     let running = Container::start("busybox:1.37", "none");
-    for (files, rights) in [(Some(running.0.as_str()), "[CAP_DAC_OVERRIDE]"), (None, "[]")] {
+    for (files, rights) in [(Some(running.0.as_str()), "[DAC_OVERRIDE]"), (None, "[]")] {
         let apart = Apart { volume: "podnest-test-rights".into(), ..apart("sleep 60", files) };
         let look = async {
             loop {
@@ -196,9 +197,16 @@ async fn a_program_apart_gets_no_right_that_reaches_the_server() {
             found = look => found,
         };
         assert_eq!(found, format!("{rights} [ALL]"));
-        docker(&["rm", "-f", &apart.name]);
+        // Stopped halfway, and wanted again at once.
+        let again = Apart { command: vec!["true".into()], ..apart };
+        assert_eq!(host.run_apart(&again).await.unwrap().exit_code, 0);
+        let slow = Apart { command: vec!["sleep".into(), "60".into()], ..again.clone() };
+        let slow = Apart { limit: Duration::from_secs(1), ..slow };
+        let why = host.run_apart(&slow).await.unwrap_err().public_message();
+        assert!(why.contains("did not end in 1 seconds"), "{why}");
+        assert_eq!(docker(&["ps", "-aq", "--filter", &format!("name={}", again.name)]), "");
     }
-    docker(&["volume", "rm", "-f", "podnest-test-rights"]);
+    host.remove_volume("podnest-test-rights").await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -207,7 +215,16 @@ async fn what_a_crash_left_of_a_program_apart_can_be_removed() {
     host.pull_image("busybox:1.37").await.unwrap();
     let name = new_id("podnest-test-left");
     let label = "dev.podnest.part=apart";
-    docker(&["create", "--name", &name, "--label", label, "-v", "podnest-test-left:/kept", "busybox:1.37"]);
+    docker(&[
+        "create",
+        "--name",
+        &name,
+        "--label",
+        label,
+        "-v",
+        "podnest-test-left:/kept",
+        "busybox:1.37",
+    ]);
     host.remove(&name).await.unwrap();
     assert_eq!(docker(&["ps", "-aq", "--filter", &format!("name={name}")]), "");
     docker(&["volume", "rm", "podnest-test-left"]);
@@ -295,14 +312,21 @@ async fn a_new_version_with_a_critical_hole_is_refused_only_if_the_owner_wants_t
         let (cx, team) = Team::new(db).await;
         let (engine, scanner) = (engine(&cx), Image::scanner());
         // Switched off it does nothing at all, not even look whether the image is there.
-        assert_eq!(allow(&engine, &host, "podnest-test-nothing").await.unwrap(), None);
+        assert_eq!(
+            allow(&engine, &host, LOCAL_SERVER, "podnest-test-nothing").await.unwrap(),
+            None
+        );
         check_deploys(&cx, &team, true).await;
 
-        let why = allow_with(&host, &scanner.0, &old.0).await.unwrap_err().public_message();
+        let why =
+            allow_with(&host, &scanner.0, LOCAL_SERVER, &old.0).await.unwrap_err().public_message();
         assert!(why.contains("Django 2.0 (CVE-"), "{why}");
-        assert_eq!(allow_with(&host, &scanner.0, &new.0).await.unwrap(), None);
+        assert_eq!(allow_with(&host, &scanner.0, LOCAL_SERVER, &new.0).await.unwrap(), None);
         // It could not be checked, so it goes on, and the log says why.
-        let log = allow_with(&host, &scanner.0, "podnest-test-nothing").await.unwrap().unwrap();
+        let log = allow_with(&host, &scanner.0, LOCAL_SERVER, "podnest-test-nothing")
+            .await
+            .unwrap()
+            .unwrap();
         assert!(log.contains("not checked"), "{log}");
 
         // The list stays for the next deploy, and goes when nobody needs it any more.

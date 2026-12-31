@@ -8,11 +8,11 @@
 //! Java libraries (`.jar`) are not checked. They would need a second list of 1 GB.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::{Arc, LazyLock},
     time::Duration,
 };
 
-use anyhow::anyhow;
 use podnest_actions::areas::server_safety::{
     self as area, Hole, ImageReport, MOST_LISTED, ScanImages, ScannedApp, Severity,
 };
@@ -22,7 +22,7 @@ use podnest_db::{
     queue::JobKind,
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
-use tokio::{sync::Mutex, time::timeout};
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::{
     Engine,
@@ -39,7 +39,9 @@ pub const SCANNER: &str = "docker.io/aquasec/trivy@sha256:\
 const NAME: &str = "podnest-image-scan";
 /// The scanner and its list, with room for the download.
 const NEEDED_BYTES: u64 = 5 * 1024 * 1024 * 1024;
-const LIMIT: Duration = Duration::from_secs(15 * 60);
+const DOWNLOAD_LIMIT: Duration = Duration::from_secs(15 * 60);
+/// Others wait for their turn meanwhile, so one slow image must not take long.
+const LOOK_LIMIT: Duration = Duration::from_secs(3 * 60);
 const MEMORY_MB: u32 = 512;
 /// Neither says anything about this server to the makers of the scanner.
 const QUIET: [&str; 4] =
@@ -50,8 +52,15 @@ const TEMPLATE: &str = r#"{{range .}}{{printf "part\t%s\n" .Type}}{{range .Vulne
 /// How many holes a refused deploy names.
 const MOST_NAMED: usize = 5;
 
-/// The container and the list of a server have one name each, so only one scan runs at a time.
-static ONE: Mutex<()> = Mutex::const_new(());
+type Turns = HashMap<String, Arc<Mutex<()>>>;
+static TURNS: LazyLock<Mutex<Turns>> = LazyLock::new(Mutex::default);
+
+/// The container and the list of a server have one name each, so only one program runs at a time
+/// there. Who waits gets its turn in order, also between two apps of a scan.
+async fn turn(server_id: &str) -> OwnedMutexGuard<()> {
+    let turn = TURNS.lock().await.entry(server_id.to_owned()).or_default().clone();
+    turn.lock_owned().await
+}
 
 /// The scanner on one server.
 pub struct Scanner<'a> {
@@ -62,6 +71,7 @@ pub struct Scanner<'a> {
 
 impl Scanner<'_> {
     async fn run(&self, command: &[&str], files: Option<Files>) -> Result<ExecOutput> {
+        let limit = if files.is_some() { LOOK_LIMIT } else { DOWNLOAD_LIMIT };
         let command = command.iter().chain(&QUIET).chain(&[KEPT]);
         let apart = Apart {
             name: NAME.to_owned(),
@@ -70,9 +80,9 @@ impl Scanner<'_> {
             volume: NAME.to_owned(),
             files,
             memory_mb: MEMORY_MB,
+            limit,
         };
-        let ended = timeout(LIMIT, self.host.run_apart(&apart)).await;
-        ended.map_err(|_| anyhow!("the scanner did not end in {} minutes", LIMIT.as_secs() / 60))?
+        self.host.run_apart(&apart).await
     }
 
     /// Downloads the newest list of known holes.
@@ -204,10 +214,12 @@ struct Running {
 async fn scan(engine: &Engine, scanner: &Scanner<'_>, server_id: &str) -> Result<()> {
     let running = running(engine, scanner.host, server_id).await?;
     if !running.is_empty() {
+        let _turn = turn(server_id).await;
         scanner.prepare().await?;
     }
     let mut apps = Vec::new();
     for Running { service_id, name, container } in running {
+        let _turn = turn(server_id).await;
         let found = scanner.look(Files::OfContainer(container)).await.unwrap_or_else(|error| {
             ScannedApp { problem: Some(error.public_message()), ..Default::default() }
         });
@@ -240,12 +252,12 @@ pub async fn scan_with(
     server_id: &str,
     stopped: impl Future<Output = ()>,
 ) -> Result<()> {
-    let _one = ONE.lock().await;
     let scanner = Scanner { host, image };
     let result = tokio::select! {
         () = stopped => Err(Error::conflict("It was stopped.")),
         result = scan(engine, &scanner, server_id) => result,
     };
+    let _turn = turn(server_id).await;
     if !area::blocks_deploys(engine.cx.db.read()).await?
         && let Err(error) = scanner.clean_up().await
     {
@@ -259,17 +271,27 @@ pub async fn scan_with(
 /// itself did not work: that never holds a deploy back.
 ///
 /// Costs nothing unless the owner of the install switched it on.
-pub async fn allow(engine: &Engine, host: &dyn Host, image: &str) -> Result<Option<String>> {
+pub async fn allow(
+    engine: &Engine,
+    host: &dyn Host,
+    server_id: &str,
+    image: &str,
+) -> Result<Option<String>> {
     if !area::blocks_deploys(engine.cx.db.read()).await? {
         return Ok(None);
     }
     let scanner = engine.scanner.get().map_or(SCANNER, String::as_str);
-    allow_with(host, scanner, image).await
+    allow_with(host, scanner, server_id, image).await
 }
 
 #[doc(hidden)]
-pub async fn allow_with(host: &dyn Host, scanner: &str, image: &str) -> Result<Option<String>> {
-    let _one = ONE.lock().await;
+pub async fn allow_with(
+    host: &dyn Host,
+    scanner: &str,
+    server_id: &str,
+    image: &str,
+) -> Result<Option<String>> {
+    let _turn = turn(server_id).await;
     let scanner = Scanner { host, image: scanner };
     let found = async {
         scanner.prepare().await?;
@@ -310,6 +332,8 @@ fn refuse_risky(app: &ScannedApp) -> Result<Option<String>> {
 
 #[cfg(test)]
 mod tests {
+    use tokio::time::timeout;
+
     use super::*;
 
     #[test]
@@ -328,6 +352,16 @@ mod tests {
         let ids: Vec<_> = app.worst.iter().map(|hole| hole.id.as_str()).collect();
         assert_eq!(ids, ["CVE-3", "CVE-2", "CVE-1", "CVE-4"]);
         assert_eq!(app.worst[0].fixed_in.as_deref(), Some("1.21, 1.22"));
+    }
+
+    #[tokio::test]
+    async fn a_scan_holds_up_only_its_own_server() {
+        let busy = turn("srv_busy").await;
+        let soon = Duration::from_millis(20);
+        assert!(timeout(soon, turn("srv_busy")).await.is_err());
+        assert!(timeout(soon, turn("srv_other")).await.is_ok());
+        drop(busy);
+        assert!(timeout(soon, turn("srv_busy")).await.is_ok());
     }
 
     #[test]

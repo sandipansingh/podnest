@@ -1,13 +1,15 @@
 //! A program in a container of its own that may read the files of an app's image. It gets no Docker,
 //! no rights over the server and, unless it asks, no network.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 
+use anyhow::anyhow;
 use bollard::{
     Docker,
     models::{ContainerCreateBody, HostConfig, Mount, MountType},
 };
 use podnest_core::{Error, Result};
+use tokio::time::{sleep, timeout};
 
 use super::{
     ExecOutput,
@@ -21,6 +23,7 @@ pub const FILES: &str = "/files";
 pub const KEPT: &str = "/kept";
 /// Marks the volume as Podnest's own, where others have the ID of an environment.
 pub const OWNER: &str = "podnest";
+const PART: &str = "dev.podnest.part";
 const ONE_CPU: i64 = 1_000_000_000;
 const MB: i64 = 1024 * 1024;
 
@@ -36,6 +39,8 @@ pub struct Apart {
     /// The program can read these at `FILES`, and cannot change them. It has no network then.
     pub files: Option<Files>,
     pub memory_mb: u32,
+    /// It is ended after this time.
+    pub limit: Duration,
 }
 
 /// The files of an image. What an app wrote since it started is never in there.
@@ -48,6 +53,11 @@ pub enum Files {
     OfImage(String),
 }
 
+/// Whether a container with these labels is one that this file made.
+pub fn is_apart(labels: Option<&HashMap<String, String>>) -> bool {
+    labels.and_then(|labels| labels.get(PART)).is_some_and(|part| part == "apart")
+}
+
 /// `files` is the ID or the name of an image.
 pub async fn run(docker: &Docker, apart: &Apart, files: Option<String>) -> Result<ExecOutput> {
     let version = docker.client_version();
@@ -58,8 +68,8 @@ pub async fn run(docker: &Docker, apart: &Apart, files: Option<String>) -> Resul
         // Of all networks with internet, only Podnest's own are covered by its firewall.
         ensure_builds(docker).await?;
     }
-    // Left behind by a crash.
-    remove(docker, &apart.name).await;
+    // Left behind by a crash, or by one that was stopped a moment ago.
+    forget(docker, &apart.name).await?;
     let reads = files.is_some();
     let mount = |typ, source, target: &str, read_only| Mount {
         typ: Some(typ),
@@ -78,7 +88,7 @@ pub async fn run(docker: &Docker, apart: &Apart, files: Option<String>) -> Resul
         cmd: Some(apart.command.clone()),
         // A download does not fit in /tmp, which is memory.
         env: (!reads).then(|| vec![format!("TMPDIR={KEPT}")]),
-        labels: Some(HashMap::from([("dev.podnest.part".into(), "apart".into())])),
+        labels: Some(HashMap::from([(PART.into(), "apart".into())])),
         host_config: Some(HostConfig {
             network_mode: Some(if reads { "none" } else { BUILDS }.into()),
             mounts: Some(files.into_iter().chain([kept]).collect()),
@@ -89,16 +99,32 @@ pub async fn run(docker: &Docker, apart: &Apart, files: Option<String>) -> Resul
             pids_limit: Some(256),
             nano_cpus: Some(ONE_CPU),
             cap_drop: Some(vec!["ALL".into()]),
-            // To read what belongs to other users of the image.
-            cap_add: Some(vec!["DAC_READ_SEARCH".into()]),
+            // To read what belongs to other users of the image. Never DAC_READ_SEARCH: that also
+            // opens files of the server that are not mounted.
+            cap_add: reads.then(|| vec!["DAC_OVERRIDE".into()]),
             security_opt: Some(vec!["no-new-privileges".into()]),
             ..Default::default()
         }),
         ..Default::default()
     };
     let helper = Helper { docker: docker.clone(), name: apart.name.clone() };
-    let result = run_to_end(&helper, body).await;
+    let result = timeout(apart.limit, run_to_end(&helper, body)).await.unwrap_or_else(|_| {
+        let seconds = apart.limit.as_secs();
+        Err(Error::conflict(format!("It did not end in {seconds} seconds, so it was stopped.")))
+    });
     // Its volume can be removed only afterwards.
     helper.end().await;
     result
+}
+
+/// Docker answers before a container is gone if somebody else is removing it already.
+async fn forget(docker: &Docker, name: &str) -> Result<()> {
+    for _ in 0..100 {
+        remove(docker, name).await;
+        if docker.inspect_container(name, None).await.is_err() {
+            return Ok(());
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+    Err(anyhow!("{name} cannot be removed").into())
 }

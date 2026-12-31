@@ -116,19 +116,20 @@ impl LocalHost {
             .with_context(|| format!("Docker does not answer at {}", self.socket.display()))?)
     }
 
-    /// Looks a container up and hides it if Podnest did not make it.
-    async fn find(&self, id: &str) -> Result<Option<ContainerInspectResponse>> {
+    async fn inspect(&self, id: &str) -> Result<Option<ContainerInspectResponse>> {
         if id.is_empty() {
             return Ok(None);
         }
         match self.docker().await?.inspect_container(id, None).await {
-            Ok(found) => {
-                let labels = found.config.as_ref().and_then(|config| config.labels.as_ref());
-                Ok(is_managed(labels).then_some(found))
-            }
+            Ok(found) => Ok(Some(found)),
             Err(error) if status(&error) == Some(404) => Ok(None),
             Err(error) => Err(explain(error, "container")),
         }
+    }
+
+    /// Looks a container up and hides it if Podnest did not make it.
+    async fn find(&self, id: &str) -> Result<Option<ContainerInspectResponse>> {
+        Ok(self.inspect(id).await?.filter(|found| is_managed(labels_of(found))))
     }
 
     async fn run_command(&self, id: &str, command: &[String], input: bool) -> Result<Running> {
@@ -331,7 +332,9 @@ impl Host for LocalHost {
     }
 
     async fn remove(&self, id: &str) -> Result<()> {
-        let Some(id) = self.find(id).await?.and_then(|found| found.id) else { return Ok(()) };
+        let ours = |found: &_| is_managed(labels_of(found)) || apart::is_apart(labels_of(found));
+        let found = self.inspect(id).await?.filter(ours);
+        let Some(id) = found.and_then(|found| found.id) else { return Ok(()) };
         // `v` removes only volumes without a name, which nobody could find again.
         let options = RemoveContainerOptionsBuilder::default().force(true).v(true).build();
         match self.docker().await?.remove_container(&id, Some(options)).await {
@@ -627,6 +630,10 @@ fn labels(environment_id: &str) -> HashMap<String, String> {
         (MANAGED.to_owned(), "true".to_owned()),
         (ENVIRONMENT.to_owned(), environment_id.to_owned()),
     ])
+}
+
+fn labels_of(found: &ContainerInspectResponse) -> Option<&HashMap<String, String>> {
+    found.config.as_ref()?.labels.as_ref()
 }
 
 fn is_managed(labels: Option<&HashMap<String, String>>) -> bool {
