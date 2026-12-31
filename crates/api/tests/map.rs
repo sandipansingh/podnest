@@ -116,6 +116,8 @@ async fn the_map_shows_services_domains_and_who_uses_whom() {
         });
         shop.env(&app, secret).await;
         shop.env(&app, json!({ "name": "PGHOST", "value": "shop-db", "secret": false })).await;
+        let from = json!({ "database_id": database, "part": "password" });
+        shop.env(&app, json!({ "name": "PGPASSWORD", "database": from })).await;
         shop.domain(&app, "shop.example.com", "/").await;
 
         let reply = shop.web.call(&shop.owner, &shop.line(), Value::Null).await;
@@ -133,7 +135,7 @@ async fn the_map_shows_services_domains_and_who_uses_whom() {
         );
         assert_eq!(
             map["links"],
-            json!([{ "from": app, "to": database, "env_vars": ["DATABASE_URL", "PGHOST"] }])
+            json!([{ "from": app, "to": database, "env_vars": ["DATABASE_URL", "PGHOST", "PGPASSWORD"] }])
         );
         assert_eq!(map["domains"][0]["service_id"], *app);
         assert_eq!(map["domains"][0]["host"], "shop.example.com");
