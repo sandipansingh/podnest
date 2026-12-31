@@ -90,6 +90,17 @@ test('the commands of a build can be changed and taken away', () => {
   })
 })
 
+test('a folder of files can be a single-page app', () => {
+  const files = { ...form, method: 'static', build: 'dist' }
+  const build = { method: 'static', dir: 'dist' }
+  expect(editOf(app, files)).toEqual({ settings: { build } })
+  const single = { build: { ...build, single_page: true } }
+  expect(editOf(app, { ...files, single_page: 'on' })).toEqual({ settings: single })
+  const saved = { ...app, settings: { ...(app.settings as object), ...single } }
+  expect(editOf(saved, { ...files, single_page: 'on' })).toBeUndefined()
+  expect(editOf(saved, files)).toEqual({ settings: { build } })
+})
+
 test('GitHub can build it', () => {
   expect(editOf(app, { ...form, build_on: 'github' })).toEqual({ settings: { build_on: 'github' } })
 })

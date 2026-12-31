@@ -221,12 +221,13 @@ fn script(
     let (method, path) = match &settings.build {
         BuildMethod::Auto => ("auto", ""),
         BuildMethod::Dockerfile { path } => ("dockerfile", path.as_str()),
-        BuildMethod::Static { dir } => ("static", dir.as_str()),
+        BuildMethod::Static { dir, .. } => ("static", dir.as_str()),
         BuildMethod::Railpack => ("railpack", ""),
         BuildMethod::Nixpacks | BuildMethod::Heroku | BuildMethod::Paketo => {
             return Err(Error::conflict("Nixpacks and buildpacks work only on this server."));
         }
     };
+    let single_page = matches!(settings.build, BuildMethod::Static { single_page: true, .. });
     let mut script = String::new();
     for (name, value) in [
         ("commit", commit),
@@ -238,7 +239,7 @@ fn script(
         ("railpack", railpack),
         ("buildkit", BUILDKIT_IMAGE),
         ("static_dockerfile", STATIC_DOCKERFILE),
-        ("static_caddyfile", &static_caddyfile(false)),
+        ("static_caddyfile", &static_caddyfile(single_page)),
     ] {
         script += &format!("{name}={}\n", quote(value));
     }

@@ -50,7 +50,7 @@ export function settingsOf(form: Form) {
   const base_images = baseImagesOf(form)
   return {
     ...(base_images && { base_images }),
-    build: buildOf(form.method ?? 'auto', form.build ?? ''),
+    build: buildOf(form),
     build_on: form.build_on === 'github' ? 'github' : 'server',
     install_command: form.install_command || null,
     build_command: form.build_command || null,
@@ -90,9 +90,11 @@ const linesOf = (text: string) =>
     .map((line) => line.trim())
     .filter((line) => line !== '')
 
-export function buildOf(method: string, path: string): BuildMethod {
+function buildOf({ method, build: path = '', single_page }: Form): BuildMethod {
   if (method === 'dockerfile') return { method, path }
-  if (method === 'static') return { method, dir: path }
+  if (method === 'static') {
+    return { method, dir: path, ...(single_page && { single_page: true }) }
+  }
   const plain = ['railpack', 'nixpacks', 'heroku', 'paketo'] as const
   return { method: plain.find((name) => name === method) ?? 'auto' }
 }

@@ -625,7 +625,7 @@ fn method(method: &BuildMethod) -> Method {
     match method.clone() {
         BuildMethod::Auto => Method::Auto,
         BuildMethod::Dockerfile { path } => Method::Dockerfile { path },
-        BuildMethod::Static { dir } => Method::Static { dir },
+        BuildMethod::Static { dir, single_page } => Method::Static { dir, single_page },
         BuildMethod::Railpack => Method::Railpack,
         BuildMethod::Nixpacks => Method::Nixpacks,
         BuildMethod::Heroku => Method::Heroku,

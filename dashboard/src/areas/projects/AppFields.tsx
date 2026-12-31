@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { AppSettings, SourceSpec } from '../../api/schema'
 import { Field } from '../../ui'
-import { Select, TextArea } from '../../ui/fields'
+import { Check, Select, TextArea } from '../../ui/fields'
 import { FieldGroup } from './parts'
 import { BaseImages } from './RegistryChoice'
 import { SaveDatabase } from './SaveDatabase'
@@ -164,14 +164,22 @@ function Build({ settings, error }: { settings: Partial<AppSettings>; error: unk
         />
       )}
       {method === 'static' && (
-        <Field
-          key="static"
-          label="Folder with the files"
-          name="build"
-          required
-          defaultValue={(build.method === method && path) || 'dist'}
-          error={error}
-        />
+        <>
+          <Field
+            key="static"
+            label="Folder with the files"
+            name="build"
+            required
+            defaultValue={(build.method === method && path) || 'dist'}
+            error={error}
+          />
+          <Check
+            name="single_page"
+            defaultChecked={build.method === 'static' && (build.single_page ?? false)}
+            label="Single-page app"
+            hint="Pages without a file of their own, such as /about, open index.html instead of an error."
+          />
+        </>
       )}
       {['auto', 'railpack', 'nixpacks'].includes(method) && (
         <>

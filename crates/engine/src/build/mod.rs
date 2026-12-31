@@ -55,6 +55,8 @@ pub enum Method {
     /// Serves a folder of finished files.
     Static {
         dir: String,
+        /// Shows `index.html` for every address without a file.
+        single_page: bool,
     },
     Railpack,
     Nixpacks,
@@ -249,7 +251,9 @@ impl Builder {
             Method::Auto if root.join(dockerfile::DEFAULT).exists() => {
                 Some(dockerfile::recipe(root, dockerfile::DEFAULT)?)
             }
-            Method::Static { dir } => Some(static_site::recipe(root, dir)?),
+            Method::Static { dir, single_page } => {
+                Some(static_site::recipe(root, dir, *single_page)?)
+            }
             _ => None,
         };
         log.say("Preparing the build").await;

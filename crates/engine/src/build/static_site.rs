@@ -27,8 +27,10 @@ const CADDYFILE: &str = r#"
 		path */.*
 		not path /.well-known/*
 	}
-	error @hidden 404
-	try_files {path} {path}.html
+	route {
+		error @hidden 404
+		try_files {path} {path}.html
+	}
 	file_server
 	handle_errors {
 		@page file /{err.status_code}.html
@@ -52,14 +54,14 @@ pub fn caddyfile(single_page: bool) -> String {
     if single_page { CADDYFILE.replace(files, &all) } else { CADDYFILE.to_owned() }
 }
 
-pub fn recipe(root: &Path, dir: &str) -> Result<Recipe> {
+pub fn recipe(root: &Path, dir: &str, single_page: bool) -> Result<Recipe> {
     Ok(Recipe {
         context: source::folder(root, dir)?,
         extra: vec![
             ("Dockerfile".into(), DOCKERFILE.into()),
             // Takes the place of the app's own, which often leaves out the finished files.
             ("Dockerfile.dockerignore".into(), b".git\n.env*\n".to_vec()),
-            ("Caddyfile".into(), caddyfile(false).into_bytes()),
+            ("Caddyfile".into(), caddyfile(single_page).into_bytes()),
         ],
         args: vec![
             "--frontend=dockerfile.v0".into(),

@@ -436,6 +436,23 @@ fn github_builds_a_folder_of_files() {
 }
 
 #[test]
+fn github_builds_a_single_page_app() {
+    run(async {
+        let world = world().await;
+        let shop = Shop::new(&world, "github").await;
+        let github = GitHub::start(&shop).await;
+        let build = json!({ "method": "static", "dir": "public", "single_page": true });
+        shop.app.set("build", build).await;
+        let commit = shop.app.push(&[("public/index.html", "one page")]);
+        pushed(&shop, &commit).await;
+        let (worked, output) = github.work(&shop, &github.started()[0]).await;
+        assert!(worked, "{output}");
+        world.finish().await;
+        shop.shows("/about", "one page").await;
+    });
+}
+
+#[test]
 fn github_builds_with_a_patch_and_the_settings_in_the_repository() {
     run(async {
         let world = world().await;

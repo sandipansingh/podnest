@@ -102,6 +102,10 @@ pub enum BuildMethod {
     /// Serves a folder of finished files.
     Static {
         dir: String,
+        /// Shows `index.html` for every address without a file, for apps whose program in the
+        /// browser knows the pages.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        single_page: bool,
     },
     Railpack,
     Nixpacks,
@@ -214,7 +218,9 @@ impl AppSettings {
         if let Some(dir) = &self.output_dir {
             super::source::inside("output_dir", dir)?;
         }
-        if let BuildMethod::Dockerfile { path } | BuildMethod::Static { dir: path } = &self.build {
+        if let BuildMethod::Dockerfile { path } | BuildMethod::Static { dir: path, .. } =
+            &self.build
+        {
             super::source::inside("build", path)?;
         }
         if self.build_on == BuildPlace::Github && self.build.only_here() {

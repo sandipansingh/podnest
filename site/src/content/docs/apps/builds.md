@@ -30,6 +30,10 @@ Railpack and Nixpacks find the commands by themselves. To use others, fill in:
 - The commands are shown in the build log, so do not write secrets in them. They can use env vars.
 - An env var such as `RAILPACK_BUILD_CMD` or `NIXPACKS_BUILD_CMD` goes before the field.
 
+**Finished files, without a build** answers 404 for a page without a file. For a single-page app
+(such as React or Vue with a router), switch on **Single-page app**: such pages then open
+`index.html`.
+
 For a repository with several apps, set **Folder of the app**, such as `apps/web`.
 
 ## Nixpacks, Heroku and Paketo

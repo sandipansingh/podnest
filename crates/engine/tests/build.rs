@@ -345,7 +345,8 @@ fn builds_an_uploaded_folder() {
 fn builds_a_static_site() {
     run(async {
         let bench = Bench::shared();
-        let request = bench.request(&app(""), Method::Static { dir: "static".into() });
+        let files = |single_page| Method::Static { dir: "static".into(), single_page };
+        let request = bench.request(&app(""), files(false));
         let built = bench.build_ok(&request).await;
         assert_eq!(built.port, Some(8080));
         // Any port works, because the service may set its own.
@@ -356,6 +357,16 @@ fn builds_a_static_site() {
             let answer = site.get(hidden).await.unwrap();
             assert!(answer.starts_with("HTTP/1.0 404"), "{hidden}: {answer}");
         }
+
+        let request = bench.request(&app(""), files(true));
+        bench.build_ok(&request).await;
+        let site = Site::start(&request.image, 9000);
+        assert!(site.wait().await.ends_with("hello\n"));
+        for (page, text) in [("/about", "about\n"), ("/users/7", "hello\n")] {
+            let answer = site.get(page).await.unwrap();
+            assert!(answer.starts_with("HTTP/1.0 200") && answer.ends_with(text), "{answer}");
+        }
+        assert!(site.get("/.env").await.unwrap().starts_with("HTTP/1.0 404"));
     });
 }
 
@@ -1199,7 +1210,11 @@ fn what_cannot_be_built_is_refused_before_it_starts() {
         let outside = "outside the repository";
         assert!(ask(|r| r.root_dir = "../..".into()).await.contains(outside));
         assert!(ask(|r| r.root_dir = "out".into()).await.contains(outside));
-        assert!(ask(|r| r.method = Method::Static { dir: "out".into() }).await.contains(outside));
+        assert!(
+            ask(|r| r.method = Method::Static { dir: "out".into(), single_page: false })
+                .await
+                .contains(outside)
+        );
         assert!(ask(|r| r.root_dir = "shop".into()).await.contains("\"shop\""));
         let missing = |r: &mut BuildRequest| {
             r.method = Method::Dockerfile { path: "deploy/Dockerfile".into() }
