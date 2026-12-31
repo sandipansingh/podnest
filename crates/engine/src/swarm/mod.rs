@@ -22,6 +22,7 @@ mod let_in;
 mod look;
 mod network;
 mod spec;
+mod tries;
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},

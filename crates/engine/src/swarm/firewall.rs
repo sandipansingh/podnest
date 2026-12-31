@@ -5,8 +5,9 @@
 use std::{collections::HashSet, sync::Mutex, time::Duration};
 
 use podnest_actions::areas::swarm as saved;
-use podnest_core::Result;
+use podnest_core::{Error, Result};
 
+use super::tries::{self, What::Guard};
 use crate::{Engine, server_safety::Shell};
 
 const LIMIT: Duration = Duration::from_secs(30);
@@ -40,28 +41,47 @@ static RULES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub(super) async fn ensure(engine: &Engine, server_id: &str, is_deploy: bool) -> Result<bool> {
     let _rules = RULES.lock().await;
     let shell = shell(engine, server_id).await?;
-    let is_here = matches!(shell, Shell::Here(_));
-    let known = || {
+    // There, a look is cheap, and what is right again must count at once.
+    if matches!(shell, Shell::There(_)) {
+        return check(&shell, server_id).await;
+    }
+    let known = {
         let checked = CHECKED_HERE.lock().unwrap_or_else(|broken| broken.into_inner());
         checked.as_ref().is_some_and(|all| all.contains(server_id))
     };
-    if is_here && !is_deploy && known() {
+    if !is_deploy && known {
         return Ok(true);
     }
+    if !is_deploy && !tries::may_try(Guard, server_id) {
+        // Not "wrong", which would take away what runs.
+        return Err(Error::conflict(
+            "Podnest's firewall could not be checked on its own server. It is tried again later.",
+        ));
+    }
+    let result = check(&shell, server_id).await;
+    let is_right = matches!(result, Ok(true));
+    tries::remember(Guard, server_id, is_right);
+    let mut checked = CHECKED_HERE.lock().unwrap_or_else(|broken| broken.into_inner());
+    let checked = checked.get_or_insert_default();
+    if is_right {
+        checked.insert(server_id.to_owned());
+    } else {
+        checked.remove(server_id);
+    }
+    result
+}
+
+async fn check(shell: &Shell, server_id: &str) -> Result<bool> {
     let is_right = |said: &str| said.trim() == "right";
     // Almost always it is right already, and then nothing is changed.
-    if !is_right(&shell.run(CHECK, LIMIT).await?) {
-        let said = shell.run(&format!("{ON}{CHECK}"), LIMIT).await?;
-        if !is_right(&said) {
-            tracing::error!("the firewall for a Swarm on {server_id}: {}", said.trim());
-            return Ok(false);
-        }
+    if is_right(&shell.run(CHECK, LIMIT).await?) {
+        return Ok(true);
     }
-    if is_here {
-        let mut checked = CHECKED_HERE.lock().unwrap_or_else(|broken| broken.into_inner());
-        checked.get_or_insert_default().insert(server_id.to_owned());
+    let said = shell.run(&format!("{ON}{CHECK}"), LIMIT).await?;
+    if !is_right(&said) {
+        tracing::error!("the firewall for a Swarm on {server_id}: {}", said.trim());
     }
-    Ok(true)
+    Ok(is_right(&said))
 }
 
 /// Other stacks on the Swarm are left alone again. Does nothing while a project of Podnest is, or
