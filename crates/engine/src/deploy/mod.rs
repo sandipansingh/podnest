@@ -420,9 +420,22 @@ pub(crate) async fn start(
     row: &deploys::Model,
     _held: &OwnedMutexGuard<()>,
 ) -> Result<()> {
+    run(engine, found, spec(engine, found, row).await?).await
+}
+
+/// The same for a copy on one more server. It needs no lock, because it has no files that somebody
+/// could be copying.
+pub(crate) async fn start_copy(engine: &Engine, found: &Found, row: &deploys::Model) -> Result<()> {
+    let spec = spec(engine, found, row).await?;
+    if !spec.mounts.is_empty() {
+        return Err(Error::conflict("An app with volumes can only run on one server."));
+    }
+    run(engine, found, spec).await
+}
+
+async fn run(engine: &Engine, found: &Found, mut spec: ContainerSpec) -> Result<()> {
     let server = &found.service.server_id;
     let host = engine.host(server).await?;
-    let mut spec = spec(engine, found, row).await?;
     spec.extras.gpus = gpu::cards(engine, &*host, found).await?;
     network::ensure(&engine.cx.db, &*host, &spec.environment_id).await?;
     engine.caddy(server).await?.join(&spec.environment_id).await?;

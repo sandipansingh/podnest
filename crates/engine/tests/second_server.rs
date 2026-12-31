@@ -40,7 +40,7 @@ use podnest_db::{
     values::Json,
 };
 use podnest_engine::{
-    Engine,
+    Engine, compose,
     databases::tunnel,
     host::Host,
     monitoring::Hosts,
@@ -762,7 +762,18 @@ fn an_app_moves_with_its_volumes_and_back() {
         assert_eq!(app.visit("/").await.1, "version two");
         docker(&["rm", "-f", &other]);
 
-        moved(&world, &app.id, &second.id).await.unwrap();
+        // A backup copies its files, and must find the app where it was until that is over.
+        let copying = compose::lock(&app.id).await;
+        let backup = async {
+            while images_there(&app).is_empty() {
+                sleep(Duration::from_millis(200)).await;
+            }
+            sleep(Duration::from_secs(3)).await;
+            assert_eq!(runs(&two), Some(true));
+            drop(copying);
+        };
+        let (done, ()) = tokio::join!(moved(&world, &app.id, &second.id), backup);
+        done.unwrap();
         assert_eq!(second.visit("shop.example.com"), "version two");
         assert_eq!(over("c").trim(), "a\nb\nc");
         repair(&world.engine).await.unwrap();

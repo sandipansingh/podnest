@@ -255,7 +255,7 @@ async fn copy(
             refuse_while_going_back(engine.cx.db.read(), &row.service_id).await?;
             let mut found = found.clone();
             found.service.server_id.clone_from(&server.id);
-            deploy::start(engine, &found, row).await?;
+            deploy::start_copy(engine, &found, row).await?;
         }
         deploy::check::check(&*host, row).await
     }
