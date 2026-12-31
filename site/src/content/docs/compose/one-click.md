@@ -61,6 +61,9 @@ vars you changed yourself are kept. The server needs enough free disk space for 
 There is no going back to an older version by hand, because an old version may not understand data
 that a newer one changed.
 
+After version 0.1.5-preview.4, the **Updates** tab can also
+[tell your team](/docs/apps/image-updates/) when a newer tested version is there.
+
 ## Change it
 
 Change environment variables on the **Env vars** tab. They are used after the next start. The

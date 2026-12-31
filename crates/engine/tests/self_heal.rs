@@ -5,6 +5,7 @@ mod world;
 use std::time::Duration;
 
 use podnest_actions::areas::{
+    app_sleep::set_asleep,
     deploys::StopApp,
     self_heal::{SetSelfHeal, seen},
 };
@@ -41,6 +42,12 @@ async fn minutes(world: &World, count: u32) {
         look(&world.engine).await.unwrap();
         world.finish().await;
     }
+}
+
+async fn sleeps(world: &World, app: &App<'_>, asleep: bool) {
+    let tx = world.cx.db.begin_write().await.unwrap();
+    set_asleep(&tx, &app.id, asleep).await.unwrap();
+    tx.commit().await.unwrap();
 }
 
 async fn restarts(world: &World) -> usize {
@@ -168,6 +175,15 @@ fn an_app_that_is_stopped_or_never_answered_is_left_alone() {
         minutes(&world, 5).await;
         assert_eq!((runs(&live), restarts(&world).await), (Some(false), 0));
         docker(&["start", &live]);
+
+        // It just falls asleep, and hangs meanwhile.
+        sleeps(&world, &app, true).await;
+        hang(&live);
+        minutes(&world, 5).await;
+        assert_eq!(restarts(&world).await, 0);
+        docker(&["kill", "-s", "CONT", &live]);
+        sleeps(&world, &app, false).await;
+        minutes(&world, 1).await;
 
         // A person stops it after a restart was ordered. The person wins.
         hang(&live);

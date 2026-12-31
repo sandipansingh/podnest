@@ -11,6 +11,12 @@ list of known holes. Nothing about your apps leaves the server.
 
 **Experimental**, from version 0.1.5-preview.4. Not tried on a real server.
 
+## A known fault in preview 4
+
+In 0.1.5-preview.4 a check can fail with **The list of known holes could not be downloaded**. It can
+happen on a server with a slow disk, and trying again probably does not help. A fix is being made for
+preview 5.
+
 ## Switch it on
 
 It is off for each server until an owner of the first team switches it on: **Settings**, then

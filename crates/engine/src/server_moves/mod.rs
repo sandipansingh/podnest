@@ -13,7 +13,8 @@ use futures_util::StreamExt;
 use podnest_actions::areas::{
     app_sleep::set_asleep,
     audit::is_newest,
-    deploys::{RUNNING, is_stopped, open_env},
+    deploy_times::{is_deploying, take_along},
+    deploys::{is_stopped, open_env},
     moves::{HANDLER, Left, all_left, is_moving, left, save_left},
     servers::OFFLINE,
     services::Found,
@@ -261,8 +262,7 @@ async fn save(
     let tx = engine.cx.db.begin_write().await?;
     let service = Found::find_active(&*tx, &before.service.id).await?.service;
     let of_service = || deploys::Entity::find().filter(deploys::Column::ServiceId.eq(&service.id));
-    let running = of_service().filter(deploys::Column::State.is_in(RUNNING)).one(&*tx).await?;
-    if running.is_some()
+    if is_deploying(&*tx, &service.id).await?
         || service.live_deploy_id != before.service.live_deploy_id
         || service.server_id != from
     {
@@ -299,6 +299,7 @@ async fn save(
     let service = change.update(&*tx).await?;
     // It was started there.
     set_asleep(&tx, &service.id, false).await?;
+    take_along(&tx, &service.id, to).await?;
     if let Some(back) = back
         && live.is_some_and(|live| live.id != back.deploy_id)
     {

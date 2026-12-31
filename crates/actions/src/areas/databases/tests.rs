@@ -225,7 +225,7 @@ async fn limits_change_and_other_settings_stay() {
     both(|db| async move {
         let shop = Shop::new(db).await;
         shop.run(StopDatabase { id: shop.id.clone() }).await;
-        let limits = Limits { image: None, memory_mb: 2048, cpu_milli: Some(500) };
+        let limits = Limits { memory_mb: 2048, cpu_milli: Some(500), ..Default::default() };
         let change = ChangeDatabase { id: shop.id.clone(), name: "Orders".into(), limits };
         let event = shop.run(change).await.1;
         let (service, ..) = shop.rows().await;
@@ -238,6 +238,49 @@ async fn limits_change_and_other_settings_stay() {
         let (service, ..) = shop.rows().await;
         assert_eq!(service.name, "Shop DB");
         assert_eq!(Settings::read(&service).unwrap().limits, Limits::default());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_program_gets_settings_of_its_own() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let limits = async || Settings::read(&shop.rows().await.0).unwrap().limits;
+        let change = |options: Value| {
+            let limits = Limits::default().with(&[("options".to_owned(), options)].into()).unwrap();
+            ChangeDatabase { id: shop.id.clone(), name: "Shop DB".into(), limits }
+        };
+        let event = shop.run(change(json!({ "max_connections": "300" }))).await.1;
+        assert_eq!(limits().await.options["max_connections"], "300");
+        let (service, database, _) = shop.rows().await;
+        let spec = spec(&service, &database, "vol", Secret::default(), None).unwrap();
+        assert_eq!(spec.options["max_connections"], "300");
+        assert_eq!(
+            limits().await.with(&[("options".to_owned(), Value::Null)].into()).unwrap(),
+            Limits::default()
+        );
+
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let shown = change(json!({ "work_mem": "8MB" })).preview(&tx).await.unwrap();
+        drop(tx);
+        assert_eq!(shown.warnings.len(), 2, "{:?}", shown.warnings);
+        assert!(shown.warnings[1].contains("does not start"));
+
+        for options in [json!({ "port": "1" }), json!({ "primary_conninfo": "x" })] {
+            assert_eq!(field(run(&shop.cx, &shop.team.admin, change(options)).await), "options");
+        }
+        // Such as one that keeps the database from starting.
+        done(shop.undo(&event).await);
+        assert_eq!(limits().await, Limits::default());
+
+        let mut wrong = shop.create("Second");
+        wrong.limits.options = [("hba_file".to_owned(), "/x".to_owned())].into();
+        assert_eq!(field(run(&shop.cx, &shop.team.admin, wrong).await), "options");
+        let mut file = shop.create("File");
+        file.engine = "sqlite".into();
+        file.limits.options = [("cache_size".to_owned(), "1".to_owned())].into();
+        assert_eq!(field(run(&shop.cx, &shop.team.admin, file).await), "options");
     })
     .await;
 }
@@ -547,7 +590,7 @@ async fn a_person_is_told_what_opening_and_restoring_mean() {
 async fn the_limits_of_a_team_hold() {
     both(|db| async move {
         let shop = Shop::new(db).await;
-        let size = |memory_mb, cpu_milli| Limits { image: None, memory_mb, cpu_milli };
+        let size = |memory_mb, cpu_milli| Limits { memory_mb, cpu_milli, ..Default::default() };
         let change =
             |id: &str, limits| ChangeDatabase { id: id.into(), name: "Shop DB".into(), limits };
         shop.run(change(&shop.id, size(600, None))).await;
@@ -843,6 +886,180 @@ async fn no_app_gets_the_folder_while_one_of_them_moves() {
             tx.commit().await.unwrap();
         }
         shop.run(connect()).await;
+    })
+    .await;
+}
+
+impl Shop {
+    /// A place for backups.
+    async fn store(&self) -> String {
+        let tx = self.cx.db.begin_write().await.unwrap();
+        backup_stores::Entity::insert(backup_stores::ActiveModel {
+            id: Set("sto_1".into()),
+            team_id: Set(self.team.id.clone()),
+            name: Set("This server".into()),
+            kind: Set(podnest_db::kinds::StoreKind::Local),
+            settings_sealed: Set("sealed".to_owned().into()),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        "sto_1".into()
+    }
+
+    async fn volumes(&self) -> Vec<volumes::Model> {
+        volumes::Entity::find().all(self.cx.db.read()).await.unwrap()
+    }
+
+    async fn fail(&self, why: &str) {
+        let tx = self.cx.db.begin_write().await.unwrap();
+        let jobs = jobs::Entity::find().all(&*tx).await.unwrap();
+        let mut job = jobs.into_iter().next_back().unwrap().into_active_model();
+        job.state = Set(podnest_db::kinds::JobState::Failed);
+        job.error = Set(Some(why.into()));
+        job.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// What `engine` does at the end of the job.
+    async fn finish(&self) {
+        let jobs = jobs::Entity::find().all(self.cx.db.read()).await.unwrap();
+        let job = jobs.into_iter().rfind(|job| job.payload.0["handler"] == UPGRADE).unwrap();
+        let upgrade: Upgrade = serde_json::from_value(job.payload.0.clone()).unwrap();
+        let tx = self.cx.db.begin_write().await.unwrap();
+        upgrade.save_volume(&self.cx, &tx).await.unwrap();
+        upgrade.finish(&self.cx, &tx).await.unwrap();
+        let mut job = job.into_active_model();
+        job.state = Set(podnest_db::kinds::JobState::Done);
+        job.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_newer_version_leaves_a_way_back() {
+    both(|db| async move {
+        let mut shop = Shop::new(db).await;
+        let [old, other_db] = ["Old", "Second"].map(|name| {
+            let mut new = shop.create(name);
+            new.version = Some("16".into());
+            new
+        });
+        let other_db = shop.run(other_db).await.0.id;
+        shop.id = shop.run(old).await.0.id;
+        let id = shop.id.clone();
+        let store = shop.store().await;
+        let to = |version: &str| UpgradeDatabase::new(&*id, version, None, &*store);
+        let row = async || {
+            let mut all = databases::Entity::find().all(shop.cx.db.read()).await.unwrap();
+            all.retain(|row| row.service_id == id);
+            all.remove(0)
+        };
+        let used = async || {
+            let service = services::Entity::find_by_id(&*id).one(shop.cx.db.read()).await.unwrap();
+            volume_in_use(shop.cx.db.read(), &service.unwrap()).await.unwrap().id
+        };
+        let first = used().await;
+
+        for (version, field_name) in [("15", "version"), ("latest", "version")] {
+            assert_eq!(field(run(&shop.cx, &shop.team.admin, to(version)).await), field_name);
+        }
+        let same = run(&shop.cx, &shop.team.admin, to("16")).await;
+        assert_eq!(same.unwrap_err().code(), "conflict");
+        let member = run(&shop.cx, &shop.team.member, to("17")).await;
+        assert_eq!(member.unwrap_err().code(), "forbidden");
+        let nowhere = UpgradeDatabase::new(&*id, "17", None, "sto_other");
+        assert_eq!(field(run(&shop.cx, &shop.team.admin, nowhere).await), "store_id");
+
+        let event = shop.run(to("17")).await.1;
+        // Nothing counts before engine is done, and there is nothing to undo yet.
+        assert_eq!((row().await.version.as_str(), used().await), ("16", first.clone()));
+        assert_eq!(shop.undo(&event).await.unwrap_err().code(), "conflict");
+        let twice = run(&shop.cx, &shop.team.admin, to("18")).await;
+        assert_eq!(twice.unwrap_err().code(), "conflict");
+        // One at a time for a team, because it can take hours and others need the server too.
+        let next = UpgradeDatabase::new(other_db, "17", None, &*store);
+        let error = run(&shop.cx, &shop.team.admin, next).await.unwrap_err();
+        assert!(error.public_message().contains("Another database"), "{error}");
+        let backups = backups::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        assert_eq!(backups.len(), 1);
+        assert!(backups[0].expires_at.is_some());
+
+        // It still runs, and if the update fails, it goes on.
+        let shown = async || {
+            let service = services::Entity::find_by_id(&*id).one(shop.cx.db.read()).await.unwrap();
+            let mut all = overviews(shop.cx.db.read(), &[&service.unwrap()]).await.unwrap();
+            let one = all.remove(&id).unwrap();
+            (one.state, one.problem)
+        };
+        assert_eq!(shown().await, (State::Updating, None));
+        shop.fail("It did not work.").await;
+        assert_eq!(shown().await, (State::Running, Some("It did not work.".into())));
+
+        shop.finish().await;
+        let second = used().await;
+        assert_ne!(second, first);
+        assert_eq!(row().await.version, "17");
+        assert_eq!(row().await.next_password_sealed, None);
+        let service = async || {
+            let service = services::Entity::find_by_id(&*id).one(shop.cx.db.read()).await.unwrap();
+            service.unwrap()
+        };
+        let back = way_back(shop.cx.db.read(), &service().await).await.unwrap().unwrap();
+        assert_eq!((back.volume_id.as_str(), back.version.as_str()), (&*first, "16"));
+
+        // The old volume knows only the password from before.
+        let old_password = row().await.password_sealed;
+        shop.run(SetPassword::new(&*id, None).unwrap()).await;
+        let new_password = row().await.next_password_sealed;
+        // A restore that runs would put its data into the other volume.
+        let restore = NewJob {
+            kind: JobKind::Restore,
+            payload: json!({ "handler": "test" }),
+            server_id: service().await.server_id,
+            group_key: Some(id.clone()),
+            run_at_ms: 0,
+        };
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let restore = queue::enqueue(&tx, restore).await.unwrap();
+        tx.commit().await.unwrap();
+        let back = GoBackToVersion { id: id.clone(), volume_id: first.clone() };
+        let error = run(&shop.cx, &shop.team.admin, back).await.unwrap_err();
+        assert!(error.public_message().contains("is restored"), "{error}");
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        jobs::Entity::delete_by_id(restore).exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let event = shop.run(GoBackToVersion { id: id.clone(), volume_id: first.clone() }).await.1;
+        assert_eq!((row().await.version.as_str(), used().await), ("16", first.clone()));
+        assert_eq!(row().await.password_sealed, old_password);
+        assert_eq!(row().await.next_password_sealed, new_password);
+        let last = jobs::Entity::find().all(shop.cx.db.read()).await.unwrap().pop().unwrap();
+        assert_eq!(last.payload.0["handler"], APPLY);
+
+        // And forward again.
+        done(shop.undo(&event).await);
+        assert_eq!((row().await.version.as_str(), used().await), ("17", second.clone()));
+        assert_eq!(row().await.next_password_sealed, new_password);
+
+        // In and out of the bin, the volume from before the update stays behind.
+        shop.run(DeleteDatabase { id: id.clone() }).await;
+        assert_eq!(used().await, second);
+        shop.run(RestoreDatabase { id: id.clone() }).await;
+        assert_eq!(used().await, second);
+        let in_bin = shop.volumes().await.into_iter().find(|row| row.id == first).unwrap();
+        assert!(in_bin.deleted_at.is_some());
+
+        // The bin itself cannot bring it back beside the one in use.
+        let restore = crate::areas::volumes::RestoreVolume { id: first.clone() };
+        let error = run(&shop.cx, &shop.team.admin, restore).await.unwrap_err();
+        assert_eq!(error.code(), "conflict");
+        // Another database gets nothing of it.
+        let other = shop.run(shop.create("Other")).await.0.id;
+        let steal = GoBackToVersion { id: other, volume_id: first };
+        let error = run(&shop.cx, &shop.team.admin, steal).await.unwrap_err();
+        assert_eq!(error.code(), "conflict");
     })
     .await;
 }

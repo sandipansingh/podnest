@@ -6,6 +6,7 @@ automod::dir!("src/databases");
 crate::integration!(Databases, DatabaseEngine);
 
 pub use inside::Inside;
+pub use options::{Options, Rules};
 
 /// Describes how to run and look after one kind of database. It starts nothing itself.
 ///
@@ -41,7 +42,13 @@ pub trait DatabaseEngine: Send + Sync {
     /// Whether apps can connect with TLS when `DbSpec::tls` is set.
     fn supports_tls(&self) -> bool;
 
-    /// The container to start. The caller may still change it, such as its image or labels.
+    /// Which settings of its program a person may change with `DbSpec::options`. Empty if none.
+    fn rules(&self) -> Option<Rules> {
+        None
+    }
+
+    /// The container to start. It gives `db.options` to the program, which the caller has checked
+    /// with `rules`. The caller may still change it, such as its image or labels.
     ///
     /// If `db.tls` is set, connections with TLS work and plain ones of apps in the same environment still
     /// do too. Pass the
@@ -86,6 +93,12 @@ pub trait DatabaseEngine: Send + Sync {
         None
     }
 
+    /// Prints what the server holds that `dump` leaves out, one thing on each line, such as `the
+    /// database "old"`. A copy of the data alone would lose it. Empty if there cannot be anything.
+    fn left_out(&self, _db: &DbSpec) -> Option<ContainerCommand> {
+        None
+    }
+
     /// Changes the password from `db.password` to `new`.
     fn set_password(&self, db: &DbSpec, new: &Secret) -> ContainerCommand;
 
@@ -112,6 +125,8 @@ pub struct DbSpec {
     pub cpu_milli: Option<u64>,
     /// Empty means only plain connections.
     pub tls: Option<Tls>,
+    /// Settings of the database's program that differ from what is usual.
+    pub options: Options,
 }
 
 /// A certificate for a database, as PEM.
@@ -123,6 +138,10 @@ pub struct Tls {
 }
 
 /// A database for the tests of all engines. Its password breaks careless quoting.
+/// How many seconds a command waits for a table that an app has locked. Then the database says what is
+/// wrong, before `engine` gives up without knowing why.
+const LOCK_LIMIT: &str = "600";
+
 #[cfg(test)]
 pub(crate) fn sample(version: &str) -> DbSpec {
     DbSpec {
@@ -136,6 +155,7 @@ pub(crate) fn sample(version: &str) -> DbSpec {
         memory_mb: 512,
         cpu_milli: None,
         tls: None,
+        options: Options::new(),
     }
 }
 
@@ -167,10 +187,118 @@ pub(crate) fn exec(
     child.wait_with_output().unwrap()
 }
 
+/// The same command with 2 seconds in place of `LOCK_LIMIT`, so that a test sees its end.
+#[cfg(test)]
+pub(crate) fn soon(command: ContainerCommand) -> ContainerCommand {
+    assert!(command.env.contains_key("LOCK_LIMIT"));
+    command.env("LOCK_LIMIT", "2")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::providers;
+
+    /// Where a database listens, keeps its data and who may log in stay as Podnest set them.
+    #[test]
+    fn no_kind_lets_go_of_what_podnest_needs() {
+        let kept: [(&str, &[&str]); 9] = [
+            ("postgres", &["port", "Data_Directory", "hba_file", "ssl", "primary_conninfo"]),
+            ("mysql", &["port", "bind-address", "datadir", "init-file", "loose-skip-grant", "ssl"]),
+            ("mariadb", &["port", "bind_address", "datadi", "skip-grant-tables", "ssl-key"]),
+            ("redis", &["port", "bind", "dir", "requirepass", "user", "include", "appendonly"]),
+            ("valkey", &["port", "tls-port", "aclfile", "rename-command", "loadmodule"]),
+            ("keydb", &["port", "protected-mode", "masterauth"]),
+            ("dragonfly", &["port", "noversion_check", "requirepass", "dir", "flagfile"]),
+            ("mongodb", &["net.port", "security.authorization", "storage.dbPath"]),
+            ("clickhouse", &["tcp_port", "path", "users.default.password", "listen_host"]),
+        ];
+        for (id, names) in kept {
+            let rules = crate::open::<dyn DatabaseEngine>(id, Default::default()).unwrap().rules();
+            let check = |name: &str| {
+                rules.as_ref().unwrap().check(&[(name.to_owned(), "1".to_owned())].into())
+            };
+            for name in names {
+                assert!(check(name).is_err(), "{id} {name}");
+            }
+            check("max_things").unwrap();
+        }
+    }
+
+    /// They would be lost with the next new container.
+    #[test]
+    fn no_kind_puts_files_outside_of_its_volume() {
+        let places: [(&str, &[&str]); 6] = [
+            (
+                "mysql",
+                &[
+                    "innodb_data_home_dir",
+                    "innodb-data-home",
+                    "innodb_data_file_path",
+                    "innodb_undo_directory",
+                    "loose_innodb_undo_d",
+                    "innodb_log_group_home_dir",
+                    "innodb_doublewrite_dir",
+                    "innodb_directories",
+                    "innodb_redo_log_archive_dirs",
+                    "replica_load_tmpdir",
+                    "relay_log",
+                    "log_bin_index",
+                    "slow_query_log_file",
+                    "slow_query_log_f",
+                    "loose_general_log_file",
+                ],
+            ),
+            (
+                "mariadb",
+                &[
+                    "aria_log_dir_path",
+                    "aria-log-d",
+                    "innodb_undo_directory",
+                    "log_basename",
+                    "log_slow_query_file",
+                    "wsrep_provider",
+                ],
+            ),
+            ("postgres", &["data_directory", "log_directory", "stats_temp_directory"]),
+            ("keydb", &["storage-provider", "dir", "db-s3-object"]),
+            ("mongodb", &["storage.dbPath", "systemLog.path"]),
+            (
+                "clickhouse",
+                &["access_control_path", "tmp_path", "format_schema_path", "merge_tree.disk"],
+            ),
+        ];
+        for (id, names) in places {
+            let rules = crate::open::<dyn DatabaseEngine>(id, Default::default()).unwrap().rules();
+            for name in names {
+                let options = [((*name).to_owned(), "/tmp".to_owned())].into();
+                assert!(rules.as_ref().unwrap().check(&options).is_err(), "{id} {name}");
+            }
+            for name in ["search_path", "innodb_log_file_size", "storage.directoryPerDB"] {
+                let options = [(name.to_owned(), "1".to_owned())].into();
+                rules.as_ref().unwrap().check(&options).unwrap();
+            }
+        }
+    }
+
+    /// They are also the beginnings of names that are refused.
+    #[test]
+    fn slow_queries_can_be_written_down() {
+        let names = [
+            "slow_query_log",
+            "slow-query-log",
+            "general_log",
+            "log_slow_query",
+            "innodb_doublewrite",
+        ];
+        for id in ["mysql", "mariadb"] {
+            let rules = crate::open::<dyn DatabaseEngine>(id, Default::default()).unwrap().rules();
+            for name in names {
+                let options = [(name.to_owned(), "1".to_owned())].into();
+                rules.as_ref().unwrap().check(&options).unwrap();
+            }
+        }
+    }
 
     /// Everyone on the server can read the arguments of a program.
     #[test]
