@@ -19,8 +19,8 @@ use bollard::{
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ImportImageOptions,
         InspectImageOptions, InspectNetworkOptions, ListContainersOptionsBuilder,
-        LogsOptionsBuilder, RemoveContainerOptionsBuilder, RemoveImageOptions, RemoveVolumeOptions,
-        StatsOptionsBuilder, StopContainerOptionsBuilder,
+        ListVolumesOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
+        RemoveImageOptions, RemoveVolumeOptions, StatsOptionsBuilder, StopContainerOptionsBuilder,
     },
 };
 use futures_util::{StreamExt, TryStreamExt, stream, stream::BoxStream};
@@ -29,8 +29,8 @@ use tokio::sync::OnceCell;
 use tokio_util::io::ReaderStream;
 
 use super::{
-    BoxRead, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Host, MANAGED,
-    ServerUsage, beside,
+    BoxRead, CHECK, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Host,
+    MANAGED, ServerUsage, beside,
     check::{check, check_labels},
     exec::Running,
     logs::Lines,
@@ -143,13 +143,17 @@ impl LocalHost {
         Ok((state.id, state.name))
     }
 
-    async fn ensure_volume(&self, name: &str, environment_id: &str) -> Result<()> {
+    async fn ensure_volume(&self, name: &str, spec: &ContainerSpec) -> Result<()> {
+        let environment_id = &spec.environment_id;
+        let mut labels = labels(environment_id);
+        let check = spec.labels.get(CHECK).map(|id| (CHECK.to_owned(), id.clone()));
+        labels.extend(check);
         let docker = self.docker().await?;
         // Returns the existing volume if there is one.
         let volume = docker
             .create_volume(VolumeCreateRequest {
                 name: Some(name.to_owned()),
-                labels: Some(labels(environment_id)),
+                labels: Some(labels),
                 ..Default::default()
             })
             .await
@@ -222,10 +226,12 @@ impl Host for LocalHost {
         let docker = self.docker().await?;
         let network = network_name(&spec.environment_id);
         // Docker's own message would only come after the container is made.
-        docker
-            .inspect_network(&network, None::<InspectNetworkOptions>)
-            .await
-            .map_err(|error| explain(error, "environment's network"))?;
+        if !spec.offline {
+            docker
+                .inspect_network(&network, None::<InspectNetworkOptions>)
+                .await
+                .map_err(|error| explain(error, "environment's network"))?;
+        }
         let image = docker
             .inspect_image(&spec.image, None::<InspectImageOptions>)
             .await
@@ -235,7 +241,7 @@ impl Host for LocalHost {
         // Podnest's own labels win, so that nobody can hide a container from it.
         all_labels.extend(labels(&spec.environment_id));
         for mount in spec.mounts.iter().filter(|mount| !mount.source.starts_with('/')) {
-            self.ensure_volume(&mount.source, &spec.environment_id).await?;
+            self.ensure_volume(&mount.source, spec).await?;
         }
 
         let options = CreateContainerOptionsBuilder::default().name(&spec.name).build();
@@ -442,6 +448,14 @@ impl Host for LocalHost {
         }
     }
 
+    async fn volumes(&self) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
+        let only_ours = HashMap::from([("label", vec![format!("{MANAGED}=true")])]);
+        let options = ListVolumesOptionsBuilder::default().filters(&only_ours).build();
+        let found = self.docker().await?.list_volumes(Some(options)).await;
+        let found = found.map_err(|error| explain(error, "volume"))?.volumes.unwrap_or_default();
+        Ok(found.into_iter().map(|one| (one.name, one.labels.into_iter().collect())).collect())
+    }
+
     async fn remove_image(&self, image: &str) -> Result<()> {
         match self.docker().await?.remove_image(image, None::<RemoveImageOptions>, None).await {
             Err(error) if status(&error) != Some(404) => Err(explain(error, "image")),
@@ -531,7 +545,7 @@ fn body(
         labels: Some(labels),
         exposed_ports: Some(ports.clone().map(|(port, _)| port).collect()),
         host_config: Some(HostConfig {
-            network_mode: Some(network.clone()),
+            network_mode: Some(if spec.offline { "none".to_owned() } else { network.clone() }),
             memory: Some(spec.memory_mb as i64 * 1024 * 1024),
             nano_cpus: spec.cpu_milli.map(|milli| milli as i64 * 1_000_000),
             pids_limit: Some(MOST_PROCESSES),
@@ -555,7 +569,7 @@ fn body(
             }),
             ..Default::default()
         }),
-        networking_config: Some(NetworkingConfig {
+        networking_config: (!spec.offline).then(|| NetworkingConfig {
             endpoints_config: Some(HashMap::from([(network, endpoint)])),
         }),
         ..Default::default()

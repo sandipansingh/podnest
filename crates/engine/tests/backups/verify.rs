@@ -265,3 +265,101 @@ async fn a_check_that_was_cut_off_leaves_nothing_behind() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_check_cannot_reach_the_real_database() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.add_chat().await;
+        shop.write("first");
+        // A view that is filled by asking another database, as people do for reports.
+        let script = r#"psql -XqU "$1" -d "$3" -v ON_ERROR_STOP=1 -c "
+            CREATE EXTENSION dblink; CREATE TABLE hits (n int)" -c "
+            CREATE MATERIALIZED VIEW report AS SELECT * FROM dblink(
+                'host=$4 dbname=$3 user=$1 password=SECRET',
+                'INSERT INTO hits VALUES (1) RETURNING n') AS t (n int) WITH NO DATA""#;
+        let script = script.replace("SECRET", "''p%41s\\''s\\\"\\$w/@:#?''");
+        shop.client(&script, &shop.name).unwrap();
+        let sql = |sql: &str| {
+            shop.client(&format!(r#"psql -XqAtU "$1" -d "$3" -c '{sql}'"#), "").unwrap()
+        };
+        sql("REFRESH MATERIALIZED VIEW report");
+        assert_eq!(sql("SELECT count(*) FROM hits"), "1", "the view works");
+        let made = shop.backup().await;
+        let error = shop.check(&made.id).await.expect("an error");
+        assert!(error.contains("only be restored with a network"), "{error}");
+        assert_eq!(sql("SELECT count(*) FROM hits"), "1", "the check changed the real database");
+        // Nobody knows whether the backup is good, so nobody is told that it is broken.
+        assert_eq!(checked(&shop.row(&made.id).await), (false, None));
+        assert_eq!(shop.alerts().await, [""; 0]);
+        shop.is_tidy();
+    })
+    .await;
+}
+
+/// Starts a check and drops it a second after its container runs, as if engine ended.
+async fn cut_off(shop: &Shop, id: &str) -> String {
+    let (backups, stop) = (shop.backups(), CancellationToken::new());
+    let name = format!("check-{id}");
+    let runs = async {
+        while docker(&["inspect", "--format", "{{.State.Running}}", &name]).as_deref() != Ok("true")
+        {
+            sleep(Duration::from_millis(20)).await;
+        }
+        sleep(Duration::from_secs(1)).await;
+    };
+    tokio::select! {
+        done = backups.verify(id, &stop) => panic!("it was too fast: {done:?}"),
+        () = runs => {}
+    }
+    name
+}
+
+#[tokio::test]
+async fn a_volume_without_its_container_is_removed_too() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.write("first");
+        let made = shop.backup().await;
+        let name = cut_off(&shop, &made.id).await;
+        // engine died between removing the container and removing its volume.
+        docker(&["rm", "-f", &name]).unwrap();
+        // Someone's own volume has a similar name.
+        let own = format!("check-{}x", made.id);
+        let environment = format!("dev.podnest.environment={}", shop.environment);
+        let labels = ["--label", "dev.podnest.managed=true", "--label", &environment];
+        docker(&[&["volume", "create"], &labels[..], &[&own]].concat()).unwrap();
+        let tx = shop.engine.cx.db.begin_write().await.unwrap();
+        let mut row: backups::ActiveModel = shop.row(&made.id).await.into();
+        row.verified_at = Set(Some(1));
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        shop.backups().start_checks().await.unwrap();
+        docker(&["volume", "rm", &own]).expect("it is still there");
+        shop.is_tidy();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn trouble_with_the_server_does_not_make_a_backup_broken() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.add_chat().await;
+        shop.write("first");
+        let made = shop.backup().await;
+        let (backups, stop) = (shop.backups(), CancellationToken::new());
+        let name = format!("check-{}", made.id);
+        let end = async {
+            while docker(&["rm", "-f", &name]).as_deref() != Ok(&*name) {
+                sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let (checked_it, ()) = tokio::join!(backups.verify(&made.id, &stop), end);
+        checked_it.unwrap_err();
+        assert_eq!(checked(&shop.row(&made.id).await), (false, None));
+        assert_eq!(shop.alerts().await, [""; 0]);
+        shop.is_tidy();
+    })
+    .await;
+}
