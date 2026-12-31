@@ -225,6 +225,18 @@ async fn a_scheduled_command_runs_on_the_other_server_itself() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_says_too_much_is_given_up() {
+    let machine = Machine::start(&[]).await;
+    let host = machine.host("root").await;
+    host.disk().await.unwrap();
+    let endless = "printf '#!/bin/sh\nhead -c 100000000 /dev/zero\n' > /usr/local/bin/df; chmod +x \
+                   /usr/local/bin/df";
+    docker(&["exec", &machine.name, "sh", "-c", endless]);
+    let error = format!("{:?}", host.disk().await.unwrap_err());
+    assert!(error.contains("wrote too much"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_log_that_nobody_reads_blocks_nothing() {
     let machine = Machine::start(&[]).await;
     let host = machine.host("root").await;
