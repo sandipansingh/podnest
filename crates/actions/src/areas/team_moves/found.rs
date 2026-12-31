@@ -29,17 +29,19 @@ use crate::{
 };
 
 /// Settings of a service, a volume or a domain that `cut` deletes, because they name connections, or
-/// make it deploy by itself. Each is followed by the ID of what it is about.
-pub(super) const CUT_SETTINGS: [&str; 3] = ["log_export", "domain_records", IMAGE_UPDATES];
+/// make it deploy by itself. Each is followed by the ID of what it is about, and `asked_with` by the
+/// ID of a version before that. It keeps which connections and which repository a version had.
+const CUT_SETTINGS: [&str; 5] =
+    ["log_export", "domain_records", IMAGE_UPDATES, "deploy_waits_now", "asked_with"];
 const IMAGE_UPDATES: &str = "image_updates";
 
 /// Sealed settings that hold only what the project has itself. Nobody can look into another one
 /// here, so that stops the move. One whose key does not end with an ID of the project is not seen at
 /// all: never hide IDs of projects or services in such a one.
-const OWN_SEALED: [&str; 4] = ["site_rules", "file", "previews_data", "preview_data"];
+const OWN_SEALED: [&str; 5] = ["site_rules", "file", "previews_data", "preview_data", "storage_of"];
 
 /// The keys in the settings of a service that name connections, which `cut` takes away.
-pub(super) const CUT_KEYS: [&str; 2] = ["registries", "base_images"];
+pub(super) const CUT_KEYS: [&str; 3] = ["registries", "base_images", "submodules"];
 
 /// Below are the ports that only the team of the server may open.
 const OWN_BELOW: u16 = 1024;
@@ -89,6 +91,29 @@ pub(super) async fn services_of(
 pub fn is_private(subnet: &str) -> bool {
     let address = subnet.strip_suffix("/26").and_then(|one| one.parse::<Ipv4Addr>().ok());
     !address.is_some_and(|one| matches!(one.octets(), [10, 211, 0..=127, _]))
+}
+
+/// The name of a setting without another ID in it, such as that of a version.
+fn kind_of(name: &str) -> &str {
+    name.split(':').next().unwrap_or(name)
+}
+
+/// Some keep their sealed text somewhere in the plain value.
+fn is_sealed(row: &settings::Model) -> bool {
+    row.value_sealed.is_some() || row.value.as_ref().is_some_and(|value| holds_sealed(&value.0))
+}
+
+fn holds_sealed(value: &Value) -> bool {
+    match value {
+        // Such as `v1:…`, see `podnest_core::secret`.
+        Value::String(text) => text
+            .strip_prefix('v')
+            .and_then(|text| text.split_once(':'))
+            .is_some_and(|(version, _)| version.parse::<u32>().is_ok()),
+        Value::Array(all) => all.iter().any(holds_sealed),
+        Value::Object(all) => all.values().any(holds_sealed),
+        _ => false,
+    }
 }
 
 /// Whether this value holds one of the IDs anywhere, also as the name of a field.
@@ -425,7 +450,7 @@ impl Found {
     /// nobody thought of this move.
     fn named_in_settings(&self, all: &mut Vec<String>) {
         for (name, id, row) in &self.settings {
-            if CUT_SETTINGS.contains(&&**name) {
+            if CUT_SETTINGS.contains(&kind_of(name)) {
                 continue;
             }
             let of = self.name_of(id);
@@ -445,7 +470,7 @@ impl Found {
             let value = row.value.as_ref().map_or(&Value::Null, |value| &value.0);
             if let Some(what) = names(value, &self.foreign) {
                 all.push(format!("The setting \"{name}\" of {of} still uses {what} of this team."));
-            } else if row.value_sealed.is_some() && !OWN_SEALED.contains(&&**name) {
+            } else if is_sealed(row) && !OWN_SEALED.contains(&kind_of(name)) {
                 all.push(format!(
                     "The setting \"{name}\" of {of} is secret, and may belong to this team."
                 ));
@@ -473,6 +498,11 @@ impl Found {
         }
     }
 
+    pub fn settings_to_cut(&self) -> impl Iterator<Item = &settings::Model> {
+        let all = self.settings.iter();
+        all.filter(|(name, _, _)| CUT_SETTINGS.contains(&kind_of(name))).map(|(_, _, row)| row)
+    }
+
     /// What stays with the old team or ends, as sentences.
     pub async fn stays(&self, tx: &WriteTx) -> Result<Vec<String>> {
         let db = &**tx;
@@ -494,7 +524,7 @@ impl Found {
                 connections.extend(self.connections_in(value));
             }
         }
-        for (_, _, row) in self.settings.iter().filter(|one| CUT_SETTINGS.contains(&&*one.0)) {
+        for row in self.settings_to_cut() {
             connections
                 .extend(self.connections_in(row.value.as_ref().map_or(&Value::Null, |v| &v.0)));
         }

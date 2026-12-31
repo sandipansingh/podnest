@@ -15,7 +15,7 @@ use podnest_db::{
     values::Json,
 };
 
-use super::found::{CUT_KEYS, CUT_SETTINGS, Found};
+use super::found::{CUT_KEYS, Found};
 use crate::{Cx, areas::backups::service_removed};
 
 pub(super) async fn all(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<()> {
@@ -41,11 +41,8 @@ async fn connections(tx: &WriteTx, found: &Found) -> Result<()> {
             .update(&**tx)
             .await?;
     }
-    let domains = found.domains.iter().map(|one| &one.id);
-    let own: Vec<_> = ids.iter().chain(domains).collect();
-    let keys =
-        CUT_SETTINGS.iter().flat_map(|name| own.iter().map(move |id| format!("{name}:{id}")));
-    settings::Entity::delete_many().filter(settings::Column::Key.is_in(keys)).exec(&**tx).await?;
+    let rows: Vec<_> = found.settings_to_cut().map(|row| &row.id).collect();
+    settings::Entity::delete_many().filter(settings::Column::Id.is_in(rows)).exec(&**tx).await?;
     Ok(())
 }
 

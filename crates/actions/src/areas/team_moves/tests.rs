@@ -25,11 +25,12 @@ use crate::{
         backups::{RestoreData, hold_data},
         compose::{Content, CreateCompose, Stack, StackSettings},
         databases::{CreateDatabase, NewDatabase},
-        deploys::{DeployEnv, EnvValue, seal_env},
+        deploys::{CreateDeploy, DeployEnv, EnvValue, seal_env},
         env_vars::{CreateEnvVar, DatabasePart, FromDatabase},
         git::{Pushed, received},
+        pending_changes,
         projects::{CreateProject, RenameProject},
-        services::{CreateService, SourceSpec},
+        services::{CreateService, Found as Service, SourceSpec},
     },
     run,
     testing::Team,
@@ -801,6 +802,7 @@ async fn what_belongs_to_the_old_team_is_cut_and_named_first() {
             "memory_mb": 300,
             "registries": [images],
             "base_images": [{ "image": "agency/base", "connection_id": images }],
+            "submodules": [{ "repo": "agency/lib", "connection_id": git }],
         });
         all.edit_service(&all.app, |row| row.settings = Set(Json(settings))).await;
         let logs = all.connection(&all.team.id, ConnectionKind::Logs).await;
@@ -1401,6 +1403,52 @@ async fn a_star_with_a_certificate_through_the_old_team_stops_the_move() {
         all.setting(format!("domain_star_state:{domain}"), json!({})).await;
         all.blocked("through a DNS account of this team").await;
         assert_eq!(all.look().await.blockers.len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn what_waits_for_a_deploy_names_nothing_of_the_old_team() {
+    both(|db| async move {
+        let all = Agency::new(db.clone()).await;
+        let images = all.connection(&all.team.id, ConnectionKind::Registry).await;
+        let settings = json!({ "memory_mb": 300, "registries": [images] });
+        all.edit_service(&all.app, |row| row.settings = Set(Json(settings))).await;
+        let live = all.go(CreateDeploy::new(&all.app, None)).await.0.id;
+        all.save(async |tx| {
+            let row = deploys::ActiveModel {
+                id: Set(live.clone()),
+                state: Set(DeployState::Ready),
+                ..Default::default()
+            };
+            row.update(&**tx).await.unwrap();
+        })
+        .await;
+        all.edit_service(&all.app, |row| row.live_deploy_id = Set(Some(live.clone()))).await;
+        all.finish_jobs().await;
+        // The app waits for the tests of a commit, and would go on by itself.
+        let waits = format!("deploy_waits_now:{}", all.app);
+        all.setting(waits.clone(), json!({ "commit": "abc" })).await;
+        let note = format!("asked_with:{live}:{}", all.app);
+        assert!(all.has_setting(&note).await);
+
+        all.free().await;
+        all.go(all.away()).await;
+        assert!(!all.has_setting(&note).await && !all.has_setting(&waits).await);
+        let found = Service::find(db.read(), &all.app).await.unwrap();
+        let waiting = pending_changes::find(&all.cx, db.read(), &found).await.unwrap();
+        assert!(!format!("{waiting:?}").contains(&images), "{waiting:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_sealed_text_in_a_plain_setting_stops_the_move() {
+    both(|db| async move {
+        let all = Agency::new(db.clone()).await;
+        let sealed = all.cx.secrets.seal(b"nobody knows", "settings:new_thing").unwrap();
+        all.setting(format!("new_thing:dep_1:{}", all.app), json!(sealed)).await;
+        all.blocked("is secret").await;
     })
     .await;
 }
