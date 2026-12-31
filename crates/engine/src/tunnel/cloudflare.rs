@@ -7,14 +7,17 @@ use podnest_core::{Error, OrInternal, Result, Secret};
 use reqwest::{Client, Method, RequestBuilder, StatusCode, Url, redirect::Policy};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use tokio::sync::OnceCell;
 
 const API: &str = "https://api.cloudflare.com/client/v4";
 
-/// One person's account, opened with an API token.
+/// One person's account, opened with an API token. It asks for the domains only once, so make a new
+/// one for each look.
 pub struct Cloudflare {
     client: Client,
     api: Url,
     token: Secret,
+    zones: OnceCell<Vec<Zone>>,
 }
 
 /// What Podnest keeps about a tunnel it made.
@@ -29,7 +32,7 @@ pub struct NewTunnel {
 
 impl NewTunnel {
     /// Where the DNS records of its sites lead.
-    fn address(&self) -> String {
+    pub(super) fn address(&self) -> String {
         format!("{}.cfargotunnel.com", self.id)
     }
 }
@@ -38,6 +41,7 @@ impl NewTunnel {
 pub struct Pointed {
     /// Cloudflare's free certificate covers a domain and the names one level below it. For
     /// `*.apps.example.com`, a person has to order another one there, or browsers show an error.
+    /// Podnest sees the new one only if the token may also read "SSL and Certificates".
     pub has_certificate: bool,
 }
 
@@ -72,6 +76,13 @@ struct Named {
 }
 
 #[derive(Deserialize)]
+struct Certificate {
+    status: String,
+    #[serde(default)]
+    hosts: Vec<String>,
+}
+
+#[derive(Deserialize)]
 struct Record {
     id: String,
     #[serde(rename = "type")]
@@ -94,24 +105,34 @@ impl Cloudflare {
             .redirect(Policy::none())
             .build()
             .internal()?;
-        Ok(Self { client, api: Url::parse(api).internal()?, token })
+        Ok(Self { client, api: Url::parse(api).internal()?, token, zones: OnceCell::new() })
     }
 
-    /// Makes a tunnel that sends all visitors to `origin`, in the account that has `domain`. One
-    /// with the same name is used again, so trying again after an error leaves no second one.
-    pub async fn create(&self, name: &str, domain: &str, origin: &str) -> Result<NewTunnel> {
-        let account_id = self.zone_of(domain).await?.account.id;
-        let tunnels = ["accounts", &account_id, "cfd_tunnel"];
-        let search = [("name", name), ("is_deleted", "false")];
-        let found: Vec<Named> =
-            self.ask(self.request(Method::GET, &tunnels)?.query(&search)).await?;
-        let id = match found.into_iter().find(|tunnel| tunnel.name == name) {
-            Some(tunnel) => tunnel.id,
+    /// The account with the first of these domains that the token can change.
+    pub async fn account_of(&self, hosts: &[String]) -> Result<String> {
+        for host in hosts {
+            if let Some(zone) = self.zone(host).await? {
+                return Ok(zone.account.id.clone());
+            }
+        }
+        Err(match hosts.first() {
+            Some(host) => outside(host),
+            None => Error::conflict("The tunnel needs a domain, and this install has none yet."),
+        })
+    }
+
+    /// Makes a tunnel that sends all visitors to `origin`. One with the same name is used again, so
+    /// trying again after an error leaves no second one.
+    pub async fn create(&self, name: &str, account_id: &str, origin: &str) -> Result<NewTunnel> {
+        let id = match self.find(name, account_id).await? {
+            Some(id) => id,
             None => {
                 let new = json!({ "name": name, "config_src": "cloudflare" });
+                let tunnels = ["accounts", account_id, "cfd_tunnel"];
                 self.ask::<Id>(self.request(Method::POST, &tunnels)?.json(&new)).await?.id
             }
         };
+        let account_id = account_id.to_owned();
         let part = |last| ["accounts", &account_id, "cfd_tunnel", &id, last];
         let config = json!({ "config": { "ingress": [{ "service": origin }] } });
         let put = self.request(Method::PUT, &part("configurations"))?.json(&config);
@@ -120,14 +141,21 @@ impl Cloudflare {
         Ok(NewTunnel { token: token.into(), account_id, id })
     }
 
+    /// The ID of the tunnel with this name.
+    pub async fn find(&self, name: &str, account_id: &str) -> Result<Option<String>> {
+        let request = self.request(Method::GET, &["accounts", account_id, "cfd_tunnel"])?;
+        let search = [("name", name), ("is_deleted", "false")];
+        let found: Vec<Named> = self.ask(request.query(&search)).await?;
+        // The search also finds names that only contain this one.
+        Ok(found.into_iter().find(|tunnel| tunnel.name == name).map(|tunnel| tunnel.id))
+    }
+
     /// Leads visitors of a host, such as `shop.com` or `*.apps.example.com`, into the tunnel. A
     /// record that leads somewhere else is never changed, because a site may depend on it.
     pub async fn point(&self, tunnel: &NewTunnel, host: &str) -> Result<Pointed> {
-        let zone = self.zone_of(host).await?;
-        let below = host.strip_suffix(&zone.name).unwrap_or_default().trim_end_matches('.');
-        let pointed = Pointed { has_certificate: !below.contains('.') };
+        let zone = self.zone(host).await?.ok_or_else(|| outside(host))?;
         let mut old = None;
-        for record in self.records(&zone, host).await? {
+        for record in self.records(zone, host).await? {
             if record.kind == "CNAME" && record.content == tunnel.address() {
                 old = Some(record);
             } else {
@@ -149,20 +177,33 @@ impl Cloudflare {
             "comment": "Made by Podnest",
         });
         let request = match old {
-            Some(record) if record.proxied => return Ok(pointed),
+            Some(record) if record.proxied => {
+                return Ok(Pointed { has_certificate: self.has_certificate(zone, host).await });
+            }
             Some(record) => {
                 self.request(Method::PATCH, &["zones", &zone.id, "dns_records", &record.id])?
             }
             None => self.request(Method::POST, &["zones", &zone.id, "dns_records"])?,
         };
         self.ask::<Value>(request.json(&body)).await?;
-        Ok(pointed)
+        Ok(Pointed { has_certificate: self.has_certificate(zone, host).await })
     }
 
-    /// Takes the record away again, if it still leads into this tunnel.
+    /// Whether visitors of this host come through the tunnel, whoever made the record.
+    pub async fn leads_into(&self, tunnel: &NewTunnel, host: &str) -> Result<bool> {
+        let Some(zone) = self.zone(host).await? else { return Ok(false) };
+        let records = self.records(zone, host).await?;
+        Ok(records.iter().any(|record| record.content == tunnel.address() && record.proxied))
+    }
+
+    /// Takes the record away again, if it still leads into this tunnel. If the domain has left the
+    /// account, there is nothing that this token could remove.
     pub async fn unpoint(&self, tunnel: &NewTunnel, host: &str) -> Result<()> {
-        let zone = self.zone_of(host).await?;
-        for record in self.records(&zone, host).await? {
+        let Some(zone) = self.zone(host).await? else {
+            tracing::warn!("the domain of {host} is no longer in the Cloudflare account");
+            return Ok(());
+        };
+        for record in self.records(zone, host).await? {
             if record.kind == "CNAME" && record.content == tunnel.address() {
                 let place = ["zones", &zone.id, "dns_records", &record.id];
                 self.delete(&place).await?;
@@ -180,32 +221,45 @@ impl Cloudflare {
     }
 
     /// The domain in the account that a host belongs to.
-    async fn zone_of(&self, host: &str) -> Result<Zone> {
-        let mut best: Option<Zone> = None;
+    async fn zone(&self, host: &str) -> Result<Option<&Zone>> {
+        let zones = self.zones.get_or_try_init(|| self.load_zones()).await?;
+        let belongs = |zone: &&Zone| {
+            let rest = host.strip_suffix(&zone.name);
+            rest.is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+        };
+        Ok(zones.iter().filter(belongs).max_by_key(|zone| zone.name.len()))
+    }
+
+    async fn load_zones(&self) -> Result<Vec<Zone>> {
+        let mut zones = Vec::new();
         for page in 1.. {
             let page_text = page.to_string();
             let query = [("page", page_text.as_str()), ("per_page", "50")];
             let answer: Answer<Vec<Zone>> =
                 self.send(self.request(Method::GET, &["zones"])?.query(&query)).await?;
-            for zone in answer.result {
-                let rest = host.strip_suffix(&zone.name);
-                let belongs = rest.is_some_and(|rest| rest.is_empty() || rest.ends_with('.'));
-                if belongs && best.as_ref().is_none_or(|best| best.name.len() < zone.name.len()) {
-                    best = Some(zone);
-                }
-            }
+            zones.extend(answer.result);
             if answer.result_info.is_none_or(|info| page >= info.total_pages) {
                 break;
             }
         }
-        best.ok_or_else(|| {
-            Error::invalid(
-                "domain",
-                format!(
-                    "This Cloudflare token cannot change the domain of {host}. Add the domain to \
-                     your Cloudflare account, or allow the token to use it."
-                ),
-            )
+        Ok(zones)
+    }
+
+    async fn has_certificate(&self, zone: &Zone, host: &str) -> bool {
+        let below = host.strip_suffix(&zone.name).unwrap_or_default().trim_end_matches('.');
+        if !below.contains('.') {
+            return true;
+        }
+        let wildcard = host.split_once('.').map(|(_, parent)| format!("*.{parent}"));
+        let covers = |name: &String| name == host || Some(name) == wildcard.as_ref();
+        let ordered = async {
+            let place = ["zones", &zone.id, "ssl", "certificate_packs"];
+            let request = self.request(Method::GET, &place)?.query(&[("per_page", "50")]);
+            self.ask::<Vec<Certificate>>(request).await
+        };
+        // Most tokens may not read certificates. Then the person gets to see the warning.
+        ordered.await.is_ok_and(|ordered| {
+            ordered.iter().any(|one| one.status == "active" && one.hosts.iter().any(covers))
         })
     }
 
@@ -276,6 +330,16 @@ impl Cloudflare {
             }
         })
     }
+}
+
+fn outside(host: &str) -> Error {
+    Error::invalid(
+        "domain",
+        format!(
+            "This Cloudflare token cannot change the domain of {host}. Add the domain to your \
+             Cloudflare account, or allow the token to use it."
+        ),
+    )
 }
 
 #[cfg(test)]
@@ -351,7 +415,7 @@ mod tests {
     async fn a_new_tunnel_leads_to_caddy() {
         let (server, api) = cloudflare().await;
         on(&server, "GET", "/accounts/acc/cfd_tunnel", json!([])).await;
-        let made = api.create("podnest", "apps.example.com", "http://podnest-caddy:80").await;
+        let made = api.create("podnest", "acc", "http://podnest-caddy:80").await;
         let made = made.unwrap();
         assert_eq!((made.account_id.as_str(), made.id.as_str()), ("acc", TUNNEL));
         assert_eq!(made.token.expose(), "eyJ0b2tlbg==");
@@ -378,7 +442,7 @@ mod tests {
             { "id": "other", "name": "podnest-2" }, { "id": TUNNEL, "name": "podnest" }
         ]);
         on(&server, "GET", "/accounts/acc/cfd_tunnel", found).await;
-        let made = api.create("podnest", "apps.example.com", "http://podnest-caddy:80").await;
+        let made = api.create("podnest", "acc", "http://podnest-caddy:80").await;
         assert_eq!(made.unwrap().id, TUNNEL);
         assert!(changes(&server).await.iter().all(|(method, ..)| method == "PUT"));
     }
@@ -390,7 +454,12 @@ mod tests {
             let error = api.point(&tunnel(), host).await.unwrap_err();
             assert_eq!(error.code(), "invalid");
             assert!(error.public_message().contains(host), "{error}");
+            // Nothing can be there to remove.
+            api.unpoint(&tunnel(), host).await.unwrap();
+            assert_eq!(api.account_of(&[host.into()]).await.unwrap_err().code(), "invalid");
         }
+        let hosts = ["example.org".to_owned(), "a.example.com".to_owned()];
+        assert_eq!(api.account_of(&hosts).await.unwrap(), "acc");
     }
 
     #[tokio::test]
@@ -414,6 +483,20 @@ mod tests {
         for (host, covered) in
             [("example.com", true), ("*.example.com", true), ("*.apps.example.com", false)]
         {
+            records(&server, "z1", host, json!([])).await;
+            let pointed = api.point(&tunnel(), host).await.unwrap();
+            assert_eq!(pointed.has_certificate, covered, "{host}");
+        }
+        let ordered = json!([
+            { "status": "active", "hosts": ["*.apps.example.com"] },
+            { "status": "pending_validation", "hosts": ["*.new.example.com"] }
+        ]);
+        on(&server, "GET", "/zones/z1/ssl/certificate_packs", ordered).await;
+        for (host, covered) in [
+            ("*.apps.example.com", true),
+            ("a.apps.example.com", true),
+            ("*.new.example.com", false),
+        ] {
             records(&server, "z1", host, json!([])).await;
             let pointed = api.point(&tunnel(), host).await.unwrap();
             assert_eq!(pointed.has_certificate, covered, "{host}");

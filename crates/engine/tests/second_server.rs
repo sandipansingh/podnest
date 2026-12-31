@@ -8,6 +8,7 @@ use std::time::Duration;
 use machine::{CADDY, Machine, there};
 use podnest_actions::areas::{
     deploys::Rollback,
+    gate::SetLoginGate,
     servers::{AddServer, CheckServer, OFFLINE, ONLINE},
 };
 use podnest_core::Secret;
@@ -49,6 +50,10 @@ impl Second {
     /// What a visitor of this server gets. Asked from there, because the ports of another Docker
     /// may not be open here.
     fn visit(&self, host: &str) -> String {
+        self.try_visit(host).unwrap()
+    }
+
+    fn try_visit(&self, host: &str) -> Result<String, String> {
         let format = format!(
             "{{{{(index .NetworkSettings.Networks {:?}).IPAddress}}}}",
             self.places.network
@@ -57,7 +62,7 @@ impl Second {
         let (name, url) = (format!("{host}:{address}"), format!("https://{host}/"));
         let ask = ["wget", "-qO-", "-T", "10", "--no-check-certificate", &url];
         let run = ["run", "--rm", "--network", &self.places.network, "--add-host", &name, CADDY];
-        there(&[&run[..], &ask].concat()).unwrap()
+        there(&[&run[..], &ask].concat())
     }
 }
 
@@ -103,6 +108,13 @@ fn an_app_deploys_to_a_second_server() {
         let started = repair(&world.engine).await.unwrap().started;
         assert_eq!(started, std::slice::from_ref(&one.id));
         assert_eq!(second.visit("shop.example.com"), "version one");
+
+        // The login gate closes it there too, at once. Nobody gets in yet, because `web` cannot be
+        // asked from another server.
+        world.act(SetLoginGate { service_id: app.id.clone(), on: true }).await;
+        world.finish().await;
+        let closed = second.try_visit("shop.example.com").unwrap_err();
+        assert!(closed.contains("502"), "{closed}");
     }));
 }
 

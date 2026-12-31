@@ -2,12 +2,14 @@
 //! makes in Docker is removed at the end.
 #![allow(dead_code)]
 
+mod repository;
+
 use std::{
     collections::BTreeMap,
     fs,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     sync::{
         Arc, LazyLock, Mutex, Weak,
         atomic::{AtomicU32, Ordering},
@@ -43,12 +45,9 @@ use podnest_engine::{
     work::Work,
 };
 use serde_json::{Value, json};
-use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    net::{TcpListener, TcpStream},
-    runtime::Runtime,
-    time::sleep,
-};
+use tokio::{runtime::Runtime, time::sleep};
+
+pub use repository::{SITE, commit, git, serve_git};
 
 /// The shared builder's connections and timers live in one runtime, so all tests use it.
 static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| Runtime::new().unwrap());
@@ -291,21 +290,7 @@ pub struct App<'a> {
 impl App<'_> {
     /// Saves these files as a new commit, in place of all earlier ones.
     pub fn push(&self, files: &[(&str, &str)]) -> String {
-        for entry in fs::read_dir(&self.folder).unwrap().flatten() {
-            if entry.file_name() != ".git" {
-                let path = entry.path();
-                if path.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) }
-                    .unwrap();
-            }
-        }
-        for (name, text) in files {
-            let path = self.folder.join(name);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, text).unwrap();
-        }
-        git(&self.folder, &["add", "-A"]);
-        git(&self.folder, &["commit", "-q", "--allow-empty", "-m", "a change"]);
-        git(&self.folder, &["rev-parse", "HEAD"])
+        commit(&self.folder, files)
     }
 
     /// A site that shows this text.
@@ -392,9 +377,6 @@ impl App<'_> {
     }
 }
 
-/// Listens on `PORT`.
-pub const SITE: &str = "FROM busybox:1.37\nCOPY . /app\nCMD exec httpd -f -p $PORT -h /app/www\n";
-
 fn engine(
     id: &str,
     cx: &Cx,
@@ -449,64 +431,4 @@ fn start_caddy(id: &str, dir: &Path) {
         std::thread::sleep(Duration::from_millis(100));
     }
     panic!("Caddy did not start");
-}
-
-pub fn git(folder: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
-        .args(args)
-        .current_dir(folder)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
-
-/// Serves every repository in a folder over HTTP, with the program that Git ships for this.
-async fn serve_git(root: PathBuf) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap().to_string();
-    tokio::spawn(async move {
-        while let Ok((stream, _)) = listener.accept().await {
-            tokio::spawn(answer_git(stream, root.clone()));
-        }
-    });
-    address
-}
-
-async fn answer_git(stream: TcpStream, root: PathBuf) -> std::io::Result<()> {
-    let mut stream = BufReader::new(stream);
-    let mut line = String::new();
-    stream.read_line(&mut line).await?;
-    let mut parts = line.split(' ').map(str::to_owned);
-    let (method, target) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
-    let mut headers = BTreeMap::new();
-    loop {
-        let mut line = String::new();
-        stream.read_line(&mut line).await?;
-        let Some((name, value)) = line.trim_end().split_once(": ") else { break };
-        headers.insert(name.to_lowercase(), value.to_owned());
-    }
-    let header = |name: &str| headers.get(name).cloned().unwrap_or_default();
-    let mut body = vec![0; header("content-length").parse().unwrap_or(0)];
-    stream.read_exact(&mut body).await?;
-    let (path, query) = target.split_once('?').unwrap_or((&target, ""));
-    let mut backend = tokio::process::Command::new("git")
-        .arg("http-backend")
-        .env("GIT_PROJECT_ROOT", root)
-        .env("GIT_HTTP_EXPORT_ALL", "1")
-        .env("REQUEST_METHOD", method)
-        .env("PATH_INFO", path)
-        .env("QUERY_STRING", query)
-        .env("CONTENT_TYPE", header("content-type"))
-        .env("CONTENT_LENGTH", body.len().to_string())
-        .env("HTTP_CONTENT_ENCODING", header("content-encoding"))
-        .env("GIT_PROTOCOL", header("git-protocol"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    backend.stdin.take().unwrap().write_all(&body).await?;
-    let out = backend.wait_with_output().await?.stdout;
-    stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n").await?;
-    stream.write_all(&out).await
 }

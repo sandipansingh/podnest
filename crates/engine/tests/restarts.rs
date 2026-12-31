@@ -47,7 +47,9 @@ const BREAKS: &str = "FROM busybox:1.37\nCOPY . /app\nCMD [ ! -e /broken ] || [ 
 async fn told(world: &World) -> Vec<Value> {
     let jobs = jobs::Entity::find().order_by_asc(jobs::Column::Id).all(world.cx.db.read()).await;
     let payloads = jobs.unwrap().into_iter().map(|job| job.payload.0);
-    payloads.filter(|p| p["handler"] == "notify").map(|p| p["notice"].clone()).collect()
+    // Nobody takes them here, so each one is also waiting for its next try.
+    let first = payloads.filter(|p| p["handler"] == "notify" && p["failed_tries"] == 0);
+    first.map(|p| p["notice"].clone()).collect()
 }
 
 async fn target(world: &World) {

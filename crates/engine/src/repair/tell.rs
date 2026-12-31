@@ -1,5 +1,6 @@
 //! Tells a team what repair found.
 
+use podnest_actions::areas::notifications;
 use podnest_core::{Result, new_id};
 use podnest_db::{
     entities::{alerts, environments, projects, services},
@@ -10,7 +11,7 @@ use podnest_db::{
 };
 use podnest_integrations::notifications::{Level, Notice};
 
-use crate::{Engine, monitoring::notify};
+use crate::Engine;
 
 pub fn notice(engine: &Engine, event: &str, level: Level, title: String, text: String) -> Notice {
     let at_ms = engine.cx.clock.now_ms();
@@ -51,7 +52,7 @@ pub async fn open(
     })
     .exec_without_returning(&*tx)
     .await?;
-    notify::send(&tx, &*cx.clock, &project.team_id, notice).await?;
+    notifications::send(&tx, &*cx.clock, &project.team_id, notice).await?;
     tx.commit().await
 }
 
@@ -65,7 +66,7 @@ pub async fn close(engine: &Engine, alert: alerts::Model, notice: Option<&Notice
     row.closed_at = Set(Some(cx.clock.now_ms()));
     row.update(&*tx).await?;
     if let Some(notice) = notice {
-        notify::send(&tx, &*cx.clock, &team_id, notice).await?;
+        notifications::send(&tx, &*cx.clock, &team_id, notice).await?;
     }
     tx.commit().await
 }
