@@ -23,7 +23,16 @@ import Settings from './Settings'
 import { partOf, stateOf } from './words'
 
 /** Tabs of apps that work for a project too, if their area is there. */
-const SHARED = ['deploys', 'env-vars', 'domains', 'scheduled-jobs', 'rules', 'files', 'terminal']
+const SHARED = [
+  'deploys',
+  'env-vars',
+  'domains',
+  'scheduled-jobs',
+  'rules',
+  'files',
+  'backups',
+  'terminal',
+]
 
 const shared = appTabs.filter(({ path }) => SHARED.includes(path))
 const tabs = [
