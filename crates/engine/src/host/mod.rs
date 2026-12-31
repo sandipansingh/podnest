@@ -17,7 +17,11 @@ use podnest_core::{ContainerSpec, Error, LogLine, Result};
 use tokio::io::AsyncRead;
 
 pub(crate) use beside::IMAGE as HELPER_IMAGE;
+pub(crate) use check::{check, check_labels};
 pub use local::LocalHost;
+pub(crate) use local::{
+    MOST_PROCESSES, RIGHTS_NO_APP_HAS, labels, to_health, to_mount, to_part, to_ulimits,
+};
 pub(crate) use usage::of_server;
 
 /// On every container, network and volume Podnest makes, with the value `true`. The uninstaller

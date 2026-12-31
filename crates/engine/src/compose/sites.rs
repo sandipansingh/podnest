@@ -9,7 +9,7 @@ use podnest_db::{
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 
-use super::{plan::container_name, repair::live};
+use super::{plan::container_name, repair::seen_at};
 use crate::{
     Engine,
     routes::{Site, SiteTarget, StaticPage},
@@ -21,7 +21,7 @@ fn pages(deploy: &deploys::Model) -> Vec<Web> {
     StackSettings::read(&deploy.settings.0).map(|settings| settings.web).unwrap_or_default()
 }
 
-fn target(service: &services::Model, web: &Web) -> SiteTarget {
+fn target(service: &services::Model, deploy: &deploys::Model, web: &Web) -> SiteTarget {
     if StackSettings::read(&service.settings.0).is_ok_and(|settings| settings.stopped) {
         return SiteTarget::Page(StaticPage {
             status: 503,
@@ -30,8 +30,11 @@ fn target(service: &services::Model, web: &Web) -> SiteTarget {
             refresh_seconds: None,
         });
     }
+    // On a Docker Swarm, a project has a network of its own.
+    let on_swarm = StackSettings::read(&deploy.settings.0).is_ok_and(|settings| settings.swarm);
+    let network = if on_swarm { &service.id } else { &service.environment_id };
     SiteTarget::App {
-        environment_id: service.environment_id.clone(),
+        environment_id: network.clone(),
         container: container_name(&service.id, &web.service),
         port: web.port,
     }
@@ -50,7 +53,7 @@ pub(crate) async fn own_domains(
     server_id: &str,
     guards: &Guards,
 ) -> Result<Vec<Site>> {
-    let live = live(engine, server_id).await?;
+    let live = seen_at(engine, server_id).await?;
     let ids: Vec<&str> = live.iter().map(|(service, _)| &*service.id).collect();
     let rows = domains::Entity::find()
         .filter(domains::Column::ServiceId.is_in(ids))
@@ -66,7 +69,7 @@ pub(crate) async fn own_domains(
         let to = match domain.redirect_to {
             Some(to) => SiteTarget::Redirect(to),
             None => match choose(&pages(deploy), &domain.host, domain.port) {
-                Some(web) => target(service, web),
+                Some(web) => target(service, deploy, web),
                 None => continue,
             },
         };
@@ -85,11 +88,11 @@ pub(crate) async fn addresses(
 ) -> Result<Vec<Site>> {
     let Some(apps_domain) = &engine.config.apps_domain else { return Ok(Vec::new()) };
     let mut sites = Vec::new();
-    for (service, deploy) in live(engine, server_id).await? {
+    for (service, deploy) in seen_at(engine, server_id).await? {
         for (number, web) in pages(&deploy).into_iter().enumerate() {
             let web = Web { host: None, ..web };
             if let Some(host) = address(&service.slug, apps_domain, &web, number) {
-                let to = target(&service, &web);
+                let to = target(&service, &deploy, &web);
                 sites.push(guards.site(&service.id, host, to, BTreeMap::new()));
             }
         }

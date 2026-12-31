@@ -19,11 +19,11 @@ use super::{
 use crate::deploy::SERVICE;
 
 /// The label with a fingerprint of everything a container was made from.
-pub(super) const MADE_FROM: &str = "dev.podnest.made-from";
+pub(crate) const MADE_FROM: &str = "dev.podnest.made-from";
 /// The longest name that Caddy can look up.
 const LONGEST_NAME: usize = 63;
 
-pub(super) struct Planned {
+pub(crate) struct Planned {
     /// Its name in the file.
     pub name: String,
     pub spec: ContainerSpec,
@@ -43,7 +43,7 @@ pub(crate) fn container_name(service_id: &str, name: &str) -> String {
 }
 
 /// The containers of a version, in the order in which they start.
-pub(super) fn plan(
+pub(crate) fn plan(
     found: &Found,
     version: &Version,
     volumes: &BTreeMap<String, volumes::Model>,

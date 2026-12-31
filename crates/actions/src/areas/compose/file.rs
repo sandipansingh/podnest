@@ -12,6 +12,8 @@ use super::{fill::fill, stack::Web};
 
 pub const MOST_BYTES: usize = 1024 * 1024;
 const MOST_SERVICES: usize = 100;
+/// Of one service, on Docker Swarm.
+const MOST_COPIES: u32 = 100;
 
 /// Rights every container has anyway, so asking for them changes nothing.
 const USUAL_RIGHTS: &[&str] = &[
@@ -112,6 +114,8 @@ pub struct Service {
     /// Names this service alone uses for others: `(service, name)`.
     pub links: Vec<(String, String)>,
     pub restart: Restart,
+    /// How many containers the file asks for. Only Docker Swarm runs more than one.
+    pub copies: Option<u32>,
     pub memory_mb: Option<u64>,
     pub cpu_milli: Option<u64>,
     pub hostname: Option<String>,
@@ -198,6 +202,24 @@ pub enum Restart {
     Never,
 }
 
+impl Service {
+    /// Whether it keeps data, or uses a folder of its server. Docker Swarm would start it with an
+    /// empty volume on another server, so it stays on its own one, and runs once.
+    pub fn stays(&self) -> bool {
+        self.mounts.iter().any(|mount| match &mount.from {
+            From::Volume(_) => true,
+            From::Project(_) => !mount.read_only,
+            From::Server(path) => !(mount.read_only && HARMLESS.contains(&path.as_str())),
+        })
+    }
+
+    /// How many containers of it run on Docker Swarm.
+    pub fn on_swarm(&self) -> u32 {
+        let once = self.stays() || self.restart == Restart::Never;
+        if once { 1 } else { self.copies.unwrap_or(1) }
+    }
+}
+
 impl Project {
     /// `env` has the values for `${NAME}`.
     pub fn read(text: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<Self> {
@@ -259,11 +281,16 @@ impl Project {
 
     /// How much memory, and thousandths of a processor core, all services may use together. A service
     /// without a limit gets `memory_mb`. Without a processor limit it may take everything, so then
-    /// there is no sum.
-    pub fn totals(&self, memory_mb: u64) -> (u64, Option<u64>) {
-        let all = || self.services.values();
-        let memory = all().map(|service| service.memory_mb.unwrap_or(memory_mb));
-        (memory.fold(0, u64::saturating_add), all().map(|service| service.cpu_milli).sum())
+    /// there is no sum. `swarm` counts every copy.
+    pub fn totals(&self, memory_mb: u64, swarm: bool) -> (u64, Option<u64>) {
+        let all = || self.services.values().map(|one| (one, if swarm { one.on_swarm() } else { 1 }));
+        let memory = all().map(|(service, copies)| {
+            service.memory_mb.unwrap_or(memory_mb).saturating_mul(copies.into())
+        });
+        let cpu = all().map(|(service, copies)| {
+            service.cpu_milli.map(|milli| milli.saturating_mul(copies.into()))
+        });
+        (memory.fold(0, u64::saturating_add), cpu.sum())
     }
 
     /// The ones that are missing in a list like that of `server_folders`.
@@ -925,11 +952,16 @@ impl Reader<'_> {
         let mut stopped = false;
         for (key, value) in options {
             match key.as_str() {
-                "replicas" => match &*self.text("deploy", value)? {
-                    "0" => stopped = true,
-                    "1" => {}
-                    _ => self.note("runs once. Several copies are not supported"),
-                },
+                "replicas" => {
+                    let copies = self.text("deploy", value)?.parse::<u32>().ok();
+                    let copies = copies.filter(|copies| *copies <= MOST_COPIES);
+                    service.copies = Some(copies.ok_or_else(|| self.not_right("deploy"))?);
+                    match service.copies {
+                        Some(0) => stopped = true,
+                        Some(1) => {}
+                        _ => self.note("runs once, unless the project is on Docker Swarm"),
+                    }
+                }
                 "resources" => {
                     if let Some(limits) = value.get("limits") {
                         if let Some(memory) = limits.get("memory") {

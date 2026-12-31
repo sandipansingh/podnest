@@ -4,6 +4,7 @@ use futures_util::future::join_all;
 use podnest_actions::areas::{
     compose::{APPLY, StackSettings},
     services::Found,
+    swarm::{self, placed},
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
@@ -57,6 +58,28 @@ pub(super) async fn live(
     live_of(engine, server_id, &[ServiceKind::Compose, ServiceKind::Template]).await
 }
 
+/// Every project whose visitors may come to a server. One on a Docker Swarm can be reached through
+/// each of its servers.
+pub(super) async fn seen_at(
+    engine: &Engine,
+    server_id: &str,
+) -> Result<Vec<(services::Model, deploys::Model)>> {
+    let mut all = live(engine, server_id).await?;
+    for (id, placed) in swarm::all(engine.cx.db.read()).await? {
+        if !placed.servers.iter().any(|server| server == server_id) {
+            continue;
+        }
+        let Some(service) = services::Entity::find_by_id(&id).one(engine.cx.db.read()).await? else {
+            continue;
+        };
+        if service.server_id != server_id {
+            let own = live(engine, &service.server_id).await?;
+            all.extend(own.into_iter().filter(|(service, _)| service.id == id));
+        }
+    }
+    Ok(all)
+}
+
 /// Repairs the projects on every server. One that cannot be reached does not keep the others
 /// waiting.
 pub async fn repair(engine: &Engine) -> Result<()> {
@@ -94,11 +117,15 @@ pub(crate) async fn repair_server(engine: &Engine, server_id: &str) -> Result<()
 async fn repair_one(engine: &Engine, service_id: &str) -> Result<()> {
     // Somebody is changing it, and leaves it right.
     let Some(_lock) = try_lock(service_id) else { return Ok(()) };
+    // `swarm::repair` does it, also while the project's own server is away.
+    if placed(engine.cx.db.read(), service_id).await?.is_some() {
+        return Ok(());
+    }
     follow(engine, service_id).await
 }
 
 /// Makes the containers of one project what the database says. The caller holds its lock.
-async fn follow(engine: &Engine, service_id: &str) -> Result<()> {
+pub(crate) async fn follow(engine: &Engine, service_id: &str) -> Result<()> {
     let found = match Found::find_active(engine.cx.db.read(), service_id).await {
         Err(Error::NotFound { .. }) => return Ok(()),
         found => found?,

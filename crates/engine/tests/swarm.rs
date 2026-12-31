@@ -1,0 +1,430 @@
+//! Compose projects on a Docker Swarm of three servers. They need Docker with privileged containers
+//! and take minutes, so they run only when asked:
+//! `scripts/test.sh -p podnest-engine --test swarm -- --ignored --test-threads 1`
+
+mod lab;
+mod world;
+
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+use lab::Lab;
+use podnest_actions::areas::{
+    compose::{ChangeCompose, CreateCompose, Stack, StartCompose, StopCompose},
+    deploys::CreateDeploy,
+    servers::{AddServer, CheckServer, ONLINE},
+    site_rules::ChangeSiteRules,
+    swarm::placed,
+};
+use podnest_db::{
+    entities::{deploys, servers, services},
+    kinds::DeployState,
+    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+    values::Json,
+};
+use podnest_engine::swarm;
+use serde_json::json;
+use tokio::time::sleep;
+use world::{World, run};
+
+/// A website with three copies, and a program that keeps data.
+fn shop(text: &str) -> String {
+    format!(
+        "
+services:
+  web:
+    image: busybox:1.37
+    init: true
+    expose: [80]
+    command: ['sh', '-c', 'mkdir /www; echo {text} > /www/index.html; exec httpd -f -h /www']
+    deploy: {{ replicas: 3 }}
+    depends_on: {{ setup: {{ condition: service_completed_successfully }} }}
+    healthcheck: {{ test: wget -qO /dev/null http://127.0.0.1/, interval: 1s }}
+  setup:
+    image: busybox:1.37
+    command: ['sh', '-c', 'nc -w 5 store 7000 </dev/null | grep kept']
+    depends_on: [store]
+    restart: 'no'
+  store:
+    image: busybox:1.37
+    init: true
+    command: ['sh', '-c', 'echo start >> /data/starts; echo kept > /data/x; exec nc -lk -p 7000 -e cat /data/x']
+    deploy: {{ replicas: 3 }}
+    volumes: ['data:/data', './conf.txt:/conf.txt:ro']
+volumes: {{ data: {{}} }}
+"
+    )
+}
+
+struct Shop<'a> {
+    world: &'a World,
+    lab: &'a Lab,
+    id: String,
+    slug: String,
+    servers: Vec<String>,
+}
+
+/// Uses the servers of the lab in Podnest, like a person adds them.
+async fn add_servers(world: &World, lab: &Lab) -> Vec<String> {
+    // The servers of most cloud machines for tests cannot encrypt a network.
+    if std::env::var("PODNEST_TEST_ENCRYPTED").is_err() {
+        swarm::allow_plain_for_tests();
+    }
+    let mut ids = Vec::new();
+    for number in 1..=3 {
+        let (name, address) = (format!("Server {number}"), lab.address(number));
+        let add = AddServer::new(None, &name, &address, 22, "root", Some(lab.key.clone())).unwrap();
+        let id = world.act(add).await.id;
+        world.act(CheckServer { id: id.clone() }).await;
+        ids.push(id);
+    }
+    world.finish().await;
+    for id in &ids {
+        let row = servers::Entity::find_by_id(id).one(world.cx.db.read()).await.unwrap().unwrap();
+        assert_eq!(row.status, ONLINE);
+    }
+    ids
+}
+
+impl<'a> Shop<'a> {
+    async fn new(
+        world: &'a World,
+        lab: &'a Lab,
+        servers: &[String],
+        name: &str,
+        text: &str,
+    ) -> Self {
+        let mut stack = Stack::new(shop(text));
+        stack.files.insert("conf.txt".into(), "a setting".into());
+        let mut new = CreateCompose::new(&world.environment, name, stack);
+        new.server_id.clone_from(&servers[0]);
+        let id = world.act(new).await.id;
+        let shop = Self { world, lab, id, slug: name.into(), servers: servers.to_vec() };
+        shop.set_swarm(true).await;
+        shop
+    }
+
+    /// Like `swarm.set`, which is switched off.
+    async fn set_swarm(&self, on: bool) {
+        let db = &self.world.cx.db;
+        let row = services::Entity::find_by_id(&self.id).one(db.read()).await.unwrap().unwrap();
+        let mut settings = row.settings.0.clone();
+        settings["swarm"] = json!(on);
+        let mut row = row.into_active_model();
+        row.settings = Set(Json(settings));
+        let tx = db.begin_write().await.unwrap();
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn change(&self, compose: String) {
+        let mut change = ChangeCompose::new(&self.id);
+        change.compose = Some(compose.into());
+        self.world.act(change).await;
+    }
+
+    async fn deploy(&self) -> deploys::Model {
+        let id = self.world.act(CreateDeploy::new(&self.id, None)).await.id;
+        self.world.finish().await;
+        self.world.deploy(&id).await
+    }
+
+    async fn works(&self) {
+        let deploy = self.deploy().await;
+        let log = self.world.log(&deploy.id).await.join("\n");
+        assert_eq!((deploy.state, &deploy.reason), (DeployState::Ready, &None), "{log}");
+        println!("{log}");
+    }
+
+    fn name(&self, name: &str) -> String {
+        format!("{}-{name}", self.id)
+    }
+
+    /// How many containers of a service run on each server.
+    fn spread(&self, name: &str) -> Vec<usize> {
+        (1..=3).map(|number| self.lab.containers(number, &self.name(name)).len()).collect()
+    }
+
+    /// Runs in a container of this service, on the first server that has one.
+    fn inside(&self, name: &str, script: &str) -> Result<String, String> {
+        for number in 1..=3 {
+            if let Some(id) = self.lab.containers(number, &self.name(name)).first() {
+                let name = self.lab.name(number);
+                return lab::try_docker(&["exec", &name, "docker", "exec", id, "sh", "-c", script]);
+            }
+        }
+        panic!("{name} runs nowhere")
+    }
+
+    /// What a visitor gets who comes through one server.
+    async fn visit(&self, number: usize) -> Result<(u16, String), reqwest::Error> {
+        let host = format!("{}.apps.test", self.slug);
+        let client = browser(&host, &self.lab.address(number));
+        let answer = client.get(format!("https://{host}/")).send().await?;
+        Ok((answer.status().as_u16(), answer.text().await?.trim().to_owned()))
+    }
+
+    async fn shows(&self, number: usize, text: &str, seconds: u64) {
+        let mut last = None;
+        for _ in 0..seconds * 2 {
+            last = Some(self.visit(number).await);
+            if matches!(&last, Some(Ok((200, seen))) if seen == text) {
+                return;
+            }
+            sleep(Duration::from_millis(500)).await;
+        }
+        panic!("server {number} shows {last:?} and not {text}");
+    }
+}
+
+fn browser(host: &str, address: &str) -> reqwest::Client {
+    reqwest::Client::builder()
+        .no_proxy()
+        .resolve(host, format!("{address}:443").parse().unwrap())
+        .danger_accept_invalid_certs(true)
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap()
+}
+
+/// Part 1: nothing gets around the firewall, the image download or Caddy.
+/// Part 2: deploy, update, a version that does not work, stop, start, and off the Swarm again.
+#[test]
+#[ignore = "needs privileged containers and minutes"]
+fn a_project_runs_on_a_swarm() {
+    run(async {
+        let lab = Lab::start(3).await;
+        let world = World::new().await;
+        let ids = add_servers(&world, &lab).await;
+        let shop = Shop::new(&world, &lab, &ids, "shop", "one").await;
+        shop.works().await;
+
+        // Three copies, and one of what keeps data, on the project's own server.
+        assert_eq!(shop.spread("web").iter().sum::<usize>(), 3);
+        assert_eq!(shop.spread("store"), [1, 0, 0]);
+        assert_eq!(shop.inside("store", "cat /conf.txt").unwrap(), "a setting");
+        for number in 1..=3 {
+            shop.shows(number, "one", 15).await;
+        }
+        nothing_gets_around(&shop).await;
+        rules_count_on_every_server(&shop).await;
+        apart(&world, &lab, &shop).await;
+        visitors_see_no_update(&shop).await;
+        a_broken_version_goes_back(&shop).await;
+
+        // Stopped, started, and off the Swarm. The data is the same all the time.
+        world.act(StopCompose { id: shop.id.clone() }).await;
+        world.finish().await;
+        assert_eq!((shop.spread("web"), shop.spread("store")), (vec![0; 3], vec![0; 3]));
+        world.act(StartCompose { id: shop.id.clone() }).await;
+        world.finish().await;
+        shop.shows(2, "two", 60).await;
+        let starts = shop.inside("store", "wc -l < /data/starts").unwrap();
+        assert_eq!(starts.trim(), "2");
+
+        shop.set_swarm(false).await;
+        shop.works().await;
+        assert_eq!(placed(world.cx.db.read(), &shop.id).await.unwrap(), None);
+        shop.shows(1, "two", 15).await;
+        let left = lab.sh(1, "docker service ls -q; docker network ls | grep svc_ || true");
+        assert_eq!(left, "");
+        for number in 1..=3 {
+            let labels = lab.sh(number, "docker node inspect self -f '{{.Spec.Labels}}'");
+            assert_eq!(labels, "map[]");
+        }
+        let kept = format!("docker exec {} cat /data/starts", shop.name("store"));
+        assert_eq!(lab.sh(1, &kept), "start\nstart\nstart");
+    });
+}
+
+async fn nothing_gets_around(shop: &Shop<'_>) {
+    let lab = shop.lab;
+    // Other servers, by the ports that a Swarm opens, and the server itself.
+    for number in 1..=3 {
+        for port in [22, 2377, 7946] {
+            let reach = format!("nc -w 2 -z {} {port}", lab.address(number));
+            assert!(shop.inside("web", &reach).is_err(), "it reaches port {port} of {number}");
+        }
+    }
+    // The test itself is right: without the firewall it is open.
+    let away = |on: &str| {
+        for number in 1..=3 {
+            lab.sh(number, &format!("sh /podnest-firewall {on}"));
+        }
+    };
+    away("remove");
+    let open = format!("nc -w 2 -z {} 22", lab.address(2));
+    let was_open = shop.inside("web", &open);
+    away("set");
+    was_open.unwrap();
+    // It goes out through a bridge that the firewall knows, and through no other.
+    let route = shop.inside("web", "ip route show default").unwrap();
+    assert!(route.starts_with("default via 10.210."), "{route}");
+    let ways = shop.inside("web", "ip -4 -o addr | wc -l").unwrap();
+    assert_eq!(ways.trim(), "3", "itself, the project, and the way out");
+    // The internet is open.
+    shop.inside("web", "nc -w 5 -z 1.1.1.1 443").unwrap();
+
+    for number in 1..=3 {
+        // Nothing listens but SSH, Caddy and the Swarm itself.
+        let ports = lab.sh(number, "docker ps --format '{{.Names}} {{.Ports}}' | grep -- '->' | cut -d' ' -f1");
+        assert_eq!(ports, "podnest-caddy");
+        // No server but the first downloaded anything, and none by itself.
+        let log = lab::try_docker(&["logs", &lab.name(number)]).unwrap();
+        assert!(!log.contains("pulling image"), "{log}");
+        let events = "docker events --since 1h --until 1s --filter type=image --filter event=pull";
+        let pulls = lab.sh(number, events);
+        assert!(number == 1 || pulls.is_empty(), "{pulls}");
+    }
+    let published = "docker service ls -q | xargs docker service inspect -f '{{.Endpoint.Ports}}'";
+    assert!(lab.sh(1, published).lines().all(|line| line == "[]"));
+}
+
+async fn rules_count_on_every_server(shop: &Shop<'_>) {
+    let mut rules = ChangeSiteRules::new(&shop.id);
+    rules.blocked_ips = Some(vec!["0.0.0.0/0".into()]);
+    shop.world.act(rules).await;
+    shop.world.finish().await;
+    for number in 1..=3 {
+        let mut status = 200;
+        for _ in 0..140 {
+            status = shop.visit(number).await.map_or(0, |(status, _)| status);
+            if status == 403 {
+                break;
+            }
+            sleep(Duration::from_millis(500)).await;
+        }
+        assert_eq!(status, 403, "server {number}");
+    }
+    let mut rules = ChangeSiteRules::new(&shop.id);
+    rules.blocked_ips = Some(Vec::new());
+    shop.world.act(rules).await;
+    shop.world.finish().await;
+    for number in 1..=3 {
+        shop.shows(number, "one", 70).await;
+    }
+}
+
+/// Two projects cannot reach each other.
+async fn apart(world: &World, lab: &Lab, shop: &Shop<'_>) {
+    let other = Shop::new(world, lab, &shop.servers, "other", "else").await;
+    other.works().await;
+    other.shows(3, "else", 15).await;
+    let of = "ip -4 -o addr | awk '{print $4}' | cut -d/ -f1 | grep -v 127";
+    for address in shop.inside("web", of).unwrap().split_whitespace() {
+        let reach = format!("nc -w 2 -z {address} 80");
+        assert!(other.inside("store", &reach).is_err(), "{address}");
+    }
+    let name = format!("nslookup {}", shop.name("store"));
+    assert!(other.inside("web", &name).is_err());
+    world.act(StopCompose { id: other.id.clone() }).await;
+    world.finish().await;
+}
+
+async fn visitors_see_no_update(shop: &Shop<'_>) {
+    let (stop, seen) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
+    let host = format!("{}.apps.test", shop.slug);
+    let (client, stopped, count) =
+        (browser(&host, &shop.lab.address(1)), stop.clone(), seen.clone());
+    let visitor = tokio::spawn(async move {
+        let mut lost = Vec::new();
+        while !stopped.load(Ordering::Relaxed) {
+            match client.get(format!("https://{host}/")).send().await {
+                Ok(answer) if answer.status() == 200 => {}
+                other => lost.push(format!("{other:?}")),
+            }
+            count.fetch_add(1, Ordering::Relaxed);
+            sleep(Duration::from_millis(20)).await;
+        }
+        lost
+    });
+    shop.change(self::shop("two")).await;
+    shop.works().await;
+    stop.store(true, Ordering::Relaxed);
+    let lost = visitor.await.unwrap();
+    println!("{} of {} requests were lost: {lost:?}", lost.len(), seen.load(Ordering::Relaxed));
+    assert!(lost.len() <= 1, "{lost:?}");
+    for number in 1..=3 {
+        shop.shows(number, "two", 15).await;
+    }
+    // What did not change was not started again.
+    assert_eq!(shop.inside("store", "wc -l < /data/starts").unwrap().trim(), "1");
+}
+
+async fn a_broken_version_goes_back(shop: &Shop<'_>) {
+    let broken = self::shop("three").replace("exec httpd", "echo no luck; exit 3; httpd");
+    let mut change = ChangeCompose::new(&shop.id);
+    change.compose = Some(broken.into());
+    change.timeout_seconds = Some(20);
+    shop.world.act(change).await;
+    let deploy = shop.deploy().await;
+    assert_eq!(deploy.state, DeployState::Failed);
+    let reason = deploy.reason.unwrap();
+    assert!(reason.contains("exit code 3") && reason.contains("no luck"), "{reason}");
+    for number in 1..=3 {
+        shop.shows(number, "two", 30).await;
+    }
+    let mut change = ChangeCompose::new(&shop.id);
+    change.compose = Some(self::shop("two").into());
+    change.timeout_seconds = Some(300);
+    shop.world.act(change).await;
+}
+
+/// Part 3: servers are lost, also the project's own one.
+#[test]
+#[ignore = "needs privileged containers and minutes"]
+fn a_lost_server_is_replaced() {
+    run(async {
+        let lab = Lab::start(3).await;
+        let world = World::new().await;
+        let ids = add_servers(&world, &lab).await;
+        let shop = Shop::new(&world, &lab, &ids, "shop", "one").await;
+        shop.works().await;
+
+        lab.kill(2);
+        // Visitors of the others see it almost at once.
+        shop.shows(1, "one", 10).await;
+        shop.shows(3, "one", 10).await;
+        let web = shop.name("web");
+        let copies = |numbers: &[usize]| {
+            numbers.iter().map(|number| lab.containers(*number, &web).len()).sum::<usize>()
+        };
+        lab.until(60, "three copies on two servers", || copies(&[1, 3]) == 3).await;
+        swarm::repair(&world.engine).await.unwrap();
+        lab.back(2).await;
+        lab.until(60, "the Swarm sees it", || {
+            let nodes = lab.sh(1, "docker node ls --format '{{.Status}}'");
+            nodes.lines().all(|status| status == "Ready")
+        })
+        .await;
+        swarm::repair(&world.engine).await.unwrap();
+        shop.shows(2, "one", 30).await;
+
+        // Now the project's own server. Its data waits there, the website goes on.
+        lab.kill(1);
+        shop.shows(3, "one", 15).await;
+        lab.until(60, "three copies on two servers", || copies(&[2, 3]) == 3).await;
+        swarm::repair(&world.engine).await.unwrap();
+        shop.shows(2, "one", 15).await;
+        let store = shop.name("store");
+        assert_eq!(lab.containers(2, &store).len() + lab.containers(3, &store).len(), 0);
+        lab.back(1).await;
+        lab.until(90, "the data is back", || lab.containers(1, &store).len() == 1).await;
+        assert_eq!(shop.inside("store", "wc -l < /data/starts").unwrap().trim(), "2");
+        swarm::repair(&world.engine).await.unwrap();
+        shop.shows(1, "one", 30).await;
+
+        // With one of three managers, nobody can decide. What runs keeps running.
+        lab.kill(2);
+        lab.kill(3);
+        let deploy = shop.deploy().await;
+        assert_eq!(deploy.state, DeployState::Failed);
+        assert!(deploy.reason.unwrap().contains("keeps running"));
+        assert_eq!(lab.containers(1, &store).len(), 1);
+    });
+}

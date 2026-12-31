@@ -5,7 +5,7 @@
 //! downloaded before the running version is touched, and it comes back if the new one does not
 //! work.
 
-mod files;
+pub(crate) mod files;
 mod plan;
 mod prepare;
 mod repair;
@@ -45,13 +45,15 @@ use crate::{
         switch::{self, Who},
         until, values,
     },
+    swarm,
 };
-use run::Mode;
-use version::Version;
 
+pub(crate) use plan::{MADE_FROM, Planned, container_name, plan};
 pub use repair::repair;
 pub(crate) use repair::repair_server;
+pub(crate) use run::{Mode, about, containers, problem, remove, say};
 pub(crate) use sites::{addresses, own_domains};
+pub(crate) use version::Version;
 
 /// The label with the name of the service in the Compose file.
 pub const COMPOSE: &str = "dev.podnest.compose";
@@ -73,7 +75,7 @@ pub async fn lock(service_id: &str) -> OwnedMutexGuard<()> {
     lock_of(service_id).lock_owned().await
 }
 
-fn try_lock(service_id: &str) -> Option<OwnedMutexGuard<()>> {
+pub(crate) fn try_lock(service_id: &str) -> Option<OwnedMutexGuard<()>> {
     lock_of(service_id).try_lock_owned().ok()
 }
 
@@ -304,6 +306,7 @@ pub async fn make_live(engine: &Engine, service_id: &str, version_id: &str) -> R
 /// Removes the containers of a project. Its volumes stay. The caller holds `lock`.
 pub async fn stop(engine: &Engine, service_id: &str) -> Result<()> {
     let service = Found::find(engine.cx.db.read(), service_id).await?.service;
+    swarm::stop(engine, &service).await?;
     let host = engine.host(&service.server_id).await?;
     let own = run::containers(&*host).await?.remove(service_id).unwrap_or_default();
     run::remove(&*host, own.into_iter().map(|c| (c.name, Vec::new())).collect(), None).await
@@ -337,7 +340,8 @@ async fn count(engine: &Engine, service_id: &str, settings: &StackSettings) -> R
 async fn now_live(engine: &Engine, service_id: &str) -> Result<()> {
     let tx = engine.cx.db.begin_write().await?;
     count_live(&tx, service_id).await?;
-    tx.commit().await
+    tx.commit().await?;
+    swarm::lead_visitors(engine, service_id).await
 }
 
 async fn save(engine: &Engine, change: deploys::ActiveModel) -> Result<()> {
@@ -352,6 +356,7 @@ async fn remove_images(engine: &Engine, found: &Found, row: &deploys::Model) {
         let host = engine.host(&found.service.server_id).await?;
         for image in StackSettings::read(&row.settings.0)?.images.values() {
             host.remove_image(image).await?;
+            swarm::remove_image(engine, &row.service_id, image).await?;
         }
         Ok::<_, Error>(())
     };
@@ -385,7 +390,7 @@ async fn remove_old(engine: &Engine, found: &Found) -> Result<()> {
 
 impl Version {
     /// When it must work.
-    fn end(&self) -> Instant {
+    pub(crate) fn end(&self) -> Instant {
         Instant::now() + Duration::from_secs(self.settings.timeout_seconds.into())
     }
 }

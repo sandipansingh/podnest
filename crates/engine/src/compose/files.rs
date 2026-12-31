@@ -15,12 +15,12 @@ use podnest_db::{
 };
 
 use super::{COMPOSE, version::Version};
-use crate::{Engine, deploy::SERVICE, host::HELPER_IMAGE};
+use crate::{Engine, deploy::SERVICE, host::{HELPER_IMAGE, Host}};
 
 /// The name of the volume with the project's folder. No volume in a file has a space.
-pub(super) const FOLDER: &str = "project files";
+pub(crate) const FOLDER: &str = "project files";
 /// The part of that volume that containers see.
-pub(super) const LIVE: &str = "files";
+pub(crate) const LIVE: &str = "files";
 
 /// Reads a tar archive. The arguments are folders that must exist.
 const SCRIPT: &str = r#"
@@ -55,7 +55,7 @@ fn used(version: &Version) -> BTreeSet<&str> {
 }
 
 /// The volumes of a version by their name in the file. New ones are added to the database.
-pub(super) async fn ensure_volumes(
+pub(crate) async fn ensure_volumes(
     engine: &Engine,
     found: &Found,
     version: &Version,
@@ -109,16 +109,15 @@ pub(super) async fn ensure_volumes(
     Ok(all)
 }
 
-/// Puts the files of a version into the volume with the project's folder.
-pub(super) async fn put(
-    engine: &Engine,
+/// Puts the files of a version into the volume with the project's folder, on one server.
+pub(crate) async fn put(
+    host: &dyn Host,
     found: &Found,
     version: &Version,
     volume: &str,
 ) -> Result<()> {
     let used = used(version);
     let tar = pack(&version.files, &used)?;
-    let host = engine.host(&found.service.server_id).await?;
     host.pull_image(HELPER_IMAGE).await?;
     let service_id = &found.service.id;
     let helper = ContainerSpec {
@@ -165,7 +164,7 @@ fn belongs(file: &str, path: &str) -> bool {
 }
 
 /// Changes when a file at this path or below does.
-pub(super) fn content<'a>(
+pub(crate) fn content<'a>(
     files: &'a BTreeMap<String, Vec<u8>>,
     path: &'a str,
 ) -> impl Iterator<Item = (&'a String, &'a Vec<u8>)> {
