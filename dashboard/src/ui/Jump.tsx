@@ -93,7 +93,7 @@ export function Jump({ close }: { close: () => void }) {
             setAt(0)
           }}
           onKeyDown={onKey}
-          className="h-14 flex-1 bg-transparent text-base outline-none placeholder:text-muted"
+          className="h-14 flex-1 bg-transparent! text-base placeholder:text-muted"
         />
       </div>
       {found.length === 0 && <p className="p-6 text-muted">Nothing has this name.</p>}
