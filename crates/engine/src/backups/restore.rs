@@ -19,6 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     Backups, BoxRead, Source,
+    feed::{Fed, feed},
     make::check_room,
     project::{has_files, kind_name},
 };
@@ -60,6 +61,19 @@ pub struct Failed {
     pub error: Error,
     /// Whether the database holds what it held before the restore.
     pub kept: bool,
+}
+
+/// Data that did not get into a database.
+pub(super) struct NotLoaded {
+    pub error: Error,
+    /// Nothing moved any more, which says nothing about the data.
+    pub stuck: bool,
+}
+
+impl From<Error> for NotLoaded {
+    fn from(error: Error) -> Self {
+        Self { error, stuck: false }
+    }
 }
 
 impl Backups<'_> {
@@ -190,11 +204,29 @@ impl Backups<'_> {
         Err(Failed { error: Error::conflict(error), kept })
     }
 
+    /// The caller has `databases::hold`.
     pub(super) async fn load(&self, service: &services::Model, backup_id: &str) -> Result<()> {
         if has_files(service) {
             return self.load_project(&service.id, self.read(backup_id).await?).await;
         }
-        self.source(&service.id).await?.load(self.read(backup_id).await?).await
+        let source = self.source(&service.id).await?;
+        let loaded = source.load(self.read(backup_id).await?, self.still_for).await;
+        let Err(NotLoaded { error, stuck }) = loaded else { return Ok(()) };
+        if stuck {
+            // The command may still wait there, and would go on in the middle of what comes next.
+            let databases = self.databases(&service.id).await?.0;
+            let restarted = async {
+                databases.take_down(&service.id).await?;
+                databases.apply_held(&service.id).await
+            };
+            if let Err(failed) = restarted.await {
+                let (error, failed) = (sentence(&error), sentence(&failed));
+                return Err(Error::conflict(format!(
+                    "{error} The database could not be restarted after that: {failed}"
+                )));
+            }
+        }
+        Err(error)
     }
 
     /// Everything that can go wrong before the data changes.
@@ -264,24 +296,40 @@ impl Backups<'_> {
 
 impl Source {
     /// Puts this data in place of what is there, and checks that the database can read all of it.
-    pub async fn load(&self, mut data: BoxRead) -> Result<()> {
+    pub(super) async fn load(
+        &self,
+        mut data: BoxRead,
+        still_for: Duration,
+    ) -> std::result::Result<(), NotLoaded> {
         let (engine, spec) = (&self.database.engine, &self.database.spec);
         // The first piece comes before the command starts, so that a store that does not answer
         // changes nothing.
         let mut first = vec![0; 64 * 1024];
-        let count = tokio::io::AsyncReadExt::read(&mut data, &mut first).await?;
+        let count = tokio::io::AsyncReadExt::read(&mut data, &mut first).await;
+        let count = count.map_err(Error::from)?;
         first.truncate(count);
         let data = tokio::io::AsyncReadExt::chain(std::io::Cursor::new(first), data);
         let command = engine.restore(spec);
-        let mut output =
-            self.host.exec_stream_with(&spec.name, &command, Some(Box::pin(data))).await?;
-        let failed = |error: std::io::Error| Error::conflict(self.clean(&error.to_string()));
-        copy(&mut output, &mut sink()).await.map_err(failed)?;
+        match feed(&*self.host, &spec.name, &command, Box::pin(data), still_for).await? {
+            Fed::Done => {}
+            Fed::Failed(error) => {
+                return Err(Error::conflict(self.clean(&error.to_string())).into());
+            }
+            Fed::Stuck(error) => {
+                let error = Error::conflict(format!(
+                    "{} An app may keep a table locked. Stop the apps that use this database, and \
+                     try again.",
+                    error.public_message()
+                ));
+                return Err(NotLoaded { error, stuck: true });
+            }
+        }
         self.wait().await?;
         let out = self.host.exec_with(&spec.name, &engine.check(spec)).await?;
         if out.exit_code != 0 {
             let reason = self.clean(&String::from_utf8_lossy(&out.err));
-            return Err(Error::conflict(format!("The data cannot be read afterwards: {reason}")));
+            let error = format!("The data cannot be read afterwards: {reason}");
+            return Err(Error::conflict(error).into());
         }
         Ok(())
     }

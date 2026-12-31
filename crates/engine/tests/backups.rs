@@ -36,7 +36,7 @@ use podnest_integrations::{
 use serde_json::json;
 use tokio::{
     io::AsyncReadExt,
-    time::{Instant, sleep},
+    time::{Instant, sleep, timeout},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -506,6 +506,67 @@ async fn a_damaged_backup_changes_nothing() {
 
         fs::write(shop.file(&made), good).unwrap();
         assert_eq!(shop.restore(&made.id).await, None);
+        shop.holds("first");
+    })
+    .await;
+}
+
+/// An app that holds a table would make it wait for a day, and nobody could restore anything else on
+/// this server meanwhile.
+#[tokio::test]
+async fn a_restore_that_waits_for_nothing_ends() {
+    both(|db| async move {
+        let shop = Shop::new(db, &MARIADB).await;
+        shop.write("first");
+        let made = shop.backup().await;
+        shop.write("second");
+        let holds = r#"MYSQL_PWD="$2" mariadb -u"$1" "$3" -e "
+            START TRANSACTION; SELECT * FROM t; SELECT SLEEP(3000)""#;
+        let [user, database] = &shop.login;
+        let command = ["exec", "-d", &shop.name, "sh", "-c", holds, "app", user, PASSWORD];
+        docker(&[&command[..], &[database]].concat()).unwrap();
+        let sleeps = r#"MYSQL_PWD="$2" mariadb -u"$1" -Ne "SHOW PROCESSLIST" | grep -c SLEEP"#;
+        while shop.client(&format!("{sleeps}; true"), "").unwrap() == "0" {
+            sleep(Duration::from_millis(100)).await;
+        }
+
+        let before = shop.run(CreateBackup::new(&shop.service, &shop.store)).await.id;
+        let backups = shop.backups().still_at_most(Duration::from_secs(5));
+        let stop = CancellationToken::new();
+        let restored = backups.try_restore(&made.id, Some(&before), None, false, &stop);
+        let Err(failed) = timeout(Duration::from_secs(120), restored).await.unwrap() else {
+            panic!("it did not wait for the app");
+        };
+        let error = failed.error.public_message();
+        assert!(error.contains("Nothing moved"), "{error}");
+        assert!(error.contains("has its data from right before again"), "{error}");
+        assert!(failed.kept);
+        shop.holds("second");
+        assert_eq!(shop.restore(&made.id).await, None);
+        shop.holds("first");
+    })
+    .await;
+}
+
+/// Such as to build an index, long after the last byte has arrived.
+#[tokio::test]
+async fn a_restore_that_works_for_long_does_not_end() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.write("first");
+        let slow = r#"psql -XqU "$1" -d "$3" -v ON_ERROR_STOP=1 <<'SQL'
+            CREATE FUNCTION slow(v text) RETURNS text IMMUTABLE LANGUAGE plpgsql AS $$
+            DECLARE until timestamptz := clock_timestamp() + interval '8 seconds';
+            BEGIN WHILE clock_timestamp() < until LOOP END LOOP; RETURN v; END $$;
+            CREATE INDEX ON t (slow(v));
+SQL"#;
+        shop.client(slow, "").unwrap();
+        let made = shop.backup().await;
+        let backups = shop.backups().still_at_most(Duration::from_secs(2));
+        let stop = CancellationToken::new();
+        let start = Instant::now();
+        backups.restore(&made.id, None, None, false, &stop).await.unwrap();
+        assert!(start.elapsed() > Duration::from_secs(8), "{:?}", start.elapsed());
         shop.holds("first");
     })
     .await;
