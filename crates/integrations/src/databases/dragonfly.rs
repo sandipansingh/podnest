@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use podnest_core::{ContainerCommand, ContainerSpec, Error, Result, Secret};
 
 use super::{
-    DatabaseEngine, DbSpec,
+    DatabaseEngine, DbSpec, Rules,
     redis::{self, signed_in},
 };
 use crate::{Label, Provider};
@@ -126,6 +126,41 @@ impl DatabaseEngine for Dragonfly {
         false
     }
 
+    fn rules(&self) -> Option<Rules> {
+        Some(Rules {
+            kept: &[
+                "port",
+                "bind",
+                "admin_*",
+                "memcached_port",
+                "unixsocket*",
+                "tls*",
+                "requirepass",
+                "aclfile",
+                "dir",
+                "dbfilename",
+                "df_snapshot_format",
+                "tiered_*",
+                "spill_file_prefix",
+                "flagfile",
+                "fromenv",
+                "tryfromenv",
+                "undefok",
+                "help*",
+                "version",
+                "version_check",
+                "log_dir",
+                "logtostderr",
+                "replicaof",
+                "cluster_*",
+            ],
+            takes_short_names: false,
+            whole: &[],
+            // `--noport` is `--port=false`.
+            fronts: &["no"],
+        })
+    }
+
     fn container(&self, db: &DbSpec) -> Result<ContainerSpec> {
         if db.tls.is_some() {
             let message = "Dragonfly cannot take connections with TLS and plain ones together.";
@@ -141,7 +176,7 @@ impl DatabaseEngine for Dragonfly {
         let threads = (memory / MB_PER_THREAD).min(cores).max(1);
         let users = redis::users(db).replace("user ", "USER ").replace(" on ", " ON ");
         let files = BTreeMap::from([("PODNEST_FILE_CONFIG".into(), Secret::from(users))]);
-        let command = [
+        let mut command: Vec<String> = [
             "entrypoint.sh",
             "dragonfly",
             "--logtostderr",
@@ -157,6 +192,8 @@ impl DatabaseEngine for Dragonfly {
         ]
         .map(String::from)
         .into();
+        // The last one counts.
+        command.extend(db.options.iter().map(|(name, value)| format!("--{name}={value}")));
         let image = format!("docker.dragonflydb.io/dragonflydb/dragonfly:{}", db.version);
         Ok(redis::container(db, image, "dfly", "dump.rdb", command, files))
     }
