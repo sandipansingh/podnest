@@ -29,24 +29,60 @@ test('on a phone, the menu opens with a button and closes after a choice', async
   await expect(servers).toBeHidden()
 })
 
-test('squares move behind the sign-in, but not for people who want less motion', async ({
+test('the pods beside the sign-in hide from a password and react to the answer', async ({
   page,
   podnest,
 }) => {
   await setUp(page, podnest)
   await page.context().clearCookies()
-  const squares = () => page.locator('canvas').evaluate((it: HTMLCanvasElement) => it.toDataURL())
-
   await page.goto(`${podnest.url}/sign-in`)
-  const first = await squares()
-  await expect.poll(squares).not.toBe(first)
+  const cabinet = page.locator('[data-mood]')
+  const password = page.getByLabel('Password', { exact: true })
+  await expect(cabinet).toHaveAttribute('data-text', 'HELLO')
+
+  await page.getByLabel('Email').fill('ada@example.com')
+  await expect(cabinet).toHaveAttribute('data-mood', 'look')
+  await password.fill('not the password')
+  await expect(cabinet).toHaveAttribute('data-mood', 'hide')
+  await expect(cabinet).toHaveAttribute('data-text', '**********')
+
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(cabinet).toHaveAttribute('data-text', 'TRY AGAIN')
+  await expect(page.getByRole('alert')).toBeVisible()
+  // Typing again closes the shutters again.
+  await password.fill('n')
+  await expect(cabinet).toHaveAttribute('data-mood', 'hide')
+})
+
+test('the pods stand still for people who want less motion', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await page.context().clearCookies()
+  const pods = () =>
+    page
+      .locator('[data-body]')
+      .evaluateAll((all) => all.map((one) => one.getAttribute('style')).join())
+  await page.goto(`${podnest.url}/sign-in`)
+  const first = await pods()
+  await expect.poll(pods).not.toBe(first)
 
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.reload()
   await expect(page.getByLabel('Password', { exact: true })).toBeVisible()
-  const still = await squares()
-  await page.waitForTimeout(1500)
-  expect(await squares()).toBe(still)
+  const still = await pods()
+  await page.waitForTimeout(1000)
+  expect(await pods()).toBe(still)
+})
+
+test('the sign-in page fits on a phone', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await page.context().clearCookies()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(`${podnest.url}/sign-in`)
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeInViewport({
+    ratio: 1,
+  })
+  const width = await page.evaluate(() => document.documentElement.scrollWidth)
+  expect(width).toBe(390)
 })
 
 test('on a phone, the chosen tab is in view', async ({ page, podnest }) => {

@@ -1,15 +1,18 @@
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import { api, codeOf } from '../../api/client'
-import { Button, Field, Problem } from '../../ui'
-import { SignedOutFrame } from '../../ui/SignedOutFrame'
+import { Field, Problem, Submit } from '../../ui'
+import { SignedOutFrame, welcome } from '../../ui/SignedOutFrame'
 
 /** The installer shows a link to this screen, with a token that works once. */
 export default function Setup() {
   const [token] = useState(() => new URLSearchParams(window.location.search).get('token') ?? '')
   const navigate = useNavigate()
   const setup = api.useMutation('post', '/setup', {
-    onSuccess: () => navigate({ to: '/projects', replace: true }),
+    onSuccess: async () => {
+      await welcome()
+      await navigate({ to: '/projects', replace: true })
+    },
   })
 
   const send = (form: FormData) => {
@@ -20,7 +23,7 @@ export default function Setup() {
   }
 
   return (
-    <SignedOutFrame title="Set up Podnest">
+    <SignedOutFrame title="Set up Podnest" word="NEW HERE?" welcomes>
       <p className="text-muted">Create the first account. It owns this install.</p>
       <form
         className="flex flex-col gap-4"
@@ -54,9 +57,7 @@ export default function Setup() {
             Sign in
           </Link>
         )}
-        <Button type="submit" disabled={setup.isPending}>
-          Create account
-        </Button>
+        <Submit pending={setup.isPending}>Create account</Submit>
       </form>
     </SignedOutFrame>
   )
