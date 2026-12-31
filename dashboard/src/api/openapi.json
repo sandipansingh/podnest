@@ -313,6 +313,10 @@
               "null"
             ]
           },
+          "reach": {
+            "$ref": "#/components/schemas/Reach",
+            "default": "public"
+          },
           "save_database": {
             "default": false,
             "description": "Saves a copy of the app's database before each new version starts. If that fails, the new\nversion does not start.",
@@ -3288,6 +3292,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "star_certificate": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StarCertificate",
+                "description": "Only for a star such as `*.shop.com` that uses no certificate of your own"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "status": {
@@ -8789,6 +8804,17 @@
                     "null"
                   ]
                 },
+                "star_certificate": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/StarCertificate",
+                      "description": "Only for a star such as `*.shop.com` that uses no certificate of your own"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "status": {
                   "description": "`waiting_for_dns`, `waiting_for_certificate`, `live` or `failed`",
                   "type": "string"
@@ -10466,7 +10492,7 @@
                   "type": "boolean"
                 },
                 "url": {
-                  "description": "The address that always shows the live deploy",
+                  "description": "The address that always shows the live deploy. Empty if visitors may not open it",
                   "type": [
                     "string",
                     "null"
@@ -11642,6 +11668,15 @@
           "messages"
         ],
         "type": "object"
+      },
+      "Reach": {
+        "description": "Who can open an app.",
+        "enum": [
+          "public",
+          "private",
+          "nobody"
+        ],
+        "type": "string"
       },
       "Received": {
         "properties": {
@@ -13097,7 +13132,7 @@
             "type": "boolean"
           },
           "url": {
-            "description": "The address that always shows the live deploy",
+            "description": "The address that always shows the live deploy. Empty if visitors may not open it",
             "type": [
               "string",
               "null"
@@ -13703,6 +13738,40 @@
           "saml"
         ],
         "type": "string"
+      },
+      "StarCertificate": {
+        "description": "The certificate for all names of a star. Podnest gets it through a DNS account of the team, but\nonly after somebody chose that",
+        "properties": {
+          "account": {
+            "description": "The name of the connection that it comes through, or could. Empty if no DNS account of the\nteam holds the domain",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "description": "In milliseconds. Podnest gets a new one long before",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "`no_account`, `possible`: nothing happens until somebody chooses it, `working`, `failed`: see\n`problem`; Podnest tries again by itself, or `made`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
       },
       "Step": {
         "properties": {
@@ -30108,6 +30177,185 @@
         },
         "summary": "Change what visitors of a domain get",
         "x-podnest-action": "domains.change",
+        "x-podnest-permission": "domains.update"
+      }
+    },
+    "/services/{id}/domains/{item}/certificate": {
+      "delete": {
+        "operationId": "stop_domain_certificate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Throw away the certificate that Podnest got for a star, and get no new one",
+        "x-podnest-action": "domains.stop_certificate",
+        "x-podnest-permission": "domains.update"
+      },
+      "post": {
+        "description": "Only possible if `star_certificate` of the domain says so. For each new certificate, Podnest adds\na TXT record at the DNS account that holds the domain, and removes it after some minutes.",
+        "operationId": "get_domain_certificate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Let Podnest get and renew the certificate of a star such as `*.shop.com`",
+        "x-podnest-action": "domains.get_certificate",
         "x-podnest-permission": "domains.update"
       }
     },

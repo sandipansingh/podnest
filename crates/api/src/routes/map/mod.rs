@@ -11,7 +11,10 @@ use axum::{
     Json,
     extract::{Path, State},
 };
-use podnest_actions::{Target, areas::env_vars::open};
+use podnest_actions::{
+    Target,
+    areas::{env_vars::open, services::Reach},
+};
 use podnest_core::Error;
 use podnest_db::{
     entities::{databases, deploys, domains, env_vars, projects, service_servers, services},
@@ -283,7 +286,9 @@ async fn links(
 
     let mut public: HashMap<String, &str> = HashMap::new();
     if let Some(domain) = &state.config.apps_domain {
-        let apps = rows.iter().filter(|row| row.kind == ServiceKind::App);
+        let apps = rows
+            .iter()
+            .filter(|row| row.kind == ServiceKind::App && Reach::of(row) == Reach::Public);
         public.extend(
             apps.map(|row| (format!("{}.{domain}", row.slug).to_ascii_lowercase(), &*row.id)),
         );

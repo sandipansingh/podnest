@@ -18,12 +18,30 @@ const NOT_FOR_PEOPLE: [&str; 9] = [
     "upgrade",
 ];
 
+/// A domain for an app, or all names one level below it, such as `*.shop.com`.
+pub fn read_name(field: &str, text: &str) -> Result<String> {
+    match text.trim().strip_prefix("*.") {
+        Some(base) => Ok(format!("*.{}", read_host(field, base)?)),
+        None => read_host(field, text),
+    }
+}
+
+/// `shop.com` for `*.shop.com`.
+pub fn star_of(host: &str) -> Option<&str> {
+    host.strip_prefix("*.")
+}
+
+/// Whether visitors of this name end up at the star, if no other site has the name.
+pub fn star_covers(star: &str, host: &str) -> bool {
+    star_of(star).is_some_and(|base| host.split_once('.').is_some_and(|(_, above)| above == base))
+}
+
 /// A domain in small letters without a dot at the end. Names with other letters than a to z need
 /// their `xn--` form, which browsers and the dashboard make by themselves.
 pub fn read_host(field: &str, text: &str) -> Result<String> {
     let host = text.trim().trim_end_matches('.').to_ascii_lowercase();
     if host.starts_with("*.") {
-        return Err(Error::invalid(field, "Add each name by itself, without a *."));
+        return Err(Error::invalid(field, "Write one name here, without a *."));
     }
     let label = |label: &str| {
         (1..=63).contains(&label.len())
@@ -119,6 +137,20 @@ mod tests {
         ] {
             assert!(read_host("host", typed).is_err(), "{typed}");
         }
+    }
+
+    #[test]
+    fn a_star_stands_for_one_level_below_a_domain() {
+        assert_eq!(read_name("host", " *.Shop.com. ").unwrap(), "*.shop.com");
+        assert_eq!(read_name("host", "shop.com").unwrap(), "shop.com");
+        for typed in ["*", "*.", "*.com", "*shop.com", "a.*.com", "*.*.shop.com", "*.10.0.0.1"] {
+            assert!(read_name("host", typed).is_err(), "{typed}");
+        }
+        assert!(star_covers("*.shop.com", "a.shop.com"));
+        for host in ["shop.com", "a.b.shop.com", "a.myshop.com"] {
+            assert!(!star_covers("*.shop.com", host), "{host}");
+        }
+        assert!(!star_covers("shop.com", "a.shop.com"));
     }
 
     #[test]
