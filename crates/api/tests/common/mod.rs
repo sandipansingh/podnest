@@ -3,11 +3,7 @@
 
 use std::{path::Path, sync::Arc, time::Duration};
 
-use axum::{
-    Router,
-    body::Body,
-    http::{HeaderValue, Request},
-};
+use axum::{Router, body::Body, http::Request, response::Response};
 use http_body_util::BodyExt;
 use podnest_actions::{Actor, Cx, testing::Team};
 use podnest_api::{EngineClient, app, guard};
@@ -18,12 +14,26 @@ use podnest_db::{
     sea_orm::{ActiveValue::Set, EntityTrait},
 };
 use serde_json::{Value, json};
+use tokio::time::timeout;
 use tower::ServiceExt;
 
 pub struct Web {
     pub router: Router,
     pub cx: Cx,
     pub folder: Arc<tempfile::TempDir>,
+}
+
+async fn whole(answer: Response) -> Vec<u8> {
+    answer.into_body().collect().await.unwrap().to_bytes().to_vec()
+}
+
+/// A live log never ends, so this reads until nothing comes for a second.
+async fn start_of(mut body: Body) -> Vec<u8> {
+    let mut start = Vec::new();
+    while let Ok(Some(Ok(part))) = timeout(Duration::from_secs(1), body.frame()).await {
+        start.extend_from_slice(part.data_ref().map_or(&[], |data| data));
+    }
+    start
 }
 
 pub struct Reply {
@@ -123,12 +133,9 @@ impl Web {
         let cookie = answer.headers().get("set-cookie");
         let cookie = cookie.map(|cookie| cookie.to_str().unwrap().to_owned());
         let status = answer.status().as_u16();
-        let is_stream = |kind: &HeaderValue| kind == "text/event-stream";
-        let body = if answer.headers().get("content-type").is_some_and(is_stream) {
-            first_second(answer.into_body()).await
-        } else {
-            answer.into_body().collect().await.unwrap().to_bytes().to_vec()
-        };
+        let live = answer.headers().get("content-type");
+        let live = live.is_some_and(|kind| kind == "text/event-stream");
+        let body = if live { start_of(answer.into_body()).await } else { whole(answer).await };
         Reply { status, cookie, text: String::from_utf8(body).unwrap() }
     }
 
@@ -169,18 +176,6 @@ impl Web {
         let done = self.call(cookie, "POST /projects", new).await.is(200);
         done["id"].as_str().unwrap().to_owned()
     }
-}
-
-/// What a stream sends at once. A live log goes on for as long as the app runs.
-async fn first_second(mut body: Body) -> Vec<u8> {
-    let mut read = vec![];
-    let all = async {
-        while let Some(frame) = body.frame().await {
-            read.extend(frame.unwrap().into_data().unwrap_or_default());
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(1), all).await.ok();
-    read
 }
 
 pub fn request(cookie: &str, line: &str, body: Value) -> Request<Body> {

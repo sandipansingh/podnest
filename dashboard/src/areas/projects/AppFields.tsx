@@ -7,6 +7,7 @@ import { Select } from '../../ui/fields'
 export const SETTINGS = [
   'build',
   'start_command',
+  'before_live_command',
   'port',
   'health_path',
   'health_timeout_seconds',
@@ -27,6 +28,13 @@ export function AppFields({ settings = {}, error, builds }: Props) {
         name="start_command"
         defaultValue={settings.start_command ?? ''}
         hint="Empty means the one that the build finds."
+        error={error}
+      />
+      <Field
+        label="Command before going live"
+        name="before_live_command"
+        defaultValue={settings.before_live_command ?? ''}
+        hint="Runs once in each new version, such as database migrations. If it fails, the old version stays. While automatic deploys are paused, new versions stop before it."
         error={error}
       />
       <Field

@@ -208,12 +208,20 @@ fn port_of_config(json: &[u8]) -> Option<u16> {
         ports: Option<BTreeMap<String, serde_json::Value>>,
     }
     let config = serde_json::from_slice::<Image>(json).ok()?.config;
-    let from_env = config.env.iter().flatten().find_map(|line| line.strip_prefix("PORT="));
+    let ports = config.ports.unwrap_or_default();
+    port_of(&config.env.unwrap_or_default(), ports.keys())
+}
+
+/// The port an image says it listens on: its `PORT`, or else its only `EXPOSE`.
+pub(crate) fn port_of<'a>(
+    env: &[String],
+    exposed: impl IntoIterator<Item = &'a String>,
+) -> Option<u16> {
+    let from_env = env.iter().find_map(|line| line.strip_prefix("PORT="));
     if let Some(port) = from_env.and_then(|port| port.parse().ok()) {
         return Some(port);
     }
-    let ports = config.ports.unwrap_or_default();
-    let mut ports = ports.keys().filter_map(|port| port.strip_suffix("/tcp")?.parse().ok());
+    let mut ports = exposed.into_iter().filter_map(|port| port.strip_suffix("/tcp")?.parse().ok());
     match (ports.next(), ports.next()) {
         (Some(port), None) => Some(port),
         _ => None,

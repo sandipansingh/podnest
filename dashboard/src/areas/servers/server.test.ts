@@ -1,0 +1,60 @@
+import { expect, test } from 'vitest'
+import type { Server } from '../../api/schema'
+import { addressOf, commandFor, editOf, newServerOf, stateOf } from './server'
+
+const server: Server = {
+  id: 'srv_1',
+  team_id: null,
+  name: 'Berlin',
+  kind: 'ssh',
+  host: '203.0.113.7',
+  port: 22,
+  username: 'root',
+  roles: ['run', 'build'],
+  builds_at_once: 1,
+  status: 'online',
+  last_seen_at: null,
+}
+
+test('each state has a word', () => {
+  expect(stateOf('online')).toEqual({ word: 'Online', look: 'live' })
+  expect(stateOf('ok').word).toBe('Online')
+  expect(stateOf('offline')).toEqual({ word: 'Offline', look: 'failed' })
+  expect(stateOf('waiting').word).toBe('Not checked yet')
+  expect(stateOf('offline', true).word).toBe('Checking')
+})
+
+test('the address shows the port only if it is unusual', () => {
+  expect(addressOf(server)).toBe('root@203.0.113.7')
+  expect(addressOf({ ...server, port: 2222, username: 'ubuntu' })).toBe('ubuntu@203.0.113.7:2222')
+  expect(addressOf({ ...server, host: '2001:db8::1', port: 2222 })).toBe('root@[2001:db8::1]:2222')
+  expect(addressOf({ ...server, host: null })).toBeUndefined()
+})
+
+test('empty fields of a new server are left to the server', () => {
+  const form = { name: 'Berlin', host: '203.0.113.7', port: '', username: '', private_key: '' }
+  expect(newServerOf(form, 'team_1')).toEqual({
+    team_id: 'team_1',
+    name: 'Berlin',
+    host: '203.0.113.7',
+    port: null,
+    username: null,
+    private_key: null,
+  })
+})
+
+test('a key ends with a new line, because trimming the form took it away', () => {
+  expect(newServerOf({ private_key: 'KEY' }, null).private_key).toBe('KEY\n')
+})
+
+test('only what changed is sent', () => {
+  const same = { name: 'Berlin', host: '203.0.113.7', port: '22', username: 'root' }
+  expect(editOf(server, same)).toBeUndefined()
+  expect(editOf(server, { ...same, port: '2222' })).toEqual({ port: 2222 })
+  // Podnest's own server has only a name in the form.
+  expect(editOf({ ...server, host: null }, { name: 'Home' })).toEqual({ name: 'Home' })
+})
+
+test('the command keeps the key inside its quotes', () => {
+  expect(commandFor("ssh-ed25519 AAAA pod'nest\n")).toContain("echo 'ssh-ed25519 AAAA podnest' >>")
+})

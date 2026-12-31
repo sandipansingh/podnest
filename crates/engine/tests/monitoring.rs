@@ -7,7 +7,7 @@ use std::{sync::atomic::Ordering, time::Duration};
 use monitoring_common::{GB, Install, answer};
 use podnest_actions::areas::notifications;
 use podnest_db::{
-    entities::{alerts, domains, jobs, services, uptime_checks},
+    entities::{alerts, domains, environments, jobs, projects, services, uptime_checks},
     kinds::AlertState,
     sea_orm::{EntityTrait, PaginatorTrait, sea_query::Expr},
     testing::both,
@@ -130,6 +130,7 @@ async fn a_lost_server_sends_one_alert_and_nothing_about_its_sites() {
     both(async |db| {
         let install = Install::new(db).await;
         install.minute().await;
+        let asked = install.host.asked.load(Ordering::SeqCst);
         install.set_server("offline").await;
         answer(&install.site, 502).await;
         for _ in 0..3 {
@@ -138,7 +139,11 @@ async fn a_lost_server_sends_one_alert_and_nothing_about_its_sites() {
         }
         let lost = ("server.lost".to_owned(), "The server main does not answer".to_owned());
         assert_eq!(install.sent().await, [lost]);
-        assert_eq!(install.host.asked.load(Ordering::SeqCst), 1, "its disk is not asked either");
+        assert_eq!(
+            install.host.asked.load(Ordering::SeqCst),
+            asked,
+            "its disk is not asked either"
+        );
 
         answer(&install.site, 200).await;
         install.set_server("online").await;
@@ -239,6 +244,33 @@ async fn text_of(install: &Install) -> String {
     let requests = install.webhook.received_requests().await.unwrap();
     let body: serde_json::Value = requests[0].body_json().unwrap();
     body["text"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn a_site_whose_project_or_environment_is_in_the_bin_is_not_down() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        answer(&install.site, 502).await;
+        for project in [true, false] {
+            let tx = install.db.begin_write().await.unwrap();
+            let (inside, outside) = if project { (None, Some(1_i64)) } else { (Some(1_i64), None) };
+            projects::Entity::update_many()
+                .col_expr(projects::Column::DeletedAt, Expr::value(outside))
+                .exec(&*tx)
+                .await
+                .unwrap();
+            environments::Entity::update_many()
+                .col_expr(environments::Column::DeletedAt, Expr::value(inside))
+                .exec(&*tx)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            install.minute().await;
+            install.minute().await;
+            assert_eq!(install.work().await, 0, "the project: {project}");
+        }
+    })
+    .await;
 }
 
 fn notice() -> Notice {
