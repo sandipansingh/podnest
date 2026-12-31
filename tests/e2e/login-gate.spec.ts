@@ -268,13 +268,22 @@ class Install {
 
 /** Calls the API as the person who is signed in on this page. The page must show the dashboard. */
 async function call(page: Page, method: string, path: string, data?: unknown) {
+  // Chromium ends its requests when a Docker network comes or goes. Reading again changes nothing.
+  const again = method === 'GET' ? 5 : 0
   const [status, text] = await page.evaluate(
-    async ([method, path, body]) => {
+    async ([method, path, body, again]) => {
       const headers = { 'Content-Type': 'application/json' }
-      const answer = await fetch(`/api/v1${path}`, { method, headers, body })
-      return [answer.status, await answer.text()] as const
+      for (let tries = 0; ; tries++) {
+        try {
+          const answer = await fetch(`/api/v1${path}`, { method, headers, body })
+          return [answer.status, await answer.text()] as const
+        } catch (error) {
+          if (tries >= again) throw error
+          await new Promise((done) => setTimeout(done, 200))
+        }
+      }
     },
-    [method, path, data === undefined ? undefined : JSON.stringify(data)] as const,
+    [method, path, data === undefined ? undefined : JSON.stringify(data), again] as const,
   )
   expect(status, `${method} ${path}: ${text}`).toBeLessThan(300)
   return text ? JSON.parse(text) : null
