@@ -22,6 +22,7 @@ const app: Service = {
   settings: {
     build: { method: 'auto' },
     start_command: null,
+    before_live_command: null,
     port: null,
     health_path: '/',
     health_timeout_seconds: 60,
@@ -38,6 +39,7 @@ const form = {
   method: 'auto',
   build: '',
   start_command: '',
+  before_live_command: '',
   port: '',
   health_path: '/',
   health_timeout_seconds: '60',
@@ -52,6 +54,9 @@ test('nothing changed', () => {
 test('only what changed is sent', () => {
   expect(editOf(app, { ...form, port: '3000', cpu_milli: '0.5' })).toEqual({
     settings: { port: 3000, cpu_milli: 500 },
+  })
+  expect(editOf(app, { ...form, before_live_command: 'npm run migrate' })).toEqual({
+    settings: { before_live_command: 'npm run migrate' },
   })
   expect(editOf(app, { ...form, name: 'Shop' })).toEqual({ name: 'Shop' })
 })

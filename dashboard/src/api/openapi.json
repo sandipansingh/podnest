@@ -142,6 +142,14 @@
         "additionalProperties": false,
         "description": "The settings of an app. Only what differs from the default is saved.",
         "properties": {
+          "before_live_command": {
+            "default": null,
+            "description": "Runs once in each new version before it goes live, such as database migrations. If it fails,\nthe old version stays. It runs in a shell, with the app's env vars and network.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "build": {
             "$ref": "#/components/schemas/BuildMethod",
             "default": {

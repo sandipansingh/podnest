@@ -116,9 +116,9 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
         RepairReport { failed: give_up(engine, server_id).await?, ..Default::default() };
 
     // The containers first, so that one that goes live in the meantime is not taken for an old one.
-    let containers: HashMap<String, _> = host
-        .list()
-        .await?
+    let all = host.list().await?;
+    deploy::end_forgotten(engine, &*host, &all).await?;
+    let containers: HashMap<String, _> = all
         .into_iter()
         // Other areas look after their own.
         .filter(|state| state.labels.contains_key(deploy::DEPLOY))
