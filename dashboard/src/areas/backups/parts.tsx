@@ -67,7 +67,7 @@ export function NextBar(props: {
           </>
         ) : (
           <>
-            <p className="font-medium">No backup is planned</p>
+            <p className="font-medium">Nothing is backed up by itself</p>
             <p className="text-muted">
               {plans.length > 0
                 ? 'Every plan is switched off.'
