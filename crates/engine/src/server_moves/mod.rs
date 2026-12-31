@@ -50,7 +50,7 @@ async fn run(engine: &Engine, job: &Job, stop: &CancellationToken) -> Result<()>
     let text = |name: &str| job.payload[name].as_str().unwrap_or_default().to_owned();
     let (service_id, to) = (text("service_id"), text("server_id"));
     let stays_ms = job.payload["old_server_hours"].as_i64().unwrap_or_default() * HOUR_MS;
-    let _moving = engine.moving.lock().await;
+    let _moving = engine.moving.write().await;
     let found = Found::find_active(engine.cx.db.read(), &service_id).await?;
     let from = found.service.server_id.clone();
     // After a crash at the very end.
@@ -208,7 +208,7 @@ async fn remove(host: &dyn Host, row: &deploys::Model) -> Result<()> {
 /// Removes the apps from the servers that they left a while ago.
 pub async fn end_old(engine: &Engine) -> Result<()> {
     // A move can take minutes. The next look is soon enough.
-    let Ok(_moving) = engine.moving.try_lock() else { return Ok(()) };
+    let Ok(_moving) = engine.moving.try_write() else { return Ok(()) };
     let now = engine.cx.clock.now_ms();
     for (service_id, old) in all_left(engine.cx.db.read()).await? {
         if old.until_ms > now {
@@ -295,7 +295,7 @@ pub(crate) async fn remove_lost(
 ) -> Result<bool> {
     // While one is moving, the answers below can come from before and after it. The next repair is
     // soon enough.
-    let Ok(_moving) = engine.moving.try_lock() else { return Ok(false) };
+    let Ok(_moving) = engine.moving.try_read() else { return Ok(false) };
     let db = engine.cx.db.read();
     let service = services::Entity::find_by_id(&row.service_id).one(db).await?;
     let here = service.is_none_or(|service| service.server_id == server_id);

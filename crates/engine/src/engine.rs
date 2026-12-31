@@ -2,7 +2,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use podnest_actions::{Cx, LOCAL_SERVER, areas::tunnel};
 use podnest_core::{Config, Result, new_id};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, RwLock};
 
 use crate::{
     build::Builder,
@@ -32,8 +32,9 @@ pub struct Engine {
     pub servers: Servers,
     pub(crate) memory: Memory,
     /// One move to another server at a time, because each sends a whole image. It also keeps the
-    /// clean-up of old servers from removing what a move back needs.
-    pub(crate) moving: Mutex<()>,
+    /// clean-up of old servers from removing what a move back needs. Who only reads where apps are
+    /// shares it.
+    pub(crate) moving: RwLock<()>,
     /// For each server, held while its routes are read and sent, so that an older list never
     /// replaces a newer one. A server that does not answer holds up only itself.
     routing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -61,7 +62,7 @@ impl Engine {
             servers,
             tunnel,
             memory: Memory::default(),
-            moving: Mutex::default(),
+            moving: RwLock::default(),
             routing: Mutex::default(),
         }
     }
