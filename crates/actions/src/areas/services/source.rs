@@ -66,7 +66,7 @@ impl SourceSpec {
     }
 
     /// Git and Docker get these texts as arguments, so nothing may look like an option.
-    pub(super) async fn check(&self, tx: &WriteTx, team_id: &str) -> Result<()> {
+    pub(crate) async fn check(&self, tx: &WriteTx, team_id: &str) -> Result<()> {
         let repo = self.repo.as_deref().unwrap_or_default();
         let text = |field: &str, value: &str| {
             let odd = |c: char| c.is_whitespace() || c.is_control();
@@ -154,7 +154,7 @@ impl SourceSpec {
         }
     }
 
-    pub(super) async fn save(&self, tx: &WriteTx, id: &str, service_id: &str) -> Result<()> {
+    pub(crate) async fn save(&self, tx: &WriteTx, id: &str, service_id: &str) -> Result<()> {
         Self::remove(tx, service_id).await?;
         sources::Entity::insert(sources::ActiveModel {
             id: Set(id.to_owned()),

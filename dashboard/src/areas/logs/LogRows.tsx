@@ -86,7 +86,9 @@ export function LogRows({ lines, filter, empty }: Props) {
                   {clock.format(line.at_ms)}
                 </time>
                 {manySources && <span className="text-muted">{line.source}</span>}
-                {line.stream !== 'out' && <span className="text-muted">{line.stream}</span>}
+                {line.stream !== 'out' && !(manySources && line.stream === line.source) && (
+                  <span className="text-muted">{line.stream}</span>
+                )}
                 <Text text={line.text.slice(0, LONGEST)} search={filter.search} />
                 {line.text.length > LONGEST && (
                   <button
