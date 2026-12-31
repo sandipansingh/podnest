@@ -42,7 +42,7 @@ fn describe(plan: &backup_plans::Model) -> Value {
 async fn find(tx: &WriteTx, id: &str) -> Result<(backup_plans::Model, Thing)> {
     let missing = || Error::not_found("backup plan");
     let plan = backup_plans::Entity::find_by_id(id).one(&**tx).await?.ok_or_else(missing)?;
-    let thing = Thing::find_saved(&**tx, plan.service_id.as_deref()).await?;
+    let thing = Thing::find_saved(&**tx, plan.service_id.as_deref(), plan.part.as_deref()).await?;
     Ok((plan, thing))
 }
 
@@ -78,6 +78,8 @@ mod backup_plan {
         pub id: String,
         /// Or `PODNEST`.
         pub service_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub part: Option<String>,
         pub store_id: String,
         pub schedule: String,
         pub time_zone: String,
@@ -91,6 +93,7 @@ mod backup_plan {
             Self {
                 id: row.id,
                 service_id: Some(row.service_id).filter(|id| id != super::super::PODNEST),
+                part: row.part,
                 store_id: row.store_id,
                 schedule: row.schedule,
                 time_zone: row.time_zone,
@@ -115,6 +118,7 @@ impl CreatePlan {
         let row = backup_plan::Row {
             id: new_id("bpl"),
             service_id,
+            part: None,
             store_id,
             schedule,
             time_zone: time_zone.unwrap_or_else(|| "UTC".to_owned()),
@@ -125,13 +129,23 @@ impl CreatePlan {
         Self { row, offline: false }
     }
 
+    /// Only this database inside a project, by its name in the Compose file.
+    pub fn only(mut self, part: Option<String>) -> Self {
+        self.row.part = part;
+        self
+    }
+
+    async fn thing(&self, tx: &WriteTx) -> Result<Thing> {
+        Thing::find(&**tx, &self.row.service_id, self.row.part.as_deref()).await
+    }
+
     /// What `goes_offline` says about the service. A wrong answer is refused.
     pub fn offline(self, offline: bool) -> Self {
         Self { offline, ..self }
     }
 
     async fn checked(&self, tx: &WriteTx) -> Result<(backup_plans::Model, Vec<String>)> {
-        let thing = Thing::find(&**tx, &self.row.service_id).await?;
+        let thing = self.thing(tx).await?;
         thing.check_told(self.offline)?;
         let mut row = self.row.clone().into();
         let store = check(tx, &mut row, &thing).await?;
@@ -153,12 +167,12 @@ impl Action for CreatePlan {
     }
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
-        let thing = Thing::find(&**tx, &self.row.service_id).await?;
+        let thing = self.thing(tx).await?;
         Ok(thing.target("backup plan", &self.row.id))
     }
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        Ok(Thing::find(&**tx, &self.row.service_id).await?.needs_to_stop())
+        Ok(self.thing(tx).await?.needs_to_stop())
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -166,8 +180,9 @@ impl Action for CreatePlan {
         Ok(Change { after: describe(&row), warnings, ..Default::default() })
     }
 
-    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let (row, _) = self.checked(tx).await?;
+        self.thing(tx).await?.check_part(cx, tx).await?;
         let expects = describe(&row);
         backup_plans::Entity::insert(row.into_active_model()).exec_without_returning(&**tx).await?;
         let args = json!({ "id": self.row.id });
@@ -237,6 +252,7 @@ impl ChangePlan {
         let mut new = backup_plans::Model {
             id: old.id.clone(),
             service_id: old.service_id.clone(),
+            part: old.part.clone(),
             store_id: edit.store_id.unwrap_or_else(|| old.store_id.clone()),
             schedule: edit.schedule.unwrap_or_else(|| old.schedule.clone()),
             time_zone: edit.time_zone.unwrap_or_else(|| old.time_zone.clone()),
@@ -344,6 +360,7 @@ impl Action for DeletePlan {
         let row = backup_plan::Row {
             id: plan.id.clone(),
             service_id: thing.service_id().unwrap_or(PODNEST).to_owned(),
+            part: plan.part.clone(),
             store_id: plan.store_id.clone(),
             schedule: plan.schedule.clone(),
             time_zone: plan.time_zone.clone(),

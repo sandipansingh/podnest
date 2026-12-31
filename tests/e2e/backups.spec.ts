@@ -20,6 +20,7 @@ const service = {
 const spare = { ...service, id: 'svc_2', name: 'spare-db', slug: 'spare-db' }
 const blog = { ...service, id: 'svc_3', kind: 'app', name: 'blog', slug: 'blog', database: null }
 const empty = { ...blog, id: 'svc_4', name: 'no-files', slug: 'no-files' }
+const shop = { ...blog, id: 'svc_5', kind: 'compose', name: 'shop', slug: 'shop' }
 const offline = 'It is offline while its volumes are copied, so choose an hour with few visitors.'
 const sftp = {
   kind: 'backup_stores',
@@ -121,7 +122,7 @@ async function standIn(
       }
       const warnings = into
         ? [`All data in ${into} is replaced.`]
-        : body?.service_id === blog.id
+        : [blog.id, shop.id].includes(body?.service_id) && !body.part
           ? [offline]
           : []
       return route.fulfill({
@@ -592,6 +593,62 @@ test('the page of an app has the backups of its volumes', async ({ page, podnest
   await page.goto(`${podnest.url}/projects/prj_1/apps/svc_4/backups`)
   await expect(page.getByText('It has no volumes, so there are no files')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Back up now' })).toHaveCount(0)
+})
+
+test('a database inside a project is backed up and restored on its own', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  const whole = { ...plan, id: 'pln_5', service_id: shop.id }
+  const changes = await standIn(page, {
+    services: [shop, blog],
+    plans: [whole],
+    backups: [{ ...backup, service_id: shop.id, part: 'db' }],
+  })
+  const databases = [{ name: 'db', engine: 'PostgreSQL' }]
+  await page.route(/\/api\/v1\/compose\/svc_5\/databases$/, (route) =>
+    route.fulfill({ json: { items: databases, next: null } }),
+  )
+  await page.route(/\/api\/v1\/compose\/svc_5\/services$/, (route) =>
+    route.fulfill({ json: { items: [], next: null } }),
+  )
+  await page.goto(`${podnest.url}/compose/svc_5/backups`)
+  await expect(page.getByText('Only the database db, On schedule')).toBeVisible()
+  await page.getByRole('button', { name: 'Back up now' }).click()
+  const window = page.getByRole('dialog')
+  await expect(window).toContainText(offline)
+  const part = window.getByLabel('What of it')
+  await part.selectOption('Only the database db (PostgreSQL), while everything runs')
+  await expect(window).not.toContainText(offline)
+  await window.getByRole('button', { name: 'Start backup' }).click()
+  await expect(window).toBeHidden()
+
+  // It gets a plan beside that of the whole project.
+  await page.getByRole('button', { name: 'Make a plan' }).click()
+  await part.selectOption({ index: 1 })
+  await window.getByRole('button', { name: 'Create plan' }).click()
+  await expect(window).toBeHidden()
+  await page.getByRole('link', { name: 'All plans' }).click()
+  await expect(page.getByRole('row').filter({ hasText: 'db in shop (Shop)' })).toBeVisible()
+
+  await page.goto(`${podnest.url}/backups`)
+  await page.getByRole('button', { name: /^Restore the backup of db in shop/ }).click()
+  await expect(window).toContainText('Restore the database db in shop?')
+  await expect(window).toContainText('The rest of the project keeps running.')
+  await window.getByRole('button', { name: 'Restore db in shop' }).click()
+  await expect(window).toBeHidden()
+  expect(changes).toEqual([
+    {
+      request: 'POST /backups',
+      body: { service_id: 'svc_5', store_id: 'sto_1', part: 'db' },
+    },
+    {
+      request: 'POST /backup-plans',
+      body: expect.objectContaining({ service_id: 'svc_5', part: 'db' }),
+    },
+    { request: 'POST /backups/bkp_1/restore', body: null },
+  ])
 })
 
 test('a backup goes into another service, also when the first one is gone', async ({

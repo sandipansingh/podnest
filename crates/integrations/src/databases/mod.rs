@@ -5,6 +5,7 @@ use podnest_core::{ContainerCommand, ContainerSpec, Result, Secret};
 automod::dir!("src/databases");
 crate::integration!(Databases, DatabaseEngine);
 
+pub use inside::Inside;
 pub use options::{Options, Rules};
 
 /// Describes how to run and look after one kind of database. It starts nothing itself.

@@ -8,7 +8,7 @@ use podnest_core::{Error, OrInternal, Result};
 use serde::Deserialize;
 
 use super::{VALUES, env_line, instead, take, with_dockerfile};
-use crate::build::{BuildLog, BuildRequest, Recipe, Work, failed};
+use crate::build::{BuildLog, BuildRequest, OUTPUT_DIR, Recipe, Work, failed, static_caddyfile};
 
 const SCRIPT: &str = "nixpacks.sh";
 
@@ -41,6 +41,7 @@ pub(crate) async fn recipe(
     caches: &str,
     log: &BuildLog,
 ) -> Result<Recipe> {
+    let folder = req.facts.get(OUTPUT_DIR);
     let mut names = vec![];
     for name in req.env.keys() {
         let plain = |c: char| c.is_ascii_alphanumeric() || c == '_';
@@ -51,7 +52,7 @@ pub(crate) async fn recipe(
         }
     }
     let script = vec![(SCRIPT.to_owned(), include_bytes!("nixpacks.sh").to_vec())];
-    let ask = with_dockerfile(root, ask(&names), None, script, req, caches);
+    let ask = with_dockerfile(root, ask(&names, folder.is_some()), None, script, req, caches);
     let mut found = work.files(req, &ask, log).await.map_err(|error| {
         let message = "Nixpacks could not work out how to build this app. The build log says why. \
                        Adding a Dockerfile always works.";
@@ -59,19 +60,27 @@ pub(crate) async fn recipe(
     })?;
     let plan: Plan = serde_json::from_slice(&take(&mut found, "plan.json")?).internal()?;
     let dockerfile = String::from_utf8(take(&mut found, "Dockerfile")?).internal()?;
-    let dockerfile = rewrite(&dockerfile, &plan.variables, &names)?;
+    let mut dockerfile = rewrite(&dockerfile, &plan.variables, &names)?;
+    if let Some(folder) = folder {
+        dockerfile.push_str(&website(&dockerfile, folder)?);
+        found.insert("Caddyfile".into(), static_caddyfile(true).into_bytes());
+    }
     Ok(with_dockerfile(root, dockerfile, None, found.into_iter().collect(), req, caches))
 }
 
 /// A Dockerfile that gives back what Nixpacks writes. It gets the values of its own settings, and
 /// only the names of all others.
-fn ask(names: &[&str]) -> String {
+fn ask(names: &[&str], website: bool) -> String {
     let (settings, others): (Vec<&str>, Vec<&str>) =
         names.iter().partition(|name| name.starts_with("NIXPACKS_"));
     let mounts = mounts(&settings);
     let settings = settings.iter().map(|name| format!(" --env {name}"));
     let others = others.iter().map(|name| format!(" --env {name}=podnest"));
-    let args: String = settings.chain(others).collect();
+    let mut args: String = settings.chain(others).collect();
+    if website {
+        // It wants one, although nothing is started.
+        args.push_str(" --start-cmd true");
+    }
     format!(
         "{PROGRAM}ARG {VALUES}
 RUN --network=none --mount=type=bind,from=podnest,source={SCRIPT},target=/podnest/{SCRIPT} {mounts}sh /podnest/{SCRIPT}{args}
@@ -79,6 +88,20 @@ FROM scratch
 COPY --from=plan /found /
 "
     )
+}
+
+/// A last stage with only the finished files, from the stage before it.
+fn website(dockerfile: &str, folder: &str) -> Result<String> {
+    let built = dockerfile.lines().filter(|line| line.starts_with("FROM ")).count() - 1;
+    let folder = format!("/app/{}/", folder.trim_matches('/')).replace('$', "\\$");
+    let paths = serde_json::to_string(&[&folder, "/site/"]).internal()?;
+    Ok(format!(
+        "FROM caddy:2-alpine
+COPY --from=podnest Caddyfile /etc/caddy/Caddyfile
+COPY --from={built} {paths}
+ENV PORT=8080
+"
+    ))
 }
 
 fn mounts(names: &[&str]) -> String {
@@ -202,8 +225,14 @@ CMD [\"npm run start\"]
     }
 
     #[test]
+    fn a_website_gets_the_files_of_the_last_stage() {
+        let text = website(WRITTEN, "web/dist").unwrap();
+        assert!(text.contains("COPY --from=1 [\"/app/web/dist/\",\"/site/\"]\n"), "{text}");
+    }
+
+    #[test]
     fn nixpacks_sees_only_the_values_of_its_own_settings() {
-        let asked = ask(&["KEY", "NIXPACKS_NODE_VERSION"]);
+        let asked = ask(&["KEY", "NIXPACKS_NODE_VERSION"], false);
         assert!(asked.contains("id=NIXPACKS_NODE_VERSION,env=NIXPACKS_NODE_VERSION sh"));
         assert!(asked.contains(" --env NIXPACKS_NODE_VERSION --env KEY=podnest\n"));
         assert!(!asked.contains("id=KEY"));

@@ -590,6 +590,75 @@ SQL"#;
     .await;
 }
 
+/// Some databases have the whole copy in the container and load it from there, also without engine.
+async fn crash_and_restore(given_up: bool) {
+    both(|db| async move {
+        let shop = Shop::new(db, &MYSQL).await;
+        shop.write("first");
+        let made = shop.backup().await;
+        shop.write("second");
+        let before = shop.run(CreateBackup::new(&shop.service, &shop.store)).await.id;
+        let stop = CancellationToken::new();
+
+        // The first try waits for this lock, so that engine can crash in the middle.
+        let holds = r#"MYSQL_PWD="$2" mysql -u"$1" "$3" -e "
+            START TRANSACTION; SELECT * FROM t; SELECT SLEEP(3000)""#;
+        let [user, database] = &shop.login;
+        let command = ["exec", "-d", &shop.name, "sh", "-c", holds, "app", user, PASSWORD];
+        docker(&[&command[..], &[database]].concat()).unwrap();
+        let shows = async |text: &str| {
+            let list = r#"MYSQL_PWD="$2" mysql -u"$1" -Ne "SHOW FULL PROCESSLIST""#;
+            while !shop.client(list, "").unwrap().contains(text) {
+                sleep(Duration::from_millis(100)).await;
+            }
+        };
+        shows("SLEEP(3000)").await;
+        let backups = shop.backups();
+        let first = backups.restore(&made.id, Some(&before), None, false, &stop);
+        tokio::select! {
+            ended = first => panic!("it did not wait: {ended:?}"),
+            () = shows("metadata lock") => {}
+        }
+        let old = docker(&["inspect", "-f", "{{.Id}}", &shop.name]).unwrap();
+        let before = if given_up {
+            let tx = shop.engine.cx.db.begin_write().await.unwrap();
+            let job = jobs::ActiveModel {
+                id: Set(new_id("job")),
+                kind: Set(JobKind::Restore),
+                payload: Set(Json(json!({ "handler": "backups.restore" }))),
+                state: Set(JobState::Failed),
+                server_id: Set(LOCAL_SERVER.into()),
+                group_key: Set(Some(shop.service.clone())),
+                run_at: Set(1),
+                error: Set(Some("It was interrupted 2 times, so it was stopped.".into())),
+                ..Default::default()
+            };
+            jobs::Entity::insert(job).exec_without_returning(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            shop.run(CreateBackup::new(&shop.service, &shop.store)).await.id
+        } else {
+            before
+        };
+
+        let second = backups.restore(&made.id, Some(&before), None, !given_up, &stop);
+        timeout(Duration::from_secs(120), second).await.unwrap().unwrap();
+        shop.holds("first");
+        assert_ne!(docker(&["inspect", "-f", "{{.Id}}", &shop.name]).unwrap(), old);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_second_try_ends_what_the_first_one_left_running() {
+    crash_and_restore(false).await;
+}
+
+/// Then a person orders the next one, which is a new job.
+#[tokio::test]
+async fn a_restore_ends_what_one_that_was_given_up_left_running() {
+    crash_and_restore(true).await;
+}
+
 /// All teams share the places for backups on a server, so one that waits must not keep its place.
 #[tokio::test]
 async fn a_backup_that_waits_for_nothing_ends() {

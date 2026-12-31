@@ -19,6 +19,44 @@ open previews, and is where a person approves one from a fork.
 - An app can have 10 previews at once, those of branches too. 10 more pull requests from forks can wait for an approval.
   Previews count for the limits of the team and the project.
 
+## The number of the pull request
+
+The build and the containers of a preview get the env var `PODNEST_PULL_REQUEST` with the number, such
+as `7`. The app itself and previews of branches do not have it. An env var of yours with the same name
+wins. A Dockerfile asks for it with `ARG PODNEST_PULL_REQUEST`, except in a build on GitHub's machines,
+where it is a build secret like every other env var.
+
+With it, a frontend finds the backend of the same pull request. If both apps come from one repository
+and have previews on, the backend `api` is at `https://api-pr-7.<apps domain>`:
+
+```js
+const number = process.env.PODNEST_PULL_REQUEST
+const api = number ? `https://api-pr-${number}.apps.example.com` : 'https://api.example.com'
+```
+
+## A comment on the pull request
+
+Podnest writes one comment on each pull request with a preview, and changes the same one later. It
+says where the preview is, which commit it shows, and when it was removed. Several apps of one
+repository each write their own.
+
+- A failure is named without its reason, and the comment holds nothing else, because anyone can read
+  the pull requests of a public repository. That also makes the address public: use the login gate if
+  only your team may open previews.
+- A pull request from a fork gets a comment only after a person approved it.
+- The connection must be allowed to write comments. If it is not, previews work without them.
+  Podnest tries a few times, and again with the next push.
+- **GitHub:** the app needs the permission "Pull requests: Read and write". Apps that were connected
+  before this feature came only read them. Change it at GitHub in the settings of the app, under
+  Permissions, and then accept it where the app is installed. The permission also allows more, such as
+  changing, closing and reviewing pull requests; Podnest uses it only for this comment.
+- **Gitea and Forgejo:** the token also needs to write issues. GitLab, Bitbucket and Azure DevOps need
+  nothing new.
+- **After an update from an older version,** previews that are already switched on start to write
+  comments by themselves where the connection allows it.
+- If you delete the comment, that preview gets no other one.
+- Take away the tick on the **Previews** tab to have no comments.
+
 ## Branches without a pull request
 
 Branches have a switch of their own on the same tab, with a filter for their names and a limit from 1

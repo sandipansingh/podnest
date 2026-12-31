@@ -36,7 +36,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::{services as services_area, teams::limits},
+    areas::{servers::check_place, services as services_area, teams::limits},
     register_action,
 };
 
@@ -243,9 +243,12 @@ impl Action for CreateDatabase {
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let team_id = self.target(tx).await?.team_id;
         let server = servers::Entity::find_by_id(&self.server_id).one(&**tx).await?;
-        if server.is_none_or(|server| server.team_id.is_some_and(|team| team != team_id)) {
-            return Err(Error::invalid("server_id", "This server was not found."));
-        }
+        match check_place(server, &team_id) {
+            Err(Error::NotFound { .. }) => {
+                return Err(Error::invalid("server_id", "This server was not found."));
+            }
+            checked => checked?,
+        };
         let (engine, spec) = self.check(tx).await?;
         let after = json!({
             "name": clean_name(&self.name)?,

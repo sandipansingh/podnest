@@ -9,6 +9,7 @@ mod check_store;
 pub mod download;
 mod feed;
 mod import;
+mod inside;
 mod keep;
 mod make;
 mod own;

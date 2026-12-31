@@ -52,21 +52,21 @@ pub async fn open(
     })
     .exec_without_returning(&*tx)
     .await?;
-    notifications::send(&tx, &*cx.clock, &project.team_id, notice).await?;
+    notifications::send_about(&tx, &*cx.clock, &project.team_id, Some(&service.id), notice).await?;
     tx.commit().await
 }
 
 /// Closes an alert. The team is told if there is something to say.
 pub async fn close(engine: &Engine, alert: alerts::Model, notice: Option<&Notice>) -> Result<()> {
     let cx = &engine.cx;
-    let team_id = alert.team_id.clone();
+    let (team_id, about) = (alert.team_id.clone(), alert.service_id.clone());
     let tx = cx.db.begin_write().await?;
     let mut row = alert.into_active_model();
     row.state = Set(AlertState::Closed);
     row.closed_at = Set(Some(cx.clock.now_ms()));
     row.update(&*tx).await?;
     if let Some(notice) = notice {
-        notifications::send(&tx, &*cx.clock, &team_id, notice).await?;
+        notifications::send_about(&tx, &*cx.clock, &team_id, about.as_deref(), notice).await?;
     }
     tx.commit().await
 }

@@ -338,6 +338,7 @@ impl Action for UpgradeDatabase {
         let now = cx.clock.now_ms();
         let backup = NewBackup {
             service_id: self.id.clone(),
+            part: None,
             store_id: self.store_id.clone(),
             plan_id: None,
             reason: BackupReason::BeforeUpdate,

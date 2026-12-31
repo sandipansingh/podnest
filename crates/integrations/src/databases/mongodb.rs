@@ -383,7 +383,8 @@ mod tests {
         }
 
         fn wait(&self, db: &DbSpec) {
-            for _ in 0..120 {
+            // GitHub's machines start many databases at once, and one took more than a minute.
+            for _ in 0..360 {
                 if self.run(&MongoDb.ready(db), b"").status.success() {
                     return;
                 }
