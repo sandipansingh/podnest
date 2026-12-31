@@ -123,12 +123,16 @@ impl Work {
             drop(checks);
             let work = self.clone();
             self.spawn(async move {
-                // Its own task, so that a panic does not end the check for good.
-                let result = tokio::spawn((check.run)(work.0.engine.clone())).await;
-                match result {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => tracing::error!("the check {}: {error}", check.name),
-                    Err(error) => tracing::error!("the check {} crashed: {error}", check.name),
+                // Its own task, so that a panic does not end the check for good. The set ends it
+                // together with this one.
+                let mut running = JoinSet::new();
+                running.spawn((check.run)(work.0.engine.clone()));
+                match running.join_next().await {
+                    None | Some(Ok(Ok(()))) => {}
+                    Some(Ok(Err(error))) => tracing::error!("the check {}: {error}", check.name),
+                    Some(Err(error)) => {
+                        tracing::error!("the check {} crashed: {error}", check.name)
+                    }
                 }
                 let due = Instant::now() + Duration::from_secs(check.seconds);
                 let checks = &work.0.checks;
