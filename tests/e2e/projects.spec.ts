@@ -276,32 +276,19 @@ test('someone who may only look sees no buttons that change something', async ({
   await expect(page.getByRole('link', { name: 'New app' })).toHaveCount(0)
 })
 
-test('the bin says that it is planned until its route is built', async ({ page, podnest }) => {
-  await setUp(page, podnest)
-  await page.getByRole('link', { name: 'Bin' }).click()
-  await expect(page.getByRole('heading', { name: 'Bin' })).toBeVisible()
-  await expect(page.getByText('Planned')).toBeVisible()
-})
-
 test('the bin lists what was deleted and brings it back', async ({ page, podnest }) => {
   await setUp(page, podnest)
-  const day = 24 * 60 * 60 * 1000
-  let items = [
-    {
-      id: 'svc_1',
-      kind: 'service',
-      name: 'Old shop',
-      deleted_at: Date.now() - day,
-      purged_at: Date.now() + 6 * day,
-    },
-  ]
-  await page.route('**/api/v1/bin?*', (route) => route.fulfill({ json: { items, next: null } }))
-  await page.route('**/api/v1/bin/svc_1/restore', (route) => {
-    items = []
-    return route.fulfill({ json: { id: 'svc_1', audit_event_id: 'aud_1' } })
-  })
+  await newProject(page)
+  await tab(page, 'Settings').click()
+  await page.getByRole('button', { name: 'Delete project' }).click()
+  const question = page.getByRole('dialog', { name: 'Delete the project My Shop?' })
+  await question.getByRole('button', { name: 'Delete project' }).click()
+  await expect(page.getByText('You have no projects yet.')).toBeVisible()
+
   await page.getByRole('link', { name: 'Bin' }).click()
-  await expect(page.getByRole('row', { name: /Old shop/ })).toBeVisible()
-  await page.getByRole('button', { name: 'Restore Old shop' }).click()
+  await expect(page.getByRole('row', { name: /My Shop/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Restore My Shop' }).click()
   await expect(page.getByText('The bin is empty.')).toBeVisible()
+  await page.goto('/projects')
+  await expect(page.getByRole('link', { name: 'My Shop' })).toBeVisible()
 })

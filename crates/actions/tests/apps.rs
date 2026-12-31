@@ -1,6 +1,12 @@
 //! Environments, services, env vars and deploys.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        atomic::{AtomicI64, Ordering},
+    },
+};
 
 use podnest_actions::{
     Action, Actor, ActorKind, Cx, Outcome, approve,
@@ -16,7 +22,7 @@ use podnest_actions::{
     testing::Team,
     undo,
 };
-use podnest_core::Secret;
+use podnest_core::{Clock, Secret};
 use podnest_db::{
     Db,
     entities::*,
@@ -300,6 +306,29 @@ async fn what_went_into_the_bin_together_comes_back_together() {
 
         shop.go(DeleteProject { id: shop.project.clone() }).await;
         assert_eq!(shop.refused(RestoreEnvironment { id: staging }).await.0, "conflict");
+    })
+    .await;
+}
+
+/// The time moves while a project goes into the bin.
+struct Ticking(AtomicI64);
+
+impl Clock for Ticking {
+    fn now_ms(&self) -> i64 {
+        self.0.fetch_add(1, Ordering::Relaxed)
+    }
+}
+
+#[tokio::test]
+async fn a_project_comes_back_with_everything_in_it() {
+    both(|db| async move {
+        let mut shop = Shop::new(db).await;
+        let web = shop.app("Web").await;
+        shop.cx.clock = Arc::new(Ticking(AtomicI64::new(shop.cx.clock.now_ms())));
+        shop.go(DeleteProject { id: shop.project.clone() }).await;
+        assert!(shop.service(&web).await.deleted_at.is_some());
+        shop.go(RestoreProject { id: shop.project.clone() }).await;
+        assert!(shop.service(&web).await.deleted_at.is_none());
     })
     .await;
 }

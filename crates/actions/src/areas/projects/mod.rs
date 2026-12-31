@@ -173,9 +173,11 @@ impl Action for DeleteProject {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let project = find_active(tx, &self.id).await?;
-        move_children(cx, tx, &self.id, None, Some(cx.clock.now_ms())).await?;
+        // One time for all: whatever has the same one comes back with the project.
+        let now = Some(cx.clock.now_ms());
+        move_children(cx, tx, &self.id, None, now).await?;
         let mut row = project.into_active_model();
-        row.deleted_at = Set(Some(cx.clock.now_ms()));
+        row.deleted_at = Set(now);
         let project = row.update(&**tx).await?;
         let undo = Undo::Run {
             action: RestoreProject::NAME,
