@@ -1,9 +1,9 @@
-import { ChevronDown } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Project, Service, Volume } from '../../api/schema'
 import { Empty, Load } from '../../ui'
+import { Dropdown } from '../../ui/Dropdown'
 import { box } from '../../ui/fields'
 import { Folder } from './Folder'
 import { hasParts, nextOf, nounOf } from '../projects/noun'
@@ -58,25 +58,19 @@ function Volumes({ app, volumes, ...rights }: { app: Service; volumes: Volume[] 
       )}
       <Folder key={volume.id} serviceId={app.id} volume={volume} {...rights}>
         {volumes.length > 1 && (
-          <div className="relative">
-            <select
-              aria-label="Volume"
-              value={volume.id}
-              onChange={(event) => setChosen(event.target.value)}
-              className={`h-10 max-w-64 appearance-none truncate pr-9 ${box}`}
-            >
-              {volumes.map(({ id, name, mount_path }) => (
-                <option key={id} value={id}>
-                  {name} ({mount_path})
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              size={16}
-              aria-hidden="true"
-              className="pointer-events-none absolute top-3 right-3 text-muted"
-            />
-          </div>
+          <Dropdown
+            place="max-w-64"
+            aria-label="Volume"
+            value={volume.id}
+            onChange={(event) => setChosen(event.target.value)}
+            className={`h-10 ${box}`}
+          >
+            {volumes.map(({ id, name, mount_path }) => (
+              <option key={id} value={id}>
+                {name} ({mount_path})
+              </option>
+            ))}
+          </Dropdown>
         )}
       </Folder>
     </div>

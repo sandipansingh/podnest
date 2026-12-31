@@ -212,19 +212,23 @@ async fn a_file_is_read_again_after_a_crash() {
 async fn a_file_that_never_ends_or_grows_too_much_is_stopped() {
     let (_folder, db) = sqlite().await;
     let shop = Shop::new(db, &POSTGRES).await;
-    let take = async |file: &[u8]| {
+    let take = async |file: &[u8], still: u64, longest: u64| {
         let (id, path) = shop.send(file).await;
-        let (longest, stop) = (Duration::from_secs(8), CancellationToken::new());
+        let (longest, stop) = (Duration::from_secs(longest), CancellationToken::new());
+        let backups = shop.backups().still_at_most(Duration::from_secs(still));
         let trial = format!("{id}-file");
-        let taken = shop.backups().take_file(&id, &trial, longest, &stop).await;
+        let taken = backups.take_file(&id, &trial, longest, &stop).await;
         assert!(!path.exists());
         shop.nothing_is_left(&id);
         assert_eq!(shop.row(&id).await.state, BackupState::Failed);
         taken.unwrap_err().public_message()
     };
-    assert!(take(b"SELECT pg_sleep(1000);").await.contains("too long"));
+    assert!(take(b"SELECT pg_sleep(1000);", 3, 300).await.contains("into a backup: Nothing moved"));
     // A program that runs beside the database.
-    assert!(take(b"\\! sleep 1000\n").await.contains("too long"));
+    assert!(take(b"\\! sleep 1000\n", 3, 300).await.contains("Nothing moved"));
+    // One that is always busy.
+    let busy = b"DO $$ BEGIN LOOP PERFORM 1; END LOOP; END $$;";
+    assert!(take(busy, 3, 20).await.contains("took more than"));
 }
 
 #[tokio::test]

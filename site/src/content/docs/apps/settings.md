@@ -28,7 +28,7 @@ health_path = "/healthz"
 before_live_command = "npm run migrate"
 ```
 
-The file may set `build`, `start_command`, `before_live_command`, `port`, `health_path`,
+The file may set `build`, `install_command`, `build_command`, `output_dir`, `start_command`, `before_live_command`, `port`, `health_path`,
 `health_timeout_seconds`, `memory_mb` and `cpu_milli` (1000 is one core). It cannot raise memory or
 cores above what is saved in Podnest, and it cannot set env vars.
 

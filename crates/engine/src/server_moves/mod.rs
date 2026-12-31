@@ -11,6 +11,7 @@ use std::{io, sync::PoisonError, time::Duration};
 
 use futures_util::StreamExt;
 use podnest_actions::areas::{
+    app_sleep::set_asleep,
     audit::is_newest,
     deploys::{RUNNING, is_stopped, open_env},
     moves::{HANDLER, Left, all_left, is_moving, left, save_left},
@@ -296,6 +297,8 @@ async fn save(
     let mut change = service.into_active_model();
     change.server_id = Set(to.to_owned());
     let service = change.update(&*tx).await?;
+    // It was started there.
+    set_asleep(&tx, &service.id, false).await?;
     if let Some(back) = back
         && live.is_some_and(|live| live.id != back.deploy_id)
     {

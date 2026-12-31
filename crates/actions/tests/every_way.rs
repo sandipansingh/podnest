@@ -15,7 +15,11 @@ use podnest_actions::{
         previews::{Branches, Pull, SetPreviews, UpdatePreview},
         projects::CreateProject,
         services::{ChangeService, CreateService, DeleteService, RestoreService, SourceSpec},
-        templates::{DeleteTemplateService, InstallTemplate, RestoreTemplateService, template_id},
+        team_moves::MoveProject,
+        templates::{
+            CreateTeamTemplate, DeleteTemplateService, InstallTemplate, RestoreTemplateService,
+            TeamTemplateContent, template_id,
+        },
     },
     run,
     testing::Team,
@@ -42,6 +46,8 @@ const FILE: &str = "services: { web: { image: nginx, mem_limit: 512m, cpus: 1 } 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Way {
     App,
+    /// From a pasted Dockerfile.
+    Pasted,
     Compose,
     Database,
     Preview,
@@ -52,11 +58,13 @@ enum Way {
     CopyOfProject,
     Import,
     Template,
+    OwnTemplate,
 }
 
 impl Way {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 13] = [
         Self::App,
+        Self::Pasted,
         Self::Compose,
         Self::Database,
         Self::Preview,
@@ -67,6 +75,7 @@ impl Way {
         Self::CopyOfProject,
         Self::Import,
         Self::Template,
+        Self::OwnTemplate,
     ];
     /// What makes a service from another one.
     const COPIES: [Self; 6] = [
@@ -81,7 +90,7 @@ impl Way {
     /// The folder in `areas` that makes them.
     fn area(self) -> &'static str {
         match self {
-            Self::App => "services",
+            Self::App | Self::Pasted => "services",
             Self::Compose => "compose",
             Self::Database => "databases",
             Self::Preview | Self::PreviewOfBranch => "previews",
@@ -89,7 +98,7 @@ impl Way {
                 "copies"
             }
             Self::Import => "imports",
-            Self::Template => "templates",
+            Self::Template | Self::OwnTemplate => "templates",
         }
     }
 }
@@ -180,12 +189,27 @@ impl Shop {
         tx.commit().await.unwrap();
     }
 
+    /// The owner saved it before, so that only the install itself is asked about.
+    async fn own_template(&self) -> String {
+        let content: TeamTemplateContent = serde_json::from_value(json!({
+            "name": new_id("own"), "compose": FILE, "variables": [{ "name": "KEY", "from": "person" }],
+        }))
+        .unwrap();
+        made(self.act(CreateTeamTemplate::new(&self.team.id, content)).await).id
+    }
+
     async fn make(&self, way: Way, actor: &Actor, wish: Wish) -> Result<Outcome<Ref>> {
         match way {
             Way::App => {
                 let mut new = CreateService::new(wish.environment, ServiceKind::App, "New");
                 new.server_id = wish.server;
                 new.source = wish.source;
+                run(&self.cx, actor, new).await
+            }
+            Way::Pasted => {
+                let mut new = CreateService::new(wish.environment, ServiceKind::App, "New");
+                new.server_id = wish.server;
+                new.dockerfile = Some("FROM alpine".into());
                 run(&self.cx, actor, new).await
             }
             Way::Compose => {
@@ -240,9 +264,15 @@ impl Shop {
                 let project = place.unwrap().project_id;
                 run(&self.cx, actor, DuplicateProject::new(project, "New")).await
             }
-            Way::Template => {
-                self.list_template().await;
-                let mut new = InstallTemplate::new(&self.cx, "blog", wish.environment, "New");
+            Way::Template | Way::OwnTemplate => {
+                let template = match way {
+                    Way::Template => {
+                        self.list_template().await;
+                        "blog".into()
+                    }
+                    _ => self.own_template().await,
+                };
+                let mut new = InstallTemplate::new(&self.cx, template, wish.environment, "New");
                 new.server_id = wish.server;
                 Ok(match run(&self.cx, actor, new).await? {
                     Outcome::Done { value, audit_event_id } => {
@@ -256,8 +286,12 @@ impl Shop {
                 let place = environments::Entity::find_by_id(wish.environment).one(db).await?;
                 let project = projects::Entity::find_by_id(place.unwrap().project_id).one(db);
                 let team_id = project.await?.unwrap().team_id;
-                let what =
-                    What::App { source: wish.source, settings: [].into(), auto_deploy: true };
+                let what = What::App {
+                    source: wish.source,
+                    settings: [].into(),
+                    dockerfile: None,
+                    auto_deploy: true,
+                };
                 let environment = FoundEnvironment {
                     name: "production".into(),
                     services: vec![FoundService::new("New", what)],
@@ -373,7 +407,7 @@ impl Shop {
     /// Saves another memory limit for the next deploy.
     async fn resize(&self, way: Way, id: &str, memory_mb: u32) -> Result<()> {
         match way {
-            Way::App => {
+            Way::App | Way::Pasted => {
                 let mut change = ChangeService::new(id);
                 change.settings.insert("memory_mb".into(), json!(memory_mb));
                 self.act(change).await.map(drop)
@@ -461,39 +495,42 @@ async fn no_way_gets_around_the_limits() {
 
 #[tokio::test]
 async fn no_way_out_of_the_bin_gets_around_the_limits() {
-    each(&[Way::App, Way::Compose, Way::Database, Way::Template], async |shop, way| {
-        let id = made(shop.make(way, &shop.team.owner, shop.wish()).await).id;
-        let back = match way {
-            Way::App => {
-                shop.act(DeleteService { id: id.clone() }).await.unwrap();
-                shop.limit(Some(1), None).await;
-                shop.act(RestoreService { id }).await
-            }
-            Way::Compose => {
-                shop.act(DeleteCompose { id: id.clone() }).await.unwrap();
-                shop.limit(Some(1), None).await;
-                shop.act(RestoreCompose { id }).await
-            }
-            Way::Template => {
-                shop.act(DeleteTemplateService { id: id.clone() }).await.unwrap();
-                shop.limit(Some(1), None).await;
-                shop.act(RestoreTemplateService { id }).await
-            }
-            _ => {
-                shop.act(DeleteDatabase { id: id.clone() }).await.unwrap();
-                shop.limit(Some(1), None).await;
-                shop.act(RestoreDatabase { id }).await
-            }
-        };
-        assert_eq!(refused(back).code(), "conflict");
-    })
+    each(
+        &[Way::App, Way::Pasted, Way::Compose, Way::Database, Way::Template, Way::OwnTemplate],
+        async |shop, way| {
+            let id = made(shop.make(way, &shop.team.owner, shop.wish()).await).id;
+            let back = match way {
+                Way::App | Way::Pasted => {
+                    shop.act(DeleteService { id: id.clone() }).await.unwrap();
+                    shop.limit(Some(1), None).await;
+                    shop.act(RestoreService { id }).await
+                }
+                Way::Compose => {
+                    shop.act(DeleteCompose { id: id.clone() }).await.unwrap();
+                    shop.limit(Some(1), None).await;
+                    shop.act(RestoreCompose { id }).await
+                }
+                Way::Template | Way::OwnTemplate => {
+                    shop.act(DeleteTemplateService { id: id.clone() }).await.unwrap();
+                    shop.limit(Some(1), None).await;
+                    shop.act(RestoreTemplateService { id }).await
+                }
+                _ => {
+                    shop.act(DeleteDatabase { id: id.clone() }).await.unwrap();
+                    shop.limit(Some(1), None).await;
+                    shop.act(RestoreDatabase { id }).await
+                }
+            };
+            assert_eq!(refused(back).code(), "conflict");
+        },
+    )
     .await;
 }
 
 /// Smaller settings that nobody deployed change nothing about what runs.
 #[tokio::test]
 async fn what_still_runs_counts_in_the_limits() {
-    each(&[Way::App, Way::Compose], async |shop, way| {
+    each(&[Way::App, Way::Pasted, Way::Compose], async |shop, way| {
         let id = made(shop.make(way, &shop.team.owner, shop.wish()).await).id;
         let big = shop.goes_live(way, &id, 512).await;
         shop.limit(None, Some(1100)).await;
@@ -516,7 +553,7 @@ async fn what_still_runs_counts_in_the_limits() {
 /// A deploy keeps the settings it was started with, however long it takes.
 #[tokio::test]
 async fn what_is_about_to_run_counts_in_the_limits() {
-    each(&[Way::App, Way::Compose], async |shop, way| {
+    each(&[Way::App, Way::Pasted, Way::Compose], async |shop, way| {
         let id = made(shop.make(way, &shop.team.owner, shop.wish()).await).id;
         let big = shop.goes_live(way, &id, 512).await;
         shop.resize(way, &id, 16).await.unwrap();
@@ -554,7 +591,7 @@ async fn every_copy_on_another_server_counts_in_the_limits() {
             id: Set("srv_2".into()),
             name: Set("second".into()),
             kind: Set(ServerKind::Ssh),
-            roles: Set(Json(json!([]))),
+            roles: Set(Json(json!(["run", "build"]))),
             builds_at_once: Set(1),
             status: Set("ok".into()),
             ..Default::default()
@@ -594,7 +631,7 @@ async fn no_way_reaches_another_team() {
             team_id: Set(Some(other.id.clone())),
             name: Set("theirs".into()),
             kind: Set(ServerKind::Ssh),
-            roles: Set(Json(json!([]))),
+            roles: Set(Json(json!(["run", "build"]))),
             builds_at_once: Set(1),
             status: Set("ok".into()),
             ..Default::default()
@@ -604,7 +641,9 @@ async fn no_way_reaches_another_team() {
         .unwrap();
         tx.commit().await.unwrap();
 
-        if [Way::App, Way::Compose, Way::Database, Way::Template].contains(&way) {
+        if [Way::App, Way::Pasted, Way::Compose, Way::Database, Way::Template, Way::OwnTemplate]
+            .contains(&way)
+        {
             let wish = Wish { server: "srv_theirs".into(), ..shop.wish() };
             refused(shop.make(way, &shop.team.owner, wish).await);
         }
@@ -667,8 +706,12 @@ async fn every_way_asks_for_the_right_to_use_a_connection() {
 /// Env vars have a permission of their own, so making a project is no way around it.
 #[tokio::test]
 async fn env_vars_of_a_new_project_need_their_own_right() {
-    each(&[Way::Compose, Way::Template], async |shop, way| {
+    each(&[Way::Compose, Way::Template, Way::OwnTemplate], async |shop, way| {
         shop.list_template().await;
+        let template = match way {
+            Way::OwnTemplate => shop.own_template().await,
+            _ => "blog".into(),
+        };
         let make = async |actor: Actor| {
             if way == Way::Compose {
                 let mut stack = Stack::new(FILE);
@@ -676,7 +719,7 @@ async fn env_vars_of_a_new_project_need_their_own_right() {
                 let new = CreateCompose::new(&shop.environment, "New", stack);
                 return run(&shop.cx, &actor, new).await.map(drop);
             }
-            let mut new = InstallTemplate::new(&shop.cx, "blog", &shop.environment, "New");
+            let mut new = InstallTemplate::new(&shop.cx, &template, &shop.environment, "New");
             new.variables.insert("KEY".into(), "hunter2".into());
             run(&shop.cx, &actor, new).await.map(drop)
         };
@@ -711,6 +754,59 @@ async fn every_copy_keeps_the_login_gate() {
         for service in all {
             assert!(gate::is_on(db, &service.id).await.unwrap(), "{}", service.name);
         }
+    })
+    .await;
+}
+
+/// A project that comes from another team makes no service, so it is not in `Way`. But the team has
+/// one more after it, so it must pass the same checks.
+#[tokio::test]
+async fn a_project_from_another_team_passes_the_same_checks() {
+    both(|db| async move {
+        let shop = Shop::new(db, Way::App).await;
+        let other = Team::add(&shop.cx, "other").await;
+        let theirs = shop.place(&other, "Theirs").await;
+        let new = CreateService::new(&theirs, ServiceKind::App, "New");
+        let app = made(run(&shop.cx, &other.owner, new).await).id;
+        let on = gate::SetLoginGate { service_id: app.clone(), on: true };
+        run(&shop.cx, &other.owner, on).await.unwrap();
+        let place = environments::Entity::find_by_id(theirs).one(shop.cx.db.read()).await;
+        let project_id = place.unwrap().unwrap().project_id;
+        // As if `engine` had done its work.
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        jobs::Entity::delete_many().exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let come = async |actor: &Actor| {
+            let to = MoveProject { project_id: project_id.clone(), team_id: shop.team.id.clone() };
+            run(&shop.cx, actor, to).await
+        };
+
+        // Whoever is only in one of the teams reaches nothing, also the AI and the key of one.
+        let ai = Actor { kind: ActorKind::Mcp, ..other.key.clone() };
+        for actor in [&shop.team.owner, &other.owner, &other.key, &ai] {
+            assert_eq!(refused(come(actor).await).code(), "not_found");
+        }
+
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        members::Entity::insert(members::ActiveModel {
+            id: Set(new_id("mbr")),
+            team_id: Set(other.id.clone()),
+            user_id: Set(shop.team.owner.id.clone()),
+            role_id: Set(podnest_actions::ROLE_OWNER.into()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        for (services, memory) in [(Some(1), None), (None, Some(600))] {
+            shop.limit(services, memory).await;
+            let error = refused(come(&shop.team.owner).await);
+            assert!(error.public_message().contains("limit"), "{error}");
+        }
+        shop.limit(None, None).await;
+        made(come(&shop.team.owner).await);
+        assert!(gate::is_on(shop.cx.db.read(), &app).await.unwrap());
     })
     .await;
 }

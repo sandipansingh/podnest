@@ -5,6 +5,7 @@
 //! never takes them away from the one that does.
 
 use podnest_actions::areas::{
+    app_sleep::is_asleep,
     backups::is_going_back,
     deploys::{RUNNING, deploy_group, is_stopped, switch_group},
     ports::{self, AppPort, PortProtocol, save_problem},
@@ -19,7 +20,7 @@ use podnest_db::{
 
 use tokio::sync::OwnedMutexGuard;
 
-use super::{SERVICE, check, start, stop_version};
+use super::{SERVICE, check, renew, start, stop_version};
 use crate::{
     Engine,
     backups::is_restoring,
@@ -116,7 +117,7 @@ async fn is_wrong(
     let ports = wanted(engine, found, row).await?;
     let Some(state) = host.state(&row.id).await? else { return Ok(false) };
     let has = state.labels.get(PORTS).map(String::as_str).unwrap_or_default();
-    if has == label(&ports) || is_stopped(db, id).await? {
+    if has == label(&ports) || is_stopped(db, id).await? || is_asleep(db, id).await? {
         return Ok(false);
     }
     // Without this, an app would restart every minute while another program has its port.
@@ -156,9 +157,22 @@ pub(super) async fn follow(
     if is_restoring(engine.cx.db.read(), &found.service.id).await? {
         return Ok(None);
     }
+    let row = &renew(engine, found, row).await?;
     start(engine, found, row, held).await?;
     check::check_wanted(engine, host, row).await?;
     ports::problem(engine.cx.db.read(), &found.service.id).await
+}
+
+/// Whether a job of the app changes its containers now, or is about to.
+pub(crate) async fn is_busy(engine: &Engine, id: &str) -> Result<bool> {
+    let db = engine.cx.db.read();
+    let busy = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.is_in([switch_group(id), deploy_group(id)]))
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));
+    let deploys = deploys::Entity::find()
+        .filter(deploys::Column::ServiceId.eq(id))
+        .filter(deploys::Column::State.is_in(RUNNING));
+    Ok(busy.one(db).await?.is_some() || deploys.one(db).await?.is_some())
 }
 
 /// The same for the repair, unless a job of the app is about to do it.
@@ -170,13 +184,7 @@ pub(crate) async fn repair(
 ) -> Result<()> {
     let db = engine.cx.db.read();
     let id = &found.service.id;
-    let busy = jobs::Entity::find()
-        .filter(jobs::Column::GroupKey.is_in([switch_group(id), deploy_group(id)]))
-        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));
-    let deploys = deploys::Entity::find()
-        .filter(deploys::Column::ServiceId.eq(id))
-        .filter(deploys::Column::State.is_in(RUNNING));
-    if busy.one(db).await?.is_some() || deploys.one(db).await?.is_some() {
+    if is_busy(engine, id).await? {
         return Ok(());
     }
     // Its files are copied now, or somebody starts it.

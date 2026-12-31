@@ -6,6 +6,7 @@
 //! work. A page that keeps no data starts next to the one that runs, and visitors move over when
 //! everything works, so they notice nothing.
 
+mod database;
 pub(crate) mod files;
 mod plan;
 mod prepare;
@@ -45,6 +46,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Engine,
+    build_servers::Turn,
     deploy::{
         advance, alert, find, log, stopped,
         switch::{self, Who},
@@ -55,6 +57,7 @@ use crate::{
 };
 use run::Beside;
 
+pub(crate) use database::{ProjectDatabase, database};
 pub(crate) use plan::{MADE_FROM, Planned, container_name, is_beside, plan};
 pub(crate) use prepare::own_image;
 pub use repair::repair;
@@ -109,15 +112,18 @@ pub(crate) async fn steps(
     found: &Found,
     row: deploys::Model,
     env: &DeployEnv,
+    on: Option<&str>,
     log: &log::Writer,
     stop: &CancellationToken,
-) -> Result<()> {
-    let row = prepare::prepare(engine, found, row, env, log, stop).await?;
+) -> Result<DeployState> {
+    let prepared = prepare::prepare(engine, found, row, env, Turn::Job(on), log, stop).await?;
+    // It waits for its turn on a build server.
+    let Some(row) = prepared else { return Ok(DeployState::Building) };
     let result = go_live(engine, found, &row, log, stop).await;
     if result.is_err() {
         remove_images(engine, found, &row).await;
     }
-    result
+    result.map(|()| DeployState::Ready)
 }
 
 async fn go_live(
@@ -250,7 +256,7 @@ pub(crate) async fn bring_back(engine: &Engine, service_id: &str) {
             Err(error) => return Err(error),
         };
         let Some((found, live)) = live else { return stop(engine, service_id).await };
-        let version = Version::open(engine, &found, &find(engine, &live).await?)?;
+        let version = Version::open_again(engine, &found, &find(engine, &live).await?).await?;
         run::apply(engine, &found, &version, Mode::Deploy, version.end(), None).await?;
         Ok(())
     };
@@ -274,11 +280,13 @@ pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who<'_
     if who != Who::Chosen && !is_newer(engine, &found, row).await? {
         return Ok(());
     }
-    let hidden = values(&open_env(&engine.cx, row)?);
+    // First of all, so that the log hides the values that it starts with.
+    let renewed = version::renew(engine, &found, row).await;
+    let hidden = values(&open_env(&engine.cx, renewed.as_ref().unwrap_or(row))?);
     let log = log::Writer::start(engine, &row.id, &hidden).await?;
     let result = async {
         let now = StackSettings::read(&found.service.settings.0)?;
-        let mut version = Version::open(engine, &found, row)?;
+        let mut version = Version::open(engine, &found, &renewed?)?;
         if version.settings.swarm && !now.swarm {
             return Err(Error::conflict(
                 "This version ran on a Docker Swarm. It was switched off for this project since \
@@ -339,7 +347,12 @@ pub async fn up(engine: &Engine, service_id: &str, version_id: &str) -> Result<(
             row.clone()
         } else {
             let never = CancellationToken::new();
-            prepare::prepare(engine, &found, row.clone(), &env, &log, &never).await?
+            {
+                let row = row.clone();
+                let turn = Turn::Now;
+                let row = prepare::prepare(engine, &found, row, &env, turn, &log, &never).await?;
+                row.ok_or_else(|| Error::not_found("deploy"))?
+            }
         };
         let version = Version::open(engine, &found, &row)?;
         let end = version.end();
@@ -397,7 +410,7 @@ pub(crate) async fn start(engine: &Engine, found: &Found) -> Result<()> {
         return Ok(());
     }
     let Some(live) = &found.service.live_deploy_id else { return Ok(()) };
-    let version = Version::open(engine, found, &find(engine, live).await?)?;
+    let version = Version::open_again(engine, found, &find(engine, live).await?).await?;
     let end = version.end();
     let beside = run::apply(engine, found, &version, Mode::Deploy, end, None).await?;
     run::check(engine, found, &version, &beside, end).await

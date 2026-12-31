@@ -234,7 +234,10 @@ are styled.
 1. **Push.** GitHub calls the webhook. The signature is verified, repeat deliveries are
    ignored, and a deploy is created for the exact commit. Only pushes to the production
    branch deploy in stage 1. GitHub does not resend missed webhooks, so on start Podnest also checks each production branch and deploys any commit it missed.
-   Podnest's access is only for the repository itself, so Git submodules must be public.
+   Podnest's access is only for the repository itself, because whoever can push writes the addresses
+   of its Git submodules. So they must be public, or a person who may use the connection names their
+   repositories in the app's settings. Podnest signs in only at the address of a named one, which
+   comes from the Git host. The code of forks never gets one.
    A service can follow tags instead, such as `v*`. Then the highest version deploys, and not the
    tag that was pushed last, so a fix for an old version does not replace a newer one. With a
    branch as well, only tags on that branch count. A service can also watch some folders. Then a
@@ -284,7 +287,16 @@ Building is the heaviest thing Podnest does. Even an empty Next.js app peaked at
   repo it is with GitHub's signed identity token, and receives the build's env vars the same
   way, so no secret is stored on GitHub. The UI mentions that GitHub limits free build
   minutes for private repos.
-- A separate build server comes in stage 4.
+- **A build server.** Another connected server that may build apps. Podnest picks one that the
+  team may use and that has the same kind of processor as the app's server, and prefers one that
+  runs no apps. The code goes there over SSH, and the finished image goes straight to the app's
+  server. Podnest takes only the image itself from there, because the server can belong to a team:
+  the image gets its name here, and there are limits on what the server may answer. A build waits in
+  the queue of the build server, so it holds up nobody else, and ends after an hour at the latest.
+  The code, the env vars for builds and the logins for private base images go to that server, and
+  whoever is its administrator can read them. If the build server is lost, the deploy fails with the reason and
+  the site stays. If Podnest's own server has the role "build" switched off, a build server builds
+  every app and Compose project.
 
 If the workflow file is missing or GitHub has not delivered within 30 minutes, the deploy
 fails with the reason.
@@ -315,6 +327,7 @@ deploy. Custom domains do the same. Both follow the pointer on deploy and rollba
 - A deploy keeps the env vars it was built with, so rolling back restores those too.
   That counts also for values from a secret store: they are read once at the start of a deploy and
   saved with it, encrypted. If the store does not answer, the deploy fails and the site stays.
+  Only the address of a connected database is read again, see "Secrets".
 - After a rollback, new pushes still build but do not go live until the user presses
   "Resume automatic deploys" **(call)**. Otherwise the next push could bring the bug back.
 - **Resume** asks: publish the newest ready build now, or wait for the next push.
@@ -490,6 +503,9 @@ their code as trusted. Pull requests from forks never build.
 - Sign-in: email and password, optional two-factor codes. Members join by invite link, so
   no email server is needed. A command on the server resets a forgotten password. If an Owner of the
   first team chooses an email connection for it, "Forgot password" sends a link too.
+- A team can require two-factor codes. The rule is a row in `settings`, and `Access` leaves the team
+  out for people without codes. So it holds wherever a permission is asked, and nobody is locked out:
+  everyone can still sign in and set codes up.
 - Roles: Owner, Admin, Member. Roles are lists of permissions stored as data, so stage 2's
   custom roles need a screen, not a rewrite. **(foundation)**
   - Member: view, deploy, roll back, read logs.
@@ -524,6 +540,15 @@ Env vars, the GitHub key and DNS tokens are encrypted in the database (AES-256-G
 key is a root-only file on the server, outside the database, so a leaked database copy is
 not enough to read them. The installer tells the owner to back up that file. Values marked
 "secret" can be replaced but never shown again.
+
+An app can be connected to a database in its own environment and on its own server. Its env vars then
+only say which database and which part, such as the whole address or the password. `engine` reads them
+when a deploy starts, and again when a person goes back to a version or restarts it, because an old
+password opens nothing. That happens only while the app is still connected, and a Compose project
+cannot use more memory or processor that way than its deploy was allowed. A running version never
+restarts by itself. Connecting takes the permission to change the database, because that already lets a
+person choose its password. Copying the app takes it too. Previews never get such an env var, and an
+app cannot leave the environment before it is disconnected.
 
 Logs show `***` in place of the values of secret env vars and database passwords, also inside
 JSON or an address. This catches mistakes, not intent: an app can always write a secret in a

@@ -41,7 +41,7 @@ impl Shop {
             id: Set(crate::LOCAL_SERVER.into()),
             name: Set("This server".into()),
             kind: Set(ServerKind::Local),
-            roles: Set(Json(json!([]))),
+            roles: Set(Json(json!(["run", "build"]))),
             builds_at_once: Set(1),
             status: Set("ok".into()),
             ..Default::default()
@@ -245,6 +245,24 @@ async fn a_project_becomes_files_without_secrets() {
         let sealed = row.password_sealed.unwrap();
         let password = shop.cx.secrets.open(sealed.as_str(), &place).unwrap();
         assert!(!everything.contains(&String::from_utf8(password).unwrap()));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_without_visitors_gets_no_port_on_the_server() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.app("API", Some("nginx:1"), json!({ "reach": "private", "port": 3000 })).await;
+        shop.app("Worker", Some("busybox:1"), json!({ "reach": "nobody" })).await;
+        let files = shop.export().await;
+        let compose = &files["production/compose.yaml"];
+        assert!(!compose.contains("ports:"), "{compose}");
+        assert_eq!(compose.matches("PORT:").count(), 1, "{compose}");
+        assert!(compose.contains("PORT: \"3000\""), "{compose}");
+        let about = &files["README.md"];
+        assert!(about.contains("`worker` opens no port"), "{about}");
+        assert!(about.contains("only the other services here, on http://api:3000"), "{about}");
     })
     .await;
 }

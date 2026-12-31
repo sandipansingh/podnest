@@ -457,6 +457,7 @@ async fn connecting_github_starts_with_a_form() {
         assert_eq!(manifest["redirect_url"], format!("{ours}/connect/github"));
         assert_eq!(manifest["public"], false);
         assert_eq!(manifest["default_permissions"]["contents"], "read");
+        assert_eq!(manifest["default_permissions"]["pull_requests"], "write");
         assert!(manifest["name"].as_str().unwrap().len() <= 34);
 
         let member = web.session(&team.member).await;

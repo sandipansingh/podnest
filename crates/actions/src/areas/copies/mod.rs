@@ -14,7 +14,7 @@ use podnest_db::{
     WriteTx,
     entities::{env_vars, environments, projects, services, volumes},
     kinds::{EnvironmentKind, ScopeType, ServiceKind, VolumeKind},
-    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -27,7 +27,7 @@ use crate::{
         env_vars::needs_to_copy,
         environments::{self as environments_area, DeleteEnvironment, Place},
         projects::{self as projects_area, DeleteProject},
-        services::{DeleteService, Found},
+        services::{DeleteService, Found, PrivateSubmodule},
         teams::limits,
     },
     register_action,
@@ -59,7 +59,7 @@ async fn of_original(
         .collect())
 }
 
-/// What it takes to set the values from secret stores that these have.
+/// What it takes to set the values from secret stores and the private submodules that these have.
 async fn of_stores(
     tx: &WriteTx,
     team_id: &str,
@@ -67,7 +67,12 @@ async fn of_stores(
     all: &[services::Model],
 ) -> Result<Vec<(String, Target)>> {
     let services = all.iter().map(|service| service.id.clone());
-    needs_to_copy(tx, team_id, &places.into_iter().chain(services).collect::<Vec<_>>()).await
+    let places = places.into_iter().chain(services).collect::<Vec<_>>();
+    let mut needs = needs_to_copy(tx, team_id, &places).await?;
+    for app in all.iter().filter(|service| service.kind == ServiceKind::App) {
+        needs.extend(PrivateSubmodule::of_copy(&app.settings.0, team_id));
+    }
+    Ok(needs)
 }
 
 /// What it takes to make these services one by one.
@@ -365,6 +370,9 @@ impl Action for DuplicateService {
             "environment": place.environment.name,
         });
         let mut warnings = warnings(tx, &[original.service]).await?;
+        if place.environment.id != original.place.environment.id {
+            warnings.extend(databases_stay(tx, &self.service_id).await?);
+        }
         let other = place.environment.id != original.place.environment.id;
         if other && place.project.id == original.place.project.id {
             warnings.extend(shared_vars(tx, &place.project.id).await?);
@@ -411,6 +419,25 @@ fn same_team(from: &Place, to: &Place) -> Result<()> {
         return Err(Error::conflict("Both environments must belong to the same team."));
     }
     Ok(())
+}
+
+/// An app reaches only the databases of its own environment.
+async fn databases_stay(tx: &WriteTx, service_id: &str) -> Result<Option<String>> {
+    let vars = env_vars::Entity::find()
+        .filter(env_vars::Column::ScopeType.eq(ScopeType::Service))
+        .filter(env_vars::Column::ScopeId.eq(service_id))
+        .filter(env_vars::Column::DatabaseId.is_not_null())
+        .order_by_asc(env_vars::Column::Name)
+        .all(&**tx)
+        .await?;
+    let names: Vec<_> = vars.iter().map(|var| &*var.name).collect();
+    Ok((!names.is_empty()).then(|| {
+        format!(
+            "The copy does not get {}, because the database stays in its environment. Connect the \
+             copy to another one.",
+            names.join(", ")
+        )
+    }))
 }
 
 /// Env vars of a project are not copied inside it, so they cannot name what was copied.

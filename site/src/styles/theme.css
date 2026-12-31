@@ -703,7 +703,11 @@ site-search button[data-open-modal] {
     padding: 0;
   }
 }
-/* One ring around the field is enough. */
+/* A text field in use: only its ground gets lighter, the same as everywhere else. */
 site-search dialog input:focus-visible {
   outline: 0;
+}
+#starlight__search input:focus {
+  --pagefind-ui-border: var(--line-strong);
+  background: var(--raised);
 }

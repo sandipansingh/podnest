@@ -5,16 +5,18 @@
 //! written again here: only its parts are taken over, and the one name that was asked for.
 
 use std::{
+    cell::Cell,
     collections::{BTreeSet, HashMap},
     io::{self, Read, Write},
     pin::Pin,
+    rc::Rc,
     task::{self, Poll, ready},
 };
 
 use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tar::{Archive, Builder, EntryType, Header};
+use tar::{Archive, Builder, Entry, EntryType, Header};
 use tokio::{
     io::{AsyncRead, DuplexStream, ReadBuf},
     task::JoinHandle,
@@ -28,6 +30,58 @@ use super::BoxRead;
 
 /// The lists in the file. They hold a few lines.
 const MOST_BYTES: u64 = 1024 * 1024;
+
+/// Longer than everything that stands between two files of a real archive.
+const MOST_BETWEEN: u64 = 256 * 1024;
+/// More files than any image has.
+const MOST_PARTS: usize = 10_000;
+
+/// Goes through an archive that anyone may have made. Reading fails if it is not whole, or not like
+/// an archive that a program would make.
+pub(crate) fn each<R: Read>(
+    file: R,
+    mut look: impl FnMut(&mut Entry<'_, Careful<R>>) -> io::Result<()>,
+) -> io::Result<()> {
+    let left = Rc::new(Cell::new(None));
+    let mut archive = Archive::new(Careful { read: file, left: left.clone() });
+    let mut entries = archive.entries()?;
+    for count in 0.. {
+        // The names of the next file are read whole into memory, whatever length they claim.
+        left.set(Some(MOST_BETWEEN));
+        let Some(entry) = entries.next() else { break };
+        let mut entry = entry?;
+        left.set(None);
+        if count == MOST_PARTS {
+            return Err(io::Error::other("the archive holds too many files"));
+        }
+        look(&mut entry)?;
+        // What nobody looked at does not count for the next one.
+        io::copy(&mut entry, &mut io::sink())?;
+    }
+    left.set(None);
+    // Only its end shows that the file came whole.
+    io::copy(&mut archive.into_inner(), &mut io::sink())?;
+    Ok(())
+}
+
+/// Stops when more is read than is `left`.
+pub(crate) struct Careful<R> {
+    read: R,
+    left: Rc<Cell<Option<u64>>>,
+}
+
+impl<R: Read> Read for Careful<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let count = self.read.read(buffer)?;
+        if let Some(left) = self.left.get() {
+            let left = left.checked_sub(count as u64);
+            self.left.set(Some(
+                left.ok_or_else(|| io::Error::other("the archive has a name that is too long"))?,
+            ));
+        }
+        Ok(count)
+    }
+}
 
 /// The same image, with this name and no other. Reading fails if the file is not one whole image.
 pub fn only(file: BoxRead, name: &str) -> BoxRead {
@@ -92,15 +146,13 @@ struct Manifest {
 }
 
 fn rewrite(file: impl Read, write: impl Write, name: &str) -> io::Result<()> {
-    let mut old = Archive::new(file);
     let mut new = Builder::new(write);
     let mut parts = BTreeSet::new();
     let mut lists = HashMap::new();
-    for entry in old.entries()? {
-        let mut entry = entry?;
+    each(file, |entry| {
         let kind = entry.header().entry_type();
         if kind.is_dir() {
-            continue;
+            return Ok(());
         }
         let path = String::from_utf8(entry.path_bytes().into_owned()).map_err(io::Error::other)?;
         let size = entry.size();
@@ -124,16 +176,15 @@ fn rewrite(file: impl Read, write: impl Write, name: &str) -> io::Result<()> {
                 }
                 new.append_link(&mut header, &path, &to)?;
             } else if kind.is_file() {
-                new.append_data(&mut header, &path, Exactly { read: &mut entry, left: size })?;
+                new.append_data(&mut header, &path, Exactly { read: entry, left: size })?;
             } else {
                 return Err(wrong(&path));
             }
         } else {
             return Err(wrong(&path));
         }
-    }
-    // Only its end shows that the file came whole.
-    io::copy(&mut old.into_inner(), &mut io::sink())?;
+        Ok(())
+    })?;
 
     let mut add = |path: &str, list: Value| {
         let list = list.to_string();
@@ -333,6 +384,34 @@ mod tests {
         let whole = file(&start(&good));
         assert!(read(whole[..700].to_vec()).await.is_err());
         assert!(read(whole[..1024].to_vec()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_archive_cannot_fill_the_memory() {
+        let long = |kind: EntryType, size: usize| {
+            let mut file = Builder::new(Vec::new());
+            let mut header = header(kind, size as u64);
+            header.set_cksum();
+            file.append(&header, &*vec![b'a'; size]).unwrap();
+            header.set_entry_type(EntryType::Regular);
+            header.set_size(0);
+            header.set_cksum();
+            file.append(&header, io::empty()).unwrap();
+            file.into_inner().unwrap()
+        };
+        for kind in [EntryType::GNULongName, EntryType::GNULongLink, EntryType::XHeader] {
+            assert!(each(&*long(kind, 1024), |_| Ok(())).is_ok(), "{kind:?}");
+            let error = each(&*long(kind, 1024 * 1024), |_| Ok(())).unwrap_err().to_string();
+            assert!(error.contains("too long"), "{kind:?}: {error}");
+        }
+        // The size of a file itself is no reason, also if nobody reads it.
+        let big = "x".repeat(1024 * 1024);
+        assert!(each(&*file(&[("a", &big), ("b", &big)]), |_| Ok(())).is_ok());
+
+        let many = |count: usize| file(&vec![("a", ""); count]);
+        assert!(each(&*many(MOST_PARTS), |_| Ok(())).is_ok());
+        let error = each(&*many(MOST_PARTS + 1), |_| Ok(())).unwrap_err().to_string();
+        assert!(error.contains("too many"), "{error}");
     }
 
     #[test]

@@ -278,9 +278,9 @@ is_older() {
   [ "$one" != "$two" ] && [ "$(printf '%s\n' "$one" "$two" | sort -V | head -n 1)" = "$one" ]
 }
 
-need_space() { # for two copies of the database and 1 GB more
+need_space() { # for two copies of the database and 1 GB more. Saved logs are not copied.
   local size
-  size=$(du -sk --exclude=secret.key "$data/data" | cut -f 1)
+  size=$(du -sk --exclude=secret.key --exclude="$data/data/old-logs" "$data/data" | cut -f 1)
   ! uses_postgres || size=$((size + $(du -sk "$data/postgres" | cut -f 1)))
   [ "$(free_kb "$data")" -gt $((size * 2 + 1048576)) ] || fail "Not enough free disk space to copy the database first. Nothing was changed."
 }

@@ -23,10 +23,16 @@ use podnest_actions::{
             DeleteDatabase, Overview, RestartDatabase, StartDatabase, StopDatabase, overviews,
         },
         deploys::{RestartApp, StartApp, StopApp, scopes, stopped_apps, went_back},
-        domains::{ChangeDomain, CreateDomain, CreateRecords, DeleteDomain, RemoveRecords},
-        env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, FromStore, open},
+        domains::{
+            ChangeDomain, CreateDomain, CreateRecords, DeleteDomain, GetCertificate, RemoveRecords,
+            StopCertificate,
+        },
+        env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, FromDatabase, FromStore, open},
         moves::{LastMove, MoveService as Move, last_move},
-        services::{AppSettings, ChangeService, CreateService, DeleteService, Found, SourceSpec},
+        services::{
+            AppSettings, ChangeService, CreateService, DeleteService, Found, Reach, ShowDockerfile,
+            ShownDockerfile, SourceSpec,
+        },
         templates::{DeleteTemplateService, RenameTemplateService},
     },
 };
@@ -37,7 +43,7 @@ use podnest_db::{
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::routes;
 
@@ -58,7 +64,7 @@ pub struct Service {
     pub kind: ServiceKind,
     pub name: String,
     pub slug: String,
-    /// The address that always shows the live deploy
+    /// The address that always shows the live deploy. Empty if visitors may not open it
     pub url: Option<String>,
     /// Only for a database
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -91,7 +97,7 @@ pub enum PausedWhy {
     FromTheStart,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Deserialize, ToSchema)]
 pub struct NewService {
     pub environment_id: String,
     /// Empty means the server Podnest runs on
@@ -105,15 +111,22 @@ pub struct NewService {
     /// left out has its default.
     #[schema(value_type = Option<AppSettings>)]
     pub settings: Option<BTreeMap<String, Value>>,
+    /// The text of a Dockerfile, only for an app. It takes the place of a source: there are no
+    /// files beside it. It is saved as a secret
+    #[schema(value_type = Option<String>)]
+    pub dockerfile: Option<Secret>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Deserialize, ToSchema)]
 pub struct EditService {
     pub name: Option<String>,
     pub source: Option<SourceSpec>,
     /// Only the ones to change. `null` puts one back to its default.
     #[schema(value_type = Option<Object>)]
     pub settings: Option<BTreeMap<String, Value>>,
+    /// The text of a Dockerfile, only for an app. It takes the place of the source
+    #[schema(value_type = Option<String>)]
+    pub dockerfile: Option<Secret>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -125,6 +138,12 @@ pub struct MoveService {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct WhichDockerfile {
+    /// The version whose text to show. Empty means the one that the next deploy uses
+    pub deploy_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct EnvVar {
     pub id: String,
     pub name: String,
@@ -133,6 +152,9 @@ pub struct EnvVar {
     /// Where the value is, if it is in a secret store
     #[serde(skip_serializing_if = "Option::is_none")]
     pub store: Option<FromStore>,
+    /// Where the value is, if it comes from a database
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub database: Option<FromDatabase>,
     pub secret: bool,
     pub build_time: bool,
     pub scope_type: ScopeType,
@@ -142,15 +164,18 @@ pub struct EnvVar {
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct NewEnvVar {
     pub name: String,
-    /// Left out if it comes from a store
+    /// Left out if it comes from a store or a database
     #[schema(value_type = Option<String>)]
     pub value: Option<Secret>,
     /// For a value that is read from a secret store at each deploy. It is always secret, and takes
     /// the permission to read the connection
     pub store: Option<FromStore>,
-    /// On by default
+    /// For a part of the address of a database in the same environment, which is read at each deploy.
+    /// Only for the service itself. Takes the permission to change the database
+    pub database: Option<FromDatabase>,
+    /// On by default. From a database, only the address and the password are secret
     pub secret: Option<bool>,
-    /// On by default
+    /// On by default, but not from a database. The builds of a Compose project get all of them
     pub build_time: Option<bool>,
     /// The service by default. Its project or team shares the env var with all services in it
     pub scope_type: Option<ScopeType>,
@@ -162,6 +187,8 @@ pub struct EditEnvVar {
     pub value: Option<Secret>,
     /// Takes the place of the value, and a new value takes the place of it
     pub store: Option<FromStore>,
+    /// The same, from a database
+    pub database: Option<FromDatabase>,
     pub secret: Option<bool>,
     pub build_time: Option<bool>,
 }
@@ -176,6 +203,7 @@ pub fn routes() -> Routes {
         .change::<CreateService>(routes!(create))
         .change::<ChangeService>(routes!(change))
         .change::<DeleteService>(routes!(delete))
+        .change::<ShowDockerfile>(routes!(show_dockerfile))
         .change::<Move>(routes!(move_service))
         .read(routes!(read_move))
         .change::<RestartDatabase>(routes!(restart))
@@ -194,6 +222,8 @@ pub fn routes() -> Routes {
         .change::<DeleteDomain>(routes!(domains::delete))
         .change::<CreateRecords>(routes!(domains::create_records))
         .change::<RemoveRecords>(routes!(domains::remove_records))
+        .change::<GetCertificate>(routes!(domains::get_certificate))
+        .change::<StopCertificate>(routes!(domains::stop_certificate))
 }
 
 impl Service {
@@ -209,7 +239,7 @@ impl Service {
         // Those that are no app keep it in their settings.
         let is_stopped = stopped.contains(&service.id) || service.settings.0["stopped"] == true;
         let settings = match service.kind {
-            ServiceKind::App => AppSettings::read(&service.settings.0).map(|all| json!(all)),
+            ServiceKind::App => AppSettings::read(&service.settings.0).map(|all| all.shown()),
             // Without the sealed file.
             ServiceKind::Compose => StackSettings::read(&service.settings.0).map(|all| all.shown()),
             ServiceKind::Database | ServiceKind::Template => Ok(service.settings.0.clone()),
@@ -224,6 +254,7 @@ impl Service {
             created_at: created_at_ms(&service.id).unwrap_or_default(),
             url: domain
                 .filter(|_| service.kind != ServiceKind::Database)
+                .filter(|_| Reach::of(&service) == Reach::Public)
                 .map(|domain| format!("https://{}.{domain}", service.slug)),
             id: service.id,
             environment_id: service.environment_id,
@@ -318,6 +349,11 @@ async fn create(
     Query(plan): Query<PlanOnly>,
     Body(new): Body<NewService>,
 ) -> Result<ChangeAnswer<MadeService>, ApiError> {
+    if new.dockerfile.is_some() && new.kind != ServiceKind::App {
+        return Err(
+            Error::invalid("dockerfile", "This is only for a service of the kind app.").into()
+        );
+    }
     if new.kind == ServiceKind::Database {
         return databases::create(&state, &caller, plan, new).await;
     }
@@ -328,6 +364,7 @@ async fn create(
     let mut action = CreateService::new(new.environment_id, new.kind, new.name);
     action.source = new.source;
     action.settings = new.settings.unwrap_or_default();
+    action.dockerfile = new.dockerfile;
     if let Some(server_id) = new.server_id {
         action.server_id = server_id;
     }
@@ -353,10 +390,15 @@ async fn change(
     Query(plan): Query<PlanOnly>,
     Body(edit): Body<EditService>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let kind = kind_of(&state, &caller, &id).await?;
+    if edit.dockerfile.is_some() && kind != ServiceKind::App {
+        return Err(
+            Error::invalid("dockerfile", "This is only for a service of the kind app.").into()
+        );
+    }
     if let Some(database) = databases::find(&state, &caller, &id).await? {
         return databases::change(&state, &caller, plan, &database, edit).await;
     }
-    let kind = kind_of(&state, &caller, &id).await?;
     if matches!(kind, ServiceKind::Compose | ServiceKind::Template) {
         if edit.source.is_some() || edit.settings.is_some() {
             let message = "Only the name of this service can be changed here.";
@@ -374,7 +416,24 @@ async fn change(
     action.name = edit.name;
     action.source = edit.source;
     action.settings = edit.settings.unwrap_or_default();
+    action.dockerfile = edit.dockerfile;
     caller.change(&state, plan, action).await
+}
+
+/// Show the pasted Dockerfile of an app, or the one that a version of it was made from
+///
+/// It may hold passwords, so this is no plain read: it is written to the audit log.
+#[utoipa::path(post, path = "/services/{id}/dockerfile/show", operation_id = "show_dockerfile",
+    params(("id" = String, Path)), request_body = WhichDockerfile,
+    responses((status = 200, body = Changed<ShownDockerfile>)))]
+async fn show_dockerfile(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(which): Body<WhichDockerfile>,
+) -> Result<ChangeAnswer<ShownDockerfile>, ApiError> {
+    caller.change(&state, plan, ShowDockerfile { id, deploy_id: which.deploy_id }).await
 }
 
 /// Move a service to the bin
@@ -490,11 +549,12 @@ async fn start(
 impl EnvVar {
     fn new(state: &AppState, row: env_vars::Model) -> podnest_core::Result<Self> {
         let value = if row.secret { None } else { open(&state.cx, &row)? };
-        let store = FromStore::of(&row);
+        let (store, database) = (FromStore::of(&row), FromDatabase::of(&row));
         Ok(Self {
             id: row.id,
             name: row.name,
             store,
+            database,
             value: value.map(|value| value.expose().to_owned()),
             secret: row.secret,
             build_time: row.build_time,
@@ -571,15 +631,18 @@ async fn create_env_var(
     let wanted = new.scope_type.unwrap_or(ScopeType::Service);
     let scope_id = scopes(&found).into_iter().find(|(kind, _)| *kind == wanted);
     let scope_id = scope_id.map(|(_, id)| id.to_owned()).unwrap_or(id);
-    let value = match (new.value, &new.store) {
-        (Some(value), _) => value,
-        (None, Some(_)) => Secret::from(""),
-        (None, None) => return Err(Error::invalid("value", "Enter a value.").into()),
+    let elsewhere = new.store.is_some() || new.database.is_some();
+    let value = match new.value {
+        Some(value) => value,
+        None if elsewhere => Secret::from(""),
+        None => return Err(Error::invalid("value", "Enter a value.").into()),
     };
     let mut action = CreateEnvVar::new(wanted, scope_id, new.name, value);
     action.store = new.store;
-    action.secret = new.secret.unwrap_or(true);
-    action.build_time = new.build_time.unwrap_or(true);
+    let is_secret = new.database.as_ref().is_none_or(|from| from.part.is_secret());
+    action.secret = new.secret.unwrap_or(is_secret);
+    action.build_time = new.build_time.unwrap_or(new.database.is_none());
+    action.database = new.database;
     caller.change(&state, plan, action).await
 }
 
@@ -597,6 +660,7 @@ async fn change_env_var(
     let mut action = ChangeEnvVar::new(item);
     action.value = edit.value;
     action.store = edit.store;
+    action.database = edit.database;
     action.secret = edit.secret;
     action.build_time = edit.build_time;
     caller.change(&state, plan, action).await

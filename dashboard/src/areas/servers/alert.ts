@@ -3,9 +3,13 @@ import type { Alert } from '../../api/schema'
 /** The groups of messages that Podnest sends. */
 export const GROUPS = [
   { event: 'site.*', label: 'A site is down, or back' },
-  { event: 'app.*', label: 'An app keeps crashing, or runs again' },
+  {
+    event: 'app.*',
+    label:
+      'An app keeps crashing, hangs, takes too much disk space or has a new security hole, or is fine again',
+  },
   { event: 'backup.*', label: 'A backup failed or cannot be restored, or works again' },
-  { event: 'deploy.*', label: 'A deploy failed, or went back by itself' },
+  { event: 'deploy.*', label: 'A deploy failed or went back, or an image has a newer version' },
   { event: 'server.*', label: 'A server does not answer, is back, or was restarted' },
   { event: 'disk.*', label: 'A disk is almost full, or has space again' },
   { event: 'tunnel.*', label: 'The Cloudflare Tunnel is away, or back' },
@@ -50,9 +54,20 @@ export function describeAlert(alert: Alert, name: string | undefined): string {
   if (alert.rule === 'app.crashing') {
     return `${name ?? 'An app'} ${closed ? 'kept' : 'keeps'} crashing`
   }
-  if (alert.rule === 'backup.failed') {
+  if (alert.rule === 'app.restarted') return `${name ?? 'An app'} hung and was restarted`
+  if (alert.rule === 'app.unresponsive') {
+    return `${name ?? 'An app'} ${closed ? 'did' : 'does'} not answer, and restarts ${closed ? 'did' : 'do'} not help`
+  }
+  if (alert.rule === 'app.disk_almost') return `${name ?? 'An app'} almost reached its disk space`
+  if (alert.rule === 'app.disk_reached') {
+    return `${name ?? 'An app'} ${closed ? 'used' : 'uses'} too much disk space`
+  }
+  // A database inside a project has its name after a colon.
+  const [rule, part] = alert.rule.split(/:(.*)/)
+  if (rule === 'backup.failed') {
     // Without a service it is Podnest's own backup.
-    const what = name ?? (alert.service_id ? 'a service' : 'Podnest itself')
+    const whole = name ?? (alert.service_id ? 'a service' : 'Podnest itself')
+    const what = part ? `${part} in ${whole}` : whole
     return `The backup of ${what} ${closed ? 'failed' : 'fails'}`
   }
   if (alert.rule === 'server.lost') {

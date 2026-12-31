@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use futures_util::future::join_all;
 use podnest_actions::areas::{
+    app_sleep::is_asleep,
     deploys::{RUNNING, is_stopped, switch_group},
     services::{AppSettings, Found},
 };
@@ -20,7 +21,7 @@ use podnest_db::{
 };
 use serde_json::json;
 
-use super::{copies, deploy_id, find, start};
+use super::{copies, deploy_id, find, renew, start};
 use crate::{
     Engine, compose,
     host::{ContainerState, Host},
@@ -72,7 +73,8 @@ pub(crate) async fn stop_container(
     stop_one(host, &state.id, row.as_ref().map_or(STOP, stop_time)).await
 }
 
-fn stop_time(row: &deploys::Model) -> Duration {
+/// The time that an app gets to end well.
+pub(crate) fn stop_time(row: &deploys::Model) -> Duration {
     let settings = AppSettings::read(&row.settings.0).ok();
     let seconds = settings.and_then(|settings| settings.docker.stop_seconds);
     seconds.map_or(STOP, |seconds| Duration::from_secs(seconds.into()))
@@ -124,6 +126,7 @@ async fn sleep(engine: &Engine, deploy_id: &str) -> Result<()> {
         {
             let found = Found::find_active(db, &row.service_id).await?;
             let held = compose::lock_soon(&row.service_id).await?;
+            let row = renew(engine, &found, &row).await?;
             return start(engine, &found, &row, &held).await;
         }
     }
@@ -134,7 +137,8 @@ async fn sleep(engine: &Engine, deploy_id: &str) -> Result<()> {
 /// Whether it has to run.
 async fn is_live(engine: &Engine, service: &services::Model, row: &deploys::Model) -> Result<bool> {
     let live = service.live_deploy_id.as_ref() == Some(&row.id) && service.deleted_at.is_none();
-    Ok(live && !is_stopped(engine.cx.db.read(), &service.id).await?)
+    let db = engine.cx.db.read();
+    Ok(live && !is_stopped(db, &service.id).await? && !is_asleep(db, &service.id).await?)
 }
 
 /// Only the last versions can come back, because images are what fills a disk.

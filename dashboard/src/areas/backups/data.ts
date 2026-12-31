@@ -69,6 +69,27 @@ export type Source = Pick<Service, 'id' | 'name'> & {
   environment_id?: string
   /** Of a database. */
   engine?: string | undefined
+  /** Only this database inside a project, by its name in the Compose file. */
+  part?: string | undefined
+}
+
+const isProject = ({ kind }: Pick<Source, 'kind'>) => kind === 'compose' || kind === 'template'
+
+/** One database inside a project, or all of it. */
+export const only = (source: Source, part: string | null | undefined): Source =>
+  part
+    ? { ...source, part, name: `${part} in ${source.name}`, label: `${part} in ${source.label}` }
+    : source
+
+/** The databases that a project brings itself, and that can be backed up while it runs. */
+export function useDatabases(source: Pick<Source, 'id' | 'kind'> | undefined) {
+  const query = api.useQuery(
+    'get',
+    '/compose/{id}/databases',
+    { params: { path: { id: source?.id ?? '' } } },
+    { enabled: source !== undefined && isProject(source) },
+  )
+  return source && isProject(source) ? (query.data?.items ?? []) : []
 }
 
 /** Whether a lost server could come back. Only the first team may ask, the others get an error. */
@@ -124,7 +145,8 @@ export function useRefresh() {
 }
 
 /** Whether its backup holds files: all volumes of an app, a Compose project or a one-click service. */
-export const hasFiles = ({ kind }: Pick<Source, 'kind'>) => kind !== 'database' && kind !== PODNEST
+export const hasFiles = ({ kind, part }: Pick<Source, 'kind' | 'part'>) =>
+  kind !== 'database' && kind !== PODNEST && !part
 
 /** A database that is only a file cannot be copied yet. */
 const canBeCopied = ({ engine }: Source) => !isFile(engine ?? '')
@@ -144,7 +166,7 @@ export const mayPlan = (can: Can, action: 'create' | 'update', at: At) =>
 export function mayMove(can: Can, at: At) {
   const needs =
     'kind' in at
-      ? [hasFiles(at) ? 'services.update' : 'databases.update']
+      ? [at.kind === 'database' ? 'databases.update' : 'services.update']
       : ['services.update', 'databases.update']
   return ['backups.restore', ...needs].every((permission) => can(permission, at))
 }
@@ -186,7 +208,11 @@ export function useAdvice(source: Source | undefined, store_id: string | undefin
     '/backups',
     {
       params: { query: { plan: true } },
-      body: { service_id: source?.id ?? '', store_id: store_id ?? '' },
+      body: {
+        service_id: source?.id ?? '',
+        store_id: store_id ?? '',
+        ...(source?.part && { part: source.part }),
+      },
     },
     { enabled: source !== undefined && store_id !== undefined, retry: false },
   )
@@ -205,29 +231,42 @@ export function targetsOf(
   sources: Map<string, Source>,
   from: Source | undefined,
   team_id: string,
+  part?: string | null,
 ): Source[] {
   return [...sources.values()].filter(
     (one) =>
       one.team_id === team_id &&
       one.id !== from?.id &&
       canBeCopied(one) &&
+      (!part || isProject(one)) &&
       // What a removed service was is not known here. The server tries the backup first.
       (!from || (hasFiles(from) ? hasFiles(one) : one.engine === from.engine)),
   )
 }
 
 /** How to call what a plan is for. */
-export function sourceName(id: string | null | undefined, sources: Map<string, Source>) {
-  if (!id) return 'Podnest itself'
-  return sources.get(id)?.label ?? 'Something that was deleted'
+export function sourceName(
+  { service_id, part }: Pick<BackupPlan, 'service_id' | 'part'>,
+  sources: Map<string, Source>,
+) {
+  if (!service_id) return 'Podnest itself'
+  const source = sources.get(service_id)
+  return source ? only(source, part).label : 'Something that was deleted'
 }
 
 /** A backup stays when what it was made from is deleted. */
 export function backupName(
-  { service_id, made_from, of_podnest }: Pick<Backup, 'service_id' | 'made_from' | 'of_podnest'>,
+  {
+    service_id,
+    made_from,
+    of_podnest,
+    part,
+  }: Pick<Backup, 'service_id' | 'made_from' | 'of_podnest' | 'part'>,
   sources: Map<string, Source>,
 ) {
   if (of_podnest) return 'Podnest itself'
   const source = service_id ? sources.get(service_id) : undefined
-  return source?.label ?? (made_from ? `${made_from} (deleted)` : 'Something that was deleted')
+  if (source) return only(source, part).label
+  const from = part && made_from ? `${part} in ${made_from}` : made_from
+  return from ? `${from} (deleted)` : 'Something that was deleted'
 }

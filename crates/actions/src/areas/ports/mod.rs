@@ -33,7 +33,7 @@ use crate::{
         deploys::restart_later,
         gate,
         moves::is_moving,
-        services::{Found, copies},
+        services::{Found, Reach, most_copies},
         site_rules,
     },
     instance_team, register_action,
@@ -260,7 +260,7 @@ impl SetPorts {
             }
         }
         if !ports.is_empty() {
-            if copies(&app.service.settings.0) > 1 {
+            if most_copies(&app.service.settings.0) > 1 {
                 return Err(Error::conflict(
                     "This app has several copies, and only one program can have a port. Set it to \
                      one copy in its settings first.",
@@ -319,6 +319,13 @@ impl Action for SetPorts {
             let id = &app.service.id;
             let rules = site_rules::read(&**tx, id).await?;
             let guarded = gate::is_on(&**tx, id).await? || rules != site_rules::Shown::default();
+            if Reach::of(&app.service) != Reach::Public {
+                warnings.push(
+                    "This app is set so that visitors cannot open it. Its ports are still open to \
+                     everyone."
+                        .to_owned(),
+                );
+            }
             if guarded {
                 warnings.push(
                     "The login page, the password and the IP rules of its website do not guard these \

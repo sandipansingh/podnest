@@ -1,4 +1,4 @@
-import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { Pencil, PlugZap, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
@@ -11,6 +11,7 @@ import { Tile } from '../../ui/Tile'
 import { FormWindow, IconButton, Named } from '../teams/parts'
 import { useRefresh, useStoreKinds, useStores } from './data'
 import { Tabs } from './parts'
+import { CheckResult, useStoreCheck } from './StoreCheck'
 import { useTeams } from './teams'
 import {
   type Values,
@@ -27,6 +28,7 @@ export default function Stores() {
   const can = useCan()
   const teams = useTeams().filter(({ id }) => can('backups.create', { team_id: id }))
   const [adding, setAdding] = useState(false)
+  const { results, check } = useStoreCheck()
   return (
     <Screen
       title="Where backups are kept"
@@ -45,7 +47,9 @@ export default function Stores() {
       <Tabs />
       <Problem error={kinds.error} />
       <Load query={stores}>
-        {(items) => <StoreTable stores={items} kinds={kinds.data ?? []} />}
+        {(items) => (
+          <StoreTable stores={items} kinds={kinds.data ?? []} results={results} check={check} />
+        )}
       </Load>
       {adding && kinds.data && (
         <NewStore
@@ -53,13 +57,19 @@ export default function Stores() {
           kinds={kinds.data.filter(({ id }) => id !== 'local' || can('servers.mount'))}
           teams={teams}
           close={() => setAdding(false)}
+          added={(id, team_id) => can('backups.update', { team_id }) && check(id)}
         />
       )}
     </Screen>
   )
 }
 
-function StoreTable({ stores, kinds }: { stores: BackupStore[]; kinds: Provider[] }) {
+type StoreTableProps = ReturnType<typeof useStoreCheck> & {
+  stores: BackupStore[]
+  kinds: Provider[]
+}
+
+function StoreTable({ stores, kinds, results, check }: StoreTableProps) {
   const [editing, setEditing] = useState<BackupStore>()
   const can = useCan()
   const refresh = useRefresh()
@@ -92,6 +102,7 @@ function StoreTable({ stores, kinds }: { stores: BackupStore[]; kinds: Provider[
                     <span className="block pt-1 md:hidden">
                       <Saved store={store} kind={kindOf(store)} />
                     </span>
+                    <CheckResult result={results[store.id]} />
                   </>
                 }
               >
@@ -107,6 +118,14 @@ function StoreTable({ stores, kinds }: { stores: BackupStore[]; kinds: Provider[
         ]}
         actions={(store) => (
           <>
+            {can('backups.update', store) && (
+              <IconButton
+                icon={PlugZap}
+                label={`Check ${store.name}`}
+                disabled={results[store.id] === 'running'}
+                onClick={() => check(store.id)}
+              />
+            )}
             {kindOf(store) &&
               can('backups.update', store) &&
               (store.kind !== 'local' || can('servers.mount')) && (
@@ -129,7 +148,12 @@ function StoreTable({ stores, kinds }: { stores: BackupStore[]; kinds: Provider[
         )}
       />
       {editing && kind && (
-        <EditStore store={editing} kind={kind} close={() => setEditing(undefined)} />
+        <EditStore
+          store={editing}
+          kind={kind}
+          close={() => setEditing(undefined)}
+          moved={() => check(editing.id)}
+        />
       )}
     </>
   )
@@ -157,8 +181,9 @@ function NewStore(props: {
   kinds: Provider[]
   teams: { id: string; name: string }[]
   close: () => void
+  added: (id: string, teamId: string) => void
 }) {
-  const { kinds, teams, close } = props
+  const { kinds, teams, close, added } = props
   const refresh = useRefresh()
   const [teamId, setTeamId] = useState('')
   const [kindId, setKindId] = useState('')
@@ -167,9 +192,10 @@ function NewStore(props: {
   const kind = kinds.find(({ id }) => id === kindId) ?? kinds[0]
   const team = teamId || teams[0]?.id
   const create = api.useMutation('post', '/backup-stores', {
-    onSuccess: async () => {
+    onSuccess: async (answer, { body }) => {
       await refresh('/backup-stores')
       close()
+      if ('id' in answer) added(answer.id, body.team_id)
     },
   })
   if (!kind) return <Problem error={new Error('This server knows no places for backups.')} />
@@ -246,8 +272,14 @@ function NewStore(props: {
   )
 }
 
-function EditStore(props: { store: BackupStore; kind: Provider; close: () => void }) {
-  const { store, kind, close } = props
+function EditStore(props: {
+  store: BackupStore
+  kind: Provider
+  close: () => void
+  /** Another folder, login or address, so it may not work any more. */
+  moved: () => void
+}) {
+  const { store, kind, close, moved } = props
   const refresh = useRefresh()
   const [name, setName] = useState(store.name)
   const [values, setValues] = useState<Values>(() =>
@@ -255,9 +287,10 @@ function EditStore(props: { store: BackupStore; kind: Provider; close: () => voi
   )
   const [removed, setRemoved] = useState<string[]>([])
   const change = api.useMutation('patch', '/backup-stores/{id}', {
-    onSuccess: async () => {
+    onSuccess: async (_, { body }) => {
       await refresh('/backup-stores')
       close()
+      if (body.settings) moved()
     },
   })
   const submit = () => {

@@ -27,6 +27,7 @@ use tokio_util::{
 use super::{
     Backups, BoxRead, Source,
     feed::{Overdue, counted},
+    inside::InProject,
     own,
     project::{has_files, kind_name},
     seal,
@@ -48,6 +49,8 @@ struct Seen {
 enum Of {
     Database(Source),
     Files(services::Model),
+    /// With its folder in the store.
+    Part(String, Box<InProject>),
     Podnest,
 }
 
@@ -128,11 +131,44 @@ impl Backups<'_> {
         }
     }
 
+    /// Saves what a database in this container writes about itself.
+    async fn save_dump(
+        &self,
+        id: &str,
+        store: &dyn BackupStore,
+        name: &str,
+        (host, container): (&dyn Host, &str),
+        dump: impl Future<Output = Result<BoxRead>>,
+        clean: impl Fn(&str) -> String,
+    ) -> Result<(u64, String)> {
+        let moved = Arc::new(AtomicU64::new(0));
+        let work = async {
+            let data = counted(dump.await?, moved.clone());
+            let saved = self.save_file(id, store, name, data).await;
+            saved.map_err(|failed| failed.about("database", clean))
+        };
+        match self.limits.watch(host, container, &moved, work).await {
+            Ok(saved) => saved,
+            Err(Overdue { error, still }) => {
+                forget(store, name).await;
+                let why = match still {
+                    true => " An app may keep a table locked.",
+                    false => " The place for backups may be too slow.",
+                };
+                let error = error.public_message();
+                Err(Error::conflict(format!("The database could not be copied: {error}{why}")))
+            }
+        }
+    }
+
     async fn try_make(&self, row: &backups::Model) -> Result<(u64, String)> {
         let of = match &row.service_id {
             Some(id) => {
                 let service = self.service(id).await?;
-                if has_files(&service) {
+                if let Some(part) = &row.part {
+                    let database = self.in_project(&service, part).await?;
+                    Of::Part(area::folder(&service.slug, Some(part)), Box::new(database))
+                } else if has_files(&service) {
                     Of::Files(service)
                 } else {
                     Of::Database(self.source(id).await?)
@@ -148,15 +184,17 @@ impl Backups<'_> {
             let host = match &of {
                 Of::Database(source) => source.host.clone(),
                 Of::Files(service) => self.engine.host(&service.server_id).await?,
+                Of::Part(_, database) => database.host.clone(),
                 Of::Podnest => self.engine.host(LOCAL_SERVER).await?,
             };
             check_room(&*host).await?;
         }
         let store = self.store(&row.store_id).await?;
         let folder = match &of {
-            Of::Database(source) => &source.database.spec.name,
-            Of::Files(service) => &service.slug,
-            Of::Podnest => OWN_FOLDER,
+            Of::Database(source) => source.database.spec.name.clone(),
+            Of::Files(service) => service.slug.clone(),
+            Of::Part(folder, _) => folder.clone(),
+            Of::Podnest => OWN_FOLDER.to_owned(),
         };
         let name = format!("{folder}/{}.backup", file_name(&row.id));
         self.start(&row.id, &name).await?;
@@ -165,27 +203,13 @@ impl Backups<'_> {
 
         match &of {
             Of::Database(source) => {
-                let moved = Arc::new(AtomicU64::new(0));
-                let work = async {
-                    let data = counted(source.dump().await?, moved.clone());
-                    let saved = self.save_file(&row.id, &*store, &name, data).await;
-                    saved.map_err(|failed| failed.about("database", |reason| source.clean(reason)))
-                };
-                let container = &source.database.spec.name;
-                match self.limits.watch(&*source.host, container, &moved, work).await {
-                    Ok(saved) => saved,
-                    Err(Overdue { error, still }) => {
-                        forget(&*store, &name).await;
-                        let why = match still {
-                            true => " An app may keep a table locked.",
-                            false => " The place for backups may be too slow.",
-                        };
-                        let error = error.public_message();
-                        Err(Error::conflict(format!(
-                            "The database could not be copied: {error}{why}"
-                        )))
-                    }
-                }
+                let from = (&*source.host, &*source.database.spec.name);
+                let clean = |reason: &str| source.clean(reason);
+                self.save_dump(&row.id, &*store, &name, from, source.dump(), clean).await
+            }
+            Of::Part(_, database) => {
+                let from = (&*database.host, database.container());
+                self.save_dump(&row.id, &*store, &name, from, database.dump(), str::to_owned).await
             }
             Of::Podnest => {
                 let copy = own::copy(&self.engine.cx.db, &self.engine.config.data_dir).await?;
@@ -296,7 +320,7 @@ impl Source {
 
 /// Removes what is left of a backup that failed. If the store does not answer, `tidy` and `remove`
 /// try again.
-async fn forget(store: &dyn BackupStore, name: &str) {
+pub(super) async fn forget(store: &dyn BackupStore, name: &str) {
     timeout(PATIENCE, store.remove(name)).await.ok();
 }
 

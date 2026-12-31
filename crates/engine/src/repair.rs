@@ -1,14 +1,16 @@
 //! Brings Docker and Caddy back to what the database says, after a crash, a reboot, or a person
 //! who removed something by hand. The database is always right.
 
+mod copies;
 mod crashes;
 mod start;
-mod tell;
+pub(crate) mod tell;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use futures_util::future::join_all;
 use podnest_actions::areas::{
+    app_sleep::is_asleep,
     backups::is_going_back,
     deploys::{RUNNING, is_stopped},
     moves::left,
@@ -28,7 +30,7 @@ use podnest_db::{
 use crate::{
     Engine,
     backups::{self, with_deploy},
-    compose,
+    commands, compose,
     deploy::{
         self,
         copies::{names, wanted},
@@ -49,10 +51,19 @@ pub struct Memory {
     start: start::Start,
     /// By the name of the container.
     crashes: tokio::sync::Mutex<HashMap<String, crashes::Seen>>,
+    pub(crate) autoscale: crate::autoscale::Memory,
+    /// When `self_heal` asked an app last.
+    asked: std::sync::Mutex<HashMap<String, i64>>,
+}
+
+impl Memory {
+    pub(crate) fn asked(&self) -> std::sync::MutexGuard<'_, HashMap<String, i64>> {
+        self.asked.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 }
 
 /// Whether nobody can say how the apps of a server are: it does not answer, or never did.
-fn away(server: &servers::Model) -> bool {
+pub(crate) fn away(server: &servers::Model) -> bool {
     [WAITING, OFFLINE].contains(&&*server.status)
 }
 
@@ -141,6 +152,7 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
     // The containers first, so that one that goes live in the meantime is not taken for an old one.
     let all = host.list().await?;
     deploy::end_forgotten(engine, &*host, &all).await?;
+    commands::end_forgotten(engine, &*host, &all).await?;
     let containers: HashMap<String, _> = all
         .into_iter()
         // Other areas look after their own.
@@ -176,6 +188,7 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
         let moved = found.service.server_id != server_id;
         if (!moved && found.service.live_deploy_id.as_ref() != Some(&row.id))
             || is_stopped(db, &service.id).await?
+            || is_asleep(db, &service.id).await?
         {
             continue;
         }
@@ -198,7 +211,11 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
             continue;
         }
         found.service.server_id = server_id.to_owned();
-        match deploy::start_these(engine, &found, row, &missing, &held).await {
+        let started = async {
+            let row = deploy::renew_for(engine, &found, row, &missing).await?;
+            deploy::start_these(engine, &found, &row, &missing, &held).await
+        };
+        match started.await {
             Ok(_) => report.started.push(row.id.clone()),
             // The other sites still need their repair.
             Err(error) => tracing::error!("{} is live but cannot start: {error}", row.id),
@@ -284,7 +301,8 @@ async fn stop_later(engine: &Engine, row: &deploys::Model) -> Result<bool> {
     let Some(service) = service.filter(|_| !decided) else { return Ok(false) };
     let live = service.live_deploy_id.as_ref() == Some(&row.id)
         && service.deleted_at.is_none()
-        && !is_stopped(&*tx, &service.id).await?;
+        && !is_stopped(&*tx, &service.id).await?
+        && !is_asleep(&*tx, &service.id).await?;
     if live {
         return Ok(false);
     }

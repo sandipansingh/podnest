@@ -13,12 +13,13 @@ use crate::{
     Action, ActorKind, Outcome,
     areas::{
         connections::CreateConnection,
+        databases::{CreateDatabase, NewDatabase},
         deploys::{CreateDeploy, open_env},
-        env_vars::{CreateEnvVar, FromStore},
+        env_vars::{ConnectDatabase, CreateEnvVar, DatabasePart, FromStore},
         gate,
         git::Pushed,
         projects::CreateProject,
-        services::{ChangeService, CreateService, DeleteService, SourceSpec},
+        services::{ChangeService, CreateService, DeleteService, Reach, SourceSpec},
         site_rules::{self, ChangeSiteRules},
     },
     preview,
@@ -200,6 +201,7 @@ async fn a_pull_request_gets_a_copy_that_follows_the_app() {
         let mut change = ChangeService::new(&shop.app);
         change.settings.insert("memory_mb".into(), json!(256));
         change.settings.insert("copies".into(), json!(3));
+        change.settings.insert("most_copies".into(), json!(6));
         shop.act(change).await;
         assert_eq!(shop.hear(&pull(TWO)).await, 1);
         let (again, _, copy) = shop.one().await;
@@ -207,9 +209,15 @@ async fn a_pull_request_gets_a_copy_that_follows_the_app() {
         assert_eq!(copy.settings.0["memory_mb"], 256);
         // One is enough to look at.
         assert_eq!(copy.settings.0["copies"], 1);
+        assert!(copy.settings.0.get("most_copies").is_none());
         assert_eq!(shop.waiting("git.push").await[0]["commit"], TWO);
         let deploy = shop.act(CreateDeploy::new(&copy.id, None)).await.id;
-        let expected = pairs(&[("A", "preview"), ("B", "service"), ("C", "project")]);
+        let expected = pairs(&[
+            ("A", "preview"),
+            ("B", "service"),
+            ("C", "project"),
+            ("PODNEST_PULL_REQUEST", "12"),
+        ]);
         assert_eq!(shop.env_of(&deploy).await, expected);
     })
     .await;
@@ -237,6 +245,37 @@ async fn a_copy_reads_from_the_same_secret_store() {
         let deploy = deploys::Entity::find_by_id(deploy).one(shop.cx.db.read()).await.unwrap();
         let env = open_env(&shop.cx, &deploy.unwrap()).unwrap();
         assert_eq!(env["KEY"].store, Some(store));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_preview_does_not_get_the_database_of_its_app() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let original = Found::find(shop.cx.db.read(), &shop.app).await.unwrap();
+        let database = CreateDatabase::new(NewDatabase {
+            environment_id: original.place.environment.id,
+            server_id: crate::LOCAL_SERVER.into(),
+            name: "db".into(),
+            engine: "postgres".into(),
+            ..Default::default()
+        });
+        let database = shop.act(database.unwrap()).await.id;
+        let url = [("DATABASE_URL", DatabasePart::Url)];
+        shop.act(ConnectDatabase::new(&shop.app, database, url)).await;
+        shop.env(ScopeType::Service, &shop.app, "OWN", "value").await;
+        shop.hear(&pull(ONE)).await;
+        let copy = shop.one().await.2;
+        let deploy = shop.act(CreateDeploy::new(&copy.id, None)).await.id;
+        assert_eq!(shop.env_of(&deploy).await, pairs(&[("OWN", "value"), (NUMBER, "12")]));
+
+        // Nor does one of the project come out from behind it, which the app never sees.
+        shop.env(ScopeType::Project, &shop.project, "DATABASE_URL", "hunter2").await;
+        shop.hear(&pull(TWO)).await;
+        let deploy = shop.act(CreateDeploy::new(&copy.id, None)).await.id;
+        let all = pairs(&[("DATABASE_URL", ""), ("OWN", "value"), (NUMBER, "12")]);
+        assert_eq!(shop.env_of(&deploy).await, all);
     })
     .await;
 }
@@ -270,7 +309,7 @@ async fn nothing_from_a_fork_runs_without_a_yes() {
         shop.act(approve(&row.id, ONE)).await;
         let [deploy] = shop.deploys().await.try_into().unwrap();
         assert_eq!((&deploy.service_id, deploy.commit_sha.as_deref()), (&copy.id, Some(ONE)));
-        assert_eq!(shop.env_of(&deploy.id).await, []);
+        assert_eq!(shop.env_of(&deploy.id).await, pairs(&[("PODNEST_PULL_REQUEST", "12")]));
 
         // The yes was for one commit. A message that arrives twice does not take it back.
         shop.hear(&fork(ONE)).await;
@@ -287,7 +326,8 @@ async fn nothing_from_a_fork_runs_without_a_yes() {
         shop.env(ScopeType::Service, &copy.id, "OWN", "value").await;
         shop.act(approve(&row.id, TWO)).await;
         let deploy = shop.deploys().await.into_iter().max_by_key(|row| row.number).unwrap();
-        assert_eq!(shop.env_of(&deploy.id).await, pairs(&[("OWN", "value")]));
+        let expected = pairs(&[("OWN", "value"), ("PODNEST_PULL_REQUEST", "12")]);
+        assert_eq!(shop.env_of(&deploy.id).await, expected);
 
         // It cannot become a trusted one.
         shop.hear(&pull(ONE)).await;
@@ -576,6 +616,33 @@ async fn switching_on_the_login_gate_covers_open_previews() {
     .await;
 }
 
+#[tokio::test]
+async fn an_app_that_closes_takes_its_open_previews_along() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.hear(&pull(ONE)).await;
+        let copy = async || Reach::of(&shop.one().await.2);
+        assert_eq!(copy().await, Reach::Public);
+        let memory = shop.one().await.2.settings.0["memory_mb"].clone();
+        let reach = async |value: &str| {
+            let mut change = ChangeService::new(&shop.app);
+            change.settings = [("reach".into(), json!(value))].into();
+            shop.act(change).await;
+        };
+        reach("private").await;
+        assert_eq!(copy().await, Reach::Private);
+        assert_eq!(shop.one().await.2.settings.0["memory_mb"], memory);
+        // It opens again with its next commit.
+        reach("public").await;
+        assert_eq!(copy().await, Reach::Private);
+        shop.hear(&pull(TWO)).await;
+        assert_eq!(copy().await, Reach::Public);
+        reach("nobody").await;
+        assert_eq!(copy().await, Reach::Nobody);
+    })
+    .await;
+}
+
 fn branches(names: &[&str], most: usize) -> Branches {
     Branches { on: true, names: names.iter().map(|name| (*name).to_owned()).collect(), most }
 }
@@ -814,7 +881,8 @@ async fn what_a_person_set_on_a_preview_stays_when_it_gets_a_pull_request() {
         assert_eq!(shop.hear(&pull(TWO)).await, 1);
         same(12, true).await;
         let deploy = shop.act(CreateDeploy::new(&copy.id, None)).await.id;
-        assert_eq!(shop.env_of(&deploy).await, pairs(&[("DATABASE_URL", "for-tests")]));
+        let expected = pairs(&[("DATABASE_URL", "for-tests"), ("PODNEST_PULL_REQUEST", "12")]);
+        assert_eq!(shop.env_of(&deploy).await, expected);
         assert_eq!(shop.hear(&Pull { open: false, ..pull(TWO) }).await, 1);
         same(12, false).await;
         // The branch goes on without its pull request, and a new one takes it over again.
@@ -823,7 +891,8 @@ async fn what_a_person_set_on_a_preview_stays_when_it_gets_a_pull_request() {
         assert_eq!(shop.hear(&Pull { number: 13, ..pull(TWO) }).await, 1);
         same(13, true).await;
         let deploy = shop.act(CreateDeploy::new(&copy.id, None)).await.id;
-        assert_eq!(shop.env_of(&deploy).await, pairs(&[("DATABASE_URL", "for-tests")]));
+        let expected = pairs(&[("DATABASE_URL", "for-tests"), ("PODNEST_PULL_REQUEST", "13")]);
+        assert_eq!(shop.env_of(&deploy).await, expected);
     })
     .await;
 }
@@ -868,12 +937,72 @@ async fn undo_brings_back_what_was_wanted() {
             service_id: shop.app.clone(),
             on: Some(false),
             branches: Some(Branches::default()),
+            comments: Some(false),
         };
         let outcome = run(&shop.cx, &shop.team.owner, change).await.unwrap();
         let Outcome::Done { audit_event_id, .. } = outcome else { panic!("it waits") };
-        assert_eq!(Wanted::read(shop.cx.db.read(), &shop.app).await.unwrap(), Wanted::default());
+        let quiet = Wanted { comments: false, ..Wanted::default() };
+        assert_eq!(Wanted::read(shop.cx.db.read(), &shop.app).await.unwrap(), quiet);
         crate::undo(&shop.cx, &shop.team.owner, &audit_event_id).await.unwrap();
         assert_eq!(Wanted::read(shop.cx.db.read(), &shop.app).await.unwrap(), before);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_comment_belongs_to_one_pull_request_of_one_repository() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.hear(&pull(ONE)).await;
+        let (mut row, ..) = shop.one().await;
+        let db = shop.cx.db.read();
+        assert_eq!(comment_on(db, &row, "acme/shop").await.unwrap(), None);
+        save_comment(&shop.cx, &row, "acme/shop", "11").await.unwrap();
+        assert_eq!(comment_on(db, &row, "acme/shop").await.unwrap().as_deref(), Some("11"));
+        // Elsewhere, 11 can be somebody else's comment.
+        assert_eq!(comment_on(db, &row, "acme/other").await.unwrap(), None);
+        row.pull_request += 1;
+        assert_eq!(comment_on(db, &row, "acme/shop").await.unwrap(), None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_preview_knows_the_number_of_its_pull_request() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.act(SetPreviews::of_branches(&shop.app, branches(&[], 5))).await;
+        shop.hear(&pull(ONE)).await;
+        shop.hear(&Pull { number: 8, ..fork(TWO) }).await;
+        shop.push("blue-sky", ONE).await;
+        let name = "PODNEST_PULL_REQUEST";
+        for row in shop.all().await {
+            let details = Details::find(shop.cx.db.read(), &row.id).await.unwrap();
+            if details.from_fork {
+                let (id, commit_sha) = (row.id.clone(), TWO.to_owned());
+                shop.act(ApprovePreview { id, commit_sha, actor_id: None }).await;
+            } else {
+                shop.act(CreateDeploy::new(&details.copy_id, None)).await;
+            }
+            let last = || async {
+                let deploys = shop.deploys().await;
+                let of_copy = deploys.into_iter().filter(|it| it.service_id == details.copy_id);
+                let last = of_copy.max_by_key(|it| it.number).unwrap();
+                let env = shop.env_of(&last.id).await;
+                env.into_iter().find(|(key, _)| key == name).map(|(_, value)| value)
+            };
+            let number = (row.pull_request != OF_BRANCH).then(|| row.pull_request.to_string());
+            assert_eq!(last().await, number, "{}", row.branch);
+
+            // What a person sets wins.
+            if row.pull_request == 12 {
+                shop.env(ScopeType::Service, &details.copy_id, name, "mine").await;
+                shop.act(CreateDeploy::new(&details.copy_id, None)).await;
+                assert_eq!(last().await.as_deref(), Some("mine"));
+            }
+        }
+        let live = shop.act(CreateDeploy::new(&shop.app, None)).await.id;
+        assert!(shop.env_of(&live).await.iter().all(|(key, _)| key != name));
     })
     .await;
 }

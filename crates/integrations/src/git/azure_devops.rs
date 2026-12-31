@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::{
-    Branch, CommitState, CommitStatus, GitHost, HookEvent, PullRequest, Push, PushTarget, Repo,
-    moment,
+    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, PullRequest, Push, PushTarget,
+    Repo, Written, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -288,7 +288,7 @@ impl AzureDevops {
     }
 
     async fn list<T: DeserializeOwned>(&self, answer: Response) -> Result<Vec<T>> {
-        let body = answer.bytes().await.map_err(|error| self.http.failed(error))?;
+        let body = self.http.body(answer).await?;
         serde_json::from_slice::<List<T>>(&body)
             .map(|list| list.value)
             .map_err(|_| self.http.error("gave an answer that Podnest does not understand."))
@@ -316,6 +316,7 @@ impl GitHost for AzureDevops {
         let path = [project, "_apis", "git", "repositories", name, "refs"];
         let mut branches = Vec::new();
         let mut next: Option<String> = None;
+        let mut pages = 0;
         loop {
             let mut request =
                 self.request(Method::GET, &path)?.query(&[("filter", "heads/"), ("$top", "1000")]);
@@ -339,6 +340,8 @@ impl GitHost for AzureDevops {
             if next.is_none() {
                 return Ok(branches);
             }
+            pages += 1;
+            self.http.check_length(pages, branches.len())?;
         }
     }
 
@@ -409,6 +412,30 @@ impl GitHost for AzureDevops {
         let request = self.request(Method::POST, &path.collect::<Vec<_>>())?.json(&body);
         self.send(request).await.map(drop)
     }
+
+    async fn comment(&self, comment: &Comment) -> Result<Option<String>> {
+        let (project, name) = split(&comment.repo)?;
+        let number = comment.pull_request.to_string();
+        let mut path = vec![project, "_apis", "git", "repositories", name];
+        path.extend(["pullRequests", &*number, "threads"]);
+        if let Some(id) = &comment.id {
+            // The first one of its thread.
+            path.extend([&**id, "comments", "1"]);
+            let body = json!({ "content": comment.text });
+            self.send(self.request(Method::PATCH, &path)?.json(&body)).await?;
+            return Ok(Some(id.clone()));
+        }
+        // Closed, because a project can ask that all others are answered before a merge.
+        let body = json!({
+            "comments": [{ "parentCommentId": 0, "content": comment.text, "commentType": 1 }],
+            "status": 4,
+        });
+        let answer = self.send(self.request(Method::POST, &path)?.json(&body)).await?;
+        let answer = self.http.body(answer).await?;
+        let written: Written = serde_json::from_slice(&answer)
+            .map_err(|_| self.http.error("gave an answer that Podnest does not understand."))?;
+        Ok(Some(written.id.to_string()))
+    }
 }
 
 #[cfg(test)]
@@ -416,6 +443,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::*};
 
     use super::*;
+    use crate::git::tests::comments;
     use crate::open;
 
     const MAIN: &str = "95dcfa3633004da0049d3d0fa03f80589cbcaf31";
@@ -540,6 +568,23 @@ mod tests {
             "repository": repository(),
             "commits": [{ "commitId": NEXT, "comment": "Fix cart", "author": { "name": "Ada" } }],
         } })
+    }
+
+    #[tokio::test]
+    async fn a_comment_is_written_once_and_changed() {
+        let server = MockServer::start().await;
+        let new = (
+            ("POST", "/p/_apis/git/repositories/shop/pullRequests/7/threads".into()),
+            json!({
+                "comments": [{ "parentCommentId": 0, "content": "Ready", "commentType": 1 }],
+                "status": 4,
+            }),
+        );
+        let change = (
+            ("PATCH", "/p/_apis/git/repositories/shop/pullRequests/7/threads/11/comments/1".into()),
+            json!({ "content": "Removed" }),
+        );
+        comments(&*azure(&server.uri()), &server, "p/shop", [new, change]).await;
     }
 
     #[tokio::test]

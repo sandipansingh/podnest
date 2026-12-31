@@ -2,6 +2,7 @@
 //! prepare, so their areas have actions of their own.
 
 mod docker;
+mod dockerfile;
 mod settings;
 mod source;
 #[cfg(test)]
@@ -10,11 +11,11 @@ mod tests;
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
-use podnest_core::{Error, Result, clean_name, new_id, slug};
+use podnest_core::{Error, Result, Secret, clean_name, new_id, slug};
 use podnest_db::{
     WriteTx,
     entities::{deploys, servers, services},
-    kinds::ServiceKind,
+    kinds::{ServiceKind, SourceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
         IntoActiveModel, QueryFilter, QuerySelect, QueryTrait,
@@ -27,14 +28,25 @@ use serde_json::{Value, json};
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
     areas::{
-        environments::Place, projects::move_services, spread::refuse_several, teams::limits,
+        environments::Place,
+        gate, ports,
+        previews::open_copies,
+        projects::move_services,
+        servers::check_place,
+        spread::{copies_of, refuse_servers, refuse_several},
+        teams::limits,
         volumes::beside_folders,
     },
-    register_action,
+    mark, register_action,
 };
 
 pub use docker::{DockerOptions, Ulimit};
-pub use settings::{AppSettings, BaseImage, BuildMethod, BuildPlace, MOST_COPIES, copies};
+pub use dockerfile::{FILE as PASTED_FILE, ShowDockerfile, ShownDockerfile, open_dockerfile};
+pub(crate) use dockerfile::{refused_dockerfile, seal_dockerfile};
+pub use settings::{
+    AppSettings, BaseImage, BuildMethod, BuildPlace, MOST_COPIES, PrivateSubmodule, Reach, copies,
+    most_copies,
+};
 pub use source::SourceSpec;
 
 /// A service with everything around it.
@@ -80,6 +92,9 @@ pub struct CreateService {
     pub name: String,
     pub source: Option<SourceSpec>,
     pub settings: BTreeMap<String, Value>,
+    /// A pasted Dockerfile, which is then the source.
+    #[serde(default, with = "maybe_sealed")]
+    pub dockerfile: Option<Secret>,
 }
 
 impl CreateService {
@@ -97,7 +112,13 @@ impl CreateService {
             name: name.into(),
             source: None,
             settings: BTreeMap::new(),
+            dockerfile: None,
         }
+    }
+
+    fn source(&self) -> Option<SourceSpec> {
+        let pasted = || self.dockerfile.as_ref().map(|_| SourceSpec::of(SourceKind::Inline));
+        self.source.clone().or_else(pasted)
     }
 }
 
@@ -119,7 +140,10 @@ impl Action for CreateService {
         let team_id = Place::find(&**tx, &self.environment_id).await?.project.team_id;
         let settings = AppSettings::read(&merge(&json!({}), &self.settings))?;
         let source = self.source.iter().flat_map(|source| source.needs(None, &team_id));
-        Ok(source.chain(BaseImage::needs(&settings.base_images, &[], &team_id)).collect())
+        Ok(source
+            .chain(BaseImage::needs(&settings.base_images, &[], &team_id))
+            .chain(PrivateSubmodule::needs(&settings.submodules, &[], &team_id))
+            .collect())
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -128,27 +152,39 @@ impl Action for CreateService {
         }
         let team_id = Place::find(&**tx, &self.environment_id).await?.project.team_id;
         let server = servers::Entity::find_by_id(&self.server_id).one(&**tx).await?;
-        server
-            .filter(|server| server.team_id.as_ref().is_none_or(|team| *team == team_id))
-            .ok_or_else(|| Error::not_found("server"))?;
-        if let Some(source) = &self.source {
+        check_place(server, &team_id)?;
+        let source = self.source();
+        if let Some(source) = &source {
             source.check(tx, &team_id).await?;
         }
         let name = clean_name(&self.name)?;
         let settings = merge(&json!({}), &self.settings);
-        let bases = AppSettings::read(&settings)?.base_images;
-        BaseImage::check_connections(&bases, tx, &team_id).await?;
-        let after = json!({
+        let read = AppSettings::read(&settings)?;
+        check_pasted(source.as_ref(), &read, &self.settings, self.dockerfile.as_ref())?;
+        BaseImage::check_connections(&read.base_images, tx, &team_id).await?;
+        PrivateSubmodule::check_connections(&read.submodules, tx, &team_id).await?;
+        let mut after = json!({
             "name": name,
             "slug": free_slug(tx, &name).await?,
-            "source": self.source,
+            "source": source,
             "settings": settings,
         });
+        if let Some(text) = &self.dockerfile {
+            after[dockerfile::KEY] = json!(dockerfile::about(text));
+        }
         Ok(Change { after, ..Default::default() })
     }
 
-    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+    fn hidden(&self) -> Vec<(&'static str, Secret)> {
+        self.dockerfile.iter().map(|text| (dockerfile::KEY, text.clone())).collect()
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let name = clean_name(&self.name)?;
+        let mut settings = merge(&json!({}), &self.settings);
+        if let Some(text) = &self.dockerfile {
+            settings[dockerfile::KEY] = json!(seal_dockerfile(cx, &self.id, text)?);
+        }
         services::Entity::insert(services::ActiveModel {
             id: Set(self.id.clone()),
             environment_id: Set(self.environment_id.clone()),
@@ -156,12 +192,12 @@ impl Action for CreateService {
             kind: Set(self.kind),
             slug: Set(free_slug(tx, &name).await?),
             name: Set(name),
-            settings: Set(Json(merge(&json!({}), &self.settings))),
+            settings: Set(Json(settings)),
             ..Default::default()
         })
         .exec_without_returning(&**tx)
         .await?;
-        if let Some(source) = &self.source {
+        if let Some(source) = self.source() {
             source.save(tx, &self.source_id, &self.id).await?;
         }
         limits::hold(tx, &self.environment_id, Some(&self.id)).await?;
@@ -186,6 +222,12 @@ pub struct ChangeService {
     no_source: bool,
     /// Only the ones to change. `null` puts one back to its default.
     pub settings: BTreeMap<String, Value>,
+    /// A pasted Dockerfile, which is then the source.
+    #[serde(default, with = "maybe_sealed")]
+    pub dockerfile: Option<Secret>,
+    /// Only used by undo: the sealed text from before, or nothing in it if there was none.
+    #[serde(default)]
+    old_dockerfile: Option<String>,
 }
 
 impl ChangeService {
@@ -197,7 +239,28 @@ impl ChangeService {
             source: None,
             no_source: false,
             settings: BTreeMap::new(),
+            dockerfile: None,
+            old_dockerfile: None,
         }
+    }
+
+    fn source(&self) -> Option<SourceSpec> {
+        let pasted = || self.dockerfile.as_ref().map(|_| SourceSpec::of(SourceKind::Inline));
+        self.source.clone().or_else(pasted)
+    }
+
+    /// Another source also takes the pasted text away.
+    fn changes_code(&self) -> bool {
+        self.source.is_some() || self.no_source || self.dockerfile.is_some()
+    }
+
+    /// Whoever names the pasted source again without a text means the one that is saved.
+    fn keeps_dockerfile(&self, found: &Found) -> bool {
+        let pasted = |source: &SourceSpec| source.kind == SourceKind::Inline;
+        self.source.as_ref().is_some_and(pasted)
+            && self.dockerfile.is_none()
+            && self.old_dockerfile.is_none()
+            && saved_dockerfile(found).is_some()
     }
 }
 
@@ -219,15 +282,26 @@ impl Action for ChangeService {
         let team_id = &found.place.project.team_id;
         let mut needs = Vec::new();
         // Whoever changes what runs beside folders of the server has these folders too.
-        if self.source.is_some() || self.no_source || !self.settings.is_empty() {
+        if self.changes_code() || !self.settings.is_empty() {
             needs.extend(beside_folders(tx, &self.id).await?);
         }
+        let saved = &found.service.settings.0;
+        let mut other_code = self.no_source;
         if let Some(source) = &self.source {
             let now = SourceSpec::find(&**tx, &self.id).await?;
             needs.extend(source.needs(now.as_ref(), team_id));
+            other_code = !now.is_some_and(|now| source.is_same_code(&now));
+        }
+        if other_code || self.settings.contains_key("submodules") {
+            let new = AppSettings::read(&merge(saved, &self.settings))?.submodules;
+            // A yes is only for the code that a person knew.
+            let now = match AppSettings::read(saved) {
+                Ok(now) if !other_code => now.submodules,
+                _ => Vec::new(),
+            };
+            needs.extend(PrivateSubmodule::needs(&new, &now, team_id));
         }
         if self.settings.contains_key("base_images") {
-            let saved = &found.service.settings.0;
             let new = AppSettings::read(&merge(saved, &self.settings))?.base_images;
             let now = AppSettings::read(saved).map(|now| now.base_images).unwrap_or_default();
             needs.extend(BaseImage::needs(&new, &now, team_id));
@@ -237,33 +311,61 @@ impl Action for ChangeService {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let found = Found::find_active(&**tx, &self.id).await?;
-        if let Some(source) = &self.source {
+        let source = self.source();
+        if let Some(source) = &source {
             source.check(tx, &found.place.project.team_id).await?;
         }
-        let mut after = json!({});
+        let (mut after, mut warnings) = (json!({}), Vec::new());
         if let Some(name) = &self.name {
             after["name"] = json!(clean_name(name)?);
         }
-        if self.source.is_some() || self.no_source {
-            after["source"] = json!(self.source);
+        let merged = merge(&found.service.settings.0, &self.settings);
+        if self.changes_code() {
+            after["source"] = json!(source);
+        }
+        if self.changes_code() && !self.keeps_dockerfile(&found) {
+            after[dockerfile::KEY] = match (&self.dockerfile, &self.old_dockerfile) {
+                (Some(text), _) => json!(dockerfile::about(text)),
+                (None, Some(old)) if !old.is_empty() => json!("The text from before"),
+                _ => Value::Null,
+            };
+        }
+        if self.changes_code() || !self.settings.is_empty() {
+            let source = match source {
+                None if !self.no_source => SourceSpec::find(&**tx, &self.id).await?,
+                source => source,
+            };
+            let settings = AppSettings::read(&merged)?;
+            check_pasted(source.as_ref(), &settings, &self.settings, self.dockerfile.as_ref())?;
         }
         if !self.settings.is_empty() {
-            let merged = merge(&found.service.settings.0, &self.settings);
             let settings = AppSettings::read(&merged)?;
             if self.settings.contains_key("base_images") {
                 let team_id = &found.place.project.team_id;
                 BaseImage::check_connections(&settings.base_images, tx, team_id).await?;
             }
-            if copies(&merged) > copies(&found.service.settings.0) {
+            if self.settings.contains_key("submodules") {
+                let team_id = &found.place.project.team_id;
+                PrivateSubmodule::check_connections(&settings.submodules, tx, team_id).await?;
+            }
+            if most_copies(&merged) > most_copies(&found.service.settings.0) {
                 refuse_several(tx, &self.id).await?;
             }
+            if settings.most_copies.is_some() {
+                refuse_servers(tx, &self.id).await?;
+            }
             after["settings"] = json!(self.settings);
+            warnings.extend(self.check_reach(tx, &found, settings.reach).await?);
         }
         let before = self.current(tx, &found).await?;
-        Ok(Change { before, after, warnings: Vec::new() })
+        Ok(Change { before, after, warnings })
     }
 
-    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+    fn hidden(&self) -> Vec<(&'static str, Secret)> {
+        self.dockerfile.iter().map(|text| (dockerfile::KEY, text.clone())).collect()
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let found = Found::find_active(&**tx, &self.id).await?;
         let before = self.current(tx, &found).await?;
         let args = json!({
@@ -273,19 +375,33 @@ impl Action for ChangeService {
             "source": before["source"],
             "no_source": before.get("source").is_some_and(Value::is_null),
             "settings": before.get("settings").unwrap_or(&json!({})),
+            "old_dockerfile": self.changes_code().then(|| saved_dockerfile(&found).unwrap_or("")),
         });
         let mut row = found.service.clone().into_active_model();
         if let Some(name) = &self.name {
             row.name = Set(clean_name(name)?);
         }
-        let settings = merge(&found.service.settings.0, &self.settings);
+        let mut settings = merge(&found.service.settings.0, &self.settings);
+        if self.changes_code() && !self.keeps_dockerfile(&found) {
+            let sealed = match (&self.dockerfile, &self.old_dockerfile) {
+                (Some(text), _) => Some(seal_dockerfile(cx, &self.id, text)?),
+                (None, old) => old.clone().filter(|old| !old.is_empty()),
+            };
+            settings = merge(&settings, &[(dockerfile::KEY.to_owned(), json!(sealed))].into());
+        }
         let grows = limits::grows(&found.service.settings.0, &settings);
         row.settings = Set(Json(settings));
-        row.update(&**tx).await?;
+        let changed = row.update(&**tx).await?;
+        if Reach::of(&changed) != Reach::of(&found.service) {
+            if Reach::of(&changed) != Reach::Public {
+                close_previews(tx, &changed).await?;
+            }
+            gate::apply_routes(cx, tx, &self.id).await?;
+        }
         if grows {
             limits::hold(tx, &found.service.environment_id, Some(&self.id)).await?;
         }
-        if let Some(source) = &self.source {
+        if let Some(source) = self.source() {
             source.save(tx, &self.source_id, &self.id).await?;
         } else if self.no_source {
             SourceSpec::remove(tx, &self.id).await?;
@@ -295,21 +411,116 @@ impl Action for ChangeService {
     }
 }
 
+/// The open previews of an app show the same app, so they close with it. After it is open again, each
+/// follows with its next commit.
+async fn close_previews(tx: &WriteTx, app: &services::Model) -> Result<()> {
+    for copy in open_copies(&**tx, &app.id).await? {
+        let Some(copy) = services::Entity::find_by_id(copy).one(&**tx).await? else { continue };
+        if Reach::of(&copy) == Reach::Public {
+            let mut settings = copy.settings.0.clone();
+            settings["reach"] = app.settings.0["reach"].clone();
+            let mut copy = copy.into_active_model();
+            copy.settings = Set(Json(settings));
+            copy.update(&**tx).await?;
+        }
+    }
+    Ok(())
+}
+
 impl ChangeService {
+    /// What to say before other people can open the app, or no longer can.
+    async fn check_reach(&self, tx: &WriteTx, found: &Found, new: Reach) -> Result<Vec<String>> {
+        let old = Reach::of(&found.service);
+        if old == new {
+            return Ok(Vec::new());
+        }
+        if new != Reach::Public && !copies_of(&**tx, &self.id).await?.is_empty() {
+            return Err(Error::conflict(
+                "This app runs on several servers, which share its visitors. Choose only its own \
+                 server first.",
+            ));
+        }
+        let warning = match (old, new) {
+            (Reach::Public, _) => {
+                "Its addresses, own domains and open previews stop answering at once."
+            }
+            (Reach::Private, Reach::Public) => "Everyone on the internet can open it at once.",
+            (_, Reach::Public) => {
+                "Everyone on the internet can open it after its next deploy, which must answer \
+                 over HTTP."
+            }
+            _ => "This counts from its next deploy.",
+        };
+        let mut warnings = vec![warning.to_owned()];
+        if new != Reach::Public {
+            let open = ports::of(&**tx, &self.id).await?;
+            let open: Vec<_> = open.iter().map(|port| port.server.to_string()).collect();
+            if !open.is_empty() {
+                warnings.push(format!(
+                    "The ports that it opens on the server stay open to everyone: {}.",
+                    open.join(", ")
+                ));
+            }
+        }
+        Ok(warnings)
+    }
+
     /// What the service has now, only for the parts that this changes.
     async fn current(&self, tx: &WriteTx, found: &Found) -> Result<Value> {
         let mut now = json!({});
         if self.name.is_some() {
             now["name"] = json!(found.service.name);
         }
-        if self.source.is_some() || self.no_source {
+        if self.changes_code() {
             now["source"] = json!(SourceSpec::find(&**tx, &self.id).await?);
+            let sealed = saved_dockerfile(found).map(|text| mark(&text.to_owned().into()));
+            now[dockerfile::KEY] = json!(sealed);
         }
         if !self.settings.is_empty() {
             let of = |name: &String| (name.clone(), found.service.settings.0[name].clone());
             now["settings"] = self.settings.keys().map(of).collect();
         }
         Ok(now)
+    }
+}
+
+fn saved_dockerfile(found: &Found) -> Option<&str> {
+    found.service.settings.0[dockerfile::KEY].as_str()
+}
+
+/// `settings` are all of them, and `given` those that somebody sent.
+fn check_pasted(
+    source: Option<&SourceSpec>,
+    settings: &AppSettings,
+    given: &BTreeMap<String, Value>,
+    text: Option<&Secret>,
+) -> Result<()> {
+    if given.contains_key(dockerfile::KEY) {
+        let message = "Send the text of the Dockerfile beside the settings, not in them.";
+        return Err(Error::invalid(dockerfile::KEY, message));
+    }
+    let pasted = source.is_some_and(|source| source.kind == SourceKind::Inline);
+    if let Some(text) = text {
+        if !pasted {
+            let message = "Send either a Dockerfile or another source, not both.";
+            return Err(Error::invalid(dockerfile::KEY, message));
+        }
+        dockerfile::check(text)?;
+    }
+    if pasted { dockerfile::check_settings(settings) } else { Ok(()) }
+}
+
+/// Like `for_sealing`, for a value that may be missing.
+pub(crate) mod maybe_sealed {
+    use podnest_core::Secret;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(value: &Option<Secret>, to: S) -> Result<S::Ok, S::Error> {
+        value.as_ref().map(Secret::expose).serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Secret>, D::Error> {
+        Option::deserialize(from)
     }
 }
 

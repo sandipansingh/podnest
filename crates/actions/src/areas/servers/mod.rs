@@ -44,7 +44,11 @@ pub const ONLINE: &str = "online";
 /// It did not answer several times in a row.
 pub const OFFLINE: &str = "offline";
 
-const ROLES: [&str; 2] = ["run", "build"];
+/// Such a server gets apps, databases and all other services.
+pub const RUN: &str = "run";
+/// Such a server may build the images of apps that run elsewhere.
+pub const BUILD: &str = "build";
+const ROLES: [&str; 2] = [RUN, BUILD];
 const MOST_BUILDS: i64 = 100;
 
 #[derive(Debug, Serialize)]
@@ -662,6 +666,24 @@ fn check_username(name: &str) -> Result<&str> {
         return Ok(name);
     }
     Err(Error::invalid("username", "This is not the name of a user, such as root or ubuntu."))
+}
+
+pub fn has_role(server: &servers::Model, role: &str) -> bool {
+    server.roles.0.as_array().is_some_and(|roles| roles.iter().any(|one| one == role))
+}
+
+/// The server for a new service of a team, or for one that moves there.
+pub(crate) fn check_place(server: Option<servers::Model>, team_id: &str) -> Result<servers::Model> {
+    let server = server
+        .filter(|server| server.team_id.as_ref().is_none_or(|team| *team == team_id))
+        .ok_or_else(|| Error::not_found("server"))?;
+    if !has_role(&server, RUN) {
+        return Err(Error::conflict(format!(
+            "{} only builds apps, and does not run any. Choose another server.",
+            server.name
+        )));
+    }
+    Ok(server)
 }
 
 fn check_roles(roles: &[String]) -> Result<()> {

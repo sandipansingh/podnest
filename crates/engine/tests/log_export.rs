@@ -300,7 +300,9 @@ fn a_line_that_a_deployed_app_writes_arrives() {
         send(&world.cx, &world.team, &app.id, &[&logs]).await;
         let script = "echo hello from the shop; exec httpd -f -p $PORT -h /tmp";
         let page = "RUN echo hi > /tmp/index.html";
-        app.push(&[("Dockerfile", &format!("FROM busybox:1.37\n{page}\nCMD {script}\n"))]);
+        // Nobody can hide the log of an app by giving its image a label of Podnest.
+        let label = "LABEL dev.podnest.command=cmd_1";
+        app.push(&[("Dockerfile", &format!("FROM busybox:1.37\n{label}\n{page}\nCMD {script}\n"))]);
         let deploy = app.deploy().await;
         assert_eq!(deploy.reason, None);
         // Nothing but engine's own loop starts it.
@@ -612,6 +614,27 @@ async fn targets_that_never_answer_do_not_hold_up_the_others() {
             let took = start.elapsed();
             assert!(took < Duration::from_secs(2), "line {number} took {took:?}");
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_target_gets_nothing_more_right_after_it_is_taken_away() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (loki, shop) = (Loki::new().await, install.service("Shop").await);
+        let logs = connect(&install.cx, &install.team, &loki).await;
+        install.send(&shop, &[&logs]).await;
+        let app = App::quiet(&install, &shop).await;
+        // It does not look at the settings again in this test.
+        let _engine = install.engine(Pace { look: Duration::from_secs(60), ..FAST });
+        app.say("echo one");
+        loki.wait_for("one").await;
+        // The project may belong to another team now.
+        install.send(&shop, &[]).await;
+        app.say("echo two");
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(loki.lines().await, ["shop out one"]);
     })
     .await;
 }

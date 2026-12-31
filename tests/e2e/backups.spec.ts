@@ -20,6 +20,7 @@ const service = {
 const spare = { ...service, id: 'svc_2', name: 'spare-db', slug: 'spare-db' }
 const blog = { ...service, id: 'svc_3', kind: 'app', name: 'blog', slug: 'blog', database: null }
 const empty = { ...blog, id: 'svc_4', name: 'no-files', slug: 'no-files' }
+const shop = { ...blog, id: 'svc_5', kind: 'compose', name: 'shop', slug: 'shop' }
 const offline = 'It is offline while its volumes are copied, so choose an hour with few visitors.'
 const sftp = {
   kind: 'backup_stores',
@@ -121,14 +122,15 @@ async function standIn(
       }
       const warnings = into
         ? [`All data in ${into} is replaced.`]
-        : body?.service_id === blog.id
+        : [blog.id, shop.id].includes(body?.service_id) && !body.part
           ? [offline]
           : []
       return route.fulfill({
         json: { plan_id: null, change: { before: null, after: {}, warnings } },
       })
     }
-    changes.push({ request: `${request.method()} ${path}${search}`, body })
+    // Has a test of its own.
+    if (!path.endsWith('/check')) changes.push({ request: `${request.method()} ${path}${search}`, body })
     if (request.method() === 'DELETE') lists[name] = items.filter((item) => item.id !== id)
     if (request.method() === 'PATCH') {
       lists[name] = items.map((item) =>
@@ -149,7 +151,8 @@ async function standIn(
     if (path.endsWith('/verify')) {
       lists[name] = items.map((item) => ({ ...item, check: { state: 'running' } }))
     }
-    return route.fulfill({ json: { id: id ?? 'new', audit_event_id: 'evt_1' } })
+    const made = path === '/backup-stores' ? 'sto_2' : 'new'
+    return route.fulfill({ json: { id: id ?? made, finished: true, audit_event_id: 'evt_1' } })
   })
   return changes
 }
@@ -352,6 +355,55 @@ test('a place keeps its saved password secret, and asks for it after a move', as
   ])
 })
 
+test('a place is tried when it is new, when it changed, and when somebody asks', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  await standIn(page, {})
+  const refused = 'This place does not work yet. The bucket "backups" does not exist.'
+  let answer: { status?: number; json: unknown } = {
+    status: 409,
+    json: { error: { code: 'conflict', message: refused } },
+  }
+  const asked: string[] = []
+  await page.route(/\/backup-stores\/[^/]+\/check$/, (route) => {
+    asked.push(new URL(route.request().url()).pathname.replace('/api/v1/backup-stores/', ''))
+    return route.fulfill(answer)
+  })
+  await page.goto(`${podnest.url}/backups/stores`)
+
+  await page.getByRole('button', { name: 'Add a place' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Second')
+  await page.getByLabel('Server').fill('c.example.com')
+  await page.getByLabel('Private key').fill('a key')
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+  const second = page.getByRole('row').filter({ hasText: 'Second' })
+  await expect(second.getByRole('status')).toHaveText(refused)
+
+  answer = { json: { id: 'sto_2', finished: false, audit_event_id: 'evt_1' } }
+  await second.getByRole('button', { name: 'Check Second' }).click()
+  await expect(second.getByRole('status')).toContainText('No answer after 15 seconds')
+  answer = { json: { id: 'sto_2', finished: true, audit_event_id: 'evt_1' } }
+  await second.getByRole('button', { name: 'Check Second' }).click()
+  await expect(second.getByRole('status')).toHaveText('It works.')
+  expect(asked).toEqual(['sto_2/check', 'sto_2/check', 'sto_2/check'])
+
+  // A new name changes nothing about the place, a new address does.
+  const box = page.getByRole('row').filter({ hasText: 'example.com' }).first()
+  await box.getByRole('button', { name: 'Change Box' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Attic')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(box).toContainText('Attic')
+  expect(asked).toHaveLength(3)
+  await box.getByRole('button', { name: 'Change Attic' }).click()
+  await page.getByLabel('Server').fill('b.example.com')
+  await page.getByLabel('Password', { exact: true }).fill('again')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(box.getByRole('status')).toHaveText('It works.')
+  expect(asked.at(-1)).toBe('sto_1/check')
+})
+
 test('the backup pages fit on a phone', async ({ page, podnest }) => {
   await setUp(page, podnest)
   await standIn(page, {})
@@ -541,6 +593,62 @@ test('the page of an app has the backups of its volumes', async ({ page, podnest
   await page.goto(`${podnest.url}/projects/prj_1/apps/svc_4/backups`)
   await expect(page.getByText('It has no volumes, so there are no files')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Back up now' })).toHaveCount(0)
+})
+
+test('a database inside a project is backed up and restored on its own', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  const whole = { ...plan, id: 'pln_5', service_id: shop.id }
+  const changes = await standIn(page, {
+    services: [shop, blog],
+    plans: [whole],
+    backups: [{ ...backup, service_id: shop.id, part: 'db' }],
+  })
+  const databases = [{ name: 'db', engine: 'PostgreSQL' }]
+  await page.route(/\/api\/v1\/compose\/svc_5\/databases$/, (route) =>
+    route.fulfill({ json: { items: databases, next: null } }),
+  )
+  await page.route(/\/api\/v1\/compose\/svc_5\/services$/, (route) =>
+    route.fulfill({ json: { items: [], next: null } }),
+  )
+  await page.goto(`${podnest.url}/compose/svc_5/backups`)
+  await expect(page.getByText('Only the database db, On schedule')).toBeVisible()
+  await page.getByRole('button', { name: 'Back up now' }).click()
+  const window = page.getByRole('dialog')
+  await expect(window).toContainText(offline)
+  const part = window.getByLabel('What of it')
+  await part.selectOption('Only the database db (PostgreSQL), while everything runs')
+  await expect(window).not.toContainText(offline)
+  await window.getByRole('button', { name: 'Start backup' }).click()
+  await expect(window).toBeHidden()
+
+  // It gets a plan beside that of the whole project.
+  await page.getByRole('button', { name: 'Make a plan' }).click()
+  await part.selectOption({ index: 1 })
+  await window.getByRole('button', { name: 'Create plan' }).click()
+  await expect(window).toBeHidden()
+  await page.getByRole('link', { name: 'All plans' }).click()
+  await expect(page.getByRole('row').filter({ hasText: 'db in shop (Shop)' })).toBeVisible()
+
+  await page.goto(`${podnest.url}/backups`)
+  await page.getByRole('button', { name: /^Restore the backup of db in shop/ }).click()
+  await expect(window).toContainText('Restore the database db in shop?')
+  await expect(window).toContainText('The rest of the project keeps running.')
+  await window.getByRole('button', { name: 'Restore db in shop' }).click()
+  await expect(window).toBeHidden()
+  expect(changes).toEqual([
+    {
+      request: 'POST /backups',
+      body: { service_id: 'svc_5', store_id: 'sto_1', part: 'db' },
+    },
+    {
+      request: 'POST /backup-plans',
+      body: expect.objectContaining({ service_id: 'svc_5', part: 'db' }),
+    },
+    { request: 'POST /backups/bkp_1/restore', body: null },
+  ])
 })
 
 test('a backup goes into another service, also when the first one is gone', async ({

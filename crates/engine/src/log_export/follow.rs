@@ -10,7 +10,7 @@ use std::{
 };
 
 use futures_util::{Stream, StreamExt};
-use podnest_actions::Cx;
+use podnest_actions::{Cx, areas::log_export as targets};
 use podnest_core::{Error, LogLine, Result};
 use podnest_db::values::Sealed;
 use podnest_integrations::log_sinks::LogSink;
@@ -46,7 +46,7 @@ pub struct Position {
 }
 
 impl Position {
-    fn pass(&mut self, line: &LogLine) {
+    pub(crate) fn pass(&mut self, line: &LogLine) {
         if line.at_ms > self.at_ms {
             *self = Self { at_ms: line.at_ms, lines: 1 };
         } else if line.at_ms == self.at_ms {
@@ -97,6 +97,8 @@ pub struct Follow {
     pub cx: Cx,
     pub host: Arc<dyn Host>,
     pub container: String,
+    pub service_id: String,
+    pub connection_id: String,
     /// They say whose secrets its log may hold.
     pub labels: BTreeMap<String, String>,
     /// The app's name. The container's means nothing to a person.
@@ -184,6 +186,13 @@ impl Follow {
                     Err(error) => return refused(error),
                 }
             }
+            // Taken away since, such as when the project went to another team. The next look at the
+            // settings may be seconds away, and these lines are not for that target any more.
+            match targets::of(self.cx.db.read(), &self.service_id).await {
+                Ok(now) if now.contains_key(&self.connection_id) => {}
+                Ok(_) => return End::Unreadable(Error::conflict("The target was taken away.")),
+                Err(error) => return refused(error),
+            }
             for line in &mut lines {
                 line.source.clone_from(&self.source);
                 for hidden in &hidden {
@@ -207,7 +216,7 @@ impl Follow {
 }
 
 /// Adds the lines that come within `time`, up to the limits. Also says if the log broke off.
-async fn gather(
+pub(crate) async fn gather(
     first: LogLine,
     log: &mut (impl Stream<Item = Result<LogLine>> + Unpin),
     time: Duration,

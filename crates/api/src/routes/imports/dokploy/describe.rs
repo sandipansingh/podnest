@@ -22,7 +22,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::env::{Env, Room};
-use crate::routes::imports::BUILT_BY_RAILPACK;
+use crate::routes::imports::{BUILT_BY_RAILPACK, add_copies, add_stage};
 
 /// The file changes with every version of Dokploy, so nothing in it has to be there.
 #[derive(Default, Deserialize)]
@@ -254,10 +254,9 @@ fn app(row: &Row, notes: &mut Vec<String>) -> What {
         settings.insert("cpu_milli".to_owned(), json!(cpu));
     }
 
-    if let Some(copies) = row.number("replicas").filter(|copies| *copies > 1) {
-        notes.push(format!("It ran {copies} times there. It runs once here."));
-    }
-    if !row.rows("ports").is_empty() {
+    let has_ports = !row.rows("ports").is_empty();
+    add_copies(row.number("replicas"), has_ports, &mut settings, notes);
+    if has_ports {
         notes.push("Ports it opened on the server itself are not brought over.".into());
     }
     if !row.rows("redirects").is_empty() {
@@ -273,7 +272,7 @@ fn app(row: &Row, notes: &mut Vec<String>) -> What {
     if from_image && (row.text("username").is_some() || row.text("password").is_some()) {
         notes.push("Its image needs a login. Connect the registry before the first deploy.".into());
     }
-    What::App { source, settings, auto_deploy: auto_deploy(row) }
+    What::App { source, settings, dockerfile: None, auto_deploy: auto_deploy(row) }
 }
 
 fn auto_deploy(row: &Row) -> bool {
@@ -417,11 +416,6 @@ fn build(row: &Row, source: Option<&mut SourceSpec>, notes: &mut Vec<String>) ->
     }
     match kind {
         "dockerfile" => {
-            if row.text("dockerBuildStage").is_some() {
-                notes.push(
-                    "It built one stage of its Dockerfile. Podnest builds the last one.".into(),
-                );
-            }
             let written = folder_in_repo(Some(row.text("dockerfile").unwrap_or("Dockerfile")));
             // There the build sees the folder of the Dockerfile, here the root folder of the app.
             let root = source.as_ref().map_or("", |source| &source.root_dir);
@@ -451,7 +445,9 @@ fn build(row: &Row, source: Option<&mut SourceSpec>, notes: &mut Vec<String>) ->
                 }
                 (_, None) => written,
             };
-            Some(json!({ "method": "dockerfile", "path": path }))
+            let mut build = json!({ "method": "dockerfile", "path": path });
+            add_stage(&mut build, row.text("dockerBuildStage"), notes);
+            Some(build)
         }
         "static" => {
             if row.yes("isStaticSpa") {

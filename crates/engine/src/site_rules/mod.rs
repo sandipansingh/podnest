@@ -3,10 +3,15 @@
 //! Text that a person typed only gets into the config as a value, with its braces escaped, so it
 //! can never become a setting or read one.
 
+mod bots;
 pub(crate) mod certificates;
+mod compress;
 
 use podnest_actions::areas::site_rules::{MAINTENANCE, Redirect, Rules, SERVER_ERRORS};
 use serde_json::{Value, json};
+
+pub(crate) use bots::bots;
+pub(crate) use compress::compress;
 
 use crate::routes::{StaticPage, literal, not_in_a_cdn, static_page};
 
@@ -154,7 +159,7 @@ fn redirect(redirect: &Redirect) -> Value {
     })
 }
 
-/// A pattern for this path. Other programs may write an `%C3` in small letters.
+/// A pattern for this ASCII text, such as a path. Other programs may write an `%C3` in small letters.
 fn exactly(path: &str) -> String {
     let mut pattern = String::new();
     let mut escape = 0;

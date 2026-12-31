@@ -48,6 +48,9 @@ pub struct Engine {
     /// For each server, held while its routes are read and sent, so that an older list never
     /// replaces a newer one. A server that does not answer holds up only itself.
     routing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// The first versions of services that go live in a moment, by the ID of the service. Caddy
+    /// already leads visitors to them.
+    pub(crate) soon: std::sync::Mutex<HashMap<String, String>>,
     /// The certificates that the Caddy of a server refused: the ID and the chain.
     pub(crate) refused: Mutex<HashMap<String, Vec<(String, String)>>>,
 }
@@ -78,6 +81,7 @@ impl Engine {
             taken: std::sync::Mutex::default(),
             scanner: OnceLock::new(),
             routing: Mutex::default(),
+            soon: std::sync::Mutex::default(),
             refused: Mutex::default(),
         }
     }
@@ -108,7 +112,9 @@ impl Engine {
         let routing = self.routing.lock().await.entry(server_id.to_owned()).or_default().clone();
         let _routing = routing.lock().await;
         let sites = sites::of(self, server_id).await?;
-        let gated = sites.iter().filter_map(|site| site.gate.clone()).collect();
+        let sleep = |site: &Site| site.sleep.as_ref().map(|sleep| sleep.service_id.clone());
+        let gated = sites.iter().flat_map(|site| [site.gate.clone(), sleep(site)]);
+        let gated = gated.flatten().collect();
         self.servers.let_ask(server_id, gated).await?;
         let tls = self.tls(server_id).await?;
         let behind = domains::behind_cloudflare(self.cx.db.read(), &sites).await?;

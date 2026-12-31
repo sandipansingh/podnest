@@ -65,6 +65,16 @@ test('the number of copies is sent only if a person changed it', () => {
   expect(editOf(three, form)).toBeUndefined()
 })
 
+test('the highest number of copies can be set and taken away', () => {
+  const up = (most_copies: string) => ({ ...form, copies: '1', most_copies })
+  expect(editOf(app, up(''))).toBeUndefined()
+  expect(editOf(app, up('4'))).toEqual({ settings: { most_copies: 4 } })
+  const four = { ...app, settings: { ...(app.settings as object), most_copies: 4 } }
+  expect(editOf(four, up('4'))).toBeUndefined()
+  expect(editOf(four, up(''))).toEqual({ settings: { most_copies: null } })
+  expect(editOf(four, form)).toBeUndefined()
+})
+
 test('only what changed is sent', () => {
   expect(editOf(app, { ...form, port: '3000', cpu_milli: '0.5' })).toEqual({
     settings: { port: 3000, cpu_milli: 500 },
@@ -90,8 +100,46 @@ test('only what changed is sent', () => {
   expect(editOf(app, { ...form, name: 'Shop' })).toEqual({ name: 'Shop' })
 })
 
+test('the commands of a build can be changed and taken away', () => {
+  const commands = { build_command: 'npm run site', output_dir: 'out' }
+  expect(editOf(app, { ...form, ...commands })).toEqual({ settings: commands })
+  const saved = { ...app, settings: { ...(app.settings as object), ...commands } }
+  expect(editOf(saved, { ...form, ...commands })).toBeUndefined()
+  // Another way to build does not show the fields.
+  expect(editOf(saved, { ...form, method: 'heroku' })).toEqual({
+    settings: { build: { method: 'heroku' }, build_command: null, output_dir: null },
+  })
+})
+
+test('a folder of files can be a single-page app', () => {
+  const files = { ...form, method: 'static', build: 'dist' }
+  const build = { method: 'static', dir: 'dist' }
+  expect(editOf(app, files)).toEqual({ settings: { build } })
+  const single = { build: { ...build, single_page: true } }
+  expect(editOf(app, { ...files, single_page: 'on' })).toEqual({ settings: single })
+  const saved = { ...app, settings: { ...(app.settings as object), ...single } }
+  expect(editOf(saved, { ...files, single_page: 'on' })).toBeUndefined()
+  expect(editOf(saved, files)).toEqual({ settings: { build } })
+})
+
+test('a Dockerfile can have a stage', () => {
+  const file = { ...form, method: 'dockerfile', build: 'Dockerfile' }
+  const build = { method: 'dockerfile', path: 'Dockerfile' }
+  expect(editOf(app, { ...file, stage: '' })).toEqual({ settings: { build } })
+  const web = { ...build, stage: 'web' }
+  expect(editOf(app, { ...file, stage: 'web' })).toEqual({ settings: { build: web } })
+  const saved = { ...app, settings: { ...(app.settings as object), build: web } }
+  expect(editOf(saved, { ...file, stage: 'web' })).toBeUndefined()
+  expect(editOf(saved, { ...file, stage: '' })).toEqual({ settings: { build } })
+})
+
 test('GitHub can build it', () => {
   expect(editOf(app, { ...form, build_on: 'github' })).toEqual({ settings: { build_on: 'github' } })
+})
+
+test('a build server can build it', () => {
+  const edit = editOf(app, { ...form, build_on: 'build_server' })
+  expect(edit).toEqual({ settings: { build_on: 'build_server' } })
 })
 
 test('a patch keeps its spaces and lines, because they have a meaning', () => {
@@ -156,6 +204,25 @@ test('a connection is not kept for a repo of another host', () => {
       repo: 'https://gitlab.com/acme/web',
       connection_id: null,
     },
+  })
+})
+
+test('private submodules are named for each connection, one on each line', () => {
+  // Without the fields, such as while the connections load, what is saved stays.
+  const submodules = [
+    { repo: 'acme/a', connection_id: 'con_2' },
+    { repo: 'acme/b', connection_id: 'con_3' },
+  ]
+  const saved = {
+    ...app,
+    settings: { ...(app.settings as object), submodules: [...submodules].reverse() },
+  }
+  expect(editOf(saved, form)).toBeUndefined()
+  const written = { ...form, 'submodules:con_2': ' acme/a\n\n', 'submodules:con_3': 'acme/b' }
+  expect(editOf(app, written)).toEqual({ settings: { submodules } })
+  expect(editOf(saved, written)).toBeUndefined()
+  expect(editOf(saved, { ...written, 'submodules:con_3': '' })).toEqual({
+    settings: { submodules: [submodules[0]] },
   })
 })
 
@@ -225,4 +292,11 @@ test('private base images come from one field for each connection', () => {
   expect(editOf(saved, { ...form, 'base_images:con_2': '' })).toEqual({
     settings: { base_images: [] },
   })
+})
+
+test('who can open an app stays as it is without its field', () => {
+  const saved = { ...app, settings: { ...(app.settings as object), reach: 'private' } }
+  expect(editOf(saved, form)).toBeUndefined()
+  expect(editOf(saved, { ...form, reach: 'public' })).toEqual({ settings: { reach: 'public' } })
+  expect(editOf(saved, { ...form, reach: 'private' })).toBeUndefined()
 })

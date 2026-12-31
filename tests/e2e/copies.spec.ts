@@ -81,6 +81,8 @@ test('an environment is copied inside its project', async ({ page, podnest }) =>
   await expect(form.getByRole('alert')).toContainText('staging')
   await expect(form.getByLabel('Name of the copy')).toHaveValue('staging')
   await page.keyboard.press('Escape')
+  const question = page.getByRole('dialog', { name: 'Close without saving?' })
+  await question.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(form).toBeHidden()
 })
 

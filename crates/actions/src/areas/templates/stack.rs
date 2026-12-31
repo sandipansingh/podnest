@@ -7,11 +7,16 @@ use podnest_db::{
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
 
-use super::{Definition, Fill, Make, Values, Variable};
+use super::{Definition, Fill, Make, Values, Variable, own};
 use crate::areas::compose::{Stack, Web, address};
 
 /// The newest version in the list. The list has only what was started and tested.
-pub(super) async fn newest(tx: &WriteTx, slug: &str) -> Result<Definition> {
+///
+/// `team_id` is the team it is for: another one's own templates do not exist for it.
+pub(super) async fn newest(tx: &WriteTx, team_id: &str, slug: &str) -> Result<Definition> {
+    if own::is_own(slug) {
+        return own::of_team(tx, team_id, slug).await;
+    }
     let row = templates::Entity::find().filter(templates::Column::Slug.eq(slug)).one(&**tx).await?;
     Definition::read(&row.ok_or_else(|| Error::not_found("template"))?.definition)
 }
@@ -74,13 +79,17 @@ pub(super) fn fill(template: &Definition, own: &Own) -> Result<Filled> {
     stack.env = made.env;
     stack.files = made.files;
     stack.web = pages;
+    stack.memory_mb = template.memory_mb.unwrap_or(stack.memory_mb);
+    stack.timeout_seconds = template.timeout_seconds.unwrap_or(stack.timeout_seconds);
     stack.open_ports = template.needs.iter().any(|need| need == "ports");
     Ok(Filled { stack, addresses })
 }
 
 /// Whether an env var may not be shown again.
-pub(super) fn is_secret(variable: &Variable) -> bool {
+pub(super) fn is_secret(template: &Definition, variable: &Variable) -> bool {
     match variable.make {
+        // Its author may have given it any name. In a Compose project, all of them are secret.
+        Some(Make::Input) if template.is_own() => true,
         Some(
             Make::Domain | Make::Port | Make::Username | Make::Email | Make::Timestamp | Make::Uuid,
         ) => false,

@@ -20,6 +20,10 @@ use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo, areas::compose::needs_inside, register_action,
 };
 
+const ACCOUNTS: &str = "The accounts of the database and their passwords stay as they are now. If one is \
+                        no longer there, PostgreSQL gets it back without a password, and the others do \
+                        not get it back.";
+
 /// Replaces the data of a service with that of a backup. The data that is there now is saved first,
 /// unless `without_copy` is set, for a database that is too broken to be copied.
 #[derive(Serialize, Deserialize)]
@@ -61,7 +65,12 @@ impl RestoreData {
             )
         };
         let into = self.into.as_ref().or(backup.service_id.as_ref()).ok_or_else(gone)?;
-        let subject = Subject::find(&**tx, into).await?;
+        let subject =
+            Subject::find(&**tx, into).await?.only(backup.part.clone()).map_err(|_| {
+                Error::conflict(
+                    "This is the backup of a database inside a Compose project. Choose a project.",
+                )
+            })?;
         // The data of one team never gets into another one.
         if target_of(&**tx, &backup).await?.team_id != subject.place.project.team_id {
             return Err(Error::not_found("backup"));
@@ -138,7 +147,8 @@ impl Action for RestoreData {
             None => needs.extend([true, false].map(|files| (change(files), source.clone()))),
         }
         let subject = self.find(tx).await?.1;
-        needs.push((change(subject.has_files()), subject.target("service", &subject.service.id)));
+        let files = subject.service.kind != ServiceKind::Database;
+        needs.push((change(files), subject.target("service", &subject.service.id)));
         // Its programs would run these files beside folders of the server.
         needs.extend(needs_inside(&**tx, &subject.service).await?);
         Ok(needs)
@@ -160,7 +170,7 @@ impl Action for RestoreData {
                 return Err(Error::conflict("This backup is being deleted."));
             }
         }
-        let name = &subject.service.name;
+        let name = &subject.name();
         let meanwhile = if subject.has_files() {
             "It is offline until its volumes are back."
         } else {
@@ -187,6 +197,9 @@ impl Action for RestoreData {
         } else {
             "The data that is there now is saved first and kept for 7 days.".to_owned()
         });
+        if subject.part.is_some() {
+            warnings.push(ACCOUNTS.to_owned());
+        }
         if let Some(problem) = &backup.verify_result {
             warnings.push(format!("This backup failed its last check: {problem}"));
         }
@@ -201,11 +214,13 @@ impl Action for RestoreData {
         let (backup, subject) = self.find(tx).await?;
         let moves = self.moves(&backup);
         let service = &subject.service;
+        subject.check_part(cx, tx).await?;
         let now = cx.clock.now_ms();
         let thing = Thing::Service(Box::new(subject.clone()));
         if !self.without_copy {
             let copy = NewBackup {
                 service_id: service.id.clone(),
+                part: backup.part.clone(),
                 store_id: backup.store_id,
                 plan_id: None,
                 reason: BackupReason::BeforeRestore,
@@ -216,6 +231,9 @@ impl Action for RestoreData {
         let before_id = (!self.without_copy).then_some(&self.before_id);
         let mut payload =
             json!({ "handler": RESTORE, "backup_id": self.id, "before_id": before_id });
+        if let Some(part) = &backup.part {
+            payload["part"] = json!(part);
+        }
         if moves {
             payload["into"] = json!(service.id);
         }
@@ -233,7 +251,7 @@ impl Action for RestoreData {
             Undo::Run {
                 action: Self::NAME,
                 args: json!(Self::new(&self.before_id, false)),
-                expects: json!({ "service": service.name }),
+                expects: json!({ "service": subject.name() }),
             }
         };
         Ok((Ref { id: self.id.clone() }, undo))

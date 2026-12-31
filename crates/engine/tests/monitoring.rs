@@ -7,8 +7,11 @@ use std::{sync::atomic::Ordering, time::Duration};
 use monitoring_common::{GB, Install, answer};
 use podnest_actions::areas::{deploys::set_stopped, notifications};
 use podnest_db::{
-    entities::{alerts, domains, environments, jobs, projects, services, settings, uptime_checks},
-    kinds::AlertState,
+    entities::{
+        alerts, deploys, domains, environments, jobs, previews, projects, services, settings,
+        uptime_checks,
+    },
+    kinds::{AlertState, EnvironmentKind},
     sea_orm::{ActiveValue::Set, EntityTrait, PaginatorTrait, sea_query::Expr},
     testing::both,
     values::Json,
@@ -252,6 +255,40 @@ async fn an_app_that_a_person_stopped_is_not_down() {
         install.minute().await;
         install.minute().await;
         assert_eq!(install.work().await, 0);
+    })
+    .await;
+}
+
+/// Its uptime needs an answer to a visitor, and there are none.
+#[tokio::test]
+async fn an_app_without_visitors_is_not_down() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        answer(&install.site, 503).await;
+        let visits = async || install.site.received_requests().await.unwrap().len();
+        let save = async |app: serde_json::Value, live: serde_json::Value| {
+            let tx = install.db.begin_write().await.unwrap();
+            let column = services::Column::Settings;
+            let all = services::Entity::update_many().col_expr(column, Expr::value(Json(app)));
+            all.exec(&*tx).await.unwrap();
+            let column = deploys::Column::Settings;
+            let all = deploys::Entity::update_many().col_expr(column, Expr::value(Json(live)));
+            all.exec(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        for app in ["private", "nobody"] {
+            save(json!({ "reach": app }), json!({})).await;
+            install.minute().await;
+        }
+        // Open again, but the live version still opens no port.
+        save(json!({}), json!({ "reach": "nobody" })).await;
+        install.minute().await;
+        install.minute().await;
+        assert_eq!(install.work().await, 0);
+        assert_eq!(visits().await, 0);
+        save(json!({}), json!({})).await;
+        install.minute().await;
+        assert_eq!(visits().await, 1);
     })
     .await;
 }
@@ -527,6 +564,108 @@ async fn a_test_message_is_sent_once_and_the_reason_can_be_shown() {
         assert_eq!(install.work().await, 0);
         let job = jobs::Entity::find_by_id(id).one(install.db.read()).await.unwrap().unwrap();
         assert_eq!(job.error.unwrap(), "Webhook answered with the error 503.");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_place_for_one_app_hears_only_about_that_app() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        let url = install.webhook.uri();
+        let environment = environments::Entity::find().one(install.db.read()).await.unwrap();
+        let environment = environment.unwrap();
+        let mine = &install.service_id;
+        // Beside the place of the whole team, which hears everything.
+        for only in [mine, "svc_other", &environment.project_id, "prj_other"] {
+            install.add_target_for(&url, only).await;
+        }
+        for (about, places) in [
+            (Some(mine.as_str()), 3),
+            // An app that is gone for good belongs to no project any more.
+            (Some("svc_other"), 2),
+            (Some("svc_new"), 1),
+            // Such as a full disk.
+            (None, 1),
+        ] {
+            let tx = install.db.begin_write().await.unwrap();
+            let (clock, team) = (&install.clock, &install.team_id);
+            notifications::send_about(&tx, clock, team, about, &notice()).await.unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(install.work().await, places, "{about:?}");
+        }
+        let tx = install.db.begin_write().await.unwrap();
+        notifications::send(&tx, &install.clock, &install.team_id, &notice()).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(install.work().await, 1, "what is not about an app");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_place_for_one_app_hears_that_its_site_is_down_and_back_but_nothing_about_the_server() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        install.pause_targets().await;
+        let url = install.webhook.uri();
+        install.add_target_for(&url, &install.service_id).await;
+        install.add_target_for(&url, "svc_other").await;
+        *install.host.free_bytes.lock().unwrap() = 15 * GB;
+        answer(&install.site, 502).await;
+        install.minute().await;
+        install.minute().await;
+        answer(&install.site, 200).await;
+        install.minute().await;
+        install.work().await;
+        assert_eq!(install.events().await, ["site.down", "site.back"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_preview_of_an_app_counts_as_that_app() {
+    both(async |db| {
+        let install = Install::new(db).await;
+        install.pause_targets().await;
+        install.add_target_for(&install.webhook.uri(), &install.service_id).await;
+        let app = services::Entity::find().one(install.db.read()).await.unwrap().unwrap();
+        let live = environments::Entity::find().one(install.db.read()).await.unwrap().unwrap();
+        let tx = install.db.begin_write().await.unwrap();
+        environments::Entity::insert(environments::ActiveModel {
+            id: Set("env_pull".into()),
+            project_id: Set(live.project_id),
+            name: Set("pull-7".into()),
+            kind: Set(EnvironmentKind::Preview),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        previews::Entity::insert(previews::ActiveModel {
+            id: Set("prv_1".into()),
+            service_id: Set(app.id.clone()),
+            environment_id: Set("env_pull".into()),
+            pull_request: Set(7),
+            branch: Set("new".into()),
+            closed_at: Set(None),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        services::Entity::insert(services::ActiveModel {
+            id: Set("svc_pull".into()),
+            slug: Set("my-shop-7".into()),
+            environment_id: Set("env_pull".into()),
+            live_deploy_id: Set(None),
+            ..app.into()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        let (clock, team) = (&install.clock, &install.team_id);
+        notifications::send_about(&tx, clock, team, Some("svc_pull"), &notice()).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(install.work().await, 1);
     })
     .await;
 }

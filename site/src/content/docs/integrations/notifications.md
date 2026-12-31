@@ -28,7 +28,7 @@ Addresses that lead to the server itself are refused.
 
 ## Add a place
 
-1. Open **Servers and alerts**, then **Where alerts go**.
+1. Open **Servers**, then **Where alerts go**.
 2. Add a place: pick the team, how to send, a name such as "Team chat", and fill in the fields.
 3. Choose what it gets: **Everything**, **Only what I choose**, or **Nothing for now**.
 4. Choose **Send test** to check that a message arrives.
@@ -37,15 +37,33 @@ You can change or delete a place on the same page.
 
 ## What can be sent
 
+With **Only what I choose**, tick what the place gets:
+
 | Choice | Events | When |
 |---|---|---|
-| A site is down, or back | `site.*` | Needs monitoring on |
+| A site is down, or back | `site.*` | Needs [site checks](/docs/servers/monitoring/) on |
+| An app keeps crashing, hangs, takes too much disk space or has a new security hole, or is fine again | `app.*` | [Self-repair](/docs/apps/self-repair/), [disk space](/docs/apps/disk-space/) and [security holes](/docs/servers/security-holes/) need to be switched on |
+| A backup failed or cannot be restored, or works again | `backup.*` | |
+| A deploy failed or went back, or an image has a newer version | `deploy.*` | [Newer versions](/docs/apps/image-updates/) need to be switched on |
 | A server does not answer, is back, or was restarted | `server.*` | |
 | A disk is almost full, or has space again | `disk.*` | |
 | The Cloudflare Tunnel is away, or back | `tunnel.*` | |
 
-**Everything** also includes an app that keeps crashing (`app.crashing`) and a planned backup that
-failed (`backup.failed`). There is no alert for a failed deploy yet.
+**Also when a deploy worked** (`deploy.live`) is a tick of its own. **Everything** does not include
+it. A message about a failed deploy gives no reason, because logs can hold secrets. The deploy's page
+has it.
+
+## Alerts for some apps only
+
+Under **What it is for**, a place is for **The whole team**, or for **Only some apps or projects**.
+This works from version 0.1.5-preview.4.
+
+- A chosen project includes the apps that you add to it later, and previews count as their app.
+  Databases and Compose projects can be chosen too.
+- Such a place hears nothing about servers, disks or the tunnel. Keep one place for the whole team,
+  or nobody may be told when a server is lost.
+- You can choose only what you may see. If a chosen app is deleted, the place goes quiet. It does not
+  change to the whole team.
 
 ## With the API
 

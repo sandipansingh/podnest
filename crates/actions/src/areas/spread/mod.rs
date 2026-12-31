@@ -26,8 +26,13 @@ pub use state::{CopyState, State, save_states, states};
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
-        backups::refuse_while_going_back, deploys::switch_group, moves::is_moving, ports,
-        servers::ONLINE, services::Found, teams::limits,
+        backups::refuse_while_going_back,
+        deploys::switch_group,
+        moves::is_moving,
+        ports,
+        servers::{ONLINE, check_place},
+        services::{Found, Reach},
+        teams::limits,
     },
     register_action,
 };
@@ -137,9 +142,12 @@ impl Action for Spread {
         let (mut names, mut addresses) = (Vec::new(), Vec::new());
         for id in &self.server_ids {
             let server = servers::Entity::find_by_id(id).one(&**tx).await?;
-            let server = server
-                .filter(|it| it.team_id.as_ref().is_none_or(|team| *team == place.project.team_id))
-                .ok_or_else(|| Error::not_found("server"))?;
+            // One that already has a copy may keep it.
+            let server = if before.contains(id) {
+                server.ok_or_else(|| Error::not_found("server"))?
+            } else {
+                check_place(server, &place.project.team_id)?
+            };
             if server.id == service.server_id {
                 return Err(Error::conflict(format!(
                     "{} is the app's own server, so it runs there anyway.",
@@ -168,6 +176,12 @@ impl Action for Spread {
         let mut warnings = Vec::new();
         // Going back to one server is always possible.
         if !self.server_ids.is_empty() {
+            if Reach::of(&service) != Reach::Public {
+                return Err(Error::conflict(
+                    "Only an app that everyone can open runs on several servers, because they share \
+                     its visitors.",
+                ));
+            }
             check(tx, &service, self.server_ids.len()).await?;
             refuse_while_going_back(&**tx, &service.id).await?;
         }
@@ -257,6 +271,12 @@ async fn check(tx: &WriteTx, service: &services::Model, copies: usize) -> Result
             format!("An app can run on at most {MOST_COPIES} more servers."),
         ));
     }
+    if copies > 0 && service.settings.0["most_copies"].is_u64() {
+        return Err(Error::conflict(
+            "This app gets more copies when it is busy, and that only works on one server. Take the \
+             highest number of copies out of its settings first.",
+        ));
+    }
     if has_volumes(&**tx, &service.id).await? {
         return Err(Error::conflict(
             "This app keeps data in a volume. A volume is on one server only, so each copy would \
@@ -287,6 +307,17 @@ pub(super) async fn refuse_several(tx: &WriteTx, service_id: &str) -> Result<()>
         ));
     }
     Ok(())
+}
+
+/// Fails if the number of copies of an app cannot follow how busy it is.
+pub(super) async fn refuse_servers(tx: &WriteTx, service_id: &str) -> Result<()> {
+    if copies_of(&**tx, service_id).await?.is_empty() {
+        return Ok(());
+    }
+    Err(Error::conflict(
+        "This app runs on several servers, and more copies when it is busy only work on one. Take \
+         the app back to one server first.",
+    ))
 }
 
 /// Whether only one copy of an app may run on a server, whatever its settings say.

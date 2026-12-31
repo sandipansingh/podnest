@@ -17,7 +17,61 @@ Choose **How to build** in the app's settings.
 | **Paketo buildpacks** | Builds with Paketo's builders |
 | **Finished files, without a build** | Serves a folder of files, such as `dist` |
 
+Railpack and Nixpacks find the commands by themselves. To use others, fill in:
+
+| Field | Example | What it does |
+|---|---|---|
+| **Install command** | `npm ci` | Replaces the command that installs what the app needs |
+| **Build command** | `npm run build` | Replaces the command that builds the app |
+| **Output folder** | `dist` | For a website: after the build, only this folder is served. Pages without a file of their own, such as `/about`, open `index.html` |
+
+- With a Dockerfile, these three do nothing. The Dockerfile holds its own commands.
+- With Railpack, the output folder is for apps with a `package.json`, or with only files.
+- The commands are shown in the build log, so do not write secrets in them. They can use env vars.
+- An env var such as `RAILPACK_BUILD_CMD` or `NIXPACKS_BUILD_CMD` goes before the field.
+
+A Dockerfile with several stages is built up to its last one. To stop earlier, write the name of the
+stage (after `AS`) in **Stage**.
+
+**Finished files, without a build** answers 404 for a page without a file. For a single-page app
+(such as React or Vue with a router), switch on **Single-page app**: such pages then open
+`index.html`.
+
 For a repository with several apps, set **Folder of the app**, such as `apps/web`.
+
+## Where to build
+
+Apps are built on Podnest's own server. In the app's **Settings**, under **Where to build**, you can
+choose another place:
+
+- **On GitHub:** GitHub's machines build the image and send it to Podnest. The settings show a small
+  file that your repository needs.
+- **On a build server:** another of [your servers](/docs/servers/add-a-server/) does the work, and the
+  image goes to the server that runs the app.
+
+### A build server
+
+1. Add the server, open it, choose **Settings**, and tick **Builds apps**. For a server that only
+   builds, take away the tick on **Runs apps, databases and other services**.
+2. In the app's settings, choose **On a build server**, and deploy.
+
+- It needs the same kind of processor as the server of the app, or the deploy fails and says so.
+- **Use only a server that you trust.** Its administrators can read the code, the env vars of the
+  build and the logins for private base images.
+- The code still passes through Podnest's own server first.
+- If the build server is lost, the deploy fails and the live version stays. A build there ends after
+  one hour.
+- If Podnest's own server has **Builds apps** switched off, a build server builds every app and
+  Compose project.
+
+This is **experimental**, from version 0.1.5-preview.4. It was tried with two Dockers on one
+machine, not with real servers in different places.
+
+## Build without the cache
+
+Podnest keeps what a build made, so that the next one is quicker. If a build uses something old,
+open the deploy and press **Without cache**. It makes everything again, and later builds use the new
+parts. In the API, send `"no_cache": true` with a new deploy. Builds on GitHub never use a cache.
 
 ## Nixpacks, Heroku and Paketo
 
@@ -45,6 +99,7 @@ secrets in it.
 ## Limits
 
 - A Dockerfile may only name `docker/dockerfile` in its `# syntax` line.
-- Git submodules must be public.
+- Git submodules must be public, or [named in the settings](/docs/git/#private-submodules).
 - Builds never reach a private network.
+- Builds and apps cannot reach an address that only has IPv6.
 - A server that reaches the internet only through a web proxy cannot fetch from Git.

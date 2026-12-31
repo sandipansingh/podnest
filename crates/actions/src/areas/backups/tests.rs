@@ -444,6 +444,7 @@ async fn a_plan_is_checked_changed_and_brought_back() {
         // A new limit counts for the backups that are already there.
         let new = NewBackup {
             service_id: shop.service.clone(),
+            part: None,
             store_id: shop.store.clone(),
             plan_id: Some(id.clone()),
             reason: BackupReason::Schedule,
@@ -593,6 +594,7 @@ async fn backups_of_a_removed_service_get_an_end() {
         let tx = shop.cx.db.begin_write().await.unwrap();
         let new = NewBackup {
             service_id: shop.service.clone(),
+            part: None,
             store_id: shop.store.clone(),
             plan_id: Some(plan),
             reason: BackupReason::Schedule,

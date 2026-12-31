@@ -1,4 +1,6 @@
-//! One-click services.
+//! One-click services, and the team's own templates.
+
+mod own;
 
 use std::collections::BTreeMap;
 
@@ -8,7 +10,10 @@ use axum::{
 };
 use podnest_actions::{
     ActorKind, Ref,
-    areas::templates::{self, ChangeTemplateRegistries, Definition, UpdateTemplateService},
+    areas::templates::{
+        self, ChangeTeamTemplate, ChangeTemplateRegistries, CreateTeamTemplate, Definition,
+        DeleteTeamTemplate, UpdateTemplateService,
+    },
 };
 use podnest_core::{Error, Secret};
 use podnest_db::{
@@ -42,8 +47,11 @@ pub struct TemplateDetails {
     #[serde(flatten)]
     pub template: Template,
     pub docs: Option<String>,
-    /// The page it was made from
+    /// The team whose own template it is. Empty for those in Podnest's list
+    pub team_id: Option<String>,
+    /// The page it was made from. Empty for a team's own
     pub source: String,
+    /// Empty for a team's own
     pub license: String,
     /// When it was last started and tested
     pub checked_at: Option<i64>,
@@ -97,6 +105,11 @@ pub fn routes() -> Routes {
         .change::<templates::InstallTemplate>(routes!(install))
         .change::<UpdateTemplateService>(routes!(update))
         .change::<ChangeTemplateRegistries>(routes!(change_registries))
+        .read(routes!(own::list))
+        .read(routes!(own::read))
+        .change::<CreateTeamTemplate>(routes!(own::create))
+        .change::<ChangeTeamTemplate>(routes!(own::change))
+        .change::<DeleteTeamTemplate>(routes!(own::delete))
 }
 
 impl From<Definition> for Template {
@@ -158,35 +171,56 @@ async fn list(
 }
 
 /// One one-click service, with what it asks for
+///
+/// The ID of a team's own template works here and for an install, too.
 #[utoipa::path(get, path = "/templates/{slug}", operation_id = "read_template",
     params(("slug" = String, Path)), responses((status = 200, body = TemplateDetails)))]
 async fn read(
     State(state): State<AppState>,
-    _: Caller,
+    caller: Caller,
     Path(slug): Path<String>,
 ) -> Answer<TemplateDetails> {
+    if templates::is_own(&slug) {
+        let found = own::open(&state, &caller, &slug).await?;
+        let about = TemplateDetails {
+            team_id: Some(found.about.team_id.clone()),
+            ..details(found.definition())
+        };
+        return Ok(Json(about));
+    }
     let row = rows::Entity::find()
         .filter(rows::Column::Slug.eq(slug))
         .one(state.cx.db.read())
         .await?
         .ok_or_else(|| Error::not_found("template"))?;
-    let definition = Definition::read(&row.definition)?;
+    Ok(Json(TemplateDetails {
+        source: row.source,
+        license: row.license,
+        checked_at: row.checked_at,
+        ..details(Definition::read(&row.definition)?)
+    }))
+}
+
+/// Without where it comes from.
+fn details(definition: Definition) -> TemplateDetails {
     let asked = definition.variables.iter().filter(|variable| variable.is_input());
     let variables = asked.map(|variable| TemplateVariable {
         name: variable.name.clone(),
         default: variable.value.clone(),
         required: variable.required,
-        secret: variable.looks_secret(),
+        secret: variable.looks_secret()
+            || definition.is_own() && templates::is_secret_name(&variable.name),
     });
-    Ok(Json(TemplateDetails {
+    TemplateDetails {
         variables: variables.collect(),
         docs: definition.docs.clone(),
         compose: definition.compose.clone(),
         template: definition.into(),
-        source: row.source,
-        license: row.license,
-        checked_at: row.checked_at,
-    }))
+        team_id: None,
+        source: String::new(),
+        license: String::new(),
+        checked_at: None,
+    }
 }
 
 /// Install a one-click service

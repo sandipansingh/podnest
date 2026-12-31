@@ -13,7 +13,7 @@ use podnest_actions::areas::{
 use podnest_core::{ContainerCommand, ContainerSpec, Error, Extras, Mount, OrInternal, Result};
 use podnest_db::{
     WriteTx,
-    entities::{services, volumes},
+    entities::{backups, services, volumes},
     kinds::{JobKind, ServiceKind},
     queue::{self, NewJob},
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
@@ -28,7 +28,7 @@ use super::{
     feed::{Fed, feed},
 };
 use crate::{
-    Engine,
+    Engine, commands,
     compose::{self, COMPOSE},
     deploy::{self, DEPLOY, SERVICE},
     host::{HELPER_IMAGE, Host},
@@ -51,6 +51,16 @@ const LONGEST_LINE: u64 = 1024 * 1024;
 
 pub(super) fn is_project(service: &services::Model) -> bool {
     matches!(service.kind, ServiceKind::Compose | ServiceKind::Template)
+}
+
+/// Whether this backup holds the files of the volumes of the service it goes into.
+pub(super) fn is_of_files(row: &backups::Model, service: &services::Model) -> bool {
+    row.part.is_none() && has_files(service)
+}
+
+/// What a restore of this backup changes.
+pub(super) fn what(row: &backups::Model, service: &services::Model) -> &'static str {
+    if row.part.is_some() { "database" } else { kind_name(service) }
 }
 
 /// Whether a backup of it holds the files of its volumes.
@@ -280,7 +290,9 @@ impl Backups<'_> {
 
 /// Stops every version of an app that runs. All of them use the same files.
 async fn stop_app(engine: &Engine, host: &dyn Host, service_id: &str) -> Result<()> {
-    for state in host.list().await? {
+    let all = host.list().await?;
+    commands::make_way(engine, host, service_id, &all).await?;
+    for state in all {
         let own = state.labels.get(SERVICE).is_some_and(|id| id == service_id)
             && state.labels.contains_key(DEPLOY);
         if own && (state.running || state.restarting) {

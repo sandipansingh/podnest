@@ -2,10 +2,11 @@
 /* oxlint-disable jsx-a11y/prefer-tag-over-role */
 import { useNavigate } from '@tanstack/react-router'
 import { CornerDownLeft, Search } from 'lucide-react'
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
+import { type KeyboardEvent, useId, useRef, useState } from 'react'
 import { areas } from '../areas'
 import { screenOf } from '../areas/map/facts'
 import { useProjects, useServices } from '../areas/projects/data'
+import { useModal } from './modal'
 import { Tile } from './Tile'
 
 type Place = { key: string; title: string; about: string; to: string; of?: string[] }
@@ -14,17 +15,12 @@ const MOST = 8
 /** Finds a project, an app, a database or a page by its name, and goes there. */
 export function Jump({ close }: { close: () => void }) {
   const navigate = useNavigate()
-  const dialog = useRef<HTMLDialogElement>(null)
+  const dialog = useModal(useRef<HTMLDialogElement>(null), close)
   const list = useId()
   const [text, setText] = useState('')
   const [at, setAt] = useState(0)
   const projects = useProjects().data ?? []
   const services = useServices().data ?? []
-  useEffect(() => {
-    const element = dialog.current
-    element?.showModal()
-    return () => element?.close()
-  }, [])
 
   const names = new Map(projects.map(({ id, name }) => [id, name]))
   const places: Place[] = [
@@ -68,12 +64,8 @@ export function Jump({ close }: { close: () => void }) {
   }
   return (
     <dialog
-      ref={dialog}
+      {...dialog}
       aria-label="Search"
-      onCancel={(event) => {
-        event.preventDefault()
-        close()
-      }}
       className="mx-auto mt-[14vh] w-[min(36rem,calc(100%-2rem))] overflow-hidden rounded-lg border border-line-strong bg-panel text-text shadow-over backdrop:bg-page/70 backdrop:backdrop-blur-[2px]"
     >
       <div className="flex items-center gap-3 border-b border-line px-4">
@@ -93,7 +85,7 @@ export function Jump({ close }: { close: () => void }) {
             setAt(0)
           }}
           onKeyDown={onKey}
-          className="h-14 flex-1 bg-transparent text-base outline-none placeholder:text-muted"
+          className="h-14 flex-1 bg-transparent! text-base placeholder:text-muted"
         />
       </div>
       {found.length === 0 && <p className="p-6 text-muted">Nothing has this name.</p>}

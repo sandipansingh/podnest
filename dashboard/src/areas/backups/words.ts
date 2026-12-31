@@ -170,16 +170,20 @@ export function checkLines({ verified_at, verify_result }: Backup): string[] {
   return verify_result ? [`The automatic check of this backup failed: ${verify_result}`] : []
 }
 
+const ACCOUNTS =
+  'The accounts of the database and their passwords stay as they are now. If one is no longer there, ' +
+  'PostgreSQL gets it back without a password, and the others do not get it back.'
+
 /** The question before a restore. It names what is replaced, by which backup, and what is lost. */
 export function restoreWarning(
   backup: Backup,
-  { name, kind }: Pick<Source, 'name' | 'kind'>,
+  { name, kind, part }: Pick<Source, 'name' | 'kind' | 'part'>,
   now: number,
   /** The data of now is saved first. */
   copy: boolean,
   place?: Place,
 ): { title: string; lines: string[] } {
-  const database = kind === 'database'
+  const database = kind === 'database' || Boolean(part)
   const sent = backup.reason === 'upload'
   const from = sent
     ? `the data in the file that was sent on ${timeText(backup.created_at, place)}`
@@ -199,6 +203,12 @@ export function restoreWarning(
             : 'Everything that was added or changed since then is lost for good.',
         ]),
     ...(database ? [] : [`${name} is offline until its files are back.`]),
+    ...(part
+      ? [
+          `The rest of the project keeps running. Apps that use ${part} may fail for a moment.`,
+          ACCOUNTS,
+        ]
+      : []),
     ...checkLines(backup),
   ]
   return { title: `Restore the ${database ? 'database' : 'files of'} ${name}?`, lines }

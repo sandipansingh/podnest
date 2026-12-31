@@ -1,12 +1,17 @@
 //! The addresses of a server, from the database.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::PoisonError,
+};
 
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
+        app_sleep,
         deploys::{Addresses, stopped_apps},
         gate, request_logs,
+        services::Reach,
         site_rules::{self, Rules},
         system::dashboard_names,
     },
@@ -15,12 +20,12 @@ use podnest_core::Result;
 use podnest_db::{
     entities::{deploys, domains, environments, projects, services},
     kinds::ServiceKind,
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{ColumnTrait, EntityTrait, ExprTrait, QueryFilter},
 };
 
 use crate::{
     Engine, compose, deploy,
-    routes::{Site, SiteTarget, StaticPage},
+    routes::{Site, SiteTarget, Sleep, StaticPage},
     server_moves,
 };
 
@@ -29,7 +34,8 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
     // By host, because each may be there only once.
     let mut sites = BTreeMap::new();
     let mut add = |site: Site| sites.insert(site.host.clone(), site);
-    let live = live_of(engine, server_id, &[ServiceKind::App]).await?;
+    let mut live = live_of(engine, server_id, &[ServiceKind::App]).await?;
+    live.retain(|(service, deploy)| Reach::lets_visitors_in(service, deploy));
     let stopped = stopped_apps(engine.cx.db.read()).await?;
     let app = |service: &services::Model, deploy, port| {
         if stopped.contains(&service.id) { stopped_page() } else { app(service, deploy, port) }
@@ -76,6 +82,7 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
             headers,
             gate: None,
             log: None,
+            sleep: None,
             rules: Rules::default(),
         });
     }
@@ -90,8 +97,9 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         && let Some(host) = engine.config.dashboard_domain.clone()
     {
         let (headers, rules) = Default::default();
+        let (gate, log, sleep) = (None, None, None);
         let to = SiteTarget::Dashboard;
-        let dashboard = Site { host, path: None, to, headers, gate: None, log: None, rules };
+        let dashboard = Site { host, path: None, to, headers, gate, log, sleep, rules };
         sites.insert(dashboard.host.clone(), dashboard);
     }
     Ok(sites.into_values().collect())
@@ -103,6 +111,8 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
 pub(crate) struct Guards {
     gates: HashSet<String>,
     logs: HashSet<String>,
+    may_sleep: HashSet<String>,
+    asleep: HashSet<String>,
     rules: HashMap<String, Rules>,
 }
 
@@ -110,7 +120,10 @@ impl Guards {
     async fn read(engine: &Engine) -> Result<Self> {
         let gates = gate::all_on(engine.cx.db.read()).await?;
         let logs = request_logs::all_on(engine.cx.db.read()).await?;
-        Ok(Self { gates, logs, rules: site_rules::all(&engine.cx).await? })
+        let may_sleep = app_sleep::all(engine.cx.db.read()).await?.into_keys().collect();
+        let asleep = app_sleep::asleep_apps(engine.cx.db.read()).await?;
+        let rules = site_rules::all(&engine.cx).await?;
+        Ok(Self { gates, logs, may_sleep, asleep, rules })
     }
 
     /// `headers` are those of a domain. They win over the same ones of its service.
@@ -129,19 +142,24 @@ impl Guards {
         }
         let gate = self.gates.get(service_id).cloned();
         let log = self.logs.get(service_id).cloned();
-        Site { host, path: None, to, headers, gate, log, rules }
+        let now = self.asleep.contains(service_id);
+        // One that sleeps when this is switched off still has to wake up.
+        let sleep = (now || self.may_sleep.contains(service_id))
+            .then(|| Sleep { service_id: service_id.to_owned(), now });
+        Site { host, path: None, to, headers, gate, log, sleep, rules }
     }
 }
 
 /// The apps that are not in the bin, each with its live deploy. One that just moved to another server
-/// is still here for a while, with the version that it had then.
+/// is still here for a while, with the version that it had then. One that is stopped or sleeps is left out.
 pub async fn live(
     engine: &Engine,
     server_id: &str,
 ) -> Result<Vec<(services::Model, deploys::Model)>> {
     let stopped = stopped_apps(engine.cx.db.read()).await?;
     let mut live = live_of(engine, server_id, &[ServiceKind::App]).await?;
-    live.retain(|(service, _)| !stopped.contains(&service.id));
+    let asleep = app_sleep::asleep_apps(engine.cx.db.read()).await?;
+    live.retain(|(service, _)| !stopped.contains(&service.id) && !asleep.contains(&service.id));
     Ok(live)
 }
 
@@ -166,11 +184,18 @@ pub(crate) async fn live_of(
             .filter(services::Column::Kind.is_in(kinds.iter().copied()))
             .filter(services::Column::DeletedAt.is_null())
     };
+    let soon = engine.soon.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let is_live = services::Column::LiveDeployId.is_not_null();
     let mut services = apps()
         .filter(services::Column::ServerId.eq(server_id))
-        .filter(services::Column::LiveDeployId.is_not_null())
+        .filter(is_live.or(services::Column::Id.is_in(soon.keys())))
         .all(db)
         .await?;
+    for service in &mut services {
+        if service.live_deploy_id.is_none() {
+            service.live_deploy_id = soon.get(&service.id).cloned();
+        }
+    }
     let still: HashMap<String, String> =
         server_moves::still_on(engine, server_id).await?.into_iter().collect();
     if !still.is_empty() {

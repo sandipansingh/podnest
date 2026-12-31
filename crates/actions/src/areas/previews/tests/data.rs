@@ -2,8 +2,8 @@ use podnest_db::entities::{api_keys, databases, limits};
 
 use super::*;
 use crate::areas::{
-    databases::{CreateDatabase, NewDatabase, SetPassword},
-    env_vars::DeleteEnvVar,
+    databases::{CreateDatabase, NewDatabase, SetPassword, read_part},
+    env_vars::{DeleteEnvVar, FromDatabase},
 };
 
 const PASSWORD: &str = "p%41s's\"$w/@:#?";
@@ -456,6 +456,69 @@ async fn an_env_var_that_comes_later_leads_a_deploy_by_hand_to_the_own_database(
         let deploy = shop.act(CreateDeploy::new(&shop.app, None)).await.id;
         let env = shop.env_of(&deploy).await;
         assert!(env.contains(&("LATER_DSN".into(), later)));
+    })
+    .await;
+}
+
+/// An env var can point to a database instead of holding its address.
+#[tokio::test]
+async fn an_app_that_is_connected_leads_its_previews_to_the_copy() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let real = shop.database("Shop db", "postgres", PASSWORD).await;
+        let cache = shop.database("Cache", "redis", "long enough").await;
+        let parts = [("DATABASE_URL", DatabasePart::Url), ("PGHOST", DatabasePart::Host)];
+        shop.act(ConnectDatabase::new(&shop.app, &real, parts)).await;
+        let redis = [("REDIS_URL", DatabasePart::Url)];
+        shop.act(ConnectDatabase::new(&shop.app, &cache, redis)).await;
+        shop.act(shop.rules(&real)).await;
+        shop.hear(&pull(ONE)).await;
+        // Such an env var is enough to know that the app uses the database.
+        let copied = shop.copied().await;
+        assert_eq!((copied.state, copied.reason), (DataState::Waiting, None));
+        let own = copied.database_id.unwrap();
+        let copy = shop.one().await.2;
+        data_done(&shop.cx, &copy.id, None).await.unwrap();
+
+        let of = async |deploy: &str| {
+            let row = deploys::Entity::find_by_id(deploy).one(shop.cx.db.read()).await.unwrap();
+            open_env(&shop.cx, &row.unwrap()).unwrap()
+        };
+        let mut env = of(&shop.deploys().await[0].id).await;
+        env.remove(NUMBER);
+        assert_eq!(env.keys().collect::<Vec<_>>(), ["DATABASE_URL", "PGHOST"]);
+        let to = |id: &str, part| Some(FromDatabase { database_id: id.into(), part });
+        assert_eq!(env["DATABASE_URL"].database, to(&own, DatabasePart::Url));
+        assert_eq!(env["PGHOST"].database, to(&own, DatabasePart::Host));
+        assert!(env["DATABASE_URL"].secret && env["DATABASE_URL"].value.expose().is_empty());
+        // The deploy of the preview may read it, and gets the login of its own one.
+        let slug = shop.service(&own).await.slug;
+        for name in ["DATABASE_URL", "PGHOST"] {
+            let from = env[name].database.as_ref().unwrap();
+            let read = read_part(&shop.cx, &copy, from).await;
+            let read = read.unwrap();
+            assert!(read.expose().contains(&slug), "{}", read.expose());
+            assert!(!read.expose().contains("p%2541"), "{}", read.expose());
+        }
+
+        // One of the project cannot point to a database today. If it ever does, it leads there too.
+        let var = CreateEnvVar::new(ScopeType::Project, &shop.project, "LATER", "x".into());
+        let var = shop.act(var).await.id;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let later = env_vars::ActiveModel {
+            id: Set(var),
+            database_id: Set(Some(real.clone())),
+            database_part: Set(Some("url".into())),
+            ..Default::default()
+        };
+        env_vars::Entity::update(later).exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let deploy = shop.act(CreateDeploy::new(&copy.id, None)).await.id;
+        assert_eq!(of(&deploy).await["LATER"].database, to(&own, DatabasePart::Url));
+
+        // The app itself keeps the real one.
+        let deploy = shop.act(CreateDeploy::new(&shop.app, None)).await.id;
+        assert_eq!(of(&deploy).await["DATABASE_URL"].database, to(&real, DatabasePart::Url));
     })
     .await;
 }
