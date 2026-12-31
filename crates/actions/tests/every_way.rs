@@ -61,7 +61,7 @@ enum Way {
 }
 
 impl Way {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::App,
         Self::Pasted,
         Self::Compose,
