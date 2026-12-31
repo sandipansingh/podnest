@@ -22,5 +22,5 @@ Only an owner of the first team can add a server that every team may use.
 
 ## Rent a server
 
-With a connected cloud account, choose **Order a server**. An order is never sent twice. If it is
+With a connected cloud account, choose **Add server**, then **Order one at a cloud host**. An order is never sent twice. If it is
 unclear whether it worked, check your cloud account before you try again.

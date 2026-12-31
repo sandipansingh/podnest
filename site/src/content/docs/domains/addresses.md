@@ -11,7 +11,8 @@ without any setup, because of the `*` record you added when you installed Podnes
 ## Close an address to the public
 
 Everyone who knows an address can open the app. To let in only people who can see the app in
-Podnest, open the app, choose **Domains**, and choose **Switch the gate on**. The gate covers all
-addresses of the app, also your own domains.
+Podnest, open the app, choose **Domains**, and choose **Switch the gate on**, then **Switch on**. The
+gate covers all addresses of the app, also your own domains. Visitors then have to sign in to Podnest,
+and other programs that call the app are refused.
 
 A WebSocket that was open before you switched the gate on can stay open for up to 1 hour.

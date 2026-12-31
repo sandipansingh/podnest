@@ -1,0 +1,5 @@
+---
+import Go from '../site/Go.astro';
+const { title, description, href } = Astro.props;
+---
+<a class="sl-link-card not-content" href={href}><b>{title}</b><Go />{description && <span>{description}</span>}</a>

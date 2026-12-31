@@ -1,0 +1,57 @@
+---
+// "On this page": a soft block lies behind the parts that can be seen now, and moves with the page.
+const { toc } = Astro.locals.starlightRoute;
+type Item = { text: string; slug: string; children: Item[] };
+const flat = (items: Item[], depth = 0): { text: string; slug: string; depth: number }[] => items.flatMap(({ text, slug, children }) => [{ text, slug, depth }, ...flat(children, depth + 1)]);
+const items = toc ? flat(toc.items as Item[]) : [];
+---
+{toc && (
+  <nav class="toc" aria-labelledby="on-this-page" data-toc>
+    <h2 id="on-this-page">On this page</h2>
+    <div><i aria-hidden="true"></i><ul>{items.map(({ text, slug, depth }) => <li><a href={`#${slug}`} style={`--depth: ${depth}`}>{text}</a></li>)}</ul></div>
+  </nav>
+)}
+<script>
+  for (const toc of document.querySelectorAll<HTMLElement>('[data-toc]')) {
+    const block = toc.querySelector('i')!;
+    const links = [...toc.querySelectorAll('a')];
+    const heads = links.map((link) => document.getElementById(decodeURIComponent(link.hash.slice(1)))!);
+    const pane = toc.closest<HTMLElement>('.right-sidebar')!;
+    const last = document.querySelector('.pagination-links, footer') ?? document.body;
+    let asked = false;
+    let before = '';
+    const place = () => {
+      asked = false;
+      const top = document.querySelector('header')!.getBoundingClientRect().bottom + 24;
+      const starts = heads.map((head) => head.getBoundingClientRect().top);
+      const ends = [...starts.slice(1), last.getBoundingClientRect().top];
+      let on = links.map((_, i) => ends[i] > top + 40 && starts[i] < innerHeight * 0.8);
+      if (!on.includes(true)) on = on.map((_, i) => i === (starts[0] > top ? 0 : on.length - 1));
+      const now = on.join();
+      if (now === before) return;
+      before = now;
+      const from = on.indexOf(true);
+      const to = on.lastIndexOf(true);
+      links.forEach((link, i) => {
+        link.classList.toggle('on', on[i]);
+        if (i === from) link.setAttribute('aria-current', 'true');
+        else link.removeAttribute('aria-current');
+      });
+      const start = links[from].offsetTop;
+      const end = links[to].offsetTop + links[to].offsetHeight;
+      block.style.transform = `translateY(${start}px)`;
+      block.style.height = `${end - start}px`;
+      block.style.opacity = '1';
+      // A long list goes along, so that the block stays in sight.
+      const box = pane.getBoundingClientRect();
+      const first = links[from].getBoundingClientRect().top - box.top;
+      const under = links[to].getBoundingClientRect().bottom - box.top;
+      if (first < 90 || under > box.height - 60) pane.scrollBy({ top: (first + under - box.height) / 2, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    };
+    const ask = () => asked || ((asked = true), requestAnimationFrame(place));
+    addEventListener('scroll', ask, { passive: true });
+    addEventListener('resize', () => ((before = ''), ask()));
+    document.fonts.ready.then(() => ((before = ''), place()));
+    place();
+  }
+</script>

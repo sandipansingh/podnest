@@ -6,7 +6,7 @@ import Icon from '../../components/site/Icon.astro';
 import { kinds, services } from '../../data/services';
 ---
 <Site title={`${services.length} one-click services for your server`} description="Open source apps such as n8n, Ghost and Grafana that Podnest installs with one click. Each one was started in a test.">
-  <PageTop label="One-click services" tone="cyan" title={[`${services.length} open source apps`, 'for your server']}>Each one on this list started and answered in our test. The others wait until they do.</PageTop>
+  <PageTop label="One-click services" title={[`${services.length} open source apps`, 'for your server']}>Each one on this list started and answered in our test. The others wait until they do.</PageTop>
   <section class="part tight" data-catalog><div class="wrap">
     <label class="search"><Icon name="search" /><span class="sr">Search the services</span><input type="search" placeholder="Search by name or by what it does" autocomplete="off" /><small aria-live="polite" data-found>{services.length}</small></label>
     <div class="kinds" role="group" aria-label="Kind"><button type="button" aria-pressed="true" data-kind="">All</button>{kinds.map((kind) => <button type="button" aria-pressed="false" data-kind={kind}>{kind}</button>)}</div>
