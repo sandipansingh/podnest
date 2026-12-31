@@ -154,14 +154,19 @@ function Strip(props: {
       title: 'Visitors see',
       value: <Fact icon={Eye}>{deploy.live ? 'This deploy' : <LiveNow id={props.liveId} />}</Fact>,
     },
-    {
-      title: 'Took',
-      value: (
-        <Fact icon={Timer}>
-          <Took deploy={deploy} or="–" />
-        </Fact>
-      ),
-    },
+    // Nobody knows when a failed one ended.
+    ...(deploy.state === 'failed'
+      ? []
+      : [
+          {
+            title: 'Took',
+            value: (
+              <Fact icon={Timer}>
+                <Took deploy={deploy} or="–" />
+              </Fact>
+            ),
+          },
+        ]),
     {
       title: 'Started',
       value: (
@@ -261,6 +266,7 @@ function Actions(props: {
           !isRunning(deploy) &&
           can('deploys.create', place) && (
             <Button
+              look="plain"
               aria-label="Build again without cache"
               title="Makes everything again, instead of using what earlier builds left"
               disabled={again.isPending}

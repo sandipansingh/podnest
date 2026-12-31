@@ -114,6 +114,10 @@ test('the list is asked again only while something is going on', () => {
   expect(hasOpenWork([{ ...backup, check: { state: 'running' } }])).toBe(true)
   expect(hasOpenWork([{ ...backup, restore: { state: 'waiting' } }])).toBe(true)
   expect(hasOpenWork([{ ...backup, restore: { state: 'failed' } }])).toBe(false)
+  // Its check is not there yet.
+  const fresh = { ...backup, check: null }
+  expect(hasOpenWork([fresh], fresh.created_at + 10_000)).toBe(true)
+  expect(hasOpenWork([fresh], fresh.created_at + 10 * 60_000)).toBe(false)
 })
 
 test('only a finished backup that is not being restored can be restored', () => {

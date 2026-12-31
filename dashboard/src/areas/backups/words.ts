@@ -109,10 +109,17 @@ export const nextPlan = (plans: BackupPlan[]) =>
     .filter(({ enabled, next_run_at }) => enabled && next_run_at)
     .toSorted((a, b) => (a.next_run_at ?? 0) - (b.next_run_at ?? 0))[0]
 
-export const hasOpenWork = (backups: Backup[]) =>
+/** The check of a new backup starts by itself, a moment after the backup is done. */
+const CHECK_COMES = 5 * 60_000
+
+export const hasOpenWork = (backups: Backup[], now = Date.now()) =>
   backups.some(
-    ({ state, check, restore }) =>
-      state === 'queued' || state === 'running' || isOpen(check) || isOpen(restore),
+    ({ state, check, restore, created_at }) =>
+      state === 'queued' ||
+      state === 'running' ||
+      (state === 'done' && !check && now - created_at < CHECK_COMES) ||
+      isOpen(check) ||
+      isOpen(restore),
   )
 
 /** The answer to a restore that worked. The status of the backup itself is about its check. */
