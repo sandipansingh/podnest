@@ -46,15 +46,17 @@ export function DiskSpace({ app, project }: { app: Service; project: Project }) 
     <Box
       title="Disk space"
       icon={HardDrive}
-      about={space.data?.measured && <>Counted <Time at={space.data.measured.at} /></>}
+      about={
+        space.data?.measured && (
+          <>
+            Counted <Time at={space.data.measured.at} />
+          </>
+        )
+      }
       actions={
         may &&
         space.data?.watched && (
-          <Button
-            look="quiet"
-            disabled={pending}
-            onClick={() => ask(null)}
-          >
+          <Button look="quiet" disabled={pending} onClick={() => ask(null)}>
             Stop measuring
           </Button>
         )
@@ -95,7 +97,7 @@ const Off = ({ start, pending, error }: OffProps) => (
   <div className="flex flex-col gap-3">
     <div className="flex flex-wrap items-center justify-between gap-4">
       <div className="min-w-0 flex-1 basis-60">
-        <p className="font-medium">The disk space of this app is not measured</p>
+        <p className="font-medium">Podnest does not count the files of this app</p>
         <p className="text-muted">
           Podnest can count what the app and its volumes take, about every 10 minutes, and tell your
           team before it is too much. This is some work for the server&rsquo;s disk, so it is off
@@ -184,8 +186,9 @@ function Counted({ measured, size }: { measured: MeasuredSpace; size: number | u
         ))}
       </dl>
       <p className="text-muted">
-        Not counted: images, logs, folders of the server and volumes in the bin. The next deploy
-        removes what is outside of volumes.
+        Not counted: images, logs, folders of the server and volumes in the bin. What is outside of
+        volumes belongs to one version of the app. Older versions that are still on the server count
+        too.
       </p>
     </>
   )
@@ -203,17 +206,17 @@ function Form({ saved, pending, error, save }: FormProps) {
   const [stop, setStop] = useState(saved.stop_app ?? false)
   const [wrong, setWrong] = useState(false)
   const none = size.trim() === ''
-  const wanted: Watched = none
-    ? { stop_app: false }
-    : { alert_mb: mbOf(size), stop_app: stop }
+  const wanted: Watched = none ? { stop_app: false } : { alert_mb: mbOf(size), stop_app: stop }
+  const bad = !none && wanted.alert_mb === undefined
   const same =
-    (wanted.alert_mb ?? null) === (saved.alert_mb ?? null) && wanted.stop_app === saved.stop_app
+    !bad &&
+    (wanted.alert_mb ?? null) === (saved.alert_mb ?? null) &&
+    wanted.stop_app === saved.stop_app
   return (
     <form
       className="flex max-w-120 flex-col gap-5"
       onSubmit={(event) => {
         event.preventDefault()
-        const bad = !none && wanted.alert_mb === undefined
         setWrong(bad)
         if (!bad && !same) save(wanted)
       }}

@@ -687,6 +687,8 @@ fn nothing_is_downloaded_onto_a_full_disk() {
             usage: None.into(),
             server_usage: Default::default(),
             measured: 0.into(),
+            space: Mutex::default(),
+            counted: Mutex::default(),
             asked: 0.into(),
         };
         let caddy = Caddy::new("/nowhere/admin.sock".into());

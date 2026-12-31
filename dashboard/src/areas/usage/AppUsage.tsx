@@ -4,7 +4,8 @@ import { ServiceUsage } from './ServiceUsage'
 
 export default function AppUsage({ app, project }: { app: Service; project: Project }) {
   return (
-    <div className="flex flex-col gap-4">
+    // Room below, so that the notice with "Undo" never covers the last button.
+    <div className="flex flex-col gap-4 pb-20">
       <ServiceUsage service={app} />
       <DiskSpace app={app} project={project} />
     </div>

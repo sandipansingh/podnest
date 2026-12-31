@@ -23,7 +23,7 @@ test('a person chooses what happens when an app fills the disk', async ({ page, 
 
   await page.goto(`${podnest.url}/projects/${project.id}/apps/${app.id}/usage`)
   const box = page.getByRole('region', { name: 'Disk space' })
-  await expect(box.getByText('The disk space of this app is not measured')).toBeVisible()
+  await expect(box.getByText('Podnest does not count the files of this app')).toBeVisible()
   await box.getByRole('button', { name: 'Measure disk space' }).click()
   await expect(box.getByText('The first numbers come in a few minutes')).toBeVisible()
   expect(await saved()).toEqual({ alert_mb: null, stop_app: false })

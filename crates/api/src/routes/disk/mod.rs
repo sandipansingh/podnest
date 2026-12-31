@@ -44,7 +44,7 @@ pub struct DiskSpace {
 pub struct MeasuredSpace {
     pub at: i64,
     pub total_bytes: u64,
-    /// What the app wrote outside of its volumes. The next deploy removes it
+    /// What all versions of the app that are still on the server wrote outside of its volumes
     pub container_bytes: u64,
     pub volumes: Vec<VolumeSpace>,
 }
