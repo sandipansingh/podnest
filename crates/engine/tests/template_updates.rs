@@ -191,7 +191,9 @@ fn a_broken_update_goes_back_with_its_data() {
         // It changes the data, adds a volume, answers, and only then falls over.
         let script = format!("{WORKS}; echo x > /more/x; {FALLS_OVER}");
         blog.update(&self::blog("2", &script, "'data:/data', 'more:/more'")).await;
+        world.wants_messages().await;
         world.finish().await;
+        assert_eq!(world.told_of_failures().await.len(), 1);
         let failed = blog.last().await;
         assert_eq!(failed.state, DeployState::Failed);
         assert!(failed.reason.is_some());

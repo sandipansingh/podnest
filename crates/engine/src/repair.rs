@@ -304,6 +304,7 @@ async fn give_up(engine: &Engine, server_id: &str) -> Result<Vec<String>> {
             continue;
         }
         failed.push(row.id.clone());
+        deploy::alert::failed(engine, &tx, &row).await?;
         let step = row.state;
         let mut row = row.into_active_model();
         row.state = Set(DeployState::Failed);
