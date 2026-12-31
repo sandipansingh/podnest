@@ -1,6 +1,7 @@
 //! Stops, starts and restarts the live version of an app, after a person asked for it.
 
 use podnest_actions::areas::{
+    backups::refuse_while_going_back,
     deploys::{POWER, is_stopped},
     services::Found,
 };
@@ -45,6 +46,8 @@ async fn follow(engine: &Engine, service_id: &str, restart: bool) -> Result<()> 
     if stopped {
         return server_moves::follow(engine, service_id).await;
     }
+    // The way back starts the right version by itself.
+    refuse_while_going_back(db, service_id).await?;
     let woken = rollback::wake(engine, &live, "start").await;
     // Also if it does not answer: it is live, and repair goes on trying.
     engine.apply_routes(server).await?;

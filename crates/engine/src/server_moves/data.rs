@@ -142,10 +142,12 @@ pub(super) async fn run(
         // It can be there although saving it failed, if the database could not answer any more.
         let is_there = this.end_failed().await;
         this._taken = None;
-        if is_there {
-            return super::apply_routes(engine, &[to, &from]).await;
+        match is_there {
+            Some(true) => return super::apply_routes(engine, &[to, &from]).await,
+            Some(false) => this.bring_back().await,
+            // It must never run on both. The repair starts it where it belongs, within a minute.
+            None => return Err(error),
         }
-        this.bring_back().await;
         return Err(explain(error, "It is on its old server again, with all its data."));
     }
     super::apply_routes(engine, &[to, &from]).await
@@ -411,8 +413,9 @@ impl Move<'_> {
         tx.commit().await
     }
 
-    /// Returns whether it is on the new server after all. If this fails, `end_old` does it later.
-    async fn end_failed(&self) -> bool {
+    /// Returns whether it is on the new server after all, if anybody knows. What is not cleaned up
+    /// here, `end_old` removes later.
+    async fn end_failed(&self) -> Option<bool> {
         let result = async {
             let here = self.engine.host(&self.found.service.server_id).await?;
             for volume in &self.volumes {
@@ -423,10 +426,10 @@ impl Move<'_> {
         if let Err(error) = result.await {
             tracing::warn!("a helper of the move of {} is still there: {error}", self.id());
         }
-        clean_up(self.engine, self.id(), self.to).await.unwrap_or_else(|error| {
+        if let Err(error) = clean_up(self.engine, self.id(), self.to).await {
             tracing::warn!("{} is not cleaned up on {} yet: {error}", self.id(), self.to);
-            false
-        })
+        }
+        super::is_on(self.engine, self.id(), self.to).await.ok()
     }
 
     /// If this fails, the repair does it within a minute.

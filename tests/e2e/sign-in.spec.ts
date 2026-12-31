@@ -24,22 +24,27 @@ async function account(page: Page, podnest: Podnest) {
 
 /** Switches two-factor codes on, and gives the key and the recovery codes. */
 async function switchOn(page: Page) {
-  const part = region(page, 'Two-factor codes')
+  const part = region(page, 'How you sign in')
   await part.getByRole('button', { name: 'Switch on' }).click()
-  await expect(part.getByRole('img', { name: /QR code/ })).toBeVisible()
-  const key = await part.locator('code').innerText()
-  await part.getByLabel('Code', { exact: true }).fill('000000')
-  await part.getByRole('button', { name: 'Switch on' }).click()
-  await expect(part.locator('.text-failed')).toBeVisible()
-  await part.getByLabel('Code', { exact: true }).fill(codeOf(key))
-  await part.getByRole('button', { name: 'Switch on' }).click()
+  const form = page.getByRole('dialog', { name: 'Switch two-factor codes on' })
+  await expect(form.getByRole('img', { name: /QR code/ })).toBeVisible()
+  const key = await form.locator('code').innerText()
+  await form.getByLabel('Code', { exact: true }).fill('000000')
+  await form.getByRole('button', { name: 'Switch on' }).click()
+  await expect(form.locator('.text-failed')).toBeVisible()
+  await form.getByLabel('Code', { exact: true }).fill(codeOf(key))
+  await form.getByRole('button', { name: 'Switch on' }).click()
   const codes = region(page, 'Your recovery codes')
   await expect(codes.getByRole('listitem')).toHaveCount(10)
   const recovery = await codes.getByRole('listitem').allInnerTexts()
+  // They are shown only once, so nothing but the button closes them.
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await expect(codes).toBeVisible()
   await codes.getByRole('button', { name: 'I saved it' }).click()
   await expect(codes).toHaveCount(0)
   await expect(page.locator('body')).not.toContainText(recovery[0]!)
-  await expect(part.getByText('They are on.')).toBeVisible()
+  await expect(part.getByText('On', { exact: true })).toBeVisible()
   return { key, recovery }
 }
 
@@ -48,15 +53,17 @@ const signOut = (page: Page) =>
 
 test('the password is changed', async ({ page, podnest }) => {
   await account(page, podnest)
-  const part = region(page, 'Password')
-  await part.getByLabel('Current password').fill('not my password')
-  await part.getByLabel('New password').fill('another long password')
+  const part = region(page, 'How you sign in')
   await part.getByRole('button', { name: 'Change password' }).click()
-  await expect(part.getByText('This is not your current password.')).toBeVisible()
-  await part.getByLabel('Current password').fill(owner.password)
-  await part.getByRole('button', { name: 'Change password' }).click()
+  const form = page.getByRole('dialog')
+  await form.getByLabel('Current password').fill('not my password')
+  await form.getByLabel('New password').fill('another long password')
+  await form.getByRole('button', { name: 'Save new password' }).click()
+  await expect(form.getByText('This is not your current password.')).toBeVisible()
+  await form.getByLabel('Current password').fill(owner.password)
+  await form.getByRole('button', { name: 'Save new password' }).click()
   await expect(part.getByText('Your password was changed.')).toBeVisible()
-  await expect(part.getByLabel('New password')).toHaveValue('')
+  await expect(form).toHaveCount(0)
 
   await signOut(page)
   await signIn(page)
@@ -85,7 +92,7 @@ test('two-factor codes are switched on, asked for, and switched off', async ({ p
   await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
 
   await page.getByRole('link', { name: 'Your account' }).click()
-  const part = region(page, 'Two-factor codes')
+  const part = region(page, 'How you sign in')
   await part.getByRole('button', { name: 'Make new recovery codes' }).click()
   await page.getByRole('button', { name: 'Make new codes' }).click()
   const codes = region(page, 'Your recovery codes')
@@ -94,7 +101,7 @@ test('two-factor codes are switched on, asked for, and switched off', async ({ p
   await codes.getByRole('button', { name: 'I saved it' }).click()
   await part.getByRole('button', { name: 'Switch off' }).click()
   await page.getByRole('button', { name: 'Switch off codes' }).click()
-  await expect(part.getByText('They are off.')).toBeVisible()
+  await expect(part.getByText('Off', { exact: true })).toBeVisible()
 })
 
 test('after a while a change asks to sign in again, and then goes on', async ({
@@ -108,7 +115,7 @@ test('after a while a change asks to sign in again, and then goes on', async ({
     const error = { code: 'sign_in_again', message: 'Please sign in again first.' }
     await route.fulfill({ status: 403, json: { error } })
   })
-  const part = region(page, 'Two-factor codes')
+  const part = region(page, 'How you sign in')
   await part.getByRole('button', { name: 'Switch on' }).click()
   const dialog = page.getByRole('dialog', { name: 'Show that it is you' })
   await dialog.getByRole('button', { name: 'Cancel' }).click()
@@ -135,10 +142,10 @@ test('someone signs out another browser', async ({ page, podnest, browser }) => 
 
   await page.reload()
   const part = region(page, 'Where you are signed in')
-  await expect(part.getByRole('listitem')).toHaveCount(2)
-  await expect(part.getByText('this browser')).toHaveCount(1)
+  await expect(part.getByRole('row')).toHaveCount(3)
+  await expect(part.getByText('This browser')).toHaveCount(1)
   await part.getByRole('button', { name: 'Sign out Chrome on Linux' }).click()
-  await expect(part.getByRole('listitem')).toHaveCount(1)
+  await expect(part.getByRole('row')).toHaveCount(2)
   await other.reload()
   await expect(other.getByRole('heading', { name: 'Sign in' })).toBeVisible()
   await other.close()
@@ -262,7 +269,7 @@ test.describe('passkeys', () => {
     await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
 
     await page.getByRole('link', { name: 'Your account' }).click()
-    await expect(part.getByRole('listitem')).toContainText('Last used on')
+    await expect(part.getByRole('listitem')).toContainText('Last used just now')
     await part.getByRole('button', { name: 'Remove My laptop' }).click()
     await page.getByRole('button', { name: 'Remove passkey' }).click()
     await expect(part.getByText('You have no passkeys yet.')).toBeVisible()
@@ -276,7 +283,7 @@ test.describe('passkeys', () => {
 test('the account page works on a phone', async ({ page, podnest }) => {
   await account(page, podnest)
   await page.setViewportSize({ width: 360, height: 740 })
-  await region(page, 'Two-factor codes').getByRole('button', { name: 'Switch on' }).click()
+  await region(page, 'How you sign in').getByRole('button', { name: 'Switch on' }).click()
   await expect(page.getByRole('img', { name: /QR code/ })).toBeVisible()
   const wide = await page.evaluate(() => document.documentElement.scrollWidth)
   expect(wide).toBeLessThanOrEqual(360)

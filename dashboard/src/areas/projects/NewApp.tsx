@@ -7,6 +7,7 @@ import type { Connection, Environment, Project, SourceSpec } from '../../api/sch
 import { Button, Empty, Field, Load, Panel, Problem, Screen } from '../../ui'
 import { Check, Select, TextArea } from '../../ui/fields'
 import { AppFields, GitFields, SETTINGS } from './AppFields'
+import { BuildPlace } from './BuildPlace'
 import { type Created, createApp, type Plan } from './create'
 import { useEnvironments, useRefresh } from './data'
 import { readEnvFile } from './env-file'
@@ -29,7 +30,17 @@ export default function NewApp() {
               { to: `/projects/${inside.id}`, title: inside.name },
             ]}
           />
-          <Screen title="New app">
+          <Screen
+            title="New app"
+            about={
+              <>
+                Several services in one file?{' '}
+                <Link to={`/compose/new/${inside.id}`} className="underline">
+                  Make a Compose project
+                </Link>
+              </>
+            }
+          >
             <Load query={environments}>
               {(all) => {
                 const place = { team_id: inside.team_id, project_id: inside.id }
@@ -233,6 +244,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
               </option>
             ))}
           </datalist>
+          {connection?.provider === 'github' && <BuildPlace error={create.error} />}
         </>
       )}
 

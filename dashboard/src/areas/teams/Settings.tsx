@@ -3,10 +3,11 @@ import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { ApiError, api } from '../../api/client'
 import type { Team } from '../../api/schema'
-import { Button, Empty, Field, Problem } from '../../ui'
+import { Button, Empty, Field, Panel, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { closeUndo } from '../../ui/undo'
 import { useRefresh } from '../projects/data'
+import { List, Row } from '../../ui/Table'
 import { Section } from './parts'
 
 export default function Settings({ team }: { team: Team }) {
@@ -16,8 +17,16 @@ export default function Settings({ team }: { team: Team }) {
   if (!mayChange && !mayDelete) return <Empty>Only an Owner of this team can change it.</Empty>
   return (
     <>
-      {mayChange && <Rename key={team.name} team={team} />}
-      {mayChange && <LogoForm team={team} />}
+      {mayChange && (
+        <Section title="How the team looks">
+          <Panel>
+            <div className="grid items-start gap-x-12 gap-y-6 lg:grid-cols-2">
+              <Rename key={team.name} team={team} />
+              <LogoForm team={team} />
+            </div>
+          </Panel>
+        </Section>
+      )}
       {mayDelete && <Delete team={team} />}
     </>
   )
@@ -42,7 +51,7 @@ function Rename({ team }: { team: Team }) {
   const change = useChange(team, 'The team was renamed.')
   return (
     <form
-      className="flex max-w-sm flex-col gap-4"
+      className="flex max-w-[30rem] flex-col gap-4"
       onSubmit={(event) => {
         event.preventDefault()
         change.save({ name: String(new FormData(event.currentTarget).get('name')) })
@@ -50,7 +59,7 @@ function Rename({ team }: { team: Team }) {
     >
       <Field label="Name" name="name" required defaultValue={team.name} error={change.error} />
       <Problem error={change.error} fields={['name']} />
-      <Button type="submit" className="self-start" disabled={change.isPending}>
+      <Button type="submit" look="plain" className="self-start" disabled={change.isPending}>
         Save
       </Button>
     </form>
@@ -85,20 +94,21 @@ function LogoForm({ team }: { team: Team }) {
     }
   }
   return (
-    <Section title="Logo">
+    <div className="flex max-w-[30rem] flex-col gap-4">
       {team.logo && (
         <img src={team.logo} alt={`Logo of ${team.name}`} className="h-12 self-start" />
       )}
       <Field
         // A new field after each change, so that the same file can be chosen again.
         key={team.logo}
-        label="Picture"
+        label="Logo"
         name="logo"
         type="file"
         accept="image/png,image/jpeg,image/webp"
         hint="PNG, JPEG or WebP, up to 150 KB. It is shown beside the team's name."
         disabled={change.isPending}
         error={wrong ?? change.error}
+        className="text-muted file:mr-3 file:h-9 file:cursor-pointer file:rounded-md file:border file:border-line-strong/70 file:bg-raised file:px-3 file:font-medium file:text-text"
         onChange={(event) => choose(event.target.files?.[0])}
       />
       <Problem error={wrong ?? change.error} fields={['logo']} />
@@ -112,7 +122,7 @@ function LogoForm({ team }: { team: Team }) {
           Remove logo
         </Button>
       )}
-    </Section>
+    </div>
   )
 }
 
@@ -130,12 +140,16 @@ function Delete({ team }: { team: Team }) {
   })
   return (
     <Section title="Delete this team">
-      <p className="text-muted">
-        Only an empty team can be deleted: no projects, also not in the bin, and no servers.
-      </p>
-      <Button look="plain" className="self-start" onClick={() => setAsking(true)}>
-        Delete team
-      </Button>
+      <List>
+        <Row
+          title={team.name}
+          about="Only an empty team can be deleted: no projects, also not in the bin, and no servers."
+        >
+          <Button look="plain" onClick={() => setAsking(true)}>
+            Delete team
+          </Button>
+        </Row>
+      </List>
       {asking && (
         <Confirm
           title={`Delete the team ${team.name} for good?`}

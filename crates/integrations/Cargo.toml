@@ -40,7 +40,7 @@ openidconnect = { version = "4", default-features = false }
 percent-encoding = "2"
 podnest-core = { path = "../core" }
 quick-xml = { version = "0.43", features = ["serialize"] }
-reqwest = { version = "0.13", features = ["json", "query", "stream"] }
+reqwest = { version = "0.13", features = ["form", "json", "query", "stream"] }
 russh = { version = "0.67", default-features = false, features = [
     "aws-lc-rs",
     "cipher-aes-ctr",

@@ -42,12 +42,12 @@
     {
       "name": "INFLUXDB_ORG",
       "make": "input",
-      "value": "coolify"
+      "value": "podnest"
     },
     {
       "name": "INFLUXDB_BUCKET",
       "make": "input",
-      "value": "coolify"
+      "value": "podnest"
     },
     {
       "name": "SERVICE_PASSWORD_INFLUXDBTOKEN",
@@ -67,5 +67,6 @@
   "also": {
     "collection": "dokploy",
     "path": "blueprints/influxdb"
-  }
+  },
+  "fixed": true
 }

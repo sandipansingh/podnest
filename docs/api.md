@@ -51,15 +51,16 @@ saved and deleted with `?path=`.
 | Audit and undo | `GET /audit-events` · `GET /audit-events/export` · `GET /audit-events/check` · `POST /audit-events/{id}/undo` · `GET /bin` · `POST /bin/{id}/restore` |
 | Plans | `GET /plans` (`?state=waiting`) · `GET /plans/{id}` · `POST /plans/{id}/approve` · `POST /plans/{id}/reject` · `POST /plans/{id}/reveal` |
 | Projects | CRUD `/projects` · `GET /projects/{id}/map` · `POST /projects/{id}/duplicate`, also for `/environments` and `/services` · `POST /services/{id}/change-environment` · `GET /projects/{id}/export?format=podnest or compose` · `POST /projects/import` · CRUD `/environments` · CRUD `/tags` · `GET` and `PUT /services/{id}/tags` |
-| Services | CRUD `/services` · `POST /services/{id}/restart`, `/stop`, `/start` (`stopped` in the service tells whether a person stopped it), `/move` · `GET /services/{id}/logs` (live) · `GET /services/{id}/usage` · `/services/{id}/terminal` · `GET /services/{id}/requests` · `GET /services/{id}/visitors` |
+| Services | CRUD `/services` · `POST /services/{id}/restart`, `/stop`, `/start` (`stopped` in the service tells whether a person stopped it), `/move` · `GET /services/{id}/logs` (live) · `GET /services/{id}/usage` · `GET /services/{id}/containers` · `GET /services/{id}/terminal` (WebSocket) · `GET /services/{id}/requests` · `GET /services/{id}/visitors` |
 | Compose projects | `POST /compose` · `PATCH` and `DELETE /compose/{id}` · `POST /compose/{id}/show` (the pasted file, written to the audit log) · `GET /compose/{id}/services` (the state of each container) · `GET /services/{id}/logs?service=web` (`web` is the name in the file) · everything else as for other services |
-| Settings of a service | CRUD `/services/{id}/env-vars` · `/domains` · `/volumes` · `/crons` (also `/servers/{id}/crons`, with `POST …/{item}/run` and `GET …/{item}/runs`) · `/deploy-hooks` · `/files` · `GET` and `PUT /services/{id}/login-gate` and `/request-logs` · `GET` and `PUT /services/{id}/log-targets` · `GET` and `PATCH /services/{id}/site-rules` |
+| Settings of a service | CRUD `/services/{id}/env-vars` · `/domains` · `/volumes` · `/crons` (also `/servers/{id}/crons`, with `POST …/{item}/run` and `GET …/{item}/runs`) · `/deploy-hooks` · `GET` `POST` `DELETE /services/{id}/files` · `GET /services/{id}/files/content` · `GET` and `PUT /services/{id}/login-gate` and `/request-logs` · `GET` and `PUT /services/{id}/log-targets` · `GET` and `PATCH /services/{id}/site-rules` |
+| Own certificates of a team | CRUD `/certificates`. A domain uses one through its `certificate_id` |
 | Deploys | `GET /deploys` · `POST /services/{id}/deploys` · `GET /deploys/{id}` · `GET /deploys/{id}/logs` (live) · `POST /deploys/{id}/cancel` · `POST /deploys/{id}/rollback` · `POST /services/{id}/resume` · `POST /services/{id}/upload` |
 | Previews | `GET /services/{id}/previews` · `GET` `PATCH /services/{id}/previews/settings` · `POST /previews/{id}/approve` · `POST /previews/{id}/close` |
 | Databases | `POST /databases/{id}/password` · `POST /databases/{id}/public-access` · `GET /databases/{id}/connection` |
 | Backups | CRUD `/backup-stores` · CRUD `/backup-plans` · `GET /backups` · `POST /backups` · `POST /backups/{id}/restore` · `POST /backups/{id}/verify` |
 | Templates | `GET /templates` · `GET /templates/{slug}` · `POST /templates/{slug}/install` · `POST /services/{id}/update` |
-| Git and connections | CRUD `/connections` · `GET /connections/{id}/repos` · `GET /connections/{id}/branches?repo=` · `GET /git/github/new` · `POST /git/github/finish` · `GET /providers` |
+| Git and connections | CRUD `/connections` · `GET /connections/{id}/repos` · `GET /connections/{id}/branches?repo=` · `GET /services/{id}/github-workflow` · `GET /git/build-place` · `GET /git/github/new` · `POST /git/github/finish` · `GET /providers` |
 | Servers | CRUD `/servers` · `POST /servers/{id}/check` · `POST /servers/{id}/trust-new-key` · `POST /servers/create-in-cloud` · `GET /servers/{id}/usage` · `/containers` · `/images` · `/terminal` · `GET /servers/{id}/safety` · `POST /servers/{id}/safety/look` · `/changes` · `GET /servers/{id}/safety/images` · `POST /servers/{id}/safety/images/scan` |
 | Notifications | CRUD `/notification-targets` · `POST /notification-targets/{id}/test` · `GET /alerts` |
 | Import | `POST /imports/dokploy` · `POST /imports/coolify` · `GET /imports/{id}` |
@@ -69,7 +70,8 @@ saved and deleted with `?path=`.
 form by itself. Adding an integration needs no dashboard work.
 
 **From outside, checked by their own signature or token:** `POST /hooks/github`,
-`POST /hooks/git/{connection}`, `POST /hooks/deploy/{token}`, `POST /hooks/build/{deploy}`.
+`POST /hooks/git/{connection}`, `POST /hooks/deploy/{token}`, `POST /hooks/build/{deploy}`, with
+`/start` and `/failed` below it.
 
 **For the login gate:** Caddy asks `GET /gate/check` before each request to a gated app. The visitor's
 browser goes through `GET /gate/start` at the dashboard and `GET /gate/enter` at the app.

@@ -10,7 +10,6 @@ use std::collections::{BTreeMap, HashSet};
 use axum::{
     Json,
     extract::{Path, State},
-    http::Method,
 };
 use podnest_actions::{
     Ref, Target,
@@ -43,7 +42,7 @@ use utoipa_axum::routes;
 use crate::{
     Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, Places, PlanOnly, Query,
     Routes,
-    later::{self, Id},
+    later::Id,
     list::{Order, PageQuery},
     routes::databases::{self, DatabaseChoice, DatabaseOverview, MadeService},
 };
@@ -143,23 +142,7 @@ pub struct EditEnvVar {
     pub build_time: Option<bool>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct FileEntry {
-    pub path: String,
-    pub folder: bool,
-    pub size_bytes: i64,
-    pub changed_at: Option<i64>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct NewFile {
-    pub path: String,
-    pub content_base64: String,
-}
-
 pub fn routes() -> Routes {
-    let base = "/services/{id}";
-    let at = |end: &str| format!("{base}{end}");
     volumes::add(Routes::new())
         .read(routes!(list))
         .read(routes!(read))
@@ -172,7 +155,6 @@ pub fn routes() -> Routes {
         .change::<RestartDatabase>(routes!(restart))
         .change::<StopDatabase>(routes!(stop))
         .change::<StartDatabase>(routes!(start))
-        .planned([later::read::<serde_json::Value>(&at("/terminal"), "A terminal, as a WebSocket")])
         .read(routes!(list_env_vars))
         .read(routes!(read_env_var))
         .change::<CreateEnvVar>(routes!(create_env_var))
@@ -183,11 +165,6 @@ pub fn routes() -> Routes {
         .change::<CreateDomain>(routes!(domains::create))
         .change::<ChangeDomain>(routes!(domains::change))
         .change::<DeleteDomain>(routes!(domains::delete))
-        .planned([
-            later::list::<FileEntry>(&at("/files"), "Files in a folder of the service"),
-            later::change::<NewFile, Id>(Method::POST, &at("/files"), "Upload a file"),
-            later::act::<Id>(Method::DELETE, &at("/files"), "Delete a file"),
-        ])
 }
 
 impl Service {

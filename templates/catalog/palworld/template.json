@@ -1,7 +1,7 @@
 {
   "slug": "palworld",
   "name": "Palworld",
-  "description": "A Palworld dedicated server in Docker: host a persistent multiplayer world for up to 32 players, with automatic game updates on boot, scheduled backups, RCON and a REST API for administration. Self-host it with Dokploy using the thijsvanloef palworld-server-docker image.",
+  "description": "A Palworld dedicated server in Docker: host a persistent multiplayer world for up to 32 players, with automatic game updates on boot, scheduled backups, RCON and a REST API for administration.",
   "category": "gaming",
   "tags": [
     "gaming",
@@ -27,7 +27,7 @@
     },
     {
       "name": "server_name",
-      "value": "Palworld Dokploy"
+      "value": "Palworld"
     },
     {
       "name": "admin_password",
@@ -64,5 +64,6 @@
   "also": {
     "collection": "coolify",
     "path": "templates/compose/palworld.yaml"
-  }
+  },
+  "fixed": true
 }

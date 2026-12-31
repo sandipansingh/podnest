@@ -11,7 +11,7 @@
     "newsletter",
     "self-hosted"
   ],
-  "docs": "https://reloop.sh/docs/self-host/dokploy",
+  "docs": "https://reloop.sh/docs/self-host",
   "version": "2026.10.06",
   "source": {
     "collection": "dokploy",
@@ -252,5 +252,6 @@
       "path": "Caddyfile",
       "content": "{\n\tauto_https off\n\tservers {\n\t\ttrusted_proxies static private_ranges\n\t}\n}\n\nhttp:// {\n\tencode zstd gzip\n\n\thandle /dashboard* {\n\t\treverse_proxy dashboard:3000\n\t}\n\thandle /docs* {\n\t\tredir https://reloop.sh{uri} 302\n\t}\n\thandle /preferences* {\n\t\treverse_proxy links:3005\n\t}\n\thandle /redirect* {\n\t\treverse_proxy links:3005\n\t}\n\n\thandle /api/auth* {\n\t\treverse_proxy auth:8000\n\t}\n\thandle /api/domain* {\n\t\treverse_proxy domain:8011\n\t}\n\thandle /api/api-key* {\n\t\treverse_proxy api-key:8012\n\t}\n\thandle /api/webhook* {\n\t\treverse_proxy webhook:8013\n\t}\n\thandle /api/contacts* {\n\t\treverse_proxy contacts:8014\n\t}\n\thandle /api/mail* {\n\t\treverse_proxy mail:8015\n\t}\n\thandle /api/logs* {\n\t\treverse_proxy logs:8016\n\t}\n\thandle /api/workflow* {\n\t\treverse_proxy workflow:8017\n\t}\n\thandle /api/upload* {\n\t\treverse_proxy upload:8018\n\t}\n\thandle /api/template* {\n\t\treverse_proxy template:8019\n\t}\n\thandle /api/campaigns* {\n\t\treverse_proxy campaigns:8027\n\t}\n\thandle /api/inbox* {\n\t\treverse_proxy inbox:8028\n\t}\n\thandle /api/email* {\n\t\treverse_proxy email:8022\n\t}\n\n\t@removed path /api/credits* /api/tool* /api/admin*\n\thandle @removed {\n\t\trespond 404\n\t}\n\n\thandle {\n\t\tredir /* /dashboard 302\n\t}\n}\n"
     }
-  ]
+  ],
+  "fixed": true
 }

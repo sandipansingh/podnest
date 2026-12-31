@@ -16,6 +16,7 @@ use serde_json::json;
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
+        backups::refuse_while_going_back,
         deploys::{RUNNING, is_stopped, switch_group},
         servers::{OFFLINE, WAITING},
         services::Found,
@@ -136,6 +137,7 @@ impl Action for MoveService {
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let Found { service, place } = Found::find_active(&**tx, &self.id).await?;
         let is_app = service.kind == ServiceKind::App;
+        refuse_while_going_back(&**tx, &service.id).await?;
         if self.old_server_hours > 168 {
             return Err(Error::invalid("old_server_hours", "It may be at most 168, a week."));
         }

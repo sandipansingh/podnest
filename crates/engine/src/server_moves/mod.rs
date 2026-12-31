@@ -121,13 +121,23 @@ async fn check_two_machines(engine: &Engine, found: &Found, to: &str) -> Result<
         command: Some(["sleep", "600"].map(String::from).into()),
         environment_id: found.service.environment_id.clone(),
         memory_mb: 32,
+        // So that it goes with the service, if engine stops before it is removed.
+        labels: [(deploy::SERVICE.to_owned(), found.service.id.clone())].into(),
         extras: Extras { init: true, ..Extras::default() },
         ..ContainerSpec::default()
     };
     here.pull_image(HELPER_IMAGE).await?;
     network::ensure(&engine.cx.db, &*here, &mark.environment_id).await?;
-    here.start(&mark).await?;
-    let seen = there.state(&mark.name).await;
+    for old in here.list().await? {
+        let mine = old.labels.get(deploy::SERVICE) == Some(&found.service.id);
+        if mine && old.name.starts_with("which-") {
+            here.remove(&old.id).await?;
+        }
+    }
+    let seen = match here.start(&mark).await {
+        Ok(_) => there.state(&mark.name).await,
+        Err(error) => Err(error),
+    };
     here.remove(&mark.name).await?;
     if seen?.is_some() {
         return Err(Error::conflict("Both servers are the same machine, added twice."));
