@@ -232,6 +232,27 @@ fn a_project_goes_live_changes_and_goes_back() {
 }
 
 #[test]
+fn the_first_version_of_a_person_goes_live_although_deploys_are_paused() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, "shop", shop("version one")).await;
+        world.pause(&shop.id).await;
+        let zero = world.pushed(&shop.id).await;
+        assert_eq!(zero.state, DeployState::Ready, "{:?}", zero.reason);
+        assert_eq!(shop.live().await, None, "nobody asked for it");
+        let first = shop.works().await;
+        assert_eq!(shop.live().await.as_ref(), Some(&first.id));
+        assert_eq!(shop.visit("/").await, ok("version one"));
+
+        let files = [("index.html".to_owned(), Secret::from("version two"))].into();
+        shop.change(|change| change.files = Some(files)).await;
+        assert_eq!(shop.deploy().await.state, DeployState::Ready);
+        assert_eq!(shop.live().await, Some(first.id));
+        assert_eq!(shop.visit("/").await, ok("version one"));
+    });
+}
+
+#[test]
 fn a_broken_version_changes_nothing() {
     run(async {
         let world = World::new().await;
@@ -243,9 +264,13 @@ fn a_broken_version_changes_nothing() {
         // Found out before the old version is touched.
         let missing = site("two").replace("busybox:1.37", "busybox:not-there");
         shop.change(|change| change.compose = Some(missing.into())).await;
+        world.wants_messages().await;
         let failed = shop.deploy().await;
         assert_eq!(failed.state, DeployState::Failed);
         assert!(failed.reason.unwrap().contains("busybox:not-there"));
+        let told = world.told_of_failures().await;
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0]["title"], "shop did not deploy");
         assert_eq!(shop.docker_id("web"), before);
 
         let cases = [

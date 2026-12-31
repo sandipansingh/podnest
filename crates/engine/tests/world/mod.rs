@@ -31,11 +31,14 @@ use podnest_actions::{
     run as act,
     testing::Team,
 };
-use podnest_core::{Config, Secret, new_id};
+use podnest_core::{Clock, Config, Secret, SystemClock, new_id};
 use podnest_db::{
     Db,
-    entities::{build_logs, deploys, domains, env_vars, environments, jobs, services},
-    kinds::{JobState, ScopeType, ServiceKind, SourceKind},
+    entities::{
+        build_logs, deploys, domains, env_vars, environments, jobs, notification_targets,
+        request_logs, services,
+    },
+    kinds::{DeployTrigger, JobState, ScopeType, ServiceKind, SourceKind},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
     values::Json,
 };
@@ -353,6 +356,42 @@ impl World {
         services::Entity::find_by_id(id).one(self.cx.db.read()).await.unwrap().unwrap()
     }
 
+    /// From now on, the team has a place for messages. Nobody answers there.
+    pub async fn wants_messages(&self) {
+        let id = new_id("ntt");
+        let settings = json!({ "url": "http://127.0.0.1:9" }).to_string();
+        let sealed =
+            self.cx.secrets.seal(settings.as_bytes(), &format!("notification_targets:{id}"));
+        let tx = self.cx.db.begin_write().await.unwrap();
+        notification_targets::Entity::insert(notification_targets::ActiveModel {
+            id: Set(id),
+            team_id: Set(self.team.id.clone()),
+            provider: Set("webhook".into()),
+            name: Set("Hook".into()),
+            settings_sealed: Set(sealed.unwrap().into()),
+            events: Set(Json(json!(["*"]))),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// The messages about deploys that failed, the oldest first. Each counts once, however often it
+    /// was tried.
+    pub async fn told_of_failures(&self) -> Vec<Value> {
+        self.told_of("deploy.failed").await
+    }
+
+    pub async fn told_of(&self, event: &str) -> Vec<Value> {
+        let jobs = jobs::Entity::find().order_by_asc(jobs::Column::Id);
+        let jobs = jobs.all(self.cx.db.read()).await.unwrap().into_iter().map(|job| job.payload.0);
+        jobs.filter(|job| job["handler"] == "notify" && job["failed_tries"] == 0)
+            .map(|job| job["notice"].clone())
+            .filter(|notice| notice["event"] == event)
+            .collect()
+    }
+
     pub async fn log(&self, deploy_id: &str) -> Vec<String> {
         build_logs::Entity::find()
             .filter(build_logs::Column::DeployId.eq(deploy_id))
@@ -363,6 +402,55 @@ impl World {
             .into_iter()
             .map(|row| row.line)
             .collect()
+    }
+
+    /// Deploys the newest commit as a push does.
+    pub async fn pushed(&self, service_id: &str) -> deploys::Model {
+        self.remember_images(service_id);
+        let mut action = CreateDeploy::new(service_id, None);
+        action.trigger = DeployTrigger::Push;
+        let id = self.act(action).await.id;
+        self.finish().await;
+        self.deploy(&id).await
+    }
+
+    /// Automatic deploys are paused from now on. Before the first deploy it is like an import.
+    pub async fn pause(&self, service_id: &str) {
+        let tx = self.cx.db.begin_write().await.unwrap();
+        services::Entity::update_many()
+            .set(services::ActiveModel {
+                auto_deploy_paused_at: Set(Some(self.cx.clock.now_ms())),
+                ..Default::default()
+            })
+            .filter(services::Column::Id.eq(service_id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// The time in the tests stands still, but Caddy writes the real one into the request log.
+    pub fn catch_up(&self) {
+        let behind = SystemClock.now_ms() - self.cx.clock.now_ms();
+        self.team.clock.advance(Duration::from_millis(behind.max(0) as u64));
+    }
+
+    /// Requests in the last minute, as the request log has them. So many of 100 are broken.
+    pub async fn requests(&self, deploy: &deploys::Model, broken: i64) {
+        let rows = (0..100).map(|number| request_logs::ActiveModel {
+            id: Set(new_id("req")),
+            service_id: Set(deploy.service_id.clone()),
+            deploy_id: Set(Some(deploy.id.clone())),
+            at: Set(self.cx.clock.now_ms() - number * 600),
+            method: Set("GET".into()),
+            path: Set("/".into()),
+            status: Set(if number * 37 % 100 < broken { 500 } else { 200 }),
+            duration_ms: Set(1),
+            bytes: Set(1),
+            country: Set(None),
+        });
+        let rows = request_logs::Entity::insert_many(rows);
+        rows.exec_without_returning(self.cx.db.usage()).await.unwrap();
     }
 
     /// What a visitor gets, as the status and the text.

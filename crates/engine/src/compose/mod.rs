@@ -23,7 +23,7 @@ use std::{
 
 use podnest_actions::areas::{
     compose::{StackSettings, count_live, count_version},
-    deploys::{DeployEnv, open_env},
+    deploys::{DeployEnv, holds, open_env},
     services::Found,
 };
 use podnest_core::{Error, Result};
@@ -46,7 +46,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Engine,
     deploy::{
-        advance, find, log, stopped,
+        advance, alert, find, log, stopped,
         switch::{self, Who},
         until, values,
     },
@@ -205,7 +205,7 @@ async fn take_over(engine: &Engine, found: &Found, beside: &Beside) {
 
 async fn may_go_live(engine: &Engine, row: &deploys::Model) -> Result<bool> {
     let found = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
-    Ok(found.service.auto_deploy_paused_at.is_none() && is_newer(engine, &found, row).await?)
+    Ok(!holds(&found.service, row) && is_newer(engine, &found, row).await?)
 }
 
 async fn is_newer(engine: &Engine, found: &Found, row: &deploys::Model) -> Result<bool> {
@@ -257,7 +257,7 @@ pub(crate) async fn bring_back(engine: &Engine, service_id: &str) {
 
 /// Goes back to an earlier version, or on to the newest one when automatic deploys are resumed.
 /// If it does not work, the live one comes back.
-pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who) -> Result<()> {
+pub(crate) async fn switch_to(engine: &Engine, row: &deploys::Model, who: Who<'_>) -> Result<()> {
     if row.state != DeployState::Ready {
         return Err(Error::conflict("Only a deploy that was ready can go live again."));
     }
@@ -355,10 +355,14 @@ pub async fn up(engine: &Engine, service_id: &str, version_id: &str) -> Result<(
             change.ready_at = Set(Some(engine.cx.clock.now_ms()));
         }
         let tx = engine.cx.db.begin_write().await?;
-        let now = deploys::Entity::find_by_id(version_id).one(&*tx).await?.map(|row| row.state);
-        if started && now == Some(DeployState::Canceled) {
+        let now = deploys::Entity::find_by_id(version_id).one(&*tx).await?;
+        if started && now.as_ref().is_some_and(|now| now.state == DeployState::Canceled) {
             // A person was faster. What they chose stays.
             return Err(stopped());
+        }
+        if let Some(now) = now.filter(|_| result.is_err()) {
+            // Silent for a version that no job knows: whoever started it tells about it.
+            alert::failed(engine, &tx, &now).await?;
         }
         change.update(&*tx).await?;
         tx.commit().await?;
