@@ -1338,6 +1338,13 @@
               "null"
             ]
           },
+          "proof_record": {
+            "description": "A second record to add, which shows that the name is yours, such as\n`TXT _podnest.shop.com podnest-team=1f…`. Only while it is missing, and only if several\nteams use this Podnest. The domain is removed after 7 days without it",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "redirect_to": {
             "description": "Another domain that visitors are led to",
             "type": [
@@ -4072,6 +4079,13 @@
                 },
                 "problem": {
                   "description": "What is wrong and what helps. Also there if a live domain stops leading here",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "proof_record": {
+                  "description": "A second record to add, which shows that the name is yours, such as\n`TXT _podnest.shop.com podnest-team=1f…`. Only while it is missing, and only if several\nteams use this Podnest. The domain is removed after 7 days without it",
                   "type": [
                     "string",
                     "null"
