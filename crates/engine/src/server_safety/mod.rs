@@ -29,7 +29,8 @@ use russh::keys::{HashAlg, PrivateKey};
 use serde::Deserialize;
 use tokio::time::{Instant, sleep};
 
-pub use images::{SCANNER, Scanner, allow, allow_with, scan_with};
+pub use images::{Holes, SCANNER, Scanner, allow, allow_with, scan_with};
+pub(crate) use images::{leave, turn};
 pub use shell::Shell;
 pub use swarm::let_swarm_in;
 

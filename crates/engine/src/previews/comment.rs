@@ -4,7 +4,7 @@
 
 use podnest_actions::areas::{
     previews::{Details, OF_BRANCH, Wanted, all_details, comment_on, save_comment},
-    services::{Found, SourceSpec},
+    services::{Found, Reach, SourceSpec},
 };
 use podnest_core::{Error, OrInternal, Result};
 use podnest_db::{
@@ -128,6 +128,9 @@ async fn text(
     let name = format!("`{}`", copy.service.name.replace(['`', '\n', '\r'], " ").trim());
     if row.closed_at.is_some() || copy.service.deleted_at.is_some() {
         return Ok(is_there.then(|| format!("The preview of {name} was removed.")));
+    }
+    if Reach::of(&copy.service) != Reach::Public {
+        return Ok(is_there.then(|| format!("The preview of {name} has no address.")));
     }
     let Some(domain) = &engine.config.apps_domain else { return Ok(None) };
     let deploy = deploys::Entity::find()

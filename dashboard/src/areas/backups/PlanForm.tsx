@@ -3,13 +3,32 @@ import { api } from '../../api/client'
 import type { BackupPlan, BackupStore } from '../../api/schema'
 import { Field } from '../../ui'
 import { Select } from '../../ui/fields'
+import { ownZone, zoneNames } from '../../ui/zones'
 import { FormWindow } from '../teams/parts'
-import { PODNEST, type Source, sourceName, useAdvice, useMayCreate, useRefresh } from './data'
-import { Advice, PodnestHint, SourceSelect, StoreSelect } from './parts'
+import {
+  only as onlyPart,
+  PODNEST,
+  type Source,
+  sourceName,
+  useAdvice,
+  useMayCreate,
+  useRefresh,
+} from './data'
+import { Advice, PartSelect, PodnestHint, SourceSelect, StoreSelect } from './parts'
 import { limit, planChanges } from './plan-form'
 import { type Schedule, read, weekdays, write } from './schedule'
 
-const fields = ['service_id', 'store_id', 'schedule', 'time_zone', 'keep_count', 'keep_days']
+const fields = [
+  'service_id',
+  'part',
+  'store_id',
+  'schedule',
+  'time_zone',
+  'keep_count',
+  'keep_days',
+]
+
+const ZONES = zoneNames()
 
 export function PlanForm(props: {
   plan?: BackupPlan
@@ -25,18 +44,18 @@ export function PlanForm(props: {
   const [serviceId, setServiceId] = useState(
     plan ? (plan.service_id ?? PODNEST) : (only ?? may[0])?.id,
   )
+  const [part, setPart] = useState(plan?.part ?? '')
   const [storeId, setStoreId] = useState(plan?.store_id)
   const [schedule, setSchedule] = useState<Schedule>(
     plan ? read(plan.schedule) : { every: 'day', time: '03:00' },
   )
-  const [zone, setZone] = useState(
-    plan?.time_zone ?? new Intl.DateTimeFormat().resolvedOptions().timeZone,
-  )
+  const [zone, setZone] = useState(plan?.time_zone ?? ownZone())
   const [count, setCount] = useState(plan ? String(plan.keep_count ?? '') : '7')
   const [days, setDays] = useState(String(plan?.keep_days ?? ''))
 
   const all = only ? [only] : may
-  const source = sources.get(serviceId ?? '') ?? all.find(({ id }) => id === serviceId)
+  const whole = sources.get(serviceId ?? '') ?? all.find(({ id }) => id === serviceId)
+  const source = whole && onlyPart(whole, part)
   const team = source?.team_id
   const stores = props.stores.filter((store) => !team || store.team_id === team)
   const store = stores.find(({ id }) => id === storeId) ?? stores[0]
@@ -60,7 +79,8 @@ export function PlanForm(props: {
       keep_count: limit(count),
       keep_days: limit(days),
     }
-    if (!plan) return create.mutate({ body: { service_id: serviceId, ...form } })
+    if (!plan)
+      return create.mutate({ body: { service_id: serviceId, ...(part && { part }), ...form } })
     const body = planChanges(plan, form)
     if (Object.keys(body).length === 0) return close()
     change.mutate({ params: { path: { id: plan.id } }, body })
@@ -69,9 +89,7 @@ export function PlanForm(props: {
   return (
     <FormWindow
       title={
-        plan || only
-          ? `Schedule of ${plan ? sourceName(plan.service_id, sources) : only?.name}`
-          : 'New plan'
+        plan || only ? `Schedule of ${plan ? sourceName(plan, sources) : only?.name}` : 'New plan'
       }
       action={plan ? 'Save' : 'Create plan'}
       pending={create.isPending || change.isPending || !store || advice.nothing}
@@ -81,8 +99,17 @@ export function PlanForm(props: {
       close={close}
     >
       {!plan && !only && (
-        <SourceSelect sources={may} value={serviceId ?? ''} error={error} choose={setServiceId} />
+        <SourceSelect
+          sources={may}
+          value={serviceId ?? ''}
+          error={error}
+          choose={(id) => {
+            setServiceId(id)
+            setPart('')
+          }}
+        />
       )}
+      {!plan && <PartSelect source={whole} value={part} error={error} choose={setPart} />}
       <PodnestHint id={serviceId ?? ''} />
       <StoreSelect stores={stores} value={store?.id} error={error} choose={setStoreId} />
       <Advice of={advice} />
@@ -91,18 +118,11 @@ export function PlanForm(props: {
         label="Time zone"
         name="time_zone"
         required
-        list="backup-time-zones"
+        suggestions={ZONES}
         value={zone}
         error={error}
         onChange={(event) => setZone(event.target.value)}
       />
-      <datalist id="backup-time-zones">
-        {['UTC', ...Intl.supportedValuesOf('timeZone')].map((name) => (
-          <option key={name} value={name}>
-            {name}
-          </option>
-        ))}
-      </datalist>
       <div className="grid items-start gap-4 sm:grid-cols-2">
         <Field
           label="How many to keep"

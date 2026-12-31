@@ -266,8 +266,14 @@ async fn a_preview_does_not_get_the_database_of_its_app() {
         shop.hear(&pull(ONE)).await;
         let copy = shop.one().await.2;
         let deploy = shop.act(CreateDeploy::new(&copy.id, None)).await.id;
-        let expected = [("OWN", "value"), (NUMBER, "12")];
-        assert_eq!(shop.env_of(&deploy).await, pairs(&expected));
+        assert_eq!(shop.env_of(&deploy).await, pairs(&[("OWN", "value"), (NUMBER, "12")]));
+
+        // Nor does one of the project come out from behind it, which the app never sees.
+        shop.env(ScopeType::Project, &shop.project, "DATABASE_URL", "hunter2").await;
+        shop.hear(&pull(TWO)).await;
+        let deploy = shop.act(CreateDeploy::new(&copy.id, None)).await.id;
+        let all = pairs(&[("DATABASE_URL", ""), ("OWN", "value"), (NUMBER, "12")]);
+        assert_eq!(shop.env_of(&deploy).await, all);
     })
     .await;
 }

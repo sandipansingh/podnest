@@ -13,8 +13,8 @@ Choose **Servers**, then **Add server**. Give a name, its address, the SSH user 
 other than root needs `sudo` without a password. Either let Podnest make a new key and add it to the
 server, or paste a private key without a password. It is saved encrypted and never shown again.
 
-Podnest checks the server, and installs what it needs. Builds always run on Podnest's own server,
-and the finished image is sent over.
+Podnest checks the server, and installs what it needs. Apps are built on Podnest's own server, and
+the finished image is sent over. A server can also [build apps](/docs/apps/builds/#a-build-server).
 
 If the server's SSH key changes, Podnest refuses to connect until you confirm the new fingerprint.
 

@@ -9,6 +9,8 @@ pub struct Model {
     pub id: String,
     pub plan_id: Option<String>,
     pub service_id: Option<String>,
+    /// The one database inside a Compose project that it holds, by its name in the Compose file.
+    pub part: Option<String>,
     pub store_id: String,
     pub state: BackupState,
     pub size_bytes: Option<i64>,

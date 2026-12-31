@@ -56,9 +56,31 @@ and app, and the dashboard's address. The reason of a failure is not sent.
 
 Podnest can build a [preview of each pull request](/docs/apps/previews/).
 
+## Private submodules
+
+A Git submodule never gets your token or SSH keys by itself, because whoever can push chooses its
+address. To use private ones:
+
+1. Open the app, choose **Settings**, and find **Private submodules from** your connection.
+2. Write the name of each repository on its own line, such as `acme/library`. A submodule inside a
+   submodule needs its own line too.
+3. Save, and deploy.
+
+You need the right to use that connection. In the API, the setting is `submodules`.
+
+- **Whoever can push to the app's repository, or change the app, can read everything in the
+  repositories that you name.**
+- The addresses in `.gitmodules` may start with `https://`, `git@` or `../`. Podnest always fetches
+  with the connection. For Azure DevOps, use the `https://` address or `../`.
+- The code of a fork gets no private submodules, also not in a preview that you approved.
+- A preview that is open keeps the names it started with until its next push. Close it if you take a
+  name away.
+- An app with private submodules is built on your server, not with **Build on GitHub**.
+- Docker Compose projects cannot use private submodules yet.
+
 ## Things to know
 
-- **Git submodules must be public.** They never get your token or SSH keys.
+- **Git submodules must be public**, or named as [private submodules](#private-submodules).
 - Builds never reach a private network.
 - A server that reaches the internet only through a web proxy cannot fetch from Git.
 - For a ready image that needs a login, see [private images](/docs/apps/private-images/).
