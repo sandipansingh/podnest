@@ -136,6 +136,10 @@ pub trait Host: Send + Sync {
     /// Deletes a volume with its data, forever. Only volumes Podnest made are touched, and a missing
     /// one is fine. `Error::Conflict` while a container uses it, even a stopped one.
     async fn remove_volume(&self, name: &str) -> Result<()>;
+    /// The volumes that were made for the checks of backups, by name, with their labels.
+    async fn check_volumes(&self) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
+        Err(Error::NotBuiltYet)
+    }
     /// The names of the volumes Podnest made for an environment.
     async fn volumes(&self, _environment_id: &str) -> Result<Vec<String>> {
         Err(Error::NotBuiltYet)
@@ -148,10 +152,6 @@ pub trait Host: Send + Sync {
     /// taken out of it first. Only a network that Podnest made is touched, and a missing one is fine.
     /// `Error::Conflict` while any other container is in it, even a stopped one.
     async fn remove_network(&self, _environment_id: &str, _caddy: &str) -> Result<()> {
-        Err(Error::NotBuiltYet)
-    }
-    /// The names of the volumes Podnest made, with their labels.
-    async fn all_volumes(&self) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
         Err(Error::NotBuiltYet)
     }
     /// The disk that holds Docker's images and volumes. Fails when Docker does not answer.

@@ -33,8 +33,8 @@ use tokio::sync::OnceCell;
 use tokio_util::io::ReaderStream;
 
 use super::{
-    BoxRead, CHECK, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Health, Host,
-    MANAGED, ServerUsage, beside,
+    BoxRead, CHECK, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Health,
+    Host, MANAGED, ServerUsage, beside,
     check::{check, check_labels},
     exec::Running,
     logs::Lines,
@@ -492,6 +492,15 @@ impl Host for LocalHost {
         }
     }
 
+    async fn check_volumes(&self) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
+        let labels = vec![format!("{MANAGED}=true"), CHECK.to_owned()];
+        let of_checks = HashMap::from([("label", labels)]);
+        let options = ListVolumesOptionsBuilder::default().filters(&of_checks).build();
+        let found = self.docker().await?.list_volumes(Some(options)).await;
+        let found = found.map_err(|error| explain(error, "volume"))?.volumes.unwrap_or_default();
+        Ok(found.into_iter().map(|one| (one.name, one.labels.into_iter().collect())).collect())
+    }
+
     async fn volumes(&self, environment_id: &str) -> Result<Vec<String>> {
         let only_ours = HashMap::from([(
             "label",
@@ -554,14 +563,6 @@ impl Host for LocalHost {
             Err(error) if status(&error) != Some(404) => Err(explain(error, "network")),
             _ => Ok(()),
         }
-    }
-
-    async fn all_volumes(&self) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
-        let only_ours = HashMap::from([("label", vec![format!("{MANAGED}=true")])]);
-        let options = ListVolumesOptionsBuilder::default().filters(&only_ours).build();
-        let found = self.docker().await?.list_volumes(Some(options)).await;
-        let found = found.map_err(|error| explain(error, "volume"))?.volumes.unwrap_or_default();
-        Ok(found.into_iter().map(|one| (one.name, one.labels.into_iter().collect())).collect())
     }
 
     async fn remove_image(&self, image: &str) -> Result<()> {

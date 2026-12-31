@@ -45,14 +45,15 @@ pub fn check(spec: &ContainerSpec, private: &[PathBuf]) -> Result<()> {
     if spec.memory_mb < LEAST_MEMORY_MB {
         return Err(Error::invalid("memory_mb", "An app needs a memory limit of at least 6 MB."));
     }
-    if spec.memory_mb > MOST_MEMORY_MB {
-        return Err(Error::invalid("memory_mb", "No app can have more than 4 TB of memory."));
-    }
-    if spec.offline && !(spec.aliases.is_empty() && spec.ports.is_empty()) {
+    let known = !(spec.aliases.is_empty() && spec.ports.is_empty() && spec.extras.links.is_empty());
+    if spec.offline && known {
         return Err(Error::invalid(
             "offline",
             "A container without a network cannot have names or ports in it.",
         ));
+    }
+    if spec.memory_mb > MOST_MEMORY_MB {
+        return Err(Error::invalid("memory_mb", "No app can have more than 4 TB of memory."));
     }
     for (i, port) in spec.ports.iter().enumerate() {
         if port.container == 0 || port.server == 0 {

@@ -251,6 +251,10 @@ impl Host for SshHost {
         self.there(self.calls.remove_volume(name)).await
     }
 
+    async fn check_volumes(&self) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
+        self.there(self.calls.check_volumes()).await
+    }
+
     async fn volumes(&self, environment_id: &str) -> Result<Vec<String>> {
         self.there(self.calls.volumes(environment_id)).await
     }
@@ -261,10 +265,6 @@ impl Host for SshHost {
 
     async fn remove_network(&self, environment_id: &str, caddy: &str) -> Result<()> {
         self.there(self.calls.remove_network(environment_id, caddy)).await
-    }
-
-    async fn all_volumes(&self) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
-        self.there(self.calls.all_volumes()).await
     }
 
     async fn usage(&self) -> Result<Vec<ContainerUsage>> {

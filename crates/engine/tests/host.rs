@@ -26,8 +26,8 @@ use podnest_db::{
 };
 use podnest_engine::{
     host::{
-        BoxRead, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Health, Host,
-        LocalHost, MANAGED, ServerUsage,
+        BoxRead, CHECK, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Health,
+        Host, LocalHost, MANAGED, ServerUsage,
     },
     monitoring::Hosts,
     network::{BUILDS, Reach, bridge_name, ensure_builds, network_name, next_subnet},
@@ -501,17 +501,21 @@ async fn volumes_keep_their_data_and_are_labelled() {
 }
 
 #[tokio::test]
-async fn volumes_are_listed_with_their_environment() {
+async fn only_volumes_of_checks_are_listed_as_such() {
     let host = local();
     let env = Env::new(&host).await;
-    let (own, foreign) = (new_id("vol"), docker(&["volume", "create"]));
-    let _volume = Foreign(&["volume", "rm"], foreign.clone());
-    let mut spec = env.spec("db", "sleep 300");
-    spec.mounts = vec![Mount { source: own.clone(), target: "/data".into(), read_only: false }];
-    host.start(&spec).await.unwrap();
-    let all = host.all_volumes().await.unwrap();
-    assert_eq!(all[&own].get(ENVIRONMENT), Some(&env.id));
-    assert!(!all.contains_key(&foreign));
+    let (plain, checked) = (new_id("vol"), new_id("vol"));
+    for (name, volume, label) in [("db", &plain, None), ("check", &checked, Some(CHECK))] {
+        let mut spec = env.spec(name, "sleep 300");
+        spec.mounts =
+            vec![Mount { source: volume.clone(), target: "/data".into(), read_only: false }];
+        spec.labels.extend(label.map(|label| (label.to_owned(), "bak_1".to_owned())));
+        host.start(&spec).await.unwrap();
+    }
+    let all = host.check_volumes().await.unwrap();
+    assert_eq!(all[&checked].get(ENVIRONMENT), Some(&env.id));
+    assert_eq!(all[&checked].get(CHECK).map(String::as_str), Some("bak_1"));
+    assert!(!all.contains_key(&plain));
 }
 
 #[tokio::test]
