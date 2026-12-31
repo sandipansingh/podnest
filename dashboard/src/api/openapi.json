@@ -1238,6 +1238,81 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "CiRunner": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CiRunnerSetup"
+          },
+          {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "problem": {
+                "description": "Why no job can start, for people.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "running": {
+                "description": "How many containers there are now, also those that still wait for their job.",
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "running"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "CiRunnerSetup": {
+        "description": "Whose jobs run where.",
+        "properties": {
+          "at_once": {
+            "description": "How many jobs may run at the same time.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "connection_id": {
+            "description": "The connection to GitHub.",
+            "type": "string"
+          },
+          "cpu_milli": {
+            "description": "For each job, in thousandths of a CPU core.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "label": {
+            "description": "A job runs here if its `runs-on` has this.",
+            "type": "string"
+          },
+          "memory_mb": {
+            "description": "For each job. One that needs more is stopped.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "repo": {
+            "description": "GitHub's full name for the repository, such as `acme/shop`.",
+            "type": "string"
+          },
+          "server_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "repo"
+        ],
+        "type": "object"
+      },
       "CloudChoice": {
         "properties": {
           "id": {
@@ -12331,6 +12406,280 @@
           }
         },
         "summary": "The own logo, for everyone"
+      }
+    },
+    "/ci-runners": {
+      "get": {
+        "operationId": "list_ci_runners",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CiRunner"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Runners for GitHub Actions jobs"
+      },
+      "post": {
+        "operationId": "create_ci_runner",
+        "parameters": [
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CiRunnerSetup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Run the GitHub Actions jobs of a repository on an own server",
+        "x-podnest-action": "ci_runners.change",
+        "x-podnest-permission": "ci_runners.update"
+      }
+    },
+    "/ci-runners/{id}": {
+      "delete": {
+        "operationId": "delete_ci_runner",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Delete a runner. Its jobs that run now are stopped",
+        "x-podnest-action": "ci_runners.change",
+        "x-podnest-permission": "ci_runners.update"
+      },
+      "put": {
+        "operationId": "update_ci_runner",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CiRunnerSetup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Change a runner. Jobs that run now go on as they are",
+        "x-podnest-action": "ci_runners.change",
+        "x-podnest-permission": "ci_runners.update"
       }
     },
     "/compose": {
