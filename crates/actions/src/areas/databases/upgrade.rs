@@ -140,7 +140,8 @@ pub async fn volume_in_use(
         .all(db)
         .await?;
     for volume in all {
-        if volume.deleted_at == service.deleted_at && before(db, &volume.id).await?.is_none() {
+        let here = volume.deleted_at.is_none() || volume.deleted_at == service.deleted_at;
+        if here && before(db, &volume.id).await?.is_none() {
             return Ok(volume);
         }
     }
