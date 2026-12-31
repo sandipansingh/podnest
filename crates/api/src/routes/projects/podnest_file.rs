@@ -318,9 +318,11 @@ async fn write_vars(
         .filter(env_vars::Column::ScopeId.eq(id))
         .order_by_asc(env_vars::Column::Name);
     let show = |row: env_vars::Model| {
+        // One from a database has no value of its own, so the import must ask for it.
+        let secret = row.secret || row.database_id.is_some();
         let value =
-            if row.secret { None } else { open(&state.cx, &row)?.map(|it| it.expose().to_owned()) };
-        Ok(FileVar { name: row.name, value, secret: row.secret, build_time: row.build_time })
+            if secret { None } else { open(&state.cx, &row)?.map(|it| it.expose().to_owned()) };
+        Ok(FileVar { name: row.name, value, secret, build_time: row.build_time })
     };
     rows.all(db).await?.into_iter().map(show).collect()
 }

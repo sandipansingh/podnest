@@ -9,12 +9,13 @@ use axum::{
     response::Response,
 };
 use podnest_actions::{
-    Access, ActorKind, LOCAL_SERVER, Ref,
+    Access, ActorKind, LOCAL_SERVER, Ref, Target,
     areas::{
         databases::{
             self, ChangeDatabase, ConnectApp, CreateDatabase, Limits, NewDatabase, OpenTunnel,
             SetPassword, SetPublicAccess,
         },
+        env_vars::{ConnectDatabase, DatabasePart, DisconnectDatabase},
         services::Found,
     },
 };
@@ -43,6 +44,8 @@ pub fn routes() -> Routes {
         .change::<SetPassword>(routes!(set_password))
         .change::<SetPublicAccess>(routes!(set_public_access))
         .change::<ConnectApp>(routes!(connect_app))
+        .change::<ConnectDatabase>(routes!(connect_database))
+        .change::<DisconnectDatabase>(routes!(disconnect_database))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -73,6 +76,27 @@ pub struct DatabaseConnection {
     pub is_file: bool,
     /// The apps that have its folder
     pub folders: Vec<DatabaseFolder>,
+    /// The env vars that an app can get from it, each with the name that most programs look for. The
+    /// whole address comes first. Empty for a file
+    pub variables: Vec<DatabaseVariable>,
+    /// The apps that are connected to it. Empty if you may not read env vars
+    pub apps: Vec<ConnectedApp>,
+}
+
+/// An env var that an app gets from a database
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct DatabaseVariable {
+    pub name: String,
+    pub part: DatabasePart,
+}
+
+/// An app that gets env vars from a database
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ConnectedApp {
+    pub service_id: String,
+    pub app: String,
+    /// The names of its env vars
+    pub env_vars: Vec<String>,
 }
 
 /// An app that has the folder of a database that is a file
@@ -183,6 +207,7 @@ async fn connection(
 ) -> Answer<DatabaseConnection> {
     let (target, found) = databases::connection(state.cx.db.read(), &id).await?;
     caller.require("databases.read", &target)?;
+    let sees_apps = caller.access.allows("env_vars.read", &Target { id: None, ..target.clone() });
     let public_host = found
         .public_port
         .and_then(|_| found.server_host.or_else(|| state.config.dashboard_domain.clone()));
@@ -202,6 +227,21 @@ async fn connection(
                 app: folder.app,
                 mount_path: folder.mount_path,
                 file: folder.file,
+            })
+            .collect(),
+        variables: found
+            .variables
+            .into_iter()
+            .map(|variable| DatabaseVariable { name: variable.name, part: variable.part })
+            .collect(),
+        apps: found
+            .apps
+            .into_iter()
+            .filter(|_| sees_apps)
+            .map(|app| ConnectedApp {
+                service_id: app.service_id,
+                app: app.app,
+                env_vars: app.env_vars,
             })
             .collect(),
         port: found.port.into(),
@@ -346,6 +386,63 @@ async fn connect_app(
     Body(new): Body<NewDatabaseFolder>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     caller.change(&state, plan, ConnectApp::new(id, new.service_id, new.mount_path)).await
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct NewAppConnection {
+    /// The app or Compose project. It must be in the same environment and on the same server
+    pub service_id: String,
+    /// The whole address under the usual name by default, such as `DATABASE_URL`
+    pub variables: Option<Vec<DatabaseVariable>>,
+    /// Whether its builds get them too. Off by default
+    pub build_time: Option<bool>,
+}
+
+/// Connect an app to a database
+///
+/// The app gets the address and the password as env vars with its next deploy, without anybody
+/// copying them. After a change of the password, the next deploy or restart uses the new one. Takes
+/// the permission to change the database, and to add env vars to the app.
+#[utoipa::path(post, path = "/databases/{id}/apps", operation_id = "connect_database",
+    params(("id" = String, Path)), request_body = NewAppConnection,
+    responses((status = 200, body = Changed<Id>)))]
+async fn connect_database(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<NewAppConnection>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    let variables: Vec<_> = match new.variables {
+        Some(all) => all.into_iter().map(|variable| (variable.name, variable.part)).collect(),
+        None => {
+            let (target, found) = databases::connection(state.cx.db.read(), &id).await?;
+            caller.require("databases.read", &target)?;
+            if found.is_file {
+                let message = "This database is a file. Give the app its folder instead.";
+                return Err(Error::conflict(message).into());
+            }
+            found.variables.into_iter().take(1).map(|usual| (usual.name, usual.part)).collect()
+        }
+    };
+    let action = ConnectDatabase::new(new.service_id, id, variables)
+        .build_time(new.build_time.unwrap_or_default());
+    caller.change(&state, plan, action).await
+}
+
+/// Take a database away from an app
+///
+/// Deletes all env vars that the app has from it. The app keeps the connection until its next deploy.
+#[utoipa::path(delete, path = "/databases/{id}/apps/{item}", operation_id = "disconnect_database",
+    params(("id" = String, Path), ("item" = String, Path, description = "The app's ID")),
+    responses((status = 200, body = Changed<Id>)))]
+async fn disconnect_database(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path((id, item)): Path<(String, String)>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, DisconnectDatabase::new(item, id)).await
 }
 
 /// What to run, for a new service of the kind `database`

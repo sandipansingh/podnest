@@ -101,7 +101,10 @@ async fn one_step_gives_an_app_the_address_and_undo_takes_it_away() {
         assert_eq!(vars(&shop).await, both);
         shop.go(DisconnectDatabase::new(&shop.app, &id)).await;
         let owner = &shop.team.owner;
-        assert_eq!(refused(&shop, owner, DisconnectDatabase::new(&shop.app, &id)).await, "conflict");
+        assert_eq!(
+            refused(&shop, owner, DisconnectDatabase::new(&shop.app, &id)).await,
+            "conflict"
+        );
     })
     .await;
 }
@@ -169,8 +172,14 @@ async fn only_who_may_change_the_database_can_connect_it() {
             change.database = Some(part(&id, DatabasePart::Password));
             change
         };
-        let all_else =
-            ["projects.*", "environments.*", "services.*", "env_vars.*", "deploys.*", "databases.read"];
+        let all_else = [
+            "projects.*",
+            "environments.*",
+            "services.*",
+            "env_vars.*",
+            "deploys.*",
+            "databases.read",
+        ];
         shop.grant(member, None, &all_else).await;
         assert_eq!(refused(&shop, member, whole(&shop, &id)).await, "forbidden");
         assert_eq!(refused(&shop, member, one()).await, "forbidden");
@@ -360,10 +369,8 @@ async fn an_app_does_not_leave_its_database_behind() {
         let id = database(&shop, &shop.environment, "postgres", "Shop DB").await;
         shop.go(whole(&shop, &id)).await;
         let staging = shop.go(CreateEnvironment::new(&shop.project, "staging")).await.0.id;
-        let go = || ChangeEnvironment {
-            service_id: shop.app.clone(),
-            environment_id: staging.clone(),
-        };
+        let go =
+            || ChangeEnvironment { service_id: shop.app.clone(), environment_id: staging.clone() };
         let (code, message) = shop.refused(&shop.team.owner, go()).await;
         assert_eq!(code, "conflict");
         assert!(message.contains("Shop DB"), "{message}");

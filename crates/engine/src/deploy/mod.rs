@@ -62,9 +62,9 @@ pub use before::BeforeCommand;
 pub(crate) use before::end_forgotten;
 pub(crate) use podnest_actions::areas::deploys::port;
 pub use rollback::rollback;
-pub(crate) use stores::renew;
 pub(crate) use sleep::GRACE_MS;
 pub use sleep::sleep_later;
+pub(crate) use stores::renew;
 pub use switch::switch_to;
 pub use upload::remove_old as remove_old_uploads;
 

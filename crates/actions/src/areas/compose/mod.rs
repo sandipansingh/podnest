@@ -735,8 +735,13 @@ pub async fn save_version(
         .iter()
         .map(|(name, value)| {
             // Which of them are secret is not known, so none may show in a log.
-            let value =
-                EnvValue { value: value.clone(), build_time: true, secret: true, store: None, database: None };
+            let value = EnvValue {
+                value: value.clone(),
+                build_time: true,
+                secret: true,
+                store: None,
+                database: None,
+            };
             (name.clone(), value)
         })
         .collect();

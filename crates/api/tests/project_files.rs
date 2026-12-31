@@ -27,7 +27,9 @@ async fn an_exported_project_can_be_imported() {
         let new = json!({ "environment_id": production, "kind": "database", "name": "db",
             "database": { "engine": "postgres", "username": "db", "database_name": "db",
                 "password": "correct-horse-battery" } });
-        web.call(&owner, "POST /services", new).await.is(200);
+        let database = web.call(&owner, "POST /services", new).await.is(200)["id"].clone();
+        let new = json!({ "name": "PORT_OF_DB", "database": { "database_id": database, "part": "port" } });
+        web.call(&owner, &format!("POST /services/{app}/env-vars"), new).await.is(200);
         for (name, value, secret) in [
             ("CACHE_HOST", "db", false),
             ("DATABASE_URL", "postgres://db:correct-horse-battery@db:5432/db", true),
@@ -58,6 +60,10 @@ async fn an_exported_project_can_be_imported() {
         let vars = web_app["env_vars"].as_array_mut().unwrap();
         assert_eq!(vars[0]["value"], "db");
         assert_eq!((&vars[1]["name"], &vars[1]["value"]), (&json!("DATABASE_URL"), &Value::Null));
+        // Its database is not in the file, so the import must ask for it.
+        let from_database = vars.pop().unwrap();
+        assert_eq!(from_database["name"], "PORT_OF_DB");
+        assert_eq!((&from_database["value"], &from_database["secret"]), (&Value::Null, &json!(true)));
 
         let first = file["environments"][0]["services"][0].clone();
 

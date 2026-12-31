@@ -4,7 +4,10 @@ use podnest_db::{entities::env_vars, kinds::ScopeType, sea_orm::QueryOrder};
 use url::Url;
 
 use super::*;
-use crate::areas::{env_vars::{DatabasePart, FromDatabase, check_value}, moves::is_moving};
+use crate::areas::{
+    env_vars::{DatabasePart, FromDatabase, check_value},
+    moves::is_moving,
+};
 
 /// An env var that apps can get from a database, with the name that most of them look for.
 #[derive(Clone, Debug)]

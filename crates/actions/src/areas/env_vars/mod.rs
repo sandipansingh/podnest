@@ -513,12 +513,7 @@ pub fn open(cx: &Cx, var: &env_vars::Model) -> Result<Option<Secret>> {
     Ok(Some(Secret::from(text)))
 }
 
-async fn check_free(
-    tx: &WriteTx,
-    scope_type: ScopeType,
-    scope_id: &str,
-    name: &str,
-) -> Result<()> {
+async fn check_free(tx: &WriteTx, scope_type: ScopeType, scope_id: &str, name: &str) -> Result<()> {
     let there = env_vars::Entity::find()
         .filter(env_vars::Column::ScopeType.eq(scope_type))
         .filter(env_vars::Column::ScopeId.eq(scope_id))

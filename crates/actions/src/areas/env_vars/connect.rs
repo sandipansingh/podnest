@@ -95,7 +95,8 @@ impl FromDatabase {
             return Err(Error::conflict(message));
         }
         let app = app(tx, scope_id).await?;
-        let database = check_connection(&**tx, &app.service, &self.database_id, [self.part]).await?;
+        let database =
+            check_connection(&**tx, &app.service, &self.database_id, [self.part]).await?;
         Ok(json!({ "database_id": self.database_id, "database": database, "part": self.part }))
     }
 }
@@ -156,7 +157,10 @@ impl ConnectDatabase {
 
     fn check(&self) -> Result<()> {
         if self.variables.is_empty() || self.variables.len() > DatabasePart::ALL.len() {
-            return Err(Error::invalid("variables", "Choose what the app gets, at most 6 env vars."));
+            return Err(Error::invalid(
+                "variables",
+                "Choose what the app gets, at most 6 env vars.",
+            ));
         }
         for (index, NewVariable { name, .. }) in self.variables.iter().enumerate() {
             check_name(name)?;
@@ -299,10 +303,7 @@ impl Action for DisconnectDatabase {
     async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         let vars = self.vars(tx).await?;
         let ids = vars.iter().map(|var| &var.id);
-        env_vars::Entity::delete_many()
-            .filter(env_vars::Column::Id.is_in(ids))
-            .exec(&**tx)
-            .await?;
+        env_vars::Entity::delete_many().filter(env_vars::Column::Id.is_in(ids)).exec(&**tx).await?;
         let again = |var: env_vars::Model| {
             let part = FromDatabase::of(&var)?.part;
             let env_vars::Model { id, name, secret, build_time, .. } = var;

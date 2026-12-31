@@ -504,6 +504,14 @@ key is a root-only file on the server, outside the database, so a leaked databas
 not enough to read them. The installer tells the owner to back up that file. Values marked
 "secret" can be replaced but never shown again.
 
+An app can be connected to a database in its own environment and on its own server. Its env vars then
+only say which database and which part, such as the whole address or the password. `engine` reads them
+when a deploy starts, and again when a person goes back to a version or restarts it, because an old
+password opens nothing. That happens only while the app is still connected. A running version never
+restarts by itself. Connecting takes the permission to change the database, because that already lets a
+person choose its password. Copying the app takes it too. Previews never get such an env var, and an
+app cannot leave the environment before it is disconnected.
+
 Logs show `***` in place of the values of secret env vars and database passwords, also inside
 JSON or an address. This catches mistakes, not intent: an app can always write a secret in a
 form that nobody recognizes. These are not hidden: values that are very short or very common

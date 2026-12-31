@@ -4,6 +4,7 @@ import { api } from '../../api/client'
 import { Button, Field, Load, Panel } from '../../ui'
 import { Section } from '../../ui/Card'
 import { type Database, nameOf, type Place, targetOf, useChanged, useConnection } from './data'
+import { ConnectedApps } from './ConnectedApps'
 import { Folders } from './Folders'
 import { ownComputer } from './words'
 import { Ask, hasSecret, Line, OnlyOnce, Values, Waits } from './parts'
@@ -15,9 +16,10 @@ export function Connect({ database, place }: { database: Database; place: Place 
   if (database.database.is_file) return <Folders database={database} place={place} />
   return (
     <>
+      {place && <ConnectedApps database={database} place={place} />}
       <Section
-        title="Connect an app"
-        about={`Apps ${place ? `in ${nameOf(place)}` : 'in the same environment'} can use this address.`}
+        title="Address"
+        about={`For anything that you set up by hand. Apps ${place ? `in ${nameOf(place)}` : 'in the same environment'} can use this address.`}
       >
         <Load query={connection}>
           {(found) => (
@@ -128,8 +130,9 @@ function Password({ id, name }: { id: string; name: string }) {
           close={() => setAsks(false)}
         >
           <p>
-            The database restarts. Apps with the old password cannot connect until you give them the
-            new one.
+            The database restarts, and nothing with the old password gets in any more. Connected
+            apps get the new one when you deploy or restart them. Everywhere else, enter it
+            yourself.
           </p>
           <Field
             label="New password"
