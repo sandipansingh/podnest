@@ -1,5 +1,6 @@
 //! Docker, builds, deploy steps, routing and repair.
 
+pub mod backups;
 pub mod build;
 pub mod databases;
 pub mod deploy;
