@@ -87,7 +87,7 @@ test('the server Podnest runs on can be renamed, but not removed', async ({ page
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible()
   await openTab(page, 'Containers')
-  await expect(page.getByRole('heading', { name: 'Containers and images' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Containers', exact: true })).toBeVisible()
   await openTab(page, 'Safety')
   await expect(page).toHaveURL(/\/server-safety\//)
 })
