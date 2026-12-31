@@ -5,9 +5,11 @@ use podnest_actions::{
     areas::{
         copies::DuplicateService,
         deploys::CreateDeploy,
+        pending_changes,
         projects::CreateProject,
         services::{
-            AppSettings, ChangeService, CreateService, ShowDockerfile, SourceSpec, open_dockerfile,
+            AppSettings, ChangeService, CreateService, Found, ShowDockerfile, SourceSpec,
+            open_dockerfile,
         },
     },
     run,
@@ -18,7 +20,7 @@ use podnest_db::{
     Db,
     entities::*,
     kinds::{ServiceKind, SourceKind},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
     testing::both,
 };
 use serde_json::{Value, json};
@@ -118,6 +120,33 @@ async fn a_text_is_pasted_changed_and_taken_back() {
         // Nor does what the API shows, not even sealed.
         let settings = AppSettings::read(&shop.settings(&id).await).unwrap().shown();
         assert!(settings.get("dockerfile").is_none(), "{settings}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_new_text_waits_for_a_deploy_and_is_not_shown() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.go(shop.pasted(ONE)).await.0.id;
+        let live = shop.go(CreateDeploy::new(&id, None)).await.0.id;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        services::Entity::update(services::ActiveModel {
+            id: Set(id.clone()),
+            live_deploy_id: Set(Some(live)),
+            ..Default::default()
+        })
+        .exec(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        shop.go(paste(&id, TWO)).await;
+
+        let app = Found::find_active(shop.cx.db.read(), &id).await.unwrap();
+        let found = pending_changes::find(&shop.cx, shop.cx.db.read(), &app).await.unwrap();
+        let [change] = &found.changes[..] else { panic!("{found:?}") };
+        assert_eq!((change.name.as_str(), change.secret), ("dockerfile", true));
+        assert_eq!((&change.before, &change.after), (&None, &None));
     })
     .await;
 }

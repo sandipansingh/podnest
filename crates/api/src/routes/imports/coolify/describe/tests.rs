@@ -182,12 +182,61 @@ fn builds_become_what_podnest_has() {
     assert_eq!(settings_of(&service)["build"], json!({ "method": "railpack" }));
     assert_eq!(names(&service), ["RAILPACK_INSTALL_CMD"]);
     assert!(noted(&service, "NIXPACKS_NODE_VERSION is left out"));
+}
 
+#[test]
+fn a_dockerfile_written_in_coolify_comes_over() {
+    let text = "FROM alpine:3 AS web\nENV TOKEN=hunter2\nFROM web";
     let service = app_with(json!({
-        "build_pack": "dockerfile", "dockerfile": "FROM scratch",
-        "git_repository": "coollabsio/coolify",
+        "build_pack": "dockerfile", "dockerfile": text, "dockerfile_location": "/other/Dockerfile",
+        "dockerfile_target_build": "web", "git_repository": "coollabsio/coolify",
+        "ports_exposes": "3000",
     }));
-    assert!(source_of(&service).is_none() && noted(&service, "written in Coolify"));
+    let What::App { source, dockerfile, .. } = &service.what else { panic!() };
+    assert!(source.is_none());
+    assert_eq!(dockerfile.as_ref().unwrap().expose(), text);
+    // There is only this one file, so its place does not count.
+    let build = json!({ "method": "dockerfile", "path": "Dockerfile", "stage": "web" });
+    assert_eq!(settings_of(&service), json!({ "build": build, "port": 3000 }));
+    assert!(!format!("{:?}", service.notes).contains("hunter2"));
+
+    for (kind, text) in [("dockerfile", Value::Null), ("nixpacks", "FROM scratch".into())] {
+        let service = app_with(json!({
+            "build_pack": kind, "dockerfile": text, "git_repository": "a/b",
+        }));
+        let What::App { source, dockerfile, .. } = &service.what else { panic!() };
+        assert!(source.is_some() && dockerfile.is_none(), "{kind}");
+    }
+}
+
+#[test]
+fn a_stage_comes_over_if_it_is_a_name() {
+    for (stage, expected) in [("web", Some("web")), ("$hunter2", None)] {
+        let service = app_with(json!({
+            "build_pack": "dockerfile", "dockerfile_target_build": stage, "git_repository": "a/b",
+        }));
+        let build = &settings_of(&service)["build"];
+        assert_eq!(build["stage"].as_str(), expected);
+        assert_eq!(noted(&service, "stage"), expected.is_none());
+        assert!(!noted(&service, "hunter2"));
+    }
+}
+
+#[test]
+fn an_app_keeps_its_number_of_copies() {
+    for (there, ports, expected, note) in [
+        (1, Value::Null, None, None),
+        (3, Value::Null, Some(3), None),
+        (50, Value::Null, Some(10), Some("at most 10")),
+        (3, "8080:80".into(), None, Some("ports of the server")),
+    ] {
+        let service = app_with(json!({
+            "git_repository": "a/b", "swarm_replicas": there, "ports_mappings": ports,
+        }));
+        assert_eq!(settings_of(&service)["copies"].as_u64(), expected, "{there}");
+        assert_eq!(noted(&service, &format!("{there} copies")), note.is_some());
+        assert!(note.is_none_or(|note| noted(&service, note)), "{:?}", service.notes);
+    }
 }
 
 #[test]

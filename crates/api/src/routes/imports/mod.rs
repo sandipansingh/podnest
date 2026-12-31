@@ -9,7 +9,13 @@ use axum::{
     Json,
     extract::{Path, State},
 };
-use podnest_actions::{Target, areas::imports::RunImport};
+use podnest_actions::{
+    Target,
+    areas::{
+        imports::RunImport,
+        services::{AppSettings, MOST_COPIES},
+    },
+};
 use podnest_core::{Error, OrInternal};
 use podnest_db::{
     entities::{
@@ -20,6 +26,7 @@ use podnest_db::{
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use utoipa::ToSchema;
 use utoipa_axum::routes;
 
@@ -36,6 +43,45 @@ use crate::{
 /// the server can say anything there, and notes stay in the audit log.
 const BUILT_BY_RAILPACK: &str =
     "It was built in a way that Podnest does not know. Here Railpack builds it.";
+
+/// The stage of the Dockerfile at which its build stopped. The note does not repeat it, for the same
+/// reason.
+fn add_stage(build: &mut Value, stage: Option<&str>, notes: &mut Vec<String>) {
+    let Some(stage) = stage else { return };
+    let mut with = build.clone();
+    with["stage"] = stage.into();
+    if AppSettings::read(&json!({ "build": with })).is_ok() {
+        *build = with;
+    } else {
+        notes.push(
+            "It built one stage of its Dockerfile, but Podnest cannot use the name of that stage. \
+             Choose it in its build settings."
+                .into(),
+        );
+    }
+}
+
+/// How many copies of an app ran. The shared part decides about an app that keeps files.
+fn add_copies(
+    there: Option<u64>,
+    has_ports: bool,
+    settings: &mut BTreeMap<String, Value>,
+    notes: &mut Vec<String>,
+) {
+    let Some(there) = there.filter(|there| *there > 1) else { return };
+    if has_ports {
+        notes.push(format!(
+            "It had {there} copies there. It has one here, because an app with ports of the server \
+             can only have one."
+        ));
+        return;
+    }
+    let most = u64::from(MOST_COPIES);
+    if there > most {
+        notes.push(format!("It had {there} copies there. An app has at most {most} here."));
+    }
+    settings.insert("copies".to_owned(), json!(there.min(most)));
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct Import {

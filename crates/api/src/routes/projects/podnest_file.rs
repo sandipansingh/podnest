@@ -397,7 +397,7 @@ fn read_service(service: FileService) -> Result<FoundService> {
                             passwords. Paste it in its settings before you deploy.";
                 notes.push(text.to_owned());
             }
-            What::App { source, settings: changed(&settings), auto_deploy }
+            What::App { source, settings: changed(&settings), dockerfile: None, auto_deploy }
         }
         FileKind::Database { engine, version, username, database_name, settings } => {
             let text = "It has a new password. Env vars that hold the old one need the new one.";

@@ -14,7 +14,7 @@ use crate::areas::{
     compose::Stack,
     crons::CronSpec,
     databases::Limits,
-    services::SourceSpec,
+    services::{SourceSpec, maybe_sealed},
     site_rules::{Bots, Redirect},
 };
 
@@ -110,6 +110,9 @@ pub enum What {
         source: Option<SourceSpec>,
         /// As in `AppSettings`, only what differs from the default.
         settings: BTreeMap<String, Value>,
+        /// The text of a Dockerfile that was written in the other platform. It is then the source.
+        #[serde(default, with = "maybe_sealed")]
+        dockerfile: Option<Secret>,
         /// Whether a push deployed it. If not, automatic deploys are paused here too.
         auto_deploy: bool,
     },
