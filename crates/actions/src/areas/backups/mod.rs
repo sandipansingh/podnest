@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use crate::{Cx, LOCAL_SERVER, Target, areas::databases, areas::environments::Place};
 
 pub use make::{CreateBackup, DeleteBackup};
-pub use plans::{ChangePlan, CreatePlan, DeletePlan, PlanEdit, PutBackPlan};
+pub use plans::{ChangePlan, CreatePlan, DeletePlan, PlanEdit, PutBackPlan, expiry};
 pub use restore::RestoreData;
 pub use schedule::Schedule;
 pub use stores::{ChangeStore, CreateStore, DeleteStore, Fields, PutBackStore, provider, settings};
@@ -187,7 +187,7 @@ async fn find_backup(tx: &WriteTx, id: &str) -> Result<backups::Model> {
 }
 
 /// The job that takes a file out of its store, and then forgets the backup.
-async fn remove_later(cx: &Cx, tx: &WriteTx, backup_id: &str) -> Result<()> {
+pub async fn remove_later(cx: &Cx, tx: &WriteTx, backup_id: &str) -> Result<()> {
     let job = NewJob {
         kind: JobKind::Backup,
         payload: json!({ "handler": REMOVE, "backup_id": backup_id }),

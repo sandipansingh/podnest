@@ -270,7 +270,7 @@ impl Action for ChangePlan {
 }
 
 /// When a backup of this plan, made at this time, is no longer kept.
-pub(super) fn expiry(plan: &backup_plans::Model, made_at: i64) -> Option<i64> {
+pub fn expiry(plan: &backup_plans::Model, made_at: i64) -> Option<i64> {
     plan.keep_days.map(|days| made_at + days * DAY_MS)
 }
 

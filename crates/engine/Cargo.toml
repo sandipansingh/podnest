@@ -37,6 +37,7 @@ tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process"
 tokio-util = { version = "0.7", features = ["io", "io-util", "rt"] }
 tracing = "0.1"
 url = "2"
+aes-gcm = "0.11"
 
 [dev-dependencies]
 h2 = "0.4"
