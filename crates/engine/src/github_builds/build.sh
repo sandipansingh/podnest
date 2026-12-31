@@ -2,6 +2,13 @@
 # app's settings, and `web` puts the env vars before them.
 set -euo pipefail
 
+# Whoever may start the workflow by hand can name another commit, which nobody let into this branch.
+# The build that Podnest started still goes on, so Podnest is not told about this one.
+if [ "$(git rev-parse HEAD)" != "$commit" ]; then
+  echo "This is not the commit that Podnest deploys, so it is not built." >&2
+  exit 1
+fi
+
 work="$(mktemp -d)"
 builder="podnest-$$"
 

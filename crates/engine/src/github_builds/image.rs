@@ -2,10 +2,10 @@
 //!
 //! An image file can name itself. Docker would believe it, so the file could take the place of
 //! another team's app, or of an image that Podnest itself uses. So only the parts of the one image
-//! are passed on, under the name that Podnest chose.
+//! are passed on, and the image and all of its parts get names that Podnest chose.
 
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     fs::File,
     io::{self, BufReader, Read, Write},
     path::{Path, PathBuf},
@@ -45,6 +45,8 @@ fn damaged(error: io::Error) -> Error {
 
 type Content = io::Take<GzDecoder<BufReader<File>>>;
 
+/// Read its entries only with `raw(true)`. Otherwise long names are kept in memory, and a small file
+/// can hold a name of many GB. The names of a real image are short.
 fn open(file: &Path) -> Result<Archive<Content>> {
     let zip = GzDecoder::new(BufReader::new(File::open(file)?));
     // One that is cut off here ends in the middle of an entry, which is an error.
@@ -53,7 +55,7 @@ fn open(file: &Path) -> Result<Archive<Content>> {
 
 /// Reads one small file of the archive.
 fn read(file: &Path, wanted: &str) -> Result<Vec<u8>> {
-    for entry in open(file)?.entries().map_err(damaged)? {
+    for entry in open(file)?.entries().map_err(damaged)?.raw(true) {
         let entry = entry.map_err(damaged)?;
         if entry.path_bytes() != wanted.as_bytes() {
             continue;
@@ -73,15 +75,7 @@ fn manifest(file: &Path) -> Result<Manifest> {
     let list = list.map_err(|_| wrong("Its list of parts is not valid."))?;
     let [manifest]: [Manifest; 1] =
         list.try_into().map_err(|_| wrong("The file must hold exactly one image."))?;
-    let plain = |name: &String| {
-        name != "manifest.json"
-            && name.len() <= 200
-            && name.split('/').all(|part| !matches!(part, "" | "." | ".."))
-            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b))
-    };
-    if manifest.layers.len() > MOST_LAYERS
-        || !manifest.layers.iter().chain([&manifest.config]).all(plain)
-    {
+    if manifest.layers.len() > MOST_LAYERS || manifest.layers.contains(&manifest.config) {
         return Err(wrong("Its list of parts is not valid."));
     }
     Ok(manifest)
@@ -96,21 +90,31 @@ fn rewrite(file: &Path, manifest: &Manifest, name: &str, to: impl Write) -> Resu
         header.set_size(size);
         header
     };
-    let list = json!([{
-        "Config": manifest.config, "RepoTags": [name], "Layers": manifest.layers,
-    }]);
+    // Under their own names, a part called `index.json` would tell Docker another name of the image.
+    let config = "config.json".to_owned();
+    let mut missing = HashMap::from([(manifest.config.as_bytes(), config.clone())]);
+    let mut layers = Vec::new();
+    for layer in &manifest.layers {
+        // Two layers with the same content are one file.
+        let new = format!("layer-{}.tar", missing.len());
+        layers.push(missing.entry(layer.as_bytes()).or_insert(new).clone());
+    }
+    let list = json!([{ "Config": config, "RepoTags": [name], "Layers": layers }]);
     let list = list.to_string();
     out.append_data(&mut header(list.len() as u64), "manifest.json", list.as_bytes()).internal()?;
-    // Two layers with the same content are one file.
-    let mut missing: HashSet<&[u8]> =
-        manifest.layers.iter().chain([&manifest.config]).map(|name| name.as_bytes()).collect();
-    for entry in open(file)?.entries().map_err(damaged)? {
+    for entry in open(file)?.entries().map_err(damaged)?.raw(true) {
         let entry = entry.map_err(damaged)?;
-        let path = entry.path_bytes().into_owned();
-        if entry.header().entry_type() == EntryType::Regular && missing.remove(&path[..]) {
-            let path = String::from_utf8_lossy(&path).into_owned();
-            let size = entry.size();
-            out.append_data(&mut header(size), path, entry).map_err(damaged)?;
+        if entry.header().entry_type() != EntryType::Regular {
+            continue;
+        }
+        let new = missing.remove(&*entry.path_bytes());
+        if let Some(new) = new {
+            let copied = out.append_data(&mut header(entry.size()), new, entry);
+            copied.map_err(|error| match error.kind() {
+                // Docker stopped reading, and says why itself.
+                io::ErrorKind::BrokenPipe => Error::Internal(error.into()),
+                _ => damaged(error),
+            })?;
         }
     }
     if !missing.is_empty() {
@@ -133,10 +137,11 @@ pub(super) async fn load(host: &dyn Host, file: PathBuf, name: &str) -> Result<O
         rewrite(&file, &manifest, &name, SyncIoBridge::new(writer))
     });
     let loaded = host.load_image(Box::pin(reader)).await;
-    // The reason of the writer is the better one: Docker only sees that the file ended early.
-    write.await.internal()??;
-    loaded?;
-    Ok(port)
+    match (write.await.internal()?, loaded) {
+        // Of a damaged file, Docker only sees that it ended early.
+        (Err(error @ Error::Conflict { .. }), _) | (_, Err(error)) | (Err(error), _) => Err(error),
+        _ => Ok(port),
+    }
 }
 
 /// Does the same in memory.

@@ -369,6 +369,25 @@ fn github_builds_an_app_and_podnest_starts_it() {
     });
 }
 
+/// Whoever may start a workflow by hand can write any commit into it.
+#[test]
+fn a_commit_that_podnest_did_not_ask_for_is_not_built() {
+    run(async {
+        let world = world().await;
+        let shop = Shop::new(&world, "github").await;
+        let github = GitHub::start(&shop).await;
+        let old = shop.app.push_text("one");
+        let deploy = pushed(&shop, &shop.app.push_text("two")).await;
+        let mut by_hand = github.started()[0].clone();
+        by_hand.inputs.insert("commit".into(), old);
+        let (worked, output) = github.work(&shop, &by_hand).await;
+        assert!(!worked && output.contains("not the commit that Podnest deploys"), "{output}");
+        assert_eq!(world.deploy(&deploy.id).await.state, DeployState::Building);
+        let (worked, output) = github.work(&shop, &github.started()[0]).await;
+        assert!(worked, "{output}");
+    });
+}
+
 /// Pushes these files and lets GitHub build them. Then a visitor sees `text`.
 async fn builds(files: &[(&str, &str)], build: Value, text: &str) {
     let world = world().await;

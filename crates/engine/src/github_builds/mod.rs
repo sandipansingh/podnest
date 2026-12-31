@@ -113,16 +113,16 @@ pub(crate) async fn ask(
     };
     save_branch(engine, row, &branch).await?;
 
+    let commit = row.commit_sha.clone().unwrap_or_default();
     let folder = folder(engine, row);
     folder.remove()?;
     std::fs::create_dir_all(folder.path())?;
     let image = crate::deploy::image_name(row);
     std::fs::write(
         folder.script(),
-        script(source, settings, &image, &engine.builder.railpack_image),
+        script(source, settings, &commit, &image, &engine.builder.railpack_image),
     )?;
 
-    let commit = row.commit_sha.clone().unwrap_or_default();
     let start = StartWorkflow {
         repo: repo.clone(),
         branch,
@@ -193,7 +193,13 @@ fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
-fn script(source: &SourceSpec, settings: &AppSettings, image: &str, railpack: &str) -> String {
+fn script(
+    source: &SourceSpec,
+    settings: &AppSettings,
+    commit: &str,
+    image: &str,
+    railpack: &str,
+) -> String {
     let (method, path) = match &settings.build {
         BuildMethod::Auto => ("auto", ""),
         BuildMethod::Dockerfile { path } => ("dockerfile", path.as_str()),
@@ -202,6 +208,7 @@ fn script(source: &SourceSpec, settings: &AppSettings, image: &str, railpack: &s
     };
     let mut script = String::new();
     for (name, value) in [
+        ("commit", commit),
         ("image", image),
         ("method", method),
         ("path", path),

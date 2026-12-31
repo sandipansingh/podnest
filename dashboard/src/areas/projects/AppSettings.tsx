@@ -6,6 +6,7 @@ import type { AppSettings as Settings, Project, Service } from '../../api/schema
 import { Button, Field, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { AppFields, GitFields, SETTINGS } from './AppFields'
+import { BuildPlace } from './BuildPlace'
 import { useRefresh } from './data'
 import { editOf, formOf } from './settings'
 
@@ -38,6 +39,8 @@ function SettingsForm({ app, mayEdit }: { app: Service; mayEdit: boolean }) {
   })
   const { error } = save
   const kind = app.source?.kind
+  const connected = kind === 'github' && Boolean(app.source?.connection_id)
+  const settings = app.settings as Settings
   const git = kind === 'git' || kind === 'github'
   return (
     <form
@@ -60,7 +63,14 @@ function SettingsForm({ app, mayEdit }: { app: Service; mayEdit: boolean }) {
           />
         )}
         {git && <GitFields source={app.source ?? undefined} error={error} />}
-        <AppFields settings={app.settings as Settings} error={error} builds={kind !== 'image'} />
+        {(connected || settings.build_on === 'github') && (
+          <BuildPlace
+            saved={settings.build_on ?? 'server'}
+            appId={connected ? app.id : undefined}
+            error={error}
+          />
+        )}
+        <AppFields settings={settings} error={error} builds={kind !== 'image'} />
         <Problem error={error} fields={['name', 'repo', 'branch', 'root_dir', ...SETTINGS]} />
         {mayEdit && (
           <Button type="submit" disabled={save.isPending} className="self-start">

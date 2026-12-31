@@ -27,7 +27,11 @@ use podnest_actions::{
 use podnest_core::{Error, OrInternal, Result, Secret};
 use podnest_db::{entities::deploys, sea_orm::EntityTrait};
 use podnest_integrations::git::{GitHost, Workflow};
-use tokio::{fs::File, io::AsyncWriteExt, time::timeout};
+use tokio::{
+    fs::File,
+    io::AsyncWriteExt,
+    time::{Instant, timeout},
+};
 use utoipa_axum::routes;
 
 use super::{Received, split};
@@ -40,6 +44,8 @@ const LARGEST: u64 = 5 * GB;
 const RESERVED: u64 = 2 * GB;
 /// Between two pieces of the image.
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+/// How often an upload is looked at while it runs, in bytes and in time.
+const LOOK_EVERY: (u64, Duration) = (64 * 1024 * 1024, Duration::from_secs(10));
 /// Shorter values, such as `true`, would make a log unreadable without hiding anything.
 const SHORTEST_HIDDEN: usize = 8;
 
@@ -53,6 +59,10 @@ fn refused() -> Error {
         "This is not a token of the workflow that builds this deploy. Its file must be on the \
          app's branch, and exactly as Podnest shows it.",
     )
+}
+
+fn over() -> Error {
+    Error::conflict("This deploy does not wait for GitHub any more.")
 }
 
 /// A deploy that waits for GitHub, and the workflow that builds it.
@@ -73,7 +83,7 @@ impl Build {
         let folder = Folder::new(&state.config.data_dir, &deploy);
         // Also before GitHub is asked for its keys, so that nobody can make Podnest ask for nothing.
         if !is_waiting(&folder, &deploy) {
-            return Err(Error::conflict("This deploy does not wait for GitHub any more."));
+            return Err(over());
         }
         let found = Found::find_active(db, &deploy.service_id).await?;
         let source = SourceSpec::find(db, &deploy.service_id).await?.ok_or_else(refused)?;
@@ -185,13 +195,23 @@ async fn delivered(
     if size > LARGEST {
         return Err(Error::invalid("body", "The image is too large. It may have 5 GB.").into());
     }
-    let disk = rustix::fs::statvfs(folder.path()).internal()?;
-    if (disk.f_bavail * disk.f_frsize).saturating_sub(RESERVED) < size {
-        return Err(Error::conflict("The server's disk is too full for this image.").into());
-    }
+    // Again and again while it arrives: others need the disk too, and the deploy can end meanwhile.
+    let (db, wait_folder, deploy_id) = (state.cx.db.read(), &folder, &deploy.id);
+    let look = |left: u64| async move {
+        let now = deploys::Entity::find_by_id(deploy_id).one(db).await?;
+        if !now.is_some_and(|deploy| is_waiting(wait_folder, &deploy)) {
+            return Err(over());
+        }
+        let disk = rustix::fs::statvfs(wait_folder.path()).internal()?;
+        if (disk.f_bavail * disk.f_frsize).saturating_sub(RESERVED) < left {
+            return Err(Error::conflict("The server's disk is too full for this image."));
+        }
+        Ok(())
+    };
+    look(size).await?;
     // It removes itself if anything goes wrong.
     let part = tempfile::NamedTempFile::new_in(folder.path()).internal()?;
-    receive(body, File::from_std(part.reopen().internal()?), size).await?;
+    receive(body, File::from_std(part.reopen().internal()?), size, look).await?;
     let actor = Actor { id: "github".into(), ..actor };
     let leave = || part.persist(folder.image()).map(drop).map_err(|error| error.error);
     answered(&state.cx, &actor, &folder, &deploy.id, "deploys.github_delivered", leave).await?;
@@ -199,9 +219,15 @@ async fn delivered(
     Ok(Json(Received { accepted: true }))
 }
 
-async fn receive(body: Body, mut file: File, size: u64) -> Result<()> {
+async fn receive<F: Future<Output = Result<()>>>(
+    body: Body,
+    mut file: File,
+    size: u64,
+    look: impl Fn(u64) -> F,
+) -> Result<()> {
     let cut_off = || Error::invalid("body", "The image did not arrive whole.");
     let (mut body, mut got) = (body.into_data_stream(), 0);
+    let mut looked = (0, Instant::now());
     while let Some(piece) = timeout(LONGEST_PAUSE, body.next()).await.map_err(|_| cut_off())? {
         let piece = piece.map_err(|_| cut_off())?;
         got += piece.len() as u64;
@@ -209,6 +235,10 @@ async fn receive(body: Body, mut file: File, size: u64) -> Result<()> {
             break;
         }
         file.write_all(&piece).await.internal()?;
+        if got - looked.0 >= LOOK_EVERY.0 || looked.1.elapsed() >= LOOK_EVERY.1 {
+            look(size - got).await?;
+            looked = (got, Instant::now());
+        }
     }
     if got != size {
         return Err(cut_off());
@@ -221,6 +251,20 @@ mod tests {
     use std::process::Command;
 
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn an_upload_ends_with_its_deploy_however_slow_it_is() {
+        let drip = futures_util::stream::unfold(0_u64, |sent| async move {
+            tokio::time::sleep(Duration::from_secs(50)).await;
+            Some((Ok::<_, std::io::Error>("x"), sent + 1))
+        });
+        let file = File::from_std(tempfile::tempfile().unwrap());
+        let end = Instant::now() + Duration::from_secs(600);
+        let look = |_| async move { if Instant::now() > end { Err(over()) } else { Ok(()) } };
+        let error = receive(Body::from_stream(drip), file, 1000, look).await.unwrap_err();
+        assert_eq!(error.code(), "conflict");
+        assert!(Instant::now() < end + Duration::from_secs(100));
+    }
 
     #[test]
     fn a_shell_gets_every_value_as_it_is() {

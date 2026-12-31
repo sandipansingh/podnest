@@ -7,7 +7,7 @@ use axum::{
 use podnest_actions::areas::{
     connections::{find_in_team, open, read_settings},
     github_builds::WORKFLOW,
-    services::{Found, SourceSpec},
+    services::{BuildPlace, Found, SourceSpec},
 };
 use podnest_core::{Error, OrInternal};
 use podnest_db::kinds::SourceKind;
@@ -30,7 +30,31 @@ pub struct GithubWorkflow {
 }
 
 pub fn routes(routes: Routes) -> Routes {
-    routes.read(routes!(github_workflow))
+    routes.read(routes!(github_workflow)).read(routes!(build_place))
+}
+
+/// In kB. A server with "4 GB" shows a little less than that.
+const SMALL: u64 = 3_500_000;
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct BestBuildPlace {
+    pub build_on: BuildPlace,
+}
+
+/// Where a new app from GitHub is best built. It is GitHub if this server has less than 4 GB of
+/// memory
+#[utoipa::path(get, path = "/git/build-place", operation_id = "best_build_place",
+    responses((status = 200, body = BestBuildPlace)))]
+async fn build_place(_: Caller) -> Answer<BestBuildPlace> {
+    let info = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    Ok(Json(BestBuildPlace { build_on: place(&info) }))
+}
+
+/// `info` is the text of `/proc/meminfo`, which shows the whole machine also in a container.
+fn place(info: &str) -> BuildPlace {
+    let total = info.lines().find_map(|line| line.strip_prefix("MemTotal:"));
+    let total = total.and_then(|text| text.trim().strip_suffix(" kB")?.parse::<u64>().ok());
+    if total.is_some_and(|total| total < SMALL) { BuildPlace::Github } else { BuildPlace::Server }
 }
 
 /// The file that lets GitHub build this app. It is the same for every app of a repository
@@ -69,6 +93,10 @@ async fn github_workflow(
     let path = format!(".github/workflows/{WORKFLOW}");
     let content = include_str!("podnest.yml").replace("DOMAIN", domain);
     let mut add_url = Url::parse(web).internal()?;
+    // The dashboard makes it a link.
+    if !matches!(add_url.scheme(), "http" | "https") {
+        return Err(Error::invalid("url", "This is not a web address.").into());
+    }
     add_url
         .path_segments_mut()
         .map_err(|()| Error::invalid("url", "This address cannot have a path."))?
@@ -78,4 +106,18 @@ async fn github_workflow(
         .extend(branch.split('/'));
     add_url.query_pairs_mut().append_pair("filename", &path).append_pair("value", &content);
     Ok(Json(GithubWorkflow { path, content, add_url: add_url.into() }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_servers_leave_builds_to_github() {
+        let with = |total: &str| place(&format!("MemTotal:  {total} kB\nMemFree:  1 kB\n"));
+        assert_eq!(with("2014520"), BuildPlace::Github);
+        // Sold as 4 GB.
+        assert_eq!(with("3911392"), BuildPlace::Server);
+        assert_eq!(place(""), BuildPlace::Server);
+    }
 }

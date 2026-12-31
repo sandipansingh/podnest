@@ -37,6 +37,8 @@ struct Claims {
     exp: u64,
     nbf: Option<u64>,
     run_id: String,
+    #[serde(default)]
+    runner_environment: String,
     #[serde(flatten)]
     workflow: Workflow,
 }
@@ -121,7 +123,8 @@ impl GitHub {
         }
         let head: Head = read(head)?;
         let claims: Claims = read(body)?;
-        let issuer = if self.place.web.host_str() == Some("github.com") {
+        let public = self.place.web.host_str() == Some("github.com");
+        let issuer = if public {
             "https://token.actions.githubusercontent.com".parse().expect("a valid address")
         } else {
             join(&self.place.web, ["_services", "token"])?
@@ -131,9 +134,11 @@ impl GitHub {
         let fits = head.alg == "RS256"
             && claims.iss.trim_end_matches('/') == issuer.as_str().trim_end_matches('/')
             && claims.aud == audience
-            && claims.exp + DRIFT > now
+            && claims.exp.saturating_add(DRIFT) > now
             && claims.nbf.is_none_or(|from| from <= now + DRIFT);
-        if !fits {
+        // Whoever may start a workflow by hand can choose its machine, also one of their own. An
+        // Enterprise Server has no other machines than those of its owner.
+        if !fits || (public && claims.runner_environment != "github-hosted") {
             return Err(wrong());
         }
         let keys = self.http.get(join(&issuer, [".well-known", "jwks"])?);
