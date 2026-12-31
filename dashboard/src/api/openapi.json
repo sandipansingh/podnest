@@ -1092,6 +1092,34 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_RequestLogsState": {
+        "allOf": [
+          {
+            "properties": {
+              "on": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "on"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_Shown": {
         "allOf": [
           {
@@ -2452,6 +2480,17 @@
         ],
         "type": "object"
       },
+      "EditRequestLogs": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
       "EditRole": {
         "properties": {
           "name": {
@@ -3301,6 +3340,27 @@
         ],
         "type": "string"
       },
+      "JoinWith": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "description": "Such as `google`",
+            "type": "string"
+          },
+          "token": {
+            "description": "The part of the invite link after `token=`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "provider",
+          "name"
+        ],
+        "type": "object"
+      },
       "LastDeploy": {
         "properties": {
           "id": {
@@ -3782,6 +3842,23 @@
           "name",
           "role",
           "permissions"
+        ],
+        "type": "object"
+      },
+      "NameCount": {
+        "properties": {
+          "name": {
+            "description": "`*` stands for all that were too many",
+            "type": "string"
+          },
+          "views": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "views"
         ],
         "type": "object"
       },
@@ -6861,6 +6938,79 @@
         ],
         "type": "object"
       },
+      "Page_RequestEntry": {
+        "properties": {
+          "items": {
+            "items": {
+              "description": "One request that a visitor sent",
+              "properties": {
+                "at": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "bytes": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "country": {
+                  "description": "Two letters. Only behind Cloudflare",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "deploy_id": {
+                  "description": "The deploy that answered. Empty if none did",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "duration_ms": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "method": {
+                  "type": "string"
+                },
+                "path": {
+                  "description": "Without what comes after the `?`. A part that looks like a token is `*`",
+                  "type": "string"
+                },
+                "status": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "at",
+                "method",
+                "path",
+                "status",
+                "duration_ms",
+                "bytes"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_Role": {
         "properties": {
           "items": {
@@ -8186,6 +8336,103 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "RequestEntry": {
+        "description": "One request that a visitor sent",
+        "properties": {
+          "at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "country": {
+            "description": "Two letters. Only behind Cloudflare",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deploy_id": {
+            "description": "The deploy that answered. Empty if none did",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "path": {
+            "description": "Without what comes after the `?`. A part that looks like a token is `*`",
+            "type": "string"
+          },
+          "status": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "method",
+          "path",
+          "status",
+          "duration_ms",
+          "bytes"
+        ],
+        "type": "object"
+      },
+      "RequestLogs": {
+        "properties": {
+          "keep_days": {
+            "description": "How long single requests stay",
+            "format": "int64",
+            "type": "integer"
+          },
+          "keep_requests": {
+            "description": "How many requests stay at most. The oldest go first",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "keep_visitors_days": {
+            "description": "How long the visitor numbers stay",
+            "format": "int64",
+            "type": "integer"
+          },
+          "on": {
+            "description": "Off by default",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on",
+          "keep_days",
+          "keep_requests",
+          "keep_visitors_days"
+        ],
+        "type": "object"
+      },
+      "RequestLogsState": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
         ],
         "type": "object"
       },
@@ -9914,6 +10161,88 @@
         "required": [
           "version",
           "engine"
+        ],
+        "type": "object"
+      },
+      "VisitorDay": {
+        "description": "The numbers of one day, from midnight to midnight UTC",
+        "properties": {
+          "at": {
+            "description": "When the day began",
+            "format": "int64",
+            "type": "integer"
+          },
+          "errors": {
+            "description": "Answers with a status of 500 or more",
+            "format": "int64",
+            "type": "integer"
+          },
+          "requests": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "views": {
+            "description": "Pages that a person opened",
+            "format": "int64",
+            "type": "integer"
+          },
+          "visitors": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at",
+          "visitors",
+          "views",
+          "requests",
+          "errors"
+        ],
+        "type": "object"
+      },
+      "Visitors": {
+        "description": "Who visited an app. The lists are by views, the most first",
+        "properties": {
+          "browsers": {
+            "items": {
+              "$ref": "#/components/schemas/NameCount"
+            },
+            "type": "array"
+          },
+          "countries": {
+            "description": "Two letters each. Only behind Cloudflare",
+            "items": {
+              "$ref": "#/components/schemas/NameCount"
+            },
+            "type": "array"
+          },
+          "days": {
+            "description": "Every day of the time, the oldest first",
+            "items": {
+              "$ref": "#/components/schemas/VisitorDay"
+            },
+            "type": "array"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/NameCount"
+            },
+            "type": "array"
+          },
+          "referrers": {
+            "description": "Other sites that led here",
+            "items": {
+              "$ref": "#/components/schemas/NameCount"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "days",
+          "pages",
+          "referrers",
+          "browsers",
+          "countries"
         ],
         "type": "object"
       },
@@ -23352,6 +23681,190 @@
         "x-podnest-permission": "services.update"
       }
     },
+    "/services/{id}/request-logs": {
+      "get": {
+        "operationId": "read_request_logs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestLogs"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether requests are logged, and how long they stay"
+      },
+      "put": {
+        "description": "What was saved stays until it is too old.",
+        "operationId": "set_request_logs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditRequestLogs"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_RequestLogsState"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Switch the request log and visitor counts of an app on or off",
+        "x-podnest-action": "request_logs.set",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/services/{id}/requests": {
+      "get": {
+        "operationId": "list_requests",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many at most, up to 100, which is also the default.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next` of the page before.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The first digit of the status, such as `5` for all errors of the app",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How the path begins",
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_RequestEntry"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Requests of an app, the newest first"
+      }
+    },
     "/services/{id}/restart": {
       "post": {
         "operationId": "restart_service",
@@ -24210,6 +24723,44 @@
         "x-podnest-planned": true
       }
     },
+    "/services/{id}/visitors": {
+      "get": {
+        "description": "Visitors are counted without cookies: the same browser in the same network counts once a day.",
+        "operationId": "read_visitors",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Up to 90, with today. 30 if it is left out",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Visitors"
+                }
+              }
+            }
+          }
+        },
+        "summary": "How many visitors an app had, and what they looked at"
+      }
+    },
     "/services/{id}/volumes": {
       "get": {
         "operationId": "get_services_id_volumes",
@@ -25039,6 +25590,34 @@
           }
         },
         "summary": "What an invite is for"
+      }
+    },
+    "/sign-in/invite/with": {
+      "post": {
+        "description": "Only for someone without an account here. Go to the address in the answer. The new account gets\nthe email of the invite, whatever email the provider knows. It comes back signed in at `/`, or\nat `/sign-in?problem=…`.",
+        "operationId": "accept_invite_with",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinWith"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderPage"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Join with an invite and an account from elsewhere, instead of a password"
       }
     },
     "/sign-in/passkey": {
