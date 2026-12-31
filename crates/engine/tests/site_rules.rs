@@ -429,7 +429,8 @@ async fn bots_are_kept_out(shop: &Shop<'_>) {
     }
 
     // Names that are as hard to compare as possible, and none of them is in what the visitor sends.
-    let hard = |n: usize| format!("{}{}c", if n % 2 == 0 { "a" } else { "b" }, "a".repeat(n));
+    let hard =
+        |n: usize| format!("{}{}c", if n.is_multiple_of(2) { "a" } else { "b" }, "a".repeat(n));
     set(Bots { names: (2..98).map(hard).collect(), ..Bots::default() }).await;
     for (lines, signs, answer) in [(1, 900, 200), (1, 10_000, 403), (100, 99, 403)] {
         let start = Instant::now();
