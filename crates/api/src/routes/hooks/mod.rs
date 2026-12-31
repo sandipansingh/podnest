@@ -15,6 +15,7 @@ use podnest_actions::{
     areas::{
         connections::{open, read_settings},
         git::{Pushed, received},
+        previews::{self, Pull},
     },
 };
 use podnest_core::Error;
@@ -23,7 +24,7 @@ use podnest_db::{
     kinds::ConnectionKind,
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
 };
-use podnest_integrations::git::{GitHost, HookEvent, PushTarget};
+use podnest_integrations::git::{GitHost, HookEvent, PullRequest, PushTarget};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::routes;
@@ -121,12 +122,18 @@ async fn accept(
             Err(error) => return Err(error.into()),
         };
         signed = true;
-        if let Some(HookEvent::Push(push)) = event
-            && let PushTarget::Branch(branch) = push.target
-        {
-            let (repo, commit, message) = (push.repo, push.commit, push.message);
-            let pushed = Pushed { repo, branch, commit, message };
-            services += received(&state.cx, actor, &row, &pushed).await?;
+        match event {
+            Some(HookEvent::Push(push)) => {
+                if let PushTarget::Branch(branch) = push.target {
+                    let (repo, commit, message) = (push.repo, push.commit, push.message);
+                    let pushed = Pushed { repo, branch, commit, message };
+                    services += received(&state.cx, actor, &row, &pushed).await?;
+                }
+            }
+            Some(HookEvent::PullRequest(pull)) => {
+                services += previews::received(&state.cx, actor, &row, &pull_of(pull)).await?;
+            }
+            None => {}
         }
     }
     if !signed {
@@ -136,4 +143,20 @@ async fn accept(
         state.engine.wake();
     }
     Ok(Json(Received { accepted: services > 0 }))
+}
+
+fn pull_of(pull: PullRequest) -> Pull {
+    Pull {
+        repo: pull.repo,
+        number: pull.number,
+        title: pull.title,
+        branch: pull.branch,
+        commit: pull.commit,
+        into: pull.into,
+        from_fork: pull.from_fork,
+        open: pull.open,
+        author: None,
+        from_repo: None,
+        changed_at: None,
+    }
 }
