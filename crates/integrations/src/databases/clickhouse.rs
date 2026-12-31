@@ -115,11 +115,10 @@ sql() {
     };
 }
 
-/// While the image sets itself up, it listens on `127.0.0.1` only, so this asks over the network.
-const READY: &str = concat!(
-    login!(),
-    r#"sql --host "$(hostname)" --database "$database" -q 'SELECT 1' > /dev/null"#
-);
+/// While the image sets itself up, it listens on `127.0.0.1` only. The finished server listens
+/// on every address, also in a container without a network, so this asks another one of its own.
+const READY: &str =
+    concat!(login!(), r#"sql --host 127.0.0.2 --database "$database" -q 'SELECT 1' > /dev/null"#);
 
 const DUMP: &str = concat!(
     login!(),

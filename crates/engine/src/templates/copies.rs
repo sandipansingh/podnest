@@ -50,7 +50,17 @@ for from in /from*; do fill "$from/data" "/to${from#/from}"; done
 sync
 "#;
 
-const SIZE: &str = "du -skc /from* | tail -n 1";
+/// The bytes that a copy needs. `cp` fills holes, so a file counts with its whole length, and with
+/// its blocks if these are more. A file with several names is copied once. The service still runs
+/// here, so files may vanish, but any other problem ends it without a number.
+const SIZE: &str = r#"
+find /from* -exec stat -c '%h %d:%i %s %b' {} + 2>/tmp/problems | awk '
+  $1 > 1 && seen[$2]++ { next }
+  { blocks = $4 * 512; sum += $3 > blocks ? $3 : blocks }
+  END { printf "%.0f\n", sum }' >/tmp/sum
+if grep -v "No such file" /tmp/problems >&2; then exit 1; fi
+cat /tmp/sum
+"#;
 
 /// The copies of one service. Every step can be repeated after a crash.
 pub struct Copies<'a> {
@@ -62,24 +72,28 @@ pub struct Copies<'a> {
 impl Copies<'_> {
     /// Fails if a copy would not fit. The error is written for the person who asked for the update.
     pub async fn check_room(&self, volumes: &[String]) -> Result<()> {
-        if volumes.is_empty() {
-            return Ok(());
-        }
-        let mounts = volumes.iter().enumerate();
-        let mounts = mounts.map(|(n, volume)| mount(volume, format!("/from{n}"), true)).collect();
-        let size = self.run(SIZE, mounts).await?;
-        let kb: u64 = size.split_whitespace().next().and_then(|kb| kb.parse().ok()).unwrap_or(0);
+        let size = self.size(volumes).await?;
         let free = self.host.disk().await?.free_bytes.saturating_sub(RESERVED_BYTES);
-        if kb * 1024 <= free {
+        if size <= free {
             return Ok(());
         }
         let gb = |bytes: u64| bytes as f64 / (1024.0 * 1024.0 * 1024.0);
         Err(Error::conflict(format!(
             "The server's disk has no room for a copy of the data, which is made before every \
              update. It needs {:.1} GB, and {:.1} GB can be used. Free some space and try again.",
-            gb(kb * 1024),
+            gb(size),
             gb(free)
         )))
+    }
+
+    /// How many bytes copies of these volumes need.
+    pub async fn size(&self, volumes: &[String]) -> Result<u64> {
+        if volumes.is_empty() {
+            return Ok(0);
+        }
+        let mounts = volumes.iter().enumerate();
+        let mounts = mounts.map(|(n, volume)| mount(volume, format!("/from{n}"), true)).collect();
+        bytes(&self.run(SIZE, mounts).await?)
     }
 
     /// Copies the volumes. An older copy is replaced.
@@ -167,10 +181,28 @@ impl Copies<'_> {
     }
 }
 
+/// Without a number nobody knows whether a copy fits, so that is never taken for "nothing".
+fn bytes(text: &str) -> Result<u64> {
+    let unknown = || Error::conflict("The size of the service's data could not be read.");
+    text.trim().parse().map_err(|_| unknown())
+}
+
 fn copy_of(volume: &str) -> String {
     format!("{volume}.before-update")
 }
 
 fn mount(volume: &str, target: String, read_only: bool) -> Mount {
     Mount { source: volume.to_owned(), target, read_only }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bytes;
+
+    #[test]
+    fn an_unknown_size_is_not_nothing() {
+        assert_eq!(bytes("120\n").unwrap(), 120);
+        assert!(bytes("").is_err());
+        assert!(bytes("awk: out of memory").is_err());
+    }
 }

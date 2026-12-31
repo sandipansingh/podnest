@@ -32,6 +32,7 @@ Usage: podnest-admin <command>
   reset-password [EMAIL]       Give someone a new password
   reset-two-factor [EMAIL]     Switch off someone's two-factor codes
   change-email OLD NEW         Change the address someone signs in with
+  tunnel-off                   Switch off the Cloudflare Tunnel, if it is lost and nobody can reach Podnest
 
 Add --yes to answer yes to "Continue?". It never deletes apps or data by itself.
 T
@@ -717,7 +718,7 @@ main() {
   umask 077
   case $command in
     status) status ;;
-    reset-password | reset-two-factor | change-email) pass_on "$command" "${everything[@]}" ;;
+    reset-password | reset-two-factor | change-email | tunnel-off) pass_on "$command" "${everything[@]}" ;;
     requested-update) requested_update ;;
     start | update | back | recover | uninstall)
       docker info >/dev/null 2>&1 || fail "Docker is not running."

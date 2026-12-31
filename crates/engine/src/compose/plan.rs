@@ -97,6 +97,7 @@ fn planned(
         entrypoint: service.entrypoint.clone(),
         command: service.command.clone(),
         environment_id: found.service.environment_id.clone(),
+        offline: false,
         // Others in the environment reach it by this name, so two projects can both have a `db`.
         aliases: vec![format!("{}--{name}", found.service.slug)],
         mounts,
@@ -184,6 +185,8 @@ fn fingerprint(spec: &ContainerSpec, image: &str, service: &Service, version: &V
         entrypoint,
         command,
         environment_id,
+        // Never set for a project.
+        offline: _,
         aliases,
         mounts,
         server_folders: _,
