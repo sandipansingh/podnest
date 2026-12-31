@@ -4,10 +4,13 @@ mod world;
 
 use std::time::Duration;
 
-use podnest_actions::areas::{
-    deploys::Rollback,
-    image_updates::{ChangeImageUpdates, HOUR_MS, Mode, Seen, State, Wanted, seen, state},
-    services::{ChangeService, DeleteService, SourceSpec},
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::{
+        deploys::Rollback,
+        image_updates::{ChangeImageUpdates, HOUR_MS, Mode, Seen, State, Wanted, seen, state},
+        services::{ChangeService, DeleteService, SourceSpec},
+    },
 };
 use podnest_core::new_id;
 use podnest_db::{
@@ -19,10 +22,13 @@ use podnest_db::{
     testing::both,
     values::Json,
 };
-use podnest_engine::image_updates::{look, remember};
+use podnest_engine::{
+    deploy::take_with_builder,
+    image_updates::{look, remember},
+};
 use serde_json::json;
 use world::{
-    App, World,
+    App, World, docker,
     registry::{PASSWORD, Registry},
     run,
 };
@@ -333,4 +339,48 @@ fn a_newer_tested_version_of_a_one_click_service_is_told_once() {
         assert_eq!(told.len(), 1, "{told:?}");
         assert_eq!(told[0]["title"], "A newer version for Our notes is out");
     }));
+}
+
+/// Another registry with the same images, that only the builder reaches.
+struct Inside(String);
+
+impl Drop for Inside {
+    fn drop(&mut self) {
+        std::process::Command::new("docker").args(["rm", "-f", &self.0]).output().ok();
+    }
+}
+
+/// Teams without rights on the server download through the builder, which keeps what it had.
+#[test]
+fn the_builder_takes_the_newer_version_of_the_same_name() {
+    run(async {
+        let world = World::new().await;
+        let host = world.engine.host(LOCAL_SERVER).await.unwrap();
+        let name = format!("podnest-app/{}:one", world.environment);
+        let take = async |image: &str| {
+            take_with_builder(&world.engine.builder, &*host, image, None, &name).await.unwrap();
+        };
+        // It wakes the builder, whose network the registry gets.
+        take("docker.io/library/busybox:1.37").await;
+
+        let outside = Registry::start().await;
+        outside.publish("shop:6", "one");
+        let port = outside.address.rsplit_once(':').unwrap().1;
+        let of = docker(&["ps", "-q", "--filter", &format!("publish={port}")]);
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let inside = Inside(new_id("podnest-test-registry"));
+        let network = format!("container:{}", world.buildkit());
+        let listen = format!("REGISTRY_HTTP_ADDR=127.0.0.1:{free}");
+        let place = ["--network", &network, "--volumes-from", &of, "-e", &listen];
+        docker(&[&["run", "-d", "--name", &inside.0], &place[..], &["registry:2"]].concat());
+        tokio::time::sleep(Duration::from_secs(2)).await;
+
+        let text = || docker(&["run", "--rm", &name, "cat", "/www/index.html"]);
+        let image = format!("127.0.0.1:{free}/shop:6");
+        take(&image).await;
+        assert_eq!(text(), "one");
+        outside.publish("shop:6", "two");
+        take(&image).await;
+        assert_eq!(text(), "two");
+    });
 }
