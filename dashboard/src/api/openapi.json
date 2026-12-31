@@ -2798,6 +2798,27 @@
         ],
         "type": "string"
       },
+      "JoinWith": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "description": "Such as `google`",
+            "type": "string"
+          },
+          "token": {
+            "description": "The part of the invite link after `token=`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "provider",
+          "name"
+        ],
+        "type": "object"
+      },
       "LastDeploy": {
         "properties": {
           "id": {
@@ -23935,6 +23956,34 @@
           }
         },
         "summary": "What an invite is for"
+      }
+    },
+    "/sign-in/invite/with": {
+      "post": {
+        "description": "Only for someone without an account here. Go to the address in the answer. The new account gets\nthe email of the invite, whatever email the provider knows. It comes back signed in at `/`, or\nat `/sign-in?problem=…`.",
+        "operationId": "accept_invite_with",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinWith"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderPage"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Join with an invite and an account from elsewhere, instead of a password"
       }
     },
     "/sign-in/passkey": {
