@@ -57,6 +57,8 @@ fn every_kind_has_its_example() {
         (Kind::BackupStores, "local"),
         (Kind::Clouds, "hetzner"),
         (Kind::SignIn, "oidc"),
+        (Kind::Registries, "plain"),
+        (Kind::Ai, "compatible"),
     ] {
         assert!(found.contains(&example), "{example:?} is missing");
     }
