@@ -94,6 +94,17 @@ impl SshHost {
         set_up(&self.link, &self.places).await
     }
 
+    /// Runs a fixed script on the server as the administrator. Values that change go through
+    /// `input`, or through `quote`. It may stop halfway when the connection is lost.
+    pub(crate) async fn run_as_admin(
+        &self,
+        command: &str,
+        input: &[u8],
+        limit: Duration,
+    ) -> Result<ExecOutput> {
+        self.link.run(command, input, limit).await
+    }
+
     /// A door for one command, which then knows whether its own connection was lost.
     fn own_door(&self) -> Result<(Door, LocalHost)> {
         let door = Door::new(self.link.clone(), DOCKER, true)?;

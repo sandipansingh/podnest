@@ -10,6 +10,7 @@ pub mod network;
 pub mod repair;
 pub mod routes;
 pub mod saml;
+pub mod server_safety;
 pub mod servers;
 pub mod sites;
 pub mod start;
