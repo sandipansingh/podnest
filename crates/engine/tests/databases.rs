@@ -3,7 +3,9 @@
 use std::{path::Path, process::Command, sync::Arc, time::Duration};
 
 use podnest_actions::areas::databases::password_place;
-use podnest_core::{Config, ContainerCommand, ContainerSpec, Secret, SecretBox, new_id};
+use podnest_core::{
+    Config, ContainerCommand, ContainerSpec, Error, Result as Answer, Secret, SecretBox, new_id,
+};
 use podnest_db::{
     Db,
     entities::{
@@ -17,6 +19,7 @@ use podnest_db::{
 use podnest_engine::{
     databases::Databases,
     host::{ENVIRONMENT, Host, LocalHost},
+    monitoring::Hosts,
 };
 use podnest_integrations::{
     Label, Provider,
@@ -732,6 +735,16 @@ async fn an_unknown_service_is_not_found() {
     .await;
 }
 
+/// Knows the server of the database, and no other.
+struct OneServer(Arc<LocalHost>);
+
+#[async_trait::async_trait]
+impl Hosts for OneServer {
+    async fn host(&self, server_id: &str) -> Answer<Arc<dyn Host>> {
+        if server_id == "srv_b" { Ok(self.0.clone()) } else { Err(Error::not_found("server")) }
+    }
+}
+
 /// An open tunnel, or the refusal.
 async fn tunnel(socket: &Path, path: &str) -> Result<UnixStream, String> {
     let mut stream = UnixStream::connect(socket).await.unwrap();
@@ -969,12 +982,12 @@ async fn whole_life(sample: &'static Sample) {
 
     let socket = folder.path().join("engine.sock");
     let listener = UnixListener::bind(&socket).unwrap();
-    let routes = podnest_engine::databases::tunnel::routes(shop.host.clone(), Default::default());
+    let routes = podnest_engine::databases::tunnel::routes(Arc::new(OneServer(shop.host.clone())), Default::default());
     tokio::spawn(axum::serve(listener, routes).into_future());
     let Shop { service, name, environment, .. } = &shop;
     let port = open.engine.port();
     let path =
-        format!("/databases/{service}/tunnel?name={name}&environment_id={environment}&port={port}");
+        format!("/servers/srv_b/databases/{service}/tunnel?name={name}&environment_id={environment}&port={port}");
     tunnel(&socket, &path).await.unwrap();
 }
 
@@ -1009,11 +1022,11 @@ async fn a_tunnel_reaches(sample: &'static Sample) {
     let socket = folder.path().join("engine.sock");
     let listener = UnixListener::bind(&socket).unwrap();
     let stop = CancellationToken::new();
-    let routes = podnest_engine::databases::tunnel::routes(shop.host.clone(), stop.clone());
+    let routes = podnest_engine::databases::tunnel::routes(Arc::new(OneServer(shop.host.clone())), stop.clone());
     tokio::spawn(axum::serve(listener, routes).into_future());
     let path = |environment: &str, port: u16| {
         let Shop { service, name, .. } = &shop;
-        format!("/databases/{service}/tunnel?name={name}&environment_id={environment}&port={port}")
+        format!("/servers/srv_b/databases/{service}/tunnel?name={name}&environment_id={environment}&port={port}")
     };
     let right = path(&shop.environment, 5432);
 
@@ -1057,6 +1070,9 @@ async fn a_tunnel_reaches(sample: &'static Sample) {
     assert!(refusal.contains(" 404 ") && refusal.contains("not_found"), "{refusal}");
     let refusal = tunnel(&socket, &path(&shop.environment, 5433)).await.unwrap_err();
     assert!(refusal.contains(" 409 ") && refusal.contains("does not answer"), "{refusal}");
+
+    let refusal = tunnel(&socket, &right.replace("srv_b", "srv_a")).await.unwrap_err();
+    assert!(refusal.contains(" 404 ") && refusal.contains("not_found"), "{refusal}");
 
     // engine can stop although somebody is connected.
     let mut open = tunnel(&socket, &right).await.unwrap();
