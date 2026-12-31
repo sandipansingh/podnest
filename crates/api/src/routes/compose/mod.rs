@@ -13,7 +13,7 @@ use podnest_actions::{
             ChangeCompose, CreateCompose, DeleteCompose, PartState, ShowCompose, Shown, Stack,
             StackSettings, Web, address,
         },
-        services::{Found, SourceSpec},
+        services::{BaseImage, Found, SourceSpec},
     },
 };
 use podnest_core::{Error, Secret};
@@ -62,6 +62,9 @@ pub struct NewCompose {
     /// its own registry
     #[serde(default)]
     pub registries: Vec<String>,
+    /// The private images that its Dockerfiles may use
+    #[serde(default)]
+    pub base_images: Vec<BaseImage>,
     /// For each container without a limit of its own
     pub memory_mb: Option<u64>,
     /// How long a new version may take until it works
@@ -85,6 +88,8 @@ pub struct EditCompose {
     pub server_folders: Option<Vec<String>>,
     /// Replaces all of them
     pub registries: Option<Vec<String>>,
+    /// Replaces all of them
+    pub base_images: Option<Vec<BaseImage>>,
     pub memory_mb: Option<u64>,
     pub timeout_seconds: Option<u32>,
 }
@@ -186,6 +191,7 @@ async fn create(
         open_ports: new.open_ports,
         server_folders: new.server_folders,
         registries: new.registries,
+        base_images: new.base_images,
         memory_mb: new.memory_mb.unwrap_or(usual.memory_mb),
         timeout_seconds: new.timeout_seconds.unwrap_or(usual.timeout_seconds),
     };
@@ -218,6 +224,7 @@ async fn change(
     action.open_ports = edit.open_ports;
     action.server_folders = edit.server_folders;
     action.registries = edit.registries;
+    action.base_images = edit.base_images;
     action.memory_mb = edit.memory_mb;
     action.timeout_seconds = edit.timeout_seconds;
     caller.change(&state, plan, action).await

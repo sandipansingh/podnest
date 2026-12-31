@@ -1131,7 +1131,7 @@ fn a_dockerfile_gets_the_private_images_of_its_app_and_no_others() {
             let failed = app.deploy().await;
             assert_eq!(failed.state, DeployState::Failed);
             let why = failed.reason.unwrap();
-            assert!(why.contains("not one of this app's private base images"), "{why}");
+            assert!(why.contains("not one of the private base images"), "{why}");
             assert!(why.contains("acme/payroll:1"), "{why}");
         }
 
@@ -1198,7 +1198,7 @@ fn no_other_name_of_docker_hub_gets_around_the_list() {
             let (log, _) = tokio::sync::mpsc::channel(1);
             let built = bench.1.build(&*host, &request, log, Default::default()).await;
             let why = built.unwrap_err().public_message().to_owned();
-            assert!(why.contains("not one of this app's private base images"), "{from}: {why}");
+            assert!(why.contains("not one of the private base images"), "{from}: {why}");
         }
     });
 }
