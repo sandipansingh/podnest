@@ -37,6 +37,7 @@
             "type": "integer"
           },
           "rule": {
+            "description": "`site.down`, `disk.full` or `server.lost`",
             "type": "string"
           },
           "server_id": {
@@ -734,6 +735,39 @@
             },
             "required": [
               "id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
+      "Changed_TestResult": {
+        "allOf": [
+          {
+            "properties": {
+              "arrived": {
+                "description": "`false` if it is still on its way after 10 seconds.",
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "arrived"
             ],
             "type": "object"
           },
@@ -1493,7 +1527,17 @@
               "null"
             ]
           },
-          "settings": {}
+          "settings": {
+            "additionalProperties": {},
+            "description": "Only the fields that change. The others keep their values, and `null` empties one. If one\nthat is not secret changes, such as the address, fill in the secret ones again too.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          }
         },
         "type": "object"
       },
@@ -1870,6 +1914,28 @@
           "path",
           "folder",
           "size_bytes"
+        ],
+        "type": "object"
+      },
+      "FilledField": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "value": {
+            "description": "Empty for a secret one, which is never shown again.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "secret"
         ],
         "type": "object"
       },
@@ -2799,6 +2865,7 @@
       "NewNotificationTarget": {
         "properties": {
           "events": {
+            "description": "Such as `site.down`, `site.*` for all about sites, or `*` for everything. An empty list\npauses it.",
             "items": {
               "type": "string"
             },
@@ -2811,7 +2878,12 @@
             "type": "string"
           },
           "settings": {
-            "description": "The fields that `GET /providers` names"
+            "additionalProperties": {},
+            "description": "The fields that `GET /providers` names",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
           },
           "team_id": {
             "type": "string"
@@ -3110,6 +3182,13 @@
           "provider": {
             "type": "string"
           },
+          "settings": {
+            "description": "The fields that are filled in.",
+            "items": {
+              "$ref": "#/components/schemas/FilledField"
+            },
+            "type": "array"
+          },
           "team_id": {
             "type": "string"
           }
@@ -3119,7 +3198,74 @@
           "team_id",
           "provider",
           "name",
-          "events"
+          "events",
+          "settings"
+        ],
+        "type": "object"
+      },
+      "Page_Alert": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "closed_at": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "opened_at": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "rule": {
+                  "description": "`site.down`, `disk.full` or `server.lost`",
+                  "type": "string"
+                },
+                "server_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "service_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "state": {
+                  "$ref": "#/components/schemas/AlertState"
+                },
+                "team_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "team_id",
+                "rule",
+                "state",
+                "opened_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -3555,6 +3701,62 @@
                 "project_id",
                 "name",
                 "kind"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_NotificationTarget": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "events": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "provider": {
+                  "type": "string"
+                },
+                "settings": {
+                  "description": "The fields that are filled in.",
+                  "items": {
+                    "$ref": "#/components/schemas/FilledField"
+                  },
+                  "type": "array"
+                },
+                "team_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "team_id",
+                "provider",
+                "name",
+                "events",
+                "settings"
               ],
               "type": "object"
             },
@@ -5067,6 +5269,22 @@
         ],
         "type": "object"
       },
+      "TestResult": {
+        "properties": {
+          "arrived": {
+            "description": "`false` if it is still on its way after 10 seconds.",
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "arrived"
+        ],
+        "type": "object"
+      },
       "Tunnel": {
         "properties": {
           "on": {
@@ -5279,22 +5497,35 @@
   "paths": {
     "/alerts": {
       "get": {
-        "operationId": "get_alerts",
+        "operationId": "list_alerts",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "Only the open or only the closed ones.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/AlertState"
             }
           }
         ],
@@ -5303,36 +5534,13 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Alert"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Alert"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Alerts, newest first",
-        "x-podnest-planned": true
+        "summary": "Alerts, newest first"
       }
     },
     "/api-keys": {
@@ -11213,19 +11421,41 @@
         "x-podnest-planned": true
       }
     },
+    "/metrics": {
+      "get": {
+        "description": "Use an API key with the permission `usage.read` as the bearer token. It has to be switched on\nfirst, with the setting `metrics.enabled`.",
+        "operationId": "read_metrics",
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Numbers for Prometheus"
+      }
+    },
     "/notification-targets": {
       "get": {
-        "operationId": "get_notification_targets",
+        "operationId": "list_notification_targets",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -11239,39 +11469,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/NotificationTarget"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_NotificationTarget"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "List: places for messages",
-        "x-podnest-planned": true
+        "summary": "Places for messages"
       },
       "post": {
-        "operationId": "post_notification_targets",
+        "operationId": "create_notification_target",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -11298,26 +11505,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -11364,13 +11555,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create: places for messages",
-        "x-podnest-planned": true
+        "summary": "Add a place for messages",
+        "x-podnest-action": "notifications.create",
+        "x-podnest-permission": "notifications.create"
       }
     },
     "/notification-targets/{id}": {
       "delete": {
-        "operationId": "delete_notification_targets_id",
+        "operationId": "delete_notification_target",
         "parameters": [
           {
             "in": "path",
@@ -11395,26 +11587,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -11461,11 +11637,12 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete: places for messages",
-        "x-podnest-planned": true
+        "summary": "Remove a place for messages",
+        "x-podnest-action": "notifications.delete",
+        "x-podnest-permission": "notifications.delete"
       },
       "get": {
-        "operationId": "get_notification_targets_id",
+        "operationId": "read_notification_target",
         "parameters": [
           {
             "in": "path",
@@ -11484,15 +11661,13 @@
                   "$ref": "#/components/schemas/NotificationTarget"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Read: places for messages",
-        "x-podnest-planned": true
+        "summary": "One place for messages"
       },
       "patch": {
-        "operationId": "patch_notification_targets_id",
+        "operationId": "change_notification_target",
         "parameters": [
           {
             "in": "path",
@@ -11527,26 +11702,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -11593,13 +11752,15 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change: places for messages",
-        "x-podnest-planned": true
+        "summary": "Change a place for messages",
+        "x-podnest-action": "notifications.change",
+        "x-podnest-permission": "notifications.update"
       }
     },
     "/notification-targets/{id}/test": {
       "post": {
-        "operationId": "post_notification_targets_id_test",
+        "description": "Answers when it has arrived. If the provider refuses it, the error says why.",
+        "operationId": "test_notification_target",
         "parameters": [
           {
             "in": "path",
@@ -11624,26 +11785,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_TestResult"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -11691,7 +11836,8 @@
           }
         },
         "summary": "Send a test message",
-        "x-podnest-planned": true
+        "x-podnest-action": "notifications.test",
+        "x-podnest-permission": "notifications.update"
       }
     },
     "/plans": {
