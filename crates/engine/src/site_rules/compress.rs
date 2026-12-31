@@ -2,7 +2,7 @@
 //!
 //! The size of a compressed answer can tell something about a secret in it, if somebody else
 //! chooses a part of the text. For that, their page has to make the visitor's browser ask again and
-//! again, and browsers say so. Those answers stay as they are.
+//! again. New browsers say so, and those answers stay as they are.
 
 use podnest_actions::areas::site_rules::Rules;
 use serde_json::{Value, json};
@@ -37,16 +37,23 @@ pub(crate) fn compress(rules: &Rules, gated: bool) -> Option<Value> {
     if !rules.compress {
         return None;
     }
-    const FROM: [&str; 2] = ["cross-site", "same-site"];
+    let sends = |name: &str, value: &str| json!({ "header": { name: [value] } });
+    // A browser that does not say who asks counts as asked by another site.
+    let own_page = json!([{ "header": { "Sec-Fetch-Site": ["same-origin", "none"] } }]);
     // A part of a file is counted in the bytes that the app has.
-    let mut as_it_is = vec![json!({ "header": { "Range": ["*"] } })];
+    let mut as_it_is = vec![sends("Range", "*")];
     if gated || rules.login.is_some() || asks_for_address(rules) {
         // The app does not see what let the visitor in.
-        as_it_is.push(json!({ "header": { "Sec-Fetch-Site": FROM } }));
+        as_it_is.push(json!({ "not": own_page }));
     } else {
-        for proof in ["Cookie", "Authorization"] {
-            as_it_is.push(json!({ "header": { "Sec-Fetch-Site": FROM, proof: ["*"] } }));
+        // What a browser sends by itself, whoever asks.
+        for mut proof in [sends("Cookie", "*"), sends("Authorization", "Basic *")] {
+            proof["not"] = own_page.clone();
+            as_it_is.push(proof);
         }
+        as_it_is.push(json!({ "header": {
+            "Authorization": ["*"], "Sec-Fetch-Site": ["cross-site", "same-site"]
+        } }));
     }
     // Caddy adds this to the mark of a version, and takes it away only from `If-None-Match`.
     let mark = json!([{ "search_regexp": "-gzip\"", "replace": "\"" }]);
@@ -59,8 +66,9 @@ pub(crate) fn compress(rules: &Rules, gated: bool) -> Option<Value> {
             "match": [{ "not": as_it_is }],
             "handle": [{
                 "handler": "encode",
-                // The one that every browser knows, and that takes the least memory.
-                "encodings": { "gzip": {} },
+                // Every browser knows it. Each answer in progress keeps memory of its own, and level 1
+                // takes the least.
+                "encodings": { "gzip": { "level": 1 } },
                 "match": { "headers": { "Content-Type": TEXTS } }
             }]
         }

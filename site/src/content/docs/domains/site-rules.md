@@ -23,8 +23,8 @@ Open the app and choose **Site rules**. The rules cover all addresses of the app
 
 **Compression and secrets:** where a page shows a secret next to text that somebody else wrote, the size
 of the answer can help to guess the secret. So Podnest does not compress what another site asks for in
-the name of a signed-in visitor. Browsers older than 2023 may not say who asks. Leave compression off if
-that worries you. Images, videos, archives, CSV files, live events and parts of files stay as they are.
+the name of a signed-in visitor, or what a browser asks for with a cookie without saying who asks, as
+old ones do. Leave compression off if secrets still worry you. Images, videos, archives, CSV files, live events and parts of files stay as they are.
 
 **IPv6:** Podnest cannot tell IPv6 visitors apart yet, so an app with IP rules refuses all of them.
 If a service such as Cloudflare passes visitors on, Podnest may see its address instead.
