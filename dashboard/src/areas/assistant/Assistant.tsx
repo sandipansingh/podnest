@@ -16,6 +16,9 @@ export default function Assistant() {
   const team_id = chosen ?? teams[0]?.[0]
   return (
     <Screen title="Assistant">
+      <p className="text-muted">
+        Experimental: this was not tried with a real AI provider yet. Check what it tells you.
+      </p>
       {teams.length > 1 && (
         <div className="max-w-sm">
           <Select label="Team" value={team_id} onChange={(event) => setChosen(event.target.value)}>

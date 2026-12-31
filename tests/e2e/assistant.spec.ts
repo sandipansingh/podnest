@@ -72,6 +72,7 @@ test.describe(() => {
 
       await page.getByRole('link', { name: 'Assistant' }).click()
       await expect(page.getByText('The assistant is off.')).toBeVisible()
+      await expect(page.getByText('Experimental:')).toBeVisible()
       await page
         .getByLabel('Address')
         .fill(`http://${own!.address}:${(server.address() as AddressInfo).port}/v1`)
@@ -80,6 +81,7 @@ test.describe(() => {
       await page.getByRole('button', { name: 'Switch on' }).click()
 
       const question = page.getByLabel('Your question')
+      await expect(page.getByText('Experimental:')).toBeVisible()
       await question.fill('Please delete my shop')
       await question.press('Enter')
       const talk = page.getByRole('list', { name: 'Conversation' })
