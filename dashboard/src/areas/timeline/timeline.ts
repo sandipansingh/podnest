@@ -42,6 +42,10 @@ const ALERTS: Record<string, [now: string, before: string]> = {
   'app.cpu_high': ['The app runs out of processor time', 'The app ran out of processor time'],
   'backup.failed': ['Its backup fails', 'Its backup failed'],
   'server.lost': ['Its server does not answer', 'Its server did not answer'],
+  'server.front_down': [
+    'Nobody can open the sites on its server',
+    'Nobody could open the sites on its server',
+  ],
   'server.memory_high': ['Its server runs out of memory', 'Its server ran out of memory'],
   'server.cpu_high': [
     'Its server runs out of processor time',

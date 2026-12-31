@@ -64,6 +64,11 @@ test('an alert says what is wrong, also when the name is not known', () => {
   expect(describeAlert(alert, 'Shop')).toBe('Shop is down')
   expect(describeAlert({ ...alert, state: 'closed' }, undefined)).toBe('A site was down')
   expect(describeAlert({ ...alert, rule: 'server.lost' }, 'Berlin')).toBe('Berlin does not answer')
+  const front = { ...alert, rule: 'server.front_down' }
+  expect(describeAlert(front, 'Berlin')).toBe('Nobody can open the sites on Berlin')
+  expect(describeAlert({ ...front, state: 'closed' }, undefined)).toBe(
+    'Nobody could open the sites on a server',
+  )
   expect(describeAlert({ ...alert, rule: 'disk.full' }, 'Berlin')).toBe(
     'The disk of Berlin is almost full',
   )

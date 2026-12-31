@@ -70,6 +70,9 @@ test('every kind has a title that says what happened', () => {
   expect(titleOf(alert(1, { rule: 'server.cpu_high', about_server: true, closed_at: 2 }))).toBe(
     'Its server ran out of processor time',
   )
+  expect(titleOf(alert(1, { rule: 'server.front_down', about_server: true }))).toBe(
+    'Nobody can open the sites on its server',
+  )
   expect(titleOf(alert(1, { rule: 'new.rule' }))).toBe('Alert: new.rule')
 })
 
