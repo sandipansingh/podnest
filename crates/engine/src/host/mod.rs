@@ -66,6 +66,14 @@ pub trait Host: Send + Sync {
         since_ms: i64,
         follow: bool,
     ) -> Result<BoxStream<'static, Result<LogLine>>>;
+    /// The newest lines that are there now, oldest first. It does not wait for more.
+    async fn last_logs(
+        &self,
+        _id: &str,
+        _lines: u32,
+    ) -> Result<BoxStream<'static, Result<LogLine>>> {
+        Err(Error::NotBuiltYet)
+    }
     /// Runs a command inside a running container and waits for it. All output is kept in memory, so
     /// use `exec_stream` for anything large.
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput>;
@@ -97,6 +105,9 @@ pub trait Host: Send + Sync {
     async fn load_image(&self, tar: BoxRead) -> Result<String>;
     /// Downloads an image such as `postgres:17`, unless it is already on the server. The error of a
     /// missing one is written for the person who chose it. Only public images for now.
+    ///
+    /// Not for a name that a user typed: use `take_image` for that. This one also accepts a copy
+    /// that is already on the server, and that can be private to another team.
     async fn pull_image(&self, image: &str) -> Result<()>;
     /// Downloads what an image such as `nginx:latest` is now, gives it a second name that no later
     /// download can move, and returns the port it says it listens on.

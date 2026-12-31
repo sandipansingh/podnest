@@ -13,9 +13,9 @@ use bollard::{
     exec::{CreateExecOptions, StartExecOptions, StartExecResults},
     models::{
         ContainerCreateBody, ContainerInspectResponse, ContainerSummary, EndpointSettings,
-        HealthConfig, HealthStatusEnum, HostConfig, HostConfigLogConfig, Ipam, IpamConfig, Mount,
-        MountType, MountVolumeOptions, NetworkCreateRequest, NetworkingConfig, PortBinding,
-        ResourcesUlimits, RestartPolicy, RestartPolicyNameEnum, VolumeCreateRequest,
+        HealthConfig, HealthStatusEnum, HostConfig, HostConfigLogConfig, Mount, MountType,
+        MountVolumeOptions, NetworkingConfig, PortBinding, ResourcesUlimits, RestartPolicy,
+        RestartPolicyNameEnum, VolumeCreateRequest,
     },
     query_parameters::{
         CreateContainerOptionsBuilder, CreateImageOptionsBuilder, ImportImageOptions,
@@ -39,11 +39,16 @@ use super::{
     logs::Lines,
     usage::{of_container, of_server},
 };
-use crate::{build::port_of, network::network_name};
+use crate::{
+    build::port_of,
+    network::{self, network_name},
+};
 
 const DEFAULT_SOCKET: &str = "/var/run/docker.sock";
 /// For everything that Docker should answer quickly.
 const TIMEOUT: Duration = Duration::from_secs(60);
+/// A registry that sends very slowly must not block a server's deploys.
+const LONGEST_DOWNLOAD: Duration = Duration::from_secs(30 * 60);
 /// Docker answers only after it has read a whole image.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// Stops an app that starts processes without end. Real apps stay far below.
@@ -140,6 +145,35 @@ impl LocalHost {
         self.docker().await?.list_containers(Some(options)).await.map_err(container_error)
     }
 
+    async fn read_logs(
+        &self,
+        id: &str,
+        options: LogsOptionsBuilder,
+        since_ms: i64,
+    ) -> Result<BoxStream<'static, Result<LogLine>>> {
+        let (id, name) = self.find_id(id).await?;
+        let options = options.stdout(true).stderr(true).timestamps(true).build();
+        let docker = self.docker().await?.clone();
+        let messages = Box::pin(docker.logs(&id, Some(options)));
+        let state = Some((messages, Lines::new(name, since_ms)));
+        let lines = stream::try_unfold(state, async |state| {
+            let Some((mut messages, mut lines)) = state else { return Ok(None) };
+            let batch = match messages.next().await {
+                Some(Ok(output)) => {
+                    let stream = match output {
+                        LogOutput::StdErr { .. } => Stream::Err,
+                        _ => Stream::Out,
+                    };
+                    lines.add(stream, &output.into_bytes()).into_iter().collect()
+                }
+                Some(Err(error)) => return Err(explain(error, "container")),
+                None => return Ok(Some((lines.end(), None))),
+            };
+            Ok(Some((batch, Some((messages, lines)))))
+        });
+        Ok(lines.map_ok(|batch| stream::iter(batch.into_iter().map(Ok))).try_flatten().boxed())
+    }
+
     /// The full ID and the name.
     async fn find_id(&self, id: &str) -> Result<(String, String)> {
         let state = self.state(id).await?.ok_or_else(|| Error::not_found("container"))?;
@@ -196,14 +230,7 @@ impl Host for LocalHost {
         if self.has_network(&name, subnet).await? {
             return Ok(());
         }
-        let range = IpamConfig { subnet: Some(subnet.to_owned()), ..Default::default() };
-        let network = NetworkCreateRequest {
-            name: name.clone(),
-            driver: Some("bridge".into()),
-            ipam: Some(Ipam { config: Some(vec![range]), ..Default::default() }),
-            labels: Some(labels(environment_id)),
-            ..Default::default()
-        };
+        let network = network::request(&name, subnet, labels(environment_id))?;
         match self.docker().await?.create_network(network).await {
             Ok(_) => Ok(()),
             // Somebody else made it in between.
@@ -317,34 +344,13 @@ impl Host for LocalHost {
         since_ms: i64,
         follow: bool,
     ) -> Result<BoxStream<'static, Result<LogLine>>> {
-        let (id, name) = self.find_id(id).await?;
         let since = i32::try_from(since_ms.max(0) / 1000).unwrap_or(i32::MAX);
-        let options = LogsOptionsBuilder::default()
-            .stdout(true)
-            .stderr(true)
-            .timestamps(true)
-            .since(since)
-            .follow(follow)
-            .build();
-        let docker = self.docker().await?.clone();
-        let messages = Box::pin(docker.logs(&id, Some(options)));
-        let state = Some((messages, Lines::new(name, since_ms)));
-        let lines = stream::try_unfold(state, async |state| {
-            let Some((mut messages, mut lines)) = state else { return Ok(None) };
-            let batch = match messages.next().await {
-                Some(Ok(output)) => {
-                    let stream = match output {
-                        LogOutput::StdErr { .. } => Stream::Err,
-                        _ => Stream::Out,
-                    };
-                    lines.add(stream, &output.into_bytes()).into_iter().collect()
-                }
-                Some(Err(error)) => return Err(explain(error, "container")),
-                None => return Ok(Some((lines.end(), None))),
-            };
-            Ok(Some((batch, Some((messages, lines)))))
-        });
-        Ok(lines.map_ok(|batch| stream::iter(batch.into_iter().map(Ok))).try_flatten().boxed())
+        let options = LogsOptionsBuilder::default().since(since).follow(follow);
+        self.read_logs(id, options, since_ms).await
+    }
+
+    async fn last_logs(&self, id: &str, lines: u32) -> Result<BoxStream<'static, Result<LogLine>>> {
+        self.read_logs(id, LogsOptionsBuilder::default().tail(&lines.to_string()), 0).await
     }
 
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput> {
@@ -401,23 +407,31 @@ impl Host for LocalHost {
     }
 
     async fn pull_image(&self, image: &str) -> Result<()> {
+        not_ours(image)?;
         let docker = self.docker().await?;
-        if !image.is_empty() {
-            match docker.inspect_image(image, None::<InspectImageOptions>).await {
-                Ok(_) => return Ok(()),
-                Err(error) if matches!(status(&error), Some(400 | 404)) => {}
-                Err(error) => return Err(explain(error, "image")),
-            }
-        }
-        download(docker, image).await
+        if has_image(docker, image).await? { Ok(()) } else { download(docker, image).await }
     }
 
     async fn take_image(&self, image: &str, name: &str) -> Result<Option<u16>> {
+        not_ours(image)?;
         let docker = self.docker().await?;
-        download(docker, image).await?;
         let (repo, tag) = name.rsplit_once(':').context("the second name has no tag")?;
-        let options = TagImageOptionsBuilder::default().repo(repo).tag(tag).build();
-        docker.tag_image(image, Some(options)).await.map_err(|error| explain(error, "image"))?;
+        for last in [false, true] {
+            let there = has_image(docker, image).await?;
+            download(docker, image).await?;
+            let options = TagImageOptionsBuilder::default().repo(repo).tag(tag).build();
+            match docker.tag_image(image, Some(options)).await {
+                Ok(()) if there => break,
+                // Otherwise it would stay on the disk for ever.
+                Ok(()) => {
+                    self.remove_image(image).await?;
+                    break;
+                }
+                // Another app that takes the same image just removed its first name.
+                Err(error) if status(&error) == Some(404) && !last => {}
+                Err(error) => return Err(explain(error, "image")),
+            }
+        }
         let found = docker
             .inspect_image(name, None::<InspectImageOptions>)
             .await
@@ -697,32 +711,59 @@ fn explain(error: DockerError, what: &str) -> Error {
     }
 }
 
-/// Downloads an image, even if there is one with this name already.
-async fn download(docker: &Docker, image: &str) -> Result<()> {
-    let refuse =
-        |reason: &str| Err(Error::invalid("image", format!("The image \"{image}\" {reason}")));
-    if image.is_empty() {
-        return refuse("has no name.");
-    }
-    // A download would replace the image of an app, maybe one of another team.
+/// The images of apps have names that only Podnest may use. Otherwise a team could start the app of
+/// another one, or a download could replace it.
+fn not_ours(image: &str) -> Result<()> {
     let short = image.strip_prefix("index.").unwrap_or(image);
     if short.strip_prefix("docker.io/").unwrap_or(short).starts_with("podnest-app/") {
-        return refuse("has a name that is used by Podnest.");
+        return Err(refused(image, "has a name that is used by Podnest."));
+    }
+    Ok(())
+}
+
+fn refused(image: &str, reason: &str) -> Error {
+    Error::invalid("image", format!("The image \"{image}\" {reason}"))
+}
+
+/// Whether there is an image with this name. The ID of one does not count, because it can be the
+/// app of another team.
+async fn has_image(docker: &Docker, image: &str) -> Result<bool> {
+    if image.is_empty() {
+        return Ok(false);
+    }
+    match docker.inspect_image(image, None::<InspectImageOptions>).await {
+        Ok(found) => {
+            let bare = |id: &str| id.trim_start_matches("sha256:").to_owned();
+            Ok(!bare(&found.id.unwrap_or_default()).starts_with(&bare(image)))
+        }
+        Err(error) if matches!(status(&error), Some(400 | 404)) => Ok(false),
+        Err(error) => Err(explain(error, "image")),
+    }
+}
+
+/// Downloads an image, even if there is one with this name already.
+async fn download(docker: &Docker, image: &str) -> Result<()> {
+    if image.is_empty() {
+        return Err(refused(image, "has no name."));
     }
     // Without a tag, Docker would download every version there is.
     let last_part = image.rsplit('/').next().unwrap_or(image);
     let tag = if last_part.contains([':', '@']) { "" } else { "latest" };
     let options = CreateImageOptionsBuilder::default().from_image(image).tag(tag).build();
-    let progress = docker.create_image(Some(options), None, None);
-    let Err(error) = progress.try_for_each(async |_| Ok(())).await else { return Ok(()) };
+    let progress = docker.create_image(Some(options), None, None).try_for_each(async |_| Ok(()));
+    let Ok(result) = tokio::time::timeout(LONGEST_DOWNLOAD, progress).await else {
+        return Err(refused(image, "could not be downloaded within 30 minutes."));
+    };
+    let Err(error) = result else { return Ok(()) };
     let reason = message(&error);
     if status(&error) == Some(400) {
-        return refuse("is not a valid name. It looks like postgres:17.");
+        return Err(refused(image, "is not a valid name. It looks like postgres:17."));
     }
     if status(&error) == Some(404) || reason.contains("not found") {
-        return refuse(
+        return Err(refused(
+            image,
             "was not found. Check its name and version. Private images are not supported yet.",
-        );
+        ));
     }
     tracing::warn!("{image} could not be downloaded: {reason}");
     Err(Error::conflict(format!("The image {image} could not be downloaded: {reason}")))

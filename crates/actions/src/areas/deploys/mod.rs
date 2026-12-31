@@ -2,6 +2,8 @@
 //!
 //! A job's payload is `{ "handler": "deploy" | "switch" | "rollback", "deploy_id": … }`.
 
+mod hide;
+
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
@@ -24,10 +26,13 @@ use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
         env_vars::open,
+        previews,
         services::{Found, SourceSpec},
     },
     register_action,
 };
+
+pub use hide::{Hidden, hidden_of_deploy, hidden_of_service};
 
 /// Not over yet.
 pub const RUNNING: [DeployState; 4] =
@@ -41,6 +46,13 @@ pub struct EnvValue {
     #[serde(with = "for_sealing")]
     pub value: Secret,
     pub build_time: bool,
+    /// Nobody may read it in a log. Deploys from before this was saved count as secret.
+    #[serde(default = "yes")]
+    pub secret: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// The env vars that a deploy was made with. Only for `engine`.
@@ -116,6 +128,7 @@ impl Action for CreateDeploy {
         if !self.commit_sha.as_ref().is_none_or(hex) {
             return Err(Error::invalid("commit_sha", "This is not the ID of a commit."));
         }
+        previews::check_commit(&**tx, &self.service_id, self.commit_sha.as_deref()).await?;
         let source = SourceSpec::find(&**tx, &self.service_id).await?.ok_or_else(|| {
             Error::conflict("Choose first where the code of this service comes from.")
         })?;
@@ -129,6 +142,8 @@ impl Action for CreateDeploy {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        // Again, because previews start deploys from inside their own actions.
+        previews::check_commit(&**tx, &self.service_id, self.commit_sha.as_deref()).await?;
         let found = Found::find_active(&**tx, &self.service_id).await?;
         let source = SourceSpec::find(&**tx, &self.service_id).await?;
         let last = deploys::Entity::find()
@@ -354,7 +369,7 @@ async fn find(tx: &WriteTx, id: &str) -> Result<(deploys::Model, Found)> {
 }
 
 /// Deploys of one service are built one after the other.
-pub(crate) fn deploy_group(service_id: &str) -> String {
+pub fn deploy_group(service_id: &str) -> String {
     format!("deploy:{service_id}")
 }
 
@@ -388,14 +403,20 @@ async fn enqueue(
 /// What a deploy made now would get. The nearest one wins: service, environment, project, team.
 async fn current_env(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<DeployEnv> {
     let mut env = DeployEnv::new();
+    let fork = previews::is_fork(&**tx, &found.service.id).await?;
     for (scope_type, scope_id) in scopes(found) {
+        // A stranger's code gets only what a person set for it on purpose.
+        if fork && scope_type != ScopeType::Service {
+            continue;
+        }
         let vars = env_vars::Entity::find()
             .filter(env_vars::Column::ScopeType.eq(scope_type))
             .filter(env_vars::Column::ScopeId.eq(scope_id))
             .all(&**tx)
             .await?;
         for var in vars {
-            let value = EnvValue { value: open(cx, &var)?, build_time: var.build_time };
+            let value =
+                EnvValue { value: open(cx, &var)?, build_time: var.build_time, secret: var.secret };
             env.insert(var.name, value);
         }
     }

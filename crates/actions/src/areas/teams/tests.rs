@@ -169,7 +169,7 @@ async fn a_team_is_deleted_only_without_projects_and_servers() {
 async fn a_team_is_changed_by_its_owner_and_back() {
     both(|db| async move {
         let (cx, team) = Team::new(db.clone()).await;
-        let logo = "data:image/png;base64,aGVsbG8=";
+        let logo = "data:image/png;base64,iVBORw0KGgo=";
         let edit = || ChangeTeam {
             name: Some("New name".to_owned()),
             logo: Some(Some(logo.to_owned())),
@@ -185,15 +185,21 @@ async fn a_team_is_changed_by_its_owner_and_back() {
         assert_eq!(now.colors.unwrap().0, json!({ "accent": "#0a0B0c" }));
         // The picture itself would only fill the audit log.
         let record = audit_events::Entity::find_by_id(&changed).one(db.read()).await.unwrap();
-        assert!(!record.unwrap().after.unwrap().0.to_string().contains("aGVsbG8"));
+        assert!(!record.unwrap().after.unwrap().0.to_string().contains("iVBORw0KGgo"));
 
         undo(&cx, &team.owner, &changed).await.unwrap();
         let now = row().await;
         assert_eq!((&*now.name, now.logo, now.colors), ("team", None, None));
 
-        for wrong in
-            ["https://example.com/a.png", "data:text/html;base64,aGk=", "data:image/png;base64,<"]
-        {
+        for wrong in [
+            "https://example.com/a.png",
+            "data:text/html;base64,aGk=",
+            "data:image/png;base64,<",
+            // Says that it is a picture, but is not.
+            "data:image/png;base64,aGVsbG8=",
+            "data:image/jpeg;base64,iVBORw0KGgo=",
+            "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+        ] {
             let logo = Some(Some(wrong.to_owned()));
             let edit = ChangeTeam { logo, ..ChangeTeam::new(&team.id) };
             refused(run(&cx, &team.owner, edit).await, "invalid");
@@ -803,4 +809,48 @@ async fn a_processor_limit_asks_each_service_for_its_own() {
         }
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_compose_project_counts_with_all_its_services() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let (_, environment_id) = project(&cx, &team, "Shop").await;
+        let new = CreateService::new(&environment_id, ServiceKind::App, "stack");
+        let stack = id(run(&cx, &team.owner, new).await);
+        let most = Amounts { memory_mb: Some(1000), cpu_milli: Some(2000), ..Amounts::default() };
+        // `memory_mb` is what each of its services gets, and the total is for the whole file.
+        let fits = async |settings: Value| {
+            sql(&db, "DELETE FROM limits").await;
+            sql(&db, &format!("UPDATE services SET settings = '{settings}' WHERE id = '{stack}'"))
+                .await;
+            let limit = CreateLimit::new(ScopeType::Team, &team.id, most);
+            run(&cx, &team.owner, limit).await.unwrap();
+            let tx = cx.db.begin_write().await.unwrap();
+            limits::hold(&tx, &environment_id, None).await.is_ok()
+        };
+        let total = |memory: i64, cpu: Value| {
+            json!({ "memory_mb": 512, "cpu_milli": 100,
+                    "total_memory_mb": memory, "total_cpu_milli": cpu })
+        };
+        assert!(fits(total(1000, json!(2000))).await);
+        assert!(!fits(total(1001, json!(2000))).await);
+        assert!(!fits(total(1000, json!(2001))).await);
+        // One of its services has no processor limit, so the project has none.
+        assert!(!fits(total(1000, Value::Null)).await);
+    })
+    .await;
+}
+
+#[test]
+fn a_compose_project_grows_with_its_total() {
+    let total = |memory: i64, cpu: Value| {
+        json!({ "memory_mb": 512, "cpu_milli": 100,
+                "total_memory_mb": memory, "total_cpu_milli": cpu })
+    };
+    let old = total(1000, json!(2000));
+    assert!(!limits::grows(&old, &old));
+    assert!(!limits::grows(&old, &total(900, json!(1000))));
+    assert!(limits::grows(&old, &total(1001, json!(2000))));
+    assert!(limits::grows(&old, &total(1000, Value::Null)));
 }

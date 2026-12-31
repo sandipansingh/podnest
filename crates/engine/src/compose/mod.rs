@@ -49,6 +49,7 @@ use crate::{
 use run::Mode;
 use version::Version;
 
+pub(crate) use prepare::own_image;
 pub use repair::repair;
 pub(crate) use repair::repair_server;
 pub(crate) use sites::{addresses, own_domains};

@@ -55,7 +55,7 @@ pub(super) async fn prepare(
     if let Some(from) = &from {
         log.say("Getting the source code").await;
         let known = ran_before(engine, &row).await?;
-        let get = source::get(from, row.commit_sha.as_deref(), known, code.path());
+        let get = source::get(engine, found, from, row.commit_sha.as_deref(), known, code.path());
         let commit = until(stop, get).await?;
         if row.commit_message.is_none() {
             change.commit_message = Set(Some(commit.message));
@@ -135,7 +135,7 @@ pub(super) async fn prepare(
 
 /// The name of the image of one service in one version. Nothing else uses it, so a later download
 /// cannot change it, and it is removed with its version.
-pub(super) fn own_image(service_id: &str, deploy_id: &str, name: &str) -> String {
+pub(crate) fn own_image(service_id: &str, deploy_id: &str, name: &str) -> String {
     format!("podnest-app/{service_id}:{deploy_id}-{name}")
 }
 

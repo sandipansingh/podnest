@@ -29,7 +29,8 @@ use podnest_engine::{
         BoxRead, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Health, Host,
         LocalHost, MANAGED, ServerUsage,
     },
-    network::{network_name, next_subnet},
+    monitoring::Hosts,
+    network::{BUILDS, Reach, bridge_name, ensure_builds, network_name, next_subnet},
     start::{self, Look},
 };
 use tokio::{
@@ -39,6 +40,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 const IMAGE: &str = "busybox:1.37";
+const BRIDGE: &str = r#"{{index .Options "com.docker.network.bridge.name"}}"#;
 const DOCKER: &str = "/var/run/docker.sock";
 
 fn try_docker(args: &[&str]) -> std::result::Result<String, String> {
@@ -87,7 +89,7 @@ impl Env {
         let id = new_id("env");
         // Tests run side by side, so another one may take the same range in between.
         for _ in 0..200 {
-            let subnet = next_subnet(&taken_subnets()).unwrap();
+            let subnet = next_subnet(&taken_subnets(), Reach::Internet).unwrap();
             match host.ensure_network(&id, &subnet).await {
                 Ok(()) => return Self { id, subnet },
                 Err(Error::Conflict { .. }) => {}
@@ -282,12 +284,27 @@ async fn forty_environments_fit() {
 }
 
 #[tokio::test]
+async fn builds_have_a_network_that_never_reaches_the_private_one() {
+    let docker = bollard::Docker::connect_with_defaults().unwrap();
+    for _ in 0..2 {
+        ensure_builds(&docker).await.unwrap();
+        assert_eq!(inspect(BUILDS, BRIDGE), "podnest-x511");
+    }
+    // Unless a build test uses it right now.
+    try_docker(&["network", "rm", BUILDS]).ok();
+}
+
+#[tokio::test]
 async fn making_a_network_twice_changes_nothing() {
     let host = local();
     let env = Env::new(&host).await;
     let id = inspect(&network_name(&env.id), "{{.Id}}");
     host.ensure_network(&env.id, &env.subnet).await.unwrap();
     assert_eq!(inspect(&network_name(&env.id), "{{.Id}}"), id);
+    // The firewall goes by the name of the bridge.
+    assert_eq!(inspect(&network_name(&env.id), BRIDGE), bridge_name(&env.subnet).unwrap());
+    // It has no rules for IPv6.
+    assert_eq!(inspect(&network_name(&env.id), "{{.EnableIPv6}}"), "false");
 
     let error = host.ensure_network(&env.id, "10.211.255.192/26").await.unwrap_err();
     assert_eq!(error.code(), "conflict", "{error}");
@@ -616,6 +633,11 @@ async fn logs_come_line_by_line() {
     let later = host.logs(&id, all[1].at_ms, false).await.unwrap();
     let later: Vec<LogLine> = later.try_collect().await.unwrap();
     assert_eq!(later, all[1..]);
+
+    for (count, wanted) in [(1000, &all[..]), (1, &all[3..])] {
+        let last = host.last_logs(&id, count).await.unwrap();
+        assert_eq!(last.try_collect::<Vec<LogLine>>().await.unwrap(), wanted);
+    }
 }
 
 #[tokio::test]
@@ -794,16 +816,46 @@ async fn an_image_is_downloaded_once() {
     }
 }
 
-/// Whoever owns these names at Docker Hub could otherwise replace the image of an app.
+/// Whoever owns these names at Docker Hub could otherwise replace the image of an app, and any team
+/// could start the app of another one.
 #[tokio::test]
-async fn names_of_our_own_images_are_never_downloaded() {
+async fn images_of_apps_are_never_given_out() {
     let host = local();
-    for name in
-        ["podnest-app/svc_1:dep_1", "docker.io/podnest-app/a", "index.docker.io/podnest-app/a"]
-    {
-        let error = host.pull_image(name).await.unwrap_err();
-        assert!(error.public_message().contains("used by Podnest"), "{error}");
+    let app = format!("podnest-app/{}:dep_1", new_id("svc"));
+    docker(&["tag", IMAGE, &app]);
+    let id = inspect(&app, "{{.Id}}");
+    let short = &id.trim_start_matches("sha256:")[..12];
+    let results = [
+        host.pull_image(&app).await,
+        host.pull_image(&format!("docker.io/{app}")).await,
+        host.pull_image(&format!("index.docker.io/{app}")).await,
+        host.pull_image(&id).await,
+        host.pull_image(short).await,
+        host.take_image(&id, "podnest-app/svc_1:dep_1").await.map(drop),
+    ];
+    docker(&["rmi", &app]);
+    for (at, result) in results.into_iter().enumerate() {
+        let message = result.expect_err(&at.to_string()).public_message();
+        assert_eq!(message.contains("used by Podnest"), at < 3, "{at}: {message}");
     }
+}
+
+#[tokio::test]
+async fn taking_an_image_leaves_no_second_name() {
+    let host = local();
+    // No other test uses this one.
+    let image = "hello-world:latest";
+    try_docker(&["rmi", "-f", image]).ok();
+    let own = format!("podnest-app/{}:dep_1", new_id("svc"));
+    host.take_image(image, &own).await.unwrap();
+    assert!(try_docker(&["image", "inspect", image]).is_err(), "it would stay for ever");
+    inspect(&own, "{{.Id}}");
+
+    // One that was there before belongs to somebody else.
+    docker(&["tag", &own, image]);
+    host.take_image(image, &own).await.unwrap();
+    inspect(image, "{{.Id}}");
+    docker(&["rmi", &own, image]);
 }
 
 #[tokio::test]
@@ -921,7 +973,9 @@ impl Engine {
         let (config, stop) = (config(folder), CancellationToken::new());
         let socket = config.engine_socket.clone();
         let token = stop.clone();
-        let task = tokio::spawn(async move { start::run(&config, host, look, token).await });
+        let task = tokio::spawn(async move {
+            start::run(&config, host.clone(), Arc::new(OneServer(host)), look, token).await
+        });
         eventually("the socket opens", 5, async || UnixStream::connect(&socket).await.is_ok())
             .await;
         Self { socket, stop, task }
@@ -952,6 +1006,15 @@ impl Engine {
         self.stop.cancel();
         tokio::time::timeout(Duration::from_secs(5), self.task).await.unwrap().unwrap().unwrap();
         assert!(!self.socket.exists());
+    }
+}
+
+struct OneServer(Arc<dyn Host>);
+
+#[async_trait]
+impl Hosts for OneServer {
+    async fn host(&self, server_id: &str) -> Result<Arc<dyn Host>> {
+        if server_id == "srv_a" { Ok(self.0.clone()) } else { Err(Error::not_found("server")) }
     }
 }
 
@@ -1139,7 +1202,7 @@ async fn engine_streams_logs_of_apps_only() {
     let env = Env::new(&host).await;
     let engine = Engine::start(folder.path(), host.clone(), no_jobs()).await;
     let id = host.start(&env.spec("app", "echo one; echo two; sleep 300")).await.unwrap();
-    let path = format!("/containers/{id}/logs");
+    let path = format!("/servers/srv_a/containers/{id}/logs");
     eventually("both lines", 10, async || engine.ask("GET", &path).await.1.lines().count() == 2)
         .await;
     let (code, body) = engine.ask("GET", &path).await;
@@ -1148,7 +1211,8 @@ async fn engine_streams_logs_of_apps_only() {
 
     let foreign = docker(&["run", "-d", IMAGE, "sh", "-c", "echo private; sleep 300"]);
     let _foreign = Foreign(&["rm", "-f"], foreign.clone());
-    let (code, body) = engine.ask("GET", &format!("/containers/{foreign}/logs")).await;
+    let (code, body) =
+        engine.ask("GET", &format!("/servers/srv_a/containers/{foreign}/logs")).await;
     assert!(code == 404 && !body.contains("private"), "{code} {body}");
 
     // Somebody still following a log does not keep the engine from stopping.
@@ -1164,7 +1228,11 @@ async fn a_second_engine_does_not_take_over() {
     let folder = tempfile::tempdir().unwrap();
     let engine = Engine::start(folder.path(), Arc::new(local()), no_jobs()).await;
     let config = config(folder.path());
-    let second = start::run(&config, Arc::new(local()), no_jobs(), CancellationToken::new()).await;
+    let second = {
+        let host = Arc::new(local());
+        let servers = Arc::new(OneServer(host.clone()));
+        start::run(&config, host, servers, no_jobs(), CancellationToken::new()).await
+    };
     assert!(second.unwrap_err().to_string().contains("already"));
     assert_eq!(engine.ask("POST", "/wake").await.0, 204);
     engine.stop().await;

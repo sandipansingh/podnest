@@ -137,6 +137,13 @@ impl<'a> Blog<'a> {
     fn key(&self) -> String {
         docker(&["exec", &format!("{}-app", self.id), "sh", "-c", "echo $KEY"])
     }
+
+    /// The versions that have images of their own.
+    fn images(&self) -> Vec<String> {
+        let name = format!("podnest-app/{}", self.id);
+        let tags = docker(&["images", "--format", "{{.Tag}}", &name]);
+        tags.lines().map(|tag| tag.trim_end_matches("-app").to_owned()).collect()
+    }
 }
 
 const DATA: &str = "'data:/data'";
@@ -202,6 +209,37 @@ fn a_broken_update_goes_back_with_its_data() {
     }));
 }
 
+/// An image that is only on the server can belong to another team, so everything is downloaded.
+/// Versions that failed leave no images.
+#[test]
+fn an_image_of_somebody_else_is_never_used() {
+    run(async {
+        let world = World::new().await;
+        let blog = Blog::install(&world, &self::blog("1", WORKS, DATA)).await;
+        world.finish().await;
+        let first = blog.last().await.id;
+        assert_eq!(blog.images(), [first.clone()]);
+
+        let private = format!("private-{}:1", blog.id.to_lowercase().replace('_', "-"));
+        docker(&["tag", "busybox:1.37", &private]);
+        let mut theirs = self::blog("2", WORKS, DATA);
+        theirs.compose = theirs.compose.replace("busybox:1.37", &private);
+        blog.update(&theirs).await;
+        world.finish().await;
+        docker(&["rmi", &private]);
+        assert_eq!(blog.last().await.state, DeployState::Failed);
+        // It was noticed before the old version stopped.
+        assert_eq!(blog.page().await, "1");
+        assert_eq!(blog.images(), [first.clone()]);
+
+        blog.update(&self::blog("3", &format!("{WORKS}; exit 1"), DATA)).await;
+        world.finish().await;
+        assert_eq!(blog.last().await.state, DeployState::Failed);
+        assert_eq!(blog.images(), [first]);
+        blog.is_tidy().await;
+    });
+}
+
 /// A limit counts for the next change, not for what ran already.
 #[test]
 fn a_lowered_limit_does_not_stop_the_old_version_from_coming_back() {
@@ -239,11 +277,16 @@ fn a_stopped_service_is_only_started_by_an_update_that_works() {
         world.finish().await;
         assert_eq!(runs(&app), None);
 
-        blog.update(&self::blog("2", &format!("{WORKS}; exit 1"), DATA)).await;
+        let mut larger = self::blog("2", &format!("{WORKS}; exit 1"), DATA);
+        larger.compose = larger.compose.replace("init: true", "init: true\n    mem_limit: 2g");
+        blog.update(&larger).await;
         world.finish().await;
         assert_eq!(blog.last().await.state, DeployState::Failed);
         assert_eq!(runs(&app), None);
         blog.is_tidy().await;
+        // Only the version that is left counts in the limits.
+        let settings = TemplateSettings::of(&blog.service().await).unwrap();
+        assert_eq!(settings.total_memory_mb, Some(1024));
 
         blog.update(&self::blog("3", WORKS, DATA)).await;
         world.finish().await;
@@ -264,6 +307,7 @@ fn an_install_that_does_not_work_can_be_tried_again() {
         let failed = blog.last().await;
         assert_eq!(failed.state, DeployState::Failed);
         assert!(failed.reason.unwrap().contains("no-such-version"));
+        assert!(blog.images().is_empty());
         assert_eq!(blog.service().await.live_deploy_id, None);
         blog.update(&self::blog("2", WORKS, DATA)).await;
         world.finish().await;

@@ -80,7 +80,9 @@ async fn canceled(engine: &Engine, job: &Job) -> Result<()> {
         return Ok(());
     }
     let Some(live) = start.found.service.live_deploy_id.clone() else {
-        return compose::stop(engine, service_id).await;
+        compose::stop(engine, service_id).await?;
+        start.forget_images().await;
+        return Ok(());
     };
     if start.settings.update.as_ref().is_some_and(|mark| !mark.over) {
         return start.go_back(&live).await;
@@ -140,6 +142,7 @@ impl<'a> Start<'a> {
                 // repair starts the old one within a minute if it was stopped already.
                 self.fail(&error).await?;
                 self.old_again(&live).await?;
+                self.forget_images().await;
             }
             return Err(error);
         }
@@ -160,6 +163,7 @@ impl<'a> Start<'a> {
         if let Err(error) = compose::up(self.engine, self.id(), &self.deploy.id).await {
             self.fail(&error).await?;
             compose::stop(self.engine, self.id()).await?;
+            self.forget_images().await;
             return Err(error);
         }
         compose::make_live(self.engine, self.id(), &self.deploy.id).await?;
@@ -186,16 +190,43 @@ impl<'a> Start<'a> {
         self.save(None).await
     }
 
+    /// Under the name that `compose::up` gives them, so nothing is left if that never comes.
     async fn download(&self, host: &dyn Host) -> Result<()> {
+        for (name, image) in self.images()? {
+            host.take_image(&image, &name).await?;
+        }
+        Ok(())
+    }
+
+    /// The images of this version, by the name that only it uses.
+    fn images(&self) -> Result<Vec<(String, String)>> {
         let settings = StackSettings::read(&self.deploy.settings.0)?;
         let content = settings.open(&self.engine.cx, self.id())?;
         let env = open_env(&self.engine.cx, &self.deploy)?;
         let get = |name: &str| env.get(name).map(|value| value.value.expose().to_owned());
         let project = Project::read(content.compose.expose(), &get)?;
-        for image in project.services.values().filter_map(|service| service.image.as_ref()) {
-            host.pull_image(image).await?;
+        let images = project.services.into_iter().filter_map(|(name, service)| {
+            Some((compose::own_image(self.id(), &self.deploy.id, &name), service.image?))
+        });
+        Ok(images.collect())
+    }
+
+    /// Removes the images of a version that did not work. It never comes back.
+    async fn forget_images(&self) {
+        if self.found.service.live_deploy_id.as_ref() == Some(&self.deploy.id) {
+            // An update that worked, and was interrupted while it cleaned up.
+            return;
         }
-        Ok(())
+        let result = async {
+            let host = self.engine.host(&self.found.service.server_id).await?;
+            for (name, _) in self.images()? {
+                host.remove_image(&name).await?;
+            }
+            Ok::<_, Error>(())
+        };
+        if let Err(error) = result.await {
+            tracing::warn!("images of {} stay for now: {error}", self.deploy.id);
+        }
     }
 
     async fn start(&self) -> Result<()> {
@@ -240,11 +271,11 @@ impl<'a> Start<'a> {
 
     /// Starts the version from before, unless a person had stopped it.
     async fn old_again(&self, live: &str) -> Result<()> {
+        self.count_again(live).await?;
         let found = Found::find(self.engine.cx.db.read(), self.id()).await?;
         if TemplateSettings::of(&found.service)?.stopped {
             return Ok(());
         }
-        self.count_again(live).await?;
         compose::up(self.engine, self.id(), live).await
     }
 
@@ -290,6 +321,9 @@ impl<'a> Start<'a> {
             self.copies(&*host).remove(&mark.volumes).await?;
             self.settings.update = None;
             self.save(None).await?;
+        }
+        if version.is_none() {
+            self.forget_images().await;
         }
         Ok(())
     }

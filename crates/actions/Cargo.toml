@@ -12,6 +12,9 @@ publish.workspace = true
 anyhow = "1"
 async-trait = "0.1"
 base64 = "0.23"
+chrono = "0.4.46"
+chrono-tz = "0.10.4"
+croner = "5.1.3"
 getrandom = "0.4"
 inventory = "0.3"
 podnest-core = { path = "../core" }
@@ -24,6 +27,7 @@ sha2 = "0.11"
 ssh-key = { version = "0.7", features = ["ed25519"] }
 tempfile = "3"
 totp-rs = { version = "6", features = ["otpauth", "gen_secret"] }
+tracing = "0.1"
 url = "2"
 utoipa = "6"
 

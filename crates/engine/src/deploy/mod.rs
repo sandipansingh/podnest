@@ -3,6 +3,7 @@
 //! The container of a deploy has the deploy's ID as its name. A live site is never touched before
 //! the new version has passed its check.
 
+mod before;
 pub mod check;
 pub(crate) mod log;
 mod rollback;
@@ -33,11 +34,12 @@ use crate::{
     Engine,
     build::{BuildRequest, Method},
     engine::BUILDS,
-    host::Host,
     network,
     work::Handler,
 };
 
+pub use before::BeforeCommand;
+pub(crate) use before::end_forgotten;
 pub use rollback::rollback;
 pub(crate) use sleep::GRACE_MS;
 pub use sleep::sleep_later;
@@ -120,7 +122,7 @@ async fn steps(
         let commit = row.commit_sha.as_deref();
         until(stop, source::take(&*host, &source, commit, &image)).await?
     } else {
-        build(engine, &*host, &row, source, env, log, stop).await?
+        build(engine, found, &row, source, env, log, stop).await?
     };
 
     let mut settings = AppSettings::read(&row.settings.0)?;
@@ -132,13 +134,18 @@ async fn steps(
     advance(engine, id, DeployState::Starting, change).await?;
 
     let row = find(engine, id).await?;
+    before::run(engine, &*host, found, &row, log, stop).await?;
     log.say("Starting the new version").await;
     until(stop, start(engine, found, &row)).await?;
     advance(engine, id, DeployState::Checking, row.clone().into_active_model()).await?;
     log.say("Waiting for its first answer").await;
     until(stop, check::check(&*host, &row)).await?;
 
-    if switch::finish(engine, &row).await? {
+    let live = switch::finish(engine, &row).await?;
+    if let Err(error) = before::remove(&*host, &row).await {
+        tracing::warn!("the command of {id} stays for now: {error}");
+    }
+    if live {
         log.say("This version is live").await;
     } else {
         log.say("This version is ready, but not live: automatic deploys are paused, or a newer version is live").await;
@@ -149,7 +156,7 @@ async fn steps(
 /// Makes the image of a deploy from its source code. Returns the port it says it listens on.
 async fn build(
     engine: &Engine,
-    host: &dyn Host,
+    found: &Found,
     row: &deploys::Model,
     source: SourceSpec,
     env: &DeployEnv,
@@ -162,7 +169,7 @@ async fn build(
     let code = tempfile::tempdir_in(&folder)?;
     log.say("Getting the source code").await;
     let known = ran_before(engine, row).await?;
-    let get = source::get(&source, row.commit_sha.as_deref(), known, code.path());
+    let get = source::get(engine, found, &source, row.commit_sha.as_deref(), known, code.path());
     let commit = until(stop, get).await?;
     let mut change = row.clone().into_active_model();
     if row.commit_message.is_none() {
@@ -188,7 +195,8 @@ async fn build(
         image: image_name(row),
         memory_mb: build_memory_mb(),
     };
-    let built = engine.builder.build(host, &request, log.sender(), stop.clone()).await?;
+    let host = engine.host(&found.service.server_id).await?;
+    let built = engine.builder.build(&*host, &request, log.sender(), stop.clone()).await?;
     Ok(built.port)
 }
 
@@ -291,8 +299,11 @@ pub(crate) async fn advance(
 ) -> Result<()> {
     let tx = engine.cx.db.begin_write().await?;
     let now = deploys::Entity::find_by_id(id).one(&*tx).await?;
-    if !now.is_some_and(|now| RUNNING.contains(&now.state)) {
+    let Some(now) = now.filter(|now| RUNNING.contains(&now.state)) else {
         return Err(stopped());
+    };
+    if state == DeployState::Failed {
+        change.failed_step = Set(Some(now.state));
     }
     change.state = Set(state);
     change.update(&*tx).await?;
@@ -334,7 +345,9 @@ async fn failed(
 async fn clean_up(engine: &Engine, row: &deploys::Model) -> Result<()> {
     remove_container(engine, row).await?;
     let service = Found::find(engine.cx.db.read(), &row.service_id).await?.service;
-    engine.host(&service.server_id).await?.remove_image(&image_name(row)).await
+    let host = engine.host(&service.server_id).await?;
+    before::remove(&*host, row).await?;
+    host.remove_image(&image_name(row)).await
 }
 
 async fn remove_container(engine: &Engine, row: &deploys::Model) -> Result<()> {
