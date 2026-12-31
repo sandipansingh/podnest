@@ -501,7 +501,7 @@ change_domain() {
   check "nothing was changed by all that" is "$(of_now)$(of_web)" "$old$old"
   check "nothing to do for the same ones" admin change-domain --domain $domain --yes
   # The stand-in of engine does not tell Caddy, so the new address cannot answer here.
-  check "says when the new address does not answer" no admin change-domain --domain https://New.test/ --apps-domain '*.apps.new.test' --yes
+  check "says when the new address does not answer" no admin change-domain --domain https://New.test/ --apps-domain '*.apps.new.test' --without-certificates --yes
   check "and how to go back" said "change-domain --back"
   check "Podnest uses the new ones" is "$(of_now)$(of_web)" "$new$new"
   check "the settings stay secret" is "$(mode /opt/podnest/.env)" 600
@@ -509,6 +509,12 @@ change_domain() {
   check "Caddy was not replaced" is "$(id_of podnest-caddy)" "$caddy"
   check "goes back" admin change-domain --back --yes
   check "to the old ones, with the data" is "$(of_now)$(of_web)$(notes)" "$old$old"'["first"]'
+  # With a tunnel, Caddy listens on no port for HTTPS, and nothing on this server can ask for the new address.
+  curl -fsS --unix-socket /var/lib/podnest/run/caddy/admin.sock -X PUT -H 'Content-Type: application/json' \
+    http://localhost/config/apps/http/servers/main -d '{"listen":[":8081"]}' || true
+  check "changes them behind a tunnel too" admin change-domain --domain new.test --apps-domain apps.new.test --yes
+  check "without advice that would break the tunnel" no said "type A"
+  check "and says so" said "through the tunnel"
   remove_all
 }
 

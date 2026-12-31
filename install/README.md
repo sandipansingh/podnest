@@ -2,7 +2,7 @@
 
 | File | What it is |
 |---|---|
-| `install.sh` | What people run: `curl -sSL https://podnest.dev/install.sh \| sh`. Checks the server, installs Docker, starts Podnest on a free address from sslip.io, or on `--domain` and `--apps-domain` |
+| `install.sh` | What people run: `curl -fsSL https://podnest.dev/install.sh \| sh`. Checks the server, installs Docker, starts Podnest on a free address from sslip.io, or on `--domain` and `--apps-domain` |
 | `server/` | The files of one version. They travel inside the Podnest image, so scripts and program always fit together |
 | `server/podnest-admin` | `status`, `update`, `back`, `recover`, `use-postgres`, `restore-database`, `uninstall`. Passes `reset-password`, `reset-two-factor`, `change-email` and `tunnel-off` on to `podnest-server admin` |
 | `server/podnest-firewall` | Keeps apps out of the server's private network. See below |

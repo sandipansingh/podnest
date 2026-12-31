@@ -1,13 +1,13 @@
 #!/bin/sh
 # Installs Podnest on Ubuntu 22.04, Ubuntu 24.04 or Debian 12:
 #
-#   curl -sSL https://podnest.dev/install.sh | sh
+#   curl -fsSL https://podnest.dev/install.sh | sh
 #
 # With your own domains, instead of a free address:
 #
-#   curl -sSL https://podnest.dev/install.sh | sh -s -- --domain deploy.example.com --apps-domain apps.example.com
+#   curl -fsSL https://podnest.dev/install.sh | sh -s -- --domain deploy.example.com --apps-domain apps.example.com
 #
-# To see all options: curl -sSL https://podnest.dev/install.sh | sh -s -- --help
+# To see all options: curl -fsSL https://podnest.dev/install.sh | sh -s -- --help
 #
 # It is safe to run again: it continues where it stopped, and never replaces an installed version.
 # This file only prepares the server. The scripts that belong to a version are inside its image.
