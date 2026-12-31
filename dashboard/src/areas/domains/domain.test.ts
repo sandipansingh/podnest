@@ -1,0 +1,62 @@
+import { expect, test } from 'vitest'
+import { changesOf, readHeaders, readRecord, stateOf, writeHeaders, type Domain } from './domain'
+
+const domain: Domain = {
+  id: 'dom_1',
+  host: 'shop.com',
+  path: '/',
+  port: 3000,
+  redirect_to: null,
+  headers: { 'X-Frame-Options': 'DENY' },
+  access_rules: {},
+  status: 'live',
+}
+
+test('reads a DNS record into its parts', () => {
+  expect(readRecord('A shop.com 203.0.113.7')).toEqual({
+    type: 'A',
+    name: 'shop.com',
+    value: '203.0.113.7',
+  })
+  expect(readRecord('CNAME  www.shop.com  shop.com')?.type).toBe('CNAME')
+  for (const other of [undefined, null, '', 'Ask your provider', 'A shop.com']) {
+    expect(readRecord(other), String(other)).toBeUndefined()
+  }
+})
+
+test('an unknown state is shown as the server wrote it, and never as live', () => {
+  expect(stateOf('live')).toMatchObject({ word: 'Live', step: 'done' })
+  expect(stateOf('waiting_for_dns')).toMatchObject({ word: 'Waiting for DNS', step: 'dns' })
+  expect(stateOf('something_new')).toMatchObject({ word: 'something new', step: 'unknown' })
+})
+
+test('headers survive being written and read', () => {
+  const headers = {
+    'X-Frame-Options': 'DENY',
+    'Content-Security-Policy': "default-src 'self'; img-src https://a.b",
+  }
+  expect(readHeaders(writeHeaders(headers))).toEqual({ headers })
+  expect(readHeaders('\n  \n')).toEqual({ headers: {} })
+  expect(writeHeaders(null)).toBe('')
+})
+
+test('a wrong header names its line', () => {
+  expect(readHeaders('X-A: 1\nnonsense').problem).toContain('Line 2')
+  expect(readHeaders('Bad Name: 1').problem).toContain('Line 1')
+  expect(readHeaders('X-A:').problem).toContain('Line 1')
+  expect(readHeaders('X-A: 1\nx-a: 2').problem).toContain('Line 2')
+})
+
+test('sends only what changed, and null for what was emptied', () => {
+  const same = {
+    path: '/',
+    port: '3000',
+    redirect_to: '',
+    headers: domain.headers as Record<string, string>,
+  }
+  expect(changesOf(domain, same)).toEqual({})
+  expect(changesOf(domain, { ...same, port: '' })).toEqual({ port: null })
+  expect(changesOf(domain, { ...same, headers: {} })).toEqual({ headers: {} })
+  expect(changesOf({ ...domain, redirect_to: 'a.com' }, same)).toEqual({ redirect_to: null })
+  expect(changesOf(domain, { ...same, path: '' })).toEqual({})
+})

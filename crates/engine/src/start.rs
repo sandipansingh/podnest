@@ -37,7 +37,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::host::Host;
+use crate::{databases::tunnel, host::Host};
 
 /// A lost wake-up delays a job by this much at most.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
@@ -69,6 +69,7 @@ pub async fn run(
     let listener = listen(socket)
         .await
         .with_context(|| format!("could not open the socket {}", socket.display()))?;
+    let tunnels = tunnel::routes(host.clone(), stop.clone());
     let engine = Arc::new(Engine {
         host,
         wake: Notify::new(),
@@ -79,7 +80,8 @@ pub async fn run(
         .route("/health", get(health))
         .route("/containers/{id}/logs", get(logs))
         .route("/wake", post(wake))
-        .with_state(engine.clone());
+        .with_state(engine.clone())
+        .merge(tunnels);
 
     tracing::info!("engine listens on {}", socket.display());
     let jobs = async {

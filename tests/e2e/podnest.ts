@@ -8,7 +8,11 @@ import { test as base, expect, type Page } from '@playwright/test'
 
 const program = fileURLToPath(new URL('../../target/debug/podnest-server', import.meta.url))
 
-export const owner = { name: 'Ada', email: 'ada@example.com', password: 'a long enough password' }
+export const owner = {
+  name: 'Ada',
+  email: 'ada@example.com',
+  password: 'a long enough password',
+}
 
 export type Podnest = { url: string; token: string }
 
