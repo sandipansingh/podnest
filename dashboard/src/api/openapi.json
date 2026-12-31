@@ -14435,12 +14435,15 @@
             "type": "string"
           },
           "name": {
-            "type": "string"
+            "description": "Empty for those who may not see the volumes of the app",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "id",
-          "name",
           "bytes"
         ],
         "type": "object"

@@ -52,6 +52,8 @@ pub struct FakeHost {
     pub space: Mutex<Option<SpaceUsed>>,
     /// The services whose files were counted.
     pub counted: Mutex<Vec<String>>,
+    /// Whoever holds this keeps a count from ending.
+    pub counting: tokio::sync::Mutex<()>,
     pub asked: AtomicUsize,
 }
 
@@ -103,6 +105,7 @@ impl Host for FakeHost {
     }
     async fn space(&self, of: SpaceOf<'_>) -> Result<SpaceUsed> {
         self.counted.lock().unwrap().push(of.service_id.to_owned());
+        let _ends = self.counting.lock().await;
         let used = self.space.lock().unwrap().clone();
         used.ok_or_else(|| Error::conflict("Too many files."))
     }
@@ -155,6 +158,7 @@ impl Install {
                 measured: 0.into(),
                 space: Mutex::default(),
                 counted: Mutex::default(),
+                counting: Default::default(),
                 asked: 0.into(),
             }),
             meter: Meter::default().into(),
