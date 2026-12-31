@@ -28,7 +28,7 @@ use podnest_db::{
 };
 use podnest_engine::{
     routes::{Caddy, Site, SiteTarget, Tls},
-    spread::{Shared, Shares, Way, WayIn},
+    spread::{Shared, Shares, Way, WayIn, address_of},
 };
 use reqwest::{Client, RequestBuilder};
 use tokio::{
@@ -42,6 +42,9 @@ const HOST: &str = "shop.test";
 const ENVIRONMENT: &str = "env_1";
 const DEPLOY: &str = "dep_1";
 const TO: &str = "dep_1.podnest-env_1:8080";
+/// Another app. Only server 1 has a copy that works.
+const OTHER_HOST: &str = "blog.test";
+const OTHER: &str = "dep_9";
 const START: &str = r#"{"admin":{"listen":"unix//run/caddy/admin.sock"}}"#;
 
 /// Answers with its name. /headers repeats the request's headers, /echo switches to a raw
@@ -165,8 +168,16 @@ impl World {
         format!("{}-app{number}", self.id)
     }
 
-    fn foreign(&self) -> String {
-        format!("{}-foreign", self.id)
+    fn more(&self) -> String {
+        format!("{}-more", self.id)
+    }
+
+    /// One more app on server 1.
+    fn start_more(&self, name: &str) {
+        let alias = if name.contains('.') { name.into() } else { format!("{name}.podnest-env_1") };
+        let app = ["run", "-d", "--name", &self.more(), "--network", &self.network(1)];
+        let rest = ["--network-alias", &alias, PYTHON, "python", "-c", APP, "more"];
+        docker(&[&app[..], &rest].concat());
     }
 
     fn network(&self, number: usize) -> String {
@@ -254,23 +265,31 @@ impl World {
     async fn apply_with(&self, number: usize, rules: Rules) {
         let socket = self.dir.path().join(number.to_string()).join("run/admin.sock");
         let caddy = Caddy::new(socket).with_container(self.caddy(number));
-        let site = Site {
-            host: HOST.into(),
+        let site = |host: &str, container: &str, rules, log: &str| Site {
+            host: host.into(),
             to: SiteTarget::App {
                 environment_id: ENVIRONMENT.into(),
-                container: DEPLOY.into(),
+                container: container.into(),
                 port: 8080,
             },
             path: None,
             headers: BTreeMap::new(),
             gate: None,
             rules,
-            log: Some("svc_1".into()),
+            log: Some(log.into()),
         };
-        let numbers = self.keys.iter().map(|key| key.number).collect();
+        let shared = |service: &str, keys: &[Key]| Shared {
+            address: address_of(service),
+            numbers: keys.iter().map(|key| key.number).collect(),
+            health_path: "/health".into(),
+        };
         let shares = match number {
             0 => Shares {
-                shared: [(DEPLOY.into(), Shared { numbers, health_path: "/health".into() })].into(),
+                shared: [
+                    (DEPLOY.into(), shared("svc_1", &self.keys)),
+                    (OTHER.into(), shared("svc_9", &self.keys[..1])),
+                ]
+                .into(),
                 ways: (1..3)
                     .map(|to| Way {
                         address: format!("{}:443", self.caddy(to)),
@@ -285,7 +304,13 @@ impl World {
                 Shares { own: Some(own), ..Default::default() }
             }
         };
-        let sites = if number == 0 { vec![site] } else { Vec::new() };
+        let sites = match number {
+            0 => vec![
+                site(HOST, DEPLOY, rules, "svc_1"),
+                site(OTHER_HOST, OTHER, Rules::default(), "svc_9"),
+            ],
+            _ => Vec::new(),
+        };
         caddy.apply_shared(&sites, &Tls::Internal, &shares).await.unwrap();
     }
 
@@ -338,7 +363,7 @@ impl World {
 impl Drop for World {
     fn drop(&mut self) {
         let run = |args: &[&str]| drop(Command::new("docker").args(args).output());
-        run(&["rm", "-fv", &self.foreign()]);
+        run(&["rm", "-fv", &self.more()]);
         for number in 0..3 {
             run(&["rm", "-fv", &self.caddy(number), &self.app(number)]);
             run(&["network", "rm", &self.network(number)]);
@@ -494,6 +519,32 @@ async fn a_copy_that_stops_costs_no_visitor_an_answer() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_app_that_fails_takes_no_server_from_another_app() {
+    let world = World::new().await;
+    world.start_more(OTHER);
+    let (client, url) = world.client_for(0, OTHER_HOST);
+    let start = Instant::now();
+    while ask(client.get(&url)).await.unwrap() != (200, "more".into()) {
+        assert!(start.elapsed() < Duration::from_secs(30), "the other app gets no visitors");
+        sleep(Duration::from_millis(200)).await;
+    }
+    sleep(Duration::from_secs(3)).await;
+
+    // The first visitors after this find nobody on server 1.
+    docker(&["kill", &world.app(1)]);
+    let visitors = Visitors::start(&world);
+    let (start, mut lost) = (Instant::now(), Vec::new());
+    while start.elapsed() < Duration::from_secs(5) {
+        let answer = ask(client.get(&url)).await.unwrap();
+        if answer != (200, "more".into()) {
+            lost.push(answer);
+        }
+    }
+    visitors.end().await;
+    assert!(lost.is_empty(), "{} lost: {:?}", lost.len(), lost[0]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_lost_server_is_left_out_within_seconds_and_comes_back() {
     let world = World::new().await;
     let visitors = Visitors::start(&world);
@@ -603,9 +654,7 @@ async fn a_stranger_gets_no_way_in() {
 
     // This server also runs an app of others, which has no copy here.
     let foreign = "db_1.podnest-env_2";
-    let app = ["run", "-d", "--name", &world.foreign(), "--network", &world.network(1)];
-    let app = [&app[..], &["--network-alias", foreign, PYTHON, "python", "-c", APP, "f"]].concat();
-    docker(&app);
+    world.start_more(foreign);
     let start = Instant::now();
     let direct = ["exec", &world.caddy(1), "wget", "-q", "-O-", &format!("http://{foreign}:8080")];
     while !Command::new("docker").args(direct).output().unwrap().status.success() {

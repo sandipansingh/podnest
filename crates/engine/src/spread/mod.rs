@@ -34,7 +34,7 @@ use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) use share::SHARED;
-pub use share::{Shared, Shares, Way, WayIn};
+pub use share::{Shared, Shares, Way, WayIn, address_of};
 
 use crate::{
     Engine, deploy,
@@ -45,6 +45,7 @@ use crate::{
 };
 
 const LEAVE: &str = "spread.leave";
+const COPY_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const STOP: Duration = Duration::from_secs(10);
 /// How long a server may take to say that it is there.
 const ANSWER: Duration = Duration::from_secs(20);
@@ -112,7 +113,11 @@ pub(crate) async fn of(engine: &Engine, server_id: &str) -> Result<Shares> {
         used.extend(there.iter().copied());
         let numbers = there.iter().filter_map(|id| Some(keys.get(*id)?.number)).collect();
         let health_path = AppSettings::read(&row.settings.0)?.health_path;
-        shares.shared.insert(row.id, Shared { numbers, health_path });
+        let mut address = address_of(&service.id);
+        while shares.shared.values().any(|other| other.address == address) {
+            address = address_of(&address.to_string());
+        }
+        shares.shared.insert(row.id, Shared { address, numbers, health_path });
     }
     let rows = servers::Entity::find().filter(servers::Column::Id.is_in(used)).all(db).await?;
     for server in rows {
@@ -235,8 +240,11 @@ async fn copy(
                 || Error::conflict("This version has no image any more. Deploy it again first.");
             let image = row.image.as_deref().ok_or_else(gone)?;
             if host.image_id(image).await?.is_none() {
+                host.disk().await?.check_room_for_build()?;
                 let here = engine.host(&found.service.server_id).await?;
-                host.load_image(here.save_image(image).await?).await?;
+                let copy = async { host.load_image(here.save_image(image).await?).await };
+                let slow = |_| Error::conflict("Copying the image took more than an hour.");
+                timeout(COPY_TIMEOUT, copy).await.map_err(slow)??;
             }
             let mut found = found.clone();
             found.service.server_id.clone_from(&server.id);

@@ -25,7 +25,9 @@ pub use state::{CopyState, State, save_states, states};
 
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::{deploys::switch_group, moves::is_moving, servers::ONLINE, services::Found},
+    areas::{
+        deploys::switch_group, moves::is_moving, servers::ONLINE, services::Found, teams::limits,
+    },
     register_action,
 };
 
@@ -189,6 +191,10 @@ impl Action for Spread {
             .exec_without_returning(&**tx)
             .await?;
             Key::ensure(cx, tx, id).await?;
+        }
+        // Each copy may use as much as the first one. Fewer copies are always fine.
+        if self.server_ids.iter().any(|id| !before.contains(id)) {
+            limits::hold(tx, &service.environment_id, Some(&service.id)).await?;
         }
         ask(cx, tx, &service, &left).await?;
         let undo = Undo::Run {

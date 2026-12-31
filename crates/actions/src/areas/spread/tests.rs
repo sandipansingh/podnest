@@ -1,5 +1,6 @@
 use podnest_db::{
     entities::{environments, jobs},
+    kinds::ScopeType,
     testing::both,
 };
 
@@ -11,6 +12,7 @@ use crate::{
         projects::CreateProject,
         servers::{OFFLINE, WAITING},
         services::CreateService,
+        teams::limits::{Amounts, CreateLimit},
     },
     run,
     testing::Team,
@@ -79,6 +81,12 @@ impl Shop {
 
     async fn refused(&self, servers: &[&str]) -> String {
         self.to(servers).await.map(|_| ()).expect_err("refused").public_message()
+    }
+
+    async fn limit(&self, memory_mb: i64) {
+        let most = Amounts::memory(memory_mb);
+        let limit = CreateLimit::new(ScopeType::Team, &self.team.id, most);
+        run(&self.cx, &self.team.owner, limit).await.unwrap();
     }
 
     async fn copies(&self) -> Vec<String> {
@@ -205,6 +213,20 @@ async fn it_is_refused_with_a_plain_reason() {
             let refused = run(&shop.cx, &shop.team.owner, spread).await.map(|_| ());
             assert!(refused.unwrap_err().public_message().contains("Only an app"));
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn above_a_limit_an_app_gets_no_more_servers_but_can_leave_them() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        done(shop.to(&["srv_b"]).await);
+        shop.limit(100).await;
+        assert!(shop.refused(&["srv_b", "srv_c"]).await.contains("100 MB of memory"));
+        assert_eq!(shop.copies().await, ["srv_b"]);
+        done(shop.to(&[]).await);
+        assert!(shop.copies().await.is_empty());
     })
     .await;
 }

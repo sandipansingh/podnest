@@ -9,10 +9,15 @@
 //! file here and nothing on the other servers, and a server that missed a deploy has no such
 //! container, which counts as away. Nobody gets an old version.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    iter::once,
+    net::Ipv4Addr,
+};
 
 use podnest_actions::areas::spread::{Key, NAME};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::network::network_name;
 
@@ -59,6 +64,8 @@ pub struct WayIn {
 /// An app with copies.
 #[derive(Clone, Debug)]
 pub struct Shared {
+    /// Where the listeners take its requests, see `address_of`. No two apps have the same.
+    pub address: Ipv4Addr,
     /// The servers, by the numbers of their keys.
     pub numbers: Vec<u16>,
     pub health_path: String,
@@ -70,6 +77,15 @@ pub struct Way {
     /// Such as `203.0.113.7:443`.
     pub address: String,
     pub key: Key,
+}
+
+/// Caddy counts failures by the address that it asks, for all sites together. With the same address
+/// for all apps, one that fails on a server would take this server away from the others too. So
+/// each has its own on the loopback, which stays the same, because the counts stay with it.
+pub fn address_of(service_id: &str) -> Ipv4Addr {
+    let hash = Sha256::digest(service_id);
+    // Not 127.0.x.x, which others use.
+    Ipv4Addr::new(127, hash[0].max(1), hash[1], hash[2].clamp(1, 254))
 }
 
 pub(super) fn port(number: u16) -> u16 {
@@ -84,10 +100,10 @@ impl Shares {
     pub(crate) fn add_to(&self, config: &mut Value) {
         let servers = &mut config["apps"]["http"]["servers"];
         if !self.shared.is_empty() {
-            servers["copies-0"] = listener(0, receive(ANY, &hang_up()));
+            servers["copies-0"] = self.listener(0, receive(ANY, &hang_up()));
             for way in &self.ways {
                 let number = way.key.number;
-                servers[format!("copies-{number}")] = listener(number, send(way));
+                servers[format!("copies-{number}")] = self.listener(number, send(way));
             }
         }
         if let Some(WayIn { key, environments }) = &self.own {
@@ -114,14 +130,29 @@ impl Shares {
         }
     }
 
+    fn listener(&self, number: u16, handler: Value) -> Value {
+        let apps = self.shared.values();
+        let apps = apps.filter(|app| number == 0 || app.numbers.contains(&number));
+        // Podnest itself asks at the first one. Nothing outside of Caddy's container reaches them.
+        let addresses = once(Ipv4Addr::LOCALHOST).chain(apps.map(|app| app.address));
+        let addresses: BTreeSet<_> = addresses.collect();
+        let listen = addresses.iter().map(|address| format!("{address}:{}", port(number)));
+        json!({
+            "listen": listen.collect::<Vec<_>>(),
+            "automatic_https": { "disable": true },
+            "protocols": ["h1"],
+            "routes": [{ "handle": [handler] }]
+        })
+    }
+
     /// Changes the step that leads a site to its container, if the app has copies.
     pub(crate) fn share(&self, container: &str, own: Value) -> Value {
         let Some(shared) = self.shared.get(container) else { return own };
         let to = own["upstreams"][0]["dial"].clone();
         let mut proxy = own.clone();
-        proxy["upstreams"] = std::iter::once(&0)
+        proxy["upstreams"] = once(&0)
             .chain(&shared.numbers)
-            .map(|number| json!({ "dial": format!("127.0.0.1:{}", port(*number)) }))
+            .map(|number| json!({ "dial": format!("{}:{}", shared.address, port(*number)) }))
             .collect();
         proxy["headers"]["request"]["set"][TO] = json!([to]);
         proxy["load_balancing"] = json!({
@@ -163,16 +194,6 @@ impl Shares {
             ]}
         })
     }
-}
-
-fn listener(number: u16, handler: Value) -> Value {
-    json!({
-        // Nothing outside of Caddy's own container reaches this.
-        "listen": [format!("127.0.0.1:{}", port(number))],
-        "automatic_https": { "disable": true },
-        "protocols": ["h1"],
-        "routes": [{ "handle": [handler] }]
-    })
 }
 
 fn word(key: &Key) -> String {
@@ -318,6 +339,17 @@ fn plain(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_app_has_its_own_address_that_stays() {
+        let all: BTreeSet<_> = (0..500).map(|n| address_of(&format!("svc_{n}"))).collect();
+        assert_eq!(all.len(), 500);
+        for address in all {
+            let [first, second, .., last] = address.octets();
+            assert!(first == 127 && second > 0 && (1..255).contains(&last), "{address}");
+        }
+        assert_eq!(address_of("svc_1"), address_of("svc_1"));
+    }
 
     #[test]
     fn the_certificate_joins_those_of_others() {
