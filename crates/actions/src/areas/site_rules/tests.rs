@@ -373,6 +373,40 @@ async fn whoever_approves_is_told_that_visitors_go_to_another_site() {
     .await;
 }
 
+#[tokio::test]
+async fn smaller_answers_are_a_choice_with_a_warning_that_undo_takes_back() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let (id, to) = (app(&cx, &team, "shop").await, app(&cx, &team, "copy").await);
+        assert!(!rules(&cx, &id).await.compress);
+        let on = || ChangeSiteRules { compress: Some(true), ..ChangeSiteRules::new(&id) };
+        let tx = cx.db.begin_write().await.unwrap();
+        let change = on().preview(&tx).await.unwrap();
+        drop(tx);
+        assert!(change.warnings[0].contains("guess"), "{:?}", change.warnings);
+        assert_eq!(
+            (&change.before["compress"], &change.after["compress"]),
+            (&Value::Null, &json!(true))
+        );
+
+        let event = act(&cx, &team.admin, on()).await.1;
+        assert!(rules(&cx, &id).await.compress);
+        // Another change keeps it.
+        let other = act(&cx, &team.admin, locked(&id)).await.1;
+        assert!(rules(&cx, &id).await.compress);
+        undo(&cx, &team.admin, &other).await.unwrap();
+
+        let tx = db.begin_write().await.unwrap();
+        copy(&cx, &tx, &id, &to).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(rules(&cx, &to).await.compress);
+
+        undo(&cx, &team.admin, &event).await.unwrap();
+        assert_eq!(rules(&cx, &id).await, Rules::default());
+    })
+    .await;
+}
+
 /// Rows from before redirects existed must neither close the site nor stop an undo.
 #[tokio::test]
 async fn rules_from_an_older_version_still_count() {
@@ -383,9 +417,12 @@ async fn rules_from_an_older_version_still_count() {
         let row = settings::Entity::find().filter(settings::Column::Key.eq(key(&id)));
         let row = row.one(cx.db.read()).await.unwrap().unwrap();
         let mut value = row.value.unwrap().0;
-        value.as_object_mut().unwrap().remove("redirects").unwrap();
+        for new in ["redirects", "compress"] {
+            value.as_object_mut().unwrap().remove(new).unwrap();
+        }
         assert!(serde_json::from_value::<Shown>(value).unwrap().login.is_some());
-        assert!(Shown::default().describe().get("redirects").is_none());
+        let described = Shown::default().describe();
+        assert!(described.get("redirects").or(described.get("compress")).is_none());
     })
     .await;
 }

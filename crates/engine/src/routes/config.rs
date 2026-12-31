@@ -270,6 +270,10 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
         handle.extend(gate(service_id, tls, places.web));
     }
     handle.extend(site_rules::login(&site.rules));
+    if let SiteTarget::App { .. } = site.to {
+        // Before the headers, so that it sees what they make of an answer.
+        handle.extend(site_rules::compress(&site.rules, site.gate.is_some()));
+    }
     if !site.headers.is_empty() {
         handle.push(json!({
             "handler": "headers",
