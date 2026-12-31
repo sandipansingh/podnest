@@ -783,6 +783,44 @@
           }
         ]
       },
+      "Certificate": {
+        "properties": {
+          "domains": {
+            "description": "The domains it is for, such as `shop.com` or `*.shop.com`",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "expires_at": {
+            "description": "In milliseconds. After this, Podnest gets certificates for its domains by itself",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string"
+          },
+          "used": {
+            "description": "Whether a domain uses it",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "team_id",
+          "name",
+          "domains",
+          "expires_at",
+          "used"
+        ],
+        "type": "object"
+      },
       "Challenge": {
         "properties": {
           "id": {
@@ -2160,6 +2198,7 @@
         "properties": {
           "access_rules": {},
           "certificate_id": {
+            "description": "Empty means that Podnest gets one by itself",
             "type": [
               "string",
               "null"
@@ -2491,6 +2530,7 @@
         "properties": {
           "access_rules": {},
           "certificate_id": {
+            "description": "A certificate that somebody added. `null` lets Podnest get one by itself",
             "type": [
               "string",
               "null"
@@ -4611,6 +4651,31 @@
         ],
         "type": "object"
       },
+      "NewCertificate": {
+        "properties": {
+          "chain": {
+            "description": "The certificate of the domain and then those of who signed it, as PEM",
+            "type": "string"
+          },
+          "key": {
+            "description": "The private key as PEM, without a password. It is never shown again",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id",
+          "name",
+          "chain",
+          "key"
+        ],
+        "type": "object"
+      },
       "NewCloudServer": {
         "properties": {
           "connection_id": {
@@ -5488,6 +5553,23 @@
         ],
         "type": "object"
       },
+      "NewerCertificate": {
+        "properties": {
+          "chain": {
+            "description": "The certificate of the domain and then those of who signed it, as PEM",
+            "type": "string"
+          },
+          "key": {
+            "description": "The private key as PEM, without a password. It is never shown again",
+            "type": "string"
+          }
+        },
+        "required": [
+          "chain",
+          "key"
+        ],
+        "type": "object"
+      },
       "NotificationTarget": {
         "properties": {
           "events": {
@@ -6155,6 +6237,62 @@
         ],
         "type": "object"
       },
+      "Page_Certificate": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "domains": {
+                  "description": "The domains it is for, such as `shop.com` or `*.shop.com`",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "expires_at": {
+                  "description": "In milliseconds. After this, Podnest gets certificates for its domains by itself",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "team_id": {
+                  "type": "string"
+                },
+                "used": {
+                  "description": "Whether a domain uses it",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "team_id",
+                "name",
+                "domains",
+                "expires_at",
+                "used"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_ComposeService": {
         "properties": {
           "items": {
@@ -6602,6 +6740,7 @@
               "properties": {
                 "access_rules": {},
                 "certificate_id": {
+                  "description": "Empty means that Podnest gets one by itself",
                   "type": [
                     "string",
                     "null"
@@ -7537,7 +7676,7 @@
                   "type": "string"
                 },
                 "kind": {
-                  "description": "The name of its folder, such as `dns` or `notifications`. For a connection, `secret_stores`\nis the kind `secrets`, `log_sinks` is `logs` and `clouds` is `cloud`.",
+                  "description": "The name of its folder, such as `dns` or `notifications`. For a connection, `secret_stores`\nis the kind `secrets`, `log_sinks` is `logs`, `clouds` is `cloud` and `registries` is\n`registry`.",
                   "type": "string"
                 },
                 "name": {
@@ -7925,13 +8064,35 @@
                   "format": "int64",
                   "type": "integer"
                 },
+                "cpu_total_milli": {
+                  "description": "What the server has: 1000 for each core. Empty if it was not saved then.",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "disk_bytes": {
                   "format": "int64",
                   "type": "integer"
                 },
+                "disk_total_bytes": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "memory_bytes": {
                   "format": "int64",
                   "type": "integer"
+                },
+                "memory_total_bytes": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
                 },
                 "net_in": {
                   "description": "Not measured for servers yet, so always 0.",
@@ -8978,7 +9139,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "The name of its folder, such as `dns` or `notifications`. For a connection, `secret_stores`\nis the kind `secrets`, `log_sinks` is `logs` and `clouds` is `cloud`.",
+            "description": "The name of its folder, such as `dns` or `notifications`. For a connection, `secret_stores`\nis the kind `secrets`, `log_sinks` is `logs`, `clouds` is `cloud` and `registries` is\n`registry`.",
             "type": "string"
           },
           "name": {
@@ -10032,13 +10193,35 @@
             "format": "int64",
             "type": "integer"
           },
+          "cpu_total_milli": {
+            "description": "What the server has: 1000 for each core. Empty if it was not saved then.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "disk_bytes": {
             "format": "int64",
             "type": "integer"
           },
+          "disk_total_bytes": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "memory_bytes": {
             "format": "int64",
             "type": "integer"
+          },
+          "memory_total_bytes": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "net_in": {
             "description": "Not measured for servers yet, so always 0.",
@@ -13218,6 +13401,324 @@
           }
         },
         "summary": "The own logo, for everyone"
+      }
+    },
+    "/certificates": {
+      "get": {
+        "operationId": "list_certificates",
+        "parameters": [
+          {
+            "description": "How many at most, up to 100, which is also the default.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next` of the page before.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Certificate"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Certificates that people added for their domains"
+      },
+      "post": {
+        "operationId": "create_certificate",
+        "parameters": [
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCertificate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Add a certificate. A domain uses it once it is chosen there",
+        "x-podnest-action": "certificates.create",
+        "x-podnest-permission": "domains.create"
+      }
+    },
+    "/certificates/{id}": {
+      "delete": {
+        "operationId": "delete_certificate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Remove a certificate that no domain uses",
+        "x-podnest-action": "certificates.delete",
+        "x-podnest-permission": "domains.delete"
+      },
+      "get": {
+        "operationId": "read_certificate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Certificate"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One certificate"
+      },
+      "patch": {
+        "operationId": "replace_certificate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewerCertificate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Put a newer certificate in its place, for every domain that uses it",
+        "x-podnest-action": "certificates.replace",
+        "x-podnest-permission": "domains.update"
       }
     },
     "/ci-runners": {

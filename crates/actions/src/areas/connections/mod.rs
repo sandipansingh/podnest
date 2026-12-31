@@ -18,8 +18,9 @@ use podnest_db::{
     },
 };
 use podnest_integrations::{
-    Field, Integration, Kind, Provider, ProviderInfo, Settings, all, clouds::CloudProvider,
-    dns::DnsProvider, git::GitHost, log_sinks::LogSink, open_with, secret_stores::SecretStore,
+    Field, Integration, Kind, Provider, ProviderInfo, Settings, ai::AiProvider, all,
+    clouds::CloudProvider, dns::DnsProvider, git::GitHost, log_sinks::LogSink, open_with,
+    registries::ImageRegistry, secret_stores::SecretStore,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -51,7 +52,7 @@ where
     T: ?Sized + Integration,
     Provider<T>: inventory::Collect,
 {
-    if kind_of(row.kind) != Some(T::KIND) {
+    if kind_of(row.kind) != T::KIND {
         return Err(Error::conflict(format!("The connection {} is of another kind.", row.name)));
     }
     let first_team = instance_team(cx.db.read()).await? == row.team_id;
@@ -79,19 +80,20 @@ pub fn read_settings(secrets: &SecretBox, row: &connections::Model) -> Result<Se
 
 /// Describes a provider. `None` if there is none of this name.
 pub fn provider(kind: ConnectionKind, id: &str) -> Option<ProviderInfo> {
-    let kind = kind_of(kind)?;
+    let kind = kind_of(kind);
     all().into_iter().find(|provider| provider.kind == kind && provider.id == id)
 }
 
-/// Not every kind of connection has providers yet.
-pub fn kind_of(kind: ConnectionKind) -> Option<Kind> {
+/// The kind of provider that a connection has.
+pub fn kind_of(kind: ConnectionKind) -> Kind {
     match kind {
-        ConnectionKind::Git => Some(Kind::Git),
-        ConnectionKind::Dns => Some(Kind::Dns),
-        ConnectionKind::Secrets => Some(Kind::SecretStores),
-        ConnectionKind::Logs => Some(Kind::LogSinks),
-        ConnectionKind::Cloud => Some(Kind::Clouds),
-        ConnectionKind::Registry | ConnectionKind::Ai => None,
+        ConnectionKind::Git => Kind::Git,
+        ConnectionKind::Dns => Kind::Dns,
+        ConnectionKind::Registry => Kind::Registries,
+        ConnectionKind::Secrets => Kind::SecretStores,
+        ConnectionKind::Logs => Kind::LogSinks,
+        ConnectionKind::Cloud => Kind::Clouds,
+        ConnectionKind::Ai => Kind::Ai,
     }
 }
 
@@ -401,7 +403,11 @@ async fn shown(
             continue;
         }
         let value = value.as_ref().map(Secret::expose);
-        address::check(name, value.unwrap_or_default(), private_allowed)?;
+        let typed = value.unwrap_or_default().trim();
+        // The address of a registry is written as in the name of an image.
+        let bare = provider.kind == Kind::Registries && name == "address" && !typed.contains("://");
+        let web = if bare { format!("https://{typed}") } else { typed.to_owned() };
+        address::check(name, &web, private_allowed)?;
         settings.insert(name, value);
     }
     Ok(json!({ "settings": settings, "secrets": secrets }))
@@ -421,7 +427,8 @@ fn check(kind: ConnectionKind, id: &str, settings: &Settings) -> Result<()> {
         ConnectionKind::Secrets => open_with::<dyn SecretStore>(id, settings, true).map(drop),
         ConnectionKind::Logs => open_with::<dyn LogSink>(id, settings, true).map(drop),
         ConnectionKind::Cloud => open_with::<dyn CloudProvider>(id, settings, true).map(drop),
-        ConnectionKind::Registry | ConnectionKind::Ai => Err(Error::not_found("provider")),
+        ConnectionKind::Registry => open_with::<dyn ImageRegistry>(id, settings, true).map(drop),
+        ConnectionKind::Ai => open_with::<dyn AiProvider>(id, settings, true).map(drop),
     }
 }
 

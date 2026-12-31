@@ -1,6 +1,8 @@
 //! Rules for everything a service shows on the web: a password, IP addresses, own headers, and
 //! own pages for errors and maintenance.
 
+mod certificates;
+
 use std::collections::BTreeMap;
 
 use axum::{
@@ -11,7 +13,10 @@ use podnest_actions::{
     Action, Ref,
     areas::{
         services::Found,
-        site_rules::{self, ChangeSiteRules, Login},
+        site_rules::{
+            self, ChangeSiteRules, Login,
+            certificates::{CreateCertificate, DeleteCertificate, ReplaceCertificate},
+        },
     },
 };
 use podnest_core::{OrInternal, Result, Secret};
@@ -25,7 +30,14 @@ use crate::{
 };
 
 pub fn routes() -> Routes {
-    Routes::new().read(routes!(read)).change::<ChangeSiteRules>(routes!(change))
+    Routes::new()
+        .read(routes!(read))
+        .change::<ChangeSiteRules>(routes!(change))
+        .read(routes!(certificates::list))
+        .read(routes!(certificates::read))
+        .change::<CreateCertificate>(routes!(certificates::create))
+        .change::<ReplaceCertificate>(routes!(certificates::replace))
+        .change::<DeleteCertificate>(routes!(certificates::delete))
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
