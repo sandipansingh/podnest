@@ -1,0 +1,8 @@
+{
+  "variables": [
+    {
+      "name": "WUD_WATCHER_DOCKER_LOCAL_EXCLUDE",
+      "value": "^podnest([._-]|$)"
+    }
+  ]
+}

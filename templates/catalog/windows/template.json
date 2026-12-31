@@ -43,7 +43,7 @@
     },
     {
       "name": "USERNAME",
-      "value": "Dokploy"
+      "value": "Podnest"
     },
     {
       "name": "PASSWORD",
@@ -62,5 +62,6 @@
       "path": "/"
     }
   ],
-  "files": []
+  "files": [],
+  "fixed": true
 }

@@ -1,0 +1,12 @@
+{
+  "compose": {
+    "services": {
+      "minio": {
+        "environment": {
+          "MINIO_ROOT_USER": "minioadmin",
+          "MINIO_ROOT_PASSWORD": "${SECRETKEY}"
+        }
+      }
+    }
+  }
+}

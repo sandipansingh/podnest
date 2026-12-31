@@ -2,8 +2,11 @@
 
 use std::time::Duration;
 
-use podnest_actions::areas::deploys::{RUNNING, WAKE, switch_group};
-use podnest_core::Result;
+use podnest_actions::areas::{
+    backups::is_going_back,
+    deploys::{RUNNING, WAKE, must_sleep, switch_group},
+};
+use podnest_core::{Error, Result};
 use podnest_db::{
     WriteTx,
     entities::{jobs, services},
@@ -14,7 +17,11 @@ use podnest_db::{
 
 use tokio::time::sleep;
 
-use super::{deploy_id, find, rollback, sleep::SLEEP, sleep_later};
+use super::{
+    deploy_id, find, rollback,
+    sleep::{SLEEP, STOP},
+    sleep_later,
+};
 use crate::{Engine, work::Handler};
 
 const AWAKE_MS: i64 = 30 * 60_000;
@@ -43,7 +50,8 @@ async fn visit(engine: &Engine, id: &str) -> Result<()> {
     if RUNNING.contains(&row.state) {
         return Ok(());
     }
-    let usage = engine.host(&service.server_id).await?.server_usage().await?;
+    let host = engine.host(&service.server_id).await?;
+    let usage = host.server_usage().await?;
     let free = usage.memory_total_bytes.saturating_sub(usage.memory_used_bytes);
     let most = if free < SHORT_OF_MEMORY { 1 } else { MOST_AWAKE };
 
@@ -59,17 +67,34 @@ async fn visit(engine: &Engine, id: &str) -> Result<()> {
         sleep_later(engine, &tx, &service, id, AWAKE_MS).await?;
     }
     tx.commit().await?;
+    let db = engine.cx.db.read();
+    // The visitor asked a moment ago.
+    if must_sleep(db, &service.id).await? {
+        return Ok(());
+    }
     // Dropped in the middle, it is like after a crash, and the next start cleans up.
-    tokio::select! {
+    let woken = tokio::select! {
         woken = rollback::wake(engine, id, "wake up") => woken.map(drop),
         waits = person_waits(engine, &service.id) => waits,
+    };
+    // The way back stops every version once, and this one may have started right after that.
+    if is_going_back(db, &service.id).await? {
+        return match host.stop(id, STOP).await {
+            Err(Error::NotFound { .. }) => Ok(()),
+            stopped => stopped,
+        };
     }
+    woken
 }
 
-/// Returns once a switch of this service is due. An old version that hangs must not hold it up.
+/// Returns once a switch of this service is due, or it goes back with its database. An old version
+/// that hangs must not hold it up.
 async fn person_waits(engine: &Engine, service_id: &str) -> Result<()> {
     loop {
         sleep(Duration::from_secs(1)).await;
+        if is_going_back(engine.cx.db.read(), service_id).await? {
+            return Ok(());
+        }
         let due = jobs::Entity::find()
             .filter(jobs::Column::GroupKey.eq(switch_group(service_id)))
             .filter(jobs::Column::Kind.eq(JobKind::Switch))

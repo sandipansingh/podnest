@@ -20,6 +20,7 @@ use podnest_db::{
 use crate::{
     Engine, compose, deploy,
     routes::{Site, SiteTarget, StaticPage},
+    server_moves,
 };
 
 /// Every address that leads somewhere now.
@@ -126,7 +127,8 @@ impl Guards {
     }
 }
 
-/// The apps that are not in the bin, each with its live deploy.
+/// The apps that are not in the bin, each with its live deploy. One that just moved to another server
+/// is still here for a while, with the version that it had then.
 pub async fn live(
     engine: &Engine,
     server_id: &str,
@@ -153,13 +155,28 @@ pub(crate) async fn live_of(
     kinds: &[ServiceKind],
 ) -> Result<Vec<(services::Model, deploys::Model)>> {
     let db = engine.cx.db.read();
-    let services = services::Entity::find()
+    let apps = || {
+        services::Entity::find()
+            .filter(services::Column::Kind.is_in(kinds.iter().copied()))
+            .filter(services::Column::DeletedAt.is_null())
+    };
+    let mut services = apps()
         .filter(services::Column::ServerId.eq(server_id))
-        .filter(services::Column::Kind.is_in(kinds.iter().copied()))
-        .filter(services::Column::DeletedAt.is_null())
         .filter(services::Column::LiveDeployId.is_not_null())
         .all(db)
         .await?;
+    let still: HashMap<String, String> =
+        server_moves::still_on(engine, server_id).await?.into_iter().collect();
+    if !still.is_empty() {
+        let moved = apps().filter(services::Column::Id.is_in(still.keys())).all(db).await?;
+        services.extend(moved.into_iter().filter(|service| service.server_id != server_id).map(
+            |service| services::Model {
+                live_deploy_id: still.get(&service.id).cloned(),
+                server_id: server_id.to_owned(),
+                ..service
+            },
+        ));
+    }
     let projects: HashSet<String> = projects::Entity::find()
         .filter(projects::Column::DeletedAt.is_null())
         .all(db)

@@ -1,6 +1,17 @@
 import { expect, test } from 'vitest'
 import type { Deploy, Service, Template } from '../../api/schema'
-import { categoriesOf, find, needText, stateOf, valuesOf, webAddress } from './words'
+import { markFor } from './marks'
+import {
+  find,
+  groupOf,
+  groupsOf,
+  needText,
+  partsOf,
+  stateOf,
+  titleOf,
+  valuesOf,
+  webAddress,
+} from './words'
 
 const template = (name: string, more: Partial<Template> = {}): Template => ({
   slug: name.toLowerCase(),
@@ -21,8 +32,41 @@ test('the search needs every word, in any place', () => {
   ]
   expect(find(all, ' PHOTOS  share', '').map((one) => one.name)).toEqual(['Alpha', 'Zulu'])
   expect(find(all, 'photos nothing', '')).toEqual([])
-  expect(find(all, '', 'cms').map((one) => one.name)).toEqual(['Other'])
-  expect(categoriesOf(all)).toEqual(['cms', 'media'])
+  expect(find(all, '', 'Websites').map((one) => one.name)).toEqual(['Other'])
+  expect(groupsOf(all)).toEqual(['Websites', 'Media'])
+})
+
+test('a category that nobody knows goes to the others', () => {
+  expect(groupOf({ category: 'RSS' })).toBe('Media')
+  expect(groupOf({ category: 'something new' })).toBe('Other')
+  expect(groupOf({})).toBe('Other')
+})
+
+test('a Compose file says what it starts', () => {
+  const compose = [
+    '# From somewhere',
+    'services:',
+    '  app:',
+    '    image: ghcr.io/acme/app:2@sha256:1',
+    '    environment:',
+    '      image: no',
+    '  db:',
+    '    image: "postgres:16"',
+    'volumes:',
+    '  data:',
+    '    image: no',
+  ].join('\n')
+  expect(partsOf(compose)).toEqual([
+    { name: 'app', image: 'ghcr.io/acme/app:2@sha256:1', mark: 'app' },
+    { name: 'db', image: 'postgres:16', mark: 'postgres' },
+  ])
+})
+
+test('a mark is found for each way to install a service, and is never dark on black', () => {
+  expect(markFor('wordpress-with-mariadb')).toEqual(markFor('wordpress'))
+  expect(markFor('ghost')).toEqual({ path: expect.any(String) })
+  expect(markFor('grafana')?.hex).toBeDefined()
+  expect(markFor('constructor')).toBeUndefined()
 })
 
 test('only what differs from the default is sent', () => {
@@ -73,4 +117,11 @@ test('the state follows the newest deploy and the update', () => {
   expect(word(service('1', {}), deploy('2', 'failed'))).toBe('Going back')
   expect(word(service('1'), deploy('2', 'failed'))).toBe('Running')
   expect(word(service('1'), deploy('2', 'canceled'))).toBe('Running')
+})
+
+test('an install or update says what it did, as far as that is known', () => {
+  const deploy = (more: Partial<Deploy>) => ({ number: 2, trigger: 'manual', ...more }) as Deploy
+  expect(titleOf(deploy({ number: 1, live: true }), '5')).toBe('First install')
+  expect(titleOf(deploy({ live: true }), '6')).toBe('Version 6')
+  expect(titleOf(deploy({ live: false }), '6')).toBe('Started by a person')
 })

@@ -17,7 +17,11 @@ use serde_json::json;
 use super::switch_group;
 use crate::{
     Cx, LOCAL_SERVER,
-    areas::{services::Found, site_rules},
+    areas::{
+        backups::{is_going_back, is_held_back},
+        services::Found,
+        site_rules,
+    },
 };
 
 /// The name of the job's handler in `engine`.
@@ -100,11 +104,27 @@ impl Addresses {
 /// Whether the app has rules that keep visitors out. Caddy follows them at the app's own addresses,
 /// but not here, where it does not know the app. So its deploys have no address meanwhile.
 async fn keeps_out(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
+    if must_sleep(db, service_id).await? {
+        return Ok(true);
+    }
     let rules = site_rules::read(db, service_id).await?;
     Ok(rules.maintenance
         || rules.login.is_some()
         || !rules.allow_ips.is_empty()
         || !rules.block_ips.is_empty())
+}
+
+/// Whether the old versions of an app may not start for visitors, because it goes back together with
+/// its database, or did and nobody resumed deploys yet. Another version would write to the database,
+/// and could change its structure again.
+pub async fn must_sleep(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
+    if is_going_back(db, service_id).await? {
+        return Ok(true);
+    }
+    match services::Entity::find_by_id(service_id).one(db).await? {
+        Some(service) => is_held_back(db, &service).await,
+        None => Ok(false),
+    }
 }
 
 /// Whether one certificate covers all addresses below the apps domain. Without it, single deploys

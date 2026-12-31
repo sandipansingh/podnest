@@ -1,31 +1,57 @@
 import type { components } from '../../api/schema'
+import type { Look } from '../../ui/Status'
 
 export type Domain = components['schemas']['Domain']
 export type EditDomain = components['schemas']['EditDomain']
 
 /** Where a new domain is on its way to being live. */
 export type Step = 'dns' | 'certificate' | 'done' | 'failed' | 'unknown'
-export type State = { word: string; step: Step; look: string }
-
-const waiting = 'bg-building-bg text-building'
+export type State = { word: string; step: Step; look: Look }
 
 const states: Record<string, State> = {
-  waiting_for_dns: { word: 'Waiting for DNS', step: 'dns', look: waiting },
+  waiting_for_dns: { word: 'Waiting for DNS', step: 'dns', look: 'building' },
   waiting_for_certificate: {
     word: 'Getting a certificate',
     step: 'certificate',
-    look: waiting,
+    look: 'building',
   },
-  live: { word: 'Live', step: 'done', look: 'bg-live-bg text-live' },
-  failed: { word: 'Failed', step: 'failed', look: 'bg-failed-bg text-failed' },
+  live: { word: 'Live', step: 'done', look: 'live' },
+  failed: { word: 'Failed', step: 'failed', look: 'failed' },
 }
 
 export const stateOf = (status: string): State =>
   (Object.hasOwn(states, status) ? states[status] : undefined) ?? {
     word: status.replaceAll('_', ' '),
     step: 'unknown',
-    look: 'bg-asleep-bg text-asleep',
+    look: 'asleep',
   }
+
+/** Who looks after the certificate, or what it waits for. */
+export function certificateOf(domain: Domain, tunnel: boolean): string {
+  if (tunnel) return 'From Cloudflare'
+  if (domain.certificate_id) return 'Your own'
+  const { step } = stateOf(domain.status)
+  if (step === 'done') return 'Renews by itself'
+  return step === 'certificate' ? 'On its way' : 'Not yet'
+}
+
+/** What is wrong, for a place that already says the name of the domain. */
+export function problemOf({ host, problem }: Domain): string | undefined {
+  if (!problem?.startsWith(`${host} `)) return problem ?? undefined
+  const rest = problem.slice(host.length + 1)
+  return rest.charAt(0).toUpperCase() + rest.slice(1)
+}
+
+/** Where visitors end up, when it is not simply the whole app. */
+export function detailsOf({ redirect_to, path, port, headers }: Domain): string[] {
+  const extra = Object.keys(headers ?? {}).length
+  return [
+    redirect_to && `Leads visitors to ${redirect_to}`,
+    path !== '/' && `Only ${path}`,
+    !redirect_to && port && `Port ${port}`,
+    extra > 0 && `${extra} ${extra === 1 ? 'header' : 'headers'}`,
+  ].filter((part) => typeof part === 'string')
+}
 
 export type DnsRecord = { type: string; name: string; value: string }
 

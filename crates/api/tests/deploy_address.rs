@@ -10,7 +10,8 @@ use axum::{
 use common::Web;
 use http_body_util::BodyExt;
 use podnest_actions::{
-    areas::{deploys::Addresses, gate::SetLoginGate},
+    LOCAL_SERVER,
+    areas::{backups::GO_BACK, deploys::Addresses, gate::SetLoginGate},
     run,
     testing::Team,
 };
@@ -18,6 +19,7 @@ use podnest_core::Config;
 use podnest_db::{
     entities::{deploys, jobs, services},
     kinds::{DeployState, JobState},
+    queue::{JobKind, NewJob, enqueue},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
     testing::both,
 };
@@ -272,6 +274,60 @@ async fn an_app_that_keeps_visitors_out_has_no_other_way_in() {
             assert_eq!(url().await, format!("https://{host}"), "{name}");
             assert_eq!(world.ask("check", &host).await.0, 204, "{name}");
         }
+    })
+    .await;
+}
+
+/// An old version would write to the database that is being restored, or change its structure again.
+#[tokio::test]
+async fn nobody_opens_an_old_version_after_going_back_with_the_database() {
+    both(|db| async move {
+        let world = World::new(db).await;
+        let (id, host) = world.ready().await;
+        let read = format!("GET /deploys/{id}");
+        let url =
+            async || world.web.call(&world.owner, &read, Value::Null).await.is(200)["url"].clone();
+        let closed = async |when: &str| {
+            assert_eq!(url().await, Value::Null, "{when}");
+            for path in ["check", "waking"] {
+                assert_eq!(world.ask(path, &host).await.0, 404, "{when}");
+            }
+            assert!(world.wakes().await.is_empty(), "{when}");
+        };
+        let paused = 1_000;
+        let pause = async |at: Option<i64>| {
+            let tx = world.web.cx.db.begin_write().await.unwrap();
+            let change = services::Entity::update_many();
+            let change = change.col_expr(services::Column::AutoDeployPausedAt, Expr::value(at));
+            change.exec(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        let tx = world.web.cx.db.begin_write().await.unwrap();
+        let job = NewJob {
+            kind: JobKind::Restore,
+            payload: json!({
+                "handler": GO_BACK, "service_id": world.service, "paused_at": paused,
+            }),
+            server_id: LOCAL_SERVER.into(),
+            group_key: None,
+            run_at_ms: 0,
+        };
+        enqueue(&tx, job).await.unwrap();
+        tx.commit().await.unwrap();
+        closed("while it goes back").await;
+
+        pause(Some(paused)).await;
+        let tx = world.web.cx.db.begin_write().await.unwrap();
+        let done = jobs::Entity::update_many()
+            .col_expr(jobs::Column::State, Expr::value(JobState::Done))
+            .filter(jobs::Column::Kind.eq(JobKind::Restore));
+        done.exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        closed("until deploys are resumed").await;
+
+        pause(None).await;
+        assert_eq!(url().await, format!("https://{host}"));
+        assert_eq!(world.ask("check", &host).await.0, 204);
     })
     .await;
 }

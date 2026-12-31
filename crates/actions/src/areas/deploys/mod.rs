@@ -30,6 +30,7 @@ use serde_json::json;
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
+        backups::{refuse_while_going_back, warn_of_new_structure},
         env_vars::open,
         previews,
         services::{Found, SourceSpec},
@@ -38,7 +39,7 @@ use crate::{
     register_action,
 };
 
-pub use address::{Addresses, WAKE, Waking, can_open, wake};
+pub use address::{Addresses, WAKE, Waking, can_open, must_sleep, wake};
 pub use hide::{Hidden, hidden_of_deploy, hidden_of_service};
 pub use power::{POWER, RestartApp, StartApp, StopApp, is_stopped, set_stopped, stopped_apps};
 
@@ -144,6 +145,10 @@ impl Action for CreateDeploy {
         if !self.commit_sha.as_ref().is_none_or(hex) {
             return Err(Error::invalid("commit_sha", "This is not the ID of a commit."));
         }
+        // A push is not refused, because nobody would repeat it. It waits in engine.
+        if matches!(self.trigger, DeployTrigger::Manual | DeployTrigger::Api) {
+            refuse_while_going_back(&**tx, &service.id).await?;
+        }
         previews::check_commit(&**tx, &self.service_id, self.commit_sha.as_deref()).await?;
         let source = SourceSpec::find(&**tx, &self.service_id).await?.ok_or_else(|| {
             Error::conflict("Choose first where the code of this service comes from.")
@@ -173,12 +178,26 @@ impl Action for CreateDeploy {
             .await?;
         // Only the newest one counts, so the older ones that have not started are skipped.
         let group = deploy_group(&self.service_id);
+        // Those that wait for an image from GitHub are building, but their job waits.
+        let waiting = jobs::Entity::find()
+            .filter(jobs::Column::GroupKey.eq(&group))
+            .filter(jobs::Column::State.eq(JobState::Waiting))
+            .all(&**tx)
+            .await?;
+        let id = |job: jobs::Model| job.payload.0["deploy_id"].as_str().map(str::to_owned);
+        let waiting: Vec<_> = waiting.into_iter().filter_map(id).collect();
         queue::cancel_waiting(tx, &group).await?;
         deploys::Entity::update_many()
             .col_expr(deploys::Column::State, Expr::value(DeployState::Canceled))
             .col_expr(deploys::Column::Reason, Expr::value("A newer deploy was started."))
             .filter(deploys::Column::ServiceId.eq(&*self.service_id))
-            .filter(deploys::Column::State.eq(DeployState::Queued))
+            .filter(
+                Condition::any().add(deploys::Column::State.eq(DeployState::Queued)).add(
+                    Condition::all()
+                        .add(deploys::Column::State.eq(DeployState::Building))
+                        .add(deploys::Column::Id.is_in(waiting)),
+                ),
+            )
             .exec(&**tx)
             .await?;
 
@@ -380,10 +399,14 @@ impl Action for Rollback {
                  backup instead.",
             ));
         }
+        refuse_while_going_back(&**tx, &found.service.id).await?;
+        let live = found.service.live_deploy_id;
+        let mut warnings = vec!["New deploys wait until you resume automatic deploys.".to_owned()];
+        warnings.extend(warn_of_new_structure(tx, live.as_deref(), &deploy).await?);
         Ok(Change {
-            before: json!({ "live_deploy_id": found.service.live_deploy_id }),
+            before: json!({ "live_deploy_id": live }),
             after: json!({ "live_deploy_id": deploy.id, "number": deploy.number }),
-            warnings: vec!["New deploys wait until you resume automatic deploys.".to_owned()],
+            warnings,
         })
     }
 
@@ -427,6 +450,7 @@ impl Action for ResumeDeploys {
         if service.auto_deploy_paused_at.is_none() {
             return Err(Error::conflict("Automatic deploys are not paused."));
         }
+        refuse_while_going_back(&**tx, &service.id).await?;
         let newest = if self.publish_newest { self.newest(tx).await? } else { None };
         Ok(Change {
             before: json!({ "paused": true, "live_deploy_id": service.live_deploy_id }),

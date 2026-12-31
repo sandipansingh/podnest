@@ -1,7 +1,7 @@
 {
   "slug": "jellyseerr",
   "name": "Jellyseerr",
-  "description": "Jellyseerr is a media request manager for Jellyfin, Emby, and Plex. Self-host it on your own server with Dokploy, which deploys Jellyseerr as a Docker Compose service in a few clicks.",
+  "description": "Jellyseerr is a media request manager for Jellyfin, Emby, and Plex.",
   "category": "media",
   "tags": [
     "media",

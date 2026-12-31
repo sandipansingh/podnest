@@ -13,6 +13,7 @@ use std::{
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
+        backups::GO_BACK,
         deploys::{
             CancelDeploy, CreateDeploy, RestartApp, ResumeDeploys, Rollback, StartApp, StopApp,
             UploadDeploy, Waking, upload_file, uploads, wake,
@@ -27,6 +28,7 @@ use podnest_core::new_id;
 use podnest_db::{
     entities::{deploys, domains, jobs, services, settings},
     kinds::{DeployState, ServiceKind, SourceKind},
+    queue::{JobKind, NewJob, enqueue},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
         PaginatorTrait, QueryFilter, sea_query::Expr,
@@ -361,6 +363,59 @@ fn an_old_version_that_hangs_does_not_hold_up_a_person() {
         assert_eq!(wake(&world.cx, &service, &one).await.unwrap(), Waking::Failed);
         let log = world.log(&one).await;
         assert!(log.last().unwrap().contains("could not wake up"), "{log:?}");
+    });
+}
+
+/// The other tests of the way back are in `rollback_with_database.rs`.
+#[test]
+fn an_old_version_does_not_wake_while_its_database_is_restored() {
+    run(async {
+        let world = World::new().await;
+        let registry = Registry::start().await;
+        let app = world.image_app("shop", &registry.publish("shop:latest", "hello")).await;
+        let old = app.deploy().await.id;
+        app.deploy().await;
+        world.team.clock.advance(Duration::from_secs(31));
+        world.finish().await;
+        assert_eq!(runs(&old), Some(false));
+        // It starts, but does not answer, so it is still busy when the way back begins.
+        let mut broken = world.deploy(&old).await.into_active_model();
+        broken.settings = Set(Json(json!({ "port": 81 })));
+        let tx = world.cx.db.begin_write().await.unwrap();
+        broken.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let service = world.service(&app.id).await;
+        let go_back = async || {
+            let tx = world.cx.db.begin_write().await.unwrap();
+            let job = NewJob {
+                kind: JobKind::Restore,
+                payload: json!({ "handler": GO_BACK, "service_id": app.id }),
+                server_id: service.server_id.clone(),
+                group_key: None,
+                // Only waiting counts here. Nothing does this job.
+                run_at_ms: world.cx.clock.now_ms() + 3_600_000,
+            };
+            enqueue(&tx, job).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        wake(&world.cx, &service, &old).await.unwrap();
+        world.work.look().await.unwrap();
+        while runs(&old) != Some(true) {
+            sleep(Duration::from_millis(100)).await;
+        }
+        go_back().await;
+        let start = Instant::now();
+        world.finish().await;
+        assert!(start.elapsed() < Duration::from_secs(15), "{:?}", start.elapsed());
+        assert_eq!(runs(&old), Some(false));
+
+        // Somebody asked right before.
+        world.team.clock.advance(Duration::from_secs(61));
+        wake(&world.cx, &service, &old).await.unwrap();
+        world.finish().await;
+        assert_eq!(runs(&old), Some(false));
+        assert!(!world.log(&old).await.iter().any(|line| line.contains("could not wake up")));
     });
 }
 

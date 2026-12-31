@@ -24,7 +24,8 @@ export function editOf(app: Service, form: Form): EditService | undefined {
   if (source && !same(source, app.source)) edit.source = source
   const saved = app.settings as Record<string, unknown>
   const changed = Object.entries(settingsOf(form)).filter(([name, value]) => {
-    return !same(value, saved[name] ?? null)
+    // A switch that is off is not in the form, and off is the default.
+    return !same(value, saved[name] || null)
   })
   if (changed.length > 0) edit.settings = Object.fromEntries(changed) as EditService['settings']
   return Object.keys(edit).length > 0 ? edit : undefined
@@ -36,6 +37,7 @@ export function settingsOf(form: Form) {
   const cores = number(form.cpu_milli)
   return {
     build: buildOf(form.method ?? 'auto', form.build ?? ''),
+    build_on: form.build_on === 'github' ? 'github' : 'server',
     patch: form.patch || null,
     start_command: form.start_command || null,
     before_live_command: form.before_live_command || null,
@@ -43,6 +45,7 @@ export function settingsOf(form: Form) {
     health_path: form.health_path || null,
     health_timeout_seconds: number(form.health_timeout_seconds),
     memory_mb: number(form.memory_mb),
+    save_database: form.save_database ? true : null,
     // People think in cores, the API in thousandths of one.
     cpu_milli: cores === null ? null : Math.round(cores * 1000),
   } satisfies { [name in keyof AppSettings]: unknown }
@@ -71,6 +74,13 @@ function sourceOf(saved: SourceSpec, form: Form): SourceSpec {
   }
   if (form.branch !== undefined) next.branch = form.branch || null
   if (form.root_dir !== undefined) next.root_dir = form.root_dir
+  if (form.deploy_on !== undefined) {
+    next.tag_pattern = form.deploy_on === 'tag' ? form.tag_pattern || null : null
+  }
+  if (form.watch_paths !== undefined) {
+    const lines = form.watch_paths.split('\n').map((line) => line.trim())
+    next.watch_paths = lines.filter((line) => line !== '')
+  }
   return next
 }
 
@@ -83,12 +93,15 @@ function hostOf(repo?: string | null): string | undefined {
   return url && `${url.protocol}//${url.host}`
 }
 
-/** The same content. The order of the names does not count, and `null` is like left out. */
+/** The same content. The order of names does not count. `null` and an empty list are like left out. */
 function same(a: unknown, b: unknown): boolean {
-  if (!isObject(a) || !isObject(b)) return (a ?? null) === (b ?? null)
+  if (!isObject(a) || !isObject(b)) return plain(a) === plain(b)
   const names = new Set([...Object.keys(a), ...Object.keys(b)])
   return [...names].every((name) => same(a[name], b[name]))
 }
+
+const plain = (value: unknown) =>
+  Array.isArray(value) && value.length === 0 ? null : (value ?? null)
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
