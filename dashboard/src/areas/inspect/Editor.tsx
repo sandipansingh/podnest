@@ -103,6 +103,8 @@ function Form({ serviceId, volumeId, path, isNew, close, content }: Props & { co
     },
   })
 
+  const changed = text !== content.text || name !== ''
+
   function submit(event: FormEvent) {
     event.preventDefault()
     const content_base64 = toBase64(writeText({ ...content, text }))
@@ -150,7 +152,7 @@ function Form({ serviceId, volumeId, path, isNew, close, content }: Props & { co
           <Button look="plain" onClick={close}>
             {slow ? 'Back' : 'Cancel'}
           </Button>
-          <Button type="submit" look="plain" disabled={save.isPending}>
+          <Button type="submit" look={changed ? 'main' : 'plain'} disabled={save.isPending}>
             {save.isPending ? 'Saving…' : 'Save'}
           </Button>
         </div>

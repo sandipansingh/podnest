@@ -3,10 +3,11 @@ import { api } from '../../api/client'
 import type { Container, Image } from '../../api/schema'
 import { Button, Load } from '../../ui'
 import { Section } from '../../ui/Card'
-import { type Look, Status } from '../../ui/Status'
+import { Status } from '../../ui/Status'
 import { type Column, List, Row, Table } from '../../ui/Table'
 import { clean } from '../logs/clean'
 import { size } from './place'
+import { stateOf } from './state'
 
 /** What a server runs for the projects of the person, inside the server's page. */
 export function OnServer({ serverId }: { serverId: string }) {
@@ -34,39 +35,46 @@ export function OnServer({ serverId }: { serverId: string }) {
 }
 
 /** The names that people gave an image. Podnest adds one of its own for each version of an app. */
-function namesOf(names: string[]) {
+function Names({ names }: { names: string[] }) {
   if (names.length === 0) return 'Without a name'
   const known = names.filter((name) => !name.startsWith('podnest-app/'))
-  return known.length > 0 ? known.map(clean).join(', ') : 'Built for an app'
+  if (known.length === 0) return 'Built for an app'
+  return <span className="font-mono wrap-anywhere">{known.map(clean).join(', ')}</span>
 }
 
-/** Docker ends a container that somebody stopped with 137 or 143, so those are no failures. */
-const stateOf = ({ running, status }: Container): Look => {
-  if (/unhealthy|Restarting|Exited \((?!(0|137|143)\))/.test(status)) return 'failed'
-  return running ? 'live' : 'asleep'
+function State({ of }: { of: Container }) {
+  const { look, word } = stateOf(of)
+  return <Status look={look}>{word}</Status>
 }
 
 const containerColumns: Column<Container>[] = [
   {
-    title: 'Container',
-    cell: ({ compose_name, name }) => <span className="font-mono">{compose_name ?? name}</span>,
+    title: 'App',
+    cell: (container) => {
+      const { service_name, compose_name, name } = container
+      return (
+        <>
+          {service_name}
+          <p className={`font-mono ${service_name ? 'font-normal text-muted' : ''}`}>
+            {compose_name ?? name}
+          </p>
+          <div className="mt-2 font-normal md:hidden">
+            <State of={container} />
+          </div>
+        </>
+      )
+    },
   },
-  { title: 'App', wideOnly: true, cell: ({ service_name }) => service_name ?? '' },
   {
     title: 'Image',
     wideOnly: true,
     cell: ({ image }) => (
-      <span className="font-mono text-muted wrap-anywhere">{namesOf([image])}</span>
+      <span className="text-muted">
+        <Names names={[image]} />
+      </span>
     ),
   },
-  {
-    title: 'Status',
-    cell: (container) => (
-      <Status look={stateOf(container)} quiet>
-        {container.status}
-      </Status>
-    ),
-  },
+  { title: 'Status', wideOnly: true, cell: (container) => <State of={container} /> },
 ]
 
 function Containers({ serverId }: { serverId: string }) {
@@ -93,7 +101,7 @@ function Containers({ serverId }: { serverId: string }) {
 const imageColumns: Column<Image>[] = [
   {
     title: 'Image',
-    cell: ({ names }) => <span className="font-mono">{namesOf(names)}</span>,
+    cell: ({ names }) => <Names names={names} />,
   },
   { title: 'Used', wideOnly: true, cell: ({ in_use }) => (in_use ? 'In use' : 'Not in use') },
   {
