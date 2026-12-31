@@ -25,7 +25,7 @@ export async function createApp({ app, vars, deploy }: Plan, steps: Steps): Prom
       step = `the env var ${item.name}`
       await steps.setVar(id, item)
     }
-    step = 'the deploy'
+    step = app.source?.kind === 'upload' ? 'the upload' : 'the deploy'
     if (deploy) await steps.deploy(id)
     return { id }
   } catch (problem) {

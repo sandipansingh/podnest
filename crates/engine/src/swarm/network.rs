@@ -131,6 +131,9 @@ pub(super) fn status(error: &DockerError) -> Option<u16> {
 pub(super) const NO_MAJORITY: &str = "The Docker Swarm has lost too many of its managers, so \
     nothing can be changed. What runs keeps running. Bring the managers back first.";
 
+const CUT_OFF: &str = "A server of the Docker Swarm has just stopped answering. What runs keeps \
+    running. Try again in a minute.";
+
 pub(super) fn explain(error: DockerError) -> Error {
     match error {
         // It takes a moment until the last manager knows, and until then it gives other errors.
@@ -145,6 +148,22 @@ pub(super) fn explain(error: DockerError) -> Error {
             .any(|text| message.contains(text)) =>
         {
             Error::conflict(NO_MAJORITY)
+        }
+        // Its connection to the others, or ours to it, has just broken.
+        DockerError::DockerResponseServerError { ref message, .. }
+            if ["code = Unavailable", "code = Canceled"]
+                .iter()
+                .any(|text| message.contains(text)) =>
+        {
+            tracing::warn!("a Docker Swarm is cut off: {error}");
+            Error::conflict(CUT_OFF)
+        }
+        DockerError::HyperLegacyError { .. }
+        | DockerError::HyperResponseError { .. }
+        | DockerError::IOError { .. }
+        | DockerError::RequestTimeoutError => {
+            tracing::warn!("a server of a Docker Swarm does not answer: {error}");
+            Error::conflict(CUT_OFF)
         }
         DockerError::DockerResponseServerError { status_code: 400 | 403 | 409 | 503, message } => {
             Error::conflict(format!("Docker Swarm refused it: {}", message.trim()))
@@ -170,6 +189,13 @@ mod tests {
         let first = "rpc error: code = Unknown desc = raft: failed to process the request: node lost \
                      leader status";
         assert!(explain(error(first)).public_message().contains("too many of its managers"));
+        // A manager has just gone, and Docker does not know yet what that means.
+        for broken in ["Unavailable desc = connection error", "Canceled desc = grpc: closing"] {
+            let broken = error(&format!("rpc error: code = {broken}"));
+            assert!(explain(broken).public_message().contains("Try again"));
+        }
+        let cut = std::io::Error::from(std::io::ErrorKind::ConnectionReset);
+        assert!(explain(DockerError::IOError { err: cut }).public_message().contains("Try again"));
         assert_eq!(explain(error("something else")).code(), "internal");
     }
 
