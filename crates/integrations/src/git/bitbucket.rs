@@ -17,6 +17,7 @@ use url::Url;
 
 use super::{
     Branch, CommitState, CommitStatus, GitHost, HookEvent, PullRequest, Push, PushTarget, Repo,
+    moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -158,6 +159,13 @@ struct Pull {
     state: String,
     source: Side,
     destination: Side,
+    author: Option<Person>,
+    updated_on: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Person {
+    display_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -281,7 +289,8 @@ impl Bitbucket {
     async fn read_pull_request(&self, message: PullMessage) -> Result<Option<HookEvent>> {
         let repo = message.repository.full_name;
         let pull = message.pullrequest;
-        let from_fork = pull.source.repository.is_none_or(|source| source.full_name != repo);
+        let from_repo = pull.source.repository.map(|source| source.full_name);
+        let from_fork = from_repo.as_ref() != Some(&repo);
         let short = pull.source.commit.ok_or_else(unclear)?.hash;
         // A fork is never built, and its commit may not be found in this repository.
         let commit = if from_fork { short } else { self.full_hash(&repo, &short).await? };
@@ -293,6 +302,9 @@ impl Bitbucket {
             into: pull.destination.branch.name,
             from_fork,
             open: pull.state == "OPEN",
+            author: pull.author.and_then(|author| author.display_name),
+            from_repo,
+            changed_at: moment(pull.updated_on.as_deref()),
             repo,
         })))
     }
@@ -599,6 +611,8 @@ mod tests {
         json!({
             "repository": {"full_name": "acme/shop"},
             "pullrequest": {
+                "author": { "display_name": "Ada" },
+                "updated_on": "2026-12-31T00:00:01.000000+00:00",
                 "id": 7,
                 "title": "New cart",
                 "state": state,
@@ -629,6 +643,9 @@ mod tests {
             into: "main".into(),
             from_fork: false,
             open: true,
+            author: Some("Ada".into()),
+            from_repo: Some("acme/shop".into()),
+            changed_at: Some(1_798_675_201_000),
         };
         let event = read(&server, "pullrequest:created", pull("OPEN", own.clone())).await;
         assert_eq!(event.unwrap(), Some(HookEvent::PullRequest(expected)));

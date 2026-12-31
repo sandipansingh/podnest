@@ -6,21 +6,30 @@
 mod before;
 pub mod check;
 pub(crate) mod log;
+mod power;
 mod rollback;
 mod sleep;
 pub(crate) mod source;
 pub(crate) mod switch;
+mod upload;
+
+#[doc(hidden)]
+pub use source::take_with_builder;
 
 use std::collections::BTreeMap;
 
-use podnest_actions::areas::{
-    deploys::{DeployEnv, RUNNING, open_env},
-    services::{AppSettings, BuildMethod, Found, SourceSpec},
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::{
+        deploys::{DeployEnv, RUNNING, is_stopped, open_env},
+        services::{AppSettings, BuildMethod, Found, SourceSpec},
+        volumes,
+    },
 };
-use podnest_core::{ContainerSpec, Error, Result, Secret};
+use podnest_core::{ContainerSpec, Error, Mount, Result, Secret};
 use podnest_db::{
     entities::deploys,
-    kinds::{DeployState, ServiceKind, SourceKind},
+    kinds::{DeployState, ServiceKind, SourceKind, VolumeKind},
     queue::{Job, JobKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
@@ -32,9 +41,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Engine,
-    build::{BuildRequest, Method},
+    build::{BuildRequest, Commit, Method},
     engine::BUILDS,
-    network,
+    network, patches, repo_settings, server_safety,
     work::Handler,
 };
 
@@ -44,6 +53,7 @@ pub use rollback::rollback;
 pub(crate) use sleep::GRACE_MS;
 pub use sleep::sleep_later;
 pub use switch::switch_to;
+pub use upload::remove_old as remove_old_uploads;
 
 /// The label with a deploy's ID on its container.
 pub const DEPLOY: &str = "dev.podnest.deploy";
@@ -117,15 +127,15 @@ async fn steps(
     let source = source.ok_or_else(|| Error::conflict("The service has no source any more."))?;
     let image = image_name(&row);
     let host = engine.host(&found.service.server_id).await?;
+    let mut settings = AppSettings::read(&row.settings.0)?;
     let port = if source.kind == SourceKind::Image {
         log.say("Downloading the image").await;
         let commit = row.commit_sha.as_deref();
-        until(stop, source::take(&*host, &source, commit, &image)).await?
+        until(stop, source::take(engine, found, &*host, &source, commit, &image)).await?
     } else {
-        build(engine, found, &row, source, env, log, stop).await?
+        build(engine, found, &row, source, &mut settings, env, log, stop).await?
     };
 
-    let mut settings = AppSettings::read(&row.settings.0)?;
     let own = env.get("PORT").and_then(|value| value.value.expose().parse().ok());
     settings.port = Some(settings.port.or(own).or(port).unwrap_or(PORT));
     let mut change = row.clone().into_active_model();
@@ -134,6 +144,12 @@ async fn steps(
     advance(engine, id, DeployState::Starting, change).await?;
 
     let row = find(engine, id).await?;
+    // Before anything of it runs. Going back to an older version takes another way, so it always works.
+    let image = row.image.as_deref().unwrap_or_default();
+    let allowed = server_safety::allow(engine, &*host, &found.service.server_id, image);
+    if let Some(note) = until(stop, allowed).await? {
+        log.say(&note).await;
+    }
     before::run(engine, &*host, found, &row, log, stop).await?;
     log.say("Starting the new version").await;
     until(stop, start(engine, found, &row)).await?;
@@ -145,7 +161,9 @@ async fn steps(
     if let Err(error) = before::remove(&*host, &row).await {
         tracing::warn!("the command of {id} stays for now: {error}");
     }
-    if live {
+    if live && is_stopped(engine.cx.db.read(), &found.service.id).await? {
+        log.say("This version is ready, but the app is stopped. Start the app to see it").await;
+    } else if live {
         log.say("This version is live").await;
     } else {
         log.say("This version is ready, but not live: automatic deploys are paused, or a newer version is live").await;
@@ -154,11 +172,14 @@ async fn steps(
 }
 
 /// Makes the image of a deploy from its source code. Returns the port it says it listens on.
+/// `settings` become those of the file in the repository, if there is one.
+#[allow(clippy::too_many_arguments)]
 async fn build(
     engine: &Engine,
     found: &Found,
     row: &deploys::Model,
     source: SourceSpec,
+    settings: &mut AppSettings,
     env: &DeployEnv,
     log: &log::Writer,
     stop: &CancellationToken,
@@ -167,10 +188,22 @@ async fn build(
     let folder = engine.config.data_dir.join(BUILDS);
     tokio::fs::create_dir_all(&folder).await?;
     let code = tempfile::tempdir_in(&folder)?;
-    log.say("Getting the source code").await;
-    let known = ran_before(engine, row).await?;
-    let get = source::get(engine, found, &source, row.commit_sha.as_deref(), known, code.path());
-    let commit = until(stop, get).await?;
+    // A person may have changed the source since then, but these files were sent for this deploy.
+    let commit = if source.kind == SourceKind::Upload || upload::has_own(engine, row) {
+        if row.commit_sha.is_some() {
+            return Err(Error::invalid("commit_sha", "This app gets files, not commits."));
+        }
+        log.say("Unpacking the files").await;
+        // They are unpacked on Podnest's own server, wherever the app runs.
+        engine.host(LOCAL_SERVER).await?.disk().await?.check_room_for_build()?;
+        Commit { message: upload::get(engine, row, code.path()).await?, ..Default::default() }
+    } else {
+        log.say("Getting the source code").await;
+        let known = ran_before(engine, row).await?;
+        let commit = row.commit_sha.as_deref();
+        let get = source::get(engine, found, &source, commit, known, code.path());
+        until(stop, get).await?
+    };
     let mut change = row.clone().into_active_model();
     if row.commit_message.is_none() {
         change.commit_message = Set(Some(commit.message));
@@ -178,10 +211,19 @@ async fn build(
     if !commit.branch.is_empty() {
         change.branch = Set(Some(commit.branch));
     }
-    change.commit_sha = Set(Some(commit.id));
+    if !commit.id.is_empty() {
+        change.commit_sha = Set(Some(commit.id));
+    }
     advance(engine, &row.id, DeployState::Building, change).await?;
 
-    let settings = AppSettings::read(&row.settings.0)?;
+    if let Some(patch) = &settings.patch {
+        patches::apply(code.path(), patch).await?;
+        log.say("The patch is applied").await;
+    }
+    let names = repo_settings::apply(code.path(), &source.root_dir, settings)?;
+    if !names.is_empty() {
+        log.say(&format!("From {}: {}", repo_settings::FILE, names.join(", "))).await;
+    }
     let request = BuildRequest {
         source: code.path().to_owned(),
         root_dir: source.root_dir,
@@ -217,14 +259,25 @@ pub(crate) async fn ran_before(engine: &Engine, row: &deploys::Model) -> Result<
     Ok(found.is_some())
 }
 
-/// The container of a deploy, made from its own image, env vars and settings.
-pub(crate) fn spec(engine: &Engine, found: &Found, row: &deploys::Model) -> Result<ContainerSpec> {
+/// The container of a deploy, made from its own image, env vars and settings. The volumes are those
+/// the app has now, because their files belong to all its versions.
+pub(crate) async fn spec(
+    engine: &Engine,
+    found: &Found,
+    row: &deploys::Model,
+) -> Result<ContainerSpec> {
     let settings = AppSettings::read(&row.settings.0)?;
     let gone =
         || Error::conflict("This version is not on the server any more. Please deploy it again.");
     let mut env = values(&open_env(&engine.cx, row)?);
     env.insert("PORT".to_owned(), port(row).to_string().into());
     let command = settings.start_command;
+    let volumes = volumes::of(engine.cx.db.read(), &found.service.id).await?.into_iter();
+    let mounts = volumes.filter(|volume| volume.kind == VolumeKind::Volume).map(|volume| Mount {
+        source: volume.id,
+        target: volume.mount_path,
+        read_only: false,
+    });
     Ok(ContainerSpec {
         name: row.id.clone(),
         image: row.image.clone().ok_or_else(gone)?,
@@ -233,6 +286,7 @@ pub(crate) fn spec(engine: &Engine, found: &Found, row: &deploys::Model) -> Resu
         command: command.map(|command| vec![command]),
         environment_id: found.service.environment_id.clone(),
         aliases: vec![found.service.slug.clone()],
+        mounts: mounts.collect(),
         memory_mb: settings.memory_mb,
         cpu_milli: settings.cpu_milli,
         labels: BTreeMap::from([
@@ -248,7 +302,7 @@ pub(crate) fn spec(engine: &Engine, found: &Found, row: &deploys::Model) -> Resu
 pub(crate) async fn start(engine: &Engine, found: &Found, row: &deploys::Model) -> Result<()> {
     let server = &found.service.server_id;
     let host = engine.host(server).await?;
-    let spec = spec(engine, found, row)?;
+    let spec = spec(engine, found, row).await?;
     network::ensure(&engine.cx.db, &*host, &spec.environment_id).await?;
     engine.caddy(server).await?.join(&spec.environment_id).await?;
     host.remove(&spec.name).await?;
@@ -275,7 +329,7 @@ pub(crate) fn values(env: &DeployEnv) -> BTreeMap<String, Secret> {
     env.iter().map(|(name, value)| (name.clone(), value.value.clone())).collect()
 }
 
-fn stopped() -> Error {
+pub(crate) fn stopped() -> Error {
     Error::conflict("The deploy was stopped.")
 }
 

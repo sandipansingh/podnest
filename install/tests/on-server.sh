@@ -5,6 +5,8 @@
 #
 #   export PODNEST_THROWAWAY=yes
 #   install/tests/on-server.sh [sqlite|postgres]   # without an argument, both
+#   install/tests/on-server.sh to-postgres         # moves an install from SQLite to PostgreSQL
+#   install/tests/on-server.sh damaged-database    # puts a copy of the database back
 #   install/tests/on-server.sh before-restart      # cuts an update off half way. Then restart the server
 #   install/tests/on-server.sh after-restart       # checks that everything came back, then cleans up
 set -uo pipefail
@@ -88,7 +90,7 @@ install_podnest() {
 }
 
 hosted_app() { # what engine will do: an app on a network of its own, and a route to it
-  docker network create --label dev.podnest.managed=true podnest-test-env >/dev/null
+  docker network create --label dev.podnest.managed=true --subnet 10.211.125.0/26 -o com.docker.network.bridge.name=podnest-x500 podnest-test-env >/dev/null
   docker volume create --label dev.podnest.managed=true podnest-test-files >/dev/null
   # Railpack cannot put a label on the image of an app, so this one has none.
   printf 'FROM caddy:2.11.9-alpine\nRUN touch /built\n' | docker build -q -t podnest-test-app:1 - >/dev/null
@@ -109,6 +111,15 @@ saml_helper() { # what engine does when SAML is on: a folder next to its socket,
   for _ in $(seq 20); do docker exec podnest-web cat "$folder/answer" 2>/dev/null && return; sleep 0.2; done
   return 1
 }
+cloud_keys() { # stands for the address where a cloud hands out its keys to whoever asks
+  docker run -d --name podnest-test-cloud --network host --cap-add NET_ADMIN caddy:2.11.9-alpine \
+    sh -c 'ip addr add 169.254.169.254/32 dev lo; exec caddy respond --listen 169.254.169.254:8099 keys' >/dev/null
+  for _ in $(seq 20); do [ "$(curl -s -m 2 --noproxy '*' http://169.254.169.254:8099)" = keys ] && return; sleep 0.3; done
+  return 1
+}
+app_gets() { docker exec podnest-test-app wget -qO- -T 2 "$1"; }
+app_is_kept_out() { ! app_gets http://169.254.169.254:8099; }
+rules() { iptables -t mangle -S | grep -c PODNEST; }
 app_answers() { for _ in $(seq 20); do [ "$(site app.apps.podnest.test / 2>/dev/null)" = "hello from the app" ] && return; sleep 0.5; done; site app.apps.podnest.test /; return 1; }
 visit() { # keeps visiting the app until the file "visiting" is gone
   : >"$work/visiting"; : >"$work/visits"
@@ -127,8 +138,12 @@ scenario() {
   check "shows both DNS records" said 'A +\*\.apps\.podnest\.test +192\.0\.2\.10'
   check "says to save the key file" said /var/lib/podnest/data/secret.key
   check "runs the newest version" is "$(version)" 0.1.0
+  check "engine can keep backups on the server" docker exec podnest-engine sh -c 'echo precious >/var/lib/podnest/backups/one'
+  check "web cannot see them" no docker exec podnest-web ls /var/lib/podnest/backups
+  check "nor can other users of the server" is "$(mode /var/lib/podnest/backups)" 700
   check "pins that version instead of 'latest'" grep -qx PODNEST_VERSION=0.1.0 /opt/podnest/.env
   check "web reaches engine over the socket" is "$(site $domain /test/engine)" '"HTTP/1.0 200 OK"'
+  check "engine reaches web by the name that apps on other servers need" docker exec podnest-engine python3 -c 'import urllib.request as r; r.urlopen("http://podnest-web.podnest-system_database:3000/api/v1/system/health", timeout=5)'
   check "web has no Docker socket" is "$(docker inspect -f '{{json .Mounts}}' podnest-web | grep -c docker.sock)" 0
   check "web has no extra rights" is "$(docker inspect -f '{{.HostConfig.CapDrop}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.SecurityOpt}}' podnest-web)" "[ALL] true [no-new-privileges:true]"
   check "no part that is ours runs as root" is "$(for p in web engine caddy; do docker exec podnest-$p id -u; done | sort -u)" 10001
@@ -148,6 +163,17 @@ scenario() {
   site $domain "/test/add?note=first" >/dev/null
   hosted_app
   check "a hosted app answers" app_answers
+  check "the cloud's keys are there" cloud_keys
+  iptables -t mangle -I FORWARD -j ACCEPT; iptables -t mangle -I INPUT -j ACCEPT
+  check "an app could get them without the rules" is "$(app_gets http://169.254.169.254:8099)" keys
+  iptables -t mangle -D FORWARD -j ACCEPT; iptables -t mangle -D INPUT -j ACCEPT
+  check "but not with them" app_is_kept_out
+  check "the rules never touch other visitors of the server, such as SSH" is "$(iptables -t mangle -S | grep -E '^-A (INPUT|FORWARD|PREROUTING)' | grep -vc -- '-i podnest-+ ')" 0
+  if [ -d /run/systemd/system ]; then
+    check "the rules come back after a restart" systemctl is-enabled podnest-firewall.service podnest-firewall.path podnest-firewall.timer
+    iptables -t mangle -F; systemctl start podnest-firewall.service
+    check "or when another program removes them" app_is_kept_out
+  fi
   before=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' podnest-web)
   check "web publishes no port on the server" is "$(docker inspect -f '{{json .HostConfig.PortBindings}}' podnest-web)" "{}"
   check "a hosted app cannot open web's port" no docker exec podnest-test-app sh -c "for ip in $before 172.17.0.1; do wget -qO- -T 2 http://\$ip:3000/api/v1/system/health && exit 0; done; exit 1"
@@ -172,6 +198,7 @@ scenario() {
   check "still on the new version" is "$(version)" 0.2.0
   check "goes back" admin back --yes
   check "runs the old version" is "$(version)" 0.1.0
+  check "apps are still kept out" app_is_kept_out
   check "with the data from before the update" is "$(notes)" '["first"]'
   check "a hosted app still answers" app_answers
   check "nothing older to go back to" no admin back --yes
@@ -202,6 +229,7 @@ scenario() {
   check "engine has a parent for lost processes" docker exec podnest-engine sh -c 'grep -aq init /proc/1/cmdline'
   check "passes a command on" is "$(echo hello | podnest-admin reset-password 'a b@example.com' --yes 2>&1)" 'admin ["reset-password", "a b@example.com", "--yes"] stdin: hello'
   docker stop -t 0 podnest-web >/dev/null
+  check "switches a lost tunnel off" is "$(podnest-admin tunnel-off 2>/dev/null </dev/null | tr -d '\n')" 'admin ["tunnel-off"] stdin: '
   check "also while web is stopped" is "$(podnest-admin change-email a b 2>/dev/null </dev/null | tr -d '\n')" 'admin ["change-email", "a", "b"] stdin: '
   check "nothing is left of that" is "$(docker ps -aq --filter label=com.docker.compose.oneoff=True)" ""
   docker start podnest-web >/dev/null; for _ in $(seq 20); do version >/dev/null 2>&1 && break; sleep 0.3; done
@@ -287,6 +315,10 @@ scenario() {
   check "uninstalls" admin uninstall --yes
   check "Podnest is gone" is "$(docker ps -aq --filter name=^podnest-web$ --filter name=^podnest-engine$ --filter name=^podnest-caddy$ --filter name=^podnest-postgres$)$(ls -d /opt/podnest /usr/local/bin/podnest-admin 2>/dev/null)$(docker images -q $image)" ""
   check "the hosted app still runs" is "$(docker inspect -f '{{.State.Running}}' podnest-test-app)" true
+  check "and is still kept out of the private network" app_is_kept_out
+  check "it says that the rules stay" said "podnest-firewall remove"
+  check "they can be removed for good" /usr/local/lib/podnest/podnest-firewall remove
+  check "without a timer that puts them back" is "$(rules)$(ls /etc/systemd/system/podnest-firewall.* 2>/dev/null)" 0
   check "BuildKit and its cache are gone" is "$(docker ps -aq --filter label=dev.podnest.part)$(docker volume ls -q --filter label=dev.podnest.part)" ""
   check "it says that data was kept, and where" said "/var/lib/podnest"
   check "no note of a cut off update is left" test ! -e /var/lib/podnest/updates/in-progress
@@ -300,6 +332,10 @@ scenario() {
   site $domain "/test/add?note=third" >/dev/null; admin recover
   check "a repair later does not bring old data back" is "$(version) $(notes)" '0.5.0 ["first", "second", "third"]'
   check "removes everything when told to" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
+  check "except backups, and says so" said "backups are kept in /var/lib/podnest/backups"
+  check "they are still there, and nothing else is" is "$(cat /var/lib/podnest/backups/one) $(ls -A /var/lib/podnest)" "precious backups"
+  rm /var/lib/podnest/backups/one; rmdir /var/lib/podnest/backups /var/lib/podnest
+  check "the firewall rules are gone" is "$(rules)" 0
   check "says which volume another program still uses" said "other-test-files"
   check "containers of other Compose projects still run" is "$(docker ps -q --filter name=^shop-of-podnest --filter name=^other-test-program | wc -l)" 3
   docker rm -f shop-of-podnest shop-of-podnest-system other-test-program >/dev/null; docker volume rm other-test-files >/dev/null
@@ -311,21 +347,110 @@ scenario() {
   if [ -d /run/systemd/system ]; then
     check "systemd has forgotten Podnest" is "$(systemctl list-units --all --plain --no-legend 'podnest-*')" ""
   fi
-  check "nothing is left" is "$(docker ps -aq --filter label=dev.podnest.managed)$(docker volume ls -q --filter name=podnest)$(docker network ls -q --filter name=podnest)$(ls -d /opt/podnest /var/lib/podnest /swapfile.podnest /etc/systemd/system/podnest-*.* 2>/dev/null)" ""
+  check "nothing is left" is "$(docker ps -aq --filter label=dev.podnest.managed)$(docker volume ls -q --filter name=podnest)$(docker network ls -q --filter name=podnest)$(ls -d /opt/podnest /var/lib/podnest /swapfile.podnest /etc/systemd/system/podnest-*.* /usr/local/lib/podnest 2>/dev/null)" ""
 }
 
 cleanup() {
   rm -f "$work/visiting"
   docker rm -fv shop-of-podnest shop-of-podnest-system other-test-program >/dev/null 2>&1
   docker volume rm other-test-files >/dev/null 2>&1
-  docker rm -fv podnest-test-registry podnest-test-app podnest-test-buildkit podnest-saml >/dev/null 2>&1
+  docker rm -fv podnest-test-registry podnest-test-app podnest-test-buildkit podnest-saml podnest-test-cloud >/dev/null 2>&1
+  ip addr del 169.254.169.254/32 dev lo 2>/dev/null
   docker images --format '{{.Repository}}:{{.Tag}}' | grep "^$registry/" | xargs -r docker rmi -f >/dev/null 2>&1
   docker volume rm podnest-test-cache >/dev/null 2>&1
   docker rmi podnest-test-app:1 >/dev/null 2>&1
   rm -rf "$work"
 }
 remove_all() {
-  check "removes everything" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
+  check "removes everything" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data --remove-backups
+  check "backups too, when told to" test ! -e /var/lib/podnest
+}
+
+uses() { docker exec podnest-web printenv PODNEST_DATABASE_URL | cut -d: -f1; }
+to_postgres() {
+  local sqlite undone
+  echo "== from SQLite to PostgreSQL"
+  newest 0.1.0; forget
+  check "installs with SQLite" install_podnest
+  site $domain "/test/add?note=first" >/dev/null
+  newest 0.2.0; admin update
+  hosted_app; check "a hosted app answers" app_answers
+  check "asks first" no admin use-postgres
+  check "and stays on SQLite without an answer" is "$(uses)" sqlite
+
+  site $domain "/test/add?note=unlucky" >/dev/null
+  check "a copy that fails is reported" no admin use-postgres --yes
+  check "in its own words" said "fails on purpose"
+  check "and SQLite is back, with its data" is "$(uses) $(notes)" 'sqlite ["first", "unlucky"]'
+  check "and PostgreSQL does not run" is "$(docker ps -q --filter name=^podnest-postgres$)" ""
+  site $domain "/test/remove?note=unlucky" >/dev/null
+
+  visit & visitor=$!
+  check "moves to PostgreSQL after that" admin use-postgres --yes
+  check "hosted sites miss no visit" all_visits_good
+  sqlite=$(basename "$(ls -d /var/lib/podnest/updates/*_sqlite | tail -n 1)")
+  check "says how to return" said "back --to $sqlite"
+  check "with the data" is "$(uses) $(notes)" 'postgres ["first"]'
+  check "the password is not shown" no grep "$(sed -n 's/^PODNEST_POSTGRES_PASSWORD=//p' /opt/podnest/.env)" "$work/out"
+  check "a second time there is nothing to do" admin use-postgres --yes
+  check "and it says so" said already
+
+  echo "switching $sqlite" >/var/lib/podnest/updates/in-progress
+  check "a move that was cut off is repaired" admin recover
+  check "back to SQLite" is "$(uses) $(notes)" 'sqlite ["first"]'
+  check "can move again" admin use-postgres --yes
+  site $domain "/test/add?note=second" >/dev/null
+
+  check "goes back to a version that still used SQLite" admin back --yes
+  check "with its database" is "$(version) $(uses) $(notes)" '0.1.0 sqlite ["first"]'
+  undone=$(basename /var/lib/podnest/updates/*_undone)
+  check "and forward again" admin back --yes --to "$undone"
+  check "to PostgreSQL" is "$(version) $(uses) $(notes)" '0.2.0 postgres ["first", "second"]'
+  check "a hosted app still answers" app_answers
+  docker run -d --name other-test-program --network podnest caddy:2.11.9-alpine sleep 9999 >/dev/null
+  remove_all
+  check "names our network when another program still uses it" said "Kept.* podnest( |$)"
+  docker rm -f other-test-program >/dev/null; docker network rm podnest >/dev/null
+}
+
+damage() { # as a broken disk does
+  docker stop -t 0 podnest-web podnest-engine >/dev/null
+  rm -f "$own/podnest.db-wal" "$own/podnest.db-shm"
+  printf 'broken%.0s' $(seq 2000) >"$own/podnest.db"
+  docker start podnest-web podnest-engine >/dev/null
+}
+damaged_database() {
+  local own=/var/lib/podnest/data before
+  echo "== a damaged database"
+  newest 0.2.0; forget
+  check "installs" install_podnest
+  hosted_app; check "a hosted app answers" app_answers
+  check "says when there is no copy" no admin restore-database --yes
+  check "and that nothing changed" said "Nothing was changed"
+  site $domain "/test/add?note=first" >/dev/null
+  mkdir -p $own/copies
+  # The real engine makes these.
+  docker exec podnest-web python3 -c "import sqlite3; sqlite3.connect('$own/podnest.db').execute('VACUUM INTO \'$own/good.db\'')"
+  mv $own/good.db $own/copies/podnest-20260101T000000Z_0.2.0.db
+  echo broken >$own/copies/podnest-20260102T000000Z_0.2.0.db
+  echo newer >$own/copies/podnest-20260103T000000Z_0.9.0.db
+  site $domain "/test/add?note=second" >/dev/null
+
+  visit & visitor=$!
+  damage; before=$(cksum <$own/podnest.db)
+  check "asks first, and does nothing without an answer" no admin restore-database
+  check "the damaged file is still there" is "$(cksum <$own/podnest.db)" "$before"
+  check "puts a copy back" admin restore-database --yes
+  check "not one from a newer version" no said "0.9.0"
+  check "tries an older one if the newest is broken too" said "Trying .*20260101"
+  check "with the data of the copy" is "$(notes)" '["first"]'
+  check "keeps the damaged file" is "$(cksum <"$(ls $own/damaged-*/podnest.db)")" "$before"
+  check "hosted sites miss no visit" all_visits_good
+
+  damage; rm $own/copies/*0101T*
+  check "says when no copy works" no admin restore-database --yes
+  check "and leaves everything as it was" is "$(cksum <$own/podnest.db) $(ls -d $own/damaged-* | wc -l)" "$before 1"
+  remove_all
 }
 
 before_restart() {
@@ -352,6 +477,7 @@ after_restart() {
   check "the update is no longer half way" test ! -e /var/lib/podnest/updates/in-progress
   check "the version and data from before it are back" is "$(version) $(notes)" '0.2.0 ["first"]'
   check "a hosted app came back by itself" app_answers
+  check "with the firewall rules" test "$(rules)" -gt 10
   check "web reaches engine" is "$(site $domain /test/engine)" '"HTTP/1.0 200 OK"'
   remove_all
 }
@@ -380,11 +506,22 @@ case ${1:-all} in
     trap cleanup EXIT
     after_restart
     ;;
+  to-postgres)
+    trap cleanup EXIT
+    prepare
+    to_postgres
+    ;;
+  damaged-database)
+    trap cleanup EXIT
+    prepare
+    damaged_database
+    ;;
   sqlite | postgres | all)
     trap cleanup EXIT
     prepare
     version_order
     for db in sqlite postgres; do case ${1:-all} in all | "$db") scenario "$db" ;; esac; done
+    [ "${1:-all}" != all ] || { to_postgres; damaged_database; }
     ;;
   *) echo "Unknown: $1"; exit 2 ;;
 esac

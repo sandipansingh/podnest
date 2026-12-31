@@ -2,9 +2,9 @@
 # Installs, updates, goes back and uninstalls on THIS machine, with the real Podnest image.
 # It needs root and a machine you can throw away: it removes everything Podnest has there.
 #
-#   PODNEST_THROWAWAY=yes install/image/test.sh [sqlite|postgres]
+#   PODNEST_THROWAWAY=yes install/image/test.sh [sqlite|postgres|to-postgres]
 #
-# Without an argument it runs both. PODNEST_BUILD_ARGS is added to each docker build. What the
+# Without an argument it runs all three. PODNEST_BUILD_ARGS is added to each docker build. What the
 # scripts do when something goes wrong is tested in more detail by install/tests/on-server.sh.
 set -uo pipefail
 [ "${PODNEST_THROWAWAY:-}" = yes ] || { echo "Set PODNEST_THROWAWAY=yes on a machine you can throw away."; exit 2; }
@@ -40,6 +40,8 @@ version() { call GET /system/version | field version; }
 projects() { call GET /projects | grep -oE '"name":"[^"]*"' | tr '\n' ' '; }
 new_project() { call POST /projects "{\"team_id\":\"$team\",\"name\":\"$1\"}" >/dev/null; }
 
+wait_for_request() { for _ in $(seq 20); do [ -e "$asked" ] && break; sleep 0.5; done; }
+
 first=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -n 1)
 second=${first%.*}.$((${first##*.} + 1))
 broken=${first%.*}.$((${first##*.} + 2))
@@ -69,6 +71,7 @@ scenario() {
   check "installs" bash "$root/install/install.sh" --domain $domain --apps-domain apps.podnest.test --image $image --tls internal \
     --server-ip 192.0.2.10 --yes --database "$db"
   check "health answers without signing in" is "$(code GET /system/health)" 200
+  check "the dashboard is in the image" grep -q "<div id=" <(curl -ksS -m 10 --noproxy "*" --resolve "$domain:443:127.0.0.1" "https://$domain/")
   check "engine is well" is "$(curl -sS --noproxy '*' --unix-socket /var/lib/podnest/run/engine/engine.sock http://localhost/health)" '{"message":null,"status":"ok"}'
   check "says the version of the label" is "$(docker exec podnest-web podnest-server --version)" "podnest-server $first"
   check "has git, SSH and certificates for engine" docker exec podnest-engine sh -c 'git --version && ssh -G example.com && test -s /etc/ssl/certs/ca-certificates.crt'
@@ -81,9 +84,12 @@ scenario() {
   check "a project is saved" is "$(projects)" '"name":"one" '
   check "web, engine and Caddy together stay under 150 MB" under_150_mb
 
+  check "the one-click services are in the image" is "$(call GET /templates | grep -c '"slug"')" 1
+  check "engine reaches web by the name that apps on other servers need" docker exec podnest-engine sh -c 'getent hosts podnest-web.podnest-system_database'
+
   newest "$second"
   check "the dashboard asks for an update" is "$(code POST /system/update)" 200
-  for _ in $(seq 20); do [ -e "$asked" ] && break; sleep 0.5; done
+  wait_for_request
   check "engine passes it to the server" is "$(cat "$asked")" latest
   # systemd does this by itself where there is one. Then there is nothing left to do here.
   check "updates" admin requested-update
@@ -98,7 +104,10 @@ scenario() {
   check "the new one does" is "$(sign_in "$password again")" 200
 
   newest "$broken"
-  check "a broken version is refused" no admin update
+  check "the dashboard asks for a broken version" is "$(code POST /system/update)" 200
+  wait_for_request
+  check "it is refused" no admin requested-update
+  check "the dashboard hears why" grep -q "\"state\":\"failed\".*\"tried\":\"$broken\"" <(call GET /system/version)
   check "and Podnest is back with its data" is "$(version) $(projects)" "$second \"name\":\"one\" \"name\":\"two\" "
 
   check "goes back" admin back --yes
@@ -108,6 +117,29 @@ scenario() {
 
   check "uninstalls" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
   check "nothing is left" is "$(docker ps -aq --filter name=^podnest-web$ --filter name=^podnest-engine$ --filter name=^podnest-caddy$ --filter name=^podnest-postgres$)$(ls -d /opt/podnest /var/lib/podnest 2>/dev/null)" ""
+}
+
+to_postgres() {
+  local copy
+  echo; echo "== from SQLite to PostgreSQL"
+  newest "$first"
+  check "installs with SQLite" bash "$root/install/install.sh" --domain $domain --apps-domain apps.podnest.test --image $image --tls internal \
+    --server-ip 192.0.2.10 --yes
+  rm -f "$work/cookies"
+  code POST /setup "{\"token\":\"$(cat /var/lib/podnest/data/setup-token)\",\"email\":\"ada@example.com\",\"name\":\"Ada\",\"password\":\"$password\"}" >/dev/null
+  team=$(call GET /me | grep -oE '"id":"team_[^"]*"' | cut -d'"' -f4)
+  new_project one
+  check "moves to PostgreSQL" admin use-postgres --yes
+  check "and uses it" is "$(docker exec podnest-web printenv PODNEST_DATABASE_URL | cut -d: -f1)" postgres
+  check "still signed in, with the data" is "$(projects)" '"name":"one" '
+  check "the password still works" is "$(sign_in "$password")" 200
+  new_project two
+  check "new data is saved" is "$(projects)" '"name":"one" "name":"two" '
+  copy=$(basename "$(ls -d /var/lib/podnest/updates/*_sqlite)")
+  check "goes back to SQLite" admin back --yes --to "$copy"
+  sign_in "$password" >/dev/null
+  check "with the data from before" is "$(docker exec podnest-web printenv PODNEST_DATABASE_URL | cut -d: -f1) $(projects)" 'sqlite "name":"one" '
+  check "uninstalls" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
 }
 
 under_150_mb() {
@@ -122,6 +154,8 @@ cleanup() {
 }
 trap cleanup EXIT
 prepare
-for db in ${1:-sqlite postgres}; do scenario "$db"; done
+for part in ${1:-sqlite postgres to-postgres}; do
+  if [ "$part" = to-postgres ]; then to_postgres; else scenario "$part"; fi
+done
 echo; echo "$passed passed, $failed failed"
 [ "$failed" = 0 ]

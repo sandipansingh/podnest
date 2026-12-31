@@ -24,22 +24,27 @@ async function account(page: Page, podnest: Podnest) {
 
 /** Switches two-factor codes on, and gives the key and the recovery codes. */
 async function switchOn(page: Page) {
-  const part = region(page, 'Two-factor codes')
+  const part = region(page, 'How you sign in')
   await part.getByRole('button', { name: 'Switch on' }).click()
-  await expect(part.getByRole('img', { name: /QR code/ })).toBeVisible()
-  const key = await part.locator('code').innerText()
-  await part.getByLabel('Code', { exact: true }).fill('000000')
-  await part.getByRole('button', { name: 'Switch on' }).click()
-  await expect(part.locator('.text-failed')).toBeVisible()
-  await part.getByLabel('Code', { exact: true }).fill(codeOf(key))
-  await part.getByRole('button', { name: 'Switch on' }).click()
+  const form = page.getByRole('dialog', { name: 'Switch two-factor codes on' })
+  await expect(form.getByRole('img', { name: /QR code/ })).toBeVisible()
+  const key = await form.locator('code').innerText()
+  await form.getByLabel('Code', { exact: true }).fill('000000')
+  await form.getByRole('button', { name: 'Switch on' }).click()
+  await expect(form.locator('.text-failed')).toBeVisible()
+  await form.getByLabel('Code', { exact: true }).fill(codeOf(key))
+  await form.getByRole('button', { name: 'Switch on' }).click()
   const codes = region(page, 'Your recovery codes')
   await expect(codes.getByRole('listitem')).toHaveCount(10)
   const recovery = await codes.getByRole('listitem').allInnerTexts()
+  // They are shown only once, so nothing but the button closes them.
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await expect(codes).toBeVisible()
   await codes.getByRole('button', { name: 'I saved it' }).click()
   await expect(codes).toHaveCount(0)
   await expect(page.locator('body')).not.toContainText(recovery[0]!)
-  await expect(part.getByText('They are on.')).toBeVisible()
+  await expect(part.getByText('On', { exact: true })).toBeVisible()
   return { key, recovery }
 }
 
@@ -48,15 +53,17 @@ const signOut = (page: Page) =>
 
 test('the password is changed', async ({ page, podnest }) => {
   await account(page, podnest)
-  const part = region(page, 'Password')
-  await part.getByLabel('Current password').fill('not my password')
-  await part.getByLabel('New password').fill('another long password')
+  const part = region(page, 'How you sign in')
   await part.getByRole('button', { name: 'Change password' }).click()
-  await expect(part.getByText('This is not your current password.')).toBeVisible()
-  await part.getByLabel('Current password').fill(owner.password)
-  await part.getByRole('button', { name: 'Change password' }).click()
+  const form = page.getByRole('dialog')
+  await form.getByLabel('Current password').fill('not my password')
+  await form.getByLabel('New password').fill('another long password')
+  await form.getByRole('button', { name: 'Save new password' }).click()
+  await expect(form.getByText('This is not your current password.')).toBeVisible()
+  await form.getByLabel('Current password').fill(owner.password)
+  await form.getByRole('button', { name: 'Save new password' }).click()
   await expect(part.getByText('Your password was changed.')).toBeVisible()
-  await expect(part.getByLabel('New password')).toHaveValue('')
+  await expect(form).toHaveCount(0)
 
   await signOut(page)
   await signIn(page)
@@ -85,7 +92,7 @@ test('two-factor codes are switched on, asked for, and switched off', async ({ p
   await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
 
   await page.getByRole('link', { name: 'Your account' }).click()
-  const part = region(page, 'Two-factor codes')
+  const part = region(page, 'How you sign in')
   await part.getByRole('button', { name: 'Make new recovery codes' }).click()
   await page.getByRole('button', { name: 'Make new codes' }).click()
   const codes = region(page, 'Your recovery codes')
@@ -94,7 +101,7 @@ test('two-factor codes are switched on, asked for, and switched off', async ({ p
   await codes.getByRole('button', { name: 'I saved it' }).click()
   await part.getByRole('button', { name: 'Switch off' }).click()
   await page.getByRole('button', { name: 'Switch off codes' }).click()
-  await expect(part.getByText('They are off.')).toBeVisible()
+  await expect(part.getByText('Off', { exact: true })).toBeVisible()
 })
 
 test('after a while a change asks to sign in again, and then goes on', async ({
@@ -108,7 +115,7 @@ test('after a while a change asks to sign in again, and then goes on', async ({
     const error = { code: 'sign_in_again', message: 'Please sign in again first.' }
     await route.fulfill({ status: 403, json: { error } })
   })
-  const part = region(page, 'Two-factor codes')
+  const part = region(page, 'How you sign in')
   await part.getByRole('button', { name: 'Switch on' }).click()
   const dialog = page.getByRole('dialog', { name: 'Show that it is you' })
   await dialog.getByRole('button', { name: 'Cancel' }).click()
@@ -135,10 +142,10 @@ test('someone signs out another browser', async ({ page, podnest, browser }) => 
 
   await page.reload()
   const part = region(page, 'Where you are signed in')
-  await expect(part.getByRole('listitem')).toHaveCount(2)
-  await expect(part.getByText('this browser')).toHaveCount(1)
+  await expect(part.getByRole('row')).toHaveCount(3)
+  await expect(part.getByText('This browser')).toHaveCount(1)
   await part.getByRole('button', { name: 'Sign out Chrome on Linux' }).click()
-  await expect(part.getByRole('listitem')).toHaveCount(1)
+  await expect(part.getByRole('row')).toHaveCount(2)
   await other.reload()
   await expect(other.getByRole('heading', { name: 'Sign in' })).toBeVisible()
   await other.close()
@@ -166,7 +173,7 @@ test('the sign-in page finds the company login, and keeps where to go', async ({
     const error = { code: 'sign_in_again', message: 'Please sign in again first.' }
     return route.fulfill({ status: 403, json: { error } })
   })
-  await region(page, 'Company login').getByRole('button', { name: 'Connect Acme' }).click()
+  await region(page, 'Other accounts').getByRole('button', { name: 'Connect Acme' }).click()
   const dialog = page.getByRole('dialog', { name: 'Show that it is you' })
   await dialog.getByRole('button', { name: 'Use company login' }).click()
   await dialog.getByRole('link', { name: 'Continue with Acme' }).click()
@@ -262,7 +269,7 @@ test.describe('passkeys', () => {
     await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
 
     await page.getByRole('link', { name: 'Your account' }).click()
-    await expect(part.getByRole('listitem')).toContainText('Last used on')
+    await expect(part.getByRole('listitem')).toContainText('Last used just now')
     await part.getByRole('button', { name: 'Remove My laptop' }).click()
     await page.getByRole('button', { name: 'Remove passkey' }).click()
     await expect(part.getByText('You have no passkeys yet.')).toBeVisible()
@@ -274,10 +281,112 @@ test.describe('passkeys', () => {
 })
 
 test('the account page works on a phone', async ({ page, podnest }) => {
-  await page.setViewportSize({ width: 360, height: 740 })
   await account(page, podnest)
-  await region(page, 'Two-factor codes').getByRole('button', { name: 'Switch on' }).click()
+  await page.setViewportSize({ width: 360, height: 740 })
+  await region(page, 'How you sign in').getByRole('button', { name: 'Switch on' }).click()
   await expect(page.getByRole('img', { name: /QR code/ })).toBeVisible()
   const wide = await page.evaluate(() => document.documentElement.scrollWidth)
   expect(wide).toBeLessThanOrEqual(360)
+})
+
+test.describe('other accounts', () => {
+  test.use({ domain: 'podnest.localhost' })
+
+  /** Lets people sign in with GitLab, as the Owner does in the settings. */
+  async function withGitLab(page: Page, podnest: Podnest) {
+    const saved = await page.request.put(`${podnest.url}/api/v1/sign-in-providers/gitlab`, {
+      headers: { origin: podnest.url },
+      data: { settings: { client_id: 'podnest', client_secret: 'do-not-show-this' } },
+    })
+    expect(saved.ok(), await saved.text()).toBe(true)
+  }
+
+  test('someone connects GitLab, and signs in with it and a code', async ({ page, podnest }) => {
+    await account(page, podnest)
+    await withGitLab(page, podnest)
+    const { recovery } = await switchOn(page)
+    await page.reload()
+    const asked: string[] = []
+    await page.route('https://gitlab.com/**', (route) => {
+      asked.push(route.request().url())
+      return route.fulfill({ contentType: 'text/html', body: '<h1>GitLab</h1>' })
+    })
+    const part = region(page, 'Other accounts')
+    await expect(part.getByText('You have not connected an account yet.')).toBeVisible()
+    await part.getByRole('button', { name: 'Connect GitLab' }).click()
+    await expect(page.getByRole('heading', { name: 'GitLab' })).toBeVisible()
+    expect(new URL(asked[0]!).pathname).toBe('/oauth/authorize')
+
+    await page.goto(`${podnest.url}/account`)
+    await signOut(page)
+    await page.goto(`${podnest.url}/sign-in?next=/teams`)
+    const link = page.getByRole('link', { name: 'Continue with GitLab' })
+    const start = await link.getAttribute('href')
+    const answer = await page.request.get(`${podnest.url}${start}`, { maxRedirects: 0 })
+    expect(answer.headers().location).toContain('https://gitlab.com/oauth/authorize')
+
+    // GitLab is not asked in this test, so the ticket is the one that a password gives.
+    await page.route('**/sign-in/with/gitlab/start', async (route) => {
+      const first = await page.request.post(`${podnest.url}/api/v1/sign-in`, {
+        headers: { origin: podnest.url },
+        data: { email: owner.email, password: owner.password },
+      })
+      const { ticket } = await first.json()
+      const to = `/sign-in#ticket=${encodeURIComponent(ticket)}`
+      await route.fulfill({
+        contentType: 'text/html',
+        body: `<script>location.replace(${JSON.stringify(to)})</script>`,
+      })
+    })
+    await link.click()
+    await page.getByLabel('Two-factor code').fill(recovery[0]!)
+    expect(page.url()).toBe(`${podnest.url}/sign-in`)
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await expect(page).toHaveURL(`${podnest.url}/teams`)
+  })
+
+  test('a login page that is a script is never opened', async ({ page, podnest }) => {
+    await setUp(page, podnest)
+    await withGitLab(page, podnest)
+    const url = "javascript:document.title='stolen';void 0"
+    await page.route('**/api/v1/me/linked-accounts', (route) =>
+      route.request().method() === 'POST' ? route.fulfill({ json: { url } }) : route.fallback(),
+    )
+    // A company login can have the same name, and then both stay.
+    await page.route('**/api/v1/sso/find?*', (route) =>
+      route.fulfill({ json: [{ id: 'sso_1', name: 'GitLab' }] }),
+    )
+    await page.goto(`${podnest.url}/account`)
+    const buttons = page.getByRole('button', { name: 'Connect GitLab' })
+    await expect(buttons).toHaveCount(2)
+    await buttons.nth(1).click()
+    await expect(page.getByRole('main').getByRole('alert')).toContainText('is not a web address')
+    await expect(page).not.toHaveTitle('stolen')
+  })
+
+  test('an account is disconnected, and one that ended says so', async ({ page, podnest }) => {
+    await setUp(page, podnest)
+    await withGitLab(page, podnest)
+    let items = [
+      { id: 'lnk_1', name: 'GitLab', works: true },
+      { id: 'lnk_2', name: 'GitHub', works: false },
+    ]
+    await page.route('**/api/v1/me/linked-accounts', (route) =>
+      route.fulfill({ json: { items, next: null } }),
+    )
+    await page.route('**/api/v1/me/linked-accounts/lnk_1', (route) => {
+      expect(route.request().method()).toBe('DELETE')
+      items = items.slice(1)
+      return route.fulfill({ json: { id: 'lnk_1', audit_event_id: 'evt_1' } })
+    })
+    await page.goto(`${podnest.url}/account`)
+    const part = region(page, 'Other accounts')
+    await expect(part.getByRole('listitem')).toHaveCount(2)
+    await expect(part.getByRole('listitem').nth(1)).toContainText('does not work any more')
+    await expect(part.getByRole('button', { name: 'Connect GitLab', exact: true })).toHaveCount(0)
+    await part.getByRole('button', { name: 'Disconnect GitLab' }).click()
+    await page.getByRole('button', { name: 'Disconnect account' }).click()
+    await expect(part.getByRole('listitem')).toHaveCount(1)
+    await expect(part.getByRole('button', { name: 'Connect GitLab', exact: true })).toBeVisible()
+  })
 })

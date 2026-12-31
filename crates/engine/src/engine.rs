@@ -1,4 +1,7 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
 
 use podnest_actions::{Cx, LOCAL_SERVER, areas::tunnel};
 use podnest_core::{Config, Result, new_id};
@@ -6,6 +9,7 @@ use tokio::sync::Mutex;
 
 use crate::{
     build::Builder,
+    domains::{self, Outside},
     host::Host,
     repair::Memory,
     routes::{Caddy, Tls},
@@ -24,10 +28,15 @@ pub struct Engine {
     pub builder: Arc<Builder>,
     /// This run of the program, in the job queue.
     pub worker: String,
+    /// How the domains of apps are checked. Tests put a stand-in here.
+    pub outside: Outside,
     pub(crate) tunnel: Follower,
     /// Podnest's own server and all others.
     pub servers: Servers,
     pub(crate) memory: Memory,
+    /// The image that scans others. Only tests set it, before the first scan.
+    #[doc(hidden)]
+    pub scanner: OnceLock<String>,
     /// For each server, held while its routes are read and sent, so that an older list never
     /// replaces a newer one. A server that does not answer holds up only itself.
     routing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -51,9 +60,11 @@ impl Engine {
             config,
             builder,
             worker,
+            outside: Outside::default(),
             servers,
             tunnel,
             memory: Memory::default(),
+            scanner: OnceLock::new(),
             routing: Mutex::default(),
         }
     }
@@ -76,7 +87,7 @@ impl Engine {
     }
 
     pub async fn caddy(&self, server_id: &str) -> Result<Caddy> {
-        self.servers.caddy(server_id).await
+        Ok(self.servers.caddy(server_id).await?.with_here(domains::word(&self.config, server_id)))
     }
 
     /// Makes Caddy send visitors where the database says.
@@ -90,7 +101,7 @@ impl Engine {
         self.caddy(server_id).await?.apply(&sites, &tls).await
     }
 
-    async fn tls(&self, server_id: &str) -> Result<Tls> {
+    pub(crate) async fn tls(&self, server_id: &str) -> Result<Tls> {
         let direct =
             if self.config.tls_internal { Tls::Internal } else { Tls::Public { email: None } };
         // Only this server can have a tunnel.

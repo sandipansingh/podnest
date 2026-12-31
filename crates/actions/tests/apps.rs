@@ -204,6 +204,8 @@ async fn wrong_settings_and_sources_are_refused() {
             ("port", json!("3000")),
             ("health_path", json!("health")),
             ("before_live_command", json!(" ")),
+            ("patch", json!("\n")),
+            ("patch", json!("+".repeat(65 * 1024))),
             ("memory_mb", json!(1)),
             ("build", json!({ "method": "magic" })),
         ] {
@@ -230,6 +232,12 @@ async fn wrong_settings_and_sources_are_refused() {
             git("ext::sh -c id"),
             git("--upload-pack=x"),
             git("https://user:token@git.example/shop.git"),
+            git("ssh://git:token@git.example/shop.git"),
+            git("ssh://git:p@ss@git.example:22/shop.git"),
+            git("ssh://git:pass@git.example:team/shop.git"),
+            git("ssh://git:pa#ss@git.example/shop.git"),
+            git("ssh://git:pa/ss@git.example/shop.git"),
+            git("https://user:pa/ss@git.example/shop.git"),
             github("only-a-name"),
             folder("../other"),
             folder("/etc"),
@@ -239,6 +247,13 @@ async fn wrong_settings_and_sources_are_refused() {
             let mut edit = ChangeService::new(&id);
             edit.source = Some(source.clone());
             assert_eq!(shop.refused(edit).await.0, "invalid", "{source:?}");
+        }
+        for repo in
+            ["ssh://git@git.example:22/shop@2.git", "https://git.example:8443/@acme/shop.git"]
+        {
+            let mut edit = ChangeService::new(&id);
+            edit.source = Some(git(repo));
+            shop.go(edit).await;
         }
     })
     .await;

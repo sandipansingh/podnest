@@ -11,10 +11,15 @@ use std::{
 
 use futures_util::{StreamExt, TryStreamExt};
 use podnest_actions::{
-    Cx, LOCAL_SERVER, Outcome,
-    areas::servers::{
-        AddServer, CheckServer, Credentials, OFFLINE, ONLINE, TrustNewKey, UpdateServer, WAITING,
-        fingerprint,
+    Actor, Cx, LOCAL_SERVER, Outcome,
+    areas::{
+        connections::CreateConnection,
+        servers::{
+            AddServer, CheckServer, Credentials, OFFLINE, ONLINE, TrustNewKey, UpdateServer,
+            WAITING,
+            cloud::{RentServer, SaveOrder, Step, Wanted},
+            fingerprint,
+        },
     },
     run,
     testing::Team,
@@ -23,14 +28,14 @@ use podnest_core::{ContainerSpec, Error, Mount, Secret, new_id};
 use podnest_db::{
     Db,
     entities::{alerts, servers},
-    kinds::AlertState,
+    kinds::{AlertState, ConnectionKind},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
     testing::both,
 };
 use podnest_engine::{
     host::{ENVIRONMENT, Host, LocalHost, ServerUsage},
     monitoring::{self, Watch},
-    network::{Reach, next_subnet},
+    network::{Reach, network_name, next_subnet},
     routes::{Caddy, Site, SiteTarget, Tls},
     servers::{Login, Places, Servers, SshHost, first_contact},
 };
@@ -346,9 +351,12 @@ async fn serves_an_app(install: Install) {
     caddy.join(&env.0).await.unwrap();
     let site = Site {
         host: "shop.test".into(),
+        path: None,
         to: SiteTarget::App { environment_id: env.0.clone(), container, port: 8080 },
         headers: BTreeMap::new(),
         gate: None,
+        log: None,
+        rules: Default::default(),
     };
     caddy.apply(&[site], &Tls::Off).await.unwrap();
     let visit = [
@@ -426,9 +434,13 @@ async fn data_streams_in_and_out_of_a_container() {
     read.read_to_end(&mut back).await.unwrap();
     assert!(back == dump, "{} bytes came back", back.len());
 
+    assert_eq!(host.volumes(&env.0).await.unwrap(), std::slice::from_ref(&volume));
+    assert!(!host.images("busybox").await.unwrap().is_empty());
     host.remove(&id).await.unwrap();
     host.remove_volume(&volume).await.unwrap();
     assert!(there(&["volume", "inspect", &volume]).is_err());
+    host.remove_network(&env.0, "podnest-caddy").await.unwrap();
+    assert!(there(&["network", "inspect", &network_name(&env.0)]).is_err());
 }
 
 /// The rest of the dump is still on its way when SSH is lost, and the command itself ends well. Only
@@ -578,6 +590,62 @@ async fn the_local_server_is_looked_at_too() {
         }
         assert_eq!(status().await, OFFLINE);
         done(run(&cx, &team.owner, CheckServer { id: LOCAL_SERVER.into() }).await);
+    })
+    .await;
+}
+
+/// Its cloud says that it runs, but its SSH starts a little later.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rented_server_is_set_up_once_its_ssh_starts() {
+    both(|db| async move {
+        let install = Install::new(db, "root").await;
+        let (cx, owner) = (&install.cx, &install.team.owner);
+        let token = [("api_token".to_owned(), Some(Secret::from("unused")))].into();
+        let cloud = CreateConnection::new(
+            install.team.id.clone(),
+            ConnectionKind::Cloud,
+            "hetzner".into(),
+            "Our cloud".into(),
+            token,
+        );
+        let Outcome::Done { value: cloud, .. } = run(cx, owner, cloud).await.unwrap() else {
+            panic!("it waits for approval")
+        };
+        let what = Wanted {
+            connection_id: cloud.id,
+            location: "fsn1".into(),
+            size: "cx23".into(),
+            image: "ubuntu-24.04".into(),
+            monthly_price: None,
+            order_key: new_id("order"),
+        };
+        let rent = RentServer::new(None, "Rented", what);
+        let rent = rent.unwrap();
+        let id = rent.id().to_owned();
+        done(run(cx, owner, rent).await);
+
+        // The order itself is tested in rent.rs. Here the cloud has just answered.
+        let address = Step::Address("localhost".into());
+        for step in [Step::Send, Step::Place("42".into()), address] {
+            done(run(cx, &Actor::system("engine"), SaveOrder { id: id.clone(), step }).await);
+        }
+        let port = Some(install.machine.port.into());
+        done(run(cx, owner, UpdateServer { id: id.clone(), port, ..Default::default() }).await);
+        let row = servers::Entity::find_by_id(&id).one(cx.db.read()).await.unwrap().unwrap();
+        let key = Credentials::open(&cx.secrets, &row).unwrap().public_key;
+        let machine = &install.machine.name;
+        let add = format!("echo '{key}' >>/root/.ssh/authorized_keys");
+        docker(&["exec", machine, "sh", "-c", &add]);
+        docker(&["stop", "-t", "1", machine]);
+
+        let start = async {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            docker(&["start", machine]);
+        };
+        let (checked, ()) = tokio::join!(install.servers.check(&id), start);
+        checked.unwrap();
+        let row = servers::Entity::find_by_id(&id).one(cx.db.read()).await.unwrap().unwrap();
+        assert_eq!(row.status, ONLINE);
     })
     .await;
 }

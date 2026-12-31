@@ -97,8 +97,20 @@ impl SourceSpec {
             SourceKind::Git => {
                 text("repo", repo)?;
                 let web = repo.strip_prefix("https://").or_else(|| repo.strip_prefix("http://"));
-                if web.is_some_and(|rest| rest.split('/').next().unwrap_or_default().contains('@'))
-                {
+                // A password can hold a "/", which then looks like the end of the host.
+                let in_web = web.is_some_and(|rest| {
+                    let host = rest.split('/').next().unwrap_or_default();
+                    let port = host.rsplit_once(':').map(|(_, port)| port);
+                    let is_port = |port: &str| port.bytes().all(|byte| byte.is_ascii_digit());
+                    host.contains('@')
+                        || (rest.contains('@') && !host.ends_with(']') && !port.is_none_or(is_port))
+                });
+                // SSH needs a user, but never a password.
+                let in_ssh = repo
+                    .strip_prefix("ssh://")
+                    .and_then(|rest| rest.split_once('@'))
+                    .is_some_and(|(user, _)| user.contains(':'));
+                if in_web || in_ssh {
                     let message = "Do not put a password or token in the address, because everyone \
                                    in the team can read it. Use a connection.";
                     return Err(Error::invalid("repo", message));
@@ -144,7 +156,7 @@ impl SourceSpec {
     /// Whoever takes code through a connection can read that code, so they must be allowed to use
     /// the connection. A person who only works on one project is not. `now` is the source before
     /// the change, which may stay.
-    pub(super) fn needs(&self, now: Option<&Self>, team_id: &str) -> Vec<(String, Target)> {
+    pub(crate) fn needs(&self, now: Option<&Self>, team_id: &str) -> Vec<(String, Target)> {
         let same = |now: &&Self| now.connection_id == self.connection_id && now.repo == self.repo;
         match &self.connection_id {
             Some(id) if now.filter(same).is_none() => {

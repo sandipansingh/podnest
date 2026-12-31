@@ -7,6 +7,8 @@ mod targets;
 use std::{collections::BTreeMap, net::Ipv4Addr};
 
 pub use caddy::Caddy;
+pub(crate) use config::{HERE, literal, not_in_a_cdn, static_page};
+use podnest_actions::areas::site_rules::Rules;
 
 /// One address and what visitors get there.
 #[derive(Clone, Debug)]
@@ -14,12 +16,19 @@ pub struct Site {
     /// A name such as `shop.com`, or `*.apps.example.com` for every name one level below.
     /// An exact name wins over a `*`.
     pub host: String,
+    /// Only this part of the site, such as `/blog` with everything below it. The rest is empty.
+    pub path: Option<String>,
     pub to: SiteTarget,
     /// Added to every answer, replacing what the app sends under the same name.
     pub headers: BTreeMap<String, String>,
     /// The service whose login gate is in front of this address, whatever the target is. `web`
     /// decides who gets in, and nobody does while `web` does not answer.
     pub gate: Option<String>,
+    /// The service whose request log is on, for a site that its visitors see.
+    pub log: Option<String>,
+    /// The rules of its service: who gets in, and own pages. Like the gate, every address of a
+    /// service needs them. Their headers are already in `headers`.
+    pub rules: Rules,
 }
 
 #[derive(Clone, Debug)]

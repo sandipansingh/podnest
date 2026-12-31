@@ -1,4 +1,9 @@
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use anyhow::{Context, anyhow};
 use bollard::{
@@ -14,10 +19,10 @@ use tokio::{net::UnixStream, sync::Mutex, time::timeout};
 
 use super::{
     Site, Tls,
-    config::{self, WEB, config},
+    config::{self, Places, WEB, config},
     targets,
 };
-use crate::network::network_name;
+use crate::{network::network_name, site_rules::asks_for_address};
 
 /// Talks to Caddy's admin API, which only listens on a Unix socket.
 #[derive(Clone, Debug)]
@@ -28,6 +33,8 @@ pub struct Caddy {
     changing: Arc<Mutex<()>>,
     /// Empty means the Docker of this server.
     docker: Option<PathBuf>,
+    /// What it answers to the check whether a name leads here.
+    here: String,
     /// Where the login gate asks. Empty means `web` itself.
     web: Option<String>,
 }
@@ -42,6 +49,7 @@ impl Caddy {
             container: "podnest-caddy".into(),
             changing: Arc::default(),
             docker: None,
+            here: String::new(),
             web: None,
         }
     }
@@ -49,6 +57,14 @@ impl Caddy {
     /// For a Caddy whose container has another name.
     pub fn with_container(self, name: impl Into<String>) -> Self {
         Self { container: name.into(), ..self }
+    }
+
+    pub(crate) fn with_here(self, here: impl Into<String>) -> Self {
+        Self { here: here.into(), ..self }
+    }
+
+    pub(crate) fn here(&self) -> &str {
+        &self.here
     }
 
     pub(crate) fn container(&self) -> &str {
@@ -71,14 +87,23 @@ impl Caddy {
     /// site or header, replaces Caddy's config, which can drop an HTTP/1.1 request that arrives in
     /// the same millisecond.
     pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
-        let (config, targets) =
-            (config(sites, tls, self.web.as_deref().unwrap_or(WEB))?, config::targets(sites));
         let docker = self.docker()?;
+        let ask = sites.iter().any(|site| asks_for_address(&site.rules));
+        let unknown = if ask { self.gateways(&docker).await? } else { Vec::new() };
+        let places =
+            Places { web: self.web.as_deref().unwrap_or(WEB), here: &self.here, unknown: &unknown };
+        let config = config(sites, tls, &places)?;
+        let targets = config::targets(sites);
         let _changing = self.changing.lock().await;
         // The new config needs its files. The ones in use change last, when nothing can fail.
         targets::add(&docker, &self.container, &targets).await?;
         self.load(&config).await?;
         targets::replace(&docker, &self.container, &targets).await
+    }
+
+    /// The names it has a certificate for.
+    pub async fn certificates(&self) -> Result<HashSet<String>> {
+        targets::certificates(&self.docker()?, &self.container).await
     }
 
     /// Replaces Caddy's whole config, unless it is the same. Use `apply`; this is public for its
@@ -157,7 +182,7 @@ impl Caddy {
         }
     }
 
-    fn docker(&self) -> Result<Docker> {
+    pub(crate) fn docker(&self) -> Result<Docker> {
         let Some(socket) = &self.docker else {
             return Docker::connect_with_local_defaults().internal();
         };
@@ -172,12 +197,28 @@ impl Caddy {
     }
 
     async fn is_in(&self, docker: &Docker, network: &str) -> Result<bool> {
+        Ok(self.networks(docker).await?.contains_key(network))
+    }
+
+    /// The gateway of the network that its published ports lead through.
+    async fn gateways(&self, docker: &Docker) -> Result<Vec<String>> {
+        let networks = self.networks(docker).await?;
+        let first = networks.values().map(|network| network.gw_priority.unwrap_or(0)).max();
+        let used = networks.into_values().filter(|net| Some(net.gw_priority.unwrap_or(0)) == first);
+        let mut gateways: Vec<_> =
+            used.filter_map(|net| net.gateway).filter(|gateway| !gateway.is_empty()).collect();
+        // Always in the same order, so that the config stays the same.
+        gateways.sort();
+        Ok(gateways)
+    }
+
+    async fn networks(&self, docker: &Docker) -> Result<HashMap<String, EndpointSettings>> {
         let caddy = docker
             .inspect_container(&self.container, None)
             .await
             .with_context(|| format!("looking at the container {}", self.container))
             .internal()?;
         let networks = caddy.network_settings.and_then(|settings| settings.networks);
-        Ok(networks.is_some_and(|networks| networks.contains_key(network)))
+        Ok(networks.unwrap_or_default())
     }
 }

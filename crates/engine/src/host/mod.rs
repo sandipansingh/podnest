@@ -1,11 +1,14 @@
 //! The one way to a server's Docker. `LocalHost` is the server Podnest runs on. Stage 4 adds
 //! servers reached over SSH.
 
+mod apart;
 mod beside;
 mod check;
 mod exec;
 mod local;
-mod logs;
+pub(crate) mod logs;
+mod on_server;
+pub mod registry;
 mod usage;
 
 use std::{collections::BTreeMap, pin::Pin, time::Duration};
@@ -15,6 +18,7 @@ use futures_util::stream::BoxStream;
 use podnest_core::{ContainerSpec, Error, LogLine, Result};
 use tokio::io::AsyncRead;
 
+pub use apart::{Apart, FILES, Files, KEPT};
 pub(crate) use beside::IMAGE as HELPER_IMAGE;
 pub use local::LocalHost;
 pub(crate) use usage::of_server;
@@ -24,6 +28,9 @@ pub(crate) use usage::of_server;
 pub const MANAGED: &str = "dev.podnest.managed";
 /// Holds the ID of the environment a container or network belongs to.
 pub const ENVIRONMENT: &str = "dev.podnest.environment";
+/// On the container that checks a backup, with the ID of the backup. A volume that is made for a
+/// container with this label gets it too.
+pub const CHECK: &str = "dev.podnest.check";
 
 /// Builds stop before this much space is left, so that Podnest can always save its own data.
 pub const RESERVED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -38,7 +45,7 @@ pub trait Host: Send + Sync {
     /// Makes the network of an environment if it is missing. `subnet` comes from `next_subnet`.
     async fn ensure_network(&self, environment_id: &str, subnet: &str) -> Result<()>;
     /// Creates and starts a container and returns its ID. The image must already be on the server,
-    /// and the environment's network must exist. Named volumes are made if they are missing. After
+    /// and the environment's network must exist, except for an `offline` one. Named volumes are made if they are missing. After
     /// a failure, no container is left behind.
     ///
     /// `Error::Invalid` for a specification that would endanger others. Most of all, a name or an
@@ -83,6 +90,11 @@ pub trait Host: Send + Sync {
     async fn run_beside(&self, _id: &str, _command: &[String]) -> Result<ExecOutput> {
         Err(Error::NotBuiltYet)
     }
+    /// Runs a program in a container of its own, apart from all apps, and waits for it. It must end
+    /// by itself.
+    async fn run_apart(&self, _apart: &Apart) -> Result<ExecOutput> {
+        Err(Error::NotBuiltYet)
+    }
     /// Runs a command inside a running container and returns what it writes while it runs, such as
     /// a database dump. `input` is what the command reads, such as a dump to restore.
     ///
@@ -100,6 +112,13 @@ pub trait Host: Send + Sync {
         command: &[String],
         input: Option<BoxRead>,
     ) -> Result<BoxRead>;
+    /// Runs a command on the server itself, outside of every container and as its most powerful
+    /// user, and returns what it writes while it runs. How it ended is not told. Dropping it early
+    /// does not stop the command. Whoever calls this must know that the owner of the install asked
+    /// for it.
+    async fn run_on_server(&self, _command: &[String]) -> Result<BoxRead> {
+        Err(Error::NotBuiltYet)
+    }
     /// Loads one image from the output of `docker save` or BuildKit's `type=docker`, and returns
     /// its ID.
     async fn load_image(&self, tar: BoxRead) -> Result<String>;
@@ -125,6 +144,28 @@ pub trait Host: Send + Sync {
     /// Deletes a volume with its data, forever. Only volumes Podnest made are touched, and a missing
     /// one is fine. `Error::Conflict` while a container uses it, even a stopped one.
     async fn remove_volume(&self, name: &str) -> Result<()>;
+    /// The volumes that were made for the checks of backups, by name, with their labels.
+    async fn check_volumes(&self) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
+        Err(Error::NotBuiltYet)
+    }
+    /// The names of the volumes Podnest made for an environment.
+    async fn volumes(&self, _environment_id: &str) -> Result<Vec<String>> {
+        Err(Error::NotBuiltYet)
+    }
+    /// Every version of an image that is on the server, such as `shop:1` and `shop:2` for `shop`.
+    async fn images(&self, _name: &str) -> Result<Vec<String>> {
+        Err(Error::NotBuiltYet)
+    }
+    /// Removes the network of an environment. `caddy` is the name of Podnest's own Caddy, which is
+    /// taken out of it first. Only a network that Podnest made is touched, and a missing one is fine.
+    /// `Error::Conflict` while any other container is in it, even a stopped one.
+    async fn remove_network(&self, _environment_id: &str, _caddy: &str) -> Result<()> {
+        Err(Error::NotBuiltYet)
+    }
+    /// What images must be made for to run here, such as `linux/arm64`. `None` if Docker does not say.
+    async fn platform(&self) -> Result<Option<String>> {
+        Ok(None)
+    }
     /// The disk that holds Docker's images and volumes. Fails when Docker does not answer.
     async fn disk(&self) -> Result<DiskSpace>;
     /// What each running container Podnest made uses now.

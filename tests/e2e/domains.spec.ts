@@ -33,7 +33,7 @@ async function makeApp(page: Page, url: string) {
   return { id: app.id, path: `/projects/${project.id}/apps/${app.id}/domains` }
 }
 
-/** Stands in for the routes of domains, which the server does not have yet. */
+/** Stands in for the routes of domains, to show states that need real DNS. */
 async function standIn(page: Page, serviceId: string, domains: Domain[] = []) {
   const sent: { method: string; body: unknown }[] = []
   await page.route(`**/api/v1/services/${serviceId}/domains**`, async (route) => {
@@ -52,6 +52,7 @@ async function standIn(page: Page, serviceId: string, domains: Domain[] = []) {
         access_rules: {},
         status: 'waiting_for_dns',
         dns_record: `A ${body.host} 203.0.113.7`,
+        proof_record: `TXT _podnest.${body.host} podnest-team=1f0c`,
         ...body,
       })
     }
@@ -64,15 +65,50 @@ async function standIn(page: Page, serviceId: string, domains: Domain[] = []) {
   return { domains, sent }
 }
 
-test('domains say "Planned" while the server has no routes for them', async ({ page, podnest }) => {
+test('a domain is added, changed, removed and brought back through the real routes', async ({
+  page,
+  podnest,
+}) => {
   await setUp(page, podnest)
   const app = await makeApp(page, podnest.url)
+  const saved = async () =>
+    (await (await page.request.get(`${podnest.url}/api/v1/services/${app.id}/domains`)).json())
+      .items
   await page.getByRole('link', { name: 'Domains' }).first().click()
   await page.getByRole('link', { name: 'Web' }).click()
   await expect(page).toHaveURL(podnest.url + app.path)
-  await expect(page.getByRole('heading', { name: 'Your domains' })).toBeVisible()
-  await expect(page.getByText('Planned').first()).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Add domain' })).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Add domain' }).click()
+  await page.getByLabel('Domain', { exact: true }).fill('shop.example')
+  await page.getByRole('button', { name: 'Add domain' }).click()
+  await expect(page.getByText('Waiting for DNS')).toBeVisible()
+  await expect(page.getByText('must lead to this server')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Change shop.example' }).click()
+  await page.getByLabel('Port of the app').fill('8080')
+  await page.getByLabel('Headers').fill('Set-Cookie: a=1')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByLabel('Headers')).toHaveAttribute('aria-invalid', 'true')
+  await page.getByLabel('Headers').fill('X-Frame-Options: DENY')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('Port 8080')).toBeVisible()
+  expect(await saved()).toMatchObject([{ port: 8080, headers: { 'X-Frame-Options': 'DENY' } }])
+
+  await page.getByRole('button', { name: 'Change shop.example' }).click()
+  await page.getByLabel('Port of the app').fill('')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('Port 8080')).toHaveCount(0)
+  expect((await saved())[0].port ?? null).toBeNull()
+
+  await page.getByRole('button', { name: 'Lead www.shop.example to shop.example' }).click()
+  await expect(page.getByText('Leads visitors to shop.example')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Remove www.shop.example' }).click()
+  await page.getByRole('button', { name: 'Remove domain' }).click()
+  await expect(page.getByText('Leads visitors to shop.example')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByText('Leads visitors to shop.example')).toBeVisible()
+  expect(await saved()).toHaveLength(2)
 })
 
 test('a person adds a domain, sees what to set, and watches it go live', async ({
@@ -96,6 +132,9 @@ test('a person adds a domain, sees what to set, and watches it go live', async (
   await expect(row.getByText('Waiting for DNS')).toBeVisible()
   await expect(row.getByText('203.0.113.7', { exact: true })).toBeVisible()
   expect(sent[0]?.body).toEqual({ host: 'shop.example', redirect_to: null })
+  await expect(row.getByText('podnest-team=1f0c', { exact: true })).toBeVisible()
+  await expect(row.getByText('_podnest', { exact: true })).toBeVisible()
+  await expect(row.getByRole('button', { name: 'Copy the value of the TXT record' })).toBeVisible()
 
   await row.getByText('It still does not work').click()
   await expect(row.getByText('dig +short A shop.example')).toBeVisible()
@@ -103,7 +142,7 @@ test('a person adds a domain, sees what to set, and watches it go live', async (
   await row.getByRole('button', { name: 'Lead www.shop.example to shop.example' }).click()
   await expect(page.getByText('Leads visitors to shop.example')).toBeVisible()
 
-  for (const domain of domains) domain.status = 'live'
+  for (const domain of domains) Object.assign(domain, { status: 'live', proof_record: null })
   await expect(page.getByText('Live', { exact: true })).toHaveCount(2, {
     timeout: 15_000,
   })
@@ -152,6 +191,20 @@ test('the Cloudflare Tunnel is switched on and off', async ({ page, podnest }) =
   await page.goto(`${podnest.url}/domains/tunnel`)
   await expect(page.getByText('Off', { exact: true })).toBeVisible()
 
+  const direct = page.getByLabel('If the tunnel is lost, let visitors reach the server directly')
+  await expect(direct).not.toBeChecked()
+  await direct.click()
+  await expect(page.getByRole('dialog')).toContainText("everyone who knows this server's address")
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(direct).not.toBeChecked()
+  await direct.click()
+  await page.getByRole('button', { name: 'Allow it' }).click()
+  await expect(direct).toBeChecked()
+  await page.reload()
+  await expect(direct).toBeChecked()
+  await direct.click()
+  await expect(direct).not.toBeChecked()
+
   await page.getByLabel('I made a tunnel there myself.').check()
   await page.getByLabel('Tunnel token').fill('not a token')
   await page.getByRole('button', { name: 'Switch on' }).click()
@@ -162,6 +215,7 @@ test('the Cloudflare Tunnel is switched on and off', async ({ page, podnest }) =
   await expect(page.getByRole('alert')).toHaveCount(0)
   await page.getByLabel('API token', { exact: true }).fill('a-secret-token')
   await page.getByRole('button', { name: 'Switch on' }).click()
+  await expect(page.getByRole('dialog')).toContainText('does not connect within 2 minutes')
   await page.getByRole('button', { name: 'Switch on' }).last().click()
   await expect(page.getByText('Connecting', { exact: true })).toBeVisible()
   await expect(page.getByText('Podnest looks after the tunnel')).toBeVisible()

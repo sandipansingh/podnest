@@ -7,7 +7,7 @@ import { Button, Empty, Load, Problem } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { type Domain, stateOf } from './domain'
 import { AddDomain, ChangeDomain } from './DomainForms'
-import { DomainHelp } from './DomainHelp'
+import { DomainHelp, ProofRecord } from './DomainHelp'
 import { otherWww } from './host'
 import { LoginGate } from './LoginGate'
 import { useTunnel } from './tunnel'
@@ -176,6 +176,7 @@ function Row({ app, domain, all, mayAdd, mayChange, mayRemove }: RowProps) {
           {domain.problem}
         </p>
       )}
+      {domain.proof_record && <ProofRecord host={domain.host} text={domain.proof_record} />}
       {state.step !== 'done' && <DomainHelp domain={domain} step={state.step} tunnel={tunnel} />}
       {offerTwin && (
         <div className="flex flex-wrap items-center gap-3">

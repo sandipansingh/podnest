@@ -1,6 +1,9 @@
 //! When `engine` works on servers.
 
-use podnest_actions::{Action, areas::servers::CheckServer};
+use podnest_actions::{
+    Action,
+    areas::servers::{CheckServer, cloud::REMOVE},
+};
 use podnest_core::Error;
 use podnest_db::queue::JobKind;
 
@@ -32,6 +35,16 @@ inventory::submit! {
                 () = stop.cancelled() => Err(Error::conflict("The check was stopped.")),
                 result = work => result,
             }
+        }),
+    }
+}
+
+inventory::submit! {
+    Handler {
+        kind: JobKind::Check,
+        name: REMOVE,
+        run: |engine, job, _| Box::pin(async move {
+            engine.servers.remove_from_cloud(&job.server_id).await
         }),
     }
 }

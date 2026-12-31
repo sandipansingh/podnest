@@ -69,12 +69,13 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 | `services` **bin** | environment_id, server_id, kind (`app`, `database`, `compose`, `template`), name, slug (unique on the install), settings (JSON), live_deploy_id, auto_deploy_paused_at, version (of the installed one-click service) |
 | `service_servers` | service_id, server_id, replicas. For apps on several servers |
 | `sources` | service_id, kind (`github`, `git`, `image`, `upload`, `inline`), connection_id, repo, branch, tag_pattern, root_dir, watch_paths |
-| `domains` | service_id, host (unique), path, port, redirect_to, certificate_id, headers, access_rules, status |
+| `domains` | service_id, host (unique among active ones), path, port, redirect_to, certificate_id, headers, access_rules, status |
 | `certificates` | team_id, name, chain, key_sealed, expires_at |
 | `env_vars` | scope_type (`team`, `project`, `environment`, `service`), scope_id, name, value_sealed, secret, build_time. Unique per scope and name |
 | `volumes` **bin** | service_id, name, mount_path, kind (`volume`, `folder`, `file`), marker_id |
 | `tags`, `service_tags` | team_id, name, color; service_id, tag_id |
-| `crons` | service_id or server_id, name, schedule, time_zone, command, run_if_missed, enabled |
+| `crons` | service_id or server_id, name, schedule, time_zone, command, run_if_missed, enabled, part (the service inside a Compose project), overlap, limit_minutes, next_at |
+| `cron_runs` | cron_id, job_id, reason (`schedule`, `missed`, `manual`), state (`waiting`, `running`, `done`, `failed`, `skipped`), due_at, started_at, finished_at, exit_code, message, output (the last 32 KB, without the values of env vars) |
 
 ## Deploys
 
@@ -128,5 +129,10 @@ nowhere else.
 | `usage_samples` | service_id or server_id, at, cpu_milli, memory_bytes, disk_bytes, net_in, net_out |
 | `request_logs` | service_id, deploy_id, at, method, path, status, duration_ms, bytes, country |
 | `uptime_checks` | service_id, at, ok, duration_ms |
+| `visitor_counts` | service_id, day, kind, name, count |
+| `visitors_seen` | service_id, day, visitor (a hash). Deleted a day later |
+| `visitor_salts` | day, salt. Deleted together with `visitors_seen` |
 
-`request_logs` does not store the visitor's full IP address.
+`request_logs` does not store the visitor's address, not even a part of it. Caddy cuts the address
+before it writes it down, and `visitors_seen` holds only a hash that means nothing once the salt of
+the day is gone.
