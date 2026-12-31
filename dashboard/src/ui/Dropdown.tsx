@@ -3,7 +3,6 @@
 import { Check, ChevronDown } from 'lucide-react'
 import {
   type ComponentProps,
-  type CSSProperties,
   type KeyboardEvent,
   useEffect,
   useEffectEvent,
@@ -12,6 +11,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { useBelow } from './below'
 import { type Item, itemsOf, startingWith, stepFrom } from './choices'
 
 type Props = ComponentProps<'select'> & {
@@ -107,26 +107,9 @@ function Menu({ items, label, at, root, move, choose, close }: MenuProps) {
   const id = useId()
   const list = useRef<HTMLDivElement>(null)
   const typed = useRef({ text: '', time: 0 })
-  const [where, setWhere] = useState<CSSProperties>({})
-
-  useLayoutEffect(() => {
-    const element = list.current
-    if (!element) return
-    // Above everything, also above the window it stands in, and never cut off by a table.
-    element.showPopover()
-    const lay = () => {
-      const field = root.current?.getBoundingClientRect()
-      if (field) setWhere(placeFor(field, element.scrollHeight + 2))
-    }
-    lay()
-    element.focus({ preventScroll: true })
-    window.addEventListener('scroll', lay, true)
-    window.addEventListener('resize', lay)
-    return () => {
-      window.removeEventListener('scroll', lay, true)
-      window.removeEventListener('resize', lay)
-    }
-  }, [root])
+  const where = useBelow(root, list)
+  // After `useBelow` has shown it.
+  useLayoutEffect(() => list.current?.focus({ preventScroll: true }), [])
 
   const ready = where.maxHeight !== undefined
   useEffect(() => {
@@ -220,19 +203,3 @@ function Menu({ items, label, at, root, move, choose, close }: MenuProps) {
 
 const isChosen = (root: HTMLElement | null, { index }: Item) =>
   root?.querySelector('select')?.selectedIndex === index
-
-/** Below the field, or above it where there is more room. Always inside the screen. */
-function placeFor(field: DOMRect, height: number): CSSProperties {
-  const [gap, edge] = [6, 8]
-  const below = innerHeight - field.bottom - gap - edge
-  const above = field.top - gap - edge
-  const up = below < Math.min(height, 240) && above > below
-  const maxHeight = Math.max(120, Math.min(360, up ? above : below))
-  const width = Math.max(field.width, 160)
-  return {
-    left: Math.max(edge, Math.min(field.left, innerWidth - width - edge)),
-    ...(up ? { bottom: innerHeight - field.top + gap } : { top: field.bottom + gap }),
-    width,
-    maxHeight,
-  }
-}
