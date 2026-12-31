@@ -239,12 +239,20 @@ impl Site {
         self.answer().await.unwrap_or_else(|error| panic!("{error}"))
     }
 
+    /// Like a real deploy, it goes on asking while the server says 5xx: nginx can be up before PHP.
     async fn answer(&self) -> Result<String, String> {
+        let mut last = None;
         for _ in 0..100 {
             if let Ok(answer) = self.get("/").await {
-                return Ok(answer);
+                if !answer.split(' ').nth(1).is_some_and(|status| status.starts_with('5')) {
+                    return Ok(answer);
+                }
+                last = Some(answer);
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        if let Some(answer) = last {
+            return Ok(answer);
         }
         let log = docker(&["logs", &self.id]);
         Err(format!(
