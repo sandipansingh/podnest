@@ -8,7 +8,7 @@ use podnest_core::{Error, Result};
 use podnest_db::entities::deploys;
 use tokio::time::{Instant, sleep, timeout};
 
-use crate::host::{ContainerState, Host};
+use crate::host::{ContainerState, Host, KILLED};
 
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 /// Some apps crash until their database is ready.
@@ -112,8 +112,16 @@ pub(crate) async fn explain_crash(
         sleep(LOOK_EVERY / 2).await;
         code = host.state(&state.id).await.ok().flatten().and_then(|now| now.exit_code);
     }
+    let killed = code == Some(KILLED);
     let code = code.map_or_else(String::new, |code| format!(" with exit code {code}"));
     let mut reason = format!("The app stopped right after it started{code}.");
+    if killed {
+        // Docker does not always say why.
+        reason.push_str(&format!(
+            " It was killed, most likely because it used more than its {memory_mb} MB of memory. \
+             You can raise the limit in its settings."
+        ));
+    }
     let lines = async {
         let lines: Vec<_> = host.logs(&state.id, 0, false).await?.try_collect().await?;
         Ok::<_, Error>(lines)
