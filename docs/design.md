@@ -465,6 +465,12 @@ key is a root-only file on the server, outside the database, so a leaked databas
 not enough to read them. The installer tells the owner to back up that file. Values marked
 "secret" can be replaced but never shown again.
 
+Logs show `***` in place of the values of secret env vars and database passwords, also inside
+JSON or an address. This catches mistakes, not intent: an app can always write a secret in a
+form that nobody recognizes. These are not hidden: values that are very short or very common
+(like `true`, `3000` or `production`), a value that the app cuts in two over several lines, and
+one that it encodes, shortens or changes, for example as Base64.
+
 ## Main data
 
 `users`, `teams`, `members` (role, optional project), `roles`, `invites`, `github_apps`,

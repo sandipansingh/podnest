@@ -5,6 +5,7 @@ pub mod build;
 pub mod databases;
 pub mod deploy;
 mod engine;
+pub mod hide;
 pub mod host;
 pub mod monitoring;
 pub mod network;
