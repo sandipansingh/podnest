@@ -1,7 +1,7 @@
 import type { Tab } from '../projects/tabs'
 import { Access } from './Access'
 import { Connect } from './Connect'
-import { type Database, isFile, type Place } from './data'
+import type { Database, Place } from './data'
 import { Settings } from './Settings'
 
 /** One tab on the page of a database. It draws no `Screen`, the page around it does. */
@@ -24,7 +24,7 @@ const all: DatabaseTab[] = [
     title: 'Internet access',
     order: 30,
     Component: Access,
-    fits: ({ database }: Database) => !isFile(database.engine),
+    fits: ({ database }: Database) => !database.is_file,
   },
   { path: 'settings', title: 'Settings', order: 50, Component: Settings },
 ].toSorted((a, b) => a.order - b.order)
