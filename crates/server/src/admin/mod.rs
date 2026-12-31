@@ -1,6 +1,7 @@
 //! The mode `admin`: commands for somebody who is signed in to the server itself. On the server,
 //! `podnest-admin` passes them on, such as `podnest-admin reset-password`.
 
+mod copy_database;
 mod recover;
 
 use clap::Subcommand;
@@ -22,6 +23,9 @@ pub enum Command {
     },
     /// Change the email that somebody signs in with.
     ChangeEmail { old: String, new: String },
+    /// Copy Podnest's own data from SQLite to the empty PostgreSQL in PODNEST_NEW_DATABASE_URL.
+    /// Stop `web` and `engine` first, or what they write afterwards is missing in the copy.
+    CopyDatabase,
 }
 
 pub async fn main(config: &Config, command: Command) -> Result<()> {
@@ -30,6 +34,7 @@ pub async fn main(config: &Config, command: Command) -> Result<()> {
         Command::ResetPassword { email } => recover::reset_password(&cx, email).await,
         Command::ResetTwoFactor { email } => recover::reset_two_factor(&cx, email).await,
         Command::ChangeEmail { old, new } => recover::change_email(&cx, &old, &new).await,
+        Command::CopyDatabase => copy_database::run(config, &cx).await,
     }
 }
 

@@ -221,11 +221,13 @@ pub struct Pull<'a> {
     /// The repository with the change.
     pub from: &'a str,
     pub open: bool,
+    /// When it changed, by the host's clock.
+    pub at: Option<&'a str>,
 }
 
 /// The message about a pull request that is new or has a new commit, or was closed.
 pub fn pull_message(provider: &str, secret: &str, repo: &str, pull: &Pull) -> Sent {
-    let Pull { number, branch, commit, from, open } = *pull;
+    let Pull { number, branch, commit, from, open, at } = *pull;
     let title = "Make it blue";
     let mut event = "pull_request";
     let body = match provider {
@@ -240,6 +242,8 @@ pub fn pull_message(provider: &str, secret: &str, repo: &str, pull: &Pull) -> Se
             "pull_request": {
                 "title": title,
                 "state": if open { "open" } else { "closed" },
+                "user": { "login": "ada" },
+                "updated_at": at,
                 "head": { "ref": branch, "sha": commit, "repo": { "full_name": from } },
                 "base": { "ref": "main", "sha": commit, "repo": { "full_name": repo } },
             },

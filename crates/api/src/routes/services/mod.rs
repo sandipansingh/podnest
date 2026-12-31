@@ -1,5 +1,6 @@
 //! Services: apps, databases, Compose stacks and one-click services, with their settings.
 
+mod domains;
 mod logs;
 
 use std::collections::BTreeMap;
@@ -17,6 +18,7 @@ use podnest_actions::{
             DeleteDatabase, Overview, RestartDatabase, StartDatabase, StopDatabase, overviews,
         },
         deploys::scopes,
+        domains::{ChangeDomain, CreateDomain, DeleteDomain},
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, open},
         services::{AppSettings, ChangeService, CreateService, DeleteService, Found, SourceSpec},
     },
@@ -128,39 +130,6 @@ pub struct EditEnvVar {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct Domain {
-    pub id: String,
-    pub host: String,
-    pub path: String,
-    pub port: Option<i64>,
-    pub redirect_to: Option<String>,
-    pub certificate_id: Option<String>,
-    pub headers: Value,
-    pub access_rules: Value,
-    pub status: String,
-    /// What to add at the DNS provider
-    pub dns_record: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct NewDomain {
-    pub host: String,
-    pub path: Option<String>,
-    pub port: Option<i64>,
-    pub redirect_to: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct EditDomain {
-    pub path: Option<String>,
-    pub port: Option<i64>,
-    pub redirect_to: Option<String>,
-    pub certificate_id: Option<String>,
-    pub headers: Option<Value>,
-    pub access_rules: Option<Value>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct Volume {
     pub id: String,
     pub name: String,
@@ -183,55 +152,6 @@ pub struct EditVolume {
     pub name: Option<String>,
     pub mount_path: Option<String>,
     pub content: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct Cron {
-    pub id: String,
-    pub name: String,
-    pub schedule: String,
-    pub time_zone: String,
-    pub command: String,
-    pub run_if_missed: bool,
-    pub enabled: bool,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct NewCron {
-    pub name: String,
-    pub schedule: String,
-    pub time_zone: Option<String>,
-    pub command: String,
-    pub run_if_missed: Option<bool>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct EditCron {
-    pub name: Option<String>,
-    pub schedule: Option<String>,
-    pub time_zone: Option<String>,
-    pub command: Option<String>,
-    pub run_if_missed: Option<bool>,
-    pub enabled: Option<bool>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct DeployHook {
-    pub id: String,
-    pub name: String,
-    pub last_used_at: Option<i64>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct NewDeployHook {
-    pub name: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
-pub struct MadeDeployHook {
-    pub id: String,
-    /// Shown only this once
-    pub url: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -281,17 +201,13 @@ pub fn routes() -> Routes {
         .change::<CreateEnvVar>(routes!(create_env_var))
         .change::<ChangeEnvVar>(routes!(change_env_var))
         .change::<DeleteEnvVar>(routes!(delete_env_var))
-        .planned(later::crud::<Domain, NewDomain, EditDomain>(&at("/domains"), "domains"))
+        .read(routes!(domains::list))
+        .read(routes!(domains::read))
+        .change::<CreateDomain>(routes!(domains::create))
+        .change::<ChangeDomain>(routes!(domains::change))
+        .change::<DeleteDomain>(routes!(domains::delete))
         .planned(later::crud::<Volume, NewVolume, EditVolume>(&at("/volumes"), "volumes"))
-        .planned(later::crud::<Cron, NewCron, EditCron>(&at("/crons"), "scheduled tasks"))
         .planned([
-            later::list::<DeployHook>(&at("/deploy-hooks"), "Addresses that start a deploy"),
-            later::change::<NewDeployHook, MadeDeployHook>(
-                Method::POST,
-                &at("/deploy-hooks"),
-                "Create a deploy hook",
-            ),
-            later::act::<Id>(Method::DELETE, &at("/deploy-hooks/{item}"), "Delete a deploy hook"),
             later::list::<FileEntry>(&at("/files"), "Files in a folder of the service"),
             later::change::<NewFile, Id>(Method::POST, &at("/files"), "Upload a file"),
             later::act::<Id>(Method::DELETE, &at("/files"), "Delete a file"),

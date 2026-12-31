@@ -63,6 +63,24 @@ async fn fix_runs_only_what_podnest_can_do_and_looks_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn fix_waits_until_the_server_is_done() {
+    let server = server(full_disk()).await;
+    let mut fixing = full_disk();
+    fixing[1]["fixing"] = json!(true);
+    server.on("GET /system/doctor", 200, fixing);
+    let mut failed = full_disk();
+    failed[1]["message"] = json!("The disk is 95% full. The last fix did not help.");
+    server.on("GET /system/doctor", 200, failed);
+    server.done("POST /system/doctor/disk_space/fix", "disk_space");
+    let folder = tempfile::tempdir().unwrap();
+    let ran = server.run(folder.path(), &["doctor", "--fix", "--yes"]).await;
+    assert_eq!(ran.code, 1);
+    // It never says that something is done which did not help.
+    assert!(ran.out.contains("did not help") && !ran.out.contains("Done"), "{}", ran.out);
+    assert!(ran.out.contains("2 problems"), "{}", ran.out);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_server_that_does_not_answer_is_explained() {
     let folder = tempfile::tempdir().unwrap();
     let env = [("PODNEST_URL", "http://127.0.0.1:1"), ("PODNEST_API_KEY", "x")];

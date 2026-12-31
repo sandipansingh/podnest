@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Alert } from '../../api/schema'
-import { choiceOf, describeAlert, describeEvents, duration, eventsOf, eventsToTick } from './alerts'
+import { choiceOf, describeAlert, describeEvents, duration, eventsOf, eventsToTick } from './alert'
 
 const alert: Alert = {
   id: 'alt_1',

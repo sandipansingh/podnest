@@ -245,12 +245,12 @@ async fn find(tx: &WriteTx, id: &str) -> Result<projects::Model> {
 }
 
 /// Like `find`, but not in the bin.
-async fn find_active(tx: &WriteTx, id: &str) -> Result<projects::Model> {
+pub(crate) async fn find_active(tx: &WriteTx, id: &str) -> Result<projects::Model> {
     let project = find(tx, id).await?;
     if project.deleted_at.is_some() { Err(Error::not_found("project")) } else { Ok(project) }
 }
 
-fn target(project: projects::Model) -> Target {
+pub(crate) fn target(project: projects::Model) -> Target {
     Target {
         team_id: project.team_id,
         project_id: Some(project.id.clone()),
@@ -262,7 +262,7 @@ fn target(project: projects::Model) -> Target {
 
 /// What a person should know before it is deleted or restored. `services` are the ones in the same
 /// state as the project, so undo notices when some were added or removed since.
-async fn describe(tx: &WriteTx, project: &projects::Model) -> Result<Value> {
+pub(crate) async fn describe(tx: &WriteTx, project: &projects::Model) -> Result<Value> {
     let services = services::Entity::find()
         .filter(services::Column::EnvironmentId.in_subquery(environment_ids(&project.id)))
         .filter(same_time(services::Column::DeletedAt, project.deleted_at))
@@ -275,7 +275,7 @@ async fn describe(tx: &WriteTx, project: &projects::Model) -> Result<Value> {
     }))
 }
 
-async fn free_slug(tx: &WriteTx, team_id: &str, name: &str) -> Result<String> {
+pub(crate) async fn free_slug(tx: &WriteTx, team_id: &str, name: &str) -> Result<String> {
     let taken: Vec<String> = projects::Entity::find()
         .select_only()
         .column(projects::Column::Slug)
