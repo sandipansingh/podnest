@@ -41,7 +41,7 @@ pub async fn newest(url: &Secret, branch: Option<&str>) -> Result<Commit> {
     let mut config = tempfile::NamedTempFile::new()?;
     config.write_all(remote.config.expose().as_bytes())?;
     let folder = tempfile::tempdir()?;
-    let git = Git { config: config.path(), folder: folder.path(), remote: &remote };
+    let git = Git { config: config.path(), folder: folder.path(), remote: &remote, protocols: ALL };
     let wanted = match branch {
         None => "HEAD".to_owned(),
         // The commits of a pull request from a fork are not on a branch. See `areas::previews`.
@@ -88,7 +88,7 @@ pub async fn is_on(url: &Secret, branch: Option<&str>, commit: &str) -> Result<b
     let mut config = tempfile::NamedTempFile::new()?;
     config.write_all(remote.config.expose().as_bytes())?;
     let folder = tempfile::tempdir()?;
-    let git = Git { config: config.path(), folder: folder.path(), remote: &remote };
+    let git = Git { config: config.path(), folder: folder.path(), remote: &remote, protocols: ALL };
     let steps = async {
         git.run(&["init", "-q", "--bare"]).await?;
         git.run(&["remote", "add", "origin", &remote.address]).await?;
@@ -126,9 +126,9 @@ async fn get(url: &Secret, commit: &str, into: &Path, trusted: bool) -> Result<C
     // global setting, so submodules on the same host use the token as well.
     let mut config = tempfile::NamedTempFile::new()?;
     config.write_all(remote.config.expose().as_bytes())?;
-    let git = Git { config: config.path(), folder: into, remote: &remote };
+    let git = Git { config: config.path(), folder: into, remote: &remote, protocols: ALL };
     let nothing = tempfile::NamedTempFile::new()?;
-    let modules = Git { config: if trusted { git.config } else { nothing.path() }, ..git };
+    let modules = if trusted { git } else { git.of_a_stranger(nothing.path()) };
 
     let steps = async {
         git.run(&["init", "-q"]).await?;
@@ -224,13 +224,23 @@ impl Remote {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Git<'a> {
     config: &'a Path,
     folder: &'a Path,
     remote: &'a Remote,
+    protocols: &'static str,
 }
 
-impl Git<'_> {
+const ALL: &str = "https:http:git:ssh";
+
+impl<'a> Git<'a> {
+    /// For addresses that a stranger chose. `config` is empty, so there is no token, and without
+    /// SSH the keys of the server are out of reach as well.
+    fn of_a_stranger(self, config: &'a Path) -> Self {
+        Self { config, protocols: "https:http:git", ..self }
+    }
+
     async fn run(&self, args: &[&str]) -> Result<String, GitFailure> {
         let mut command = Command::new("git");
         command.env_clear();
@@ -247,7 +257,7 @@ impl Git<'_> {
             .current_dir(self.folder)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", self.config)
-            .env("GIT_ALLOW_PROTOCOL", "https:http:git:ssh")
+            .env("GIT_ALLOW_PROTOCOL", self.protocols)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
             .env("LC_ALL", "C")
@@ -486,6 +496,24 @@ mod tests {
             let remote = parse(address);
             assert_eq!(remote.address, address);
             assert_eq!(remote.config.expose(), "");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stranger_gets_neither_the_token_nor_a_key_of_the_server() {
+        let (remote, folder) = (parse("https://ghp_1@github.com/a/b.git"), tempfile::tempdir());
+        let (folder, nothing) = (folder.unwrap(), tempfile::NamedTempFile::new().unwrap());
+        let own = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(own.path(), remote.config.expose()).unwrap();
+        let git =
+            Git { config: own.path(), folder: folder.path(), remote: &remote, protocols: ALL };
+        let config = ["config", "--global", "--list"];
+        assert!(git.run(&config).await.is_ok_and(|text| text.contains("Authorization")));
+        let git = git.of_a_stranger(nothing.path());
+        assert!(git.run(&config).await.is_ok_and(|text| text.is_empty()));
+        for address in ["ssh://git@127.0.0.1:1/a.git", "git@127.0.0.1:a.git"] {
+            let refused = git.run(&["ls-remote", address]).await.err().unwrap().0;
+            assert!(refused.contains("'ssh' not allowed"), "{refused}");
         }
     }
 
