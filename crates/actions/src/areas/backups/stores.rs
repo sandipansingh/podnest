@@ -83,12 +83,12 @@ fn filled(fields: &Fields) -> Filled {
     fields.iter().filter_map(filled).collect()
 }
 
-async fn find(tx: &WriteTx, id: &str) -> Result<backup_stores::Model> {
+pub(super) async fn find(tx: &WriteTx, id: &str) -> Result<backup_stores::Model> {
     let row = backup_stores::Entity::find_by_id(id).one(&**tx).await?;
     row.ok_or_else(|| Error::not_found("place for backups"))
 }
 
-fn target(row: &backup_stores::Model) -> Target {
+pub(super) fn target(row: &backup_stores::Model) -> Target {
     team_target(&row.team_id, "place for backups", &row.id)
 }
 

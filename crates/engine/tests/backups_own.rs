@@ -803,3 +803,20 @@ fn apps_and_databases_come_back_on_a_new_server() {
         assert_eq!(page, stopped);
     });
 }
+
+/// A wrong place must not show only when the first backup at night fails.
+#[tokio::test]
+async fn a_place_is_tried_before_a_backup_needs_it() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let (backups, store) = (Backups::new(&install.engine), &install.store);
+        backups.check_store(store).await.unwrap();
+        let left: Vec<_> = fs::read_dir(install.places.join("podnest.check"))
+            .map(|files| files.flatten().collect())
+            .unwrap_or_default();
+        assert!(left.is_empty(), "{left:?}");
+        fs::remove_dir_all(&install.places).unwrap();
+        assert!(backups.check_store(store).await.is_err());
+    })
+    .await;
+}
