@@ -526,7 +526,13 @@ async fn a_terminal_closes_when_its_owner_loses_access() {
         let (owner, admin) = (by(&web, &team.owner).await, by(&web, &team.admin).await);
         let signed_out = by(&web, &team.owner).await;
         let open = async |cookie: &str| {
-            terminal(&web, &app.id, &[("cookie", cookie)], Some("own")).await.unwrap()
+            let headers = [("cookie", cookie)];
+            let mut socket = terminal(&web, &app.id, &headers, Some("own")).await.unwrap();
+            // Only an answer shows that it is fully open and its time runs.
+            socket.send(Message::binary("x")).await.unwrap();
+            let answer = timeout(Duration::from_secs(10), socket.next()).await;
+            assert!(answer.unwrap().unwrap().unwrap().is_binary());
+            socket
         };
         let mut stays = open(&owner).await;
         let (mut demoted, mut out) = (open(&admin).await, open(&signed_out).await);
