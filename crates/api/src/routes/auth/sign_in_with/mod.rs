@@ -17,7 +17,7 @@ use podnest_actions::areas::sign_in_with::{
     Connection, LinkedRef, ProviderRef, RemoveProvider, SECRET, SetProvider, Settings,
     UnlinkAccount, all, find, shown, target, works,
 };
-use podnest_core::{Config, Error, Result, Secret};
+use podnest_core::{Config, Error, Result, Secret, clean_name};
 use podnest_db::{
     entities::{linked_accounts, sso_connections},
     sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
@@ -27,10 +27,10 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::routes;
 
-use super::password::Fresh;
+use super::password::{Fresh, Visitor};
 use crate::{
     Answer, ApiError, AppState, BASE, Body, Caller, ChangeAnswer, Changed, Page, PlanOnly, Query,
-    Routes, later::Id,
+    Routes, guard, later::Id,
 };
 
 pub fn routes() -> Routes {
@@ -43,6 +43,7 @@ pub fn routes() -> Routes {
         .read(routes!(flow::callback))
         .read(routes!(linked))
         .read(routes!(link))
+        .read(routes!(join))
         .change::<UnlinkAccount>(routes!(unlink))
 }
 
@@ -242,12 +243,66 @@ async fn link(
     let session_id = caller.session_id.clone().ok_or(Error::SignedOut)?;
     let row = find(state.cx.db.read(), &new.provider).await?;
     let row = row.ok_or_else(|| Error::not_found("sign-in provider"))?;
-    let purpose = flow::Purpose::Link { user_id, session_id };
-    let (url, cookie) = flow::begin(&state, &row, purpose).await.map_err(|error| {
+    go(&state, &row, flow::Purpose::Link { user_id, session_id }).await
+}
+
+/// Gives the provider's page to the dashboard, which opens it.
+async fn go(
+    state: &AppState,
+    row: &Connection,
+    purpose: flow::Purpose,
+) -> Result<Response, ApiError> {
+    let (url, cookie) = flow::begin(state, row, purpose).await.map_err(|error| {
         tracing::warn!("signing in with {} does not work: {error}", row.provider);
         Error::conflict("The provider's page cannot be reached right now.")
     })?;
     Ok(([(header::SET_COOKIE, cookie)], Json(ProviderPage { url })).into_response())
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct JoinWith {
+    /// The part of the invite link after `token=`.
+    #[schema(value_type = String)]
+    pub token: Secret,
+    /// Such as `google`
+    pub provider: String,
+    pub name: String,
+}
+
+/// Join with an invite and an account from elsewhere, instead of a password
+///
+/// Only for someone without an account here. Go to the address in the answer. The new account gets
+/// the email of the invite, whatever email the provider knows. It comes back signed in at `/`, or
+/// at `/sign-in?problem=…`.
+#[utoipa::path(post, path = "/sign-in/invite/with", operation_id = "accept_invite_with",
+    request_body = JoinWith, responses((status = 200, body = ProviderPage)))]
+async fn join(
+    State(state): State<AppState>,
+    visitor: Visitor,
+    Body(new): Body<JoinWith>,
+) -> Result<Response, ApiError> {
+    let now = state.cx.clock.now_ms();
+    if !flow::may_start(&visitor, now) {
+        return Err(Error::TooMany.into());
+    }
+    let name = clean_name(&new.name)?;
+    let token_hash = guard::hash_token(new.token.expose());
+    let db = state.cx.db.read();
+    // Asked again when the person comes back. Here it only saves them the way.
+    match flow::invited(db, &token_hash, now).await? {
+        Ok(_) => {}
+        Err(flow::Problem::HasAccount) => {
+            return Err(Error::conflict("You already have an account. Sign in first.").into());
+        }
+        Err(flow::Problem::CompanyLoginNeeded) => {
+            let message = "This team uses a company login. Sign in with that first.";
+            return Err(Error::conflict(message).into());
+        }
+        Err(_) => return Err(Error::not_found("invite").into()),
+    }
+    let row = find(db, &new.provider).await?;
+    let row = row.ok_or_else(|| Error::not_found("sign-in provider"))?;
+    go(&state, &row, flow::Purpose::Join { token_hash, name }).await
 }
 
 /// Disconnect an account
