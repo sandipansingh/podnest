@@ -9,7 +9,7 @@ import { StateLine } from '../../ui/State'
 import { Status } from '../../ui/Status'
 import { useRefresh } from '../projects/data'
 import { useDeploys } from './data'
-import { ago, failedWhere, isRunning, lasted, statusOf, summaryOf } from './words'
+import { ago, failedWhere, isRunning, lasted, statusOf, stepNow, summaryOf } from './words'
 
 /** Boxes for what is on its way or went wrong, in the color of its status. */
 export const grounds = {
@@ -111,7 +111,10 @@ function Now({ deploy }: { deploy: Deploy }) {
         </Link>
       </Line>
       <div className="flex justify-between gap-4 border-t border-inherit px-5 py-3">
-        <StateLine look={look} word={deploy.live ? 'Visitors see this one' : `${word}…`} />
+        <StateLine
+          look={look}
+          word={deploy.live ? 'Visitors see this one' : (stepNow(deploy) ?? word)}
+        />
         <span className="shrink-0 text-muted tabular-nums">
           <Took deploy={deploy} />
         </span>

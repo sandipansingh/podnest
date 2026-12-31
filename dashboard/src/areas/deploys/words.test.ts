@@ -5,8 +5,10 @@ import {
   failedWhere,
   isRunning,
   lasted,
+  reasonOf,
   startedBy,
   statusOf,
+  stepNow,
   stepsOf,
   summaryOf,
 } from './words'
@@ -95,4 +97,21 @@ test('times are told in plain words', () => {
   expect(ago(0, 4 * minute)).toBe('4 minutes ago')
   expect(ago(0, 60 * minute)).toBe('1 hour ago')
   expect(ago(0, 50 * 60 * minute)).toBe('2 days ago')
+})
+
+test('a deploy that visitors saw before is called replaced', () => {
+  expect(statusOf(deploy({ live_at: 5 }))).toEqual({ word: 'Replaced', look: 'asleep' })
+})
+
+test('a running deploy says which step it is', () => {
+  expect(stepNow(deploy({ state: 'building' }))).toBe('Step 2 of 5: Build')
+  expect(stepNow(deploy())).toBeUndefined()
+})
+
+test("the reason is apart from the app's own lines", () => {
+  expect(reasonOf('It stopped. Its last lines:\nboom\n  at x')).toEqual({
+    text: 'It stopped. Its last lines:',
+    lines: 'boom\n  at x',
+  })
+  expect(reasonOf('It took\ntoo long.')).toEqual({ text: 'It took\ntoo long.' })
 })

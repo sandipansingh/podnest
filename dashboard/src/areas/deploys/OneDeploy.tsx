@@ -18,12 +18,13 @@ import { Confirm } from '../../ui/changes'
 import { StateIcon, StateLine } from '../../ui/State'
 import { Tile } from '../../ui/Tile'
 import { BarActions, Trail } from '../../ui/Trail'
+import { clean } from '../logs/clean'
 import { LiveLog } from '../logs/LiveLog'
 import { useRefresh } from '../projects/data'
 import { useMembers } from '../teams/data'
 import { useDeploy, useService } from './data'
 import { Commit, grounds, Took, useStartDeploy, When } from './parts'
-import { failedWhere, isRunning, startedBy, statusOf, stepsOf, summaryOf } from './words'
+import { failedWhere, isRunning, reasonOf, startedBy, statusOf, stepsOf, summaryOf } from './words'
 
 export default function OneDeploy() {
   const { deployId = '' } = useParams({ strict: false }) as { deployId?: string }
@@ -64,7 +65,13 @@ function Page({ id }: { id: string }) {
       )}
       <Screen
         title={query.data ? `Deploy ${query.data.number}` : 'Deploy'}
-        icon={app && <Tile size="large" of={[app.source?.kind, app.kind]} />}
+        icon={
+          app && (
+            <span className="self-start">
+              <Tile size="large" of={[app.source?.kind, app.kind]} />
+            </span>
+          )
+        }
         about={query.data && summaryOf(query.data)}
       >
         <Load query={query}>
@@ -313,6 +320,7 @@ function Progress({ deploy }: { deploy: Deploy }) {
   if (!steps && !deploy.reason) return null
   const { look } = statusOf(deploy)
   const failed = failedWhere(deploy)
+  const reason = deploy.reason ? reasonOf(deploy.reason) : undefined
   return (
     <div
       className={`contain-inline-size rounded-lg border ${grounds[isRunning(deploy) ? 'building' : look]}`}
@@ -338,12 +346,15 @@ function Progress({ deploy }: { deploy: Deploy }) {
           ))}
         </ol>
       )}
-      {deploy.reason && (
+      {reason && (
         <div className="px-5 py-4">
           {failed && <p className="font-medium text-failed">{failed}</p>}
-          <p className="max-h-60 overflow-y-auto wrap-anywhere whitespace-pre-wrap">
-            {deploy.reason}
-          </p>
+          <p className="wrap-anywhere whitespace-pre-wrap">{reason.text}</p>
+          {reason.lines && (
+            <pre className="mt-3 max-h-60 overflow-y-auto rounded-md border border-line bg-page/60 px-4 py-3 font-mono text-xs/5 wrap-anywhere whitespace-pre-wrap text-muted [font-variant-ligatures:none]">
+              {clean(reason.lines)}
+            </pre>
+          )}
         </div>
       )}
     </div>

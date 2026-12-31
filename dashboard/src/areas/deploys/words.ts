@@ -14,7 +14,11 @@ const STATES: Record<DeployState, { word: string; look: Look }> = {
 }
 
 export const statusOf = (deploy: Deploy): { word: string; look: Look } =>
-  deploy.live ? { word: 'Live', look: 'live' } : STATES[deploy.state]
+  deploy.live
+    ? { word: 'Live', look: 'live' }
+    : deploy.state === 'ready' && deploy.live_at
+      ? { word: 'Replaced', look: 'asleep' }
+      : STATES[deploy.state]
 
 export const isRunning = ({ state }: Deploy) =>
   state !== 'ready' && state !== 'failed' && state !== 'canceled'
@@ -38,6 +42,23 @@ export function stepsOf({ state, failed_step }: Deploy): Step[] | undefined {
     title,
     place: at < now || state === 'ready' ? 'done' : at > now ? 'next' : failed ? 'failed' : 'now',
   }))
+}
+
+/** The step of a deploy that still runs, such as `Step 2 of 5: Build`. */
+export function stepNow(deploy: Deploy): string | undefined {
+  const steps = stepsOf(deploy) ?? []
+  const at = steps.findIndex(({ place }) => place === 'now')
+  return at < 0 ? undefined : `Step ${at + 1} of ${steps.length}: ${steps[at]!.title}`
+}
+
+const LAST_LINES = 'Its last lines:\n'
+
+/** What Podnest says about a failure, and what the app itself wrote. */
+export function reasonOf(reason: string): { text: string; lines?: string } {
+  const at = reason.indexOf(LAST_LINES)
+  if (at < 0) return { text: reason }
+  const start = at + LAST_LINES.length
+  return { text: reason.slice(0, start - 1), lines: reason.slice(start) }
 }
 
 const FAILED: Partial<Record<DeployState, string>> = {
