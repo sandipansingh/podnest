@@ -19,7 +19,7 @@ use podnest_db::{
 };
 use serde_json::json;
 
-use super::{deploy_id, find, start};
+use super::{copies, deploy_id, find, start};
 use crate::{Engine, compose, spread, work::Handler};
 
 /// The time an old version gets to finish its open requests.
@@ -67,8 +67,7 @@ async fn sleep(engine: &Engine, deploy_id: &str) -> Result<()> {
         return Ok(());
     }
     let host = engine.host(&service.server_id).await?;
-    if host.state(&row.id).await?.is_some_and(|state| state.running || state.restarting) {
-        host.stop(&row.id, STOP).await?;
+    if copies::stop(&*host, &row).await? {
         // Stopping takes a while, and a person may have undone the delete meanwhile. Whoever looked
         // then still saw it running.
         let now = services::Entity::find_by_id(&row.service_id).one(db).await?;
@@ -106,7 +105,7 @@ async fn remove_old(engine: &Engine, service: &services::Model) -> Result<()> {
     let host = engine.host(&service.server_id).await?;
     spread::remove(engine, &service.id, &old).await?;
     for row in old {
-        host.remove(&row.id).await?;
+        copies::remove(&*host, &copies::names(&row)).await?;
         host.remove_image(row.image.as_deref().unwrap_or_default()).await?;
         let tx = engine.cx.db.begin_write().await?;
         let mut row = row.into_active_model();

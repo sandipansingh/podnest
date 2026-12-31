@@ -18,7 +18,7 @@ use podnest_actions::areas::{
     deploys::{hidden_of_deploy, is_stopped, switch_group},
     moves,
     servers::{OFFLINE, WAITING},
-    services::{AppSettings, Found},
+    services::{self as area, AppSettings, Found},
     spread::{
         CopyState, HANDLER, LEAVE, State, all, ask, copies_of, forget_keys, has_volumes, keys,
         leave_after, save_states, states,
@@ -46,7 +46,6 @@ use crate::{
 };
 
 const COPY_TIMEOUT: Duration = Duration::from_secs(60 * 60);
-const STOP: Duration = Duration::from_secs(10);
 /// How long a server may take to say that it is there.
 const ANSWER: Duration = Duration::from_secs(20);
 /// A copy that does not work is not started again and again.
@@ -78,7 +77,15 @@ inventory::submit! {
 pub(crate) async fn of(engine: &Engine, server_id: &str) -> Result<Shares> {
     let db = engine.cx.db.read();
     let copies = all(db).await?;
-    if copies.is_empty() {
+    let mut live = sites::live(engine, server_id).await?;
+    let mut by_service: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+    for (service, server) in &copies {
+        by_service.entry(service).or_default().insert(server);
+    }
+    live.retain(|(service, row)| {
+        area::copies(&row.settings.0) > 1 || by_service.contains_key(&*service.id)
+    });
+    if copies.is_empty() && live.is_empty() {
         return Ok(Shares::default());
     }
     let mut keys = keys(&engine.cx, db).await?;
@@ -92,11 +99,7 @@ pub(crate) async fn of(engine: &Engine, server_id: &str) -> Result<Shares> {
     let own = own.map(|key| WayIn { key, environments });
     let mut shares = Shares { own, ..Default::default() };
 
-    let mut by_service: HashMap<&str, BTreeSet<&str>> = HashMap::new();
-    for (service, server) in &copies {
-        by_service.entry(service).or_default().insert(server);
-    }
-    let ids = by_service.keys().copied();
+    let ids = live.iter().map(|(service, _)| &service.id);
     // One that moved away from this server is still served here, but it has no copies here.
     let mine: BTreeSet<String> = services::Entity::find()
         .filter(services::Column::Id.is_in(ids))
@@ -107,11 +110,13 @@ pub(crate) async fn of(engine: &Engine, server_id: &str) -> Result<Shares> {
         .map(|service| service.id)
         .collect();
     let mut used = BTreeSet::new();
-    for (service, row) in sites::live(engine, server_id).await? {
-        if !mine.contains(&service.id) {
+    for (service, row) in live {
+        let copies = area::copies(&row.settings.0);
+        let there = by_service.get(&*service.id).filter(|_| mine.contains(&service.id));
+        let there: Vec<&str> = there.into_iter().flatten().copied().collect();
+        if copies == 1 && there.is_empty() {
             continue;
         }
-        let there = &by_service[&*service.id];
         used.extend(there.iter().copied());
         let numbers = there.iter().filter_map(|id| Some(keys.get(*id)?.number)).collect();
         let health_path = AppSettings::read(&row.settings.0)?.health_path;
@@ -119,7 +124,7 @@ pub(crate) async fn of(engine: &Engine, server_id: &str) -> Result<Shares> {
         while shares.shared.values().any(|other| other.address == address) {
             address = address_of(&address.to_string());
         }
-        shares.shared.insert(row.id, Shared { address, numbers, health_path });
+        shares.shared.insert(row.id, Shared { address, numbers, copies, health_path });
     }
     let rows = servers::Entity::find().filter(servers::Column::Id.is_in(used)).all(db).await?;
     for server in rows {
@@ -238,10 +243,12 @@ async fn copy(
         return Ok(Some("The server does not answer.".to_owned()));
     }
     let host = engine.host(&server.id).await?;
-    let mut is_new = false;
+    // It has no volumes, so all of them run.
+    let names = deploy::copies::names(row);
+    let mut missing = Vec::new();
     let result = async {
-        if !host.state(&row.id).await?.is_some_and(|state| works(found, &state)) {
-            is_new = true;
+        missing = away(&*host, found, &names).await?;
+        if !missing.is_empty() {
             let gone =
                 || Error::conflict("This version has no image any more. Deploy it again first.");
             let image = row.image.as_deref().ok_or_else(gone)?;
@@ -256,18 +263,16 @@ async fn copy(
             refuse_while_going_back(engine.cx.db.read(), &row.service_id).await?;
             let mut found = found.clone();
             found.service.server_id.clone_from(&server.id);
-            deploy::start_copy(engine, &found, row).await?;
+            deploy::start_copy(engine, &found, row, &missing).await?;
         }
-        deploy::check::check(&*host, row).await
+        deploy::check::check_all(&*host, row, &names).await
     }
     .await;
     match result {
         Ok(()) => Ok(None),
         Err(error) if answers(&*host).await => {
             // It would crash again and again.
-            if is_new {
-                host.remove(&row.id).await?;
-            }
+            deploy::copies::remove(&*host, &missing).await?;
             Err(error)
         }
         Err(error) => Ok(Some(error.public_message())),
@@ -278,6 +283,17 @@ async fn copy(
 /// another environment, it has to be made again.
 fn works(found: &Found, state: &ContainerState) -> bool {
     state.running && state.labels.get(ENVIRONMENT) == Some(&found.service.environment_id)
+}
+
+/// Those of these containers that are not where visitors are sent.
+async fn away(host: &dyn Host, found: &Found, names: &[String]) -> Result<Vec<String>> {
+    let mut away = Vec::new();
+    for name in names {
+        if !host.state(name).await?.is_some_and(|state| works(found, &state)) {
+            away.push(name.clone());
+        }
+    }
+    Ok(away)
 }
 
 async fn answers(host: &dyn Host) -> bool {
@@ -382,15 +398,20 @@ async fn way(
     let network = network_name(&found.service.environment_id);
     let to = format!("{}: {}.{network}:{}", share::TO, row.id, deploy::port(row));
     let path = AppSettings::read(&row.settings.0)?.health_path;
-    let url = format!("http://127.0.0.1:{}{path}", share::port(key.number));
     let check = format!("{}: 1", share::CHECK);
-    let command =
-        ["wget", "-q", "-O", "/dev/null", "-T", "8", "--header", &to, "--header", &check, &url];
     let caddy = engine.caddy(&found.service.server_id).await?;
-    let (code, said) = caddy.run(command.map(str::to_owned).to_vec()).await?;
-    if code == 0 {
-        return Ok(Ok(()));
+    let mut said = None;
+    for copy in 1..=area::copies(&row.settings.0) {
+        let url = format!("http://127.0.0.1:{}{path}", share::port(key.number, copy));
+        let command =
+            ["wget", "-q", "-O", "/dev/null", "-T", "8", "--header", &to, "--header", &check, &url];
+        let (code, answer) = caddy.run(command.map(str::to_owned).to_vec()).await?;
+        if code != 0 {
+            said = Some(answer);
+            break;
+        }
     }
+    let Some(said) = said else { return Ok(Ok(())) };
     let host = server.host.as_deref().unwrap_or_default();
     Ok(Err(if said.contains(" 503") {
         format!("The app answers {path} with an error there.")
@@ -471,9 +492,10 @@ async fn look_on(
     server: &servers::Model,
     old: Option<&CopyState>,
 ) -> (Option<CopyState>, bool) {
-    let state = async { engine.host(&server.id).await?.state(&row.id).await };
-    match timeout(ANSWER, state).await {
-        Ok(Ok(Some(state))) if works(found, &state) => {
+    let names = deploy::copies::names(row);
+    let missing = async { away(&*engine.host(&server.id).await?, found, &names).await };
+    match timeout(ANSWER, missing).await {
+        Ok(Ok(missing)) if missing.is_empty() => {
             match way(engine, found, row, server).await {
                 Ok(Ok(())) => (Some(saw(engine, row, State::Running, None)), false),
                 Ok(Err(problem)) => (Some(saw(engine, row, State::Failed, Some(problem))), false),
@@ -505,11 +527,7 @@ pub(crate) async fn sleep(engine: &Engine, row: &deploys::Model) -> Result<()> {
 }
 
 async fn sleep_on(engine: &Engine, server: &servers::Model, row: &deploys::Model) -> Result<()> {
-    let host = engine.host(&server.id).await?;
-    if host.state(&row.id).await?.is_some_and(|state| state.running || state.restarting) {
-        host.stop(&row.id, STOP).await?;
-    }
-    Ok(())
+    deploy::copies::stop(&*engine.host(&server.id).await?, row).await.map(drop)
 }
 
 /// Removes versions and their images from the other servers.
@@ -529,7 +547,7 @@ pub(crate) async fn remove(
 async fn remove_from(engine: &Engine, server_id: &str, rows: &[deploys::Model]) -> Result<()> {
     let host = engine.host(server_id).await?;
     for row in rows {
-        host.remove(&row.id).await?;
+        deploy::copies::remove(&*host, &deploy::copies::names(row)).await?;
         host.remove_image(&deploy::image_name(row)).await?;
     }
     Ok(())

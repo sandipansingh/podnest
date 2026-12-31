@@ -44,15 +44,18 @@ pub async fn moved(engine: &Engine, service_id: &str) -> Result<()> {
     };
     let old: Vec<ContainerState> = host.list().await?.into_iter().filter(elsewhere).collect();
     let live = found.service.live_deploy_id.as_deref();
-    if let Some(id) = live.filter(|id| old.iter().any(|state| state.name == *id)) {
+    let version = |state: &ContainerState| state.labels.get(deploy::DEPLOY).cloned();
+    if let Some(id) =
+        live.filter(|id| old.iter().any(|state| version(state).as_deref() == Some(id)))
+    {
         let row = deploy::find(engine, id).await?;
         let held = crate::compose::lock_soon(service_id).await?;
         deploy::start(engine, &found, &row, &held).await?;
         // Its visitors wait, so they are not kept until it has passed its check.
         engine.apply_routes(&found.service.server_id).await?;
-        deploy::check::check(&*host, &row).await?;
+        deploy::start_missing(engine, &found, &row, &held).await?;
     }
-    for state in old.iter().filter(|state| live != Some(&*state.name)) {
+    for state in old.iter().filter(|state| live != version(state).as_deref()) {
         host.remove(&state.name).await?;
     }
     spread::follow(engine, &found).await

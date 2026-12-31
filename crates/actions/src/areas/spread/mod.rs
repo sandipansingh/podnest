@@ -271,6 +271,17 @@ async fn check(tx: &WriteTx, service: &services::Model, copies: usize) -> Result
     Ok(())
 }
 
+/// Fails if an app cannot have several copies on the same server.
+pub(super) async fn refuse_volumes(tx: &WriteTx, service_id: &str) -> Result<()> {
+    if !has_volumes(&**tx, service_id).await? {
+        return Ok(());
+    }
+    Err(Error::conflict(
+        "This app keeps data in a volume, so it can only have one copy. Most programs damage their \
+         files if several copies write to them. Move the data to a database or to S3 storage first.",
+    ))
+}
+
 /// Those in the bin do not count. They cannot come back while the app has copies.
 pub async fn has_volumes(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
     let volumes = volumes::Entity::find()

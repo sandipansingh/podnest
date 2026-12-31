@@ -402,7 +402,7 @@ impl Move<'_> {
                 return Err(anyhow::anyhow!("nothing keeps others away from this app").into());
             };
             deploy::start(self.engine, &self.there(), &live, held).await?;
-            deploy::check::check(&*self.engine.host(self.to).await?, &live).await
+            deploy::start_missing(self.engine, &self.there(), &live, held).await
         } else {
             compose::start(self.engine, &self.there()).await
         }

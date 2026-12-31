@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, clean_name, new_id};
 use podnest_db::{
     WriteTx,
-    entities::volumes,
+    entities::{services, volumes},
     kinds::VolumeKind,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
@@ -22,7 +22,11 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
-    areas::{databases, services::Found, spread::copies_of},
+    areas::{
+        databases,
+        services::{Found, copies},
+        spread::copies_of,
+    },
     register_action,
 };
 
@@ -157,6 +161,13 @@ pub(super) async fn check_free(tx: &WriteTx, row: &volumes::Model) -> Result<()>
         return Err(Error::conflict(
             "This app runs on several servers. A volume is on one server only, so each copy would \
              have other data. Take the app back to one server first.",
+        ));
+    }
+    let app = services::Entity::find_by_id(&row.service_id).one(&**tx).await?;
+    if app.is_some_and(|app| copies(&app.settings.0) > 1) {
+        return Err(Error::conflict(
+            "This app has several copies, and most programs damage their files if several copies \
+             write to them. Set it to one copy in its settings first.",
         ));
     }
     let mut others = of(&**tx, &row.service_id).await?;

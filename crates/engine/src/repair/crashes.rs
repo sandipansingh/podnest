@@ -15,7 +15,7 @@ use podnest_integrations::notifications::{Fact, Level};
 use tokio::{sync::mpsc, time::timeout};
 
 use super::{away, may_build, tell};
-use crate::{Engine, build::output::BuildLog, sites::live, work::Every};
+use crate::{Engine, build::output::BuildLog, deploy::copies::names, sites::live, work::Every};
 
 const RULE: &str = "app.crashing";
 /// So many crashes, with no quiet time in between, are worth a message.
@@ -108,8 +108,10 @@ pub async fn look_for_crashes(engine: &Engine) -> Result<()> {
             // Nobody knows how its apps are, so everything stays as it was.
             for (service, row) in live {
                 known.remove(&service.id);
-                if let Some(old) = before.remove(&row.id) {
-                    after.insert(row.id, old);
+                for name in names(&row) {
+                    if let Some(old) = before.remove(&name) {
+                        after.insert(name, old);
+                    }
                 }
             }
             continue;
@@ -118,14 +120,24 @@ pub async fn look_for_crashes(engine: &Engine) -> Result<()> {
         for (service, row) in &live {
             let alert = known.remove(&service.id);
             // Repair makes a missing one again.
-            let Some(state) = there.get(&*row.id) else { continue };
-            let new = Seen::new(state.restarts, state.restarting, now);
-            let mut one = before.remove(&row.id).unwrap_or(new);
-            let found = one.look(state.restarts, state.restarting, now);
-            after.insert(row.id.clone(), one);
-            match (found, alert) {
-                (Now::Crashing, None) => tell_crashing(engine, service, row).await?,
-                (Now::Fine, Some(alert)) if state.running => {
+            let (mut crashing, mut fine) = (None, true);
+            for name in names(row) {
+                let Some(state) = there.get(&*name) else {
+                    fine = false;
+                    continue;
+                };
+                let new = Seen::new(state.restarts, state.restarting, now);
+                let mut one = before.remove(&name).unwrap_or(new);
+                let found = one.look(state.restarts, state.restarting, now);
+                after.insert(name.clone(), one);
+                fine &= found == Now::Fine && state.running;
+                if found == Now::Crashing {
+                    crashing.get_or_insert(name);
+                }
+            }
+            match (crashing, alert) {
+                (Some(name), None) => tell_crashing(engine, service, row, &name).await?,
+                (None, Some(alert)) if fine => {
                     let title = format!("{} runs again", service.name);
                     let text = "It has not crashed for 5 minutes.".to_owned();
                     let notice = tell::notice(engine, "app.recovered", Level::Success, title, text);
@@ -147,10 +159,11 @@ async fn tell_crashing(
     engine: &Engine,
     service: &services::Model,
     row: &deploys::Model,
+    container: &str,
 ) -> Result<()> {
     let title = format!("{} crashes again and again", service.name);
     let mut text = "Docker keeps starting it, but waits longer each time.".to_owned();
-    match timeout(LOG_TIMEOUT, last_lines(engine, service, row)).await {
+    match timeout(LOG_TIMEOUT, last_lines(engine, service, row, container)).await {
         Ok(Ok(lines)) if !lines.is_empty() => {
             text.push_str(" Its last lines:\n");
             text.push_str(&lines.join("\n"));
@@ -169,6 +182,7 @@ async fn last_lines(
     engine: &Engine,
     service: &services::Model,
     row: &deploys::Model,
+    container: &str,
 ) -> Result<Vec<String>> {
     let env = open_env(&engine.cx, row)?;
     let env = env.into_iter().map(|(name, value)| (name, value.value)).collect();
@@ -176,7 +190,7 @@ async fn last_lines(
     // Docker's own time, not the one of `cx`.
     let since = SystemClock.now_ms() - LOG_SINCE.as_millis() as i64;
     let host = engine.host(&service.server_id).await?;
-    let mut lines = host.logs(&row.id, since, false).await?;
+    let mut lines = host.logs(container, since, false).await?;
     let mut last = std::collections::VecDeque::new();
     while let Some(line) = lines.try_next().await? {
         if last.len() == LAST_LINES {

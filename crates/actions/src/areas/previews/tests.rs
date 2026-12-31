@@ -196,11 +196,14 @@ async fn a_pull_request_gets_a_copy_that_follows_the_app() {
         shop.env(ScopeType::Service, &copy.id, "A", "preview").await;
         let mut change = ChangeService::new(&shop.app);
         change.settings.insert("memory_mb".into(), json!(256));
+        change.settings.insert("copies".into(), json!(3));
         shop.act(change).await;
         assert_eq!(shop.hear(&pull(TWO)).await, 1);
         let (again, _, copy) = shop.one().await;
         assert_eq!(again.id, row.id);
         assert_eq!(copy.settings.0["memory_mb"], 256);
+        // One is enough to look at.
+        assert_eq!(copy.settings.0["copies"], 1);
         assert_eq!(shop.waiting("git.push").await[0]["commit"], TWO);
         let deploy = shop.act(CreateDeploy::new(&copy.id, None)).await.id;
         let expected = pairs(&[("A", "preview"), ("B", "service"), ("C", "project")]);

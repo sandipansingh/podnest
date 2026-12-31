@@ -33,7 +33,8 @@ use tokio_util::{
 };
 
 use crate::{
-    Engine, deploy,
+    Engine,
+    deploy::{self, copies},
     host::{BoxRead, ContainerState, HELPER_IMAGE, Host},
     network,
     repair::repair_server,
@@ -202,16 +203,12 @@ async fn copy(
         log.say("The app is stopped, so it is not tried there").await;
         return Ok(());
     }
-    // After a move back, it may still run there and have visitors.
-    if !there.state(&row.id).await?.is_some_and(|state| state.running) {
-        log.say("Starting it there").await;
-        let mut found = found.clone();
-        found.service.server_id = to.to_owned();
-        let held = crate::compose::lock_soon(&row.service_id).await?;
-        deploy::start(engine, &found, row, &held).await?;
-    }
-    log.say("Waiting for its first answer").await;
-    deploy::check::check(&*there, row).await
+    log.say("Starting it there and waiting for its first answer").await;
+    let mut found = found.clone();
+    found.service.server_id = to.to_owned();
+    let held = crate::compose::lock_soon(&row.service_id).await?;
+    // After a move back, it may still run there and have visitors. Then it stays as it is.
+    deploy::start_missing(engine, &found, row, &held).await
 }
 
 /// Fails while the data of this app is copied away from its server.
@@ -322,7 +319,7 @@ async fn clean_up(engine: &Engine, row: &deploys::Model, to: &str) -> Result<()>
 }
 
 async fn remove(host: &dyn Host, row: &deploys::Model) -> Result<()> {
-    host.remove(&row.id).await?;
+    copies::remove(host, &copies::names(row)).await?;
     host.remove_image(&deploy::image_name(row)).await
 }
 
@@ -475,6 +472,7 @@ pub(crate) async fn remove_lost(
         return Ok(false);
     }
     host.remove(&state.id).await?;
+    copies::remove(host, &copies::names(row)).await?;
     if !knows(engine, row, server_id).await? {
         host.remove_image(&deploy::image_name(row)).await?;
     }

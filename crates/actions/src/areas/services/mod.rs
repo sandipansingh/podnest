@@ -25,11 +25,11 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
-    areas::{environments::Place, projects::move_services, teams::limits},
+    areas::{environments::Place, projects::move_services, spread::refuse_volumes, teams::limits},
     register_action,
 };
 
-pub use settings::{AppSettings, BaseImage, BuildMethod, BuildPlace};
+pub use settings::{AppSettings, BaseImage, BuildMethod, BuildPlace, MOST_COPIES, copies};
 pub use source::SourceSpec;
 
 /// A service with everything around it.
@@ -241,6 +241,10 @@ impl Action for ChangeService {
             let settings = AppSettings::read(&merged)?;
             if self.settings.contains_key("base_images") {
                 settings.check_connections(tx, &found.place.project.team_id).await?;
+            }
+            // The number of an app that has both already may still become smaller.
+            if copies(&merged) > copies(&found.service.settings.0) {
+                refuse_volumes(tx, &self.id).await?;
             }
             after["settings"] = json!(self.settings);
         }
