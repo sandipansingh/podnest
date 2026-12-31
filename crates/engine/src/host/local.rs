@@ -205,11 +205,15 @@ impl LocalHost {
         Ok((state.id, state.name))
     }
 
-    async fn ensure_volume(&self, name: &str, spec: &ContainerSpec) -> Result<()> {
-        let environment_id = &spec.environment_id;
+    /// `check` is the ID of the backup that the volume is for, if it is made to check one.
+    async fn ensure_volume(
+        &self,
+        name: &str,
+        environment_id: &str,
+        check: Option<&String>,
+    ) -> Result<()> {
         let mut labels = labels(environment_id);
-        let check = spec.labels.get(CHECK).map(|id| (CHECK.to_owned(), id.clone()));
-        labels.extend(check);
+        labels.extend(check.map(|id| (CHECK.to_owned(), id.clone())));
         let docker = self.docker().await?;
         // Returns the existing volume if there is one.
         let volume = docker
@@ -298,7 +302,7 @@ impl Host for LocalHost {
         let named = spec.mounts.iter().map(|mount| &mount.source);
         let named = named.filter(|source| !source.starts_with('/'));
         for volume in named.chain(spec.extras.parts.iter().map(|part| &part.volume)) {
-            self.ensure_volume(volume, spec).await?;
+            self.ensure_volume(volume, &spec.environment_id, spec.labels.get(CHECK)).await?;
         }
 
         let options = CreateContainerOptionsBuilder::default().name(&spec.name).build();
@@ -414,7 +418,7 @@ impl Host for LocalHost {
                 Some(found.image.context("Docker does not say which image a container has")?)
             }
         };
-        self.ensure_volume(&wanted.volume, apart::OWNER).await?;
+        self.ensure_volume(&wanted.volume, apart::OWNER, None).await?;
         apart::run(self.docker().await?, wanted, files).await
     }
 
