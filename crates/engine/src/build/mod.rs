@@ -26,7 +26,7 @@ mod source;
 mod static_site;
 mod upload;
 
-pub use source::{Commit, fetch, fetch_fork, is_on, newest};
+pub use source::{Commit, fetch, is_on, newest};
 pub use upload::{LARGEST_UPLOAD, unpack};
 
 /// How long BuildKit stays awake after the last build.

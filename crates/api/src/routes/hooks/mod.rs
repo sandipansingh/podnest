@@ -2,11 +2,11 @@
 //!
 //! Anyone on the internet can send one, so a message is only read as far as needed to refuse it.
 
-use std::time::Duration;
+mod reading;
 
 use axum::{
     Json,
-    body::{Body, to_bytes},
+    body::Body,
     extract::{Path, Request, State},
     http::{HeaderMap, Method},
 };
@@ -18,7 +18,7 @@ use podnest_actions::{
         previews::{self, Pull},
     },
 };
-use podnest_core::{Error, Result};
+use podnest_core::Error;
 use podnest_db::{
     entities::connections,
     kinds::ConnectionKind,
@@ -26,18 +26,10 @@ use podnest_db::{
 };
 use podnest_integrations::git::{GitHost, HookEvent, PullRequest, PushTarget};
 use serde::{Deserialize, Serialize};
-use tokio::{sync::Semaphore, time::timeout};
 use utoipa::ToSchema;
 use utoipa_axum::routes;
 
 use crate::{Answer, AppState, Routes, guard::address, later};
-
-/// Large pushes list every changed file. GitHub sends up to 25 MB, but a small server has little
-/// memory. A push that is not read is found by the regular look at each branch.
-const LARGEST: usize = 10 * 1024 * 1024;
-const LONGEST: Duration = Duration::from_secs(10);
-/// How many are read at once, so that they never fill the memory.
-static READING: Semaphore = Semaphore::const_new(4);
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct Received {
@@ -58,7 +50,7 @@ pub fn routes() -> Routes {
 async fn from_github(State(state): State<AppState>, request: Request) -> Answer<Received> {
     let (headers, actor, body) = split(request);
     let app = headers.get("x-github-hook-installation-target-id");
-    let app = app.and_then(|id| id.to_str().ok()).ok_or_else(refused)?;
+    let app = app.and_then(|id| id.to_str().ok()).unwrap_or_default();
     let all = connections::Entity::find()
         .filter(connections::Column::Kind.eq(ConnectionKind::Git))
         .filter(connections::Column::Provider.eq("github"))
@@ -71,7 +63,7 @@ async fn from_github(State(state): State<AppState>, request: Request) -> Answer<
         })
     };
     let rows: Vec<_> = all.into_iter().filter(of_app).collect();
-    accept(&state, &actor, &headers, rows, body).await
+    accept(&state, &actor, &headers, app, rows, body).await
 }
 
 /// A message from another Git host
@@ -83,11 +75,11 @@ async fn from_git_host(
     request: Request,
 ) -> Answer<Received> {
     let (headers, actor, body) = split(request);
-    let row = connections::Entity::find_by_id(id)
+    let row = connections::Entity::find_by_id(&id)
         .filter(connections::Column::Kind.eq(ConnectionKind::Git))
         .one(state.cx.db.read())
         .await?;
-    accept(&state, &actor, &headers, row.into_iter().collect(), body).await
+    accept(&state, &actor, &headers, &id, row.into_iter().collect(), body).await
 }
 
 /// Who sent it, for the history.
@@ -101,26 +93,22 @@ fn split(request: Request) -> (HeaderMap, Actor, Body) {
 fn refused() -> Error {
     Error::invalid(
         "signature",
-        "This message is not signed with the hook secret of a connection. Check that both sides \
-         have the same secret.",
+        "This message is not signed with the hook secret of a connection, is larger than 10 MB, or \
+         came too slowly. Check that both sides have the same secret.",
     )
 }
 
+/// `to` is what the message says it is for: an app or a connection.
 async fn accept(
     state: &AppState,
     actor: &Actor,
     headers: &HeaderMap,
+    to: &str,
     rows: Vec<connections::Model>,
     body: Body,
 ) -> Answer<Received> {
-    if rows.is_empty() {
-        return Err(refused().into());
-    }
-    let _reading = timeout(LONGEST, READING.acquire()).await.map_err(|_| Error::TooMany)?;
-    let body =
-        timeout(LONGEST, to_bytes(body, LARGEST)).await.ok().and_then(Result::ok).ok_or_else(
-            || Error::invalid("body", "The message is too large or came too slowly."),
-        )?;
+    // Also read if nothing fits. Otherwise a fast answer would tell that.
+    let (body, _room) = reading::read(body, to, actor.ip).await?.ok_or_else(refused)?;
     let (mut signed, mut services) = (false, 0);
     for row in rows {
         let host = open::<dyn GitHost>(&state.cx, &row).await?;

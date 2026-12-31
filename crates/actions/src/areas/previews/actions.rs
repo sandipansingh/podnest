@@ -14,7 +14,7 @@ use serde_json::json;
 
 use super::{
     MOST_OPEN, Pull,
-    state::{Details, clean_later, is_on, turn},
+    state::{Details, all_details, clean_later, is_on, turn},
 };
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
@@ -68,7 +68,9 @@ impl Action for SetPreviews {
         let warning = match (before, self.on) {
             (false, true) => Some(
                 "Everyone who can push to the repository can run code with the env vars of this \
-                 app. Pull requests from other repositories get none, and wait for your yes."
+                 app, on its real database too if the internet can reach that one. Set other \
+                 values on the preview itself to prevent it. Pull requests from other repositories \
+                 get none, and wait for your yes."
                     .to_owned(),
             ),
             (true, false) if open > 0 => Some(format!("Open previews that are removed: {open}.")),
@@ -193,12 +195,9 @@ impl Action for UpdatePreview {
             }
             before = is_open.then_some(details.commit);
         }
-        let others = open_ones(tx, &self.service_id).await?;
-        let others = others.iter().filter(|row| row.pull_request != number).count();
-        if !is_open && others >= MOST_OPEN {
-            return Err(Error::conflict(format!(
-                "This app already has {MOST_OPEN} previews. Close one first."
-            )));
+        if !is_open {
+            // Strangers have places of their own, so they cannot take those of the team.
+            free_place(tx, &self.service_id, number, self.pull.from_fork).await?;
         }
         Ok(Change {
             before: json!({ "commit": before }),
@@ -250,12 +249,10 @@ impl Action for UpdatePreview {
             limits::hold(tx, &environment_id, Some(&details.copy_id)).await?;
         }
         if details.from_fork {
-            if again && !details.needs_approval() {
-                deploy(cx, tx, &details.copy_id, details.approved.clone()).await?;
-            }
+            // Nothing is built until a person approves it.
         } else if again {
             // Its old versions are gone, so it is built also if nothing has changed.
-            deploy(cx, tx, &details.copy_id, None).await?;
+            deploy(cx, tx, &details.copy_id).await?;
         } else {
             let push = PushJob {
                 service_id: details.copy_id.clone(),
@@ -357,6 +354,9 @@ impl Action for ApprovePreview {
             let message = "The pull request has a newer commit. Look at that one first.";
             return Err(Error::conflict(message));
         }
+        if details.approved.is_none() {
+            free_place(tx, &row.service_id, row.pull_request, false).await?;
+        }
         let source = sources::Entity::find()
             .filter(sources::Column::ServiceId.eq(&details.copy_id))
             .one(&**tx)
@@ -457,6 +457,26 @@ async fn open_ones(tx: &WriteTx, service_id: &str) -> Result<Vec<previews::Model
     Ok(rows.all(&**tx).await?)
 }
 
+/// Fails if an app has as many other previews as it may have. Those that wait for a first approval
+/// are counted by themselves.
+async fn free_place(tx: &WriteTx, service_id: &str, number: i64, waiting: bool) -> Result<()> {
+    let rows = open_ones(tx, service_id).await?;
+    let details = all_details(&**tx, rows.iter().map(|row| &*row.id)).await?;
+    let waits = |row: &previews::Model| {
+        details.get(&row.id).is_some_and(|one| one.from_fork && one.approved.is_none())
+    };
+    let others =
+        rows.iter().filter(|row| row.pull_request != number && waits(row) == waiting).count();
+    if others < MOST_OPEN {
+        return Ok(());
+    }
+    Err(Error::conflict(if waiting {
+        format!("{MOST_OPEN} pull requests from other repositories already wait for an approval.")
+    } else {
+        format!("This app already has {MOST_OPEN} previews. Close one first.")
+    }))
+}
+
 async fn close(cx: &Cx, tx: &WriteTx, row: previews::Model, changed_at: Option<i64>) -> Result<()> {
     let now = cx.clock.now_ms();
     let mut details = Details::find(&**tx, &row.id).await?;
@@ -489,10 +509,10 @@ async fn close(cx: &Cx, tx: &WriteTx, row: previews::Model, changed_at: Option<i
         .exec(&**tx)
         .await?;
     clean_later(cx, tx, &row.id, copy).await?;
-    if changed_at.is_some() {
-        details.changed_at = changed_at;
-        details.save(tx, &row.id).await?;
-    }
+    details.changed_at = changed_at.or(details.changed_at);
+    // Or a stranger could undo what a person closed, by opening the pull request again.
+    details.approved = None;
+    details.save(tx, &row.id).await?;
     let mut row = row.into_active_model();
     row.closed_at = Set(Some(now));
     row.update(&**tx).await?;
@@ -599,8 +619,8 @@ async fn vars_of(tx: &WriteTx, scope: ScopeType, id: &str) -> Result<Vec<vars::M
     Ok(rows.all(&**tx).await?)
 }
 
-async fn deploy(cx: &Cx, tx: &WriteTx, copy_id: &str, commit: Option<String>) -> Result<()> {
-    let mut action = CreateDeploy::new(copy_id, commit);
+async fn deploy(cx: &Cx, tx: &WriteTx, copy_id: &str) -> Result<()> {
+    let mut action = CreateDeploy::new(copy_id, None);
     action.trigger = DeployTrigger::Push;
     action.apply(cx, tx).await.map(drop)
 }

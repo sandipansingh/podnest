@@ -479,3 +479,60 @@ async fn previews_count_for_the_limits_of_a_team() {
     })
     .await;
 }
+
+fn fork_at(number: u64) -> Pull {
+    Pull { number, ..fork(ONE) }
+}
+
+#[tokio::test]
+async fn a_stranger_cannot_bring_back_what_a_person_closed() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.hear(&fork(ONE)).await;
+        let (row, ..) = shop.one().await;
+        shop.act(approve(&row.id, ONE)).await;
+        shop.act(ClosePreview { id: row.id, changed_at: None }).await;
+        shop.hear(&Pull { open: false, ..fork(ONE) }).await;
+        shop.hear(&fork(ONE)).await;
+        assert!(shop.one().await.1.needs_approval());
+        assert_eq!(shop.deploys().await.len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn strangers_cannot_take_the_places_of_the_team() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        for number in 100..115 {
+            shop.hear(&fork_at(number)).await;
+        }
+        assert_eq!(shop.all().await.len(), MOST_OPEN);
+        for number in 1..=MOST_OPEN as u64 {
+            assert_eq!(shop.hear(&Pull { number, ..pull(ONE) }).await, 1);
+        }
+        assert_eq!(shop.hear(&Pull { number: 11, ..pull(ONE) }).await, 0);
+        // A yes needs one of the team's places.
+        let waiting = shop.all().await.into_iter().find(|row| row.pull_request >= 100).unwrap();
+        let full = run(&shop.cx, &shop.team.owner, approve(&waiting.id, ONE)).await;
+        assert_eq!(full.unwrap_err().code(), "conflict");
+        let own = shop.all().await.into_iter().find(|row| row.pull_request == 1).unwrap();
+        shop.act(ClosePreview { id: own.id, changed_at: None }).await;
+        shop.act(approve(&waiting.id, ONE)).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn switching_on_the_login_gate_covers_open_previews() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.hear(&fork(ONE)).await;
+        let copy = shop.one().await.1.copy_id;
+        for on in [true, false] {
+            shop.act(gate::SetLoginGate { service_id: shop.app.clone(), on }).await;
+            assert!(gate::is_on(shop.cx.db.read(), &copy).await.unwrap());
+        }
+    })
+    .await;
+}

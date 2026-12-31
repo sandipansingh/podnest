@@ -80,6 +80,19 @@ pub async fn all_details(
         .collect()
 }
 
+/// The services that run the open previews of an app.
+pub(crate) async fn open_copies(
+    db: &impl ConnectionTrait,
+    service_id: &str,
+) -> Result<Vec<String>> {
+    let open = previews::Entity::find()
+        .filter(previews::Column::ServiceId.eq(service_id))
+        .filter(previews::Column::ClosedAt.is_null());
+    let open = open.all(db).await?;
+    let details = all_details(db, open.iter().map(|row| &*row.id)).await?;
+    Ok(details.into_values().map(|one| one.copy_id).collect())
+}
+
 /// Whether a service gets previews.
 pub async fn is_on(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
     Ok(read(db, &format!("{ON}{service_id}")).await?.is_some())

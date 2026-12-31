@@ -196,7 +196,7 @@ async fn a_message_that_is_too_large_is_not_read() {
         let (web, team) = Web::with_team(db).await;
         github(&web, &team, "4711", "s3cret").await;
         let message = deliver(&web, "4711", "s3cret", " ".repeat(10 * 1024 * 1024 + 1)).await;
-        assert!(message.fails(400, "invalid").contains("too large"));
+        assert!(message.fails(400, "invalid").contains("larger than 10 MB"));
     })
     .await;
 }
@@ -292,6 +292,70 @@ async fn a_connection_shows_its_repositories_and_branches() {
         for line in [&repos, &branches] {
             web.call(&stranger, line, Value::Null).await.fails(404, "not_found");
             web.call("", line, Value::Null).await.fails(401, "signed_out");
+        }
+    })
+    .await;
+}
+
+/// A message from this address, passed on by Caddy.
+fn message(app: &str, from: &str, body: Body) -> Request<Body> {
+    let mut request = Request::post("/api/v1/hooks/github")
+        .header("x-github-event", "push")
+        .header("x-github-hook-installation-target-id", app)
+        .header("x-forwarded-for", from)
+        .body(body)
+        .unwrap();
+    let caddy: std::net::SocketAddr = "10.0.0.2:4000".parse().unwrap();
+    request.extensions_mut().insert(axum::extract::ConnectInfo(caddy));
+    request
+}
+
+/// Sends this much, and then nothing more without ending.
+fn stuck(bytes: usize) -> Body {
+    use futures_util::{StreamExt, stream};
+    let start = stream::iter((bytes > 0).then(|| Ok::<_, std::io::Error>(vec![b' '; bytes])));
+    Body::from_stream(start.chain(stream::pending()))
+}
+
+#[tokio::test]
+async fn slow_strangers_do_not_block_a_push() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        // The room for messages is shared by all tests here, so this app has its own number.
+        let app = new_id("app");
+        let connection = github(&web, &team, &app, "s3cret").await;
+        follow(&web, &team, Some(&connection)).await;
+        let mut strangers = tokio::task::JoinSet::new();
+        for number in 0..20 {
+            // Many that send nothing, and one with as much as it can.
+            let body = if number < 10 { stuck(0) } else { stuck(9 << 20) };
+            let from =
+                if number < 10 { format!("203.0.113.{number}") } else { "198.51.100.7".into() };
+            let (web, request) = (web.router.clone(), message(&app, &from, body));
+            strangers.spawn(async move { tower::ServiceExt::oneshot(web, request).await });
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let start = std::time::Instant::now();
+        deliver(&web, &app, "s3cret", push("acme/shop", "main")).await.is(200);
+        assert!(start.elapsed() < std::time::Duration::from_secs(2), "{:?}", start.elapsed());
+        strangers.abort_all();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_large_message_does_not_tell_which_apps_exist() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        github(&web, &team, "4711", "s3cret").await;
+        let mut answers = Vec::new();
+        for (number, app) in ["4711", "9999"].into_iter().enumerate() {
+            for body in [Body::from(vec![b' '; (10 << 20) + 1]), Body::from("{}")] {
+                answers.push(web.send(message(app, &format!("192.0.2.{number}"), body)).await);
+            }
+        }
+        for answer in &answers {
+            assert_eq!((answer.status, &answer.text), (400, &answers[0].text));
         }
     })
     .await;

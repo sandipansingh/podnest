@@ -41,7 +41,7 @@ async fn shop<'a>(world: &'a World, provider: &'static str) -> Shop<'a> {
     shop.app.env("OF_APP", "app-hunter2").await;
     let commit = shop.app.push(&[("Dockerfile", SPY), ("www/index.html", "main")]);
     shop.pushed(&commit).await;
-    assert_eq!(shop.app.visit("/").await, (200, "main".into()));
+    shop.shows("/", "main").await;
     world.act(SetPreviews { service_id: shop.app.id.clone(), on: true }).await;
     shop
 }
@@ -127,15 +127,15 @@ async fn follows_its_pull_request(provider: &'static str) {
 
     let one = change(&shop, "blue one");
     tell(&shop, &one, &own, true).await;
-    assert_eq!(visit(&shop, "/").await, (200, "blue one".into()));
-    assert_eq!(shop.app.visit("/").await, (200, "main".into()));
+    shop.shows_at(ADDRESS, "/", "blue one").await;
+    shop.shows("/", "main").await;
     // The code is as trusted as the app itself, so it gets the same.
     let env = visit(&shop, "/run.txt").await.1;
     assert!(env.contains("OF_APP=app-hunter2") && env.contains("OF_TEAM=team-hunter2"), "{env}");
 
     let two = change(&shop, "blue two");
     tell(&shop, &two, &own, true).await;
-    assert_eq!(visit(&shop, "/").await, (200, "blue two".into()));
+    shop.shows_at(ADDRESS, "/", "blue two").await;
     // Twice, as hosts do when an answer got lost.
     tell(&shop, &two, &own, true).await;
     let copy = preview(&shop).await.1.copy_id;
@@ -145,14 +145,14 @@ async fn follows_its_pull_request(provider: &'static str) {
     tell(&shop, &two, &own, false).await;
     assert_eq!(left(&shop).await, ["", "", ""]);
     assert!(world.visit(ADDRESS, "/").await.map_or(true, |(status, _)| status == 404));
-    assert_eq!(shop.app.visit("/").await, (200, "main".into()));
+    shop.shows("/", "main").await;
     let environment = preview(&shop).await.0.environment_id;
     let environment = environments::Entity::find_by_id(environment).one(world.cx.db.read()).await;
     assert_eq!(environment.unwrap().unwrap().network_subnet, None);
 
     // Opened again, it is back at the same address.
     tell(&shop, &two, &own, true).await;
-    assert_eq!(visit(&shop, "/").await, (200, "blue two".into()));
+    shop.shows_at(ADDRESS, "/", "blue two").await;
 }
 
 async fn approve(shop: &Shop<'_>, commit: &str) {
@@ -174,7 +174,7 @@ async fn asks_before_it_runs_a_fork(provider: &'static str) {
 
     approve(&shop, &one).await;
     world.finish().await;
-    assert_eq!(visit(&shop, "/").await, (200, "from a stranger".into()));
+    shop.shows_at(ADDRESS, "/", "from a stranger").await;
     // Neither the build nor the app sees anything of the team.
     let [deploy] = deploys_of(&shop, &copy).await.try_into().unwrap();
     let seen = [
@@ -193,7 +193,7 @@ async fn asks_before_it_runs_a_fork(provider: &'static str) {
     from_fork(&shop, &two);
     tell(&shop, &two, "stranger/shop", true).await;
     assert_eq!(deploys_of(&shop, &copy).await.len(), 1);
-    assert_eq!(visit(&shop, "/").await, (200, "from a stranger".into()));
+    shop.shows_at(ADDRESS, "/", "from a stranger").await;
 
     tell(&shop, &two, "stranger/shop", false).await;
     assert_eq!(left(&shop).await, ["", "", ""]);
@@ -325,6 +325,6 @@ fn closing_stops_a_build_and_removes_what_it_made() {
         assert_eq!(left(&shop).await, ["", "", ""]);
         let all = deploys_of(&shop, &details.copy_id).await;
         assert_eq!(all.iter().map(|one| one.state).collect::<Vec<_>>(), [DeployState::Canceled]);
-        assert_eq!(shop.app.visit("/").await, (200, "main".into()));
+        shop.shows("/", "main").await;
     });
 }

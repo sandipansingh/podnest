@@ -22,10 +22,11 @@ use serde::{Deserialize, Serialize};
 use crate::{Actor, Cx, areas::services::Found, run};
 
 pub use actions::{ApprovePreview, ClosePreview, PreviewsState, SetPreviews, UpdatePreview};
-pub(crate) use state::check_commit;
 pub use state::{CLEAN, Details, all_details, clean_later, forget_lost, is_fork, is_on};
+pub(crate) use state::{check_commit, open_copies};
 
-/// How many previews one app may have at once, because each needs memory.
+/// How many previews one app may have at once, because each needs memory. As many more pull
+/// requests from other repositories can wait for an approval.
 pub const MOST_OPEN: usize = 10;
 
 /// A pull request that a Git host told about, with its signature checked.

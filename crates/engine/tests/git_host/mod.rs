@@ -97,7 +97,8 @@ pub async fn answer(
     }
     let login = headers.get(AUTHORIZATION).and_then(|value| value.to_str().ok());
     let login = login.and_then(|login| BASE64_STANDARD.decode(login.strip_prefix("Basic ")?).ok());
-    if !login.is_some_and(|login| login.ends_with(format!(":{TOKEN}").as_bytes())) {
+    let known = login.is_some_and(|login| login.ends_with(format!(":{TOKEN}").as_bytes()));
+    if !known && !path.starts_with("/public/") {
         let ask = [("www-authenticate", "Basic realm=\"private\"")];
         return (StatusCode::UNAUTHORIZED, ask).into_response();
     }
@@ -107,7 +108,10 @@ pub async fn answer(
         return axum::Json(json!({ "hash": whole })).into_response();
     }
     // `/acme/shop.git/info/refs`, or `/acme/_git/shop/info/refs` at Azure DevOps.
-    let path = path.trim_start_matches("/acme/").trim_start_matches("_git/");
+    let path = path
+        .trim_start_matches("/public/")
+        .trim_start_matches("/acme/")
+        .trim_start_matches("_git/");
     let (name, rest) = path.split_once('/').unwrap();
     let folder = format!("/{}/.git/{rest}", name.trim_end_matches(".git"));
     backend(&serves.root, &folder, method, &uri, &headers, &body).await
@@ -401,6 +405,24 @@ impl<'a> Shop<'a> {
             .all(self.world.cx.db.read())
             .await
             .unwrap()
+    }
+
+    /// Waits until visitors get this. Right after a change, Caddy may still be making the
+    /// certificate of a new site, or answer once more with the old version.
+    pub async fn shows(&self, path: &str, text: &str) {
+        self.shows_at("shop.apps.test", path, text).await;
+    }
+
+    pub async fn shows_at(&self, host: &str, path: &str, text: &str) {
+        let start = std::time::Instant::now();
+        loop {
+            let answer = self.world.visit(host, path).await;
+            if answer.as_ref().is_ok_and(|answer| *answer == (200, text.to_owned())) {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5), "not {text}: {answer:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     /// Lets all the time pass in which Podnest looks again.
