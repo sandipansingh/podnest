@@ -233,6 +233,11 @@ fn a_dns_account_gives_all_addresses_of_the_apps_domain_one_certificate() {
         app.deploy().await;
         assert_eq!(install.visit("shop.apps.test").await.unwrap(), "hello");
 
+        // The addresses of single deploys share it. `web` is not here to say which deploy it is.
+        let deploy =
+            install.visit("shop-aaaaaaaaaa.apps.test").await.expect("a trusted certificate");
+        assert_ne!(deploy, "There is no site here.");
+
         // Nothing to do until it gets old.
         assert_eq!(install.look().await.unwrap(), first);
         install.world.team.clock.advance(Duration::from_secs(17 * 60 * 60));
