@@ -412,6 +412,58 @@ fn only_images_of_a_registry_can_be_used() {
 }
 
 #[test]
+fn a_patch_changes_the_code_before_the_build() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.push(&[("Dockerfile", SITE), ("www/index.html", "one\n")]);
+        let patch = "--- a/www/index.html\n+++ b/www/index.html\n@@ -1 +1 @@\n-one\n+patched\n";
+        app.set("patch", json!(patch)).await;
+        let one = app.deploy().await;
+        assert_eq!(one.state, DeployState::Ready, "{:?}", one.reason);
+        assert_eq!(app.visit("/").await.1, "patched\n");
+
+        app.push(&[("www/index.html", "two\n")]);
+        let two = app.deploy().await;
+        assert_eq!(two.state, DeployState::Failed);
+        assert!(two.reason.unwrap().contains("www/index.html: patch does not apply"));
+        assert_eq!(app.live().await, Some(one.id));
+    });
+}
+
+#[test]
+fn settings_come_from_a_file_in_the_repository() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        app.set("health_path", json!("/not-there")).await;
+        let push = |file: &str| {
+            let page = SITE.replace("$PORT", "4000");
+            app.push(&[
+                ("web.Dockerfile", &page),
+                ("www/index.html", "one"),
+                ("podnest.toml", file),
+            ])
+        };
+        let good = "port = 4000\nhealth_path = \"/\"\nbefore_live_command = \"echo moved\"\n\
+                    build = { method = \"dockerfile\", path = \"web.Dockerfile\" }\n";
+        push(good);
+        let one = app.deploy().await;
+        assert_eq!(one.state, DeployState::Ready, "{:?}", one.reason);
+        assert_eq!(app.visit("/").await.1, "one");
+        assert_eq!(one.settings.0["port"], 4000);
+        let log = world.log(&one.id).await.join("\n");
+        assert!(log.contains("From podnest.toml: ") && log.contains("moved"), "{log}");
+
+        push("memory_mb = 100000");
+        let two = app.deploy().await;
+        assert_eq!(two.state, DeployState::Failed);
+        assert!(two.reason.unwrap().contains("may use 512 MB"));
+        assert_eq!(app.live().await, Some(one.id));
+    });
+}
+
+#[test]
 fn an_image_has_no_commits() {
     run(async {
         let world = World::new().await;

@@ -3,6 +3,7 @@
 //! The container of a deploy has the deploy's ID as its name. A live site is never touched before
 //! the new version has passed its check.
 
+mod before;
 pub mod check;
 pub(crate) mod log;
 mod rollback;
@@ -34,10 +35,12 @@ use crate::{
     build::{BuildRequest, Method},
     engine::BUILDS,
     host::Host,
-    network,
+    network, patches, repo_settings,
     work::Handler,
 };
 
+pub use before::BeforeCommand;
+pub(crate) use before::end_forgotten;
 pub use rollback::rollback;
 pub(crate) use sleep::GRACE_MS;
 pub use sleep::sleep_later;
@@ -115,15 +118,15 @@ async fn steps(
     let source = source.ok_or_else(|| Error::conflict("The service has no source any more."))?;
     let image = image_name(&row);
     let host = engine.host(&found.service.server_id).await?;
+    let mut settings = AppSettings::read(&row.settings.0)?;
     let port = if source.kind == SourceKind::Image {
         log.say("Downloading the image").await;
         let commit = row.commit_sha.as_deref();
         until(stop, source::take(&*host, &source, commit, &image)).await?
     } else {
-        build(engine, &*host, &row, source, env, log, stop).await?
+        build(engine, &*host, &row, source, &mut settings, env, log, stop).await?
     };
 
-    let mut settings = AppSettings::read(&row.settings.0)?;
     let own = env.get("PORT").and_then(|value| value.value.expose().parse().ok());
     settings.port = Some(settings.port.or(own).or(port).unwrap_or(PORT));
     let mut change = row.clone().into_active_model();
@@ -132,13 +135,18 @@ async fn steps(
     advance(engine, id, DeployState::Starting, change).await?;
 
     let row = find(engine, id).await?;
+    before::run(engine, &*host, found, &row, log, stop).await?;
     log.say("Starting the new version").await;
     until(stop, start(engine, found, &row)).await?;
     advance(engine, id, DeployState::Checking, row.clone().into_active_model()).await?;
     log.say("Waiting for its first answer").await;
     until(stop, check::check(&*host, &row)).await?;
 
-    if switch::finish(engine, &row).await? {
+    let live = switch::finish(engine, &row).await?;
+    if let Err(error) = before::remove(&*host, &row).await {
+        tracing::warn!("the command of {id} stays for now: {error}");
+    }
+    if live {
         log.say("This version is live").await;
     } else {
         log.say("This version is ready, but not live: automatic deploys are paused, or a newer version is live").await;
@@ -147,11 +155,14 @@ async fn steps(
 }
 
 /// Makes the image of a deploy from its source code. Returns the port it says it listens on.
+/// `settings` become those of the file in the repository, if there is one.
+#[allow(clippy::too_many_arguments)]
 async fn build(
     engine: &Engine,
     host: &dyn Host,
     row: &deploys::Model,
     source: SourceSpec,
+    settings: &mut AppSettings,
     env: &DeployEnv,
     log: &log::Writer,
     stop: &CancellationToken,
@@ -174,7 +185,14 @@ async fn build(
     change.commit_sha = Set(Some(commit.id));
     advance(engine, &row.id, DeployState::Building, change).await?;
 
-    let settings = AppSettings::read(&row.settings.0)?;
+    if let Some(patch) = &settings.patch {
+        patches::apply(code.path(), patch).await?;
+        log.say("The patch is applied").await;
+    }
+    let names = repo_settings::apply(code.path(), &source.root_dir, settings)?;
+    if !names.is_empty() {
+        log.say(&format!("From {}: {}", repo_settings::FILE, names.join(", "))).await;
+    }
     let request = BuildRequest {
         source: code.path().to_owned(),
         root_dir: source.root_dir,
@@ -334,7 +352,9 @@ async fn failed(
 async fn clean_up(engine: &Engine, row: &deploys::Model) -> Result<()> {
     remove_container(engine, row).await?;
     let service = Found::find(engine.cx.db.read(), &row.service_id).await?.service;
-    engine.host(&service.server_id).await?.remove_image(&image_name(row)).await
+    let host = engine.host(&service.server_id).await?;
+    before::remove(&*host, row).await?;
+    host.remove_image(&image_name(row)).await
 }
 
 async fn remove_container(engine: &Engine, row: &deploys::Model) -> Result<()> {

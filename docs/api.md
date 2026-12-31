@@ -50,7 +50,7 @@ saved and deleted with `?path=`.
 | Teams | CRUD `/teams` · `/members` · `/invites` · `/roles` · `/sso-connections` · `/scim-tokens` · `GET /scim-groups` · `PATCH /scim-groups/{id}` · `/api-keys` · `/limits` · `/scim/v2/*` |
 | Audit and undo | `GET /audit-events` · `GET /audit-events/export` · `GET /audit-events/check` · `POST /audit-events/{id}/undo` · `GET /bin` · `POST /bin/{id}/restore` |
 | Plans | `GET /plans` (`?state=waiting`) · `GET /plans/{id}` · `POST /plans/{id}/approve` · `POST /plans/{id}/reject` · `POST /plans/{id}/reveal` |
-| Projects | CRUD `/projects` · `POST /projects/{id}/duplicate` · `GET /projects/{id}/export?format=podnest or compose` · `POST /projects/import` · CRUD `/environments` · CRUD `/tags` |
+| Projects | CRUD `/projects` · `GET /projects/{id}/map` · `POST /projects/{id}/duplicate` · `GET /projects/{id}/export?format=podnest or compose` · `POST /projects/import` · CRUD `/environments` · CRUD `/tags` |
 | Services | CRUD `/services` · `POST /services/{id}/restart`, `/stop`, `/start`, `/move` · `GET /services/{id}/logs` (live) · `GET /services/{id}/usage` · `/services/{id}/terminal` |
 | Compose projects | `POST /compose` · `PATCH` and `DELETE /compose/{id}` · `POST /compose/{id}/show` (the pasted file, written to the audit log) · everything else as for other services |
 | Settings of a service | CRUD `/services/{id}/env-vars` · `/domains` · `/volumes` · `/crons` · `/deploy-hooks` · `/files` · `GET` and `PUT /services/{id}/login-gate` |

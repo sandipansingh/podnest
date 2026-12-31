@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "v0.12.2",
+  "checked_at": "2026-12-30T23:50:29.007Z",
+  "seconds": 945,
+  "reason": "not tested: it asks for 65536 open files and the test machine allows 20000. With the limit lowered for one run, it was still starting after 15 minutes; the cause is not known"
+}

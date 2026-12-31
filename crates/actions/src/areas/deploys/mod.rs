@@ -290,7 +290,8 @@ register_action!(ResumeDeploys);
 impl Action for ResumeDeploys {
     const NAME: &'static str = "deploys.resume";
     const PERMISSION: &'static str = "deploys.rollback";
-    const RISK: Risk = Risk::Safe;
+    /// Going back may have been because of a hole in the newer version.
+    const RISK: Risk = Risk::Risky;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {

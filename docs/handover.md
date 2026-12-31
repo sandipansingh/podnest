@@ -61,6 +61,17 @@ Not tested: a restart of the whole server, trusted certificates on a real domain
   commit from a stranger's fork could run with the app's secrets.
 - The check of a new version runs in a small container inside the app's network, because `engine` is
   in none of them. While it runs, both versions answer to the service's name inside that network.
+- The command before going live runs once for each new version, and never when going back. While
+  automatic deploys are paused, a deploy with such a command stops before it, because the old version
+  still uses the database. Its container is `<service>-before`. After a crash of `engine`, the next
+  try waits for that container instead of starting the command again. To do something right before
+  it, register a `BeforeCommand`.
+- An app can bring its settings in `podnest.toml`, in its root folder. They go before the saved ones,
+  for that deploy only, and rollback keeps them. Whoever can push writes this file. So it only takes
+  the names in `ALLOWED` of `repo_settings`, and never raises memory or processor above what is saved.
+- The setting `patch` is the text of a `git diff`. `patches` applies it to the code before
+  `podnest.toml` is read. Git runs outside the code's folder, so that a `.git` folder in an upload
+  cannot give it settings, which can name programs to run.
 - BuildKit compares files by path, size and date. `build::pack` therefore gives each file a date made
   from its content. A fixed date brings old files back.
 

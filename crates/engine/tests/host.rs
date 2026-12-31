@@ -794,16 +794,46 @@ async fn an_image_is_downloaded_once() {
     }
 }
 
-/// Whoever owns these names at Docker Hub could otherwise replace the image of an app.
+/// Whoever owns these names at Docker Hub could otherwise replace the image of an app, and any team
+/// could start the app of another one.
 #[tokio::test]
-async fn names_of_our_own_images_are_never_downloaded() {
+async fn images_of_apps_are_never_given_out() {
     let host = local();
-    for name in
-        ["podnest-app/svc_1:dep_1", "docker.io/podnest-app/a", "index.docker.io/podnest-app/a"]
-    {
-        let error = host.pull_image(name).await.unwrap_err();
-        assert!(error.public_message().contains("used by Podnest"), "{error}");
+    let app = format!("podnest-app/{}:dep_1", new_id("svc"));
+    docker(&["tag", IMAGE, &app]);
+    let id = inspect(&app, "{{.Id}}");
+    let short = &id.trim_start_matches("sha256:")[..12];
+    let results = [
+        host.pull_image(&app).await,
+        host.pull_image(&format!("docker.io/{app}")).await,
+        host.pull_image(&format!("index.docker.io/{app}")).await,
+        host.pull_image(&id).await,
+        host.pull_image(short).await,
+        host.take_image(&id, "podnest-app/svc_1:dep_1").await.map(drop),
+    ];
+    docker(&["rmi", &app]);
+    for (at, result) in results.into_iter().enumerate() {
+        let message = result.expect_err(&at.to_string()).public_message();
+        assert_eq!(message.contains("used by Podnest"), at < 3, "{at}: {message}");
     }
+}
+
+#[tokio::test]
+async fn taking_an_image_leaves_no_second_name() {
+    let host = local();
+    // No other test uses this one.
+    let image = "hello-world:latest";
+    try_docker(&["rmi", "-f", image]).ok();
+    let own = format!("podnest-app/{}:dep_1", new_id("svc"));
+    host.take_image(image, &own).await.unwrap();
+    assert!(try_docker(&["image", "inspect", image]).is_err(), "it would stay for ever");
+    inspect(&own, "{{.Id}}");
+
+    // One that was there before belongs to somebody else.
+    docker(&["tag", &own, image]);
+    host.take_image(image, &own).await.unwrap();
+    inspect(image, "{{.Id}}");
+    docker(&["rmi", &own, image]);
 }
 
 #[tokio::test]
