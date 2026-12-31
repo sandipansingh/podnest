@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import type { Deploy } from '../../api/schema'
 import {
   ago,
-  failedWhere,
+  troubleOf,
   isRunning,
   lasted,
   reasonOf,
@@ -57,10 +57,10 @@ test('a failed deploy shows the step at which it failed', () => {
     'next',
     'next',
   ])
-  expect(failedWhere(failed('building'))).toBe('The build failed')
-  expect(failedWhere(failed('checking'))).toBe('It did not answer')
-  expect(failedWhere(deploy({ state: 'failed' }))).toBe('This deploy failed')
-  expect(failedWhere(deploy())).toBeUndefined()
+  expect(troubleOf(failed('building'))).toBe('The build failed')
+  expect(troubleOf(failed('checking'))).toBe('It did not answer')
+  expect(troubleOf(deploy({ state: 'failed' }))).toBe('This deploy failed')
+  expect(troubleOf(deploy())).toBeUndefined()
 })
 
 test('it says who or what started a deploy', () => {
@@ -114,4 +114,19 @@ test("the reason is apart from the app's own lines", () => {
     lines: 'boom\n  at x',
   })
   expect(reasonOf('It took\ntoo long.')).toEqual({ text: 'It took\ntoo long.' })
+})
+
+test('a version that Podnest went back from says so', () => {
+  const why = '24 of 60 requests to this version ended in a server error.'
+  const undone = { live_at: 5, reason: `${why} So Podnest went back to deploy #3.` }
+  expect(statusOf(deploy(undone))).toEqual({ word: 'Undone', look: 'failed' })
+  expect(troubleOf(deploy(undone))).toBe('Visitors got errors')
+  // A person made it live again.
+  expect(statusOf(deploy({ ...undone, live: true })).word).toBe('Live')
+  expect(troubleOf(deploy({ ...undone, live: true }))).toBeUndefined()
+
+  const stayed = { live_at: 5, reason: `${why} Podnest did not go back by itself, because of X.` }
+  expect(troubleOf(deploy({ ...stayed, live: true }))).toBe('Visitors get errors')
+  expect(statusOf(deploy(stayed)).word).toBe('Replaced')
+  expect(troubleOf(deploy(stayed))).toBe('Visitors got errors')
 })

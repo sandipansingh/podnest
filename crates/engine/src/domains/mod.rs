@@ -6,6 +6,7 @@
 mod dns;
 pub mod own;
 mod place;
+mod records;
 mod wildcard;
 
 use std::{
@@ -46,6 +47,7 @@ use tokio::{
 
 pub use dns::{Dns, Silent};
 pub(crate) use place::cloudflare;
+pub use records::look_after_records;
 pub(crate) use wildcard::certificate;
 pub use wildcard::{Acme, look_after_wildcard};
 
@@ -81,7 +83,9 @@ inventory::submit! {
         kind: JobKind::Check,
         name: LOOK,
         run: |engine, job, _| Box::pin(async move {
-            look(&engine, job.payload["service_id"].as_str()).await
+            let service_id = job.payload["service_id"].as_str();
+            look(&engine, service_id).await?;
+            look_after_records(&engine, service_id).await
         }),
     }
 }
@@ -97,6 +101,8 @@ pub struct Outside {
     /// Also asks addresses that are not on the internet. For tests.
     pub anywhere: bool,
     pub acme: Acme,
+    /// How long one DNS account may take for everything it is asked at once.
+    pub patience: Duration,
 }
 
 impl Default for Outside {
@@ -107,6 +113,7 @@ impl Default for Outside {
             secure_port: 443,
             anywhere: false,
             acme: Acme::default(),
+            patience: Duration::from_secs(60),
         }
     }
 }
@@ -395,6 +402,7 @@ impl<'a> Server<'a> {
         let changed = row.status == ACTIVE && cloudflare != before.cloudflare;
         let check = Check {
             cloudflare,
+            leads_here: right,
             record: self.record(host),
             unproven_since: proof.as_ref().map(|_| before.unproven_since.unwrap_or(now)),
             proof: proof.map(|(name, value)| format!("TXT {name} {value}")),

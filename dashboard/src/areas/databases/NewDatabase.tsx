@@ -7,6 +7,7 @@ import { Section } from '../../ui/Card'
 import { Select } from '../../ui/fields'
 import { Tile } from '../../ui/Tile'
 import { Trail } from '../../ui/Trail'
+import { ServerChoice } from '../projects/ServerChoice'
 import {
   type Engine,
   nameOf,
@@ -62,7 +63,9 @@ export default function NewDatabase() {
 function Form({ places, engines }: { places: Place[]; engines: Engine[] }) {
   const wanted = new URLSearchParams(window.location.search).get('environment')
   const [engineId, setEngineId] = useState(engines[0]?.id)
+  const [environmentId, setEnvironmentId] = useState(wanted)
   const [more, setMore] = useState(false)
+  const place = places.find((one) => one.environment.id === environmentId) ?? places[0]!
   const engine = engines.find((one) => one.id === engineId)
   const file = engine?.is_file ?? false
   const changed = useChanged()
@@ -122,15 +125,22 @@ function Form({ places, engines }: { places: Place[]; engines: Engine[] }) {
           <Select
             label="Project"
             name="environment_id"
-            defaultValue={places.find((one) => one.environment.id === wanted)?.environment.id}
+            value={place.environment.id}
+            onChange={(event) => setEnvironmentId(event.target.value)}
             hint="Only apps in the same place can reach it."
           >
-            {places.map((place) => (
-              <option key={place.environment.id} value={place.environment.id}>
-                {nameOf(place)}
+            {places.map((one) => (
+              <option key={one.environment.id} value={one.environment.id}>
+                {nameOf(one)}
               </option>
             ))}
           </Select>
+          <ServerChoice
+            teamId={targetOf(place).team_id}
+            hint="Only apps on the same server reach it by its name."
+            visited={false}
+            error={create.error}
+          />
           {/* The versions belong to the kind, so another kind starts with its own default. */}
           <Select key={engineId} label="Version" name="version" hint="It cannot be changed later.">
             {engine?.versions.map((version) => (
@@ -234,6 +244,7 @@ function Kinds(props: {
 
 const shown = (engine: Engine | undefined) => [
   'name',
+  'server_id',
   ...(engine?.is_file ? [] : ['password', ...limitNames]),
   ...(engine?.has_username ? ['username'] : []),
   ...(engine?.has_database_name ? ['database_name'] : []),

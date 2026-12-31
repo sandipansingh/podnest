@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
-    entities::settings,
+    entities::{services, settings},
     kinds::ServiceKind,
     queue::{self, JobKind, NewJob},
     sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
@@ -115,6 +115,15 @@ async fn tell_engine(cx: &Cx, tx: &WriteTx, id: &str, restart: bool) -> Result<(
     };
     queue::enqueue(tx, job).await?;
     Ok(())
+}
+
+/// Makes the container of the live version again, for a change that must count at once. Does nothing
+/// for an app without one, or one that a person stopped.
+pub(crate) async fn restart_later(cx: &Cx, tx: &WriteTx, app: &services::Model) -> Result<()> {
+    if app.live_deploy_id.is_none() || is_stopped(&**tx, &app.id).await? {
+        return Ok(());
+    }
+    tell_engine(cx, tx, &app.id, true).await
 }
 
 /// Stopping and starting are the same change in two directions.

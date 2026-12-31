@@ -203,7 +203,11 @@ async fn databases_and_server_folders_stay_closed() {
             .await
             .unwrap();
         tx.commit().await.unwrap();
-        run(&cx, &services_only, terminal(&folder)).await.unwrap();
+        let ordinary = plain(&cx, &team).await;
+        run(&cx, &services_only, terminal(&ordinary)).await.unwrap();
+        // A shell beside a folder of the server is a way to that folder.
+        forbidden(run(&cx, &services_only, terminal(&folder)).await.map(drop));
+        run(&cx, &team.owner, terminal(&folder)).await.unwrap();
         forbidden(run(&cx, &services_only, terminal(&database)).await.map(drop));
     })
     .await;

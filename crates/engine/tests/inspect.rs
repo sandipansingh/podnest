@@ -6,7 +6,7 @@ mod world;
 use std::{
     path::Path,
     sync::{Arc, OnceLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use async_trait::async_trait;
@@ -427,8 +427,11 @@ async fn a_folder_that_is_swapped_all_the_time_gives_nothing_away() {
         ("environment_id", &shop.environment),
         ("path", &"here/passwd".into()),
     ];
-    let mut read = 0;
-    for _ in 0..40 {
+    let (mut asked, mut read) = (0, 0);
+    let start = Instant::now();
+    // On a slow machine the right folder can be missed many times in a row.
+    while asked < 40 || (read == 0 && start.elapsed() < Duration::from_secs(120)) {
+        asked += 1;
         let ask = client.get(format!("{}/files/content", shop.at)).query(&query);
         let mut answer = ask.send().await.unwrap();
         let mut body = Vec::new();
@@ -795,9 +798,24 @@ async fn a_server_says_why_it_has_no_terminal() {
     assert!(error.0 == 409 && error.1.contains("does not allow a terminal"), "{error:?}");
 }
 
+async fn a_server_that_no_container_reaches_says_so() {
+    let host = LocalHost::new("/var/run/docker.sock".into(), &machine::config());
+    // No process has this number, so stepping into it fails as on a machine that forbids it.
+    let shop = Shop::on(Arc::new(host.with_first_process(4_194_305))).await;
+    shop.switch_on().await;
+    let error = shop.on_server().await.err().unwrap();
+    assert!(error.0 == 409 && error.1.contains("Use SSH instead"), "{error:?}");
+    assert!(error.1.contains("nsenter: can't open '/proc/4194305/"), "{error:?}");
+    let list = || docker(&["ps", "-aq", "--filter", "label=dev.podnest.task=terminal"]);
+    // Docker removes it by itself, in its own time.
+    soon("the container goes", || list().trim().is_empty()).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs privileged containers"]
 async fn a_terminal_on_podnests_own_server() {
+    // Not a test of its own, because both count the containers that are left.
+    a_server_that_no_container_reaches_says_so().await;
     // It plays the server. The shell steps into its first process.
     let server = new_id("podnest-test-own");
     docker(&["run", "-d", "--name", &server, "debian:12", "sleep", "600"]);

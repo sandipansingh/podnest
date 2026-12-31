@@ -16,6 +16,7 @@ use crate::{
         projects::CreateProject,
         servers::{DeleteServer, ONLINE},
         services::CreateService,
+        swarm,
         volumes::{CreateVolume, DeleteVolume},
     },
     run,
@@ -312,6 +313,18 @@ async fn what_keeps_data_stops_and_leaves_a_copy() {
 
         change(ServiceKind::Compose, json!({ "server_folders": ["/mnt/films"] })).await;
         assert!(shop.refused("two").await.contains("folders of its server"));
+
+        // Switched on, and then switched off but not deployed since.
+        change(ServiceKind::Compose, json!({ "swarm": true })).await;
+        assert!(shop.refused("two").await.contains("Docker Swarm"));
+        change(ServiceKind::Compose, json!({ "swarm": false })).await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        swarm::place(&tx, &shop.app, &swarm::Placed::default()).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(shop.refused("two").await.contains("Docker Swarm"));
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        swarm::forget(&tx, &shop.app).await.unwrap();
+        tx.commit().await.unwrap();
 
         // Its copies from before the update are only on the old server.
         let update = json!({ "deploy_id": "", "version": "", "volumes": [], "copied": true });

@@ -24,7 +24,7 @@ import { useMembers } from '../teams/data'
 import { useDeploy, useService } from './data'
 import { GoBack } from './GoBack'
 import { Answer, Commit, grounds, Took, useStartDeploy, When } from './parts'
-import { failedWhere, isRunning, reasonOf, startedBy, statusOf, stepsOf, summaryOf } from './words'
+import { isRunning, reasonOf, startedBy, statusOf, stepsOf, summaryOf, troubleOf } from './words'
 
 export default function OneDeploy() {
   const { deployId = '' } = useParams({ strict: false }) as { deployId?: string }
@@ -317,16 +317,15 @@ const STEP_LOOKS = {
   next: { look: 'asleep', word: 'to come' },
 } as const
 
-/** How far it is, or at which step it failed and why. */
+/** How far it is, or what went wrong and why. */
 function Progress({ deploy }: { deploy: Deploy }) {
   const steps = deploy.state === 'ready' ? undefined : stepsOf(deploy)
   if (!steps && !deploy.reason) return null
-  const { look } = statusOf(deploy)
-  const failed = failedWhere(deploy)
+  const trouble = troubleOf(deploy)
   const reason = deploy.reason ? reasonOf(deploy.reason) : undefined
   return (
     <div
-      className={`contain-inline-size rounded-lg border motion-safe:transition-colors motion-safe:duration-300 ${grounds[isRunning(deploy) ? 'building' : look]}`}
+      className={`contain-inline-size rounded-lg border motion-safe:transition-colors motion-safe:duration-300 ${grounds[isRunning(deploy) ? 'building' : trouble ? 'failed' : 'asleep']}`}
     >
       {steps && (
         <ol
@@ -353,7 +352,7 @@ function Progress({ deploy }: { deploy: Deploy }) {
       )}
       {reason && (
         <div className="px-5 py-4">
-          {failed && <p className="font-medium text-failed">{failed}</p>}
+          {trouble && <p className="font-medium text-failed">{trouble}</p>}
           <p className="wrap-anywhere whitespace-pre-wrap">{reason.text}</p>
           {reason.lines && (
             <pre className="mt-3 max-h-60 overflow-y-auto rounded-md border border-line bg-page/60 px-4 py-3 font-mono text-xs/5 wrap-anywhere whitespace-pre-wrap text-muted [font-variant-ligatures:none]">

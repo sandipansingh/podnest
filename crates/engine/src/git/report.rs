@@ -5,10 +5,11 @@
 use podnest_actions::areas::services::{Found, SourceSpec};
 use podnest_core::{OrInternal, Result};
 use podnest_db::{
-    entities::deploys,
-    kinds::{DeployState, SourceKind},
+    WriteTx,
+    entities::{deploys, jobs},
+    kinds::{DeployState, JobState, SourceKind},
     queue::{self, Job, JobKind, NewJob},
-    sea_orm::EntityTrait,
+    sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter},
 };
 use podnest_integrations::git::{CommitState, CommitStatus};
 use serde::{Deserialize, Serialize};
@@ -31,7 +32,14 @@ inventory::submit! {
 struct ReportJob {
     deploy_id: String,
     tries: usize,
+    /// The host shows it as running, so only its end is news.
+    #[serde(default)]
+    shown: bool,
 }
+
+/// A deploy that waits for GitHub has no running job. If it is stopped or a newer one takes its
+/// place, nobody calls `tell`.
+const LOOK_AGAIN_MS: i64 = 60_000;
 
 /// Tells the Git host soon about the state that a deploy has by then. If that does not work, the
 /// deploy goes on without it.
@@ -53,22 +61,45 @@ async fn later(engine: &Engine, service_id: &str, deploy_id: &str) -> Result<()>
         return Ok(());
     }
     let Ok(found) = Found::find_active(db, service_id).await else { return Ok(()) };
-    let job = ReportJob { deploy_id: deploy_id.to_owned(), tries: 0 };
-    save(engine, &found.service.server_id, &job, 0).await
+    let report = ReportJob { deploy_id: deploy_id.to_owned(), tries: 0, shown: false };
+    let tx = engine.cx.db.begin_write().await?;
+    queue::cancel_waiting(&tx, &group_of(deploy_id)).await?;
+    save(engine, tx, &found.service.server_id, &report, 0).await
 }
 
-async fn save(engine: &Engine, server_id: &str, report: &ReportJob, wait_ms: i64) -> Result<()> {
+/// Jobs of one group run one after another, so the last state is also the last one to arrive.
+fn group_of(deploy_id: &str) -> String {
+    format!("{HANDLER}:{deploy_id}")
+}
+
+/// Unless `tell` was called meanwhile. Its job knows more and must not wait.
+async fn again(engine: &Engine, server_id: &str, report: &ReportJob, wait_ms: i64) -> Result<()> {
+    let tx = engine.cx.db.begin_write().await?;
+    let waiting = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.eq(group_of(&report.deploy_id)))
+        .filter(jobs::Column::State.eq(JobState::Waiting))
+        .count(&*tx)
+        .await?;
+    if waiting > 0 {
+        return Ok(());
+    }
+    save(engine, tx, server_id, report, wait_ms).await
+}
+
+async fn save(
+    engine: &Engine,
+    tx: WriteTx,
+    server_id: &str,
+    report: &ReportJob,
+    wait_ms: i64,
+) -> Result<()> {
     let mut payload = serde_json::to_value(report).internal()?;
     payload["handler"] = json!(HANDLER);
-    // Jobs of one group run one after another, so the last state is also the last one to arrive.
-    let group = format!("{HANDLER}:{}", report.deploy_id);
-    let tx = engine.cx.db.begin_write().await?;
-    queue::cancel_waiting(&tx, &group).await?;
     let job = NewJob {
         kind: JobKind::Check,
         payload,
         server_id: server_id.to_owned(),
-        group_key: Some(group),
+        group_key: Some(group_of(&report.deploy_id)),
         run_at_ms: engine.cx.clock.now_ms() + wait_ms,
     };
     queue::enqueue(&tx, job).await?;
@@ -95,6 +126,10 @@ async fn report(engine: &Engine, job: Job) -> Result<()> {
         DeployState::Canceled => (CommitState::Failed, "The deploy was canceled"),
         _ => (CommitState::Pending, "Deploying"),
     };
+    let runs = matches!(state, CommitState::Pending);
+    if runs && job.shown {
+        return again(engine, &found.service.server_id, &job, LOOK_AGAIN_MS).await;
+    }
     let (service, place) = (&found.service.name, &found.place);
     let status = CommitStatus {
         repo,
@@ -111,12 +146,18 @@ async fn report(engine: &Engine, job: Job) -> Result<()> {
     };
     let told =
         async { host(engine, &place.project.team_id, &connection).await?.report(&status).await };
-    let Err(error) = told.await else { return Ok(()) };
+    let Err(error) = told.await else {
+        if !runs {
+            return Ok(());
+        }
+        let look = ReportJob { tries: 0, shown: true, ..job };
+        return again(engine, &found.service.server_id, &look, LOOK_AGAIN_MS).await;
+    };
     let Some(wait) = AGAIN_MS.get(job.tries) else {
         // Such as a token that may only read.
         tracing::warn!("the Git host does not show the state of {}: {error}", deploy.id);
         return Ok(());
     };
-    let again = ReportJob { tries: job.tries + 1, ..job };
-    save(engine, &found.service.server_id, &again, *wait).await
+    let next = ReportJob { tries: job.tries + 1, ..job };
+    again(engine, &found.service.server_id, &next, *wait).await
 }

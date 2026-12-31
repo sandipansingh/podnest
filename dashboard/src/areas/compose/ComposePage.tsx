@@ -1,4 +1,4 @@
-import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
+import { Link, useParams } from '@tanstack/react-router'
 import { Rocket } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useCan } from '../../api/access'
@@ -7,14 +7,13 @@ import type { ComposeService, Deploy, Project, Service } from '../../api/schema'
 import { Button, buttonLook, Empty, Load, Problem, Screen } from '../../ui'
 import { Section } from '../../ui/Card'
 import { Confirm } from '../../ui/changes'
-import { Select } from '../../ui/fields'
 import { useNow } from '../../ui/now'
 import { Status } from '../../ui/Status'
 import { type Column, Table } from '../../ui/Table'
 import { Tile } from '../../ui/Tile'
 import { useStartDeploy } from '../deploys/parts'
 import { ago, isRunning, lasted, statusOf, summaryOf } from '../deploys/words'
-import { LiveLog } from '../logs/LiveLog'
+import { PartLogs } from '../logs/PartLogs'
 import { useRefresh } from '../projects/data'
 import { sourceName } from '../projects/source'
 import { appTabs, TabLinks, Trail } from '../projects/tabs'
@@ -135,7 +134,11 @@ function Page({ service, project }: { service: Service; project: Project }) {
         {tab === undefined ? (
           <Load query={parts}>{() => <Overview {...props} />}</Load>
         ) : tab === 'logs' ? (
-          <Load query={parts}>{({ items }) => <Logs service={service} parts={items} />}</Load>
+          <Load query={parts}>
+            {({ items }) => (
+              <PartLogs service={service} parts={items} to={`/compose/${service.id}/logs`} />
+            )}
+          </Load>
         ) : tab === 'settings' ? (
           <Settings service={service} project={project} />
         ) : other ? (
@@ -314,42 +317,6 @@ function Newest({ deploy }: { deploy: Deploy }) {
 }
 
 /** One log at a time, because each service writes its own. */
-function Logs({ service, parts }: { service: Service; parts: ComposeService[] }) {
-  const { service: asked } = useSearch({ strict: false }) as { service?: unknown }
-  const navigate = useNavigate()
-  if (parts.length === 0) return <Empty>There is no log before the first deploy.</Empty>
-  // The website is what people look for first.
-  const usual = parts.find(({ url }) => url) ?? parts[0]!
-  const chosen = parts.find(({ name }) => name === asked) ?? usual
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="self-start">
-        <Select
-          label="Service"
-          value={chosen.name}
-          onChange={(event) =>
-            navigate({
-              to: `/compose/${service.id}/logs`,
-              search: { service: event.target.value } as never,
-              replace: true,
-            })
-          }
-        >
-          {parts.map(({ name }) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </Select>
-      </div>
-      <LiveLog
-        of={{ service: service.id, part: chosen.name }}
-        name={`${service.slug}-${chosen.name}`}
-      />
-    </div>
-  )
-}
-
 /** Stop, start and restart without a new version. */
 function Power(props: Props) {
   const { service } = props

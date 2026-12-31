@@ -13,11 +13,16 @@ const STATES: Record<DeployState, { word: string; look: Look }> = {
   canceled: { word: 'Stopped', look: 'asleep' },
 }
 
+/** Podnest went back to the version before by itself. The server tells it only in the reason. */
+const wasUndone = ({ reason }: Deploy) => reason?.includes('So Podnest went back to') ?? false
+
 export const statusOf = (deploy: Deploy): { word: string; look: Look } =>
   deploy.live
     ? { word: 'Live', look: 'live' }
     : deploy.state === 'ready' && deploy.live_at
-      ? { word: 'Replaced', look: 'asleep' }
+      ? wasUndone(deploy)
+        ? { word: 'Undone', look: 'failed' }
+        : { word: 'Replaced', look: 'asleep' }
       : STATES[deploy.state]
 
 export const isRunning = ({ state }: Deploy) =>
@@ -68,9 +73,15 @@ const FAILED: Partial<Record<DeployState, string>> = {
   checking: 'It did not answer',
 }
 
-/** The step at which it failed, in words. */
-export const failedWhere = ({ state, failed_step }: Deploy) =>
-  state === 'failed' ? ((failed_step && FAILED[failed_step]) ?? 'This deploy failed') : undefined
+/** What went wrong, in a few words: the step at which it failed, or errors once it was live. */
+export function troubleOf(deploy: Deploy): string | undefined {
+  const { state, failed_step, live, live_at } = deploy
+  if (state === 'failed') return (failed_step && FAILED[failed_step]) ?? 'This deploy failed'
+  if (state !== 'ready' || !live_at || !deploy.reason) return undefined
+  if (!live) return 'Visitors got errors'
+  // Somebody chose a version that was undone before.
+  return wasUndone(deploy) ? undefined : 'Visitors get errors'
+}
 
 const STARTERS: Record<Deploy['trigger'], string> = {
   push: 'A push',

@@ -6,6 +6,7 @@
 mod bin;
 mod definition;
 mod install;
+mod registries;
 mod render;
 mod settings;
 mod stack;
@@ -16,6 +17,7 @@ mod update;
 pub use bin::{DeleteTemplateService, RenameTemplateService, RestoreTemplateService};
 pub use definition::{Definition, File, Make, Origin, Variable, WebPort};
 pub use install::{InstallTemplate, Installed, START, is_busy};
+pub use registries::ChangeTemplateRegistries;
 pub use render::{Fill, Rendered, Values};
 pub use settings::{TemplateSettings, UpdateMark};
 pub use stack::check;
