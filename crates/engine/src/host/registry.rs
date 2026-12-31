@@ -10,9 +10,9 @@ use tokio::net::lookup_host;
 /// Refuses an image whose registry is on this server or, for other teams than the first, in a
 /// private network.
 ///
-/// Docker looks the name up again by itself, and follows where the registry sends it. So this stops
-/// a wrong address, but not somebody with a registry and a DNS server of their own. That is why
-/// other teams never see what the other side answered, see `without_answer`.
+/// Known limit: Docker looks the name up again by itself, and follows where the registry sends it,
+/// also to sign in. A registry that wants to do harm can use that, and can learn part of what
+/// answers inside. `without_answer` keeps such answers out of what other teams are told, no more.
 pub async fn check(image: &str, reach: Reach) -> Result<()> {
     let Some((host, port)) = registry_of(image) else { return Ok(()) };
     let refuse = |why: &str| Err(Error::invalid("image", format!("The image \"{image}\" {why}")));
