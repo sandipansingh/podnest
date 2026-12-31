@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "2026.11.1",
+  "checked_at": "2026-12-30T23:28:43.689Z",
+  "seconds": 0,
+  "reason": "not tested: it needs host_path, privileged"
+}
