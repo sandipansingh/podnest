@@ -254,6 +254,13 @@
       },
       "Assistant": {
         "properties": {
+          "connection_id": {
+            "description": "The connection whose key it uses. If it is off and this is filled, it stopped, because that\nconnection is gone or has another address.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "model": {
             "type": [
               "string",
@@ -5130,8 +5137,19 @@
       "NewAssistant": {
         "additionalProperties": false,
         "properties": {
+          "connection_id": {
+            "description": "A saved connection to an AI provider, which has the address and the key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "key": {
-            "type": "string"
+            "description": "Leave it out with `connection_id`.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "model": {
             "description": "As the provider writes it.",
@@ -5141,15 +5159,16 @@
             "type": "string"
           },
           "url": {
-            "description": "Where the provider takes \"chat completions\" as OpenAI does, such as\n`https://api.example.com/v1`.",
-            "type": "string"
+            "description": "Where the provider takes \"chat completions\" as OpenAI does, such as\n`https://api.example.com/v1`. Leave it out with `connection_id`.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "team_id",
-          "url",
-          "model",
-          "key"
+          "model"
         ],
         "type": "object"
       },
@@ -12930,6 +12949,37 @@
         "summary": "Ask the AI assistant",
         "x-podnest-action": "assistant.ask",
         "x-podnest-permission": "assistant.use"
+      }
+    },
+    "/assistant/models": {
+      "get": {
+        "description": "It costs nothing. Some of them may not be able to use tools, because not every provider says so.",
+        "operationId": "list_assistant_models",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Models that the AI assistant could use through a connection, asked from the provider itself"
       }
     },
     "/audit-events": {
