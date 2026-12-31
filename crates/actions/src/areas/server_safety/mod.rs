@@ -45,9 +45,9 @@ pub const PERMISSION: &str = "servers.protect";
 /// How long a change that could lock people out waits to be kept.
 pub const KEEP_WITHIN_MINUTES: u32 = 10;
 const MOST_PORTS: usize = 100;
-/// Said before every change to the server Podnest runs on. `engine` has no rights there, only Docker.
+/// Said before every look and change on the server Podnest runs on. `engine` has no rights there, only Docker.
 const OWN_SERVER: &str = "This is the server Podnest runs on. Podnest starts a small container with \
-                          full rights over it, only for this change.";
+                          full rights over it, only for this one task.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -174,7 +174,10 @@ impl Action for LookAtServer {
     }
 
     async fn preview(&self, _tx: &WriteTx) -> Result<Change> {
-        Ok(Change { after: json!({ "new_versions": self.refresh }), ..Default::default() })
+        let own = self.server_id == LOCAL_SERVER;
+        let warnings = own.then(|| OWN_SERVER.to_owned()).into_iter().collect();
+        let after = json!({ "new_versions": self.refresh });
+        Ok(Change { after, warnings, ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<((), Undo)> {
