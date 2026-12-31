@@ -1,5 +1,8 @@
 //! What `web` tells `engine` after a push. The deploy itself is the action `deploys.create`.
 
+#[cfg(test)]
+mod tests;
+
 use podnest_core::{OrInternal, Result};
 use podnest_db::{
     WriteTx,
@@ -39,6 +42,10 @@ pub struct Pushed {
     pub message: Option<String>,
 }
 
+/// These tell about all branches of a push in one message, but `read_hook` gives only the first. So
+/// Podnest also looks at the services that follow another branch.
+const SEVERAL_BRANCHES: [&str; 2] = ["azure_devops", "bitbucket"];
+
 /// Saves a job for every service that the push is for, and says how many there are. Wake `engine`
 /// afterwards. `actor` is only for the history.
 pub async fn received(
@@ -55,40 +62,47 @@ pub async fn received(
             .add(sources::Column::ConnectionId.is_null());
         wanted = wanted.add(open);
     }
+    let several = SEVERAL_BRANCHES.contains(&&*connection.provider);
     let mut services = Vec::new();
     for source in sources::Entity::find().filter(wanted).all(cx.db.read()).await? {
         // The hosts do not care about upper and lower case in names.
         let same = source.repo.is_some_and(|repo| repo.eq_ignore_ascii_case(&pushed.repo));
         // Without a branch it is the main one, which only `engine` can find out.
-        let follows = source.branch.is_none_or(|branch| branch == pushed.branch);
-        if !same || !follows || source.tag_pattern.is_some() {
+        let follows = source.branch.as_ref().is_none_or(|branch| *branch == pushed.branch);
+        if !same || !(follows || several) || source.tag_pattern.is_some() {
             continue;
         }
         let Ok(found) = Found::find_active(cx.db.read(), &source.service_id).await else {
             continue;
         };
         if found.place.project.team_id == connection.team_id {
-            services.push(found);
+            services.push((found, source.branch, follows));
         }
     }
     if services.is_empty() {
         return Ok(0);
     }
     let tx = cx.db.begin_write().await?;
-    for found in &services {
+    for (found, branch, follows) in &services {
+        let (service_id, server_id) = (found.service.id.clone(), &found.service.server_id);
+        if !follows {
+            let look = PushJob { service_id, branch: branch.clone(), ..Default::default() };
+            enqueue(&tx, server_id, &look, cx.clock.now_ms()).await?;
+            continue;
+        }
         let after = json!({
             "repo": pushed.repo, "branch": pushed.branch, "commit": pushed.commit,
         });
         let change = Change { after, ..Default::default() };
         record(&tx, actor, "git.push", &found.target(), &change).await?;
         let push = PushJob {
-            service_id: found.service.id.clone(),
+            service_id,
             branch: Some(pushed.branch.clone()),
             commit: Some(pushed.commit.clone()),
             message: pushed.message.as_deref().and_then(first_line),
             tries: 0,
         };
-        enqueue(&tx, &found.service.server_id, &push, cx.clock.now_ms()).await?;
+        enqueue(&tx, server_id, &push, cx.clock.now_ms()).await?;
     }
     tx.commit().await?;
     Ok(services.len())
@@ -99,8 +113,8 @@ fn first_line(message: &str) -> Option<String> {
     (!line.is_empty()).then(|| line.chars().take(500).collect())
 }
 
-/// Saves the job. One that waits for the same branch does the same work, so only one stays: the
-/// message of a real push replaces it, and a repeated look gives way to it.
+/// Saves the job. Of those for the same branch only one waits. A new push replaces it. A repeated
+/// one gives way to another push, and a look without a push gives way to everything.
 pub async fn enqueue(tx: &WriteTx, server_id: &str, push: &PushJob, run_at_ms: i64) -> Result<()> {
     let branch = push.branch.as_deref().unwrap_or_default();
     let group = format!("{HANDLER}:{}:{branch}", push.service_id);
@@ -108,7 +122,8 @@ pub async fn enqueue(tx: &WriteTx, server_id: &str, push: &PushJob, run_at_ms: i
         let waits = jobs::Entity::find()
             .filter(jobs::Column::GroupKey.eq(&group))
             .filter(jobs::Column::State.eq(JobState::Waiting));
-        if waits.one(&**tx).await?.is_some() {
+        let waits = waits.one(&**tx).await?;
+        if waits.is_some_and(|job| push.commit.is_none() || !job.payload.0["commit"].is_null()) {
             return Ok(());
         }
     }

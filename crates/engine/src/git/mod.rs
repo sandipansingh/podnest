@@ -25,7 +25,7 @@ use podnest_integrations::git::GitHost;
 
 use crate::{
     Engine,
-    build::{Commit, newest},
+    build::{Commit, is_on, newest},
     deploy::source::address,
     work::{Every, Handler},
 };
@@ -66,21 +66,32 @@ async fn pushed(engine: &Engine, job: Job) -> Result<()> {
     if source.branch.as_ref().zip(push.branch.as_ref()).is_some_and(|(own, other)| own != other) {
         return Ok(());
     }
-    let newest =
-        async { newest(&address(engine, &found, &source).await?, source.branch.as_deref()).await };
-    match newest.await {
-        Ok(newest) => {
+    let history = History::read(engine, &push.service_id).await?;
+    let look = async {
+        let (url, branch) = (address(engine, &found, &source).await?, source.branch.as_deref());
+        let newest = newest(&url, branch).await?;
+        let is_new = if !history.has(&newest.id) {
+            // Without a push that Podnest knows of, it does not start with a service by itself.
+            push.commit.is_some() || history.any()
+        } else {
+            match history.last() {
+                // It came back, such as after a forced push. If a person deployed an older commit
+                // that is still on the branch, they chose it, and a repeated message changes
+                // nothing about that.
+                Some((last, trigger)) if push.commit.is_some() && *last != newest.id => {
+                    *trigger == DeployTrigger::Push || !is_on(&url, branch, last).await?
+                }
+                _ => false,
+            }
+        };
+        Ok((newest, is_new))
+    };
+    match look.await {
+        Ok((newest, is_new)) => {
             // Without a branch of its own, the service follows the repository's main branch.
             if push.branch.as_ref().is_some_and(|branch| *branch != newest.branch) {
                 return Ok(());
             }
-            let history = History::read(engine, &push.service_id).await?;
-            let is_new = match &push.commit {
-                Some(_) => !history.is_last(&newest.id),
-                // Nobody pushed as far as Podnest knows, so an older version was maybe chosen by
-                // a person. Only something never seen before may replace it.
-                None => history.any() && !history.has(&newest.id),
-            };
             if is_new {
                 return deploy(engine, &push, &newest).await;
             }
@@ -95,7 +106,7 @@ async fn pushed(engine: &Engine, job: Job) -> Result<()> {
             if again(engine, &found, push.clone()).await? {
                 return Ok(());
             }
-            if History::read(engine, &push.service_id).await?.has(&commit) {
+            if history.has(&commit) {
                 return Ok(());
             }
             // A deploy that fails is where people look for the reason.
@@ -145,11 +156,8 @@ impl History {
         self.0.iter().any(|(one, _)| one == commit)
     }
 
-    /// Whether the last deploy, or the last one from a push, was this commit. After that, a person
-    /// may have deployed an older one, which a message that arrives twice must not replace.
-    fn is_last(&self, commit: &str) -> bool {
-        let push = self.0.iter().find(|(_, trigger)| *trigger == DeployTrigger::Push);
-        self.0.first().into_iter().chain(push).any(|(one, _)| one == commit)
+    fn last(&self) -> Option<&(String, DeployTrigger)> {
+        self.0.first()
     }
 }
 
