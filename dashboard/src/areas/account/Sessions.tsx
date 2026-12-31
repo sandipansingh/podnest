@@ -77,7 +77,7 @@ function End({ session }: { session: Session }) {
     <>
       <Problem error={end.error} />
       <Button
-        look="plain"
+        look="warn-soft"
         aria-label={`Sign out ${deviceOf(session.user_agent)}${ip ? ` at ${ip}` : ''}`}
         disabled={end.isPending}
         onClick={() => end.mutate({ params: { path: { id } } })}

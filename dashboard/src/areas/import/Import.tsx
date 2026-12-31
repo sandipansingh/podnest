@@ -123,7 +123,7 @@ function Reading({ source, teams }: { source: Source; teams: Teams }) {
                 Show what comes over
               </Button>
               {reading && (
-                <Button look="plain" onClick={() => reading.abort()}>
+                <Button look="warn-soft" onClick={() => reading.abort()}>
                   Stop
                 </Button>
               )}

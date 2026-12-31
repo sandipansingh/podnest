@@ -1,6 +1,7 @@
 /* The cabinet beside the sign-in form, with its pods, fans and shutters. See Cabinet.tsx. */
 .signed-out {
   --gap: 10px;
+  --field: #171717;
   background: radial-gradient(1100px 700px at 74% -8%, #232323, transparent 68%), #0d0d0d;
 }
 .cabinet {
@@ -183,10 +184,16 @@
     --gap: 7px;
   }
   .cabinet {
-    left: 12px;
-    right: 12px;
-    top: -14px;
+    /* It hangs from the top of the screen, and its place is as high as it is. */
+    position: relative;
+    top: 0;
     transform: none;
+    width: calc(100% - 24px);
+    max-width: 600px;
+    margin: -14px auto 0;
+    box-shadow:
+      0 0 0 1px #303030,
+      0 16px 40px -20px #000c;
     padding: 10px;
     border-radius: 20px;
   }
