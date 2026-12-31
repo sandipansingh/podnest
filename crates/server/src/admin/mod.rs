@@ -7,8 +7,11 @@ mod recover;
 use clap::Subcommand;
 use podnest_actions::{
     Action, Actor, Cx, LOCAL_SERVER, Outcome,
-    areas::{system::OwnDomains, tunnel::SwitchTunnelOff},
-    run,
+    areas::{
+        system::{OwnDomains, SignEverybodyOut, remember_dashboard},
+        tunnel::SwitchTunnelOff,
+    },
+    instance_team, run,
 };
 use podnest_core::{Config, Error, Result};
 use podnest_db::Db;
@@ -34,8 +37,20 @@ pub enum Command {
     /// Switch the Cloudflare Tunnel off. While a lost one is on, the server lets no visitor in,
     /// so nobody could do it in the dashboard.
     TunnelOff,
-    /// Fail if an app has a domain of its own that Podnest would take away from it with these ones.
-    CheckDomains { dashboard: String, apps: String },
+    /// Fail if an app has a domain of its own that Podnest would take away from it with these ones,
+    /// or if an app could get a name that the dashboard had.
+    CheckDomains {
+        /// They were in use before, and going back to them must work. `engine` gives no app the
+        /// dashboard's names anyway.
+        #[arg(long)]
+        back: bool,
+        dashboard: String,
+        apps: String,
+    },
+    /// Never give an app this earlier name of the dashboard.
+    RememberAddress { host: String },
+    /// End all sessions, after the dashboard moved to another address.
+    SignEverybodyOut,
     /// Print what brings Podnest back on another server. It opens every backup: keep it secret,
     /// and not on this server.
     RecoveryFile,
@@ -58,9 +73,20 @@ pub async fn main(config: &Config, command: Command) -> Result<()> {
         Command::ChangeEmail { old, new } => recover::change_email(&cx, &old, &new).await,
         Command::CopyDatabase => copy_database::run(config, &cx).await,
         Command::TunnelOff => tunnel_off(config, &cx).await,
-        Command::CheckDomains { dashboard, apps } => {
-            OwnDomains { dashboard, apps }.check_free(cx.db.read()).await
+        Command::CheckDomains { back, dashboard, apps } => {
+            let names = OwnDomains { dashboard, apps };
+            if back {
+                names.check_apps(cx.db.read()).await
+            } else {
+                names.check_free(cx.db.read()).await
+            }
         }
+        Command::RememberAddress { host } => remember_dashboard(&cx.db, &host).await,
+        Command::SignEverybodyOut => match instance_team(cx.db.read()).await {
+            // Nobody has an account yet.
+            Err(Error::Conflict { .. }) => Ok(()),
+            _ => change(&cx, SignEverybodyOut {}).await,
+        },
         Command::RecoveryFile => {
             print!("{}", backups::recovery_file(config, &cx).await?);
             Ok(())

@@ -42,7 +42,15 @@ inventory::submit! {
         name: ChangeOwnDomains::HANDLER,
         run: |engine, job, _| Box::pin(async move {
             let to: OwnDomains = serde_json::from_value(job.payload["to"].clone()).internal()?;
-            let result = ask_the_server(&engine, &to).await;
+            let from: OwnDomains = serde_json::from_value(job.payload["from"].clone()).internal()?;
+            let result = match in_use(&engine.config, &from) {
+                true => ask_the_server(&engine, &to).await,
+                // What the person read and agreed to was about others.
+                false => Err(Error::conflict(
+                    "Nothing was changed, because Podnest got other domains since this was asked \
+                     for. Ask again.",
+                )),
+            };
             if let Err(error) = &result {
                 // The dashboard reads how it went there, and not in the job.
                 say_failed(&engine, &to, &error.public_message());
@@ -101,6 +109,11 @@ impl Server<'_> {
 fn will_be_public(config: &Config) -> bool {
     let free = |name: &String| name.ends_with(".sslip.io");
     !config.tls_internal || config.dashboard_domain.as_ref().is_some_and(free)
+}
+
+fn in_use(config: &Config, names: &OwnDomains) -> bool {
+    config.dashboard_domain.as_ref() == Some(&names.dashboard)
+        && config.apps_domain.as_ref() == Some(&names.apps)
 }
 
 async fn ask_the_server(engine: &Engine, to: &OwnDomains) -> Result<()> {

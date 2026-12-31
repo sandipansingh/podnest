@@ -540,15 +540,20 @@ change_domain() {
   # The stand-in of engine does not tell Caddy, so the new address leads nowhere in the end.
   export PODNEST_CERTIFICATE_SECONDS=15
   sed -i 's/PODNEST_CERTIFICATE_SECONDS:-120/PODNEST_CERTIFICATE_SECONDS:-15/' /opt/podnest/podnest-admin # systemd does not see ours
+  rm -f /var/lib/podnest/data/asked
   ask_for_domains 'new.test\napps.new.test\n'
   check "goes back by itself if the new address does not answer" said '"state":"failed".*so the old domains are back'
+  check "without signing anybody out" no grep sign-everybody-out /var/lib/podnest/data/asked
   check "with the certificates' setting and the data" is "$(of_now)$(of_web)$(notes)" "$old$old"'["first"]'
   check "a hosted app still answers after that" app_answers
   curl -fsS --unix-socket /var/lib/podnest/run/caddy/admin.sock -X POST -H 'Content-Type: application/json' http://localhost/config/apps/http/servers/podnest/routes \
     -d '{"match":[{"host":["new.test"]}],"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"podnest-web.podnest:3000"}]}]}'
+  rm -f /var/lib/podnest/data/asked
   ask_for_domains 'new.test\napps.new.test\n'
   check "moves when it does" said '"state":"done","version":"0\.2\.0","tried":"new.test".*https://new.test'
   check "really" is "$(of_now)$(of_web)" "$new$new"
+  check "keeps the old name from apps, then signs everybody out" is "$(cat /var/lib/podnest/data/asked)" "remember-address $domain
+sign-everybody-out"
   check "the answer is valid JSON" bash -c "docker exec -i podnest-web python3 -m json.tool <$work/out"
   check "goes back on the server" admin change-domain --back --yes
   # With a tunnel, Caddy listens on no port for HTTPS, and nothing on this server can ask for the new address.

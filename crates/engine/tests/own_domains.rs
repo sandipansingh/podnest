@@ -3,14 +3,20 @@
 
 mod world;
 
-use podnest_actions::areas::system::{ChangeOwnDomains, OwnDomains};
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::system::{ChangeOwnDomains, OwnDomains, remember_dashboard},
+};
 use podnest_db::{
     entities::{jobs, users},
     kinds::JobState,
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, QueryOrder},
     values::Sealed,
 };
-use podnest_engine::domains::{Dns, Outside, own::check};
+use podnest_engine::{
+    domains::{Dns, Outside, own::check},
+    sites,
+};
 use serde_json::Value;
 use world::{Names, World, run};
 
@@ -38,7 +44,11 @@ fn file(world: &World, name: &str) -> Option<String> {
 
 /// The whole way: the action, the job, and what the server and `web` find.
 async fn change(world: &World) -> (JobState, Option<String>) {
-    let from = OwnDomains::read("deploy.test", "apps.test").unwrap();
+    change_from(world, "deploy.test").await
+}
+
+async fn change_from(world: &World, dashboard: &str) -> (JobState, Option<String>) {
+    let from = OwnDomains::read(dashboard, "apps.test").unwrap();
     world.act(ChangeOwnDomains { to: wanted(), from }).await;
     world.finish().await;
     let job = jobs::Entity::find().order_by_desc(jobs::Column::Id);
@@ -88,8 +98,41 @@ fn names_are_checked_and_then_the_server_is_asked() {
         assert!(found[1].problem.as_deref().unwrap().contains("198.51.100.9"), "{found:?}");
 
         names.leads("podnest-check.apps.new.test", &[SERVER]);
+        // Asked for before another change, and approved after it.
+        let (state, error) = change_from(&world, "before.test").await;
+        assert_eq!(state, JobState::Failed);
+        assert!(error.unwrap().contains("Ask again"));
+        assert_eq!(file(&world, "domains-request"), None);
         assert_eq!(change(&world).await, (JobState::Done, None));
         assert_eq!(file(&world, "domains-request").unwrap(), "panel.new.test\napps.new.test\n");
         assert_eq!(file(&world, ".domains-request"), None);
+    });
+}
+
+#[test]
+fn no_app_answers_at_an_earlier_name_of_the_dashboard() {
+    run(async {
+        let (world, _names) = world().await;
+        let app = world.app("panel").await;
+        app.push_text("panel");
+        app.deploy().await;
+        app.domain("own.test").await;
+        app.domain("former.test").await;
+        let hosts = async || {
+            let sites = sites::of(&world.engine, LOCAL_SERVER).await.unwrap();
+            sites.into_iter().map(|site| site.host).collect::<Vec<_>>()
+        };
+        for host in ["own.test", "former.test", "panel.apps.test", "deploy.test"] {
+            assert!(hosts().await.contains(&host.to_owned()), "{host}");
+        }
+        for host in ["former.test", "panel.apps.test", "deploy.test"] {
+            remember_dashboard(&world.cx.db, host).await.unwrap();
+        }
+        let hosts = hosts().await;
+        assert!(hosts.contains(&"own.test".to_owned()), "{hosts:?}");
+        assert!(hosts.contains(&"deploy.test".to_owned()), "{hosts:?}");
+        for host in ["former.test", "panel.apps.test"] {
+            assert!(!hosts.contains(&host.to_owned()), "{host} is in {hosts:?}");
+        }
     });
 }

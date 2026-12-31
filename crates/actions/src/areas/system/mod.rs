@@ -11,7 +11,9 @@ use podnest_db::sea_orm::ConnectionTrait;
 use crate::{Target, instance_team};
 
 pub use copy::DatabaseCopied;
-pub use domains::{ChangeOwnDomains, OwnDomains};
+pub use domains::{
+    ChangeOwnDomains, OwnDomains, SignEverybodyOut, dashboard_names, remember_dashboard,
+};
 pub use recover::{ChangeEmail, ResetPassword, ResetTwoFactor};
 pub use update::UpdatePodnest;
 

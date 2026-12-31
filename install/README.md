@@ -49,7 +49,9 @@ Podnest back on a new server. `restore-server FILE` does the same on a new insta
 `change-domain` gives Podnest other domains. It keeps the old ones in `/opt/podnest/domains-before`, and
 `change-domain --back` uses them again. It refuses names that an app has as its own domain. If Podnest does not
 start with the new ones, it goes back by itself. With `--or-go-back` it also does so if the dashboard does not
-answer at its new address in the end.
+answer at its new address in the end. If the server loses power before that, nothing goes back by itself: run
+`change-domain --back`. After a move, everybody has to sign in again, and no app can ever get the dashboard's old
+name, because browsers and programs may still send their sign-ins there.
 
 `PODNEST_HTTP3=on` in `/opt/podnest/.env`, and then `podnest-admin start`, offers HTTP/3 to visitors. It is off
 because many providers let only TCP through to port 443, and browsers would try UDP for 30 days.
@@ -123,7 +125,10 @@ The scripts depend on this. Change both sides together.
   unless everything arrived.
 - `admin recovery-file` prints the recovery file. `admin restore-server` reads one from standard input while
   `web` and `engine` are stopped. It refuses an install that is set up, and changes nothing when it fails.
-- `admin check-domains DASHBOARD APPS` fails if an app has a domain of its own that would clash with these.
+- `admin check-domains [--back] DASHBOARD APPS` fails if an app has a domain of its own that would clash with
+  these. Without `--back`, also if an app could get a name that the dashboard had.
+- `admin remember-address NAME` keeps an earlier name of the dashboard away from apps. `admin sign-everybody-out`
+  ends all sessions.
 - `web`, `engine` and Caddy run as one ordinary user, 10001, whatever the image says. The key and the
   sockets are open to that user only, so they need the same one. Only `engine` is in Docker's group, which
   is as powerful as root. It has no other rights: work that needs root on the server runs in a container.

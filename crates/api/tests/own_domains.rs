@@ -7,9 +7,12 @@ use common::Web;
 use podnest_actions::{
     Actor, ActorKind, Outcome,
     areas::{
+        domains::CreateDomain,
         projects::CreateProject,
         services::CreateService,
-        system::{ChangeOwnDomains, OwnDomains},
+        system::{
+            ChangeOwnDomains, OwnDomains, SignEverybodyOut, dashboard_names, remember_dashboard,
+        },
     },
     run,
     testing::Team,
@@ -230,9 +233,16 @@ async fn it_says_what_stops_and_locks_nobody_out() {
             json!({ "dashboard_domain": "deploy.example.com", "apps_domain": "apps.example.net" });
         assert_eq!(plan(apps).await.is(200)["change"]["warnings"], json!([]));
 
+        // Another Owner's password does not let this person in at the new address.
         set_password(&web, &team.owner.id, None).await;
         let refused = web.call(&owner, CHANGE, new()).await.fails(409, "conflict");
-        assert!(refused.contains("has a password"), "{refused}");
+        assert!(refused.contains("Set a password in your account"), "{refused}");
+        let key = ChangeOwnDomains {
+            to: OwnDomains::read("panel.example.net", "apps.example.net").unwrap(),
+            from: OwnDomains::read("deploy.example.com", "apps.example.com").unwrap(),
+        };
+        let refused = run(&web.cx, &team.owner, key).await.unwrap_err();
+        assert!(refused.public_message().contains("has a password"), "{refused}");
     })
     .await;
 }
@@ -307,6 +317,83 @@ async fn engine_looks_whether_the_names_lead_here() {
         let wrong = "GET /system/domains/check?dashboard_domain=x&apps_domain=apps.example.net";
         web.call(&owner, wrong, Value::Null).await.fails(400, "invalid");
         assert_eq!(count_jobs(&web).await, 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn no_app_gets_an_earlier_name_of_the_dashboard() {
+    both(|db| async move {
+        let (web, team) = install(db).await;
+        let owner = web.session(&team.owner).await;
+        // As `web` does when it starts, here before and after a move.
+        for name in ["Panel.Old.example", "panel.old.example", "deploy.example.com"] {
+            remember_dashboard(&web.cx.db, name).await.unwrap();
+        }
+        let mut names = dashboard_names(web.cx.db.read()).await.unwrap();
+        names.sort();
+        assert_eq!(names, ["deploy.example.com", "panel.old.example"]);
+
+        run(&web.cx, &team.owner, CreateProject::new(&team.id, "Shop")).await.unwrap();
+        let db = web.cx.db.read();
+        let environment = environments::Entity::find().one(db).await.unwrap().unwrap();
+        let app = CreateService::new(environment.id, ServiceKind::App, "Shop");
+        run(&web.cx, &team.owner, app).await.unwrap();
+        let app = services::Entity::find().one(db).await.unwrap().unwrap();
+        let route = format!("POST /services/{}/domains", app.id);
+        let refused = web.call(&owner, &route, json!({ "host": "Panel.old.example" })).await;
+        assert!(refused.fails(400, "invalid").contains("address of the dashboard"));
+        // Imports and undoing use the action itself.
+        for host in ["panel.old.example", "deploy.example.com"] {
+            let direct = run(&web.cx, &team.owner, CreateDomain::new(&app.id, host)).await;
+            assert_eq!(direct.unwrap_err().code(), "invalid", "{host}");
+        }
+        run(&web.cx, &team.owner, CreateDomain::new(&app.id, "shop.old.example")).await.unwrap();
+        run(&web.cx, &team.owner, CreateDomain::new(&app.id, "x.panel.old.example")).await.unwrap();
+
+        // An app named "panel" would get it below this one.
+        for apps in ["old.example", "panel.old.example", "example.com"] {
+            let body = json!({ "dashboard_domain": "new.example.net", "apps_domain": apps });
+            let answer = web.call(&owner, CHANGE, body).await.is(400);
+            assert_eq!(answer["error"]["field"], "apps_domain", "{apps}: {answer}");
+        }
+        // The dashboard itself may go back.
+        let back =
+            json!({ "dashboard_domain": "panel.old.example", "apps_domain": "apps.example.com" });
+        web.call(&owner, CHANGE, back).await.is(200);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_move_ends_all_sessions() {
+    both(|db| async move {
+        let (web, team) = install(db).await;
+        let owner = web.session(&team.owner).await;
+        let member = web.session(&team.member).await;
+        web.call(&owner, "GET /me", Value::Null).await.is(200);
+        run(&web.cx, &Actor::system("terminal"), SignEverybodyOut {}).await.unwrap();
+        for person in [&owner, &member] {
+            web.call(person, "GET /me", Value::Null).await.fails(401, "signed_out");
+        }
+        let refused = run(&web.cx, &team.member, SignEverybodyOut {}).await;
+        assert_eq!(refused.unwrap_err().code(), "forbidden");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_an_owner_sees_which_apps_stood_in_the_way() {
+    both(|db| async move {
+        let (web, team) = install(db).await;
+        let status = json!({ "state": "failed", "tried": "a.example", "message": "Apps use b.example.", "at": 1 });
+        std::fs::write(web.folder.path().join("domains-status.json"), status.to_string()).unwrap();
+        for (person, sees) in [(&team.owner, true), (&team.admin, false)] {
+            let person = web.session(person).await;
+            let read = web.call(&person, "GET /system/domains", Value::Null).await.is(200);
+            assert_eq!(read["change"]["state"], "failed");
+            assert_eq!(read.to_string().contains("b.example"), sees, "{read}");
+        }
     })
     .await;
 }

@@ -11,6 +11,7 @@ units=/etc/systemd/system
 request=$data/run/engine/update-request # written by engine, when someone presses "Update"
 answer=$data/run/engine/update-status.json # our answer to it
 domains_request=$data/run/engine/domains-request # the same two files, for other domains
+saved=$app/domains-before # the domains that "change-domain --back" uses again
 domains_answer=$data/run/engine/domains-status.json
 version_pattern='^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*$'
 swapfile=/swapfile.podnest
@@ -140,7 +141,10 @@ start() {
   # Before any app starts, because these rules keep apps out of the server's private network.
   install -D -m 755 "$app/files/podnest-firewall" "$firewall"
   "$firewall" find-old || fail "The firewall rules that keep apps out of this server's private network could not be set. Podnest needs iptables, which comes with Docker."
-  rm -f "$domains_request" # one that nothing on this server took must not start weeks later
+  if [ -e "$domains_request" ] || [ -L "$domains_request" ]; then # nothing here took it, and it must not start weeks later
+    rm -rf "$domains_request"
+    report "$domains_answer" "" failed "The server did not take the request in time. Nothing was changed. Ask again."
+  fi
   if [ -d /run/systemd/system ]; then
     cp "$app"/files/podnest-*.service "$app"/files/podnest-*.path "$app"/files/podnest-*.timer "$units/"
     systemctl daemon-reload
@@ -154,7 +158,12 @@ start() {
   fi
   compose --progress quiet up -d --no-recreate caddy
   compose --progress quiet up -d --no-deps web engine
-  wait_until_healthy
+  wait_until_healthy || return 1
+  # Its database may be older than the last change of the domains. No app may get the dashboard's old name.
+  if [ -s "$saved" ]; then
+    pass_on remember-address "$(sed -n 's/^PODNEST_DASHBOARD_DOMAIN=//p' "$saved")" </dev/null >/dev/null ||
+      say "Warning: Podnest could not note the dashboard's old domain. Do not give it to an app."
+  fi
 }
 
 answers() { curl -fsS -m 3 -o /dev/null "$@" 2>/dev/null; }
@@ -205,7 +214,7 @@ make_copy() { # name. web and engine must be stopped
 put_copy_back() { # name
   local dir=$copies/$1
   [ -s "$dir/version" ] || fail "The copy $dir is not complete."
-  rm -f "$domains_request" # an older version may not know it
+  rm -rf "$domains_request" # an older version may not know it
   compose stop -t 30 web engine >/dev/null 2>&1 || true
   if [ -e "$dir/podnest.dump" ]; then
     use_database postgres
@@ -414,7 +423,7 @@ requested_domains() {
   [ -e "$domains_request" ] || [ -L "$domains_request" ] || return 0
   # Never through a link, and at most two names long.
   if [ -f "$domains_request" ] && [ ! -L "$domains_request" ]; then
-    text=$(head -c 500 "$domains_request" | tr -d '\000') || text=
+    text=$(timeout 5 head -c 500 "$domains_request" | tr -d '\000') || text=
   fi
   rm -rf "$domains_request"
   { read -r domain; read -r apps; } <<<"$text" || true
@@ -554,12 +563,12 @@ get_certificates() { # tls, names...
 }
 
 change_domain() {
-  local domain apps tls new_tls='' before wanted name names site until saved=$app/domains-before skip=0 tunnel=0 or_back=0 last=''
+  local domain apps tls new_tls='' before wanted name names site until check=() skip=0 tunnel=0 or_back=0 last=''
   before=$(domains_of_now)
   domain=$(setting PODNEST_DASHBOARD_DOMAIN) apps=$(setting PODNEST_APPS_DOMAIN) tls=$(setting PODNEST_TLS)
   if [ "${1:-}" = --back ]; then
     [ $# = 1 ] || fail "--back takes no other options."
-    skip=1 # whatever is wrong with the new ones, going back must work
+    check=(--back) skip=1 # whatever is wrong with the new ones, going back must work
     [ -s "$saved" ] || fail "The domains were not changed before."
     domain=$(sed -n 's/^PODNEST_DASHBOARD_DOMAIN=//p' "$saved") apps=$(sed -n 's/^PODNEST_APPS_DOMAIN=//p' "$saved")
     tls=$(sed -n 's/^PODNEST_TLS=//p' "$saved")
@@ -596,7 +605,7 @@ change_domain() {
     return 0
   fi
   recover quiet
-  pass_on check-domains "$domain" "$apps" </dev/null || fail "Nothing was changed."
+  pass_on check-domains "${check[@]}" "$domain" "$apps" </dev/null || fail "Nothing was changed."
 
   if behind_tunnel; then tunnel=1; fi
   name=$(setting PODNEST_APPS_DOMAIN) names=("$domain")
@@ -635,6 +644,7 @@ change_domain() {
     fail "The domains were not changed."
   fi
   if [ $tunnel = 1 ]; then # "start" has checked that Podnest runs, and the way in is not on this server
+    sign_everybody_out "$before"
     say "Podnest is now at https://$domain, through the tunnel. To use the old domains again: podnest-admin change-domain --back"
     return 0
   fi
@@ -655,7 +665,14 @@ change_domain() {
     fi
     sleep 2
   done
+  sign_everybody_out "$before"
   say "Podnest is now at https://$domain. To use the old domains again: podnest-admin change-domain --back"
+}
+
+# Browsers may still send their sessions to the old address of the dashboard. They count at the new one too.
+sign_everybody_out() { # the domains of before
+  ! grep -qx "PODNEST_DASHBOARD_DOMAIN=$(setting PODNEST_DASHBOARD_DOMAIN)" <<<"$1" || return 0
+  pass_on sign-everybody-out </dev/null >/dev/null || say "Warning: the sessions from the old address did not end."
 }
 
 back() {

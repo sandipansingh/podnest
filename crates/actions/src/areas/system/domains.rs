@@ -2,13 +2,18 @@
 //! apps.
 
 use async_trait::async_trait;
-use podnest_core::{Error, Result};
+use podnest_core::{Error, Result, new_id};
 use podnest_db::{
-    WriteTx,
-    entities::{connections, domains, jobs, members, passkeys, settings, sso_connections, users},
+    Db, WriteTx,
+    entities::{
+        connections, domains, jobs, members, passkeys, sessions, settings, sso_connections, users,
+    },
     kinds::{JobKind, JobState},
     queue::{self, NewJob},
-    sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter},
+    sea_orm::{
+        ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
+        sea_query::OnConflict,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -52,8 +57,26 @@ impl OwnDomains {
         Ok(Self { dashboard, apps })
     }
 
-    /// Fails if an app has a domain of its own that Podnest would take away from it.
+    /// Fails if these would take something away from an app, or give an app a name that the
+    /// dashboard had.
     pub async fn check_free(&self, db: &impl ConnectionTrait) -> Result<()> {
+        let below = format!(".{}", self.apps);
+        for host in dashboard_names(db).await? {
+            if host == self.apps || host.ends_with(&below) {
+                return Err(Error::invalid(
+                    "apps_domain",
+                    format!(
+                        "The dashboard is or was at {host}, so that name must never go to an app. \
+                         Choose an apps domain that is not {host} or above it."
+                    ),
+                ));
+            }
+        }
+        self.check_apps(db).await
+    }
+
+    /// Fails if an app has a domain of its own that Podnest would take away from it.
+    pub async fn check_apps(&self, db: &impl ConnectionTrait) -> Result<()> {
         let below = format!(".{}", self.apps);
         let mut taken: Vec<_> = domains::Entity::find()
             .all(db)
@@ -72,6 +95,64 @@ impl OwnDomains {
              choose other domains for Podnest.",
             taken.join(", ")
         )))
+    }
+}
+
+const NAME: &str = "system.dashboard_name:";
+
+/// Every name that the dashboard has or had. Their DNS records may still lead here, and browsers and
+/// programs still send what signs them in to the old ones. So no app may ever get one.
+pub async fn dashboard_names(db: &impl ConnectionTrait) -> Result<Vec<String>> {
+    let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(NAME));
+    let rows = rows.all(db).await?;
+    Ok(rows.iter().filter_map(|row| Some(row.key.strip_prefix(NAME)?.to_owned())).collect())
+}
+
+/// Adds a name to these. `web` does it with its own on each start, so that it does not matter who
+/// changed it, and how.
+pub async fn remember_dashboard(db: &Db, host: &str) -> Result<()> {
+    let host = host.to_ascii_lowercase();
+    if dashboard_names(db.read()).await?.contains(&host) {
+        return Ok(());
+    }
+    let tx = db.begin_write().await?;
+    settings::Entity::insert(settings::ActiveModel {
+        id: Set(new_id("set")),
+        key: Set(format!("{NAME}{host}")),
+        ..Default::default()
+    })
+    .on_conflict(OnConflict::column(settings::Column::Key).do_nothing().to_owned())
+    .exec_without_returning(&*tx)
+    .await?;
+    tx.commit().await
+}
+
+/// Ends every session. Only `podnest-admin` uses it, once the dashboard answers at another address:
+/// browsers may still send the sessions of the old one there.
+#[derive(Serialize, Deserialize)]
+pub struct SignEverybodyOut {}
+
+register_action!(SignEverybodyOut);
+
+#[async_trait]
+impl Action for SignEverybodyOut {
+    const NAME: &'static str = "system.sign_everybody_out";
+    const PERMISSION: &'static str = "system.recover";
+    const RISK: Risk = Risk::Risky;
+    type Output = ();
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        super::target(&**tx).await
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let sessions = sessions::Entity::find().count(&**tx).await?;
+        Ok(Change { after: json!({ "sessions_ended": sessions }), ..Default::default() })
+    }
+
+    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<((), Undo)> {
+        sessions::Entity::delete_many().exec(&**tx).await?;
+        Ok(((), Undo::Impossible { reason: "Everybody can sign in again.".to_owned() }))
     }
 }
 

@@ -8,6 +8,7 @@ use podnest_actions::{
     areas::system::{self, ChangeOwnDomains, OwnDomains},
 };
 use podnest_core::Error;
+use podnest_db::{entities::users, sea_orm::EntityTrait};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -55,10 +56,18 @@ pub async fn read(State(state): State<AppState>, caller: Caller) -> Answer<Podne
     let folder = state.config.engine_socket.parent();
     let change = folder.and_then(|folder| UpdateStatus::read(folder, "domains", "change"));
     let now = state.cx.clock.now_ms();
+    // It can name domains of other teams' apps.
+    let sees_all = caller.require("*", &target).is_ok();
     Ok(Json(PodnestDomains {
         dashboard_domain: state.config.dashboard_domain.clone(),
         apps_domain: state.config.apps_domain.clone(),
-        change: change.map(|change| if_cut_off(change, now)),
+        change: change.map(|change| {
+            let mut change = if_cut_off(change, now);
+            if change.state == "failed" && !sees_all {
+                "Podnest keeps its domains. An Owner can see why.".clone_into(&mut change.message);
+            }
+            change
+        }),
     }))
 }
 
@@ -116,5 +125,16 @@ pub async fn change(
         return Err(Error::conflict(message).into());
     };
     let action = ChangeOwnDomains { to: new.read()?, from: OwnDomains { dashboard, apps } };
+    caller.require("*", &system::target(state.cx.db.read()).await?)?;
+    // The action only knows that some Owner has one.
+    if action.to.dashboard != action.from.dashboard
+        && let Ok(id) = caller.person()
+        && let Some(person) = users::Entity::find_by_id(id).one(state.cx.db.read()).await?
+        && person.password_hash.is_none()
+    {
+        let message = "Set a password in your account first. Passkeys and sign-in with other \
+                       accounts stop at the new address, so you could not sign in there.";
+        return Err(Error::conflict(message).into());
+    }
     caller.change(&state, plan, action).await
 }
