@@ -5,15 +5,19 @@
 //! then it starts on the new server. The volumes on the old server are only read. If anything goes
 //! wrong before the end, the service starts there again, with all it had.
 //!
+//! Extended attributes and access lists (ACLs) of files are neither copied nor compared.
+//!
 //! What a crash leaves on the new server is saved as [`Left`] before it is made, so `end_old`
 //! removes it.
 
 use std::{sync::PoisonError, time::Duration};
 
 use podnest_actions::areas::{
+    audit::is_newest,
     deploys::{RUNNING, is_stopped},
     moves::{Left, left, save_left},
     services::Found,
+    templates::TemplateSettings,
 };
 use podnest_core::{ContainerSpec, Error, Extras, Mount, Result};
 use podnest_db::{
@@ -109,11 +113,12 @@ pub(super) async fn run(
     let number = last_number(engine.cx.db.read(), &found).await?;
     let mut this = Move { engine, found, to, volumes: Vec::new(), number, _taken: None };
     let slow = |_| Error::conflict("Moving it took more than 12 hours.");
+    this.check().await?;
     // It still runs, so nothing is lost if this fails.
     let prepare = async { timeout(TIMEOUT, this.prepare()).await.map_err(slow)? };
     let prepared = deploy::until(stop, prepare).await;
     if let Err(error) = prepared {
-        this.clean_up().await;
+        this.end_failed().await;
         return Err(explain(error, "It stays where it was, and kept running."));
     }
     let moved = async {
@@ -121,6 +126,7 @@ pub(super) async fn run(
             this._taken = Some(Taken::new(engine, &this.found.service));
         }
         let moved = async {
+            this.check_no_deploy(engine.cx.db.read()).await?;
             this.take_down().await?;
             this.copy_all().await?;
             this.check_nothing_started().await?;
@@ -133,8 +139,12 @@ pub(super) async fn run(
         Err(error) => Err(error),
     };
     if let Err(error) = moved {
-        this.clean_up().await;
+        // It can be there although saving it failed, if the database could not answer any more.
+        let is_there = this.end_failed().await;
         this._taken = None;
+        if is_there {
+            return super::apply_routes(engine, &[to, &from]).await;
+        }
         this.bring_back().await;
         return Err(explain(error, "It is on its old server again, with all its data."));
     }
@@ -175,6 +185,39 @@ impl Move<'_> {
         let mut found = self.found.clone();
         found.service.server_id = self.to.to_owned();
         found
+    }
+
+    /// What must be true before anything is touched, on either server.
+    async fn check(&self) -> Result<()> {
+        let (engine, service) = (self.engine, &self.found.service);
+        if service.kind == ServiceKind::Template && TemplateSettings::of(service)?.update.is_some()
+        {
+            return Err(Error::conflict("Its last update is not finished. Wait until it is."));
+        }
+        self.check_no_deploy(engine.cx.db.read()).await?;
+        // Normally that is an old copy. But if the database is one, the newest data may be there.
+        let there = engine.host(self.to).await?.volumes(&service.environment_id).await?;
+        let mine = volumes_of(engine, self.id()).await?;
+        if mine.iter().any(|volume| there.contains(volume)) && !is_newest(&engine.cx).await? {
+            return Err(Error::conflict(
+                "The new server has data of it already, and Podnest was off for a while or was \
+                 restored, so it does not know which data is newer. Try it again in a day, or \
+                 remove that data yourself.",
+            ));
+        }
+        Ok(())
+    }
+
+    async fn check_no_deploy(&self, db: &impl ConnectionTrait) -> Result<()> {
+        let running = deploys::Entity::find()
+            .filter(deploys::Column::ServiceId.eq(self.id()))
+            .filter(deploys::Column::State.is_in(RUNNING));
+        if running.one(db).await?.is_some() {
+            return Err(Error::conflict(
+                "Wait until the running deploy is over. Then move it again.",
+            ));
+        }
+        Ok(())
     }
 
     /// Everything that can be done while it still runs.
@@ -327,6 +370,7 @@ impl Move<'_> {
     }
 
     async fn save(&self, stays_ms: i64) -> Result<()> {
+        self.check_nothing_started().await?;
         let from = &self.found.service.server_id;
         let tx = self.engine.cx.db.begin_write().await?;
         let service = Found::find_active(&*tx, self.id()).await?.service;
@@ -334,11 +378,8 @@ impl Move<'_> {
             return Err(Error::conflict("It moved to another server meanwhile."));
         }
         if self.is_app() {
-            let running = deploys::Entity::find()
-                .filter(deploys::Column::ServiceId.eq(self.id()))
-                .filter(deploys::Column::State.is_in(RUNNING));
-            if running.one(&*tx).await?.is_some()
-                || last_number(&*tx, &self.found).await? != self.number
+            self.check_no_deploy(&*tx).await?;
+            if last_number(&*tx, &self.found).await? != self.number
                 || service.live_deploy_id != self.found.service.live_deploy_id
             {
                 return Err(Error::conflict("It was deployed again meanwhile. Move it again."));
@@ -370,19 +411,22 @@ impl Move<'_> {
         tx.commit().await
     }
 
-    /// If this fails, `end_old` does it later.
-    async fn clean_up(&self) {
+    /// Returns whether it is on the new server after all. If this fails, `end_old` does it later.
+    async fn end_failed(&self) -> bool {
         let result = async {
             let here = self.engine.host(&self.found.service.server_id).await?;
             for volume in &self.volumes {
                 here.remove(&format!("move-{volume}")).await?;
             }
-            remove_all(self.engine, &*self.engine.host(self.to).await?, &self.found).await?;
-            super::forget(self.engine, self.id(), self.to).await
+            Ok::<_, Error>(())
         };
         if let Err(error) = result.await {
-            tracing::warn!("{} is not cleaned up on {} yet: {error}", self.id(), self.to);
+            tracing::warn!("a helper of the move of {} is still there: {error}", self.id());
         }
+        clean_up(self.engine, self.id(), self.to).await.unwrap_or_else(|error| {
+            tracing::warn!("{} is not cleaned up on {} yet: {error}", self.id(), self.to);
+            false
+        })
     }
 
     /// If this fails, the repair does it within a minute.
@@ -403,6 +447,19 @@ impl Move<'_> {
             compose::bring_back(self.engine, self.id()).await;
         }
     }
+}
+
+/// Removes what a failed move left on a server, and returns `false`. If the service is there now, or
+/// nobody knows, it removes nothing.
+#[doc(hidden)]
+pub async fn clean_up(engine: &Engine, service_id: &str, to: &str) -> Result<bool> {
+    if super::is_on(engine, service_id, to).await? {
+        return Ok(true);
+    }
+    let found = Found::find(engine.cx.db.read(), service_id).await?;
+    remove_all(engine, &*engine.host(to).await?, &found).await?;
+    super::forget(engine, service_id, to).await?;
+    Ok(false)
 }
 
 /// Fails if the new volume does not hold exactly what the old one does.

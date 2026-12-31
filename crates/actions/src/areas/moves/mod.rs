@@ -19,6 +19,7 @@ use crate::{
         deploys::{RUNNING, is_stopped, switch_group},
         servers::{OFFLINE, WAITING},
         services::Found,
+        templates::TemplateSettings,
     },
     register_action,
 };
@@ -146,6 +147,10 @@ impl Action for MoveService {
         // Also those in the bin, because someone may want them back.
         let volumes = volumes::Entity::find().filter(volumes::Column::ServiceId.eq(&service.id));
         let has_data = !is_app || volumes.one(&**tx).await?.is_some();
+        if service.kind == ServiceKind::Template && TemplateSettings::of(&service)?.update.is_some()
+        {
+            return Err(Error::conflict("Its last update is not finished. Wait until it is."));
+        }
         let to = servers::Entity::find_by_id(&self.server_id).one(&**tx).await?;
         let to = to
             .filter(|to| to.team_id.as_ref().is_none_or(|team| *team == place.project.team_id))

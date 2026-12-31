@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use podnest_db::{
     entities::environments,
     kinds::{DeployState, DeployTrigger, ServerKind},
@@ -9,6 +11,7 @@ use super::*;
 use crate::{
     LOCAL_SERVER, Outcome,
     areas::{
+        audit::{empty_bin, is_newest},
         deploys::set_stopped,
         projects::CreateProject,
         servers::{DeleteServer, ONLINE},
@@ -245,6 +248,11 @@ async fn what_keeps_data_stops_and_leaves_a_copy() {
         change(ServiceKind::Compose, json!({ "server_folders": ["/mnt/films"] })).await;
         assert!(shop.refused("two").await.contains("folders of its server"));
 
+        // Its copies from before the update are only on the old server.
+        let update = json!({ "deploy_id": "", "version": "", "volumes": [], "copied": true });
+        change(ServiceKind::Template, json!({ "update": update })).await;
+        assert!(shop.refused("two").await.contains("last update"));
+
         // A backup that runs, for example.
         change(ServiceKind::Database, json!({})).await;
         let tx = shop.cx.db.begin_write().await.unwrap();
@@ -258,6 +266,32 @@ async fn what_keeps_data_stops_and_leaves_a_copy() {
         queue::enqueue(&tx, job).await.unwrap();
         tx.commit().await.unwrap();
         assert!(shop.refused("two").await.contains("last change"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_older_copy_of_the_database_is_not_trusted() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let hours = |hours: u64| shop.team.clock.advance(Duration::from_secs(hours * 60 * 60));
+        let look = async || empty_bin(&shop.cx).await.unwrap();
+        let newest = async || is_newest(&shop.cx).await.unwrap();
+        assert!(!newest().await, "nothing is known yet");
+        look().await;
+        assert!(newest().await, "a new install");
+        hours(1);
+        look().await;
+        assert!(newest().await);
+        hours(3);
+        assert!(!newest().await);
+        for hour in 0..24 {
+            look().await;
+            assert!(!newest().await, "{hour}");
+            hours(1);
+        }
+        look().await;
+        assert!(newest().await);
     })
     .await;
 }

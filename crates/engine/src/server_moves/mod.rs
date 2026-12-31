@@ -5,18 +5,19 @@
 //! The old server goes on serving the app for a while, because an address needs time to lead
 //! somewhere else. That version stays as it is, also when the app is deployed again.
 
-mod data;
+pub mod data;
 
 use std::{io, sync::PoisonError, time::Duration};
 
 use futures_util::StreamExt;
 use podnest_actions::areas::{
+    audit::is_newest,
     deploys::{RUNNING, is_stopped, open_env},
     moves::{HANDLER, Left, all_left, is_moving, left, save_left},
     servers::OFFLINE,
     services::Found,
 };
-use podnest_core::{Error, Result};
+use podnest_core::{ContainerSpec, Error, Extras, Result, new_id};
 use podnest_db::{
     entities::{deploys, servers, service_servers, services, volumes},
     kinds::{DeployState, ServiceKind},
@@ -33,7 +34,8 @@ use tokio_util::{
 
 use crate::{
     Engine, deploy,
-    host::{BoxRead, ContainerState, Host},
+    host::{BoxRead, ContainerState, HELPER_IMAGE, Host},
+    network,
     repair::repair_server,
     work::{Every, Handler},
 };
@@ -65,6 +67,7 @@ async fn run(engine: &Engine, job: &Job, stop: &CancellationToken) -> Result<()>
     if from == to {
         return apply_routes(engine, &[&to]).await;
     }
+    check_two_machines(engine, &found, &to).await?;
     // Also those in the bin, because someone may want them back.
     let volumes = volumes::Entity::find().filter(volumes::Column::ServiceId.eq(&service_id));
     let has_data = volumes.one(engine.cx.db.read()).await?.is_some();
@@ -104,6 +107,40 @@ async fn run(engine: &Engine, job: &Job, stop: &CancellationToken) -> Result<()>
     };
     log.finish().await;
     result
+}
+
+/// One machine can be added twice, under two addresses. Then both have the same containers and
+/// volumes, and cleaning up on one would remove what runs on the other. Its ID in Docker does not
+/// tell, because copied machines share it.
+async fn check_two_machines(engine: &Engine, found: &Found, to: &str) -> Result<()> {
+    let here = engine.host(&found.service.server_id).await?;
+    let there = engine.host(to).await?;
+    let mark = ContainerSpec {
+        name: new_id("which").replace('_', "-").to_lowercase(),
+        image: HELPER_IMAGE.into(),
+        command: Some(["sleep", "600"].map(String::from).into()),
+        environment_id: found.service.environment_id.clone(),
+        memory_mb: 32,
+        extras: Extras { init: true, ..Extras::default() },
+        ..ContainerSpec::default()
+    };
+    here.pull_image(HELPER_IMAGE).await?;
+    network::ensure(&engine.cx.db, &*here, &mark.environment_id).await?;
+    here.start(&mark).await?;
+    let seen = there.state(&mark.name).await;
+    here.remove(&mark.name).await?;
+    if seen?.is_some() {
+        return Err(Error::conflict("Both servers are the same machine, added twice."));
+    }
+    Ok(())
+}
+
+/// Whether the service is on that server now. After an error while saving, it can be, although
+/// nobody was told. Asked in line with other changes, so that one that is just ending is seen.
+async fn is_on(engine: &Engine, service_id: &str, server_id: &str) -> Result<bool> {
+    let tx = engine.cx.db.begin_write().await?;
+    let service = services::Entity::find_by_id(service_id).one(&*tx).await?;
+    Ok(service.is_some_and(|service| service.server_id == server_id))
 }
 
 /// Makes the live version run and answer on the other server.
@@ -244,7 +281,7 @@ async fn apply_routes(engine: &Engine, servers: &[&str]) -> Result<()> {
 
 /// Removes what a failed move left on the new server.
 async fn clean_up(engine: &Engine, row: &deploys::Model, to: &str) -> Result<()> {
-    if knows(engine, row, to).await? {
+    if is_on(engine, &row.service_id, to).await? || knows(engine, row, to).await? {
         return Ok(());
     }
     remove(&*engine.host(to).await?, row).await
@@ -296,6 +333,10 @@ async fn end(engine: &Engine, service_id: &str, old: &Left) -> Result<()> {
         return Ok(());
     }
     if old.data {
+        // Its time is over in an older copy of the database too, where this may be the only data.
+        if !is_newest(&engine.cx).await? {
+            return Ok(());
+        }
         return end_data(engine, service_id, old, server.is_some()).await;
     }
     // After a move back, some of these versions are also where the app is now.

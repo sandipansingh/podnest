@@ -17,6 +17,7 @@ use machine::{CADDY, Machine, second_docker, there};
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
+        audit::empty_bin,
         compose::{CreateCompose, Stack},
         databases::{CreateDatabase, NewDatabase},
         deploys::{CreateDeploy, Rollback, StartApp, StopApp},
@@ -39,8 +40,13 @@ use podnest_db::{
     values::Json,
 };
 use podnest_engine::{
-    Engine, databases::tunnel, host::Host, monitoring::Hosts, repair::repair,
-    server_moves::end_old, servers::Places,
+    Engine,
+    databases::tunnel,
+    host::Host,
+    monitoring::Hosts,
+    repair::repair,
+    server_moves::{data::clean_up, end_old},
+    servers::Places,
 };
 use serde_json::json;
 use tokio::{
@@ -525,6 +531,7 @@ fn an_app_that_does_not_work_there_stays() {
 
 /// Whether the last move of a service worked, and why not.
 async fn moved(world: &World, service_id: &str, server: &str) -> Result<(), String> {
+    empty_bin(&world.cx).await.unwrap();
     world.act(MoveService::new(service_id, server)).await;
     world.finish().await;
     let job = jobs::Entity::find()
@@ -538,8 +545,58 @@ async fn moved(world: &World, service_id: &str, server: &str) -> Result<(), Stri
 }
 
 async fn a_day_later(world: &World) {
-    world.team.clock.advance(Duration::from_secs(24 * 60 * 60 + 1));
+    for _ in 0..25 {
+        world.team.clock.advance(Duration::from_secs(60 * 60));
+        empty_bin(&world.cx).await.unwrap();
+    }
     end_old(&world.engine).await.unwrap();
+}
+
+#[test]
+#[ignore = "needs PODNEST_TEST_SECOND_DOCKER"]
+fn data_is_only_removed_when_it_is_certain() {
+    assert!(has_its_own_docker());
+    run(async {
+        let mut world = World::new().await;
+        let second = Second::join(&mut world, "root").await;
+        // Its network gets addresses that are free here, where other tests run too.
+        let first = world.app("first").await;
+        first.push_text("first");
+        assert_eq!(first.deploy().await.state, DeployState::Ready);
+
+        // The same machine under another address.
+        let key = Some(second.machine.login("root").await.private_key);
+        let port = second.machine.port.into();
+        let twin = AddServer::new(None, "Twin", "localhost", port, "root", key).unwrap();
+        let twin = world.act(twin).await.id;
+        world.act(CheckServer { id: twin.clone() }).await;
+        world.finish().await;
+
+        let app = world.app_on(&second.id, "shop").await;
+        app.push_text("version one");
+        world.act(CreateVolume::new(&app.id, "Uploads", "/srv/uploads")).await;
+        let one = app.deploy().await.id;
+        there(&["exec", &one, "touch", "/srv/uploads/cat"]).unwrap();
+        let error = moved(&world, &app.id, &twin).await.unwrap_err();
+        assert!(error.contains("same machine"), "{error}");
+        there(&["exec", &one, "test", "-e", "/srv/uploads/cat"]).unwrap();
+
+        // The move was saved, but the answer of the database got lost.
+        moved(&world, &app.id, LOCAL_SERVER).await.unwrap();
+        assert!(clean_up(&world.engine, &app.id, LOCAL_SERVER).await.unwrap());
+        docker(&["exec", &one, "test", "-e", "/srv/uploads/cat"]);
+
+        // Podnest was off for longer, so its database may be an older copy.
+        world.team.clock.advance(Duration::from_secs(25 * 60 * 60));
+        end_old(&world.engine).await.unwrap();
+        assert_eq!(volumes_there(&world.environment).len(), 1);
+        let error = moved(&world, &app.id, &second.id).await.unwrap_err();
+        assert!(error.contains("which data is newer"), "{error}");
+        assert_eq!(volumes_there(&world.environment).len(), 1);
+        assert_eq!(runs(&one), Some(true));
+        a_day_later(&world).await;
+        assert!(volumes_there(&world.environment).is_empty());
+    });
 }
 
 async fn postgres(world: &World) -> (String, String) {
