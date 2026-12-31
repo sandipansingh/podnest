@@ -134,6 +134,9 @@ async fn a_template_is_installed_and_updated() {
         assert_eq!(answer.fails(400, "invalid"), "Please fill in: MAIL.");
         let mut new = new;
         new["variables"] = json!({ "MAIL": "me@example.com" });
+        let mut private = new.clone();
+        private["registries"] = json!(["con_none"]);
+        web.call(&admin, install, private).await.fails(404, "not_found");
         let plan = web.call(&admin, &format!("{install}?plan=true"), new.clone()).await.is(200);
         assert!(plan.to_string().contains("blog.apps.example.com"), "{plan}");
 
@@ -157,17 +160,24 @@ async fn a_template_is_installed_and_updated() {
         assert_eq!(service["url"], "https://blog.apps.example.com");
         assert_eq!(service["settings"]["template"], "ghost");
         assert_eq!(service["settings"]["total_memory_mb"], 1024);
+        let line = format!("PUT /services/{id}/registries");
+        let wrong = json!({ "registries": ["con_none"] });
+        web.call(&admin, &line, wrong.clone()).await.fails(404, "not_found");
+        web.call(&admin, &line, json!({ "registries": [] })).await.fails(409, "conflict");
         // Strangers get the same answer as for one that does not exist, whatever kind it is.
         let stranger = web.session(&Team::add(&web.cx, "other").await.owner).await;
         let git = json!({ "kind": "git", "repo": "https://example.com/a.git" });
         let app = json!({ "environment_id": environment, "kind": "app", "name": "App",
             "source": git });
         let app = web.call(&admin, "POST /services", app).await.is(200);
-        for (method, end) in [("PATCH", ""), ("DELETE", ""), ("POST", "/update")] {
+        for (method, end) in
+            [("PATCH", ""), ("DELETE", ""), ("POST", "/update"), ("PUT", "/registries")]
+        {
             let mut answers = Vec::new();
             for id in [id, app["id"].as_str().unwrap(), "svc_none"] {
                 let line = format!("{method} /services/{id}{end}");
-                let answer = web.call(&stranger, &line, json!({ "name": "Mine" })).await;
+                let answer =
+                    web.call(&stranger, &line, json!({ "name": "Mine", "registries": [] })).await;
                 answers.push((answer.status, answer.text));
             }
             assert_eq!(answers[0].0, 404);

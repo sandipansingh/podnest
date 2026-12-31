@@ -26,8 +26,8 @@ use podnest_actions::{
 };
 use podnest_core::{Result, Secret, new_id};
 use podnest_db::{
-    entities::{connections, deploys, domains, services, volumes},
-    kinds::{ConnectionKind, DeployState, ServiceKind, SourceKind},
+    entities::{deploys, domains, services, volumes},
+    kinds::{DeployState, ServiceKind, SourceKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
@@ -47,7 +47,7 @@ use serde_json::json;
 use tower::ServiceExt;
 use world::{
     World, docker,
-    registry::{PASSWORD, Registry, USERNAME},
+    registry::{PASSWORD, Registry},
     run, runs,
 };
 
@@ -788,27 +788,7 @@ fn a_private_image_gets_the_login_of_its_own_registry() {
         let world = World::new().await;
         let registry = Registry::private().await;
         let image = registry.publish("acme/shop:1", "private");
-        // Not with the action, because that refuses the address of this machine.
-        let connection = async |address: &str| {
-            let id = new_id("con");
-            let settings =
-                json!({ "address": address, "username": USERNAME, "password": PASSWORD });
-            let settings = settings.to_string();
-            let sealed = world.cx.secrets.seal(settings.as_bytes(), &format!("connections:{id}"));
-            let row = connections::ActiveModel {
-                id: Set(id.clone()),
-                team_id: Set(world.team.id.clone()),
-                kind: Set(ConnectionKind::Registry),
-                provider: Set("plain".into()),
-                name: Set("A registry".into()),
-                settings_sealed: Set(sealed.unwrap().into()),
-                status: Set("unchecked".into()),
-            };
-            let tx = world.cx.db.begin_write().await.unwrap();
-            connections::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
-            tx.commit().await.unwrap();
-            id
-        };
+        let connection = async |address: &str| world.connect(address, PASSWORD).await;
         let (other, right) =
             (connection("registry.example.com").await, connection(&registry.address).await);
         let file = format!("{}  own:\n    image: {image}\n", site("both"));

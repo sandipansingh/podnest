@@ -230,11 +230,11 @@ impl Action for CreateCompose {
 }
 
 /// Whoever chooses the images can read every one in the registry, as with code from Git.
-fn read_connection(team_id: &str, id: &str) -> (String, Target) {
+pub(super) fn read_connection(team_id: &str, id: &str) -> (String, Target) {
     ("connections.read".to_owned(), target_of(team_id, id))
 }
 
-async fn check_registries(tx: &WriteTx, team_id: &str, ids: &[String]) -> Result<()> {
+pub(super) async fn check_registries(tx: &WriteTx, team_id: &str, ids: &[String]) -> Result<()> {
     if ids.len() > MOST_REGISTRIES {
         let message = format!("There is room for {MOST_REGISTRIES} registries.");
         return Err(Error::invalid("registries", message));
@@ -251,10 +251,10 @@ async fn check_registries(tx: &WriteTx, team_id: &str, ids: &[String]) -> Result
     Ok(())
 }
 
-/// How many projects get images through this connection, counting the bin.
+/// How many projects and one-click services get images through this connection, counting the bin.
 pub async fn projects_with_registry(tx: &WriteTx, connection_id: &str) -> Result<u64> {
     let all = services::Entity::find()
-        .filter(services::Column::Kind.eq(ServiceKind::Compose))
+        .filter(services::Column::Kind.is_in([ServiceKind::Compose, ServiceKind::Template]))
         .all(&**tx)
         .await?;
     let mut count = 0;

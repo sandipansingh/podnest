@@ -28,7 +28,7 @@ use tokio::time::sleep;
 use super::Copies;
 use crate::{
     Engine, compose,
-    deploy::{SERVICE, alert},
+    deploy::{SERVICE, alert, source},
     host::Host,
     work::{Every, Handler},
 };
@@ -227,8 +227,13 @@ impl<'a> Start<'a> {
 
     /// Under the name that `compose::up` gives them, so nothing is left if that never comes.
     async fn download(&self, host: &dyn Host) -> Result<()> {
+        let (engine, found) = (self.engine, &self.found);
+        let mut registries = StackSettings::read(&self.deploy.settings.0)?.registries;
+        // One that was taken away since then is not used any more.
+        registries.retain(|id| self.settings.registries.contains(id));
         for (name, image) in self.images()? {
-            host.take_image(&image, None, &name).await?;
+            let login = source::login_among(engine, found, &registries, &image).await?;
+            source::take_image(engine, found, host, &image, login.as_ref(), &name).await?;
         }
         Ok(())
     }
