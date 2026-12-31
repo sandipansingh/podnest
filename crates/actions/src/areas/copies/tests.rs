@@ -18,7 +18,7 @@ use crate::{
         gate,
         projects::CreateProject,
         services::{CreateService, SourceSpec},
-        site_rules::{self, ChangeSiteRules},
+        site_rules,
         teams::limits::{Amounts, CreateLimit},
     },
     preview, run,
@@ -177,7 +177,7 @@ async fn a_copied_project_works_on_its_own() {
         let shop = Shop::new(db.clone()).await;
         shop.staging().await;
         shop.go(gate::SetLoginGate { service_id: shop.app.clone(), on: true }).await;
-        let mut rules = ChangeSiteRules::new(&shop.app);
+        let mut rules = site_rules::ChangeSiteRules::new(&shop.app);
         rules.allow_ips = Some(vec!["203.0.113.7".into()]);
         shop.go(rules).await;
 

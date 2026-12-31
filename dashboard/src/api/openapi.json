@@ -796,6 +796,38 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_LogTargets": {
+        "allOf": [
+          {
+            "properties": {
+              "connection_ids": {
+                "description": "Connections of the kind `logs`, 5 at most. Replaces the whole list, and an empty one stops it",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "connection_ids"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_LoginGate": {
         "allOf": [
           {
@@ -1843,6 +1875,33 @@
           "schedule"
         ],
         "type": "string"
+      },
+      "DokployExport": {
+        "properties": {
+          "export": {
+            "description": "What is in the `.dokploy` file, as text or as JSON"
+          },
+          "passphrase": {
+            "description": "The one that was chosen when the file was made",
+            "type": "string"
+          },
+          "server_id": {
+            "description": "Where the services will run. Empty means the server Podnest is on.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id",
+          "export",
+          "passphrase"
+        ],
+        "type": "object"
       },
       "Domain": {
         "properties": {
@@ -2992,48 +3051,83 @@
       },
       "Import": {
         "properties": {
-          "found": {
+          "from": {
+            "description": "The platform, such as `Dokploy`",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "items": {
             "items": {
               "$ref": "#/components/schemas/ImportItem"
             },
             "type": "array"
           },
-          "id": {
-            "type": "string"
-          },
           "state": {
+            "description": "`waiting` until a person approves it, `rejected`, `expired`, `failed`, `done` or `undone`",
             "type": "string"
           }
         },
         "required": [
           "id",
           "state",
-          "found"
+          "from",
+          "items"
         ],
         "type": "object"
       },
       "ImportItem": {
+        "description": "One thing that was found, with what is different here.",
         "properties": {
-          "kind": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "note": {
+          "address": {
+            "description": "Its host name for other services in the same environment",
             "type": [
               "string",
               "null"
             ]
           },
+          "env_vars": {
+            "description": "Only the names",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "`project`, `environment`, `app`, `database` or `compose`",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "project": {
+            "type": "string"
+          },
           "state": {
+            "description": "`new` or `left_out`",
             "type": "string"
           }
         },
         "required": [
           "kind",
           "name",
-          "state"
+          "project",
+          "state",
+          "env_vars",
+          "notes"
         ],
         "type": "object"
       },
@@ -3281,6 +3375,45 @@
           "source",
           "stream",
           "text"
+        ],
+        "type": "object"
+      },
+      "LogTarget": {
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "status": {
+            "description": "`ok` if the last lines arrived, `failing` if they did not, `unchecked` before the first ones",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "name",
+          "provider",
+          "status"
+        ],
+        "type": "object"
+      },
+      "LogTargets": {
+        "properties": {
+          "connection_ids": {
+            "description": "Connections of the kind `logs`, 5 at most. Replaces the whole list, and an empty one stops it",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "connection_ids"
         ],
         "type": "object"
       },
@@ -6125,6 +6258,48 @@
                 "id",
                 "name",
                 "works"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_LogTarget": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "connection_id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "provider": {
+                  "type": "string"
+                },
+                "status": {
+                  "description": "`ok` if the last lines arrived, `failing` if they did not, `unchecked` before the first ones",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "connection_id",
+                "name",
+                "provider",
+                "status"
               ],
               "type": "object"
             },
@@ -13939,7 +14114,8 @@
     },
     "/imports/dokploy": {
       "post": {
-        "operationId": "post_imports_dokploy",
+        "description": "Creates the project of an export with its environments, apps and databases. Nothing is deployed.\nWith `plan=true` it only shows what it would create and what cannot come over.",
+        "operationId": "import_from_dokploy",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -13955,7 +14131,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NewImport"
+                "$ref": "#/components/schemas/DokployExport"
               }
             }
           },
@@ -13966,26 +14142,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -14033,12 +14193,13 @@
           }
         },
         "summary": "Move over from Dokploy",
-        "x-podnest-planned": true
+        "x-podnest-action": "imports.run",
+        "x-podnest-permission": "projects.create"
       }
     },
     "/imports/{id}": {
       "get": {
-        "operationId": "get_imports_id",
+        "operationId": "read_import",
         "parameters": [
           {
             "in": "path",
@@ -14057,12 +14218,10 @@
                   "$ref": "#/components/schemas/Import"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "How far it is",
-        "x-podnest-planned": true
+        "summary": "What an import created and what it left out"
       }
     },
     "/invites": {
@@ -22664,6 +22823,123 @@
         },
         "summary": "Upload a file",
         "x-podnest-planned": true
+      }
+    },
+    "/services/{id}/log-targets": {
+      "get": {
+        "operationId": "list_log_targets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_LogTarget"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Where the log of a service is copied to"
+      },
+      "put": {
+        "operationId": "change_log_targets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LogTargets"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_LogTargets"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Copy the log of a service to other places, or stop it",
+        "x-podnest-action": "log_export.set",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/login-gate": {

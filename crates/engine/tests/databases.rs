@@ -838,8 +838,9 @@ async fn whole_life(sample: &'static Sample) {
 }
 
 macro_rules! whole_lives {
-    ($($name:ident: $sample:expr),* $(,)?) => {$(
+    ($($(#[$attribute:meta])* $name:ident: $sample:expr),* $(,)?) => {$(
         #[tokio::test]
+        $(#[$attribute])*
         async fn $name() {
             whole_life(&$sample).await;
         }
@@ -851,11 +852,13 @@ whole_lives! {
     redis: REDIS,
     valkey: Sample { engine: "valkey", version: "8.1", image: "valkey/valkey:8.1", ..REDIS },
     keydb: Sample { engine: "keydb", version: "latest", image: "eqalpha/keydb:latest", ..REDIS },
+    #[ignore = "needs docker.dragonflydb.io, which Podnest's older cloud machines block"]
     dragonfly: Sample { engine: "dragonfly", version: "v2.2.1", ..REDIS },
     clickhouse: CLICKHOUSE,
     mysql: MYSQL,
     mariadb: MARIADB,
     mongodb: MONGODB,
+    #[ignore = "needs ghcr.io, which Podnest's older cloud machines block"]
     libsql: LIBSQL,
 }
 

@@ -167,7 +167,7 @@ impl Copy {
         })
         .exec_without_returning(&**tx)
         .await?;
-        // Without these, everyone could open the copy of an app that not everyone may open.
+        // Without these, everyone could open the copy of an app that keeps people out.
         gate::save(tx, id, gate::is_on(&**tx, &old.id).await?).await?;
         site_rules::copy(cx, tx, &old.id, id).await?;
         self.scope(tx, ScopeType::Service, &old.id, id).await?;
