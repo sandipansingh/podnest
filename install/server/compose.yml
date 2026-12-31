@@ -2,8 +2,9 @@
 # Your settings are in /opt/podnest/.env.
 #
 # web, engine and Caddy run as one ordinary user, 10001, so they can share files and sockets. Only
-# engine is also in Docker's group. The data dir has the same path here and inside the containers.
-name: podnest
+# engine is also in Docker's group. The data dir and engine's folder have the same path here and inside
+# the containers, because engine passes such paths on to Docker.
+name: podnest-system # not "podnest", which any folder with that name would get too
 
 x-logs: &logs
   driver: json-file
@@ -12,7 +13,7 @@ x-logs: &logs
 x-settings: &settings
   PODNEST_DATA_DIR: /var/lib/podnest/data
   PODNEST_DATABASE_URL: ${PODNEST_DATABASE_URL:?}
-  PODNEST_ENGINE_SOCKET: /run/podnest/engine.sock
+  PODNEST_ENGINE_SOCKET: /var/lib/podnest/run/engine/engine.sock
   PODNEST_CADDY_SOCKET: /run/caddy/admin.sock
   PODNEST_DASHBOARD_DOMAIN: ${PODNEST_DASHBOARD_DOMAIN:?}
   PODNEST_APPS_DOMAIN: ${PODNEST_APPS_DOMAIN:?}
@@ -31,7 +32,7 @@ services:
       PODNEST_WEB_ADDR: 0.0.0.0:3000
     volumes:
       - /var/lib/podnest/data:/var/lib/podnest/data
-      - /var/lib/podnest/run/engine:/run/podnest:ro
+      - /var/lib/podnest/run/engine:/var/lib/podnest/run/engine:ro
     networks: [podnest, database]
     read_only: true
     tmpfs: [/tmp]
@@ -44,6 +45,7 @@ services:
     image: ${PODNEST_IMAGE:?}:${PODNEST_VERSION:?}
     container_name: podnest-engine
     command: [engine]
+    init: true # clears up after git, which leaves processes behind
     user: "10001:10001"
     group_add: ["${PODNEST_DOCKER_GROUP:?}"]
     cap_drop: [ALL]
@@ -51,7 +53,7 @@ services:
     environment: *settings
     volumes:
       - /var/lib/podnest/data:/var/lib/podnest/data
-      - /var/lib/podnest/run/engine:/run/podnest
+      - /var/lib/podnest/run/engine:/var/lib/podnest/run/engine
       - /var/lib/podnest/run/caddy:/run/caddy
       - /var/run/docker.sock:/var/run/docker.sock
     networks: [engine, database]
@@ -66,6 +68,8 @@ services:
     command: [caddy, run, --config, /etc/caddy/caddy.json, --resume]
     restart: unless-stopped
     stop_grace_period: 35s # longer than the 30 seconds Caddy gives open requests
+    # When the config is replaced, waiting connections move to the new one instead of being reset.
+    sysctls: { net.ipv4.tcp_migrate_req: 1 }
     ports: ["80:80", "443:443", "443:443/udp"]
     volumes:
       - /opt/podnest/caddy.json:/etc/caddy/caddy.json:ro
