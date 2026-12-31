@@ -128,6 +128,9 @@ scenario() {
   check "shows both DNS records" said 'A +\*\.apps\.podnest\.test +192\.0\.2\.10'
   check "says to save the key file" said /var/lib/podnest/data/secret.key
   check "runs the newest version" is "$(version)" 0.1.0
+  check "engine can keep backups on the server" docker exec podnest-engine sh -c 'echo precious >/var/lib/podnest/backups/one'
+  check "web cannot see them" no docker exec podnest-web ls /var/lib/podnest/backups
+  check "nor can other users of the server" is "$(mode /var/lib/podnest/backups)" 700
   check "pins that version instead of 'latest'" grep -qx PODNEST_VERSION=0.1.0 /opt/podnest/.env
   check "web reaches engine over the socket" is "$(site $domain /test/engine)" '"HTTP/1.0 200 OK"'
   check "web has no Docker socket" is "$(docker inspect -f '{{json .Mounts}}' podnest-web | grep -c docker.sock)" 0
@@ -301,6 +304,9 @@ scenario() {
   site $domain "/test/add?note=third" >/dev/null; admin recover
   check "a repair later does not bring old data back" is "$(version) $(notes)" '0.5.0 ["first", "second", "third"]'
   check "removes everything when told to" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
+  check "except backups, and says so" said "backups are kept in /var/lib/podnest/backups"
+  check "they are still there, and nothing else is" is "$(cat /var/lib/podnest/backups/one) $(ls -A /var/lib/podnest)" "precious backups"
+  rm /var/lib/podnest/backups/one; rmdir /var/lib/podnest/backups /var/lib/podnest
   check "says which volume another program still uses" said "other-test-files"
   check "containers of other Compose projects still run" is "$(docker ps -q --filter name=^shop-of-podnest --filter name=^other-test-program | wc -l)" 3
   docker rm -f shop-of-podnest shop-of-podnest-system other-test-program >/dev/null; docker volume rm other-test-files >/dev/null
@@ -326,7 +332,8 @@ cleanup() {
   rm -rf "$work"
 }
 remove_all() {
-  check "removes everything" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
+  check "removes everything" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data --remove-backups
+  check "backups too, when told to" test ! -e /var/lib/podnest
 }
 
 uses() { docker exec podnest-web printenv PODNEST_DATABASE_URL | cut -d: -f1; }

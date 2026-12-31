@@ -24,7 +24,7 @@ Usage: podnest-admin <command>
   back [--to COPY]             Go back to the version before the last update
   recover                      Finish an update that was cut off
   use-postgres                 Move Podnest's own data from SQLite to PostgreSQL
-  uninstall [--remove-apps] [--remove-app-data] [--remove-podnest-data]
+  uninstall [--remove-apps] [--remove-app-data] [--remove-podnest-data] [--remove-backups]
 
   reset-password [EMAIL]       Give someone a new password
   reset-two-factor [EMAIL]     Switch off someone's two-factor codes
@@ -111,10 +111,10 @@ only_one() { # command. Two updates at once would ruin each other
 start() {
   local issuer='{ "module": "acme" }'
   [ "$(setting PODNEST_TLS)" != internal ] || issuer='{ "module": "internal" }'
-  mkdir -p "$data/data" "$data/caddy/data" "$data/caddy/config" "$copies" "$data/run/engine" "$data/run/caddy"
-  chmod 700 "$data" "$data/data" "$copies" "$data/run/engine" "$data/run/caddy"
+  mkdir -p "$data/data" "$data/caddy/data" "$data/caddy/config" "$copies" "$data/backups" "$data/run/engine" "$data/run/caddy"
+  chmod 700 "$data" "$data/data" "$copies" "$data/backups" "$data/run/engine" "$data/run/caddy"
   # The folder above them is open to root only, so no other user of the server gets in.
-  chown "$user:$user" "$data/data" "$data/run/engine" "$data/run/caddy"
+  chown "$user:$user" "$data/data" "$data/backups" "$data/run/engine" "$data/run/caddy"
   find "$data/data" -maxdepth 1 -type f -exec chown -h "$user:$user" {} +
   chown -R "$user:$user" "$data/caddy"
   save_setting PODNEST_DOCKER_GROUP "$(stat -c %g /var/run/docker.sock)"
@@ -517,12 +517,13 @@ status() {
 }
 
 uninstall() {
-  local apps=0 app_data=0 own_data=0 image images caddy postgres name kept=""
+  local apps=0 app_data=0 own_data=0 backups=0 image images caddy postgres name kept=""
   while [ $# -gt 0 ]; do
     case $1 in
       --remove-apps) apps=1 ;;
       --remove-app-data) app_data=1 ;;
       --remove-podnest-data) own_data=1 ;;
+      --remove-backups) backups=1 ;;
       *) fail "Unknown option for uninstall: $1" ;;
     esac
     shift
@@ -533,6 +534,7 @@ uninstall() {
     [ $apps = 1 ] || ! ask "Also remove the hosted apps and databases? If not, they keep running, but without Caddy nobody can visit them." || apps=1
     [ $apps = 0 ] || [ $app_data = 1 ] || ! ask "Also delete the files and databases of those apps? This cannot be undone." || app_data=1
     [ $own_data = 1 ] || ! ask "Also delete Podnest's own data: projects, settings, the key file and certificates? This cannot be undone." || own_data=1
+    [ $backups = 1 ] || [ -z "$(ls -A "$data/backups" 2>/dev/null)" ] || ! ask "Also delete the backups in $data/backups? This cannot be undone." || backups=1
   fi
 
   if [ $own_data = 0 ] && [ -e "$marker" ]; then
@@ -593,10 +595,13 @@ uninstall() {
     fi
   fi
   if [ $own_data = 1 ]; then
-    rm -rf "$data"
+    find "$data" -mindepth 1 -maxdepth 1 ! -name backups -exec rm -rf {} +
   else
     install -m 600 "$app/.env" "$data/settings.env" # so that installing again finds everything
   fi
+  [ $backups = 0 ] || rm -rf /var/lib/podnest/backups
+  # These two go only when they are empty.
+  rmdir "$data/backups" "$data" 2>/dev/null || true
   # Written out, so that no empty variable can ever turn this into another folder.
   rm -rf /opt/podnest /var/lib/podnest/run /usr/local/bin/podnest-admin
 
@@ -604,6 +609,7 @@ uninstall() {
   [ -z "$kept" ] || say "Kept, because another program uses them:$kept"
   [ $apps = 1 ] || say "Hosted apps still run. List them with: docker ps --filter label=dev.podnest.managed"
   [ $apps = 0 ] || [ $app_data = 1 ] || say "The apps' data is kept. List it with: docker volume ls --filter label=dev.podnest.managed"
+  [ ! -d "$data/backups" ] || say "The backups are kept in $data/backups."
   [ $own_data = 1 ] || say "Podnest's own data is kept in $data. Installing again picks it up."
 }
 

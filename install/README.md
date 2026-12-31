@@ -15,6 +15,7 @@
 | `/var/lib/podnest/data` | Database, `secret.key`, `setup-token` |
 | `/var/lib/podnest/caddy`, `/postgres` | Certificates and routes, PostgreSQL's files |
 | `/var/lib/podnest/updates` | A copy from before each of the last three updates, and from before the move to PostgreSQL |
+| `/var/lib/podnest/backups` | Backups of databases, if they are kept on the server. Only `engine` sees it. Uninstall keeps it unless told otherwise |
 | `/var/lib/podnest/run` | The sockets of `engine` and of Caddy's admin |
 
 ## How an update stays safe
