@@ -337,9 +337,10 @@ impl Drop for Shop {
 
 /// One test for each engine that Podnest offers. A new one needs a line here, or a test fails.
 macro_rules! engines {
-    ($($test:ident: $sample:expr,)*) => {
+    ($($(#[$note:meta])* $test:ident: $sample:expr,)*) => {
         const SAMPLES: &[Sample] = &[$($sample),*];
         $(
+            $(#[$note])*
             #[tokio::test]
             async fn $test() {
                 both(|db| gets_its_data_back(db, &$sample)).await;
@@ -356,6 +357,7 @@ engines! {
     redis_gets_its_data_back: REDIS,
     valkey_gets_its_data_back: Sample { engine: "valkey", ..REDIS },
     keydb_gets_its_data_back: Sample { engine: "keydb", ..REDIS },
+    #[ignore = "needs docker.dragonflydb.io, which Podnest's older cloud machines block"]
     dragonfly_gets_its_data_back: Sample { engine: "dragonfly", ..REDIS },
 }
 
