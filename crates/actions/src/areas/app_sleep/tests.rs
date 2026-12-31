@@ -46,16 +46,16 @@ async fn service(cx: &Cx, team: &Team, kind: ServiceKind) -> services::Model {
     services::Entity::find_by_id(id).one(cx.db.read()).await.unwrap().unwrap()
 }
 
-async fn live_version(cx: &Cx, service: &services::Model, reach: &str) -> String {
+async fn live_version(cx: &Cx, service: &services::Model, number: i64, settings: Value) -> String {
     let id = new_id("dep");
     let tx = cx.db.begin_write().await.unwrap();
     deploys::Entity::insert(deploys::ActiveModel {
         id: Set(id.clone()),
         service_id: Set(service.id.clone()),
-        number: Set(i64::from(reach == "public")),
+        number: Set(number),
         state: Set(DeployState::Ready),
         url_id: Set(id.clone()),
-        settings: Set(Json(json!({ "reach": reach }))),
+        settings: Set(Json(settings)),
         trigger: Set(DeployTrigger::Manual),
         ..Default::default()
     })
@@ -131,10 +131,17 @@ async fn an_app_that_must_run_without_visitors_cannot_sleep() {
             let closed = services::Model { settings, ..shop.clone() };
             assert!(blocker(cx.db.read(), &closed).await.unwrap().is_some());
         }
-        for (reach, sleeps) in [("nobody", false), ("public", true)] {
-            let live = live_version(&cx, &shop, reach).await;
+        // What was changed counts from the next deploy, so the live version decides too.
+        let versions = [
+            (json!({ "reach": "nobody" }), false),
+            (json!({ "copies": 2 }), false),
+            (json!({ "most_copies": 2 }), false),
+            (json!({ "reach": "public" }), true),
+        ];
+        for (number, (settings, sleeps)) in (1..).zip(versions) {
+            let live = live_version(&cx, &shop, number, settings.clone()).await;
             let shop = services::Model { live_deploy_id: Some(live), ..shop.clone() };
-            assert_eq!(blocker(cx.db.read(), &shop).await.unwrap().is_none(), sleeps, "{reach}");
+            assert_eq!(blocker(cx.db.read(), &shop).await.unwrap().is_none(), sleeps, "{settings}");
         }
 
         let job = CronSpec::new("Mail", "0 8 * * *", "send");
