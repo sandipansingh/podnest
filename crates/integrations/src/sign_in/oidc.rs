@@ -185,6 +185,10 @@ impl SignInProvider for Oidc {
             .add_scope(Scope::new("profile".into()))
             .set_pkce_challenge(challenge)
             .url();
+        // The dashboard opens it, and `javascript:` would run there.
+        if !matches!(url.scheme(), "https" | "http") {
+            return Err(self.http.error("names a login page that is not a web address."));
+        }
         Ok(SignInStart {
             url: url.into(),
             kept: Kept {
@@ -372,6 +376,34 @@ mod tests {
 
     fn back(start: &SignInStart) -> Callback {
         Callback::new(Secret::from("c0de"), &start.kept.state, start.kept.clone()).unwrap()
+    }
+
+    /// The dashboard opens this address, so the wrong kind would run as a script in it. Whoever owns
+    /// a team chooses its provider.
+    #[tokio::test]
+    async fn a_login_page_that_is_a_script_is_refused() {
+        for page in ["javascript:alert(document.domain)//", "data:text/html,hi", "file:///etc"] {
+            let server = MockServer::start().await;
+            let about = json!({
+                "issuer": server.uri(),
+                "authorization_endpoint": page,
+                "token_endpoint": format!("{}/token", server.uri()),
+                "jwks_uri": format!("{}/keys", server.uri()),
+                "response_types_supported": ["code"],
+                "subject_types_supported": ["public"],
+                "id_token_signing_alg_values_supported": ["EdDSA"],
+            });
+            Mock::given(path("/.well-known/openid-configuration"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(about))
+                .mount(&server)
+                .await;
+            Mock::given(path("/keys"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "keys": [] })))
+                .mount(&server)
+                .await;
+            let start = oidc(&server).start(REDIRECT).await;
+            assert!(start.is_err(), "{}", start.unwrap().url);
+        }
     }
 
     #[tokio::test]

@@ -73,7 +73,6 @@ test('domains say "Planned" while the server has no routes for them', async ({ p
   await expect(page.getByRole('heading', { name: 'Your domains' })).toBeVisible()
   await expect(page.getByText('Planned').first()).toBeVisible()
   await expect(page.getByRole('button', { name: 'Add domain' })).toHaveCount(0)
-  await expect(page.getByRole('switch')).toHaveCount(0)
 })
 
 test('a person adds a domain, sees what to set, and watches it go live', async ({
@@ -171,4 +170,39 @@ test('the Cloudflare Tunnel is switched on and off', async ({ page, podnest }) =
   await page.getByRole('button', { name: 'Switch off' }).click()
   await page.getByRole('button', { name: 'Switch off' }).last().click()
   await expect(page.getByText('Off', { exact: true })).toBeVisible()
+})
+
+test('the login gate of an app is switched on, undone and switched off', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  const app = await makeApp(page, podnest.url)
+  const isOn = async () =>
+    (await (await page.request.get(`${podnest.url}/api/v1/services/${app.id}/login-gate`)).json())
+      .on
+  await page.goto(podnest.url + app.path)
+  const gate = page.getByRole('region', { name: 'Login gate' })
+  await expect(gate.getByText('everyone who knows an address')).toBeVisible()
+
+  await gate.getByRole('button', { name: 'Switch the gate on' }).click()
+  await expect(page.getByRole('dialog')).toContainText('up to an hour')
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  expect(await isOn()).toBe(false)
+
+  await gate.getByRole('button', { name: 'Switch the gate on' }).click()
+  await page.getByRole('button', { name: 'Switch on', exact: true }).click()
+  await expect(gate.getByText('only people of your team')).toBeVisible()
+  expect(await isOn()).toBe(true)
+
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(gate.getByText('everyone who knows an address')).toBeVisible()
+  expect(await isOn()).toBe(false)
+
+  await gate.getByRole('button', { name: 'Switch the gate on' }).click()
+  await page.getByRole('button', { name: 'Switch on', exact: true }).click()
+  await gate.getByRole('button', { name: 'Switch the gate off' }).click()
+  await page.getByRole('button', { name: 'Switch off', exact: true }).click()
+  await expect(gate.getByText('everyone who knows an address')).toBeVisible()
+  expect(await isOn()).toBe(false)
 })

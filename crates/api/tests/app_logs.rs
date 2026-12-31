@@ -20,8 +20,8 @@ use futures_util::{StreamExt, stream};
 use podnest_actions::testing::Team;
 use podnest_db::{
     Db,
-    entities::services,
-    sea_orm::{EntityTrait, sea_query::Expr},
+    entities::{deploys, servers, services},
+    sea_orm::{ActiveValue::Set, EntityTrait, sea_query::Expr},
     testing::both,
 };
 use serde_json::{Value, json};
@@ -32,6 +32,7 @@ use tower::ServiceExt;
 #[derive(Clone, Default)]
 struct Engine {
     asked: Arc<Mutex<Vec<String>>>,
+    servers: Arc<Mutex<Vec<String>>>,
     lines: Arc<Mutex<Vec<(String, i64, String)>>>,
 }
 
@@ -40,7 +41,7 @@ impl Engine {
         let engine = Self::default();
         let listener = UnixListener::bind(web.folder.path().join("engine.sock")).unwrap();
         let app = Router::new()
-            .route("/servers/srv_local/containers/{id}/logs", get(answer))
+            .route("/servers/{server}/containers/{id}/logs", get(answer))
             .route("/wake", axum::routing::post(async || StatusCode::NO_CONTENT))
             .with_state(engine.clone());
         tokio::spawn(async move { axum::serve(listener, app).await });
@@ -54,11 +55,12 @@ impl Engine {
 
 async fn answer(
     State(engine): State<Engine>,
-    Path(id): Path<String>,
+    Path((server, id)): Path<(String, String)>,
     RawQuery(query): RawQuery,
 ) -> Response {
     let query = query.unwrap_or_default();
     engine.asked.lock().unwrap().push(format!("{id}?{query}"));
+    engine.servers.lock().unwrap().push(server);
     let read = move |from: usize| {
         let all = engine.lines.lock().unwrap();
         let all = all.iter().filter(|line| line.0 == id).skip(from);
@@ -88,7 +90,13 @@ async fn answer(
             Some((Ok::<_, std::io::Error>(text.collect::<String>()), (from, false)))
         }
     });
-    Body::from_stream(lines).into_response()
+    // In small pieces, so that a value is cut in two on the way.
+    let pieces = lines.flat_map(|text| {
+        let bytes = text.unwrap().into_bytes();
+        let pieces = bytes.chunks(5).map(|piece| Ok::<_, std::io::Error>(piece.to_vec()));
+        stream::iter(pieces.collect::<Vec<_>>())
+    });
+    Body::from_stream(pieces).into_response()
 }
 
 async fn app(web: &Web, team: &Team) -> (String, String) {
@@ -224,6 +232,87 @@ async fn refusals_come_before_the_first_line() {
         let stranger = web.session(&other.owner).await;
         web.call(&stranger, &line, Value::Null).await.fails(404, "not_found");
         // engine is away.
+        web.call(&owner, &line, Value::Null).await.fails(500, "internal");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn secret_values_of_the_running_version_are_hidden() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let engine = Engine::start(&web);
+        let (owner, service) = app(&web, &team).await;
+        let add = async |name: &str, value: &str, secret: bool| {
+            let line = format!("POST /services/{service}/env-vars");
+            let new = json!({ "name": name, "value": value, "secret": secret });
+            web.call(&owner, &line, new).await.is(200);
+        };
+        add("API_KEY", "sk-the-key", true).await;
+        add("SITE", "https://shop.test", false).await;
+        let first = go_live(&web, &db, &owner, &service).await;
+        engine.write(&first, 1, "GET https://shop.test?key=sk-the-key");
+        let mut log = Events::open(&web, &owner, &service, None).await;
+        assert_eq!(log.texts(1).await, ["GET https://shop.test?key=***"]);
+        engine.write(&first, 2, "new: sk-the-key");
+        let (id, line) = log.next().await;
+        assert_eq!(line["text"], "new: ***");
+
+        // Someone who comes back, before and after the next version.
+        engine.write(&first, 3, "again: sk-the-key");
+        let mut back = Events::open(&web, &owner, &service, Some(&id)).await;
+        assert_eq!(back.texts(1).await, ["again: ***"]);
+        add("SECOND", "another-key", true).await;
+        let second = go_live(&web, &db, &owner, &service).await;
+        engine.write(&second, 4, "sk-the-key and another-key");
+        assert_eq!(back.texts(1).await, ["*** and ***"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn secret_values_are_hidden_on_another_server_too() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let engine = Engine::start(&web);
+        let (owner, service) = app(&web, &team).await;
+        let new = json!({ "name": "API_KEY", "value": "sk-the-key", "secret": true });
+        web.call(&owner, &format!("POST /services/{service}/env-vars"), new).await.is(200);
+        let deploy = go_live(&web, &db, &owner, &service).await;
+        let tx = db.begin_write().await.unwrap();
+        let row = servers::Entity::find().one(&*tx).await.unwrap().unwrap();
+        let row = servers::ActiveModel { id: Set("srv_second".to_owned()), ..row.into() };
+        servers::Entity::insert(row).exec(&*tx).await.unwrap();
+        services::Entity::update_many()
+            .col_expr(services::Column::ServerId, Expr::value("srv_second"))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        engine.write(&deploy, 1, "the key is sk-the-key");
+        let mut log = Events::open(&web, &owner, &service, None).await;
+        assert_eq!(log.texts(1).await, ["the key is ***"]);
+        assert_eq!(engine.servers.lock().unwrap()[0], "srv_second");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn without_the_secret_values_no_line_is_shown() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let engine = Engine::start(&web);
+        let (owner, service) = app(&web, &team).await;
+        let deploy = go_live(&web, &db, &owner, &service).await;
+        engine.write(&deploy, 1, "the key is sk-the-key");
+        let tx = db.begin_write().await.unwrap();
+        deploys::Entity::update_many()
+            .col_expr(deploys::Column::EnvSealed, Expr::value("broken"))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let line = format!("GET /services/{service}/logs");
         web.call(&owner, &line, Value::Null).await.fails(500, "internal");
     })
     .await;

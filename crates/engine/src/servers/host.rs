@@ -113,6 +113,17 @@ impl SshHost {
         set_up(&self.link, &self.places).await
     }
 
+    /// Runs a fixed script on the server as the administrator. Values that change go through
+    /// `input`, or through `quote`. It may stop halfway when the connection is lost.
+    pub(crate) async fn run_as_admin(
+        &self,
+        command: &str,
+        input: &[u8],
+        limit: Duration,
+    ) -> Result<ExecOutput> {
+        self.link.run(command, input, limit).await
+    }
+
     /// A door for one command, which then knows whether its own connection was lost.
     fn own_door(&self) -> Result<(Door, LocalHost)> {
         let door = Door::new(self.link.clone(), DOCKER, true)?;
@@ -220,6 +231,14 @@ impl Host for SshHost {
 
     async fn pull_image(&self, image: &str) -> Result<()> {
         self.there(self.streams.pull_image(image)).await
+    }
+
+    async fn take_image(&self, image: &str, name: &str) -> Result<Option<u16>> {
+        self.there(self.streams.take_image(image, name)).await
+    }
+
+    async fn image_id(&self, name: &str) -> Result<Option<String>> {
+        self.there(self.calls.image_id(name)).await
     }
 
     async fn remove_volume(&self, name: &str) -> Result<()> {

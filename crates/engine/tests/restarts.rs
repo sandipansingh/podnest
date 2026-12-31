@@ -52,6 +52,7 @@ async fn told(world: &World) -> Vec<Value> {
     first.map(|p| p["notice"].clone()).collect()
 }
 
+/// Without the events about the disk: they depend on the machine the tests run on.
 async fn target(world: &World) {
     let tx = world.cx.db.begin_write().await.unwrap();
     let row = notification_targets::ActiveModel {
@@ -60,7 +61,7 @@ async fn target(world: &World) {
         provider: Set("slack".into()),
         name: Set("Team".into()),
         settings_sealed: Set("".to_owned().into()),
-        events: Set(Json(json!(["*"]))),
+        events: Set(Json(json!(["app.*", "server.*"]))),
     };
     notification_targets::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
     tx.commit().await.unwrap();

@@ -1,4 +1,4 @@
-use super::{Login, SwitchTunnelOff, SwitchTunnelOn};
+use super::{Login, OpenWhenAway, SwitchTunnelOff, SwitchTunnelOn, opens_when_away};
 use crate::{Cx, LOCAL_SERVER, Outcome, preview, run, testing::Team, undo};
 use podnest_db::{
     entities::{audit_events, jobs, settings, undo_steps},
@@ -120,6 +120,27 @@ async fn only_the_owner_of_the_install_may_switch_it() {
         run(&cx, &team.owner, on(account("hunter2"))).await.unwrap();
         assert_eq!(run(&cx, &other.owner, off()).await.unwrap_err().code(), "not_found");
         assert!(wanted(&cx).await.is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn direct_visits_are_forbidden_until_the_owner_allows_them() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let allow = |allowed| OpenWhenAway { server_id: LOCAL_SERVER.into(), allowed };
+        assert!(!opens_when_away(cx.db.read()).await.unwrap());
+        // Switching the tunnel leaves the choice alone.
+        run(&cx, &team.owner, on(account("one"))).await.unwrap();
+        assert!(!opens_when_away(cx.db.read()).await.unwrap());
+        let error = run(&cx, &team.admin, allow(true)).await.unwrap_err();
+        assert_eq!(error.code(), "forbidden");
+
+        let allowed = event(run(&cx, &team.owner, allow(true)).await.unwrap());
+        assert!(opens_when_away(cx.db.read()).await.unwrap());
+        assert_eq!(jobs::Entity::find().all(cx.db.read()).await.unwrap().len(), 2);
+        undo(&cx, &team.owner, &allowed).await.unwrap();
+        assert!(!opens_when_away(cx.db.read()).await.unwrap());
     })
     .await;
 }

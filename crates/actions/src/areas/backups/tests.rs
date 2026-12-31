@@ -483,3 +483,25 @@ async fn backups_of_a_removed_service_get_an_end() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn only_the_first_team_reaches_a_private_network() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let other = Team::add(&shop.cx, "other").await;
+        for (team, refused) in [(&shop.team, false), (&other, true)] {
+            let settings = webdav("https://10.255.255.1/backups", Some(PASSWORD));
+            let new = CreateStore::new(team.id.clone(), StoreKind::Webdav, "NAS".into(), settings);
+            let id = done(run(&shop.cx, &team.owner, new).await).0.id;
+            let db = shop.cx.db.read();
+            let row = backup_stores::Entity::find_by_id(id).one(db).await.unwrap().unwrap();
+            let store = open(db, &shop.cx.secrets, &row).await.unwrap();
+            // Nobody answers at that address, so the first team may wait or get another error.
+            let wait = std::time::Duration::from_secs(1);
+            let answer = tokio::time::timeout(wait, store.list()).await;
+            let said = answer.map_or(String::new(), |list| list.err().unwrap().public_message());
+            assert_eq!(said.contains("private network"), refused, "{said}");
+        }
+    })
+    .await;
+}

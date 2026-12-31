@@ -1,0 +1,320 @@
+//! A push deploys: from the message of a Git host, through `web` and the queue, to a visitor's
+//! answer. A stand-in takes the place of each host, and only gives out code for the right token.
+//! They need Docker.
+
+mod git_host;
+mod world;
+
+use std::{fs, sync::atomic::Ordering, time::Duration};
+
+use base64::{Engine as _, prelude::BASE64_STANDARD};
+use git_host::{HOOK_SECRET, Shop, TOKEN, message};
+use podnest_actions::areas::deploys::Rollback;
+use podnest_db::{
+    entities::{audit_events, deploys, jobs},
+    kinds::{DeployState, DeployTrigger},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
+    testing::both,
+};
+use serde_json::json;
+use world::{World, docker, git, run};
+
+async fn deploys_a_push(provider: &'static str) {
+    let world = World::new().await;
+    let shop = Shop::new(&world, provider).await;
+    let commit = shop.app.push_text("version one");
+    // The same message twice, as hosts do when an answer got lost.
+    for _ in 0..2 {
+        let answer = shop.send(shop.message("main", &commit)).await;
+        assert_eq!(answer, (200, json!({ "accepted": true })));
+    }
+    world.finish().await;
+    let all = shop.deploys().await;
+    let [deploy] = &all[..] else { panic!("not one deploy: {all:?}") };
+    let log = world.log(&deploy.id).await.join("\n");
+    assert_eq!(deploy.state, DeployState::Ready, "{:?}\n{log}", deploy.reason);
+    assert_eq!(deploy.trigger, DeployTrigger::Push);
+    assert_eq!(deploy.commit_sha.as_deref(), Some(&*commit));
+    shop.shows("/", "version one").await;
+
+    // It also counts once if it comes again after the deploy.
+    shop.pushed(&commit).await;
+    assert_eq!(shop.deploys().await.len(), 1);
+
+    // The token is nowhere to be seen.
+    let kept = format!(
+        "{log}\n{deploy:?}\n{}\n{}\n{}\n{:?}\n{:?}",
+        docker(&["inspect", &deploy.id]),
+        docker(&["history", "--no-trunc", &image_of(&deploy.id)]),
+        docker(&["exec", &deploy.id, "sh", "-c", "env; ls -aR /app; cat /app/Dockerfile"]),
+        jobs::Entity::find().all(world.cx.db.read()).await.unwrap(),
+        audit_events::Entity::find().all(world.cx.db.read()).await.unwrap(),
+    );
+    let encoded = BASE64_STANDARD.encode(format!("git:{TOKEN}"));
+    for secret in [TOKEN, HOOK_SECRET, &encoded] {
+        assert!(!kept.contains(secret), "{secret} is in: {kept}");
+    }
+
+    // Someone else's message changes nothing.
+    let next = shop.app.push_text("version two");
+    let forged = message(provider, "a guess", &shop.repo, "main", &next);
+    let (status, answer) = shop.send(forged).await;
+    assert_eq!((status, &answer["error"]["code"]), (400, &json!("invalid")), "{answer}");
+    world.finish().await;
+    assert_eq!(shop.deploys().await.len(), 1);
+    // A push to another branch neither. Two hosts tell about several branches in one message, so
+    // there Podnest looks at the service's own branch as well.
+    let several = ["azure_devops", "bitbucket"].contains(&provider);
+    let (status, answer) = shop.send(shop.message("next", &next)).await;
+    assert_eq!((status, answer), (200, json!({ "accepted": several })));
+
+    shop.pushed(&next).await;
+    let all = shop.deploys().await;
+    let last = all.last().unwrap();
+    let log = world.log(&last.id).await.join("\n");
+    assert_eq!((all.len(), last.state), (2, DeployState::Ready), "{all:?}\n{log}");
+    shop.shows("/", "version two").await;
+}
+
+fn image_of(container: &str) -> String {
+    docker(&["inspect", "-f", "{{.Image}}", container])
+}
+
+#[test]
+fn github_deploys_a_push() {
+    run(deploys_a_push("github"));
+}
+
+#[test]
+fn any_git_address_deploys_a_push() {
+    run(deploys_a_push("plain"));
+}
+
+#[test]
+fn gitlab_deploys_a_push() {
+    run(deploys_a_push("gitlab"));
+}
+
+#[test]
+fn gitea_deploys_a_push() {
+    run(deploys_a_push("gitea"));
+}
+
+#[test]
+fn forgejo_deploys_a_push() {
+    run(deploys_a_push("forgejo"));
+}
+
+#[test]
+fn azure_devops_deploys_a_push() {
+    run(deploys_a_push("azure_devops"));
+}
+
+#[test]
+fn bitbucket_deploys_a_push() {
+    run(deploys_a_push("bitbucket"));
+}
+
+/// So that a new Git host cannot come without its own test here.
+#[test]
+fn every_git_host_is_tested() {
+    let mut all: Vec<_> = podnest_integrations::all()
+        .into_iter()
+        .filter(|provider| provider.kind == podnest_integrations::Kind::Git)
+        .map(|provider| provider.id)
+        .collect();
+    all.sort_unstable();
+    let tested = ["azure_devops", "bitbucket", "forgejo", "gitea", "github", "gitlab", "plain"];
+    assert_eq!(all, tested);
+}
+
+#[test]
+fn a_commit_that_is_not_on_the_branch_is_never_deployed() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let shop = Shop::new(&world, "github").await;
+        let good = shop.app.push_text("good");
+        shop.pushed(&good).await;
+        git(&shop.app.folder, &["checkout", "-q", "-b", "next"]);
+        let other = shop.app.push_text("not on main");
+        // The signature is right, but the message says something that the host does not.
+        shop.pushed(&other).await;
+        shop.wait().await;
+        let all: Vec<_> = shop.deploys().await.into_iter().filter_map(|d| d.commit_sha).collect();
+        assert_eq!(all, [good]);
+        shop.shows("/", "good").await;
+    }));
+}
+
+#[test]
+fn messages_in_the_wrong_order_end_with_the_newest_commit() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, "github").await;
+        let one = shop.app.push_text("one");
+        let two = shop.app.push_text("two");
+        shop.pushed(&two).await;
+        shop.pushed(&one).await;
+        shop.wait().await;
+        shop.shows("/", "two").await;
+        assert_eq!(shop.deploys().await.len(), 1);
+    });
+}
+
+#[test]
+fn a_message_that_comes_again_does_not_undo_a_rollback() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, "github").await;
+        let one = shop.app.push_text("one");
+        shop.pushed(&one).await;
+        let first = shop.deploys().await[0].id.clone();
+        let two = shop.app.push_text("two");
+        shop.pushed(&two).await;
+        world.act(Rollback { deploy_id: first }).await;
+        world.finish().await;
+        shop.shows("/", "one").await;
+        shop.pushed(&two).await;
+        assert_eq!(shop.deploys().await.len(), 2);
+        shop.shows("/", "one").await;
+    });
+}
+
+#[test]
+fn a_host_that_is_down_is_asked_again() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, "github").await;
+        let commit = shop.app.push_text("one");
+        shop.host.down.store(true, Ordering::Relaxed);
+        shop.pushed(&commit).await;
+        assert_eq!(shop.deploys().await.len(), 0);
+        shop.host.down.store(false, Ordering::Relaxed);
+        shop.wait().await;
+        shop.shows("/", "one").await;
+
+        // If it stays down, the person sees a failed deploy with the reason.
+        let commit = shop.app.push_text("two");
+        shop.host.down.store(true, Ordering::Relaxed);
+        shop.pushed(&commit).await;
+        shop.wait().await;
+        let all = shop.deploys().await;
+        assert_eq!(all.len(), 2, "{all:?}");
+        assert_eq!(all[1].state, DeployState::Failed);
+        assert_eq!(all[1].commit_sha, Some(commit));
+        let reason = all[1].reason.as_deref().unwrap();
+        assert!(reason.contains("GitHub") && !reason.contains(TOKEN), "{reason}");
+        shop.shows("/", "one").await;
+    });
+}
+
+#[test]
+fn a_push_while_podnest_was_off_is_found() {
+    run(async {
+        let mut world = World::new().await;
+        let (id, folder) = {
+            let shop = Shop::new(&world, "github").await;
+            shop.app.push_text("one");
+            // Nobody has deployed it yet, so Podnest does not start by itself.
+            world.finish().await;
+            assert_eq!(shop.deploys().await.len(), 0);
+            shop.app.deploy().await;
+            shop.shows("/", "one").await;
+            (shop.app.id.clone(), shop.app.folder.clone())
+        };
+        fs::write(folder.join("www/index.html"), "two").unwrap();
+        git(&folder, &["commit", "-qam", "while it was off"]);
+        world.restart_engine();
+        // The look itself only saves jobs, so wait for them.
+        for _ in 0..100 {
+            world.finish().await;
+            if world.visit("shop.apps.test", "/").await.unwrap().1 == "two" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(world.visit("shop.apps.test", "/").await.unwrap(), (200, "two".into()));
+        let rows = deploys::Entity::find().filter(deploys::Column::ServiceId.eq(id));
+        let rows = rows.order_by_desc(deploys::Column::Number).all(world.cx.db.read()).await;
+        let rows = rows.unwrap();
+        assert_eq!((rows.len(), rows[0].trigger), (2, DeployTrigger::Push));
+    });
+}
+
+#[test]
+fn a_message_that_comes_again_does_not_undo_what_a_person_chose() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, "github").await;
+        let one = shop.app.push_text("one");
+        shop.app.deploy().await;
+        let two = shop.app.push_text("two");
+        shop.app.deploy().await;
+        shop.app.deploy_commit(&one).await;
+        shop.pushed(&two).await;
+        assert_eq!(shop.deploys().await.len(), 3);
+        shop.shows("/", "one").await;
+
+        // A forced push back to an earlier commit is a new choice, though.
+        let three = shop.app.push_text("three");
+        shop.pushed(&three).await;
+        shop.shows("/", "three").await;
+        git(&shop.app.folder, &["reset", "-q", "--hard", &two]);
+        shop.pushed(&two).await;
+        shop.shows("/", "two").await;
+    });
+}
+
+#[test]
+fn one_push_to_several_branches_deploys_all_of_them() {
+    run(async {
+        for provider in ["azure_devops", "bitbucket"] {
+            let world = World::new().await;
+            let shop = Shop::new(&world, provider).await;
+            shop.app.push_text("one");
+            shop.app.deploy().await;
+            // The message names another branch first.
+            let two = shop.app.push_text("two");
+            shop.send(shop.message("next", &two)).await;
+            world.finish().await;
+            shop.shows("/", "two").await;
+        }
+    });
+}
+
+#[test]
+fn a_submodule_never_gets_the_token() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, "gitlab").await;
+        let private = shop.app.folder.parent().unwrap().join("payroll");
+        fs::create_dir(&private).unwrap();
+        fs::write(private.join("index.html"), "from the submodule").unwrap();
+        for args in [&["init", "-q", "-b", "main"][..], &["add", "-A"], &["commit", "-qm", "x"]] {
+            git(&private, args);
+        }
+        let commit = git(&private, &["rev-parse", "HEAD"]);
+        let link = format!("160000,{commit},www/p");
+        let deploy_with = async |url: String| {
+            let modules = format!("[submodule \"p\"]\n\tpath = www/p\n\turl = {url}\n");
+            let index = ("www/index.html", "one");
+            shop.app.push(&[("Dockerfile", world::SITE), index, (".gitmodules", &modules)]);
+            git(&shop.app.folder, &["update-index", "--add", "--cacheinfo", &link]);
+            git(&shop.app.folder, &["commit", "-qm", "a submodule"]);
+            shop.pushed(&git(&shop.app.folder, &["rev-parse", "HEAD"])).await;
+            shop.deploys().await.pop().unwrap()
+        };
+        let address = &shop.host.address;
+        // The second one could use a key of the server.
+        for url in [format!("{address}/acme/payroll.git"), "ssh://git@127.0.0.1/payroll".into()] {
+            let deploy = deploy_with(url.clone()).await;
+            let reason = deploy.reason.unwrap_or_default();
+            assert_eq!(deploy.state, DeployState::Failed, "{url}");
+            assert!(reason.contains("submodule") && reason.contains("public"), "{reason}");
+            assert!(!reason.contains(TOKEN), "{reason}");
+        }
+        let deploy = deploy_with(format!("{address}/public/payroll.git")).await;
+        assert_eq!(deploy.state, DeployState::Ready, "{:?}", deploy.reason);
+        shop.shows("/p/", "from the submodule").await;
+    });
+}

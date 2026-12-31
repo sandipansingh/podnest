@@ -2,11 +2,13 @@
 //! makes in Docker is removed at the end.
 #![allow(dead_code)]
 
+pub mod registry;
 mod repository;
 
 use std::{
     collections::BTreeMap,
     fs,
+    net::Ipv4Addr,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
@@ -102,6 +104,8 @@ pub struct World {
     pub cx: Cx,
     pub team: Team,
     pub environment: String,
+    /// Other ones to remove at the end, such as those of previews.
+    pub more: Mutex<Vec<String>>,
     pub engine: Arc<Engine>,
     pub work: Work,
 }
@@ -121,7 +125,8 @@ impl World {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let count = COUNT.fetch_add(1, Ordering::Relaxed);
         let id = format!("dw{}x{count}", std::process::id());
-        let git = serve_git(dir.path().to_owned()).await;
+        podnest_integrations::network::allow_this_machine();
+        let git = serve_git(dir.path().to_owned(), Ipv4Addr::LOCALHOST.into()).await;
         for name in ["run", "config", "data"] {
             fs::create_dir(dir.path().join(name)).unwrap();
         }
@@ -150,7 +155,19 @@ impl World {
             .id;
         let bench = Bench::shared();
         let (engine, work) = engine(&id, &cx, &config, &bench, Places::default());
-        Self { id, dir, git, bench, config, cx, team, environment, engine, work }
+        Self {
+            id,
+            dir,
+            git,
+            bench,
+            config,
+            cx,
+            team,
+            environment,
+            more: Mutex::default(),
+            engine,
+            work,
+        }
     }
 
     /// Another engine for the same install, as after a restart.
@@ -181,13 +198,23 @@ impl World {
         let folder = self.dir.path().join(name);
         fs::create_dir(&folder).unwrap();
         git(&folder, &["init", "-q", "-b", "main"]);
+        let repo = format!("http://{}/{name}/.git", self.git);
+        App { folder, ..self.app_from(server_id, name, SourceKind::Git, &repo).await }
+    }
+
+    /// An app from a ready-made image.
+    pub async fn image_app(&self, name: &str, image: &str) -> App<'_> {
+        self.app_from(LOCAL_SERVER, name, SourceKind::Image, image).await
+    }
+
+    async fn app_from(&self, server_id: &str, name: &str, kind: SourceKind, from: &str) -> App<'_> {
         let mut new = CreateService::new(&self.environment, ServiceKind::App, name);
-        let mut source = SourceSpec::of(SourceKind::Git);
-        source.repo = Some(format!("http://{}/{name}/.git", self.git));
+        let mut source = SourceSpec::of(kind);
+        source.repo = Some(from.into());
         new.source = Some(source);
         new.server_id = server_id.to_owned();
         let id = self.act(new).await.id;
-        App { world: self, id, name: name.into(), folder }
+        App { world: self, id, name: name.into(), folder: PathBuf::new() }
     }
 
     /// Works until no job is left that is due.
@@ -207,6 +234,11 @@ impl World {
             assert!(start.elapsed() < Duration::from_secs(150), "still open: {open:?}");
             sleep(Duration::from_millis(100)).await;
         }
+    }
+
+    /// The images of this service are removed with the world.
+    pub fn remember_images(&self, service_id: &str) {
+        fs::create_dir_all(self.dir.path().join("images").join(service_id)).unwrap();
     }
 
     pub async fn deploy(&self, id: &str) -> deploys::Model {
@@ -265,17 +297,25 @@ impl Drop for World {
             String::from_utf8_lossy(&out).split_whitespace().map(str::to_owned).collect()
         };
         let _ = run(&["rm", "-f", "-v", &format!("{}-caddy", self.id)]);
-        let label = format!("label=dev.podnest.environment={}", self.environment);
-        for id in list(&["ps", "-aq", "--filter", &label]) {
-            let _ = run(&["rm", "-f", "-v", &id]);
+        let mut environments = std::mem::take(&mut *self.more.lock().unwrap());
+        environments.push(self.environment.clone());
+        for environment in environments {
+            let label = format!("label=dev.podnest.environment={environment}");
+            for id in list(&["ps", "-aq", "--filter", &label]) {
+                let _ = run(&["rm", "-f", "-v", &id]);
+            }
+            for volume in list(&["volume", "ls", "-q", "--filter", &label]) {
+                let _ = run(&["volume", "rm", &volume]);
+            }
+            let _ = run(&["network", "rm", &format!("podnest-{environment}")]);
         }
-        let _ = run(&["network", "rm", &format!("podnest-{}", self.environment)]);
         let _ = run(&["network", "rm", &format!("{}-base", self.id)]);
         // Only the images of this world's services.
         let folders = fs::read_dir(self.dir.path().join("images")).into_iter().flatten().flatten();
         for service in folders {
             let name = format!("podnest-app/{}", service.file_name().display());
-            for image in list(&["images", "-q", &name]) {
+            // By name. An ID would also remove the names that other tests still use.
+            for image in list(&["images", "--format", "{{.Repository}}:{{.Tag}}", &name]) {
                 let _ = run(&["rmi", "-f", &image]);
             }
         }
@@ -290,6 +330,11 @@ pub struct App<'a> {
 }
 
 impl App<'_> {
+    /// The address of its repository.
+    pub fn repo(&self) -> String {
+        format!("http://{}/{}/.git", self.world.git, self.name)
+    }
+
     /// Saves these files as a new commit, in place of all earlier ones.
     pub fn push(&self, files: &[(&str, &str)]) -> String {
         commit(&self.folder, files)
@@ -306,8 +351,7 @@ impl App<'_> {
     }
 
     async fn queue_commit(&self, commit: Option<String>) -> String {
-        // The images are removed with the world.
-        fs::create_dir_all(self.world.dir.path().join("images").join(&self.id)).unwrap();
+        self.world.remember_images(&self.id);
         self.world.act(CreateDeploy::new(&self.id, commit)).await.id
     }
 

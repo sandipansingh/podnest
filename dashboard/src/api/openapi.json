@@ -142,6 +142,14 @@
         "additionalProperties": false,
         "description": "The settings of an app. Only what differs from the default is saved.",
         "properties": {
+          "before_live_command": {
+            "default": null,
+            "description": "Runs once in each new version before it goes live, such as database migrations. If it fails,\nthe old version stays. It runs in a shell, with the app's env vars and network.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "build": {
             "$ref": "#/components/schemas/BuildMethod",
             "default": {
@@ -194,6 +202,18 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "Approval": {
+        "properties": {
+          "commit_sha": {
+            "description": "The commit you looked at. If the pull request has a newer one, this is refused",
+            "type": "string"
+          }
+        },
+        "required": [
+          "commit_sha"
+        ],
         "type": "object"
       },
       "AuditCheck": {
@@ -607,17 +627,16 @@
       "Branch": {
         "properties": {
           "commit_sha": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "Its newest commit",
+            "type": "string"
           },
           "name": {
             "type": "string"
           }
         },
         "required": [
-          "name"
+          "name",
+          "commit_sha"
         ],
         "type": "object"
       },
@@ -932,6 +951,35 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_PreviewSettings": {
+        "allOf": [
+          {
+            "properties": {
+              "on": {
+                "description": "Whether each pull request gets a preview",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "on"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_RecoveryCodes": {
         "allOf": [
           {
@@ -946,6 +994,45 @@
             },
             "required": [
               "recovery_codes"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
+      "Changed_Shown": {
+        "allOf": [
+          {
+            "description": "Empty if the project comes from Git.",
+            "properties": {
+              "compose": {
+                "type": "string"
+              },
+              "files": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "propertyNames": {
+                  "type": "string"
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "compose",
+              "files"
             ],
             "type": "object"
           },
@@ -1040,9 +1127,18 @@
             "type": "string"
           },
           "provider": {
+            "description": "The `id` of its provider in `GET /providers`.",
             "type": "string"
           },
+          "settings": {
+            "description": "The fields that are filled in.",
+            "items": {
+              "$ref": "#/components/schemas/ConnectionField"
+            },
+            "type": "array"
+          },
           "status": {
+            "description": "`unchecked` until it was used.",
             "type": "string"
           },
           "team_id": {
@@ -1055,7 +1151,31 @@
           "kind",
           "provider",
           "name",
-          "status"
+          "status",
+          "settings"
+        ],
+        "type": "object"
+      },
+      "ConnectionField": {
+        "properties": {
+          "name": {
+            "description": "The `id` of the field in `GET /providers`.",
+            "type": "string"
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "value": {
+            "description": "Empty for a secret one, which is never shown again.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "secret"
         ],
         "type": "object"
       },
@@ -1511,6 +1631,94 @@
         },
         "type": "object"
       },
+      "EditCompose": {
+        "description": "What is left out stays as it is.",
+        "properties": {
+          "compose": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Replaces all of them",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "memory_mb": {
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open_ports": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server_folders": {
+            "description": "Replaces all of them. A folder that is new in the file must be added here",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SourceSpec"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timeout_seconds": {
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "web": {
+            "items": {
+              "$ref": "#/components/schemas/Web"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "EditConnection": {
         "properties": {
           "name": {
@@ -1519,7 +1727,17 @@
               "null"
             ]
           },
-          "settings": {}
+          "settings": {
+            "additionalProperties": {},
+            "description": "Only the fields that change. The others keep their values, and `null` empties one. If a\nfield that is not secret changes, the secret ones must be filled in again.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          }
         },
         "type": "object"
       },
@@ -2031,6 +2249,26 @@
         ],
         "type": "string"
       },
+      "Fail2ban": {
+        "description": "Fail2ban.",
+        "properties": {
+          "blocked": {
+            "description": "Addresses that are blocked now.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on",
+          "blocked"
+        ],
+        "type": "object"
+      },
       "FileEntry": {
         "properties": {
           "changed_at": {
@@ -2080,6 +2318,22 @@
         ],
         "type": "object"
       },
+      "FinishGithub": {
+        "properties": {
+          "code": {
+            "description": "Both are in the address that GitHub sent the browser to",
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "state"
+        ],
+        "type": "object"
+      },
       "FirstCode": {
         "properties": {
           "code": {
@@ -2093,6 +2347,23 @@
         "required": [
           "id",
           "code"
+        ],
+        "type": "object"
+      },
+      "GithubForm": {
+        "properties": {
+          "action": {
+            "description": "Send a form with the method POST to this address, in the same window",
+            "type": "string"
+          },
+          "manifest": {
+            "description": "The value of the form's only field, `manifest`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "manifest"
         ],
         "type": "object"
       },
@@ -2338,6 +2609,21 @@
         ],
         "type": "string"
       },
+      "LastDeploy": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DeployState"
+          }
+        },
+        "required": [
+          "id",
+          "state"
+        ],
+        "type": "object"
+      },
       "Limit": {
         "description": "Empty means no limit.",
         "properties": {
@@ -2508,6 +2794,110 @@
         ],
         "type": "object"
       },
+      "MapDomain": {
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "redirect_to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "service_id",
+          "host",
+          "path",
+          "status"
+        ],
+        "type": "object"
+      },
+      "MapLink": {
+        "description": "One service uses another, because its env vars name the other one's address.",
+        "properties": {
+          "env_vars": {
+            "description": "The names of the env vars, never their values",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "from": {
+            "description": "The service that has the env vars",
+            "type": "string"
+          },
+          "to": {
+            "description": "The service they point to",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "env_vars"
+        ],
+        "type": "object"
+      },
+      "MapService": {
+        "properties": {
+          "engine": {
+            "description": "Only for a database, such as `postgres`",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ServiceKind"
+          },
+          "last_deploy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LastDeploy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "live": {
+            "description": "Whether visitors see one of its deploys",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "environment_id",
+          "kind",
+          "name",
+          "live"
+        ],
+        "type": "object"
+      },
       "Me": {
         "properties": {
           "email": {
@@ -2633,6 +3023,23 @@
           "name",
           "role",
           "permissions"
+        ],
+        "type": "object"
+      },
+      "NamedPort": {
+        "properties": {
+          "port": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "protocol": {
+            "$ref": "#/components/schemas/Protocol"
+          }
+        },
+        "required": [
+          "protocol",
+          "port"
         ],
         "type": "object"
       },
@@ -2781,6 +3188,109 @@
         ],
         "type": "object"
       },
+      "NewCompose": {
+        "properties": {
+          "compose": {
+            "description": "The Compose file. Leave it out if it comes from Git",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Values for `${NAME}`. They become secret env vars of the project",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "environment_id": {
+            "type": "string"
+          },
+          "files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Files next to a pasted Compose file, by path. `${NAME}` in them is filled in",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "memory_mb": {
+            "description": "For each container without a limit of its own",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "open_ports": {
+            "description": "Opens the ports in the file on the server. Websites do not need it",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "Where the file is in the repository. Empty means one of the usual names",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server_folders": {
+            "description": "The folders of the server that the file may use, such as `/mnt/films`, or `/mnt/films:ro` to\nonly read it. Only the owner of the install may allow them",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "server_id": {
+            "description": "Empty means the server Podnest runs on",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SourceSpec",
+                "description": "The Git repository with the Compose file"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timeout_seconds": {
+            "description": "How long a new version may take until it works",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "web": {
+            "description": "The pages visitors can open. Empty means the only one there is",
+            "items": {
+              "$ref": "#/components/schemas/Web"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "environment_id",
+          "name"
+        ],
+        "type": "object"
+      },
       "NewConnection": {
         "properties": {
           "kind": {
@@ -2793,7 +3303,12 @@
             "type": "string"
           },
           "settings": {
-            "description": "The fields that `GET /providers` names"
+            "additionalProperties": {},
+            "description": "The fields that `GET /providers` names.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
           },
           "team_id": {
             "type": "string"
@@ -3497,6 +4012,39 @@
         ],
         "type": "object"
       },
+      "OpenPort": {
+        "description": "A port on which something listens for others.",
+        "properties": {
+          "by": {
+            "description": "The program, or the container if Docker opened it.",
+            "type": "string"
+          },
+          "closed": {
+            "description": "Whether the firewall that Podnest switched on closes it.",
+            "type": "boolean"
+          },
+          "docker": {
+            "description": "Docker leads these past the firewall of the server.",
+            "type": "boolean"
+          },
+          "port": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "protocol": {
+            "$ref": "#/components/schemas/Protocol"
+          }
+        },
+        "required": [
+          "port",
+          "protocol",
+          "by",
+          "docker",
+          "closed"
+        ],
+        "type": "object"
+      },
       "Page_Alert": {
         "properties": {
           "items": {
@@ -3975,6 +4523,148 @@
                 "team_id",
                 "kind",
                 "name",
+                "settings"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_BinItem": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "deleted_at": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "`project`, `environment`, `service` or `volume`.",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "purged_at": {
+                  "description": "When it is gone for good.",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "name",
+                "deleted_at",
+                "purged_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_Branch": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "commit_sha": {
+                  "description": "Its newest commit",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "commit_sha"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_Connection": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "$ref": "#/components/schemas/ConnectionKind"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "provider": {
+                  "description": "The `id` of its provider in `GET /providers`.",
+                  "type": "string"
+                },
+                "settings": {
+                  "description": "The fields that are filled in.",
+                  "items": {
+                    "$ref": "#/components/schemas/ConnectionField"
+                  },
+                  "type": "array"
+                },
+                "status": {
+                  "description": "`unchecked` until it was used.",
+                  "type": "string"
+                },
+                "team_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "team_id",
+                "kind",
+                "provider",
+                "name",
+                "status",
                 "settings"
               ],
               "type": "object"
@@ -4630,6 +5320,110 @@
         ],
         "type": "object"
       },
+      "Page_Preview": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "author": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "branch": {
+                  "type": "string"
+                },
+                "closed_at": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "commit_sha": {
+                  "description": "The newest commit of the pull request",
+                  "type": "string"
+                },
+                "copy_id": {
+                  "description": "The copy of the app, with its deploys and logs",
+                  "type": "string"
+                },
+                "created_at": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "environment_id": {
+                  "type": "string"
+                },
+                "from_fork": {
+                  "description": "Whether the change comes from another repository",
+                  "type": "boolean"
+                },
+                "from_repo": {
+                  "description": "The repository with the change",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "needs_approval": {
+                  "description": "Nothing of this commit is built until a person approves it",
+                  "type": "boolean"
+                },
+                "pull_request": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "service_id": {
+                  "description": "The app that the pull request is for",
+                  "type": "string"
+                },
+                "title": {
+                  "description": "Written by the author of the pull request, who may be a stranger",
+                  "type": "string"
+                },
+                "url": {
+                  "description": "Where it answers. Empty while no version of it is live",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "service_id",
+                "environment_id",
+                "copy_id",
+                "pull_request",
+                "branch",
+                "title",
+                "from_fork",
+                "commit_sha",
+                "needs_approval",
+                "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_Project": {
         "properties": {
           "items": {
@@ -4664,6 +5458,93 @@
                 "name",
                 "slug",
                 "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_Provider": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "experimental": {
+                  "description": "Not tried with a real account yet.",
+                  "type": "boolean"
+                },
+                "fields": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProviderField"
+                  },
+                  "type": "array"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "The name of its folder, such as `dns` or `notifications`. For a connection, `secret_stores`\nis the kind `secrets`, `log_sinks` is `logs` and `clouds` is `cloud`.",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "id",
+                "name",
+                "experimental",
+                "fields"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_Repo": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "default_branch": {
+                  "description": "Empty if the repository has no commit yet",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "description": "The host's full name for it, such as `acme/shop`. A service's `source.repo` takes this",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
               ],
               "type": "object"
             },
@@ -4957,7 +5838,7 @@
                   "type": "string"
                 },
                 "settings": {
-                  "description": "For an app: `AppSettings`, with the defaults filled in."
+                  "description": "For an app: `AppSettings`, with the defaults filled in. For a Compose project: `web`,\n`path`, `open_ports`, `server_folders`, `memory_mb` and `timeout_seconds`."
                 },
                 "slug": {
                   "type": "string"
@@ -5287,6 +6168,35 @@
         ],
         "type": "object"
       },
+      "PendingSafetyChange": {
+        "description": "A change that takes itself back unless it is kept.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/PendingSafetyKind"
+          },
+          "since": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "until": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "since",
+          "until"
+        ],
+        "type": "object"
+      },
+      "PendingSafetyKind": {
+        "enum": [
+          "firewall",
+          "passwords"
+        ],
+        "type": "string"
+      },
       "Plan": {
         "properties": {
           "action": {
@@ -5413,6 +6323,12 @@
       },
       "Preview": {
         "properties": {
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "branch": {
             "type": "string"
           },
@@ -5423,20 +6339,53 @@
               "null"
             ]
           },
+          "commit_sha": {
+            "description": "The newest commit of the pull request",
+            "type": "string"
+          },
+          "copy_id": {
+            "description": "The copy of the app, with its deploys and logs",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "int64",
+            "type": "integer"
+          },
           "environment_id": {
             "type": "string"
           },
+          "from_fork": {
+            "description": "Whether the change comes from another repository",
+            "type": "boolean"
+          },
+          "from_repo": {
+            "description": "The repository with the change",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "type": "string"
+          },
+          "needs_approval": {
+            "description": "Nothing of this commit is built until a person approves it",
+            "type": "boolean"
           },
           "pull_request": {
             "format": "int64",
             "type": "integer"
           },
           "service_id": {
+            "description": "The app that the pull request is for",
+            "type": "string"
+          },
+          "title": {
+            "description": "Written by the author of the pull request, who may be a stranger",
             "type": "string"
           },
           "url": {
+            "description": "Where it answers. Empty while no version of it is live",
             "type": [
               "string",
               "null"
@@ -5447,8 +6396,26 @@
           "id",
           "service_id",
           "environment_id",
+          "copy_id",
           "pull_request",
-          "branch"
+          "branch",
+          "title",
+          "from_fork",
+          "commit_sha",
+          "needs_approval",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "PreviewSettings": {
+        "properties": {
+          "on": {
+            "description": "Whether each pull request gets a preview",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
         ],
         "type": "object"
       },
@@ -5486,10 +6453,52 @@
         ],
         "type": "object"
       },
+      "ProjectMap": {
+        "properties": {
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/MapDomain"
+            },
+            "type": "array"
+          },
+          "environments": {
+            "items": {
+              "$ref": "#/components/schemas/Environment"
+            },
+            "type": "array"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/MapLink"
+            },
+            "type": "array"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/MapService"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "environments",
+          "services",
+          "domains",
+          "links"
+        ],
+        "type": "object"
+      },
+      "Protocol": {
+        "enum": [
+          "tcp",
+          "udp"
+        ],
+        "type": "string"
+      },
       "Provider": {
         "properties": {
           "experimental": {
-            "description": "Not tried with a real account yet",
+            "description": "Not tried with a real account yet.",
             "type": "boolean"
           },
           "fields": {
@@ -5502,7 +6511,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "Such as `dns` or `notifications`",
+            "description": "The name of its folder, such as `dns` or `notifications`. For a connection, `secret_stores`\nis the kind `secrets`, `log_sinks` is `logs` and `clouds` is `cloud`.",
             "type": "string"
           },
           "name": {
@@ -5572,6 +6581,7 @@
       "Received": {
         "properties": {
           "accepted": {
+            "description": "Whether something here follows this repository and branch",
             "type": "boolean"
           }
         },
@@ -5609,25 +6619,19 @@
       "Repo": {
         "properties": {
           "default_branch": {
+            "description": "Empty if the repository has no commit yet",
             "type": [
               "string",
               "null"
             ]
           },
           "name": {
-            "type": "string"
-          },
-          "private": {
-            "type": "boolean"
-          },
-          "url": {
+            "description": "The host's full name for it, such as `acme/shop`. A service's `source.repo` takes this",
             "type": "string"
           }
         },
         "required": [
-          "name",
-          "url",
-          "private"
+          "name"
         ],
         "type": "object"
       },
@@ -5692,6 +6696,272 @@
           "name",
           "permissions",
           "built_in"
+        ],
+        "type": "object"
+      },
+      "SafetyChange": {
+        "description": "What can be changed.",
+        "oneOf": [
+          {
+            "description": "Closes every port except SSH, 80, 443 and the ones named here. It takes itself back unless\nit is kept.",
+            "properties": {
+              "on": {
+                "type": "boolean"
+              },
+              "ports": {
+                "items": {
+                  "$ref": "#/components/schemas/NamedPort"
+                },
+                "type": "array"
+              },
+              "what": {
+                "enum": [
+                  "firewall"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "on",
+              "what"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Whether SSH takes passwords. Switching them off takes itself back unless it is kept.",
+            "properties": {
+              "on": {
+                "type": "boolean"
+              },
+              "what": {
+                "enum": [
+                  "passwords"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "on",
+              "what"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Fail2ban blocks addresses that try many passwords.",
+            "properties": {
+              "on": {
+                "type": "boolean"
+              },
+              "what": {
+                "enum": [
+                  "guard"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "on",
+              "what"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "what": {
+                "enum": [
+                  "unblock"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "address",
+              "what"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Whether security updates install themselves.",
+            "properties": {
+              "on": {
+                "type": "boolean"
+              },
+              "what": {
+                "enum": [
+                  "automatic_updates"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "on",
+              "what"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "docker": {
+                "description": "Also Docker, which restarts every app.",
+                "type": "boolean"
+              },
+              "what": {
+                "enum": [
+                  "install_updates"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "what"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Keeps the change that would take itself back.",
+            "properties": {
+              "what": {
+                "enum": [
+                  "keep"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "what"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "what": {
+                "enum": [
+                  "take_back"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "what"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "SafetyLook": {
+        "properties": {
+          "refresh": {
+            "description": "Also asks which new versions of programs there are.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "SafetyOfSsh": {
+        "properties": {
+          "managed": {
+            "description": "Whether it was Podnest that switched passwords off.",
+            "type": "boolean"
+          },
+          "passwords": {
+            "description": "Whether anybody may sign in with a password. Empty if it could not be found out.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "ports": {
+            "items": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "root_login": {
+            "description": "As OpenSSH calls it, such as `yes`, `no` or `without-password`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "working_keys": {
+            "description": "Keys that signed in as an administrator in the last 90 days and still may. Podnest's own\nkey is not one of them.",
+            "items": {
+              "$ref": "#/components/schemas/WorkingSshKey"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ports",
+          "managed",
+          "working_keys"
+        ],
+        "type": "object"
+      },
+      "SafetyReport": {
+        "description": "One that an older Podnest saved in another form counts as missing.",
+        "properties": {
+          "at": {
+            "description": "When it was made, in milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "can_change": {
+            "description": "Whether Podnest can change anything here. That needs systemd.",
+            "type": "boolean"
+          },
+          "can_update": {
+            "description": "Whether it can look after the installed programs. That needs apt.",
+            "type": "boolean"
+          },
+          "firewall": {
+            "$ref": "#/components/schemas/ServerFirewall"
+          },
+          "guard": {
+            "$ref": "#/components/schemas/Fail2ban"
+          },
+          "open": {
+            "items": {
+              "$ref": "#/components/schemas/OpenPort"
+            },
+            "type": "array"
+          },
+          "pending": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PendingSafetyChange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ssh": {
+            "$ref": "#/components/schemas/SafetyOfSsh"
+          },
+          "system": {
+            "description": "Such as \"Ubuntu 24.04.3 LTS\".",
+            "type": "string"
+          },
+          "updates": {
+            "$ref": "#/components/schemas/ServerUpdates"
+          }
+        },
+        "required": [
+          "at",
+          "system",
+          "can_change",
+          "can_update",
+          "ssh",
+          "open",
+          "firewall",
+          "guard",
+          "updates"
         ],
         "type": "object"
       },
@@ -5915,12 +7185,138 @@
           }
         ]
       },
+      "ServerFirewall": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          },
+          "other": {
+            "description": "Another one that already looks after this server, such as `ufw`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ports": {
+            "description": "Open besides SSH, 80 and 443.",
+            "items": {
+              "$ref": "#/components/schemas/NamedPort"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "on",
+          "ports"
+        ],
+        "type": "object"
+      },
       "ServerKind": {
         "enum": [
           "local",
           "ssh"
         ],
         "type": "string"
+      },
+      "ServerSafety": {
+        "properties": {
+          "available": {
+            "description": "Whether Podnest can look after this server. Its own is still to come.",
+            "type": "boolean"
+          },
+          "problem": {
+            "description": "Why the last look or change failed, for people.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "report": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SafetyReport",
+                "description": "What the last look found. Empty if nobody looked yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "working": {
+            "description": "A look or a change was ordered and has not ended.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available",
+          "working"
+        ],
+        "type": "object"
+      },
+      "ServerUpdate": {
+        "properties": {
+          "docker": {
+            "description": "A new version of Docker restarts every app.",
+            "type": "boolean"
+          },
+          "from": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "security": {
+            "type": "boolean"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "from",
+          "to",
+          "security",
+          "docker"
+        ],
+        "type": "object"
+      },
+      "ServerUpdates": {
+        "properties": {
+          "automatic": {
+            "description": "Whether security updates install themselves.",
+            "type": "boolean"
+          },
+          "checked_at": {
+            "description": "When the server last asked which versions there are. The list is as old as this.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "known": {
+            "description": "Whether `waiting` could be found out.",
+            "type": "boolean"
+          },
+          "restart_needed": {
+            "description": "Some updates count only after a restart. Podnest never restarts a server by itself.",
+            "type": "boolean"
+          },
+          "waiting": {
+            "items": {
+              "$ref": "#/components/schemas/ServerUpdate"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "known",
+          "waiting",
+          "automatic",
+          "restart_needed"
+        ],
+        "type": "object"
       },
       "ServerUsage": {
         "properties": {
@@ -5998,7 +7394,7 @@
             "type": "string"
           },
           "settings": {
-            "description": "For an app: `AppSettings`, with the defaults filled in."
+            "description": "For an app: `AppSettings`, with the defaults filled in. For a Compose project: `web`,\n`path`, `open_ports`, `server_folders`, `memory_mb` and `timeout_seconds`."
           },
           "slug": {
             "type": "string"
@@ -6148,6 +7544,28 @@
         ],
         "type": "object"
       },
+      "Shown": {
+        "description": "Empty if the project comes from Git.",
+        "properties": {
+          "compose": {
+            "type": "string"
+          },
+          "files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "compose",
+          "files"
+        ],
+        "type": "object"
+      },
       "SignIn": {
         "properties": {
           "email": {
@@ -6205,7 +7623,7 @@
             "$ref": "#/components/schemas/SourceKind"
           },
           "repo": {
-            "description": "The Git address, `owner/name` for GitHub, or the name of the image.",
+            "description": "The Git address, `owner/name` for GitHub, or the name of the image. With a connection to a\nGit host it is the host's own name for it, as `GET /connections/{id}/repos` gives it.",
             "type": [
               "string",
               "null"
@@ -6536,6 +7954,10 @@
           "on": {
             "type": "boolean"
           },
+          "open_when_away": {
+            "description": "Visitors may come to the server directly while the tunnel is away",
+            "type": "boolean"
+          },
           "problems": {
             "items": {
               "$ref": "#/components/schemas/TunnelProblem"
@@ -6557,7 +7979,20 @@
         "required": [
           "on",
           "state",
-          "problems"
+          "problems",
+          "open_when_away"
+        ],
+        "type": "object"
+      },
+      "TunnelChange": {
+        "properties": {
+          "open_when_away": {
+            "description": "Let visitors come to the server directly while the tunnel is away. Off by default, because\nthe tunnel may be there to hide or close the server.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "open_when_away"
         ],
         "type": "object"
       },
@@ -6648,6 +8083,32 @@
         ],
         "type": "object"
       },
+      "UpdateStatus": {
+        "description": "How an update is going. `web` restarts in the middle of it, so keep asking.",
+        "properties": {
+          "at": {
+            "description": "When this was last written.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "message": {
+            "description": "For people.",
+            "type": "string"
+          },
+          "state": {
+            "description": "`waiting`, `running`, `done` or `failed`. After `failed`, the version from before runs.",
+            "type": "string"
+          },
+          "tried": {
+            "description": "The version it wanted to install. Empty while that is not known.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
       "Usage": {
         "properties": {
           "at": {
@@ -6689,6 +8150,17 @@
         "properties": {
           "engine": {
             "$ref": "#/components/schemas/EngineHealth"
+          },
+          "update": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UpdateStatus",
+                "description": "The last update. Empty if there was none."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "version": {
             "type": "string"
@@ -6737,6 +8209,53 @@
           "file"
         ],
         "type": "string"
+      },
+      "Web": {
+        "additionalProperties": false,
+        "description": "A page of a project that visitors can open.",
+        "properties": {
+          "host": {
+            "description": "Which of the project's own domains leads here. The domain itself is added like any other.\nWithout one, the page has an address below the apps domain",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "description": "The page that must answer before a new version counts as working",
+            "type": "string"
+          },
+          "port": {
+            "description": "The port it listens on",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "service": {
+            "description": "The service in the Compose file",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "port"
+        ],
+        "type": "object"
+      },
+      "WorkingSshKey": {
+        "properties": {
+          "fingerprint": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "user",
+          "fingerprint"
+        ],
+        "type": "object"
       }
     }
   },
@@ -7398,6 +8917,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -7409,6 +8937,50 @@
                 }
               }
             }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
           }
         },
         "summary": "Take a change back"
@@ -8501,17 +10073,22 @@
     },
     "/bin": {
       "get": {
-        "operationId": "get_bin",
+        "description": "What went into the bin together with a project, an environment or a service is not listed by\nitself, because it comes back together with it.",
+        "operationId": "list_bin",
         "parameters": [
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -8525,41 +10102,19 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/BinItem"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_BinItem"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "What was deleted in the last 7 days",
-        "x-podnest-planned": true
+        "summary": "What was deleted in the last 7 days, newest first"
       }
     },
     "/bin/{id}/restore": {
       "post": {
-        "operationId": "post_bin_id_restore",
+        "description": "This is the undo of its deletion, so it needs the same permission and is recorded in the same\nway.",
+        "operationId": "restore_from_bin",
         "parameters": [
           {
             "in": "path",
@@ -8584,26 +10139,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -8650,8 +10189,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Take something out of the bin",
-        "x-podnest-planned": true
+        "summary": "Take something out of the bin"
       }
     },
     "/branding": {
@@ -8695,19 +10233,362 @@
         "summary": "The own logo, for everyone"
       }
     },
-    "/connections": {
-      "get": {
-        "operationId": "get_connections",
+    "/compose": {
+      "post": {
+        "operationId": "create_compose",
         "parameters": [
           {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCompose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Create a Compose project. It runs with its first deploy",
+        "x-podnest-action": "compose.create",
+        "x-podnest-permission": "services.create"
+      }
+    },
+    "/compose/{id}": {
+      "delete": {
+        "operationId": "delete_compose",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Move a Compose project to the bin. Its containers stop and its data stays",
+        "x-podnest-action": "compose.delete",
+        "x-podnest-permission": "services.delete"
+      },
+      "patch": {
+        "operationId": "change_compose",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditCompose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Change a Compose project. The next deploy uses it",
+        "x-podnest-action": "compose.change",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/compose/{id}/show": {
+      "post": {
+        "description": "They may hold passwords, so this is no plain read: it is written to the audit log.",
+        "operationId": "show_compose",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Shown"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Show the pasted Compose file and its files, to edit them",
+        "x-podnest-action": "compose.show",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/connections": {
+      "get": {
+        "operationId": "list_connections",
+        "parameters": [
+          {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -8721,39 +10602,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Connection"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Connection"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "List: connections",
-        "x-podnest-planned": true
+        "summary": "Connections of your teams"
       },
       "post": {
-        "operationId": "post_connections",
+        "operationId": "create_connection",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -8780,26 +10638,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -8846,13 +10688,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create: connections",
-        "x-podnest-planned": true
+        "summary": "Connect a provider. This only saves the settings",
+        "x-podnest-action": "connections.create",
+        "x-podnest-permission": "connections.create"
       }
     },
     "/connections/{id}": {
       "delete": {
-        "operationId": "delete_connections_id",
+        "operationId": "delete_connection",
         "parameters": [
           {
             "in": "path",
@@ -8877,26 +10720,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -8943,11 +10770,12 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete: connections",
-        "x-podnest-planned": true
+        "summary": "Forget a connection. At the provider nothing changes",
+        "x-podnest-action": "connections.delete",
+        "x-podnest-permission": "connections.delete"
       },
       "get": {
-        "operationId": "get_connections_id",
+        "operationId": "read_saved_connection",
         "parameters": [
           {
             "in": "path",
@@ -8966,15 +10794,13 @@
                   "$ref": "#/components/schemas/Connection"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Read: connections",
-        "x-podnest-planned": true
+        "summary": "One connection"
       },
       "patch": {
-        "operationId": "patch_connections_id",
+        "operationId": "change_connection",
         "parameters": [
           {
             "in": "path",
@@ -9009,26 +10835,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -9075,13 +10885,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Change: connections",
-        "x-podnest-planned": true
+        "summary": "Change a connection",
+        "x-podnest-action": "connections.change",
+        "x-podnest-permission": "connections.update"
       }
     },
     "/connections/{id}/branches": {
       "get": {
-        "operationId": "get_connections_id_branches",
+        "operationId": "list_branches",
         "parameters": [
           {
             "in": "path",
@@ -9092,17 +10903,10 @@
             }
           },
           {
+            "description": "The name that `GET /connections/{id}/repos` gives, such as `acme/shop`.",
             "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "after",
-            "required": false,
+            "name": "repo",
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -9113,62 +10917,23 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Branch"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Branch"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Branches of a repository",
-        "x-podnest-planned": true
+        "summary": "Branches of a repository, asked from the host itself"
       }
     },
     "/connections/{id}/repos": {
       "get": {
-        "operationId": "get_connections_id_repos",
+        "operationId": "list_repos",
         "parameters": [
           {
             "in": "path",
             "name": "id",
             "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "after",
-            "required": false,
             "schema": {
               "type": "string"
             }
@@ -9179,36 +10944,13 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Repo"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_Repo"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Repositories it can see",
-        "x-podnest-planned": true
+        "summary": "Repositories that a connection to a Git host can read, asked from the host itself"
       }
     },
     "/databases/{id}/connection": {
@@ -10123,6 +11865,126 @@
         "summary": "Go back to an app after signing in"
       }
     },
+    "/git/github/finish": {
+      "post": {
+        "operationId": "finish_github",
+        "parameters": [
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishGithub"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Finish connecting GitHub. The connection has an `install_url` for choosing repositories",
+        "x-podnest-action": "connections.create",
+        "x-podnest-permission": "connections.create"
+      }
+    },
+    "/git/github/new": {
+      "get": {
+        "operationId": "start_github",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The GitHub organization that the app is for. Empty means the person's own account",
+            "in": "query",
+            "name": "organization",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubForm"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Start connecting GitHub"
+      }
+    },
     "/hooks/build/{deploy}": {
       "post": {
         "operationId": "post_hooks_build_deploy",
@@ -10319,7 +12181,7 @@
     },
     "/hooks/git/{connection}": {
       "post": {
-        "operationId": "post_hooks_git_connection",
+        "operationId": "git_hook",
         "parameters": [
           {
             "in": "path",
@@ -10328,15 +12190,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "description": "Only show what would happen. The answer is then the one of 202.",
-            "in": "query",
-            "name": "plan",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
           }
         ],
         "responses": {
@@ -10344,163 +12197,30 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Received"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Received"
                 }
               }
-            },
-            "description": "OK"
-          },
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "change": {
-                      "description": "What a change does. Secret values are never in it.",
-                      "properties": {
-                        "after": {},
-                        "before": {},
-                        "warnings": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        }
-                      },
-                      "required": [
-                        "before",
-                        "after",
-                        "warnings"
-                      ],
-                      "type": "object"
-                    },
-                    "plan_id": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "change"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Nothing was done yet. A person has to approve it first."
+            }
           }
         },
-        "summary": "From another Git host",
-        "x-podnest-planned": true
+        "summary": "A message from another Git host"
       }
     },
     "/hooks/github": {
       "post": {
-        "operationId": "post_hooks_github",
-        "parameters": [
-          {
-            "description": "Only show what would happen. The answer is then the one of 202.",
-            "in": "query",
-            "name": "plan",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
+        "operationId": "github_hook",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Received"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Received"
                 }
               }
-            },
-            "description": "OK"
-          },
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "change": {
-                      "description": "What a change does. Secret values are never in it.",
-                      "properties": {
-                        "after": {},
-                        "before": {},
-                        "warnings": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        }
-                      },
-                      "required": [
-                        "before",
-                        "after",
-                        "warnings"
-                      ],
-                      "type": "object"
-                    },
-                    "plan_id": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "change"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Nothing was done yet. A person has to approve it first."
+            }
           }
         },
-        "summary": "A message from GitHub",
-        "x-podnest-planned": true
+        "summary": "A message from GitHub, sent by the app that was made for this install"
       }
     },
     "/imports/coolify": {
@@ -12862,9 +14582,9 @@
         "summary": "Show the new values that a plan hides"
       }
     },
-    "/previews/{id}/close": {
+    "/previews/{id}/approve": {
       "post": {
-        "operationId": "post_previews_id_close",
+        "operationId": "approve_preview",
         "parameters": [
           {
             "in": "path",
@@ -12884,31 +14604,25 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Approval"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -12955,8 +14669,91 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Close a preview",
-        "x-podnest-planned": true
+        "summary": "Build a commit from another repository",
+        "x-podnest-action": "previews.approve",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/previews/{id}/close": {
+      "post": {
+        "operationId": "close_preview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Close a preview. The next push to the pull request makes it again",
+        "x-podnest-action": "previews.close",
+        "x-podnest-permission": "services.delete"
       }
     },
     "/projects": {
@@ -13510,22 +15307,14 @@
         "x-podnest-planned": true
       }
     },
-    "/providers": {
+    "/projects/{id}/map": {
       "get": {
-        "operationId": "get_providers",
+        "operationId": "read_project_map",
         "parameters": [
           {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "after",
-            "required": false,
+            "in": "path",
+            "name": "id",
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -13536,36 +15325,31 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Provider"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/ProjectMap"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Every integration and the fields it needs",
-        "x-podnest-planned": true
+        "summary": "The services and domains of a project, and which service uses which"
+      }
+    },
+    "/providers": {
+      "get": {
+        "description": "It always gives all of them at once.",
+        "operationId": "list_providers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Provider"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Every integration and the fields it needs"
       }
     },
     "/roles": {
@@ -15634,6 +17418,217 @@
         "x-podnest-planned": true
       }
     },
+    "/servers/{id}/safety": {
+      "get": {
+        "operationId": "read_server_safety",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerSafety"
+                }
+              }
+            }
+          }
+        },
+        "summary": "How safe a server is"
+      }
+    },
+    "/servers/{id}/safety/changes": {
+      "post": {
+        "operationId": "change_server_safety",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SafetyChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsChanged"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Change the firewall, SSH, Fail2ban or updates. A new firewall and SSH without passwords take\nthemselves back after 10 minutes unless they are kept",
+        "x-podnest-action": "server_safety.change",
+        "x-podnest-permission": "servers.protect"
+      }
+    },
+    "/servers/{id}/safety/look": {
+      "post": {
+        "operationId": "look_at_server_safety",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SafetyLook"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsChanged"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Look at a server again. It changes nothing there",
+        "x-podnest-action": "server_safety.look",
+        "x-podnest-permission": "servers.protect"
+      }
+    },
     "/servers/{id}/terminal": {
       "get": {
         "operationId": "get_servers_id_terminal",
@@ -15859,6 +17854,96 @@
           }
         },
         "summary": "The Cloudflare Tunnel of a server"
+      },
+      "patch": {
+        "operationId": "change_tunnel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TunnelChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsChanged"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Choose what happens while the Cloudflare Tunnel is away",
+        "x-podnest-action": "tunnel.open_when_away",
+        "x-podnest-permission": "servers.update"
       },
       "put": {
         "operationId": "switch_tunnel_on",
@@ -18426,7 +20511,7 @@
     },
     "/services/{id}/previews": {
       "get": {
-        "operationId": "get_services_id_previews",
+        "operationId": "list_previews",
         "parameters": [
           {
             "in": "path",
@@ -18437,14 +20522,18 @@
             }
           },
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -18458,14 +20547,107 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "$ref": "#/components/schemas/Page_Preview"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The previews of an app, newest first"
+      }
+    },
+    "/services/{id}/previews/settings": {
+      "get": {
+        "operationId": "read_preview_settings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewSettings"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether an app gets previews"
+      },
+      "patch": {
+        "operationId": "change_preview_settings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_PreviewSettings"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
                   "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/Preview"
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
                       },
-                      "type": "array"
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
                     },
-                    "next": {
+                    "plan_id": {
                       "oneOf": [
                         {
                           "type": "null"
@@ -18477,17 +20659,18 @@
                     }
                   },
                   "required": [
-                    "items"
+                    "change"
                   ],
                   "type": "object"
                 }
               }
             },
-            "description": "OK"
+            "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Previews of a service",
-        "x-podnest-planned": true
+        "summary": "Switch previews on or off. Off removes the open ones",
+        "x-podnest-action": "previews.set",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/restart": {
@@ -18567,7 +20750,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Restart without a deploy. Only databases for now",
+        "summary": "Restart without a deploy. Not for apps yet",
         "x-podnest-action": "databases.restart",
         "x-podnest-permission": "services.restart"
       }
@@ -18741,7 +20924,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Start again. Only databases for now",
+        "summary": "Start again. Not for apps yet",
         "x-podnest-action": "databases.start",
         "x-podnest-permission": "databases.update"
       }
@@ -18823,7 +21006,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Stop. Only databases for now",
+        "summary": "Stop. Not for apps yet",
         "x-podnest-action": "databases.stop",
         "x-podnest-permission": "databases.update"
       }
@@ -20399,7 +22582,7 @@
     },
     "/system/update": {
       "post": {
-        "operationId": "post_system_update",
+        "operationId": "update_podnest",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -20416,26 +22599,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -20482,8 +22649,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Update Podnest",
-        "x-podnest-planned": true
+        "summary": "Update Podnest to the newest version. Hosted sites keep running",
+        "x-podnest-action": "system.update",
+        "x-podnest-permission": "system.update"
       }
     },
     "/system/version": {

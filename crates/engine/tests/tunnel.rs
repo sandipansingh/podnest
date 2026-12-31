@@ -16,16 +16,16 @@ use podnest_actions::{
     Cx, LOCAL_SERVER, Outcome,
     areas::{
         projects::CreateProject,
-        tunnel::{self, Login, Status, SwitchTunnelOff, SwitchTunnelOn, TunnelState},
+        tunnel::{self, Login, OpenWhenAway, Status, SwitchTunnelOff, SwitchTunnelOn, TunnelState},
     },
     run,
     testing::Team,
 };
 use podnest_core::{Config, Secret, new_id};
 use podnest_db::{
-    entities::{domains, environments, jobs, services},
-    kinds::{JobState, ServiceKind},
-    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
+    entities::{alerts, domains, environments, jobs, notification_targets, services},
+    kinds::{AlertState, JobState, ServiceKind},
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
     testing::both,
 };
 use podnest_engine::{
@@ -615,7 +615,7 @@ async fn changes_made_at_cloudflare_are_seen_within_an_hour() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_tunnel_that_does_not_come_back_locks_nobody_out() {
+async fn a_wrong_new_token_locks_nobody_out() {
     both(|db| async move {
         let world = World::new().await;
         let (cx, team) = Team::new(db).await;
@@ -636,12 +636,90 @@ async fn a_tunnel_that_does_not_come_back_locks_nobody_out() {
         assert!(follower.look(&cx).await.unwrap().is_used);
         team.clock.advance(Duration::from_secs(60));
         assert!(!follower.look(&cx).await.unwrap().is_used);
-        // It stays so until the tunnel is connected again.
+        // It stays so until the tunnel is connected again, also with another wrong token.
+        assert!(!follower.look(&cx).await.unwrap().is_used);
+        use_token("wrong").await;
         assert!(!follower.look(&cx).await.unwrap().is_used);
         use_token("good").await;
         assert!(follow_until_connected(&follower, &cx).await.is_used);
     })
     .await;
+}
+
+/// The tunnel may be there to hide the server, so only a person opens it for direct visits.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_tunnel_opens_the_server_only_if_the_owner_allows_it() {
+    both(|db| async move {
+        let world = World::new().await;
+        let (cx, team) = Team::new(db).await;
+        add_notification_target(&cx, &team).await;
+        let follower = Follower::new(world.tunnel.clone(), &Config::default());
+        let allow = async |allowed| {
+            let action = OpenWhenAway { server_id: LOCAL_SERVER.into(), allowed };
+            run(&cx, &team.owner, action).await.unwrap();
+        };
+        let login = Login::Tunnel { token: token("good") };
+        run(&cx, &team.owner, SwitchTunnelOn::new(LOCAL_SERVER, login)).await.unwrap();
+        follow_until_connected(&follower, &cx).await;
+
+        // For example because somebody removed it at Cloudflare.
+        world.edge.refuse(Some(b"good"));
+        docker(&["restart", &world.container()]);
+        assert!(follower.look(&cx).await.unwrap().is_used);
+        assert_eq!(told(&cx).await, [""; 0]);
+        for _ in 0..3 {
+            team.clock.advance(Duration::from_secs(120));
+            assert!(follower.look(&cx).await.unwrap().is_used);
+        }
+        let problems = tunnel::status(cx.db.read()).await.unwrap().problems;
+        assert!(problems[0].message.contains("Nobody can reach"), "{problems:?}");
+        // Once, not at every look.
+        assert_eq!(told(&cx).await, ["tunnel.lost"]);
+        assert_eq!(open_alerts(&cx).await, 1);
+
+        allow(true).await;
+        let open = follower.look(&cx).await.unwrap();
+        assert!(!open.is_used && open.problems[0].message.contains("directly"), "{open:?}");
+        allow(false).await;
+        assert!(follower.look(&cx).await.unwrap().is_used);
+
+        world.edge.refuse(None);
+        docker(&["restart", &world.container()]);
+        assert!(follow_until_connected(&follower, &cx).await.is_used);
+        // Each time it opened or closed, the team heard about it.
+        let all = ["tunnel.lost", "tunnel.lost", "tunnel.lost", "tunnel.back"];
+        assert_eq!(told(&cx).await, all);
+        assert_eq!(open_alerts(&cx).await, 0);
+    })
+    .await;
+}
+
+async fn add_notification_target(cx: &Cx, team: &Team) {
+    let tx = cx.db.begin_write().await.unwrap();
+    notification_targets::Entity::insert(notification_targets::ActiveModel {
+        id: Set("ntf_1".into()),
+        team_id: Set(team.id.clone()),
+        name: Set("Chat".into()),
+        provider: Set("webhook".into()),
+        settings_sealed: Set(String::from("not read here").into()),
+        events: Set(podnest_db::values::Json(serde_json::json!(["*"]))),
+    })
+    .exec_without_returning(&*tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// The messages that wait to be sent to the team.
+async fn told(cx: &Cx) -> Vec<String> {
+    let jobs = jobs::Entity::find().order_by_asc(jobs::Column::Id).all(cx.db.read()).await.unwrap();
+    let notices = jobs.iter().filter(|job| job.payload.0["handler"] == "notify");
+    notices.map(|job| job.payload.0["notice"]["event"].as_str().unwrap().to_owned()).collect()
+}
+
+async fn open_alerts(cx: &Cx) -> usize {
+    let open = alerts::Entity::find().filter(alerts::Column::State.eq(AlertState::Open));
+    open.all(cx.db.read()).await.unwrap().len()
 }
 
 /// The whole program: a person switches the tunnel, and visitors come through it.
@@ -700,21 +778,26 @@ async fn the_program_starts_and_stops_the_tunnel() {
         assert!(tunnel::status(cx.db.read()).await.unwrap().is_used);
         assert_eq!(world.edge.visit("panel.shop.test", "/", &[]).await.status, 502);
 
-        // It stays away, so visitors come directly. Apps may still believe Cloudflare's header.
+        // It is lost. The server opens only when the owner allows it, and then apps may still
+        // believe Cloudflare's header.
         world.edge.refuse(Some(b"one"));
         docker(&["restart", &world.container()]);
-        switch_on(&cx, &team, "wrong again").await;
-        finish().await;
+        let allow = async |allowed| {
+            let action = OpenWhenAway { server_id: LOCAL_SERVER.into(), allowed };
+            run(&cx, &team.owner, action).await.unwrap();
+            finish().await;
+        };
+        allow(false).await;
         team.clock.advance(Duration::from_secs(120));
-        switch_on(&cx, &team, "still wrong").await;
-        finish().await;
+        allow(false).await;
+        assert!(!world.redirects_itself("panel.shop.test"));
+        allow(true).await;
         assert!(!tunnel::status(cx.db.read()).await.unwrap().is_used);
         assert!(world.redirects_itself("panel.shop.test"));
         assert!(world.removes_made_up_addresses());
 
         switch_off(&cx, &team).await;
         finish().await;
-        engine.apply_routes(LOCAL_SERVER).await.unwrap();
         assert!(!world.removes_made_up_addresses());
         assert_eq!(tunnel::status(cx.db.read()).await.unwrap(), Status::default());
         assert_eq!(world.left(), "");
