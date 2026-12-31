@@ -1,6 +1,6 @@
 ---
 // The frame of every page outside the docs: menu, content, footer.
-import '@fontsource-variable/inter';
+import '@fontsource-variable/inter-tight';
 import '@fontsource-variable/jetbrains-mono';
 import '../styles/site.css';
 import logo from '../../../dashboard/design/logo/logo-white.svg';
@@ -16,7 +16,7 @@ const { title, description, hidden = false } = Astro.props;
     <title>{title}</title>
     <meta name="description" content={description} />
     {hidden ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)} />}
-    <meta name="theme-color" content="#000000" />
+    <meta name="theme-color" content="#0d0d0d" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />

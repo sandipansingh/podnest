@@ -21,24 +21,24 @@ const words: Record<string, string> = { planned: 'Planned', experimental: 'Exper
 const others = features.filter((other) => other !== feature);
 ---
 <Site title={`${feature.name} in Podnest`} description={feature.lead}>
-  <PageTop label={feature.name} tone={feature.tone} title={feature.title} center>{feature.lead}
+  <PageTop label={feature.name} title={feature.title}>{feature.lead}
     <Fragment slot="after"><div class="actions"><a class="btn solid" href="/docs/">Read the docs<Go /></a><a class="btn line" href="/features/">All features</a></div></Fragment>
   </PageTop>
-  <section class="shot"><div class="wrap window up" style="--d: 320ms"><div class="window-bar"><i></i><i></i><i></i><p><b>{feature.shows}</b></p><small>Sample data</small></div><Image src={feature.shot} alt={feature.shows} widths={[720, 1440]} sizes="(max-width: 1264px) 100vw, 1200px" loading="eager" /></div></section>
-  <section class="part"><div class="lines r" aria-hidden="true"></div><div class="wrap">
-    <Head label="What you get" tone={feature.tone} title="In short">What this part does for you, without the small print.</Head>
-    <ul class="grid cards" data-in style={`--a: var(--tone-${feature.tone})`}>{feature.cards.map(([icon, name, about]) => <li><span class="tile"><Icon name={icon} /></span><h3>{name}</h3><p>{about}</p></li>)}</ul>
+  <section class="berth up" style="--d: 320ms"><figure><Image src={feature.shot} alt={feature.shows} widths={[720, 1440]} sizes="(max-width: 1264px) 100vw, 1160px" loading="eager" /></figure></section>
+  <section class="part"><div class="wrap">
+    <Head title="In short">What this part does for you, without the small print.</Head>
+    <ul class="facts" data-in>{feature.cards.map(([icon, name, about]) => <li><Icon name={icon} size={22} /><h3>{name}</h3><p>{about}</p></li>)}</ul>
+  </div></section>
+  <section class="part"><div class="wrap">
+    <Head title="Step by step">From the first click to the end.</Head>
+    <ol class="stairs" style={`--of: ${feature.steps.length}`} data-in>{feature.steps.map(([name, about], i) => <li style={`--i: ${i}`}><h3>{name}</h3><p>{about}</p></li>)}</ol>
   </div></section>
   <section class="part"><div class="wrap two top-align">
-    <div><Head label="How it goes" tone="white" title="Step by step">From the first click to the end.</Head></div>
-    <ol class="way" data-in>{feature.steps.map(([name, about], i) => <li><span class="num">{i + 1}</span><div><h3>{name}</h3><p>{about}</p></div></li>)}</ol>
-  </div></section>
-  <section class="part"><div class="wrap two top-align">
-    <Head label="State" tone="white" title="How far it is">Experimental means that it passes its automatic test, but was not tried with a real account yet. <a class="link" href="/docs/status/">What the words mean</a></Head>
+    <Head title="How far it is">Experimental means that it passes its automatic test, but was not tried with a real account yet. <a class="link" href="/docs/status/">What the words mean</a></Head>
     <ul class="states" data-in>{states.map((state) => <li>{state.name}<span class={`badge ${{ stable: 'ok', experimental: 'wait', planned: '' }[state.status]}`}>{words[state.status]}</span></li>)}</ul>
   </div></section>
-  <section class="part"><div class="wrap"><Head label="More" tone="white" title="The other parts">They all work together, and none costs extra.</Head>
-    <ul class="also" data-in>{others.map((other) => <li><a href={`/features/${other.slug}/`}><Icon name={other.icon} />{other.name}<Go class="end" /></a></li>)}</ul>
+  <section class="part"><div class="wrap"><Head title="The other parts">They all work together, and none costs extra.</Head>
+    <ul class="also" data-in>{others.map((other) => <li><a href={`/features/${other.slug}/`}><Icon name={other.icon} size={18} />{other.name}<Go class="end" /></a></li>)}</ul>
   </div></section>
   <Cta />
 </Site>

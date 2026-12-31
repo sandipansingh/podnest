@@ -112,7 +112,7 @@ test('pages show the logo and browser icons', () => {
 
 test('the fonts and their licenses are served by the site', () => {
   const files = walk(dist);
-  for (const font of ['inter', 'jetbrains-mono']) {
+  for (const font of ['inter-tight', 'jetbrains-mono']) {
     assert.ok(files.some((f) => f.includes(font) && f.endsWith('.woff2')), `${font} is missing`);
     assert.match(readFileSync(join(dist, `licenses/${font}-OFL.txt`), 'utf8'), /SIL OPEN FONT LICENSE/i);
   }
