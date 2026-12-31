@@ -46,12 +46,7 @@ function Edit({ server }: { server: ServerDetails }) {
     },
   })
   const { error } = save
-  const fields = [
-    'name',
-    'roles',
-    'builds_at_once',
-    ...(remote ? ['host', 'username', 'port'] : []),
-  ]
+  const fields = ['name', 'builds_at_once', ...(remote ? ['host', 'username', 'port'] : [])]
   return (
     <Section title="General">
       <Panel>
