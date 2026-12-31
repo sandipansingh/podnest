@@ -396,7 +396,7 @@ test('the page of a database has its backups and its schedule', async ({ page, p
   await setUp(page, podnest)
   const changes = await standIn(page, { plans: [] })
   await page.goto(`${podnest.url}/databases/svc_1/backups`)
-  await expect(page.getByText('No backup is planned')).toBeVisible()
+  await expect(page.getByText('Nothing is backed up by itself')).toBeVisible()
   await expect(page.getByRole('list', { name: 'Backups' })).toContainText('kept in Box')
   await page.getByRole('button', { name: 'Make a schedule' }).click()
   await page.getByLabel('Time zone').fill('UTC')
