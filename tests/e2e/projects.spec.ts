@@ -248,7 +248,7 @@ test('env vars are added, replaced and deleted, and secrets are never shown', as
 
   await page.getByRole('button', { name: 'Add env vars' }).click()
   await page.getByRole('textbox', { name: 'Env vars' }).fill('PLAIN=hello')
-  await page.getByLabel('Secret').uncheck()
+  await page.getByLabel('Secret', { exact: true }).uncheck()
   await page.getByLabel('The build sees it too').uncheck()
   await page.getByRole('button', { name: 'Add', exact: true }).click()
   await expect(page.getByRole('row', { name: /PLAIN.*hello.*Only the app/ })).toBeVisible()

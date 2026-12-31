@@ -134,6 +134,61 @@ test('what is wrong with a file is said, and nothing is lost', async ({ page, po
   await expect(page.getByRole('heading', { name: 'Stack', level: 1 })).toBeVisible()
 })
 
+test('a registry for private images is chosen, and taken out again', async ({ page, podnest }) => {
+  await newProject(page, podnest)
+  await page.getByText('More settings').click()
+  await expect(page.getByText(/For private ones, add a registry/)).toBeVisible()
+  const me = await (await page.request.get(`${podnest.url}/api/v1/me`)).json()
+  const answer = await page.request.post(`${podnest.url}/api/v1/connections`, {
+    headers: { Origin: podnest.url },
+    data: {
+      team_id: me.teams[0].id,
+      kind: 'registry',
+      provider: 'docker_hub',
+      name: 'Our Docker Hub',
+      settings: { username: 'dana', password: 'hunter2' },
+    },
+  })
+  expect(answer.ok(), await answer.text()).toBe(true)
+
+  await page.reload()
+  await paste(page)
+  await page.getByText('More settings').click()
+  const registry = page.getByLabel('Our Docker Hub')
+  await registry.check()
+  await page.getByRole('button', { name: 'Create without deploying' }).click()
+  await expect(page.getByText('Not deployed yet.')).toBeVisible()
+
+  await tab(page, 'Settings').click()
+  await expect(registry).toBeChecked()
+  await registry.uncheck()
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(page.getByText('Saved. The next deploy uses it.')).toBeVisible()
+  await expect(registry).not.toBeChecked()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(registry).toBeChecked()
+})
+
+test('a scheduled job runs in one of the services', async ({ page, podnest }) => {
+  await newProject(page, podnest)
+  await paste(page)
+  await page.getByRole('button', { name: 'Create without deploying' }).click()
+  await tab(page, 'Scheduled jobs').click()
+  await expect(page.getByText('This project has no scheduled jobs yet.')).toBeVisible()
+  await page.getByRole('button', { name: 'Add job' }).click()
+  await page.getByLabel('Name').fill('Clean up')
+  await page.getByLabel('Service').selectOption('web')
+  await page.getByLabel('Command').fill('rm -rf /tmp/old')
+  await page.getByRole('button', { name: 'Add job' }).click()
+  await expect(page.getByText(/In web · /)).toBeVisible()
+
+  await page.getByRole('button', { name: 'Change Clean up' }).click()
+  await expect(page.getByLabel('Service')).toHaveValue('web')
+  await page.getByLabel('Service').selectOption('db')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText(/In db · /)).toBeVisible()
+})
+
 test('a project from Git is created and its branch is changed', async ({ page, podnest }) => {
   await newProject(page, podnest)
   await page.getByLabel('Name', { exact: true }).fill('Stack')
@@ -151,6 +206,33 @@ test('a project from Git is created and its branch is changed', async ({ page, p
   await expect(page.getByText('Saved. The next deploy uses it.')).toBeVisible()
   await tab(page, 'Overview').click()
   await expect(page.getByText(/acme\/shop · next/)).toBeVisible()
+})
+
+test('a project moves from a pasted file to Git and back', async ({ page, podnest }) => {
+  await newProject(page, podnest)
+  await paste(page)
+  await page.getByRole('button', { name: 'Create without deploying' }).click()
+  await tab(page, 'Settings').click()
+  await page.getByRole('button', { name: 'Take the file from Git instead' }).click()
+  await page.getByRole('button', { name: 'Keep it where it is' }).click()
+  await expect(page.getByRole('button', { name: 'Open the Compose file' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Take the file from Git instead' }).click()
+  await page.getByLabel('Repository', { exact: true }).fill('https://github.com/acme/shop')
+  await page.getByLabel('Branch').fill('next')
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(page.getByText('Saved. The next deploy uses it.')).toBeVisible()
+  await expect(page.getByLabel('Branch')).toHaveValue('next')
+
+  await page.getByRole('button', { name: 'Paste the file in instead' }).click()
+  const text = page.getByLabel('Compose file', { exact: true })
+  await text.fill('services: { web: { image: "nginx:1.30" } }')
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(text).toBeHidden()
+  await page.getByRole('button', { name: 'Open the Compose file' }).click()
+  await expect(text).toHaveValue(/nginx:1\.30/)
+  await page.getByRole('button', { name: 'Undo' }).last().click()
+  await expect(page.getByLabel('Repository', { exact: true })).toHaveValue('acme/shop')
 })
 
 test('each service has a state and a log, and the project is stopped and started', async ({

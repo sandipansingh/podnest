@@ -3,7 +3,8 @@ title: Integrations
 description: The outside services Podnest can send messages and logs to.
 ---
 
-No release of Podnest is published yet. These pages describe what is in the main branch.
+Podnest is an early preview. These pages describe what is in the main branch, which can be newer
+than the preview.
 
 :::caution
 **Everything that talks to an outside service is experimental.** It was tested against stand-ins,

@@ -7,5 +7,7 @@
 /_astro/*
   Cache-Control: public, max-age=31536000, immutable
 
+# As text, so that people can read it in the browser before they run it.
 /install.sh
+  Content-Type: text/plain; charset=utf-8
   Cache-Control: public, max-age=300

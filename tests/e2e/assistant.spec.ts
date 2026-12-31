@@ -5,7 +5,7 @@ import { expect, setUp, test } from './podnest.ts'
 
 // The tools of the assistant reach `web` over the network, so its port must be known before. Tests
 // run side by side, so each has its own.
-const [one, two] = ['38417', '38418']
+const [one, two, three] = ['38417', '38418', '38419']
 
 /** Podnest never connects to its own machine at 127.0.0.1, so the stand-in needs a private one. */
 const own = Object.values(networkInterfaces())
@@ -135,6 +135,60 @@ test.describe(() => {
       await page.getByRole('button', { name: 'Stop' }).click()
       await expect(page.getByRole('alert')).toContainText('Stopped.')
       await expect(page.getByLabel('Your question')).toHaveValue('Hello?')
+    } finally {
+      server.closeAllConnections()
+      server.close()
+    }
+  })
+})
+
+test.describe(() => {
+  test.use({ port: three })
+  test('an account saved under Connections needs no second key', async ({ page, podnest }) => {
+    test.skip(!own, 'this machine has no private address')
+    const keys: (string | undefined)[] = []
+    const server = createServer((request, response) => {
+      keys.push(request.headers.authorization)
+      const models = { data: [{ id: 'model-large' }] }
+      const answer = { choices: [{ message: { role: 'assistant', content: 'All is well.' } }] }
+      request.resume().on('end', () => {
+        response.setHeader('content-type', 'application/json')
+        response.end(JSON.stringify(request.url === '/v1/models' ? models : answer))
+      })
+    })
+    await new Promise<void>((done) => server.listen(0, own!.address, done))
+    try {
+      await setUp(page, podnest)
+      const url = `http://${own!.address}:${(server.address() as AddressInfo).port}/v1`
+      const me = await (await page.request.get(`${podnest.url}/api/v1/me`)).json()
+      const saved = await page.request.post(`${podnest.url}/api/v1/connections`, {
+        headers: { origin: podnest.url },
+        data: {
+          team_id: me.teams[0].id,
+          kind: 'ai',
+          provider: 'compatible',
+          name: 'Our AI',
+          settings: { url, api_key: 'only-once' },
+        },
+      })
+      expect(saved.status()).toBe(200)
+
+      await page.getByRole('link', { name: 'Assistant' }).click()
+      await expect(page.getByLabel('Account')).toHaveValue(/^con_/)
+      await expect(page.getByLabel('Key')).toBeHidden()
+      await expect(page.locator('datalist option')).toHaveAttribute('value', 'model-large')
+      await page.getByLabel('Account').selectOption('Another one')
+      await expect(page.getByLabel('Key')).toBeVisible()
+      await page.getByLabel('Account').selectOption('Our AI')
+      await page.getByLabel('Model').fill('model-large')
+      await page.getByRole('button', { name: 'Switch on' }).click()
+      const uses = page.getByRole('complementary', { name: 'What it uses' })
+      await expect(uses).toContainText('Our AI')
+      await expect(uses).toContainText(url)
+      await page.getByLabel('Your question').fill('Hello?')
+      await page.getByRole('button', { name: 'Ask' }).click()
+      await expect(page.getByText('All is well.')).toBeVisible()
+      expect(new Set(keys)).toEqual(new Set(['Bearer only-once']))
     } finally {
       server.closeAllConnections()
       server.close()

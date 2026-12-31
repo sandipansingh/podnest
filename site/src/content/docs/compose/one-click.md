@@ -39,4 +39,5 @@ Change environment variables on the **Env vars** tab. They are used after the ne
 start, restart and rename work from the service's page. A deleted service can be brought back for
 7 days.
 
-The volumes of a one-click service are **not in any backup yet**.
+From version 0.1.5-preview.2, its [volumes can be backed up](/docs/apps/volumes/#back-up-the-files).
+This is experimental. The service is offline while the files are copied.

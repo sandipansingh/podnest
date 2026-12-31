@@ -27,6 +27,7 @@ use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
         copies::MOVED,
+        databases::{self, folders},
         deploys::{RUNNING, switch_group},
         moves::{is_moving, left},
         services::Found,
@@ -155,7 +156,8 @@ pub async fn is_held_back(db: &impl ConnectionTrait, service: &services::Model) 
     }))
 }
 
-/// The names of the other apps whose live version uses this database.
+/// The names of the other apps whose live version uses this database. Apps have a database that is a
+/// file as a folder, which they can also get without a new deploy.
 async fn others_with(tx: &WriteTx, database: &Subject, app_id: &str) -> Result<Vec<String>> {
     let apps = services::Entity::find()
         .filter(services::Column::EnvironmentId.eq(&database.service.environment_id))
@@ -167,11 +169,14 @@ async fn others_with(tx: &WriteTx, database: &Subject, app_id: &str) -> Result<V
         .await?;
     let live = apps.iter().filter_map(|app| app.live_deploy_id.as_deref());
     let live = deploys::Entity::find().filter(deploys::Column::Id.is_in(live)).all(&**tx).await?;
+    let folders = folders(&**tx, &database.service.id, "").await?;
     let uses = |app: &services::Model| {
-        live.iter().any(|deploy| {
-            let mark = Mark::after(deploy).or_else(|| Mark::before(deploy));
-            deploy.service_id == app.id && mark.is_some_and(|m| m.database == database.service.id)
-        })
+        folders.iter().any(|folder| folder.service_id == app.id)
+            || live.iter().any(|deploy| {
+                let mark = Mark::after(deploy).or_else(|| Mark::before(deploy));
+                deploy.service_id == app.id
+                    && mark.is_some_and(|m| m.database == database.service.id)
+            })
     };
     Ok(apps.iter().filter(|app| uses(app)).map(|app| app.name.clone()).collect())
 }
@@ -276,6 +281,19 @@ impl GoBackWithDatabase {
         // It only follows the app inside its own environment.
         if database.service.environment_id != app.service.environment_id {
             return Err(Error::conflict("The database of this version is in another environment."));
+        }
+        // The version would start without the file, while the others with the folder lose their data.
+        if databases::is_file(&**tx, &database.service.id).await?
+            && !folders(&**tx, &database.service.id, "")
+                .await?
+                .iter()
+                .any(|folder| folder.service_id == app.service.id)
+        {
+            return Err(Error::conflict(format!(
+                "This app no longer has the folder of {}. Give it back first, or go back with the \
+                 code only.",
+                database.service.name
+            )));
         }
         let copy = match &self.backup_id {
             Some(id) => find_backup(tx, id).await.ok().filter(|copy| {
