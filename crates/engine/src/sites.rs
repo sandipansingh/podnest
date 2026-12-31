@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
-        gate,
+        deploys::stopped_apps,
+        gate, request_logs,
         site_rules::{self, Rules},
     },
 };
@@ -18,7 +19,7 @@ use podnest_db::{
 
 use crate::{
     Engine, compose, deploy,
-    routes::{Site, SiteTarget},
+    routes::{Site, SiteTarget, StaticPage},
 };
 
 /// Every address that leads somewhere now.
@@ -26,7 +27,11 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
     // By host, because each may be there only once.
     let mut sites = BTreeMap::new();
     let mut add = |site: Site| sites.insert(site.host.clone(), site);
-    let live = live(engine, server_id).await?;
+    let live = live_of(engine, server_id, &[ServiceKind::App]).await?;
+    let stopped = stopped_apps(engine.cx.db.read()).await?;
+    let app = |service: &services::Model, deploy, port| {
+        if stopped.contains(&service.id) { stopped_page() } else { app(service, deploy, port) }
+    };
     let guards = Guards::read(engine).await?;
     let ids: Vec<&str> = live.iter().map(|(service, _)| &*service.id).collect();
     let of_apps = domains::Entity::find()
@@ -65,22 +70,26 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         && let Some(host) = engine.config.dashboard_domain.clone()
     {
         let (headers, rules) = Default::default();
-        add(Site { host, path: None, to: SiteTarget::Dashboard, headers, gate: None, rules });
+        let to = SiteTarget::Dashboard;
+        add(Site { host, path: None, to, headers, gate: None, log: None, rules });
     }
     Ok(sites.into_values().collect())
 }
 
 /// What stands in front of every address of a service: its login gate and its rules. An address
-/// without them is a way around them, so all are made here.
+/// without them is a way around them, so all are made here. The request log is here for the same
+/// reason: it would miss the visits to that address.
 pub(crate) struct Guards {
     gates: HashSet<String>,
+    logs: HashSet<String>,
     rules: HashMap<String, Rules>,
 }
 
 impl Guards {
     async fn read(engine: &Engine) -> Result<Self> {
         let gates = gate::all_on(engine.cx.db.read()).await?;
-        Ok(Self { gates, rules: site_rules::all(&engine.cx).await? })
+        let logs = request_logs::all_on(engine.cx.db.read()).await?;
+        Ok(Self { gates, logs, rules: site_rules::all(&engine.cx).await? })
     }
 
     /// `headers` are those of a domain. They win over the same ones of its service.
@@ -97,7 +106,9 @@ impl Guards {
                 headers.insert(name.clone(), value.clone());
             }
         }
-        Site { host, path: None, to, headers, gate: self.gates.get(service_id).cloned(), rules }
+        let gate = self.gates.get(service_id).cloned();
+        let log = self.logs.get(service_id).cloned();
+        Site { host, path: None, to, headers, gate, log, rules }
     }
 }
 
@@ -106,7 +117,19 @@ pub async fn live(
     engine: &Engine,
     server_id: &str,
 ) -> Result<Vec<(services::Model, deploys::Model)>> {
-    live_of(engine, server_id, &[ServiceKind::App]).await
+    let stopped = stopped_apps(engine.cx.db.read()).await?;
+    let mut live = live_of(engine, server_id, &[ServiceKind::App]).await?;
+    live.retain(|(service, _)| !stopped.contains(&service.id));
+    Ok(live)
+}
+
+fn stopped_page() -> SiteTarget {
+    SiteTarget::Page(StaticPage {
+        status: 503,
+        title: "This site is stopped".into(),
+        message: "Its owner can start it again.".into(),
+        refresh_seconds: None,
+    })
 }
 
 /// The same for other kinds of services.

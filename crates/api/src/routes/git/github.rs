@@ -10,7 +10,10 @@
 //!    browser to `/connect/github` again, this time with `installation_id`.
 
 use axum::{Json, extract::State};
-use podnest_actions::areas::connections::{ConnectionRef, CreateConnection, Fields, target_of};
+use podnest_actions::{
+    areas::connections::{ConnectionRef, CreateConnection, Fields, target_of},
+    instance_team,
+};
 use podnest_core::{Error, OrInternal, Result};
 use podnest_db::kinds::ConnectionKind;
 use podnest_integrations::git::finish_app;
@@ -137,7 +140,8 @@ async fn finish(
             "This cannot be tried first, because GitHub gives out the app's key only once.";
         return Err(Error::conflict(message).into());
     }
-    let app = finish_app(&finish.code, started.url.as_deref()).await?;
+    let first_team = instance_team(state.cx.db.read()).await? == started.team_id;
+    let app = finish_app(&finish.code, started.url.as_deref(), first_team).await?;
     let settings: Fields =
         app.settings.into_iter().map(|(name, value)| (name, Some(value))).collect();
     let name = format!("GitHub {}", app.owner);

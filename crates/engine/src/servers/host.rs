@@ -22,7 +22,7 @@ use super::{
 };
 use crate::{
     host::{
-        BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, LocalHost,
+        Apart, BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, LocalHost,
         ServerUsage, of_server,
     },
     routes::Caddy,
@@ -218,6 +218,12 @@ impl Host for SshHost {
         if door.broken() { Err(broke_off().into()) } else { output }
     }
 
+    async fn run_apart(&self, apart: &Apart) -> Result<ExecOutput> {
+        let (door, host) = self.own_door()?;
+        let output = self.there(host.run_apart(apart)).await;
+        if door.broken() { Err(broke_off().into()) } else { output }
+    }
+
     async fn exec_stream(
         &self,
         id: &str,
@@ -285,6 +291,10 @@ impl Host for SshHost {
 
     async fn remove_image(&self, image: &str) -> Result<()> {
         self.there(self.calls.remove_image(image)).await
+    }
+
+    async fn platform(&self) -> Result<Option<String>> {
+        self.there(self.calls.platform()).await
     }
 
     async fn disk(&self) -> Result<DiskSpace> {

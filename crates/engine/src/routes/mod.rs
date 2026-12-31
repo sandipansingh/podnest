@@ -24,6 +24,8 @@ pub struct Site {
     /// The service whose login gate is in front of this address, whatever the target is. `web`
     /// decides who gets in, and nobody does while `web` does not answer.
     pub gate: Option<String>,
+    /// The service whose request log is on, for a site that its visitors see.
+    pub log: Option<String>,
     /// The rules of its service: who gets in, and own pages. Like the gate, every address of a
     /// service needs them. Their headers are already in `headers`.
     pub rules: Rules,
