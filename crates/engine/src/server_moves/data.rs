@@ -14,7 +14,8 @@ use std::{sync::PoisonError, time::Duration};
 
 use podnest_actions::areas::{
     audit::is_newest,
-    deploys::{RUNNING, is_stopped},
+    deploy_times::{held, is_deploying, take_along},
+    deploys::is_stopped,
     moves::{Left, left, refuse_shared, save_left},
     services::Found,
     templates::TemplateSettings,
@@ -218,10 +219,7 @@ impl Move<'_> {
     }
 
     async fn check_no_deploy(&self, db: &impl ConnectionTrait) -> Result<()> {
-        let running = deploys::Entity::find()
-            .filter(deploys::Column::ServiceId.eq(self.id()))
-            .filter(deploys::Column::State.is_in(RUNNING));
-        if running.one(db).await?.is_some() {
+        if is_deploying(db, self.id()).await? {
             return Err(Error::conflict(
                 "Wait until the running deploy is over. Then move it again.",
             ));
@@ -447,6 +445,7 @@ impl Move<'_> {
         let mut change = service.into_active_model();
         change.server_id = Set(self.to.to_owned());
         change.update(&*tx).await?;
+        take_along(&tx, self.id(), self.to).await?;
         tx.commit().await
     }
 
@@ -532,8 +531,11 @@ fn broken(error: std::io::Error) -> Error {
     Error::conflict(format!("Its data could not be copied: {error}"))
 }
 
+/// Without one that waits for the end of a quiet time, which has nothing on any server yet.
 async fn last_number(db: &impl ConnectionTrait, found: &Found) -> Result<i64> {
+    let held = held(db, &found.service.id).await?.map(|held| held.deploy_id);
     let last = deploys::Entity::find()
+        .filter(deploys::Column::Id.ne(held.unwrap_or_default()))
         .filter(deploys::Column::ServiceId.eq(&found.service.id))
         .order_by_desc(deploys::Column::Number)
         .one(db)

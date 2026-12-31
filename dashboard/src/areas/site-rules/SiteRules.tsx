@@ -6,6 +6,7 @@ import { Button, Field, Load, Problem } from '../../ui'
 import { Confirm } from '../../ui/changes'
 import { focus, Select, TextArea } from '../../ui/fields'
 import { Certificates } from './Certificates'
+import { Compression } from './Compression'
 import { Redirects } from './Redirects'
 import { type Part, read, Section, useSave } from './parts'
 import { headersOf, linesOf, textOf } from './rules'
@@ -36,6 +37,7 @@ export default function SiteRules({ app, project }: { app: Service; project: Pro
               <Password key={`password ${saved(rules.login)}`} {...part} />
               <Addresses key={`ips ${saved([rules.allow_ips, rules.block_ips])}`} {...part} />
               <Redirects key={`redirects ${saved(rules.redirects)}`} {...part} />
+              <Compression {...part} />
               <Headers key={`headers ${saved(rules.headers)}`} {...part} />
               <Pages key={`pages ${saved(rules.pages)}`} {...part} />
             </>

@@ -12,6 +12,7 @@ use super::{VALUES, env_line, instead, take, with_dockerfile};
 use crate::build::{BuildLog, BuildRequest, Recipe, Work};
 
 /// Two images that belong together, and are changed together.
+#[derive(Clone)]
 pub struct Images {
     /// The name that people know.
     pub name: &'static str,

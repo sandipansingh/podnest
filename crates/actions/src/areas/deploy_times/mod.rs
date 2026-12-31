@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use crate::{
     Access, Action, Actor, ActorKind, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
-        deploys::{UPLOADED, deploy_group, renew},
+        deploys::{RUNNING, UPLOADED, deploy_group, renew},
         previews,
         services::Found,
         volumes::beside_folders,
@@ -105,25 +105,74 @@ async fn held_job(db: &impl ConnectionTrait, service_id: &str) -> Result<Option<
         .all(db)
         .await?;
     // There is one at most, because a newer deploy replaces those that wait.
-    let held = |job: &jobs::Model| {
-        job.payload.0["handler"] == START && job.payload.0["at_any_time"] != true
-    };
-    Ok(waiting.into_iter().find(held))
+    Ok(waiting.into_iter().find(is_held))
+}
+
+/// Whether this is the job of a deploy that waits for the end of a quiet time.
+pub fn is_held(job: &jobs::Model) -> bool {
+    job.state == JobState::Waiting
+        && job.payload.0["handler"] == START
+        && job.payload.0["at_any_time"] != true
+}
+
+/// Whether a version is being made. One that waits for the end of a quiet time does not count,
+/// because that can take days.
+pub async fn is_deploying(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
+    let running = deploys::Entity::find()
+        .filter(deploys::Column::ServiceId.eq(service_id))
+        .filter(deploys::Column::State.is_in(RUNNING))
+        .all(db)
+        .await?;
+    if running.is_empty() {
+        return Ok(false);
+    }
+    let held = held(db, service_id).await?.map(|held| held.deploy_id);
+    Ok(running.iter().any(|deploy| Some(&deploy.id) != held.as_ref()))
+}
+
+/// For what cannot go on before every deploy of the app is over. `message` is for one that runs.
+pub(crate) async fn refuse_any_deploy(
+    db: &impl ConnectionTrait,
+    service_id: &str,
+    message: &str,
+) -> Result<()> {
+    if is_deploying(db, service_id).await? {
+        return Err(Error::conflict(message));
+    }
+    if held(db, service_id).await?.is_some() {
+        return Err(Error::conflict(
+            "A deploy of this app waits for its time. Stop it or start it now, then try again.",
+        ));
+    }
+    Ok(())
+}
+
+/// Called when an app moved to another server. A deploy that waits starts there.
+pub async fn take_along(tx: &WriteTx, service_id: &str, server_id: &str) -> Result<()> {
+    if let Some(job) = held_job(&**tx, service_id).await? {
+        let mut job = job.into_active_model();
+        job.server_id = Set(server_id.to_owned());
+        job.update(&**tx).await?;
+    }
+    Ok(())
 }
 
 /// Saves the job of a new deploy for later if this is a quiet time. Otherwise it changes nothing.
-pub(super) async fn hold(cx: &Cx, tx: &WriteTx, found: &Found, deploy_id: &str) -> Result<bool> {
+pub(super) async fn hold(cx: &Cx, tx: &WriteTx, found: &Found, payload: &Value) -> Result<bool> {
     let Some(quiet) = quiet(&**tx, &found.service.id).await? else { return Ok(false) };
     let Some(at) = quiet.opens_at(cx.clock.now_ms()) else { return Ok(false) };
+    let mut payload = payload.clone();
+    payload["handler"] = START.into();
+    let deploy_id = payload["deploy_id"].as_str().unwrap_or_default().to_owned();
     let job = NewJob {
         kind: JobKind::Deploy,
-        payload: json!({ "handler": START, "deploy_id": deploy_id }),
+        payload,
         server_id: found.service.server_id.clone(),
         group_key: Some(deploy_group(&found.service.id)),
         run_at_ms: at,
     };
     queue::enqueue(tx, job).await?;
-    explain(tx, deploy_id, Some(waits_until(&quiet, at))).await?;
+    explain(tx, &deploy_id, Some(waits_until(&quiet, at))).await?;
     Ok(true)
 }
 
@@ -173,7 +222,9 @@ pub async fn start(cx: &Cx, deploy_id: &str, at_any_time: bool) -> Result<bool> 
         Err(Error::NotFound { .. }) => return Ok(true),
         Err(error) => return Err(error),
     };
-    if !at_any_time && hold(cx, &tx, &found, deploy_id).await? {
+    // Its first job still says how it was asked for.
+    let again = json!({ "deploy_id": deploy_id });
+    if !at_any_time && hold(cx, &tx, &found, &again).await? {
         tx.commit().await?;
         return Ok(false);
     }
@@ -316,9 +367,8 @@ impl Action for StartNow {
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
         if let Some(job) = held_job(&**tx, &self.service_id).await? {
-            let payload = json!({
-                "handler": START, "deploy_id": self.deploy_id, "at_any_time": true,
-            });
+            let mut payload = job.payload.0.clone();
+            payload["at_any_time"] = true.into();
             let mut job = job.into_active_model();
             job.run_at = Set(cx.clock.now_ms());
             job.payload = Set(Json(payload));

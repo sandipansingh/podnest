@@ -4,6 +4,7 @@ import { api } from '../../api/client'
 import type { Project, Service } from '../../api/schema'
 import { Button, Problem } from '../../ui'
 import { DeployTimes } from '../deploy-times/DeployTimes'
+import { Held } from '../deploy-waits/Held'
 import { useRefresh } from '../projects/data'
 import { NewFiles } from './NewFiles'
 import { DeployList } from './parts'
@@ -15,6 +16,7 @@ export default function AppDeploys({ app, project }: { app: Service; project: Pr
   return (
     <div className="flex flex-col gap-6">
       {app.auto_deploy_paused_at && <Paused app={app} may={can('deploys.rollback', place)} />}
+      <Held app={app} project={project} />
       {app.source?.kind === 'upload' && can('deploys.create', place) && <NewFiles app={app} />}
       <DeployTimes app={app} project={project} />
       <DeployList serviceId={app.id} />

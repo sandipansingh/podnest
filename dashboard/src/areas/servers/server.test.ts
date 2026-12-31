@@ -1,6 +1,15 @@
 import { expect, test } from 'vitest'
 import type { Server } from '../../api/schema'
-import { addressOf, commandFor, editOf, finds, newServerOf, stateOf } from './server'
+import {
+  addressOf,
+  canBuildFor,
+  commandFor,
+  editOf,
+  finds,
+  newServerOf,
+  stateOf,
+  workOf,
+} from './server'
 
 const server: Server = {
   id: 'srv_1',
@@ -55,6 +64,23 @@ test('only what changed is sent', () => {
   expect(editOf(server, { ...same, builds_at_once: '3' })).toEqual({ builds_at_once: 3 })
   // Podnest's own server has only a name in the form.
   expect(editOf({ ...server, host: null }, { name: 'Home' })).toEqual({ name: 'Home' })
+})
+
+test('the boxes for what a server does become its roles', () => {
+  const both = { name: 'Berlin', has_roles: '1', role_run: 'on', role_build: 'on' }
+  expect(editOf(server, both)).toBeUndefined()
+  expect(editOf({ ...server, roles: ['build', 'run'] }, both)).toBeUndefined()
+  expect(editOf(server, { ...both, role_run: undefined })).toEqual({ roles: ['build'] })
+  expect(workOf(server)).toBe('Runs and builds apps')
+  expect(workOf({ ...server, roles: ['build'] })).toBe('Builds apps')
+})
+
+test('an app is built on another server of its team', () => {
+  expect(canBuildFor(server, 'team_1', 'srv_local')).toBe(true)
+  expect(canBuildFor(server, 'team_1', 'srv_1')).toBe(false)
+  expect(canBuildFor({ ...server, team_id: 'team_2' }, 'team_1', 'srv_local')).toBe(false)
+  expect(canBuildFor({ ...server, roles: ['run'] }, 'team_1', 'srv_local')).toBe(false)
+  expect(canBuildFor({ ...server, kind: 'local' }, 'team_1', 'srv_2')).toBe(false)
 })
 
 test('the command keeps the key inside its quotes', () => {

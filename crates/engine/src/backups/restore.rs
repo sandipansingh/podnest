@@ -14,7 +14,7 @@ use podnest_db::{
     kinds::{BackupReason, BackupState, JobKind, JobState},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, EntityTrait,
-        IntoActiveModel, QueryFilter,
+        IntoActiveModel, QueryFilter, QueryOrder,
     },
 };
 use tokio::{
@@ -45,11 +45,14 @@ const STILL_SAVED: &str = "The data from right before is still saved as a backup
 const STAYS_OFF: &str = "It stays stopped, because its files may not be complete. Start it when they \
                          are right again.";
 
+/// How the error of a job begins that the queue gave up.
+const INTERRUPTED: &str = "It was interrupted";
+
 /// Restores that the queue gave up after two crashes, until `explain_given_up` has seen them.
 fn given_up() -> Condition {
     Condition::all()
         .add(jobs::Column::State.eq(JobState::Failed))
-        .add(jobs::Column::Error.starts_with("It was interrupted"))
+        .add(jobs::Column::Error.starts_with(INTERRUPTED))
         .add(jobs::Column::Error.ends_with("so it was stopped."))
 }
 
@@ -164,6 +167,10 @@ impl Backups<'_> {
             Some(id) => self.find(id).await.map_err(early)?.state == BackupState::Done,
             None => again,
         };
+        if !half {
+            // Before the data of now is saved, because it would change meanwhile.
+            self.end_given_up(service).await.map_err(|error| Failed { error, kept: true })?;
+        }
         // The copy from before is made after it, so with that it has passed.
         let fits = if other && !(half && before_id.is_some()) {
             self.try_for(row, service, stop).await
@@ -183,6 +190,11 @@ impl Backups<'_> {
         // From here on it is not stopped halfway, because that is worse than any end. A repair must
         // not touch the container either, which may stop on purpose.
         let _held = databases::hold(&service.id).await;
+        if half && let Err(error) = self.end_old_work(service).await {
+            let end = if before_id.is_some() { STILL_SAVED } else { "" };
+            let error = format!("{} {end}", sentence(&error));
+            return Err(Failed { error: Error::conflict(error.trim_end()), kept: false });
+        }
         let error = match prepared {
             Ok(()) => match self.load(service, &row.id).await {
                 Ok(()) => return Ok(()),
@@ -266,6 +278,44 @@ impl Backups<'_> {
         tx.commit().await
     }
 
+    /// Ends commands that an earlier try left in the container of a database. Some have the whole copy
+    /// there, so they go on without engine, in the middle of what comes next. The caller has
+    /// `databases::hold`.
+    pub(super) async fn end_old_work(&self, service: &services::Model) -> Result<()> {
+        if has_files(service) {
+            // Its helper is removed before each use.
+            return Ok(());
+        }
+        let restarted = async {
+            let databases = self.databases(&service.id).await?.0;
+            databases.take_down(&service.id).await?;
+            databases.apply_held(&service.id).await?;
+            self.source(&service.id).await?.wait().await
+        };
+        restarted.await.map_err(|error| {
+            let reason = sentence(&error);
+            Error::conflict(format!("The database could not be restarted: {reason}"))
+        })
+    }
+
+    /// The same, if the queue gave up the last restore of this service: nobody ended its command.
+    async fn end_given_up(&self, service: &services::Model) -> Result<()> {
+        let ended = [JobState::Done, JobState::Failed, JobState::Canceled];
+        let last = jobs::Entity::find()
+            .filter(jobs::Column::Kind.eq(JobKind::Restore))
+            .filter(jobs::Column::GroupKey.eq(&service.id))
+            .filter(jobs::Column::State.is_in(ended))
+            .order_by_desc(jobs::Column::Id)
+            .one(self.engine.cx.db.read())
+            .await?;
+        let error = last.and_then(|job| job.error).unwrap_or_default();
+        if !error.starts_with(INTERRUPTED) {
+            return Ok(());
+        }
+        let _held = databases::hold(&service.id).await;
+        self.end_old_work(service).await
+    }
+
     async fn fill(&self, service: &services::Model, backup_id: &str) -> Result<()> {
         if has_files(service) {
             return self.load_project(&service.id, self.read(backup_id).await?).await;
@@ -275,16 +325,9 @@ impl Backups<'_> {
         let Err(NotLoaded { error, overdue }) = loaded else { return Ok(()) };
         if overdue {
             // The command may still wait there, and would go on in the middle of what comes next.
-            let databases = self.databases(&service.id).await?.0;
-            let restarted = async {
-                databases.take_down(&service.id).await?;
-                databases.apply_held(&service.id).await
-            };
-            if let Err(failed) = restarted.await {
+            if let Err(failed) = self.end_old_work(service).await {
                 let (error, failed) = (sentence(&error), sentence(&failed));
-                return Err(Error::conflict(format!(
-                    "{error} The database could not be restarted after that: {failed}"
-                )));
+                return Err(Error::conflict(format!("{error} {failed}")));
             }
         }
         Err(error)

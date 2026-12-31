@@ -16,10 +16,10 @@ const SECRET: &str = "hunter2-never-show-this";
 /// All that a Member may change.
 const MEMBER_MAY: [&str; 3] = ["deploys.create", "deploys.rollback", "services.restart"];
 
-/// What someone who is not signed in may read, because the sign-in page needs it, or because it
-/// sends visitors of a hosted app to that page. A new address here is open to the whole internet,
+/// What someone who is not signed in may read, because the sign-in page needs it, because it sends
+/// visitors of a hosted app to that page, or because a team switched on a public status page. A new address here is open to the whole internet,
 /// so add one only when it must be.
-const OPEN: [&str; 5] = ["/system/health", "/branding", "/sign-in/", "/sso/", "/gate/"];
+const OPEN: [&str; 6] = ["/system/health", "/branding", "/sign-in/", "/sso/", "/gate/", "/status/"];
 
 /// Takes only a token of its own, never a session.
 const SCIM: &str = "/scim/v2/";

@@ -1,8 +1,8 @@
 use podnest_core::Clock;
 use podnest_db::{
     Db,
-    entities::{environments, members, roles},
-    kinds::{DeployTrigger, ScopeType, SourceKind},
+    entities::{environments, members, roles, servers},
+    kinds::{DeployTrigger, ScopeType, ServerKind, SourceKind},
     sea_orm::QueryOrder,
     testing::both,
 };
@@ -11,9 +11,17 @@ use super::*;
 use crate::{
     Outcome,
     areas::{
-        deploys::{CancelDeploy, CreateDeploy, Rollback, UploadDeploy, open_env, switch_group},
+        copies::ChangeEnvironment,
+        deploys::{
+            CancelDeploy, CreateDeploy, Rollback, UploadDeploy, is_without_cache, open_env,
+            switch_group,
+        },
         env_vars::{ChangeEnvVar, CreateEnvVar},
+        environments::CreateEnvironment,
+        moves::MoveService,
+        pending_changes,
         projects::CreateProject,
+        servers::ONLINE,
         services::{ChangeService, CreateService, SourceSpec},
     },
     run,
@@ -446,6 +454,136 @@ async fn a_plan_respects_quiet_times_and_can_be_undone() {
         assert_eq!(plan.deploy.actor_id.as_ref(), Some(&shop.team.member.id));
         shop.pass(MINUTE);
         assert_eq!(shop.due().await, [RUN_PLAN]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_deploy_without_the_build_cache_stays_one() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.set(Some(shop.now_quiet())).await;
+        let mut fresh = CreateDeploy::new(&shop.app, None);
+        fresh.no_cache = true;
+        let id = shop.act(fresh).await.id;
+        let without =
+            async || is_without_cache(shop.cx.db.read(), &shop.row(&id).await).await.unwrap();
+        assert!(without().await);
+        shop.act(StartNow { service_id: shop.app.clone(), deploy_id: id.clone() }).await;
+        assert!(shop.held().await.is_none() && without().await);
+        let usual = shop.deploy_as(&shop.team.owner).await;
+        let usual = shop.row(&usual).await;
+        assert!(!is_without_cache(shop.cx.db.read(), &usual).await.unwrap());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_deploy_that_waits_does_not_keep_the_app_from_moving() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let deploying = async || is_deploying(shop.cx.db.read(), &shop.app).await.unwrap();
+        assert!(!deploying().await);
+        shop.set(Some(shop.now_quiet())).await;
+        let id = shop.deploy_as(&shop.team.owner).await;
+        assert!(!deploying().await);
+
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        servers::Entity::insert(servers::ActiveModel {
+            id: Set("two".into()),
+            name: Set("Two".into()),
+            kind: Set(ServerKind::Ssh),
+            host: Set(Some("192.0.2.7".into())),
+            status: Set(ONLINE.into()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        MoveService::new(&shop.app, "two").preview(&tx).await.unwrap();
+        // What `engine` does at the end of a move.
+        take_along(&tx, &shop.app, "two").await.unwrap();
+        tx.commit().await.unwrap();
+        let job = held_job(shop.cx.db.read(), &shop.app).await.unwrap().unwrap();
+        assert_eq!(job.server_id, "two");
+
+        // From here on it is one like all others.
+        shop.act(StartNow { service_id: shop.app.clone(), deploy_id: id }).await;
+        assert!(deploying().await);
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let error = MoveService::new(&shop.app, "two").preview(&tx).await.err().unwrap();
+        assert!(error.public_message().contains("running deploy"), "{error}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn what_cannot_go_on_meanwhile_says_that_a_deploy_waits() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let found = Found::find_active(shop.cx.db.read(), &shop.app).await.unwrap();
+        let project = found.place.environment.project_id.clone();
+        let staging = shop.act(CreateEnvironment::new(project, "staging")).await.id;
+        shop.set(Some(shop.now_quiet())).await;
+        let id = shop.deploy_as(&shop.team.owner).await;
+        let change =
+            || ChangeEnvironment { service_id: shop.app.clone(), environment_id: staging.clone() };
+        let error = shop.act_as(&shop.team.owner, change()).await.err().unwrap();
+        let error = error.public_message();
+        assert!(error.contains("waits for its time") && error.contains("Stop it"), "{error}");
+        shop.act(StartNow { service_id: shop.app.clone(), deploy_id: id }).await;
+        let error = shop.act_as(&shop.team.owner, change()).await.err().unwrap();
+        assert!(error.public_message().contains("until its deploy is over"), "{error}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_deploy_that_waits_has_all_changes_and_keeps_what_it_began_with() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let live = shop.deploy_as(&shop.team.owner).await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let row = deploys::ActiveModel {
+            id: Set(live.clone()),
+            state: Set(DeployState::Ready),
+            ..Default::default()
+        };
+        row.update(&*tx).await.unwrap();
+        let mut service =
+            Found::find_active(&*tx, &shop.app).await.unwrap().service.into_active_model();
+        service.live_deploy_id = Set(Some(live));
+        service.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        shop.set(Some(shop.now_quiet())).await;
+        let id = shop.deploy_as(&shop.team.owner).await;
+
+        let mut change = ChangeService::new(&shop.app);
+        change.settings.insert("memory_mb".to_owned(), json!(256));
+        shop.act(change).await;
+        let pending = async || {
+            let found = Found::find_active(shop.cx.db.read(), &shop.app).await.unwrap();
+            pending_changes::find(&shop.cx, shop.cx.db.read(), &found).await.unwrap()
+        };
+        let waits = pending().await;
+        assert!(!waits.changes.is_empty() && waits.on_its_way, "{waits:?}");
+        shop.pass(3 * HOUR);
+        assert!(start(&shop.cx, &id, true).await.unwrap());
+        let started = pending().await;
+        assert!(!started.changes.is_empty() && started.on_its_way, "{started:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_plan_at_an_impossible_time_is_refused() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.set(Some(shop.now_quiet())).await;
+        for at in [i64::MIN, -1, i64::MAX] {
+            let error = shop.act_as(&shop.team.owner, shop.plan(at, None)).await.err().unwrap();
+            assert!(matches!(error, Error::Invalid { field, .. } if field == "at"), "{at}");
+        }
     })
     .await;
 }

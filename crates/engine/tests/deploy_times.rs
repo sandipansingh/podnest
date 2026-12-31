@@ -2,18 +2,20 @@
 
 mod world;
 
-use std::time::Duration;
+use std::{net::TcpListener, time::Duration};
 
 use podnest_actions::{
     Outcome,
     areas::{
         deploy_times::{DeployTimes, PlanDeploy, QuietTime, SetDeployTimes, held, planned},
         deploys::Rollback,
+        ports::{self, PortProtocol, SetPorts, WantedPort},
     },
     run as act,
 };
 use podnest_db::{kinds::DeployState, testing::both};
-use world::{World, run};
+use podnest_engine::repair::repair;
+use world::{World, docker, run};
 
 const MINUTE: i64 = 60 * 1000;
 const HOUR: i64 = 60 * MINUTE;
@@ -72,6 +74,39 @@ fn a_deploy_waits_over_a_restart_and_going_back_does_not() {
         // Somebody went back, so new versions wait until automatic deploys go on.
         assert_eq!(world.service(&id).await.live_deploy_id, Some(two.id));
     }));
+}
+
+/// The wait can take a whole weekend, and the version that is live must not suffer from it.
+#[test]
+fn the_ports_of_an_app_are_repaired_while_a_deploy_waits() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("game").await;
+        app.push(&[(
+            "Dockerfile",
+            "FROM busybox:1.37\nRUN echo hello > /index.html\n\
+             CMD httpd -p 7000 -h / & exec httpd -f -p $PORT -h /\n",
+        )]);
+        let live = app.deploy().await;
+        assert_eq!(live.state, DeployState::Ready, "{:?}", live.reason);
+        let taken = TcpListener::bind("0.0.0.0:0").unwrap();
+        let port = taken.local_addr().unwrap().port();
+        let wanted =
+            WantedPort { container: 7000, server: Some(port), protocol: PortProtocol::Tcp };
+        world.act(SetPorts { service_id: app.id.clone(), ports: vec![wanted] }).await;
+        world.finish().await;
+        let problem = async || ports::problem(world.cx.db.read(), &app.id).await.unwrap();
+        assert!(problem().await.is_some());
+
+        quiet_around_now(&world, &app.id).await;
+        assert_eq!(app.deploy().await.state, DeployState::Queued);
+        drop(taken);
+        repair(&world.engine).await.unwrap();
+        world.finish().await;
+        assert_eq!(problem().await, None);
+        assert!(docker(&["port", &live.id]).contains(&port.to_string()));
+        assert!(held(world.cx.db.read(), &app.id).await.unwrap().is_some());
+    });
 }
 
 #[test]

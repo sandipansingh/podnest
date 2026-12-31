@@ -33,9 +33,10 @@ pub use data::{
     all_copied, copied, data_done, hidden_data, newest_backup,
 };
 pub use state::{
-    Branches, CLEAN, Details, OF_BRANCH, Wanted, all_details, clean_later, forget_lost, is_fork,
+    Branches, CLEAN, Details, NUMBER, OF_BRANCH, Wanted, all_details, clean_later, comment_on,
+    forget_lost, is_fork, save_comment,
 };
-pub(crate) use state::{check_commit, is_of_branch, open_copies};
+pub(crate) use state::{check_commit, is_of_branch, number_of, open_copies};
 
 /// How many previews one app may have at once, those of branches too, because each needs memory. As
 /// many more pull requests from other repositories can wait for an approval.

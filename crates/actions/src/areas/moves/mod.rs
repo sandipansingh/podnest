@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{deploys, jobs, servers, service_servers, services, settings, volumes},
+    entities::{jobs, servers, service_servers, services, settings, volumes},
     kinds::{JobState, ServiceKind, VolumeKind},
     queue::{self, JobKind, NewJob},
     sea_orm::{
@@ -20,9 +20,10 @@ use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
         backups::refuse_while_going_back,
-        deploys::{RUNNING, is_stopped, switch_group},
+        deploy_times::is_deploying,
+        deploys::{is_stopped, switch_group},
         ports,
-        servers::{OFFLINE, WAITING},
+        servers::{OFFLINE, WAITING, check_place},
         services::Found,
         swarm,
         templates::TemplateSettings,
@@ -251,9 +252,7 @@ impl Action for MoveService {
             return Err(Error::conflict("Its last update is not finished. Wait until it is."));
         }
         let to = servers::Entity::find_by_id(&self.server_id).one(&**tx).await?;
-        let to = to
-            .filter(|to| to.team_id.as_ref().is_none_or(|team| *team == place.project.team_id))
-            .ok_or_else(|| Error::not_found("server"))?;
+        let to = check_place(to, &place.project.team_id)?;
         if to.id == service.server_id {
             return Err(Error::conflict(format!(
                 "This app is already on {}.",
@@ -279,10 +278,7 @@ impl Action for MoveService {
                 "This app runs on several servers. Take it back to one server first.",
             ));
         }
-        let running = deploys::Entity::find()
-            .filter(deploys::Column::ServiceId.eq(&service.id))
-            .filter(deploys::Column::State.is_in(RUNNING));
-        if running.one(&**tx).await?.is_some() {
+        if is_deploying(&**tx, &service.id).await? {
             return Err(Error::conflict("Wait until the running deploy is over."));
         }
         if is_moving(&**tx, &service.id).await? {

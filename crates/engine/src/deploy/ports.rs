@@ -6,7 +6,8 @@
 
 use podnest_actions::areas::{
     backups::is_going_back,
-    deploys::{RUNNING, deploy_group, is_stopped, switch_group},
+    deploy_times::{is_deploying, is_held},
+    deploys::{deploy_group, is_stopped, switch_group},
     ports::{self, AppPort, PortProtocol, save_problem},
     services::Found,
 };
@@ -173,11 +174,11 @@ pub(crate) async fn repair(
     let id = &found.service.id;
     let busy = jobs::Entity::find()
         .filter(jobs::Column::GroupKey.is_in([switch_group(id), deploy_group(id)]))
-        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));
-    let deploys = deploys::Entity::find()
-        .filter(deploys::Column::ServiceId.eq(id))
-        .filter(deploys::Column::State.is_in(RUNNING));
-    if busy.one(db).await?.is_some() || deploys.one(db).await?.is_some() {
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+        .all(db)
+        .await?;
+    // One that waits for the end of a quiet time can wait for days.
+    if busy.iter().any(|job| !is_held(job)) || is_deploying(db, id).await? {
         return Ok(());
     }
     // Its files are copied now, or somebody starts it.
