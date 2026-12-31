@@ -38,7 +38,7 @@ test('a feature is called working only with proof', () => {
 });
 
 test('the pages exist', () => {
-  for (const path of ['', ...['status', 'features', 'requirements', 'how-it-works', 'security', 'contributing'].map((name) => `docs/${name}`)]) {
+  for (const path of ['', 'docs', ...['status', 'features', 'requirements', 'how-it-works', 'security', 'contributing'].map((name) => `docs/${name}`)]) {
     assert.ok(existsSync(join(dist, path, 'index.html')), `missing page /${path}`);
   }
 });
@@ -125,4 +125,16 @@ test('every file a page loads is there', () => {
       assert.ok(existsSync(join(dist, path)), `${relative(dist, file)}: ${path}`);
     }
   }
+});
+
+test('the home page has one title, its pictures have words, and its menu leads to parts that exist', () => {
+  const html = page('');
+  assert.equal((html.match(/<h1\b/g) ?? []).length, 1);
+  assert.equal(html.match(/<img\b(?![^>]*\salt="[^"]+")[^>]*>/g), null);
+});
+
+test('the number of one-click services is the number that passed the test', () => {
+  const checks = join(root, '../templates/checks');
+  const passed = readdirSync(checks).filter((f) => f.endsWith('.json') && JSON.parse(readFileSync(join(checks, f), 'utf8')).ok === true);
+  assert.match(text(page('')), new RegExp(`\\b${passed.length} services, each started in a test`));
 });

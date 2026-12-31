@@ -1,0 +1,8 @@
+---
+// Marks of products, from simple-icons (CC0). Only to say what Podnest works with.
+import * as icons from 'simple-icons';
+const { of, size = 18, color = false } = Astro.props;
+const icon = (icons as Record<string, { path: string; hex: string }>)[of];
+if (!icon) throw new Error(`simple-icons has no ${of}`);
+---
+<svg width={size} height={size} viewBox="0 0 24 24" fill={color ? `#${icon.hex}` : 'currentColor'} aria-hidden="true"><path d={icon.path} /></svg>
