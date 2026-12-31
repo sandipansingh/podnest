@@ -710,7 +710,7 @@
       "name": "Visitor numbers",
       "environment_id": 10,
       "service_type": "umami",
-      "docker_compose_raw": "services:\n  umami:\n    image: ghcr.io/umami-software/umami:latest\n    environment:\n      - APP_SECRET=$SERVICE_PASSWORD_UMAMI\n"
+      "docker_compose_raw": "services:\n  umami:\n    image: ghcr.io/umami-software/umami:latest\n    environment:\n      - APP_SECRET=$SERVICE_PASSWORD_UMAMI\n    volumes:\n      - ./config/umami.conf:/etc/umami.conf\n"
     }
   ],
   "/services/svc-stats": {
@@ -718,7 +718,7 @@
     "name": "Visitor numbers",
     "environment_id": 10,
     "service_type": "umami",
-    "docker_compose_raw": "services:\n  umami:\n    image: ghcr.io/umami-software/umami:latest\n    environment:\n      - APP_SECRET=$SERVICE_PASSWORD_UMAMI\n",
+    "docker_compose_raw": "services:\n  umami:\n    image: ghcr.io/umami-software/umami:latest\n    environment:\n      - APP_SECRET=$SERVICE_PASSWORD_UMAMI\n    volumes:\n      - ./config/umami.conf:/etc/umami.conf\n",
     "applications": [
       {
         "uuid": "sa1",
@@ -745,7 +745,15 @@
   ],
   "/services/svc-stats/storages": {
     "persistent_storages": [],
-    "file_storages": []
+    "file_storages": [
+      {
+        "uuid": "file-stats",
+        "fs_path": "/data/coolify/services/svc-stats/config/umami.conf",
+        "mount_path": "/etc/umami.conf",
+        "content": "token=invented-stats-file",
+        "is_directory": false
+      }
+    ]
   },
   "/services/svc-stats/scheduled-tasks": [],
   "/github-apps": [
