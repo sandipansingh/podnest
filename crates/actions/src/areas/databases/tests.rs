@@ -1013,6 +1013,24 @@ async fn a_newer_version_leaves_a_way_back() {
         let old_password = row().await.password_sealed;
         shop.run(SetPassword::new(&*id, None).unwrap()).await;
         let new_password = row().await.next_password_sealed;
+        // A restore that runs would put its data into the other volume.
+        let restore = NewJob {
+            kind: JobKind::Restore,
+            payload: json!({ "handler": "test" }),
+            server_id: service().await.server_id,
+            group_key: Some(id.clone()),
+            run_at_ms: 0,
+        };
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let restore = queue::enqueue(&tx, restore).await.unwrap();
+        tx.commit().await.unwrap();
+        let back = GoBackToVersion { id: id.clone(), volume_id: first.clone() };
+        let error = run(&shop.cx, &shop.team.admin, back).await.unwrap_err();
+        assert!(error.public_message().contains("is restored"), "{error}");
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        jobs::Entity::delete_by_id(restore).exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
         let event = shop.run(GoBackToVersion { id: id.clone(), volume_id: first.clone() }).await.1;
         assert_eq!((row().await.version.as_str(), used().await), ("16", first.clone()));
         assert_eq!(row().await.password_sealed, old_password);
