@@ -255,6 +255,17 @@ function Choice({ updates, ...props }: Props & { updates: ImageUpdates }) {
             </div>
           </Panel>
         )}
+        {mode !== 'off' && (
+          <p className="text-muted">
+            Messages go to the places that you chose under{' '}
+            <Link to="/servers/alerts" className="underline">
+              Alerts
+            </Link>
+            {mode === 'auto'
+              ? ', also when an update worked or failed.'
+              : '. Without one, only this page says it.'}
+          </p>
+        )}
         <Problem error={save.error} fields={mode === 'auto' ? ['hour', 'time_zone'] : []} />
         <div>
           <Button type="submit" disabled={save.pending || isSame(updates, wanted)}>
