@@ -396,7 +396,7 @@
       {
         "name": "GPU apps",
         "status": "experimental",
-        "proof": "Automatic tests in the repository; never tried with a real card, API only"
+        "proof": "Automatic tests in the repository; never tried with a real card"
       },
       {
         "name": "GitHub Actions jobs on your own servers",
