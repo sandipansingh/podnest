@@ -4,8 +4,8 @@ use podnest_core::Result;
 use podnest_db::{
     WriteTx,
     entities::{
-        alerts, api_keys, backup_plans, backups, cron_runs, crons, deploy_hooks, deploys, invites,
-        members, plans, service_tags, services, settings, sources,
+        alerts, api_keys, backup_plans, backups, command_runs, cron_runs, crons, deploy_hooks,
+        deploys, invites, members, plans, service_tags, services, settings, sources,
     },
     kinds::{PlanState, SourceKind},
     sea_orm::{
@@ -173,6 +173,11 @@ async fn access(tx: &WriteTx, found: &Found) -> Result<()> {
     cron_runs::Entity::update_many()
         .col_expr(cron_runs::Column::Output, Expr::value(None::<String>))
         .filter(cron_runs::Column::CronId.is_in(own.iter().map(|one| &one.id)))
+        .exec(&**tx)
+        .await?;
+    // In these a person may have typed a password. None runs now.
+    command_runs::Entity::delete_many()
+        .filter(command_runs::Column::ServiceId.is_in(&ids))
         .exec(&**tx)
         .await?;
     // A change that an AI of the old team asked for.

@@ -10,6 +10,7 @@ pub use caddy::Caddy;
 pub(crate) use config::{HERE, literal, not_in_a_cdn, static_page};
 use podnest_actions::areas::site_rules::{Rules, certificates::Facts};
 use podnest_core::Secret;
+pub(crate) use targets::ASLEEP;
 
 /// One address and what visitors get there.
 #[derive(Clone, Debug)]
@@ -27,9 +28,18 @@ pub struct Site {
     pub gate: Option<String>,
     /// The service whose request log is on, for a site that its visitors see.
     pub log: Option<String>,
+    /// For an app that may sleep while nobody visits.
+    pub sleep: Option<Sleep>,
     /// The rules of its service: who gets in, and own pages. Like the gate, every address of a
     /// service needs them. Their headers are already in `headers`.
     pub rules: Rules,
+}
+
+#[derive(Clone, Debug)]
+pub struct Sleep {
+    pub service_id: String,
+    /// It sleeps now, so Caddy asks `web` to wake it up before it passes a request on.
+    pub now: bool,
 }
 
 #[derive(Clone, Debug)]

@@ -5,8 +5,9 @@ use podnest_db::{
     Db,
     entities::{limits, *},
     kinds::{
-        BackupReason, BackupState, ConnectionKind, CronReason, CronState, DeployState,
-        DeployTrigger, JobKind, JobState, ScopeType, ServerKind, SourceKind, StoreKind, VolumeKind,
+        BackupReason, BackupState, CommandState, ConnectionKind, CronReason, CronState,
+        DeployState, DeployTrigger, JobKind, JobState, ScopeType, ServerKind, SourceKind,
+        StoreKind, VolumeKind,
     },
     queue::{self, NewJob},
     sea_orm::{
@@ -22,6 +23,7 @@ use super::*;
 use crate::{
     Actor, ActorKind, LOCAL_SERVER, Outcome,
     areas::{
+        app_sleep,
         backups::{RestoreData, hold_data},
         compose::{Content, CreateCompose, Stack, StackSettings},
         databases::{CreateDatabase, NewDatabase},
@@ -1540,6 +1542,62 @@ async fn a_team_that_requires_codes_takes_nothing_from_somebody_without_them() {
             .await;
         }
         all.go(all.away()).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn commands_of_the_old_team_end_first_and_are_forgotten() {
+    both(|db| async move {
+        let all = Agency::new(db.clone()).await;
+        all.free().await;
+        let run = |id: &str, state| command_runs::ActiveModel {
+            id: Set(id.into()),
+            service_id: Set(all.app.clone()),
+            command: Set("psql postgres://agency:agency-password@db".into()),
+            limit_minutes: Set(5),
+            state: Set(state),
+            created_at: Set(1),
+            output: Set(Some("agency customers".into())),
+            ..Default::default()
+        };
+        all.insert(run("cmd_old", CommandState::Done)).await;
+        // Its container has the env vars of the old team, and goes on for up to a day.
+        for (id, state) in [
+            ("cmd_1", CommandState::Waiting),
+            ("cmd_2", CommandState::Running),
+            ("cmd_3", CommandState::Stopping),
+        ] {
+            all.insert(run(id, state)).await;
+            all.blocked("still going on").await;
+            all.save(async |tx| {
+                command_runs::Entity::delete_by_id(id).exec(&**tx).await.unwrap();
+            })
+            .await;
+        }
+        let look = all.look().await;
+        assert!(look.stays.iter().any(|one| one.contains("list of commands")), "{look:?}");
+        all.go(all.away()).await;
+        assert!(command_runs::Entity::find().one(db.read()).await.unwrap().is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn known_holes_are_looked_for_again_and_an_app_goes_on_sleeping() {
+    both(|db| async move {
+        let all = Agency::new(db.clone()).await;
+        all.free().await;
+        // Found when it was still on a server that only the old team has.
+        let holes = json!({ "at": 1, "server_id": "srv_agency", "app": {}, "told": ["CVE-1"] });
+        all.setting(format!("hole_watch_app:{}", all.app), holes).await;
+        let sleep = json!({ "after_minutes": 30, "since_ms": 5 });
+        all.setting(format!("app_sleep:{}", all.app), sleep).await;
+        all.setting(format!("app_asleep:{}", all.app), json!(true)).await;
+        all.go(all.away()).await;
+        assert!(!all.has_setting(&format!("hole_watch_app:{}", all.app)).await);
+        assert_eq!(app_sleep::of(db.read(), &all.app).await.unwrap().unwrap().after_minutes, 30);
+        assert!(app_sleep::is_asleep(db.read(), &all.app).await.unwrap());
     })
     .await;
 }

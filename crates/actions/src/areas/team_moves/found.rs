@@ -9,10 +9,10 @@ use podnest_core::Result;
 use podnest_db::{
     WriteTx,
     entities::{
-        api_keys, backup_plans, backup_stores, backups, certificates, connections, cron_runs,
-        crons, deploy_hooks, deploys, domains, env_vars, environments, invites, jobs, members,
-        previews, projects, servers, service_servers, service_tags, services, settings, sources,
-        tags, volumes,
+        api_keys, backup_plans, backup_stores, backups, certificates, command_runs, connections,
+        cron_runs, crons, deploy_hooks, deploys, domains, env_vars, environments, invites, jobs,
+        members, previews, projects, servers, service_servers, service_tags, services, settings,
+        sources, tags, volumes,
     },
     kinds::{EnvironmentKind, JobState, ServiceKind, SourceKind, VolumeKind},
     queue::JobKind,
@@ -24,15 +24,24 @@ use serde_json::Value;
 
 use super::{cut::GONE, group};
 use crate::{
-    areas::{deploys::RUNNING, gpu, ports, templates},
+    areas::{commands, deploys::RUNNING, gpu, ports, templates},
     instance_team,
 };
 
 /// Settings of a service, a volume or a domain that `cut` deletes, because they name connections, or
 /// make it deploy by itself. Each is followed by the ID of what it is about, and `asked_with` by the
 /// ID of a version before that. It keeps which connections and which repository a version had.
-const CUT_SETTINGS: [&str; 5] =
-    ["log_export", "domain_records", IMAGE_UPDATES, "deploy_waits_now", "asked_with"];
+///
+/// What `hole_watch` found names the server, also an earlier one. The next check finds it again, and
+/// tells the new team.
+const CUT_SETTINGS: [&str; 6] = [
+    "log_export",
+    "domain_records",
+    IMAGE_UPDATES,
+    "deploy_waits_now",
+    "asked_with",
+    "hole_watch_app",
+];
 const IMAGE_UPDATES: &str = "image_updates";
 
 /// How the notes of `pending_changes` begin, followed by the ID of a version and of its service.
@@ -365,10 +374,14 @@ impl Found {
         let building = deploys::Entity::find()
             .filter(deploys::Column::ServiceId.is_in(services()))
             .filter(deploys::Column::State.is_in(RUNNING));
-        if busy || building.one(db).await?.is_some() {
+        // Its job names only the run.
+        let commands = command_runs::Entity::find()
+            .filter(command_runs::Column::ServiceId.is_in(services()))
+            .filter(command_runs::Column::State.is_in(commands::OPEN));
+        if busy || building.one(db).await?.is_some() || commands.one(db).await?.is_some() {
             all.push(
-                "Something in the project is still going on, such as a deploy, a backup or a \
-                 scheduled job. Wait until it is done. After a deploy that takes half a minute more."
+                "Something in the project is still going on, such as a deploy, a backup, a \
+                 command or a scheduled job. Wait until it is done. After a deploy that takes half a minute more."
                     .to_owned(),
             );
         }
@@ -663,6 +676,11 @@ impl Found {
         let crons = crons::Entity::find().filter(crons::Column::ServiceId.is_in(ids()));
         if crons.one(db).await?.is_some() {
             all.push("What earlier runs of its scheduled jobs wrote is deleted.".to_owned());
+        }
+        let commands =
+            command_runs::Entity::find().filter(command_runs::Column::ServiceId.is_in(ids()));
+        if commands.one(db).await?.is_some() {
+            all.push("The list of commands that were run in its apps is deleted.".to_owned());
         }
         Ok(all)
     }

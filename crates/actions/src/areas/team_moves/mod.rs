@@ -208,7 +208,7 @@ struct Kinds {
     cron: bool,
     /// One that runs in a database.
     database_cron: bool,
-    /// A password or another rule for the visitors of a site.
+    /// A password or another rule for the visitors of a site, or that it sleeps without them.
     rules: bool,
     /// A config file.
     file: bool,
@@ -242,8 +242,9 @@ async fn kinds_in(tx: &WriteTx, project_id: &str) -> Result<Kinds> {
     has.domain = domain.one(db).await?.is_some();
     let plan = backup_plans::Entity::find().filter(backup_plans::Column::ServiceId.is_in(ids()));
     has.plan = plan.one(db).await?.is_some();
-    let rules = settings::Entity::find()
-        .filter(settings::Column::Key.is_in(ids().map(|id| format!("site_rules:{id}"))));
+    // Letting an app sleep takes the same right.
+    let keys = ids().flat_map(|id| [format!("site_rules:{id}"), format!("app_sleep:{id}")]);
+    let rules = settings::Entity::find().filter(settings::Column::Key.is_in(keys));
     has.rules = rules.one(db).await?.is_some();
     Ok(has)
 }

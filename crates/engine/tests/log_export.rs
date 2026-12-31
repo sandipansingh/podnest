@@ -300,7 +300,9 @@ fn a_line_that_a_deployed_app_writes_arrives() {
         send(&world.cx, &world.team, &app.id, &[&logs]).await;
         let script = "echo hello from the shop; exec httpd -f -p $PORT -h /tmp";
         let page = "RUN echo hi > /tmp/index.html";
-        app.push(&[("Dockerfile", &format!("FROM busybox:1.37\n{page}\nCMD {script}\n"))]);
+        // Nobody can hide the log of an app by giving its image a label of Podnest.
+        let label = "LABEL dev.podnest.command=cmd_1";
+        app.push(&[("Dockerfile", &format!("FROM busybox:1.37\n{label}\n{page}\nCMD {script}\n"))]);
         let deploy = app.deploy().await;
         assert_eq!(deploy.reason, None);
         // Nothing but engine's own loop starts it.

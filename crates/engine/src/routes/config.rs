@@ -13,7 +13,7 @@ use super::{
     Certificate, Cloudflare, Site, SiteTarget, StaticPage, Tls,
     targets::{CLOSING, Targets, file_name, placeholder},
 };
-use crate::{network::network_name, request_logs, site_rules, spread::Shares};
+use crate::{app_sleep, network::network_name, request_logs, site_rules, spread::Shares};
 
 /// The dashboard's container in Podnest's own network. The network is named so that no app can
 /// take its place by using the same name in another network.
@@ -50,7 +50,9 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
     // Caddy takes the first match, so exact names come before names with a star.
     sites.sort_by_key(|site| site.host.starts_with("*."));
     let hosts: Vec<&str> = sites.iter().map(|site| &*site.host).collect();
-    let logs = request_logs::server_logs(&sites);
+    let mut logs = request_logs::server_logs(&sites);
+    let has_log = logs.is_some();
+    let visits = app_sleep::add_logs(&sites, &mut logs);
     let mut routes =
         sites.into_iter().map(|site| route(site, tls, places)).collect::<Result<Vec<_>>>()?;
     routes.push(nothing_here());
@@ -72,7 +74,7 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
     let mut config = json!({
         // Without this, Caddy would open its default admin port, which apps could reach.
         "admin": { "listen": "unix//run/caddy/admin.sock" },
-        "logging": request_logs::logging(logs.is_some()),
+        "logging": app_sleep::logging(request_logs::logging(has_log), visits),
         "apps": {}
     });
     match tls {
@@ -263,7 +265,7 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
     check_host(&site.host)?;
     let mut handle = Vec::new();
     // Who may not visit is not logged either, or they could fill the log.
-    handle.extend(site.log.is_some().then(request_logs::skip));
+    handle.extend((site.log.is_some() || site.sleep.is_some()).then(request_logs::skip));
     // Before everything else that answers.
     handle.extend(site_rules::addresses(&site.rules, places.unknown));
     handle.extend(site_rules::bots(&site.rules));
@@ -299,6 +301,15 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
     let maintenance = site_rules::maintenance(&site.rules);
     if let (SiteTarget::App { .. } | SiteTarget::Page(_), None) = (&site.to, &maintenance) {
         handle.extend(site_rules::redirects(&site.rules));
+    }
+    // A visitor who only sees that the site is closed is none.
+    if let (SiteTarget::App { .. }, Some(sleep), None) = (&site.to, &site.sleep, &maintenance) {
+        check_name(&sleep.service_id)?;
+        let mut wake = ask(&sleep.service_id, "asleep", tls, places.web);
+        // Longer than `web` lets a request wait for the app.
+        wake["transport"]["response_header_timeout"] = json!("60s");
+        let wake = go_on_if_yes(wake, json!({ "handler": "vars" }));
+        handle.extend(app_sleep::steps(site, sleep, wake));
     }
     handle.push(match &site.to {
         SiteTarget::App { environment_id, container, port } => {
@@ -410,6 +421,15 @@ fn ask(service_id: &str, path: &str, tls: &Tls, web: &str) -> Value {
     ask
 }
 
+/// `web` says yes with 204. Any other answer goes to the visitor.
+fn go_on_if_yes(mut ask: Value, go_on: Value) -> Value {
+    ask["handle_response"] = json!([{
+        "match": { "status_code": [204] },
+        "routes": [{ "handle": [go_on] }]
+    }]);
+    ask
+}
+
 /// On every site with a gate.
 const GATE: &str = "/.podnest/gate";
 
@@ -417,7 +437,7 @@ const GATE: &str = "/.podnest/gate";
 /// way to the sign-in, goes to the visitor. The other side is `crates/api/src/routes/auth/gate`.
 fn gate(service_id: &str, tls: &Tls, web: &str) -> [Value; 3] {
     let ask = |path| ask(service_id, path, tls, web);
-    let mut check = ask("check");
+    let check = ask("check");
     // This step leads on to the site. At the address of a single deploy, `web` says which one.
     let mut go_on = json!({ "handler": "vars" });
     if service_id == BY_ADDRESS {
@@ -425,17 +445,13 @@ fn gate(service_id: &str, tls: &Tls, web: &str) -> [Value; 3] {
         let network = network_name(&said("Environment"));
         go_on[DEPLOY] = json!(format!("{}.{network}:{}", said("Deploy"), said("Port")));
     }
-    check["handle_response"] = json!([{
-        "match": { "status_code": [204] },
-        "routes": [{ "handle": [go_on] }]
-    }]);
     [
         json!({ "handler": "subroute", "routes": [{
             "match": [{ "path": [GATE] }],
             "handle": [ask("enter?{http.request.uri.query}")],
             "terminal": true
         }]}),
-        check,
+        go_on_if_yes(check, go_on),
         not_in_a_cdn(),
     ]
 }
@@ -588,6 +604,7 @@ mod tests {
             headers: BTreeMap::new(),
             gate: None,
             log: None,
+            sleep: None,
             rules: Rules::default(),
         }
     }
@@ -671,6 +688,51 @@ mod tests {
         assert_eq!(*paths, json!(["/blog", "/blog/*", "/.podnest/gate"]));
         site.gate = Some("{env.HOME}".into());
         assert!(config(&[site], &Tls::Off).is_err());
+    }
+
+    #[test]
+    fn only_a_visitor_who_gets_in_wakes_an_app() {
+        let app =
+            SiteTarget::App { environment_id: "env_1".into(), container: "one".into(), port: 8080 };
+        let awake = site("shop.test", app);
+        let made = |site: &Site| config(std::slice::from_ref(site), &Tls::Off);
+        let plain = made(&awake).unwrap().to_string();
+        assert!(!plain.contains("sleep") && !plain.contains("visits"));
+
+        let sleep = |id: &str| Some(crate::routes::Sleep { service_id: id.into(), now: false });
+        let mut site = Site { gate: Some("svc_1".into()), sleep: sleep("svc_1"), ..awake };
+        site.rules.block_ips = vec!["203.0.113.7".into()];
+        let config = made(&site).unwrap();
+        // Whether it sleeps is in a file, so that falling asleep loses nobody's request.
+        let asleep = Site {
+            sleep: site.sleep.clone().map(|s| crate::routes::Sleep { now: true, ..s }),
+            ..site.clone()
+        };
+        assert_eq!(made(&asleep).unwrap(), config);
+        let text = config["apps"]["http"]["servers"]["main"]["routes"][1]["handle"].to_string();
+        let at = |part: &str| text.find(part).unwrap_or_else(|| panic!("{part} is not in {text}"));
+        let order = ["203.0.113.7", "gate/check", "uptime check", "gate/asleep", "targets"];
+        assert!(order.map(at).is_sorted(), "{:?}", order.map(at));
+        assert!(text.contains("/config/podnest/asleep/svc_1"));
+        let logs = &config["logging"]["logs"];
+        assert_eq!(
+            logs["podnest_visits_svc_1"]["writer"]["filename"],
+            format!("{}/svc_1", crate::app_sleep::VISITS)
+        );
+
+        // The request log keeps its own file.
+        site.log = Some("svc_1".into());
+        let both = made(&site).unwrap();
+        let names = &both["apps"]["http"]["servers"]["main"]["logs"]["logger_names"]["shop.test"];
+        assert_eq!(*names, json!(["podnest_requests"]));
+        // Nobody visits an app that is closed.
+        site.rules.maintenance = true;
+        assert!(!made(&site).unwrap().to_string().contains("gate/asleep"));
+        site.rules.maintenance = false;
+        for odd in ["../../x", "{env.HOME}", "a b", ""] {
+            site.sleep = sleep(odd);
+            assert!(made(&site).is_err(), "{odd}");
+        }
     }
 
     #[test]

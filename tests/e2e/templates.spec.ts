@@ -302,6 +302,7 @@ test('a service has the same tabs as an app', async ({ page, podnest }) => {
     login: null,
     allow_ips: [],
     block_ips: [],
+    bots: { ai: false, probes: false, names: [], paths: [] },
     redirects: [],
     headers: {},
     pages: {},
