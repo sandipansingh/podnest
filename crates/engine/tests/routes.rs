@@ -287,7 +287,15 @@ fn client() -> Client {
 }
 
 fn site(host: &str, to: SiteTarget) -> Site {
-    Site { host: host.into(), path: None, to, headers: BTreeMap::new(), gate: None, log: None }
+    Site {
+        host: host.into(),
+        path: None,
+        to,
+        headers: BTreeMap::new(),
+        gate: None,
+        log: None,
+        rules: Default::default(),
+    }
 }
 
 fn page(message: &str) -> SiteTarget {
@@ -419,6 +427,38 @@ async fn a_failed_change_leaves_visitors_where_they_were() {
     assert_eq!(world.get("site.test", "/").await.unwrap(), (StatusCode::OK, "one".into()));
 }
 
+/// Caddy writes a message when an app does not answer, and names the request in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn caddys_messages_hold_no_token_from_an_address_or_a_header() {
+    let world = world_with("one").await;
+    docker(&["stop", "-t", "0", &format!("{}-one", world.id)]);
+    let url = format!("http://127.0.0.1:{}/hook/path-token?token=query-token", world.port(80));
+    let request = client().get(url).header("Host", "site.test");
+    let request = request
+        .header("Referer", "http://site.test/?token=referrer-token")
+        .header("X-Api-Key", "header-token")
+        .header("Authorization", "Bearer login-token")
+        .header("Cookie", "session=cookie-token");
+    assert_eq!(request.send().await.unwrap().status(), StatusCode::BAD_GATEWAY);
+
+    let mut messages = String::new();
+    for _ in 0..50 {
+        let out = Command::new("docker").args(["logs", &world.caddy_name()]).output().unwrap();
+        messages = [out.stdout, out.stderr].map(|part| String::from_utf8(part).unwrap()).concat();
+        if messages.contains("http.log.error") {
+            break;
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+    // The message is still there, with what helps to find the fault.
+    let message = messages.lines().find(|line| line.contains("http.log.error"));
+    let message = message.unwrap_or_else(|| panic!("no message about the app: {messages}"));
+    assert!(message.contains("site.test") && message.contains("502"), "{message}");
+    for token in ["path", "query", "referrer", "header", "login", "cookie"] {
+        assert!(!messages.contains(&format!("{token}-token")), "{token}: {messages}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_site_that_was_away_comes_back_with_its_new_app() {
     let world = world_with("one").await;
@@ -538,6 +578,7 @@ async fn text_from_people_stays_text() {
         headers,
         gate: None,
         log: None,
+        rules: Default::default(),
     }];
     world.caddy.apply(&sites, &Tls::Off).await.unwrap();
     let answer = world.answer("site.test", "/").await.unwrap();

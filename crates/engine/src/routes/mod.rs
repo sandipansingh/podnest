@@ -7,7 +7,8 @@ mod targets;
 use std::{collections::BTreeMap, net::Ipv4Addr};
 
 pub use caddy::Caddy;
-pub(crate) use config::HERE;
+pub(crate) use config::{HERE, literal, not_in_a_cdn, static_page};
+use podnest_actions::areas::site_rules::Rules;
 
 /// One address and what visitors get there.
 #[derive(Clone, Debug)]
@@ -25,6 +26,9 @@ pub struct Site {
     pub gate: Option<String>,
     /// The service whose request log is on, for a site that its visitors see.
     pub log: Option<String>,
+    /// The rules of its service: who gets in, and own pages. Like the gate, every address of a
+    /// service needs them. Their headers are already in `headers`.
+    pub rules: Rules,
 }
 
 #[derive(Clone, Debug)]

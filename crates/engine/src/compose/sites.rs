@@ -2,10 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use podnest_actions::areas::{
-    compose::{StackSettings, Web, address},
-    gate,
-};
+use podnest_actions::areas::compose::{StackSettings, Web, address};
 use podnest_core::Result;
 use podnest_db::{
     entities::{deploys, domains, services},
@@ -16,6 +13,7 @@ use super::{plan::container_name, repair::live};
 use crate::{
     Engine,
     routes::{Site, SiteTarget, StaticPage},
+    sites::Guards,
 };
 
 /// The pages of a live version. They were worked out when it was deployed.
@@ -47,7 +45,11 @@ fn choose<'a>(webs: &'a [Web], host: &str, port: Option<i64>) -> Option<&'a Web>
 }
 
 /// The domains people added to their projects.
-pub(crate) async fn own_domains(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
+pub(crate) async fn own_domains(
+    engine: &Engine,
+    server_id: &str,
+    guards: &Guards,
+) -> Result<Vec<Site>> {
     let live = live(engine, server_id).await?;
     let ids: Vec<&str> = live.iter().map(|(service, _)| &*service.id).collect();
     let rows = domains::Entity::find()
@@ -56,7 +58,6 @@ pub(crate) async fn own_domains(engine: &Engine, server_id: &str) -> Result<Vec<
         .filter(domains::Column::Status.eq("active"))
         .all(engine.cx.db.read())
         .await?;
-    let gated = gate::all_on(engine.cx.db.read()).await?;
     let mut sites = Vec::new();
     for domain in rows {
         let Some((service, deploy)) = live.iter().find(|(s, _)| s.id == domain.service_id) else {
@@ -70,25 +71,26 @@ pub(crate) async fn own_domains(engine: &Engine, server_id: &str) -> Result<Vec<
             },
         };
         let headers = serde_json::from_value(domain.headers.0).unwrap_or_default();
-        let gate = gated.get(&service.id).cloned();
         let path = Some(domain.path).filter(|path| path != "/");
-        sites.push(Site { host: domain.host, path, to, headers, gate, log: None });
+        sites.push(Site { path, ..guards.site(&service.id, domain.host, to, headers) });
     }
     Ok(sites)
 }
 
 /// The addresses below the apps domain. Every page has one, also if it has a domain too.
-pub(crate) async fn addresses(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
+pub(crate) async fn addresses(
+    engine: &Engine,
+    server_id: &str,
+    guards: &Guards,
+) -> Result<Vec<Site>> {
     let Some(apps_domain) = &engine.config.apps_domain else { return Ok(Vec::new()) };
-    let gated = gate::all_on(engine.cx.db.read()).await?;
     let mut sites = Vec::new();
     for (service, deploy) in live(engine, server_id).await? {
         for (number, web) in pages(&deploy).into_iter().enumerate() {
             let web = Web { host: None, ..web };
             if let Some(host) = address(&service.slug, apps_domain, &web, number) {
-                let (to, headers) = (target(&service, &web), BTreeMap::new());
-                let gate = gated.get(&service.id).cloned();
-                sites.push(Site { host, path: None, to, headers, gate, log: None });
+                let to = target(&service, &web);
+                sites.push(guards.site(&service.id, host, to, BTreeMap::new()));
             }
         }
     }

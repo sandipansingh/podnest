@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Service } from '../../api/schema'
-import { editOf } from './settings'
+import { editOf, settingsOf, textsOf } from './settings'
 
 const app: Service = {
   id: 'svc_1',
@@ -21,6 +21,7 @@ const app: Service = {
   },
   settings: {
     build: { method: 'auto' },
+    patch: null,
     start_command: null,
     before_live_command: null,
     port: null,
@@ -38,6 +39,7 @@ const form = {
   root_dir: '',
   method: 'auto',
   build: '',
+  patch: '',
   start_command: '',
   before_live_command: '',
   port: '',
@@ -59,6 +61,17 @@ test('only what changed is sent', () => {
     settings: { before_live_command: 'npm run migrate' },
   })
   expect(editOf(app, { ...form, name: 'Shop' })).toEqual({ name: 'Shop' })
+})
+
+test('a patch keeps its spaces and lines, because they have a meaning', () => {
+  const patchOf = (text: string) => {
+    const data = new FormData()
+    data.set('patch', text)
+    return settingsOf(textsOf(data)).patch
+  }
+  const patch = '--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n-a\n+b\n \n'
+  expect(patchOf(patch)).toBe(patch)
+  expect(patchOf(' \n')).toBeNull()
 })
 
 test('an empty field goes back to the default', () => {

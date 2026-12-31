@@ -1,4 +1,9 @@
-use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use anyhow::{Context, anyhow};
 use bollard::{
@@ -14,10 +19,10 @@ use tokio::{net::UnixStream, sync::Mutex, time::timeout};
 
 use super::{
     Site, Tls,
-    config::{self, WEB, config},
+    config::{self, Places, WEB, config},
     targets,
 };
-use crate::network::network_name;
+use crate::{network::network_name, site_rules::asks_for_address};
 
 /// Talks to Caddy's admin API, which only listens on a Unix socket.
 #[derive(Clone, Debug)]
@@ -82,9 +87,13 @@ impl Caddy {
     /// site or header, replaces Caddy's config, which can drop an HTTP/1.1 request that arrives in
     /// the same millisecond.
     pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
-        let web = self.web.as_deref().unwrap_or(WEB);
-        let (config, targets) = (config(sites, tls, web, &self.here)?, config::targets(sites));
         let docker = self.docker()?;
+        let ask = sites.iter().any(|site| asks_for_address(&site.rules));
+        let unknown = if ask { self.gateways(&docker).await? } else { Vec::new() };
+        let places =
+            Places { web: self.web.as_deref().unwrap_or(WEB), here: &self.here, unknown: &unknown };
+        let config = config(sites, tls, &places)?;
+        let targets = config::targets(sites);
         let _changing = self.changing.lock().await;
         // The new config needs its files. The ones in use change last, when nothing can fail.
         targets::add(&docker, &self.container, &targets).await?;
@@ -188,12 +197,28 @@ impl Caddy {
     }
 
     async fn is_in(&self, docker: &Docker, network: &str) -> Result<bool> {
+        Ok(self.networks(docker).await?.contains_key(network))
+    }
+
+    /// The gateway of the network that its published ports lead through.
+    async fn gateways(&self, docker: &Docker) -> Result<Vec<String>> {
+        let networks = self.networks(docker).await?;
+        let first = networks.values().map(|network| network.gw_priority.unwrap_or(0)).max();
+        let used = networks.into_values().filter(|net| Some(net.gw_priority.unwrap_or(0)) == first);
+        let mut gateways: Vec<_> =
+            used.filter_map(|net| net.gateway).filter(|gateway| !gateway.is_empty()).collect();
+        // Always in the same order, so that the config stays the same.
+        gateways.sort();
+        Ok(gateways)
+    }
+
+    async fn networks(&self, docker: &Docker) -> Result<HashMap<String, EndpointSettings>> {
         let caddy = docker
             .inspect_container(&self.container, None)
             .await
             .with_context(|| format!("looking at the container {}", self.container))
             .internal()?;
         let networks = caddy.network_settings.and_then(|settings| settings.networks);
-        Ok(networks.is_some_and(|networks| networks.contains_key(network)))
+        Ok(networks.unwrap_or_default())
     }
 }

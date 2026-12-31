@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use podnest_actions::areas::request_logs::SetRequestLogs;
+use podnest_actions::areas::{request_logs::SetRequestLogs, site_rules::ChangeSiteRules};
 use podnest_db::{
     entities::{request_logs, visitor_counts},
     sea_orm::{EntityTrait, QueryOrder},
@@ -145,12 +145,29 @@ fn requests_are_logged_only_while_it_is_on_and_without_anything_private() {
         assert_eq!(open(&world, "other.apps.test", "/late").await, 404);
         assert_eq!(saved(&world, 7).await[6].service_id, other);
 
+        // An address that may not visit cannot fill the log. The next visit shows that this one was
+        // not just late.
+        let block = async |ips: &[&str]| {
+            let ips = ips.iter().map(|ip| (*ip).to_owned()).collect();
+            let rules = ChangeSiteRules { block_ips: Some(ips), ..ChangeSiteRules::new(&other) };
+            world.act(rules).await;
+            world.finish().await;
+        };
+        let lines = || written(&world).matches("http.log.access.podnest_requests").count();
+        let before = lines();
+        block(&["0.0.0.0/0"]).await;
+        assert_eq!(open(&world, "other.apps.test", "/refused").await, 403);
+        block(&[]).await;
+        assert_eq!(open(&world, "other.apps.test", "/again").await, 404);
+        assert_eq!(saved(&world, 8).await[7].path, "/again");
+        assert_eq!(lines(), before + 1);
+
         switch(&world, &id, false).await;
         switch(&world, &other, false).await;
         open(&world, shop, "/off").await;
         open(&world, "other.apps.test", "/off").await;
         // Longer than it takes to save.
         sleep(Duration::from_secs(7)).await;
-        saved(&world, 7).await;
+        saved(&world, 8).await;
     });
 }

@@ -184,6 +184,7 @@ impl World {
             headers: BTreeMap::new(),
             gate: None,
             log: None,
+            rules: Default::default(),
         };
         let start = Instant::now();
         while let Err(error) =

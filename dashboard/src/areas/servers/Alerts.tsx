@@ -5,7 +5,7 @@ import { api, codeOf } from '../../api/client'
 import type { Alert } from '../../api/schema'
 import { Button, Empty, Load, Panel, Problem, Screen } from '../../ui'
 import { offerUndo } from '../../ui/changes'
-import { describeAlert, duration } from './alerts'
+import { describeAlert, duration } from './alert'
 import { useAlertPlaces, useAlerts, useSubjects } from './data'
 import { Tabs } from './parts'
 

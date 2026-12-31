@@ -12,12 +12,18 @@ use crate::routes::{HERE, Site};
 pub(super) const NAME: &str = "podnest_requests";
 pub(super) const LOGGER: &str = "http.log.access.podnest_requests";
 
-/// The first steps of a site whose requests are logged. `quiet` are paths of Podnest itself.
+/// The first step of a site whose requests are logged. Who does not get as far as [`steps`] is not
+/// logged.
+pub(crate) fn skip() -> Value {
+    json!({ "handler": "vars", "log_skip": true })
+}
+
+/// What a request passes once its address may visit. `quiet` are paths of Podnest itself.
 pub(crate) fn steps(service_id: &str, quiet: &str) -> Vec<Value> {
     let add = |key: &str, value: &str, early: bool| json!({ "handler": "log_append", "key": key, "value": value, "early": early });
     let mut steps = vec![json!({ "handler": "subroute", "routes": [{
-        "match": [{ "path": [quiet, HERE] }],
-        "handle": [{ "handler": "vars", "log_skip": true }]
+        "match": [{ "not": [{ "path": [quiet, HERE] }] }],
+        "handle": [{ "handler": "vars", "log_skip": false }]
     }]})];
     steps.extend(
         [

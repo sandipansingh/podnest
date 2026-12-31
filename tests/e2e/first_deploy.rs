@@ -87,6 +87,34 @@ async fn from_git_to_live_and_back() {
         visitors.stop("version two").await;
         let two = text(&two["id"]);
 
+        // Podnest is killed in the middle of a build, while another deploy waits. The site stays,
+        // and both deploys go on by themselves.
+        // The folder's name is new each time, so the step does not come from the cache.
+        let step = format!("\nRUN sleep 6 # {}\n", folder.path().display());
+        let slow = SITE.replacen('\n', &step, 1);
+        commit(&code, &[("Dockerfile", &slow), ("www/index.html", "version three")]);
+        let other = json!({
+            "environment_id": environments["items"][0]["id"],
+            "kind": "app",
+            "name": "Other",
+            "source": { "kind": "git", "repo": format!("http://{address}/my-shop/.git") },
+        });
+        let other = text(&podnest.post("/services", other).await["id"]);
+        let visitors = Visitors::start(&podnest);
+        let three = podnest.start_deploy(&app).await;
+        let waits = podnest.start_deploy(&other).await;
+        while podnest.get(&format!("/deploys/{three}")).await["state"] != "building" {
+            sleep(Duration::from_millis(50)).await;
+        }
+        sleep(Duration::from_secs(2)).await;
+        podnest.kill();
+        assert_eq!(podnest.visit().await.unwrap(), "version two");
+        podnest.run().await;
+        podnest.is_live(&three).await;
+        podnest.is_live(&waits).await;
+        sleep(Duration::from_secs(1)).await;
+        visitors.stop("version three").await;
+
         // Back to the first one, without a build.
         let lines = podnest.log_lines().await;
         let visitors = Visitors::start(&podnest);
@@ -104,12 +132,12 @@ async fn from_git_to_live_and_back() {
         // Podnest may go away. The sites stay.
         let line = format!("/services/{app}");
         let before = podnest.get(&line).await;
+        let visitors = Visitors::start(&podnest);
         podnest.kill();
-        for _ in 0..20 {
-            assert_eq!(podnest.visit().await.unwrap(), "version one");
-        }
+        sleep(Duration::from_secs(1)).await;
         podnest.run().await;
         sleep(Duration::from_secs(5)).await;
+        visitors.stop("version one").await;
         assert_eq!(podnest.get(&line).await, before);
         assert_eq!(text(&podnest.get(&format!("/deploys/{two}")).await["state"]), "ready");
         assert_eq!(podnest.visit().await.unwrap(), "version one");
@@ -123,6 +151,9 @@ async fn from_git_to_live_and_back() {
             "projects.create",
             "services.create",
             "env_vars.create",
+            "deploys.create",
+            "deploys.create",
+            "services.create",
             "deploys.create",
             "deploys.create",
             "deploys.rollback",
@@ -293,8 +324,16 @@ impl Podnest {
 
     /// Deploys the newest commit and waits until it is live.
     async fn deploy(&self, app: &str) -> Value {
-        let made = self.post(&format!("/services/{app}/deploys"), json!({})).await;
-        let line = format!("/deploys/{}", text(&made["id"]));
+        let id = self.start_deploy(app).await;
+        self.is_live(&id).await
+    }
+
+    async fn start_deploy(&self, app: &str) -> String {
+        text(&self.post(&format!("/services/{app}/deploys"), json!({})).await["id"])
+    }
+
+    async fn is_live(&self, id: &str) -> Value {
+        let line = format!("/deploys/{id}");
         let start = Instant::now();
         loop {
             let deploy = self.get(&line).await;
