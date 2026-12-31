@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{
-    KEEP_BEFORE_RESTORE_MS, NewBackup, REMOVE, RESTORE, Subject, find_backup, insert, open_jobs,
+    KEEP_BEFORE_RESTORE_MS, NewBackup, REMOVE, RESTORE, Subject, Thing, find_backup, insert,
+    is_own, open_jobs,
 };
 use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, register_action};
 
@@ -32,6 +33,11 @@ impl RestoreData {
 
     async fn find(&self, tx: &WriteTx) -> Result<(backups::Model, Subject)> {
         let backup = find_backup(tx, &self.id).await?;
+        if is_own(&backup) {
+            return Err(Error::conflict(
+                "Podnest itself is restored on a new server, with podnest-admin restore-server.",
+            ));
+        }
         let gone = || Error::conflict("What this backup was made from is no longer there.");
         let service_id = backup.service_id.as_deref().ok_or_else(gone)?;
         let subject = Subject::find(&**tx, service_id).await?;
@@ -92,6 +98,7 @@ impl Action for RestoreData {
         let (backup, subject) = self.find(tx).await?;
         let service = &subject.service;
         let now = cx.clock.now_ms();
+        let thing = Thing::Service(Box::new(subject.clone()));
         if !self.without_copy {
             let copy = NewBackup {
                 service_id: service.id.clone(),
@@ -100,7 +107,7 @@ impl Action for RestoreData {
                 reason: BackupReason::BeforeRestore,
                 expires_at: Some(now + KEEP_BEFORE_RESTORE_MS),
             };
-            insert(tx, &self.before_id, copy, &subject).await?;
+            insert(tx, &self.before_id, copy, &thing).await?;
         }
         let before_id = (!self.without_copy).then_some(&self.before_id);
         let job = NewJob {
