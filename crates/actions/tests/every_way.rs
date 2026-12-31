@@ -15,6 +15,9 @@ use podnest_actions::{
         previews::{Pull, SetPreviews, UpdatePreview},
         projects::CreateProject,
         services::{ChangeService, CreateService, DeleteService, RestoreService, SourceSpec},
+        templates::{
+            Definition, DeleteTemplateService, InstallTemplate, RestoreTemplateService, template_id,
+        },
     },
     run,
     testing::Team,
@@ -47,10 +50,11 @@ enum Way {
     CopyOfEnvironment,
     CopyOfProject,
     Import,
+    Template,
 }
 
 impl Way {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::App,
         Self::Compose,
         Self::Database,
@@ -59,6 +63,7 @@ impl Way {
         Self::CopyOfEnvironment,
         Self::CopyOfProject,
         Self::Import,
+        Self::Template,
     ];
     /// What makes a service from another one.
     const COPIES: [Self; 4] =
@@ -73,6 +78,7 @@ impl Way {
             Self::Preview => "previews",
             Self::Copy | Self::CopyOfEnvironment | Self::CopyOfProject => "copies",
             Self::Import => "imports",
+            Self::Template => "templates",
         }
     }
 }
@@ -105,6 +111,24 @@ impl Shop {
             name: Set("Git".into()),
             settings_sealed: Set("x".to_owned().into()),
             status: Set("ok".into()),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        let blog = json!({
+            "slug": "blog", "name": "Blog", "version": "1", "compose": FILE,
+            "source": { "collection": "dokploy", "path": "p", "commit": "c", "license": "MIT" },
+        });
+        let blog = Definition::read(&blog.to_string()).unwrap();
+        templates::Entity::insert(templates::ActiveModel {
+            id: Set(template_id(&blog.slug)),
+            slug: Set(blog.slug.clone()),
+            name: Set(blog.name.clone()),
+            version: Set(blog.version.clone()),
+            source: Set("https://example.com".into()),
+            license: Set("MIT".into()),
+            definition: Set(serde_json::to_string(&blog).unwrap()),
+            ..Default::default()
         })
         .exec_without_returning(&*tx)
         .await
@@ -208,6 +232,16 @@ impl Shop {
                 let mut import = RunImport::new(team_id, found);
                 import.server_id = wish.server;
                 Ok(match run(&self.cx, actor, import).await? {
+                    Outcome::Done { value, audit_event_id } => {
+                        Outcome::Done { value: Ref { id: value.id }, audit_event_id }
+                    }
+                    Outcome::Waiting { plan_id, change } => Outcome::Waiting { plan_id, change },
+                })
+            }
+            Way::Template => {
+                let mut new = InstallTemplate::new(&self.cx, "blog", wish.environment, "New");
+                new.server_id = wish.server;
+                Ok(match run(&self.cx, actor, new).await? {
                     Outcome::Done { value, audit_event_id } => {
                         Outcome::Done { value: Ref { id: value.id }, audit_event_id }
                     }
@@ -388,7 +422,7 @@ async fn no_way_gets_around_the_limits() {
 
 #[tokio::test]
 async fn no_way_out_of_the_bin_gets_around_the_limits() {
-    each(&[Way::App, Way::Compose, Way::Database], async |shop, way| {
+    each(&[Way::App, Way::Compose, Way::Database, Way::Template], async |shop, way| {
         let id = made(shop.make(way, &shop.team.owner, shop.wish()).await).id;
         let back = match way {
             Way::App => {
@@ -400,6 +434,11 @@ async fn no_way_out_of_the_bin_gets_around_the_limits() {
                 shop.act(DeleteCompose { id: id.clone() }).await.unwrap();
                 shop.limit(Some(1), None).await;
                 shop.act(RestoreCompose { id }).await
+            }
+            Way::Template => {
+                shop.act(DeleteTemplateService { id: id.clone() }).await.unwrap();
+                shop.limit(Some(1), None).await;
+                shop.act(RestoreTemplateService { id }).await
             }
             _ => {
                 shop.act(DeleteDatabase { id: id.clone() }).await.unwrap();
@@ -456,7 +495,7 @@ async fn no_way_reaches_another_team() {
         .unwrap();
         tx.commit().await.unwrap();
 
-        if [Way::App, Way::Compose, Way::Database].contains(&way) {
+        if [Way::App, Way::Compose, Way::Database, Way::Template].contains(&way) {
             let wish = Wish { server: "srv_theirs".into(), ..shop.wish() };
             refused(shop.make(way, &shop.team.owner, wish).await);
         }
