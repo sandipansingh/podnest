@@ -7,6 +7,8 @@ use std::time::Duration;
 use podnest_actions::areas::{
     backups::{CreateBackup, CreateStore, Fields},
     commands::{RunCommand, StopCommand},
+    databases::{CreateDatabase, NewDatabase, SetPassword},
+    env_vars::{ConnectDatabase, DatabasePart},
     services::DeleteService,
     volumes::CreateVolume,
 };
@@ -290,6 +292,42 @@ fn a_backup_ends_it() {
         assert_eq!(row.state, CommandState::Failed);
         assert!(row.message.unwrap().contains("such as to copy its files for a backup"));
         assert_eq!((runs(&id), runs(&live)), (None, Some(true)));
+    });
+}
+
+/// A migration must get in, also while the app still runs with the password from before.
+#[test]
+fn it_gets_the_password_that_the_database_has_now() {
+    run(async {
+        let world = World::new().await;
+        let new = NewDatabase {
+            environment_id: world.environment.clone(),
+            server_id: podnest_actions::LOCAL_SERVER.into(),
+            name: new_id("shop").replace('_', "-"),
+            engine: "postgres".into(),
+            password: Some("first-password-1".into()),
+            ..Default::default()
+        };
+        let database = world.act(CreateDatabase::new(new).unwrap()).await.id;
+        world.finish().await;
+        let app = world.app("site").await;
+        let url = [("DATABASE_URL", DatabasePart::Url)];
+        world.act(ConnectDatabase::new(&app.id, &database, url)).await;
+        let dockerfile = "FROM postgres:17-alpine\nENTRYPOINT []\n\
+                          CMD while :; do printf 'HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\nhi' \
+                          | nc -l -p $PORT; done\n";
+        app.push(&[("Dockerfile", dockerfile)]);
+        assert_eq!(app.deploy().await.reason, None);
+
+        world.act(SetPassword::new(&database, Some("second-password-2".into())).unwrap()).await;
+        world.finish().await;
+        let command =
+            "psql -X \"$DATABASE_URL\" -c 'CREATE TABLE orders ()' && echo \"$DATABASE_URL\"";
+        let row = world.result(&app.id, command).await;
+        let output = row.output.clone().unwrap();
+        assert_eq!(row.state, CommandState::Done, "{row:?}");
+        assert!(output.contains("CREATE TABLE") && output.contains("***"), "{output}");
+        assert!(!output.contains("second"), "{output}");
     });
 }
 

@@ -170,7 +170,7 @@ async fn start(
             let no_shell = said.contains("/bin/sh") && said.contains("no such file");
             Err(match no_shell {
                 true => Error::conflict(NO_SHELL),
-                false => Error::conflict(hidden(engine, &live)?.hide(&said)),
+                false => Error::conflict(hidden(engine, &live).await?.hide(&said)),
             })
         }
     }
@@ -199,7 +199,12 @@ async fn spec(
     live: &deploys::Model,
     row: &command_runs::Model,
 ) -> Result<ContainerSpec> {
-    let app = deploy::spec(engine, found, live).await?;
+    let mut app = deploy::spec(engine, found, live).await?;
+    // The app gets the new password of a database when it starts again. Its version must not change
+    // while it runs, so only the command knows it now.
+    let newer = deploy::newer_env(engine, found, live).await?.unwrap_or_default();
+    let of_databases = newer.iter().filter(|(_, value)| value.database.is_some());
+    app.env.extend(of_databases.map(|(name, value)| (name.clone(), value.value.clone())));
     Ok(ContainerSpec {
         name: row.id.clone(),
         entrypoint: Some(vec!["/bin/sh".into(), "-c".into()]),
@@ -219,9 +224,14 @@ async fn spec(
     })
 }
 
-/// All values of the env vars that the command sees.
-fn hidden(engine: &Engine, live: &deploys::Model) -> Result<Hidden> {
-    Ok(Hidden::new(deploy::values(&open_env(&engine.cx, live)?).into_values()))
+/// All values of the env vars that the command sees, and those that the app itself still has.
+async fn hidden(engine: &Engine, live: &deploys::Model) -> Result<Hidden> {
+    let mut values: Vec<_> = deploy::values(&open_env(&engine.cx, live)?).into_values().collect();
+    let found = Found::find(engine.cx.db.read(), &live.service_id).await?;
+    if let Some(newer) = deploy::newer_env(engine, &found, live).await? {
+        values.extend(deploy::values(&newer).into_values());
+    }
+    Ok(Hidden::new(values))
 }
 
 /// What has to happen to a command that runs.
@@ -258,7 +268,7 @@ async fn follow(
         .await?;
     // Without them, nothing that it writes may be shown.
     let live = live.ok_or_else(|| Error::conflict("The version it was made from is gone."))?;
-    let output = Output::new(hidden(engine, &live)?);
+    let output = Output::new(hidden(engine, &live).await?);
     let mut follow = Follow { engine, host, row, output, no_shell: false, ended: None };
     tokio::select! {
         biased;
