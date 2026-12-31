@@ -209,7 +209,12 @@ function View({ of, name, fill }: Props) {
             <Download size={16} />
           </Button>
         </div>
-        <LogRows lines={lines} filter={filter} empty={emptyText(lines, state)}>
+        <LogRows
+          lines={lines}
+          filter={filter}
+          empty={emptyText(lines, state)}
+          marksErrors={'service' in of}
+        >
           <p className="ml-auto truncate tabular-nums">{countText(lines)}</p>
           {/* Only the state is read out loud. The numbers change all the time. */}
           <output className="flex shrink-0 items-center gap-1.5">
