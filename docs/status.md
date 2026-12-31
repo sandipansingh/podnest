@@ -1,6 +1,6 @@
 # Status: where the work stands
 
-Last refreshed: **1 January 2027, 01:53 IST (31 December, 20:23 UTC)**, at `main` 355cda41.
+Last refreshed: **1 January 2027, 02:40 IST (31 December, 21:10 UTC)**, at `main` e7d26580.
 It is refreshed about every 3 hours while work is running. If this copy is old, look for an open pull
 request titled `[docs] status`: it holds a newer one. GitHub always wins over this page.
 
@@ -57,34 +57,34 @@ Integrator has already joined it and is testing it.
 
 | Batch branch | Holds | State |
 |---|---|---|
-| `batch/work-31` ("engine batch 26", PR 404 shows an earlier commit) | 363 and 377 (their last fixes), 374, 382, 396, 407, version 0.1.5-preview.4 | Full check runs at 41307493. **Lands next.** The fourth preview is made from it. Core lands no Rust or dashboard change before that |
-| Core batch 47, not pushed yet | 376, 385, 399 | Being joined by the Core Integrator |
-| Engine batch 27, not pushed yet | 383, 385, 405 | Its own tests pass. 385 is named by both Integrators: agree on one |
+| `batch/work-29` ("engine batch 26", PR 404) | 363 and 377 (fixes), 374, 382, 396, 407, version 0.1.5-preview.4 | Reviewed. Full check runs at fe017978 until about 03:05 IST. One old test there still expects the earlier way of waking an app, and its correction is being tested. **Lands next.** The fourth preview is made from it, and nothing else lands before |
+| `batch/core-47` | 376, 385, 399 | Pushed at 6f74efd4. One test failed on GitHub, about measuring a second server. The Core Integrator looks for the cause |
+| `batch/core-48`, on top of 47 | 403, 414 | Pushed at 51d6f3a9. Build and lint pass, the full check runs |
+| Engine batch 27, not pushed yet | 373, 383, 393, 405, 406, the last commits of 363 and 377 | Joined, checks run |
 
 | PR | Branch | What | Review | Next |
 |---|---|---|---|---|
-| 363 | `cbkovo` | Disk space of an app: two small fixes, the rest is in `main` | Cleared at b8e0a413 | In batch 26. One test fix after it is not in it |
-| 373 | `ktpk0r` | Newer versions of images: tell the team, or update by itself | Cleared at 892312e1 | After 376, with the patch for both from the private pack |
-| 374 | `35j3a3` | Run one command in a fresh copy of an app (database step 0010) | Cleared at 4f44abd4 | In batch 26 |
+| 363 | `cbkovo` | Disk space of an app: small fixes, the rest is in `main` | Cleared at b8e0a413 | Batch 26, its last commit in engine batch 27 |
+| 373 | `ktpk0r` | Newer versions of images: tell the team, or update by itself | Cleared at 892312e1 | Engine batch 27, after 376, with the patches from the private pack |
+| 374 | `35j3a3` | Run one command in a fresh copy of an app (database step 0010) | Cleared | Batch 26 |
 | 376 | `kz8gx2` | A team saves its own one-click templates | Cleared at 22ec1761 | Core batch 47 |
-| 377 | `mgfeyu` | Two small additions to the previews. The comment is in `main` | Cleared at bac6fc19 | In batch 26 |
-| 382 | `y6rz1p` | Apps sleep while nobody visits, and the next visitor wakes them | Cleared at 74005c20 | In batch 26 |
-| 383 | `vrlxez` | More copies of an app while it is busy | No review recorded, conflicts with `main` | Review, join `main`, engine batch 27 |
-| 385 | `bv9iqj` | Keep and search older logs | Cleared at 9d0ffb92, only dashboard changes later | Batch 47 or 27 |
-| 393 | `hkar91` | Restart an app that runs but no longer answers | Cleared at 26aef956 | An engine batch |
-| 396 | `vom8lh` | Tell teams about new security holes in running apps | Cleared at 160cf594 | In batch 26 |
-| 397 | `6k3md5` | A database's own settings, and its update to a newer version | Four fixes were asked for | Fix, second look, join `main` |
+| 377 | `mgfeyu` | Two small additions to the previews. The comment is in `main` | Cleared at bac6fc19, three lines later not read | Batch 26, its last commit in engine batch 27 |
+| 382 | `y6rz1p` | Apps sleep while nobody visits, and the next visitor wakes them | Cleared at 74005c20 | Batch 26. The branch has newer commits: compare |
+| 383 | `vrlxez` | More copies of an app while it is busy | No review recorded | Review, then engine batch 27 |
+| 385 | `bv9iqj` | Keep and search older logs | Cleared at 9d0ffb92, full check green at b6bdeecf | Core batch 47 |
+| 393 | `hkar91` | Restart an app that runs but no longer answers | Cleared at 27714329 | Engine batch 27 |
+| 396 | `vom8lh` | Tell teams about new security holes in running apps | Cleared at 160cf594 | Batch 26 |
+| 397 | `6k3md5` | A database's own settings, and its update to a newer version | Cleared at 90b31c99 | A batch after 26, together with 415. Keep the new kinds of jobs of 382 and 397 |
 | 399 | `i8u4zs` | A team can require two-factor codes of everyone | Cleared at 49539811 | Core batch 47 |
-| 403 | `jqxo4y` | Block bots by name and path | Cleared at 28a50246, conflicts with `main` | Join `main`, then a core batch |
+| 403 | `jqxo4y` | Block bots by name and path | Cleared at 28a50246, later joined with `main` | Core batch 48 |
 | 405 | `bm92wu` | Loading a database file ends when nothing moves | No review recorded | Engine batch 27 |
-| 406 | `otjes7` | "Ready" means reachable, and a clearer tunnel setup | Cleared at fe4cd4d7, if its full check passes | An engine batch. Joined with 382 it needs one more look at the routes |
-| 407 | `tvffq7` | `web` and `engine` give free memory back, about 25 MB less | No review recorded | In batch 26 |
-| 408 | `fu5h1g` | Backups to Azure Blob Storage and Google Drive, experimental | Needs a safety review | With the patch for the kinds from the private pack, then a core batch |
-| 409 | `0ragop` | Docs for the new features | Only `site/` | Screens Integrator |
-| 410 | `v7jybj` | A closed window gives the keyboard back to its button | Only the dashboard | Screens Integrator, after the preview's commit is fixed |
-
-**Pushed, without a pull request:** `vknv1w`, moving a project to another team. Cleared at bd89822d. It
-needs a pull request, and a look at how it joins with what landed later.
+| 406 | `otjes7` | "Ready" means reachable, and a clearer tunnel setup | Full check green at fe4cd4d7. A last yes is still open | Engine batch 27, after the preview |
+| 407 | `tvffq7` | `web` and `engine` give free memory back, about 25 MB less | No review recorded | Batch 26 |
+| 408 | `fu5h1g` | Backups to Azure Blob Storage and Google Drive, experimental | One fix was asked for | Push the fix, then a core batch with the patches from the private pack |
+| 412 | `vknv1w` | Move a project to another team | Cleared at 66e9c892 | A batch. Joined with 385, a move must also clear the older logs |
+| 413 | `uie0sz` | Quiet times without deploys, and one planned deploy per app | One small fix with a test, then it is cleared | Fix, then a batch |
+| 414 | `hf2x8x` | A Dockerfile, its stage and the number of copies in the imports | Cleared at 6e50ec54 | Core batch 48 |
+| 415 | `klut1f` | A restore puts the old data back also after a database gave up on a lock | Cleared at e8628abe | Before or with 397 |
 
 ## What is left
 
@@ -92,10 +92,10 @@ needs a pull request, and a look at how it joins with what landed later.
 
 | What | Waits for |
 |---|---|
-| Deploy times: quiet times, and one planned deploy per app | Two fixes from its review, then a pull request. 371 is in `main` |
-| Previews for Compose projects | One fix was asked for and made: a second look, then a pull request after 377 |
+| Previews for Compose projects | Its fix is made. A pull request after 377 is in `main`, where the reviewer reads the fix |
 | Choosing the copy on the Logs page | 385 and 383 |
-| A Dockerfile, its stage and the number of copies in the imports from Dokploy and Coolify | A pull request. 372 is in `main` |
+| Leaving one-off commands out of the check for security holes | 374 and 396 |
+| A limit for locked tables also for databases inside Compose projects | 415 |
 | Check and copies of Podnest's own SQLite database (reviewed) | Core lands it. It conflicted with `main` in `start.rs` |
 
 On 31 December at 22:45 IST the owner opened the scope for a list of new features that people ask other
@@ -140,11 +140,11 @@ and listed as planned.
 
 ## What to do next
 
-1. Land engine batch 26 (`batch/work-31`) when its full check is green. Until then nothing else in Rust or
-   the dashboard goes into `main`.
+1. Land engine batch 26 (PR 404) when only the one old test is left and its correction passes. Until then
+   nothing else in Rust or the dashboard goes into `main`.
 2. From that commit publish the fourth preview, measure its memory, and update the test server to it.
-3. Land core batch 47 (376, 399, 385), then engine batch 27 (383, 405) and 373, 393, 403, 406, 408.
-4. Finish 397, and open the pull requests for moving projects, deploy times, Compose previews and imports.
+3. Land core batch 47, core batch 48 and engine batch 27, one after the other.
+4. Then 397 with 415, 412, 413 and 408, and open the pull request for previews of Compose projects.
 5. Try with real accounts what waits for the preview: GitHub's tests before a deploy, and the comment on a
    pull request. Both need two more rights for Podnest's app at GitHub, which only the owner can give. Try
    the build on GitHub's machines again on 1 January.
