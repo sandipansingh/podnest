@@ -221,6 +221,8 @@ async fn only_the_owner_of_the_first_team_runs_commands_on_a_server() {
         let shown = preview(&cx, &team.owner, new()).await.unwrap();
         assert!(shown.warnings[1].contains("full rights"), "{shown:?}");
         let id = &done(run(&cx, &team.owner, new()).await).0.id;
+        let shown = preview(&cx, &team.owner, RunServerCron::new(id)).await.unwrap();
+        assert!(shown.warnings[0].contains("as root"), "{shown:?}");
         // An Admin may do this in services. Those actions must not reach a job on a server.
         for refused in [
             run(&cx, &team.admin, RunCron::new(id)).await,

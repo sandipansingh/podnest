@@ -6,9 +6,13 @@ use axum::{
 };
 use podnest_actions::{
     Ref,
-    areas::crons::{
-        ChangeAt, ChangeCron, ChangeServerCron, CreateCron, CreateServerCron, CronSpec, DeleteCron,
-        DeleteServerCron, InService, ON_SERVER, OnServer, Owner, Place, RunCron, RunServerCron,
+    areas::{
+        crons::{
+            ChangeAt, ChangeCron, ChangeServerCron, CreateCron, CreateServerCron, CronSpec,
+            DeleteCron, DeleteServerCron, InService, ON_SERVER, OnServer, Owner, Place, RunCron,
+            RunServerCron,
+        },
+        server_safety,
     },
 };
 use podnest_core::Error;
@@ -238,6 +242,13 @@ impl At<'_> {
         page: PageQuery,
     ) -> Answer<Page<CronRun>> {
         self.check(state, caller, "logs.read").await?;
+        // What root wrote on Podnest's own server may hold anything.
+        if let Self::Server(id) = self {
+            let target = server_safety::target(state.cx.db.read(), id).await?;
+            for (permission, target) in server_safety::more_on_own_server(id, target) {
+                caller.require(&permission, &target)?;
+            }
+        }
         let rows = cron_runs::Column::CronId.eq(self.cron(state, id).await?.id);
         let rows = cron_runs::Entity::find().filter(rows);
         let (db, id) = (state.cx.db.read(), cron_runs::Column::Id);

@@ -98,12 +98,13 @@ fn body(first: u32, task: Task, command: &[String]) -> ContainerCreateBody {
 }
 
 /// Removes those that were made long ago and never started, because `engine` stopped in between.
-/// Docker does it alone only after a start.
+/// Docker does it alone only after a start. A day, because the clock of another server may be wrong.
 async fn remove_unstarted(docker: &Docker, now: SystemTime) -> Result<()> {
     let filters =
         HashMap::from([("label", vec!["dev.podnest.part=on-server"]), ("status", vec!["created"])]);
     let options = ListContainersOptionsBuilder::default().all(true).filters(&filters).build();
-    let long_ago = now.duration_since(SystemTime::UNIX_EPOCH).internal()?.as_secs() as i64 - 600;
+    let long_ago =
+        now.duration_since(SystemTime::UNIX_EPOCH).internal()?.as_secs() as i64 - 24 * 60 * 60;
     for found in docker.list_containers(Some(options)).await.internal()? {
         if let Some(id) = found.id.filter(|_| found.created.is_some_and(|at| at < long_ago)) {
             // Another one may do the same right now. Without force, one that runs stays.
@@ -166,7 +167,7 @@ mod tests {
         docker.create_container(Some(options), made).await.unwrap();
         remove_unstarted(&docker, SystemTime::now()).await.unwrap();
         docker.inspect_container(&name, None).await.expect("it was just made");
-        let later = SystemTime::now() + Duration::from_secs(700);
+        let later = SystemTime::now() + Duration::from_secs(25 * 60 * 60);
         remove_unstarted(&docker, later).await.unwrap();
         assert!(docker.inspect_container(&name, None).await.is_err());
     }

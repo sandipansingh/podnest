@@ -482,13 +482,46 @@ async fn crowdsec_of_somebody_else_is_left_alone() {
     assert!(why.contains("comes with Debian 12"), "{why}");
     assert!(!server.has("/etc/crowdsec"));
 
-    let cscli = "printf '#!/bin/sh\n' >/usr/bin/cscli && chmod +x /usr/bin/cscli";
-    docker(&["exec", &server.0, "sh", "-c", cscli]);
-    assert!(report(&safety).await.crowdsec.other);
-    for on in [true, false] {
-        reason(change(&safety, Step::CrowdSec { on }).await);
+    // One that fails to install leaves nothing behind.
+    let script = r#"rm /usr/local/sbin/apt-cache && cd /usr/local/sbin
+        printf '#!/bin/sh\necho "  Candidate: 1.4.6-6"\n' >apt-cache
+        printf '#!/bin/sh\ncase "$*" in *install*) exit 100 ;; esac\n' >apt-get
+        chmod +x apt-cache apt-get"#;
+    docker(&["exec", &server.0, "sh", "-c", script]);
+    let why = reason(change(&safety, Step::CrowdSec { on: true }).await);
+    assert!(why.contains("could not be installed"), "{why}");
+    assert!(!server.has("/etc/crowdsec") && !report(&safety).await.crowdsec.other);
+
+    // The program, only the part that blocks, and only the settings of a removed one.
+    let empty = "printf '#!/bin/sh\\n' >$0 && chmod +x $0";
+    let account = "mkdir /etc/crowdsec && echo login >$0";
+    for (make, path) in [
+        (empty, "/usr/bin/cscli"),
+        (empty, "/usr/bin/crowdsec-firewall-bouncer"),
+        (account, "/etc/crowdsec/online_api_credentials.yaml"),
+    ] {
+        docker(&["exec", &server.0, "sh", "-c", make, path]);
+        let before = docker(&[
+            "exec",
+            &server.0,
+            "sh",
+            "-c",
+            "find /etc/crowdsec -type f -exec cat {} + 2>&1; true",
+        ]);
+        assert!(report(&safety).await.crowdsec.other, "{path}");
+        for on in [true, false] {
+            reason(change(&safety, Step::CrowdSec { on }).await);
+        }
+        let after = docker(&[
+            "exec",
+            &server.0,
+            "sh",
+            "-c",
+            "find /etc/crowdsec -type f -exec cat {} + 2>&1; true",
+        ]);
+        assert_eq!(before, after, "{path}");
+        docker(&["exec", &server.0, "rm", path]);
     }
-    assert!(!server.has("/etc/crowdsec"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -42,9 +42,9 @@ fi
 if own_crowdsec; then
   if [ "$(systemctl is-active crowdsec-firewall-bouncer)" = active ]; then
     say crowdsec on
-    for address in $(crowdsec_blocks); do say crowdsec_banned "$address"; done
+    for address in $(crowdsec_blocks | head -500); do say crowdsec_banned "$address"; done
   fi
-elif has cscli; then
+elif other_crowdsec; then
   say crowdsec other
 fi
 

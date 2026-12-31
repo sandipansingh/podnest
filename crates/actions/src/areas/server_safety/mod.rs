@@ -360,7 +360,10 @@ impl Step {
                     .to_owned(),
             ],
             Self::CrowdSec { .. } if report.crowdsec.other => {
-                return no("CrowdSec was already on this server, so Podnest leaves it alone.");
+                return no(
+                    "CrowdSec, or a part of it, was already on this server, so Podnest leaves it \
+                           alone.",
+                );
             }
             Self::CrowdSec { on: false } if !report.crowdsec.on => {
                 return no("Podnest did not switch CrowdSec on on this server.");

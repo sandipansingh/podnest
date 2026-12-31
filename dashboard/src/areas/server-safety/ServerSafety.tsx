@@ -351,7 +351,7 @@ function CrowdSec({ report, busy, ask }: PartProps) {
   if (other) {
     return (
       <Part title="CrowdSec">
-        <p>CrowdSec was already on this server, so Podnest leaves it alone.</p>
+        <p>CrowdSec, or a part of it, was already on this server, so Podnest leaves it alone.</p>
       </Part>
     )
   }

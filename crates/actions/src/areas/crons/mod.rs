@@ -580,12 +580,12 @@ impl<P: Place> Action for RunAt<P> {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let (row, _) = find::<P>(tx, &self.id).await?;
+        let (row, owner) = find::<P>(tx, &self.id).await?;
         if is_full(tx, &row).await? {
             return Err(Error::conflict("It is running already. Wait until it is done."));
         }
         let after = json!({ "name": row.name, "command": row.command, "part": row.part });
-        Ok(Change { after, ..Default::default() })
+        Ok(Change { after, warnings: on_server(&owner), ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
