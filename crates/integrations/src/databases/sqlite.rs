@@ -121,9 +121,11 @@ def place():
     fcntl.flock(door, fcntl.LOCK_EX)
     for name in os.listdir(parent):
         old = parent + "/" + name
-        if name.startswith("copy-") and (found := lock(old)) is not None:
-            shutil.rmtree(old)
-            os.close(found)
+        # One that is just ending removes its own.
+        with contextlib.suppress(FileNotFoundError):
+            if name.startswith("copy-") and (found := lock(old)) is not None:
+                shutil.rmtree(old, ignore_errors=True)
+                os.close(found)
     with tempfile.TemporaryDirectory(prefix="copy-") as folder:
         held = lock(folder)
         os.close(door)
@@ -160,6 +162,7 @@ with place() as folder:
 
 /// The database never gets another file while an app may have it open. The only exception is a file
 /// that SQLite cannot read at all. No app can use that one either, and it stays next to the new one.
+/// An app that still has the old one open must restart.
 const RESTORE: &str = r#"
 def put_aside():
     ends = ("-wal", "-shm", "-journal", "")
@@ -180,7 +183,8 @@ def open_target():
         target.execute("PRAGMA schema_version").fetchone()
         return target
     except sqlite3.DatabaseError as error:
-        if error.sqlite_errorcode != sqlite3.SQLITE_NOTADB:
+        # The second one is for a file that was cut short.
+        if error.sqlite_errorcode & 0xff not in (sqlite3.SQLITE_NOTADB, sqlite3.SQLITE_CORRUPT):
             raise
     target.close()
     put_aside()
@@ -575,6 +579,40 @@ db.execute('VACUUM'); db.execute('CREATE TABLE t (v)'); db.execute('INSERT INTO 
         container.wait(&db);
         with_a_row(&container);
         assert_eq!(run(&container, READ), "7");
+    }
+
+    #[test]
+    fn a_file_is_restored_whatever_is_wrong_with_it() {
+        let db = sample("3");
+        let container = Container::start(&Sqlite, &db);
+        with_a_row(&container);
+        run(
+            &container,
+            "db.execute('CREATE TABLE big (v)')
+db.executemany('INSERT INTO big VALUES (?)', [('x' * 1000,)] * 500)
+db.execute('PRAGMA wal_checkpoint(TRUNCATE)')",
+        );
+        let copy = container.ok(&Sqlite.dump(&db), b"");
+        let write = "dd of=/data/shop.db conv=notrunc bs=1 2>/dev/null";
+        for harm in [
+            // Cut in half, and inside a page.
+            "truncate -s 200000 /data/shop.db".to_owned(),
+            "truncate -s 200001 /data/shop.db".to_owned(),
+            "truncate -s 50 /data/shop.db".to_owned(),
+            "dd if=/dev/zero of=/data/shop.db bs=4096 count=10 2>/dev/null".to_owned(),
+            // Another size of its pages, more pages than there are, and a newer format.
+            format!(r"printf '\002\000' | {write} seek=16"),
+            format!(r"printf '\177' | {write} seek=28"),
+            format!(r"printf '\011\011' | {write} seek=18"),
+            // The first page after its header.
+            format!("head -c 3000 /dev/urandom | {write} seek=100"),
+        ] {
+            inside(&container, &format!("rm -f /data/shop.db-wal /data/shop.db-shm; {harm}"));
+            let out = container.run(&Sqlite.restore(&db), &copy);
+            assert!(out.status.success(), "{harm}: {}", String::from_utf8_lossy(&out.stderr));
+            container.ok(&Sqlite.check(&db), b"");
+            assert_eq!(run(&container, READ), "7", "{harm}");
+        }
     }
 
     #[test]
