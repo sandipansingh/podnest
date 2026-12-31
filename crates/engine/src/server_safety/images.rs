@@ -49,6 +49,9 @@ const QUIET: [&str; 4] =
 /// One line for each kind of program that it knows, and one for each hole.
 const TEMPLATE: &str = r#"{{range .}}{{printf "part\t%s\n" .Type}}{{range .Vulnerabilities}}{{printf "%s\t%s\t%s\t%s\t%s\n" .Severity .VulnerabilityID .PkgName .InstalledVersion .FixedVersion}}{{end}}{{end}}"#;
 
+/// Of one app, over all its images. No honest one comes near it.
+const MOST_HOLES: usize = 20_000;
+
 /// How many holes a refused deploy names.
 const MOST_NAMED: usize = 5;
 
@@ -57,7 +60,7 @@ static TURNS: LazyLock<Mutex<Turns>> = LazyLock::new(Mutex::default);
 
 /// The container and the list of a server have one name each, so only one program runs at a time
 /// there. Who waits gets its turn in order, also between two apps of a scan.
-async fn turn(server_id: &str) -> OwnedMutexGuard<()> {
+pub(crate) async fn turn(server_id: &str) -> OwnedMutexGuard<()> {
     let turn = TURNS.lock().await.entry(server_id.to_owned()).or_default().clone();
     turn.lock_owned().await
 }
@@ -105,6 +108,13 @@ impl Scanner<'_> {
 
     /// What is known about an image.
     pub async fn look(&self, files: Files) -> Result<ScannedApp> {
+        let mut holes = Holes::default();
+        self.holes(files, &mut holes).await?;
+        Ok(holes.sum_up())
+    }
+
+    /// The same with every hole, not only the worst. Adds them to those of the app's other images.
+    pub async fn holes(&self, files: Files, found: &mut Holes) -> Result<()> {
         let command = [
             "rootfs",
             FILES,
@@ -126,7 +136,8 @@ impl Scanner<'_> {
             tracing::warn!("no scan: {}", String::from_utf8_lossy(&output.err));
             return Err(Error::conflict("The scanner could not read the image of this app."));
         }
-        Ok(sum_up(&String::from_utf8_lossy(&output.out)))
+        found.read(&String::from_utf8_lossy(&output.out));
+        Ok(())
     }
 
     pub async fn clean_up(&self) -> Result<()> {
@@ -136,51 +147,78 @@ impl Scanner<'_> {
     }
 }
 
-/// The names in it come from the image, so an app can only spoil what is said about itself.
-fn sum_up(output: &str) -> ScannedApp {
-    let mut app = ScannedApp::default();
-    let mut holes = HashSet::new();
-    for line in output.lines() {
-        let parts: Vec<_> = line.split('\t').collect();
-        match parts[..] {
-            ["part", _] => app.known = true,
-            [severity, id, program, version, fixed_in] => {
-                let short = |text: &str| text.chars().take(100).collect::<String>();
-                let severity = match severity {
-                    "CRITICAL" => Severity::Critical,
-                    "HIGH" => Severity::High,
-                    "MEDIUM" => Severity::Medium,
-                    "LOW" => Severity::Low,
-                    _ => Severity::Unknown,
-                };
-                // The same program is often in an image more than once.
-                holes.insert(Hole {
-                    severity,
-                    id: short(id),
-                    program: short(program),
-                    version: short(version),
-                    fixed_in: Some(short(fixed_in)).filter(|version| !version.is_empty()),
-                });
+/// Every known hole in one image, or in all images of one service.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Holes {
+    /// Whether the scanner found any programs it knows.
+    pub known: bool,
+    pub all: HashSet<Hole>,
+    /// More than Podnest keeps, so the rest is not in `all`.
+    pub too_many: bool,
+}
+
+impl Holes {
+    /// The names in it come from the image, so an app can only spoil what is said about itself.
+    fn read(&mut self, output: &str) {
+        for line in output.lines() {
+            if self.too_many {
+                return;
             }
-            _ => {}
+            let parts: Vec<_> = line.split('\t').collect();
+            match parts[..] {
+                ["part", _] => self.known = true,
+                [severity, id, program, version, fixed_in] => {
+                    let short = |text: &str| text.chars().take(100).collect::<String>();
+                    let severity = match severity {
+                        "CRITICAL" => Severity::Critical,
+                        "HIGH" => Severity::High,
+                        "MEDIUM" => Severity::Medium,
+                        "LOW" => Severity::Low,
+                        _ => Severity::Unknown,
+                    };
+                    // The same program is often in an image more than once.
+                    self.all.insert(Hole {
+                        severity,
+                        id: short(id),
+                        program: short(program),
+                        version: short(version),
+                        fixed_in: Some(short(fixed_in)).filter(|version| !version.is_empty()),
+                    });
+                    self.too_many = self.all.len() > MOST_HOLES;
+                }
+                _ => {}
+            }
         }
     }
-    for hole in &holes {
-        *match hole.severity {
-            Severity::Critical => &mut app.critical,
-            Severity::High => &mut app.high,
-            Severity::Medium => &mut app.medium,
-            Severity::Low | Severity::Unknown => &mut app.other,
-        } += 1;
-        app.fixable += u32::from(hole.fixed_in.is_some());
+
+    pub fn problem(&self) -> Option<String> {
+        self.too_many.then(|| {
+            format!("It has more than {MOST_HOLES} known holes, which is too many for a check.")
+        })
     }
-    app.worst = holes.into_iter().collect();
-    app.worst.sort_by(|a, b| {
-        let order = |hole: &Hole| (hole.severity, hole.fixed_in.is_none());
-        order(a).cmp(&order(b)).then_with(|| a.cmp(b))
-    });
-    app.worst.truncate(MOST_LISTED);
-    app
+
+    pub fn sum_up(self) -> ScannedApp {
+        if let Some(problem) = self.problem() {
+            return ScannedApp { known: self.known, problem: Some(problem), ..Default::default() };
+        }
+        let mut app = ScannedApp { known: self.known, ..Default::default() };
+        for hole in &self.all {
+            *match hole.severity {
+                Severity::Critical => &mut app.critical,
+                Severity::High => &mut app.high,
+                Severity::Medium => &mut app.medium,
+                Severity::Low | Severity::Unknown => &mut app.other,
+            } += 1;
+            app.fixable += u32::from(hole.fixed_in.is_some());
+        }
+        app.worst = self.all.into_iter().collect();
+        app.worst.sort_by(|a, b| {
+            let order = |hole: &Hole| (hole.severity, hole.fixed_in.is_none());
+            order(a).cmp(&order(b)).then_with(|| a.cmp(b))
+        });
+        app.worst.truncate(MOST_LISTED);
+        app
+    }
 }
 
 /// The running apps and databases of a server, each with one of its containers.
@@ -257,13 +295,19 @@ pub async fn scan_with(
         () = stopped => Err(Error::conflict("It was stopped.")),
         result = scan(engine, &scanner, server_id) => result,
     };
+    leave(engine, &scanner, server_id).await?;
+    result
+}
+
+/// Removes the scanner and its list after a scan, unless the next deploy needs them.
+pub(crate) async fn leave(engine: &Engine, scanner: &Scanner<'_>, server_id: &str) -> Result<()> {
     let _turn = turn(server_id).await;
     if !area::blocks_deploys(engine.cx.db.read()).await?
         && let Err(error) = scanner.clean_up().await
     {
         tracing::warn!("something of an image scan is left: {error}");
     }
-    result
+    Ok(())
 }
 
 /// Whether a new version may start, asked before anything of it runs. `image` is the name that
@@ -306,8 +350,15 @@ pub async fn allow_with(
     }
 }
 
-/// Only for holes that somebody can close now. Otherwise nothing could be deployed for weeks.
+/// Only for holes that somebody can close now. Otherwise nothing could be deployed for weeks. An
+/// image with too many to read is refused as well, or that would be a way around this check.
 fn refuse_risky(app: &ScannedApp) -> Result<Option<String>> {
+    if let Some(problem) = &app.problem {
+        return Err(Error::conflict(format!(
+            "This version was not started, because its image could not be checked. {problem} An \
+             owner can switch this check off under Server safety."
+        )));
+    }
     if !app.known {
         let text = "The scanner knows none of the programs in this image, so it cannot tell \
                     whether they have known holes.";
@@ -335,6 +386,32 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
+
+    fn sum_up(output: &str) -> ScannedApp {
+        let mut holes = Holes::default();
+        holes.read(output);
+        holes.sum_up()
+    }
+
+    #[test]
+    fn an_app_with_too_many_holes_is_not_kept_in_memory() {
+        let lines = |of: std::ops::Range<usize>| {
+            of.map(|n| format!("CRITICAL\tCVE-{n}\tzlib\t1\t2\n")).collect::<String>()
+        };
+        let mut holes = Holes::default();
+        holes.read(&lines(0..MOST_HOLES));
+        assert!(!holes.too_many);
+        // The limit is for all images of an app together, and the same holes again are no news.
+        holes.read(&lines(0..10));
+        assert!(!holes.too_many);
+        holes.read(&lines(MOST_HOLES..3 * MOST_HOLES));
+        assert!(holes.too_many);
+        assert_eq!(holes.all.len(), MOST_HOLES + 1);
+        let app = holes.sum_up();
+        assert!(app.problem.as_ref().unwrap().contains("too many"));
+        assert!(app.worst.is_empty());
+        assert!(refuse_risky(&app).is_err());
+    }
 
     #[test]
     fn holes_are_counted_once_and_the_worst_come_first() {

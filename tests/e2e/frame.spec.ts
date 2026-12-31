@@ -153,3 +153,28 @@ test('a text field in use gets no line around it, and a button still does', asyn
   await button.press('Shift')
   expect((await line(button)).outlineStyle).toBe('solid')
 })
+
+test('a closed window gives the keyboard back to the button that opened it', async ({
+  page,
+  podnest,
+}) => {
+  await setUp(page, podnest)
+  await page.goto(`${podnest.url}/connections`)
+  const opens = page.getByRole('button', { name: 'New connection' })
+  for (const close of [
+    () => page.keyboard.press('Escape'),
+    () => page.getByRole('button', { name: 'Cancel' }).click(),
+  ]) {
+    await opens.press('Enter')
+    await expect(page.getByRole('dialog', { name: 'New connection' })).toBeVisible()
+    await close()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(opens).toBeFocused()
+  }
+  // The search over all pages does the same.
+  await page.keyboard.press('Control+k')
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(opens).toBeFocused()
+})

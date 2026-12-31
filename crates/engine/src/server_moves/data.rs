@@ -13,6 +13,7 @@
 use std::{sync::PoisonError, time::Duration};
 
 use podnest_actions::areas::{
+    app_sleep::set_asleep,
     audit::is_newest,
     deploy_times::{held, is_deploying, take_along},
     deploys::is_stopped,
@@ -446,6 +447,8 @@ impl Move<'_> {
         change.server_id = Set(self.to.to_owned());
         change.update(&*tx).await?;
         take_along(&tx, self.id(), self.to).await?;
+        // It was started there.
+        set_asleep(&tx, self.id(), false).await?;
         tx.commit().await
     }
 
