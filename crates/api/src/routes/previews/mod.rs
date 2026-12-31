@@ -10,10 +10,11 @@ use podnest_actions::{
     Ref,
     areas::{
         previews::{
-            ApprovePreview, Branches, ClosePreview, Details, OF_BRANCH, PreviewsState, SetPreviews,
-            Wanted, all_details,
+            ApprovePreview, Branches, ClosePreview, Copied, DataState, Details, HiddenData,
+            OF_BRANCH, PreviewsState, RetryPreviewData, SetPreviewData, SetPreviews, Wanted,
+            all_copied, all_details, hidden_data,
         },
-        services::Found,
+        services::{Found, Reach},
     },
 };
 use podnest_core::created_at_ms;
@@ -54,10 +55,42 @@ pub struct Preview {
     pub commit_sha: String,
     /// Nothing of this commit is built until a person approves it
     pub needs_approval: bool,
+    /// Only for a preview with a database of its own
+    pub data: Option<PreviewData>,
     /// Where it answers. Empty while no version of it is live
     pub url: Option<String>,
     pub created_at: i64,
     pub closed_at: Option<i64>,
+}
+
+/// The copy of the database that belongs to a preview
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct PreviewData {
+    /// While it is not `ready`, no version of the preview runs
+    pub state: PreviewDataState,
+    /// Why there is no copy
+    pub reason: Option<String>,
+    /// The preview's own database
+    pub database_id: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewDataState {
+    Waiting,
+    Ready,
+    Failed,
+}
+
+impl From<Copied> for PreviewData {
+    fn from(Copied { state, reason, database_id, .. }: Copied) -> Self {
+        let state = match state {
+            DataState::Waiting => PreviewDataState::Waiting,
+            DataState::Ready => PreviewDataState::Ready,
+            DataState::Failed => PreviewDataState::Failed,
+        };
+        Self { state, reason, database_id }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -65,6 +98,27 @@ pub struct PreviewSettings {
     /// Whether each pull request gets a preview
     pub on: bool,
     pub branches: BranchPreviews,
+    /// Empty if previews use the env vars of the app as they are, with its real database
+    pub data: Option<CopiedDatabase>,
+}
+
+/// Gives each new preview a copy of a database, in which names, addresses and other texts are hidden
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct CopiedDatabase {
+    /// A PostgreSQL, MySQL or MariaDB database that the env vars of the app lead to
+    pub database_id: String,
+    /// Columns that stay as they are, as `table.column`. `*` is any text and `?` is one character
+    #[serde(default)]
+    pub keep: Vec<String>,
+    /// Columns that are emptied although they hold only numbers or times
+    #[serde(default)]
+    pub hide: Vec<String>,
+}
+
+impl From<HiddenData> for CopiedDatabase {
+    fn from(HiddenData { database_id, keep, hide }: HiddenData) -> Self {
+        Self { database_id, keep, hide }
+    }
 }
 
 /// Previews of branches that have no pull request with a preview
@@ -110,6 +164,9 @@ pub fn routes() -> Routes {
         .read(routes!(list))
         .read(routes!(settings))
         .change::<SetPreviews>(routes!(set))
+        .change::<SetPreviewData>(routes!(set_data))
+        .change::<SetPreviewData>(routes!(stop_data))
+        .change::<RetryPreviewData>(routes!(retry_data))
         .change::<ApprovePreview>(routes!(approve))
         .change::<ClosePreview>(routes!(close))
 }
@@ -145,11 +202,13 @@ async fn list(
     let copies = services::Entity::find().filter(services::Column::Id.is_in(copies));
     let copies: HashMap<String, services::Model> =
         copies.all(db).await?.into_iter().map(|copy| (copy.id.clone(), copy)).collect();
+    let mut copied = all_copied(db, copies.keys().map(|id| &**id)).await?;
     let domain = state.config.apps_domain.as_deref();
     let items = page.items.into_iter().filter_map(|row| {
         let details = details.remove(&row.id)?;
         let copy = copies.get(&details.copy_id)?;
-        Some(Preview::new(row, details, copy, domain))
+        let data = copied.remove(&copy.id).map(Into::into);
+        Some(Preview { data, ..Preview::new(row, details, copy, domain) })
     });
     Ok(Json(Page { items: items.collect(), next: page.next }))
 }
@@ -161,10 +220,13 @@ impl Preview {
         copy: &services::Model,
         domain: Option<&str>,
     ) -> Self {
-        let live = copy.live_deploy_id.is_some() && copy.deleted_at.is_none();
+        let live = copy.live_deploy_id.is_some()
+            && copy.deleted_at.is_none()
+            && Reach::of(copy) == Reach::Public;
         Self {
             created_at: created_at_ms(&row.id).unwrap_or_default(),
             needs_approval: row.closed_at.is_none() && details.needs_approval(),
+            data: None,
             url: domain.filter(|_| live).map(|domain| format!("https://{}.{domain}", copy.slug)),
             id: row.id,
             service_id: row.service_id,
@@ -193,7 +255,8 @@ async fn settings(
     let db = state.cx.db.read();
     caller.require("services.read", &Found::find_active(db, &id).await?.target())?;
     let Wanted { pulls, branches } = Wanted::read(db, &id).await?;
-    Ok(Json(PreviewSettings { on: pulls, branches: branches.into() }))
+    let data = hidden_data(db, &id).await?.map(Into::into);
+    Ok(Json(PreviewSettings { on: pulls, branches: branches.into(), data }))
 }
 
 /// Change what of an app gets previews. Open ones that no longer fit are removed
@@ -214,6 +277,46 @@ async fn set(
             SetPreviews { service_id: id, on: new.on, branches: new.branches.map(Into::into) },
         )
         .await
+}
+
+/// Give previews a copy of a database with hidden data. It counts for previews made from now on
+#[utoipa::path(put, path = "/services/{id}/previews/data", operation_id = "set_preview_data",
+    params(("id" = String, Path)), request_body = CopiedDatabase,
+    responses((status = 200, body = Changed<Option<CopiedDatabase>>)))]
+async fn set_data(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<CopiedDatabase>,
+) -> Result<ChangeAnswer<Option<HiddenData>>, ApiError> {
+    let CopiedDatabase { database_id, keep, hide } = new;
+    let data = Some(HiddenData { database_id, keep, hide });
+    caller.change(&state, plan, SetPreviewData { service_id: id, data }).await
+}
+
+/// Let new previews use the real database of the app again
+#[utoipa::path(delete, path = "/services/{id}/previews/data", operation_id = "stop_preview_data",
+    params(("id" = String, Path)), responses((status = 200, body = Changed<Option<CopiedDatabase>>)))]
+async fn stop_data(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Option<HiddenData>>, ApiError> {
+    caller.change(&state, plan, SetPreviewData { service_id: id, data: None }).await
+}
+
+/// Try again to give a preview its copy of the database
+#[utoipa::path(post, path = "/previews/{id}/data", operation_id = "retry_preview_data",
+    params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
+async fn retry_data(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, RetryPreviewData { id }).await
 }
 
 /// Build a commit from another repository

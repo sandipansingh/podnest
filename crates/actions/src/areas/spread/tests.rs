@@ -9,9 +9,10 @@ use crate::{
     LOCAL_SERVER, Outcome,
     areas::{
         moves::MoveService,
+        ports::{PortProtocol, SetPorts, WantedPort},
         projects::CreateProject,
         servers::{OFFLINE, WAITING},
-        services::{AppSettings, CreateService},
+        services::{AppSettings, ChangeService, CreateService},
         teams::limits::{Amounts, CreateLimit},
         volumes::{CreateVolume, DeleteVolume, RestoreVolume},
     },
@@ -188,7 +189,18 @@ async fn it_is_refused_with_a_plain_reason() {
         assert!(shop.refused(&["srv_none"]).await.contains("server"));
 
         // A server that is there already may be away, and the others can still change.
+        // Its copies share its visitors, so it needs some, and keeps them while it has copies.
+        let reach = async |value: &str| {
+            let mut change = ChangeService::new(&shop.app);
+            change.settings = [("reach".into(), json!(value))].into();
+            run(&shop.cx, &shop.team.owner, change).await.map(|_| ())
+        };
+        reach("private").await.unwrap();
+        assert!(shop.refused(&["srv_b"]).await.contains("everyone can open"));
+        reach("public").await.unwrap();
         done(shop.to(&["srv_b"]).await);
+        let refused = reach("nobody").await.unwrap_err();
+        assert!(refused.public_message().contains("several servers"), "{refused}");
         shop.set_status("srv_b", OFFLINE).await;
         done(shop.to(&["srv_b", "srv_c"]).await);
         // An app cannot move while it has copies.
@@ -290,4 +302,84 @@ async fn a_person_learns_what_a_copy_cannot_do() {
         assert_eq!(shop.warnings(&[]).await, "");
     })
     .await;
+}
+
+/// Changes how many copies run on each server.
+fn copies_here(app: &str, copies: u16) -> ChangeService {
+    let mut change = ChangeService::new(app);
+    change.settings.insert("copies".to_owned(), json!(copies));
+    change
+}
+
+#[tokio::test]
+async fn each_copy_on_a_server_counts_in_the_limits() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let owner = &shop.team.owner;
+        let one = AppSettings::default().memory_mb as i64;
+        shop.limit(4 * one).await;
+        let refused = |result: Result<Outcome<Ref>>| {
+            result.map(|_| ()).expect_err("refused").public_message()
+        };
+        let five = run(&shop.cx, owner, copies_here(&shop.app, 5)).await;
+        assert!(refused(five).contains("MB of memory"));
+        done(run(&shop.cx, owner, copies_here(&shop.app, 2)).await);
+        // Two on each of two servers.
+        done(shop.to(&["srv_b"]).await);
+        assert!(shop.refused(&["srv_b", "srv_c"]).await.contains("MB of memory"));
+        let three = run(&shop.cx, owner, copies_here(&shop.app, 3)).await;
+        assert!(refused(three).contains("MB of memory"));
+        done(run(&shop.cx, owner, copies_here(&shop.app, 1)).await);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn several_copies_and_a_volume_exclude_each_other() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (app, owner) = (&shop.app, &shop.team.owner);
+        let refused = |result: Result<Outcome<Ref>>| {
+            result.map(|_| ()).expect_err("refused").public_message()
+        };
+        let volume = done(run(&shop.cx, owner, CreateVolume::new(app, "data", "/data")).await).id;
+        let two = refused(run(&shop.cx, owner, copies_here(app, 2)).await);
+        assert!(two.contains("keeps data in a volume"), "{two}");
+        done(run(&shop.cx, owner, copies_here(app, 1)).await);
+        done(run(&shop.cx, owner, DeleteVolume { service_id: app.clone(), id: volume }).await);
+        done(run(&shop.cx, owner, copies_here(app, 2)).await);
+        let new = refused(run(&shop.cx, owner, CreateVolume::new(app, "more", "/more")).await);
+        assert!(new.contains("one copy"), "{new}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn several_copies_and_a_port_exclude_each_other() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (app, owner) = (&shop.app, &shop.team.owner);
+        let refused = |result: Result<Outcome<Ref>>| {
+            result.map(|_| ()).expect_err("refused").public_message()
+        };
+        let ports = |ports: Vec<WantedPort>| SetPorts { service_id: app.clone(), ports };
+        let game = WantedPort { container: 7777, server: None, protocol: PortProtocol::Udp };
+        done(run(&shop.cx, owner, ports(vec![game])).await);
+        let two = refused(run(&shop.cx, owner, copies_here(app, 2)).await);
+        assert!(two.contains("ports of the server"), "{two}");
+        done(run(&shop.cx, owner, ports(vec![])).await);
+        done(run(&shop.cx, owner, copies_here(app, 2)).await);
+        let game = refused(run(&shop.cx, owner, ports(vec![game])).await);
+        assert!(game.contains("several copies"), "{game}");
+    })
+    .await;
+}
+
+#[test]
+fn the_number_of_copies_has_an_end() {
+    for (copies, fits) in [(0, false), (1, true), (10, true), (11, false)] {
+        let read = AppSettings::read(&json!({ "copies": copies }));
+        assert_eq!(read.is_ok(), fits, "{copies}");
+    }
+    assert_eq!(AppSettings::read(&json!({})).unwrap().copies, 1);
 }

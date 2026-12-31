@@ -8,6 +8,7 @@ import { Confirm, offerUndo } from '../../ui/changes'
 import { Select, TextArea } from '../../ui/fields'
 import { isRunning } from '../deploys/words'
 import { useEnvironments, useRefresh } from '../projects/data'
+import { PreviewData, Retry } from './PreviewData'
 import { canHear, isBranch, linesOf, MOST, nameOf, originOf, stateOf } from './preview'
 
 const LOOKS = {
@@ -20,6 +21,7 @@ const LOOKS = {
 /** The previews of one app, inside the app's page. */
 export default function AppPreviews({ app, project }: { app: Service; project: Project }) {
   const environments = useEnvironments(project.id)
+  const mayChange = useMay(app, project)('services.update')
   return (
     <Load query={environments}>
       {(all) =>
@@ -32,6 +34,7 @@ export default function AppPreviews({ app, project }: { app: Service; project: P
           <div className="flex flex-col gap-8">
             <Switch app={app} project={project} />
             <OfBranches app={app} project={project} />
+            <PreviewData app={app} project={project} mayChange={mayChange} />
             <List app={app} project={project} />
           </div>
         )
@@ -76,7 +79,7 @@ function Switch({ app, project }: { app: Service; project: Project }) {
         Previews of pull requests
       </h2>
       <Load query={settings}>
-        {({ on }) => (
+        {({ on, data }) => (
           <Panel>
             <div className="flex flex-col items-start gap-3">
               <p>
@@ -131,12 +134,14 @@ function Switch({ app, project }: { app: Service; project: Project }) {
                   <>
                     <p>
                       Everyone who can push to the repository can then run code with the env vars of
-                      this app. This can change live data, because a preview gets the same database
-                      address.
+                      this app.
+                      {!data &&
+                        ' This can change live data, because a preview gets the same database address.'}
                     </p>
                     <p className="text-muted">
-                      To prevent it, set another value on the preview itself. Pull requests from
-                      other repositories get no env vars, and wait for your approval.
+                      {!data && 'To prevent it, choose a copy of the database below first. '}
+                      Pull requests from other repositories get no env vars, and wait for your
+                      approval.
                     </p>
                   </>
                 )}
@@ -178,7 +183,7 @@ function OfBranches({ app, project }: { app: Service; project: Project }) {
         Previews of branches
       </h2>
       <Load query={settings}>
-        {({ branches }) => {
+        {({ branches, data }) => {
           const { names = [], most } = branches
           const save = (event: FormEvent<HTMLFormElement>) => {
             event.preventDefault()
@@ -246,8 +251,9 @@ function OfBranches({ app, project }: { app: Service; project: Project }) {
                     {!branches.on && (
                       <p className="text-muted">
                         Everyone who can push to the repository can then run code with the env vars
-                        of this app. This can change live data, because a preview gets the same
-                        database address.
+                        of this app.
+                        {!data &&
+                          ' This can change live data, because a preview gets the same database address.'}
                       </p>
                     )}
                     <Problem error={change.error} fields={['names']} />
@@ -405,6 +411,19 @@ function Row({ preview, projectId, mayApprove, mayRemove }: RowProps) {
           approves it.
           {preview.url && ' The address still shows an earlier commit.'}
         </p>
+      )}
+      {preview.data?.state === 'waiting' && (
+        <p className="text-muted">
+          Its copy of the database is being made. The preview is built when that is ready.
+        </p>
+      )}
+      {preview.data?.state === 'failed' && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <p className="text-failed wrap-anywhere">
+            It got no data, so it does not run. {preview.data.reason}
+          </p>
+          {mayApprove && <Retry preview={preview} />}
+        </div>
       )}
       {!preview.url && newest?.live && (
         <p className="text-muted">

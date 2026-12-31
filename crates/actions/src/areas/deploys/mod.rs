@@ -33,9 +33,9 @@ use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
         backups::{refuse_while_going_back, warn_of_new_structure},
-        env_vars::{FromStore, open},
+        env_vars::{FromDatabase, FromStore, open},
         previews,
-        services::{Found, SourceSpec},
+        services::{Found, Reach, SourceSpec},
         teams::limits,
         volumes::{beside_folders, needs_for_version},
     },
@@ -67,6 +67,10 @@ pub struct EnvValue {
     /// Where `engine` still has to read the value, before anything uses it. Until then it is empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store: Option<FromStore>,
+    /// Which part of a database's address it is. It stays there after `engine` has read the value,
+    /// which it does again whenever it starts this version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database: Option<FromDatabase>,
 }
 
 fn yes() -> bool {
@@ -419,9 +423,14 @@ impl Action for Rollback {
             ));
         }
         refuse_while_going_back(&**tx, &found.service.id).await?;
+        let is_public = Reach::of(&found.service) == Reach::Public;
         let live = found.service.live_deploy_id;
         let mut warnings = vec!["New deploys wait until you resume automatic deploys.".to_owned()];
         warnings.extend(warn_of_new_structure(tx, live.as_deref(), &deploy).await?);
+        if is_public && Reach::opens_no_port(&deploy) {
+            warnings
+                .push("This version opens no port, so visitors cannot open the app.".to_owned());
+        }
         Ok(Change {
             before: json!({ "live_deploy_id": live }),
             after: json!({ "live_deploy_id": deploy.id, "number": deploy.number }),
@@ -560,6 +569,7 @@ async fn enqueue(
 async fn current_env(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<DeployEnv> {
     let mut env = DeployEnv::new();
     let fork = previews::is_fork(&**tx, &found.service.id).await?;
+    let swap = previews::Swap::find(cx, tx, &found.service.id).await?;
     for (scope_type, scope_id) in scopes(found) {
         // A stranger's code gets only what a person set for it on purpose.
         if fork && scope_type != ScopeType::Service {
@@ -571,11 +581,25 @@ async fn current_env(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<DeployEnv> 
             .all(&**tx)
             .await?;
         for var in vars {
+            let mut value = open(cx, &var)?.unwrap_or_else(|| "".into());
+            // The own ones were changed when they were copied. These can come later.
+            if let Some(swap) = &swap
+                && matches!(scope_type, ScopeType::Team | ScopeType::Project)
+            {
+                value = swap.apply(&var.name, value.expose()).into();
+            }
+            let mut database = FromDatabase::of(&var);
+            if let (Some(from), Some(swap)) = (&mut database, &swap)
+                && let Some(own) = swap.own_instead_of(&from.database_id)
+            {
+                from.database_id = own;
+            }
             let value = EnvValue {
-                value: open(cx, &var)?.unwrap_or_else(|| "".into()),
+                value,
                 build_time: var.build_time,
                 secret: var.secret,
                 store: FromStore::of(&var),
+                database,
             };
             env.insert(var.name, value);
         }

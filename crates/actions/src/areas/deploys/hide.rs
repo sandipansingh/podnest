@@ -4,9 +4,9 @@
 
 use std::{cmp::Reverse, sync::Arc};
 
-use podnest_core::{Error, OrInternal, Result, Secret};
+use podnest_core::{Error, Result, Secret};
 use podnest_db::{
-    entities::{databases, deploys, env_vars},
+    entities::{databases as rows, deploys, env_vars},
     sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter},
 };
 use url::Url;
@@ -14,7 +14,7 @@ use url::Url;
 use super::{RUNNING, open_env, scopes};
 use crate::{
     Cx,
-    areas::{databases::password_place, env_vars::open, services::Found},
+    areas::{databases, env_vars::open, services::Found},
 };
 
 /// Shorter values stay. Hiding every "1" or "3000" would make a log unreadable.
@@ -26,7 +26,7 @@ const COMMON: [&str; 6] =
     ["development", "localhost", "postgres", "postgresql", "production", "disabled"];
 
 /// The values that must not be read in a log. A copy costs nothing.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Hidden(Arc<[String]>);
 
 impl Hidden {
@@ -82,7 +82,8 @@ fn add_forms(hidden: &mut Vec<String>, value: &str) {
     hidden.push(value.to_owned());
 }
 
-/// The secret env vars that a deploy was started with. They never change, so asking once is enough.
+/// The secret env vars that a deploy was started with. The address of a connected database can change
+/// when it starts again, so ask again for each new container.
 ///
 /// After an error of these two, the lines must not be shown.
 pub async fn hidden_of_deploy(cx: &Cx, id: &str) -> Result<Hidden> {
@@ -96,17 +97,12 @@ pub async fn hidden_of_deploy(cx: &Cx, id: &str) -> Result<Hidden> {
 /// changed, or else the secret env vars that the service has now and that its versions run with.
 pub async fn hidden_of_service(cx: &Cx, id: &str) -> Result<Hidden> {
     let db = cx.db.read();
-    let row = databases::Entity::find().filter(databases::Column::ServiceId.eq(id)).one(db).await?;
-    let mut values = Vec::new();
-    if let Some(row) = row {
-        let place = password_place(&row.id);
-        for sealed in [&row.password_sealed, &row.next_password_sealed].into_iter().flatten() {
-            let plain = cx.secrets.open(sealed.as_str(), &place)?;
-            values.push(Secret::from(String::from_utf8(plain).internal()?));
-        }
-        return Ok(Hidden::new(values));
-    }
+    let row = rows::Entity::find().filter(rows::Column::ServiceId.eq(id)).one(db).await?;
     let found = Found::find(db, id).await?;
+    if let Some(row) = row {
+        return Ok(Hidden::new(databases::in_logs(&cx.secrets, &found.service, &row)?));
+    }
+    let mut values = Vec::new();
     for (scope_type, scope_id) in scopes(&found) {
         let vars = env_vars::Entity::find()
             .filter(env_vars::Column::ScopeType.eq(scope_type))

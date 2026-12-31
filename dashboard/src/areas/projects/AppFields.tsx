@@ -3,6 +3,7 @@ import type { AppSettings, SourceSpec } from '../../api/schema'
 import { Field } from '../../ui'
 import { Select, TextArea } from '../../ui/fields'
 import { FieldGroup } from './parts'
+import { type Reach, ReachChoice } from './Reach'
 import { BaseImages } from './RegistryChoice'
 import { SaveDatabase } from './SaveDatabase'
 import { type SavedApp, UndoOnErrors } from './UndoOnErrors'
@@ -11,6 +12,7 @@ import { type SavedApp, UndoOnErrors } from './UndoOnErrors'
 export const SETTINGS = [
   'build',
   'patch',
+  'reach',
   'start_command',
   'before_live_command',
   'port',
@@ -18,6 +20,7 @@ export const SETTINGS = [
   'health_timeout_seconds',
   'memory_mb',
   'cpu_milli',
+  'copies',
 ]
 
 /** The same for `GitFields` and `DeployWhen`. */
@@ -35,6 +38,7 @@ type Props = {
 /** How an app is built and run. `settingsOf` reads what was written. */
 export function AppFields({ settings = {}, error, builds, teamId, app }: Props) {
   const cores = settings.cpu_milli ? settings.cpu_milli / 1000 : undefined
+  const [reach, setReach] = useState(settings.reach ?? 'public')
   return (
     <>
       {builds && (
@@ -55,6 +59,7 @@ export function AppFields({ settings = {}, error, builds, teamId, app }: Props) 
         </FieldGroup>
       )}
       <FieldGroup title="Start" about="What runs, and when a new version may go live.">
+        <ReachChoice saved={settings.reach} value={reach} choose={setReach} error={error} />
         <Field
           label="Start command"
           name="start_command"
@@ -69,26 +74,44 @@ export function AppFields({ settings = {}, error, builds, teamId, app }: Props) 
           hint="Runs once in each new version, such as database migrations. If it fails, the old version stays. While automatic deploys are paused, new versions stop before it."
           error={error}
         />
+        {reach === 'nobody' ? (
+          <>
+            {/* They mean nothing now, and stay for a later change of mind. */}
+            <input type="hidden" name="port" value={settings.port ?? ''} />
+            <input type="hidden" name="health_path" value={settings.health_path ?? '/'} />
+          </>
+        ) : (
+          <>
+            <Field
+              label="Port"
+              name="port"
+              type="number"
+              min={1}
+              max={65535}
+              defaultValue={settings.port ?? ''}
+              hint="Also given to the app as PORT. Empty means the one of the image, or 8080."
+              error={error}
+            />
+            <Field
+              label="Health check path"
+              name="health_path"
+              required
+              defaultValue={settings.health_path ?? '/'}
+              hint={
+                reach === 'private'
+                  ? 'A deploy goes live when this address answers without a server error, or when the port is open and does not speak HTTP.'
+                  : 'A deploy goes live when this address answers without a server error.'
+              }
+              error={error}
+            />
+          </>
+        )}
         <Field
-          label="Port"
-          name="port"
-          type="number"
-          min={1}
-          max={65535}
-          defaultValue={settings.port ?? ''}
-          hint="Also given to the app as PORT. Empty means the one of the image, or 8080."
-          error={error}
-        />
-        <Field
-          label="Health check path"
-          name="health_path"
-          required
-          defaultValue={settings.health_path ?? '/'}
-          hint="A deploy goes live when this address answers without a server error."
-          error={error}
-        />
-        <Field
-          label="Seconds to wait for the health check"
+          label={
+            reach === 'nobody'
+              ? 'Seconds to wait until it keeps running'
+              : 'Seconds to wait for the health check'
+          }
           name="health_timeout_seconds"
           type="number"
           required
@@ -100,9 +123,14 @@ export function AppFields({ settings = {}, error, builds, teamId, app }: Props) 
         <div className="@xl:col-span-2">
           <SaveDatabase settings={settings} />
         </div>
-        <div className="@xl:col-span-2">
-          <UndoOnErrors settings={settings} app={app} />
-        </div>
+        {reach === 'public' ? (
+          <div className="@xl:col-span-2">
+            <UndoOnErrors settings={settings} app={app} />
+          </div>
+        ) : (
+          // It counts the errors that visitors get, and there are none.
+          settings.undo_on_errors && <input type="hidden" name="undo_on_errors" value="on" />
+        )}
       </FieldGroup>
       <FieldGroup title="Limits" about="So that one app cannot take the whole server.">
         <Field
@@ -125,8 +153,42 @@ export function AppFields({ settings = {}, error, builds, teamId, app }: Props) 
           hint="Such as 0.5. Empty means no limit."
           error={error}
         />
+        <Copies saved={settings.copies ?? 1} reach={reach} error={error} />
       </FieldGroup>
     </>
+  )
+}
+
+const SHARED: { [reach in Reach]: string } = {
+  public: 'Visitors are shared between them.',
+  private: 'The other apps are shared between them.',
+  nobody: 'All of them do the same work, which suits a queue that gives each task to one of them.',
+}
+
+function Copies({ saved, reach, error }: { saved: number; reach: Reach; error: unknown }) {
+  const [copies, setCopies] = useState(String(saved))
+  return (
+    <div className="flex flex-col gap-2">
+      <Field
+        label="Copies"
+        name="copies"
+        type="number"
+        required
+        min={1}
+        max={10}
+        value={copies}
+        onChange={(event) => setCopies(event.target.value)}
+        hint={`How many run side by side on each server. ${SHARED[reach]} Each may use the whole memory and processor limit.`}
+        error={error}
+      />
+      {Number(copies) > 1 && (
+        <p className="text-sm text-muted">
+          {reach === 'nobody'
+            ? 'Each copy has its own memory and files. A chat bot needs one copy, or it answers twice.'
+            : 'Each copy has its own memory and files. Keep sign-ins in a database and uploads in S3 storage, or visitors lose them when another copy answers.'}
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -221,7 +283,7 @@ export function DeployWhen({ source, error }: { source: SourceSpec; error: unkno
         name="deploy_on"
         value={on}
         onChange={(event) => setOn(event.target.value)}
-        hint="Needs a connection to the Git host, with its messages switched on."
+        hint={`Needs a connection to the Git host, with its messages switched on.${on === 'push' ? ' A commit with [skip ci] or [skip deploy] in its message is not deployed.' : ''}`}
       >
         <option value="push">New commits on the branch</option>
         <option value="tag">A new tag</option>

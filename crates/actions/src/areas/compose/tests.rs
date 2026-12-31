@@ -401,6 +401,15 @@ fn the_larger_of_two_versions_counts() {
     // Nothing is known of a new file from Git.
     assert_eq!(both(of(None, None), of(Some(9), Some(2))), (Some(9), Some(2)));
     assert_eq!(both(of(Some(1), Some(5)), of(None, None)), (Some(1), Some(5)));
+
+    let is_more = |new: StackSettings, old| new.is_more_than(&old);
+    assert!(!is_more(of(Some(9), Some(2)), of(Some(9), Some(2))));
+    assert!(!is_more(of(Some(1), Some(5)), of(Some(9), None)));
+    assert!(!is_more(of(Some(9), None), of(Some(9), None)));
+    assert!(is_more(of(Some(10), Some(2)), of(Some(9), Some(2))));
+    assert!(is_more(of(Some(1), Some(5)), of(Some(9), Some(2))));
+    assert!(is_more(of(Some(1), None), of(Some(9), Some(2))));
+    assert!(is_more(of(Some(1), None), of(None, None)));
 }
 
 /// Whoever takes code through a connection can read that code.

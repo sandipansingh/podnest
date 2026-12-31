@@ -116,6 +116,8 @@ async fn the_map_shows_services_domains_and_who_uses_whom() {
         });
         shop.env(&app, secret).await;
         shop.env(&app, json!({ "name": "PGHOST", "value": "shop-db", "secret": false })).await;
+        let from = json!({ "database_id": database, "part": "password" });
+        shop.env(&app, json!({ "name": "PGPASSWORD", "database": from })).await;
         shop.domain(&app, "shop.example.com", "/").await;
 
         let reply = shop.web.call(&shop.owner, &shop.line(), Value::Null).await;
@@ -133,7 +135,7 @@ async fn the_map_shows_services_domains_and_who_uses_whom() {
         );
         assert_eq!(
             map["links"],
-            json!([{ "from": app, "to": database, "env_vars": ["DATABASE_URL", "PGHOST"] }])
+            json!([{ "from": app, "to": database, "env_vars": ["DATABASE_URL", "PGHOST", "PGPASSWORD"] }])
         );
         assert_eq!(map["domains"][0]["service_id"], *app);
         assert_eq!(map["domains"][0]["host"], "shop.example.com");
@@ -234,6 +236,20 @@ async fn the_address_that_podnest_gives_an_app_counts_too() {
         shop.env(&app, json!({ "name": "API", "value": "https://api.apps.example.com" })).await;
         let map = shop.map(&shop.owner).await;
         assert_eq!(map["links"], json!([{ "from": app, "to": api, "env_vars": ["API"] }]));
+
+        // It has no address once visitors may not open it.
+        let line = format!("PATCH /services/{api}");
+        let show = async || {
+            let line = format!("GET /services/{api}");
+            shop.web.call(&shop.owner, &line, Value::Null).await.is(200)["url"].clone()
+        };
+        assert_eq!(show().await, "https://api.apps.example.com");
+        for reach in ["private", "nobody"] {
+            let change = json!({ "settings": { "reach": reach } });
+            shop.web.call(&shop.owner, &line, change).await.is(200);
+            assert_eq!(show().await, Value::Null);
+            assert_eq!(shop.map(&shop.owner).await["links"], json!([]));
+        }
     })
     .await;
 }

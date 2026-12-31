@@ -1,0 +1,86 @@
+import { useMutation } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
+import { ApiError, api } from '../../api/client'
+import type { BackupStore } from '../../api/schema'
+import { Field, Problem } from '../../ui'
+import { FormWindow } from '../teams/parts'
+import { type Source, useRefresh } from './data'
+import { fileHint, LARGEST_FILE, sendFile } from './file'
+import { StoreSelect } from './parts'
+
+/** Makes a backup out of a file from somewhere else. The database changes only with its restore. */
+export function LoadFile(props: { source: Source; stores: BackupStore[]; close: () => void }) {
+  const { source, close } = props
+  const refresh = useRefresh()
+  const stores = props.stores.filter(({ team_id }) => team_id === source.team_id)
+  const [storeId, setStoreId] = useState('')
+  const store = stores.find(({ id }) => id === storeId) ?? stores[0]
+  const [part, setPart] = useState(0)
+  const stop = useRef<AbortController>(undefined)
+  // Whoever closes the window does not want the rest to arrive.
+  useEffect(() => () => stop.current?.abort(), [])
+  const params = { path: { id: source.id }, query: { store_id: store?.id ?? '', plan: true } }
+  const plan = api.useQuery(
+    'post',
+    '/databases/{id}/backup-from-file',
+    { params, body: '' },
+    { enabled: store !== undefined, retry: false, gcTime: 0, staleTime: 0 },
+  )
+  const warnings = plan.data && 'change' in plan.data ? plan.data.change.warnings : []
+  const send = useMutation({
+    mutationFn: async (file: File) => {
+      if (!store) return
+      if (file.size > LARGEST_FILE) {
+        throw new ApiError('invalid', 'The file is larger than 5 GB.', 'file')
+      }
+      setPart(0)
+      stop.current = new AbortController()
+      const { signal } = stop.current
+      await sendFile({ serviceId: source.id, storeId: store.id, file, progress: setPart, signal })
+    },
+    onSuccess: async () => {
+      await refresh('/backups')
+      close()
+    },
+  })
+  const percent = Math.floor(part * 100)
+  return (
+    <FormWindow
+      title={`Load a file for ${source.name}`}
+      action="Send file"
+      pending={send.isPending || warnings.length === 0}
+      error={send.error}
+      fields={['file', 'store_id']}
+      send={(form) => {
+        const file = form.get('file')
+        if (file instanceof File) send.mutate(file)
+      }}
+      close={close}
+    >
+      <Field
+        label="File"
+        name="file"
+        type="file"
+        required
+        disabled={send.isPending}
+        hint={fileHint(source.engine)}
+        error={send.error}
+      />
+      <StoreSelect stores={stores} value={store?.id} error={send.error} choose={setStoreId} />
+      <div aria-live="polite" className="flex flex-col gap-2 text-muted empty:hidden">
+        <Problem error={plan.error} />
+        {warnings.map((warning) => (
+          <p key={warning}>{warning}</p>
+        ))}
+      </div>
+      {send.isPending && (
+        <div className="flex flex-col gap-2">
+          <progress className="w-full accent-button" max={100} value={percent} aria-label="Sent" />
+          <p className="text-muted">
+            {percent < 100 ? `${percent}% sent. Closing this window stops it.` : 'Almost done…'}
+          </p>
+        </div>
+      )}
+    </FormWindow>
+  )
+}

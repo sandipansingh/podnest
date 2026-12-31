@@ -71,7 +71,7 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 | `sources` | service_id, kind (`github`, `git`, `image`, `upload`, `inline`), connection_id, repo, branch, tag_pattern, root_dir, watch_paths |
 | `domains` | service_id, host (unique among active ones), path, port, redirect_to, certificate_id, headers, access_rules, status |
 | `certificates` | team_id, name, chain, key_sealed, expires_at |
-| `env_vars` | scope_type (`team`, `project`, `environment`, `service`), scope_id, name, value_sealed, secret, build_time, connection_id and store_path (then the value is in a secret store, and each deploy reads it there). Unique per scope and name |
+| `env_vars` | scope_type (`team`, `project`, `environment`, `service`), scope_id, name, value_sealed, secret, build_time, connection_id and store_path (then the value is in a secret store, and each deploy reads it there), database_id and database_part (then it is a part of the address of a database, the service of the database and `url`, `host`, `port`, `username`, `password` or `name`). Unique per scope and name |
 | `volumes` **bin** | service_id, name, mount_path, kind (`volume`; `folder`: a folder of the server, whose path is the marker_id, with `:ro` if the app may only read it; `file`: a small file whose text is sealed in `settings`; `database`: an app has the folder of a SQLite database, whose service is the marker_id), marker_id |
 | `tags`, `service_tags` | team_id, name, color; service_id, tag_id |
 | `crons` | service_id or server_id, name, schedule, time_zone, command, run_if_missed, enabled, part (the service inside a Compose project), overlap, limit_minutes, next_at |
@@ -98,7 +98,7 @@ A service's `live_deploy_id` points to the deploy that visitors see.
 | `databases` | service_id (unique), engine, version, username, password_sealed, next_password_sealed (while a change runs), database_name, public_port, tls |
 | `backup_stores` | team_id, kind (`s3`, `sftp`, `webdav`, `local`), name, settings_sealed |
 | `backup_plans` | service_id or `platform`, store_id, schedule, time_zone, keep_count, keep_days, enabled |
-| `backups` | plan_id, service_id, store_id, state (`queued`, `running`, `done`, `failed`), size_bytes, checksum, location, reason (`schedule`, `manual`, `before_deploy`, `before_update`, `before_restore`), verified_at, verify_result, expires_at |
+| `backups` | plan_id, service_id, store_id, state (`queued`, `running`, `done`, `failed`), size_bytes, checksum, location, reason (`schedule`, `manual`, `before_deploy`, `before_update`, `before_restore`, `upload`), verified_at, verify_result, expires_at |
 
 ## Servers and connections
 

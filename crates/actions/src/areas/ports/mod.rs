@@ -29,8 +29,12 @@ use utoipa::ToSchema;
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
-        backups::refuse_while_going_back, deploys::restart_later, gate, moves::is_moving,
-        services::Found, site_rules,
+        backups::refuse_while_going_back,
+        deploys::restart_later,
+        gate,
+        moves::is_moving,
+        services::{Found, Reach, copies},
+        site_rules,
     },
     instance_team, register_action,
 };
@@ -256,6 +260,12 @@ impl SetPorts {
             }
         }
         if !ports.is_empty() {
+            if copies(&app.service.settings.0) > 1 {
+                return Err(Error::conflict(
+                    "This app has several copies, and only one program can have a port. Set it to \
+                     one copy in its settings first.",
+                ));
+            }
             // A preview can hold a stranger's code.
             if app.place.environment.kind == EnvironmentKind::Preview {
                 return Err(Error::conflict("A preview cannot have ports of the server."));
@@ -309,6 +319,13 @@ impl Action for SetPorts {
             let id = &app.service.id;
             let rules = site_rules::read(&**tx, id).await?;
             let guarded = gate::is_on(&**tx, id).await? || rules != site_rules::Shown::default();
+            if Reach::of(&app.service) != Reach::Public {
+                warnings.push(
+                    "This app is set so that visitors cannot open it. Its ports are still open to \
+                     everyone."
+                        .to_owned(),
+                );
+            }
             if guarded {
                 warnings.push(
                     "The login page, the password and the IP rules of its website do not guard these \

@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
-import type { EditSiteRules, Project, Service, SiteRules as Rules } from '../../api/schema'
+import type { Project, Service } from '../../api/schema'
 import { Button, Field, Load, Problem } from '../../ui'
-import { Confirm, offerUndo } from '../../ui/changes'
+import { Confirm } from '../../ui/changes'
 import { focus, Select, TextArea } from '../../ui/fields'
-import { useRefresh } from '../projects/data'
 import { Certificates } from './Certificates'
-import { read, Section } from './parts'
+import { Redirects } from './Redirects'
+import { type Part, read, Section, useSave } from './parts'
 import { headersOf, linesOf, textOf } from './rules'
 import { nounOf } from '../projects/noun'
 
@@ -35,6 +35,7 @@ export default function SiteRules({ app, project }: { app: Service; project: Pro
               <Maintenance {...part} />
               <Password key={`password ${saved(rules.login)}`} {...part} />
               <Addresses key={`ips ${saved([rules.allow_ips, rules.block_ips])}`} {...part} />
+              <Redirects key={`redirects ${saved(rules.redirects)}`} {...part} />
               <Headers key={`headers ${saved(rules.headers)}`} {...part} />
               <Pages key={`pages ${saved(rules.pages)}`} {...part} />
             </>
@@ -44,23 +45,6 @@ export default function SiteRules({ app, project }: { app: Service; project: Pro
       <Certificates app={app} project={project} />
     </div>
   )
-}
-
-type Part = { app: Service; rules: Rules; mayEdit: boolean }
-
-function useSave(app: Service, done?: () => void) {
-  const refresh = useRefresh()
-  // `gcTime` forgets the password as soon as the page is closed.
-  const save = api.useMutation('patch', '/services/{id}/site-rules', {
-    gcTime: 0,
-    onSuccess: async (answer) => {
-      done?.()
-      offerUndo('Saved. It takes a few seconds until visitors notice.', answer)
-      await refresh()
-    },
-  })
-  const send = (body: EditSiteRules) => save.mutate({ params: { path: { id: app.id } }, body })
-  return { send, error: save.error, pending: save.isPending, reset: save.reset }
 }
 
 function Maintenance({ app, rules, mayEdit }: Part) {

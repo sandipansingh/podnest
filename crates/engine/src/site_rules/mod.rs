@@ -5,7 +5,7 @@
 
 pub(crate) mod certificates;
 
-use podnest_actions::areas::site_rules::{MAINTENANCE, Rules, SERVER_ERRORS};
+use podnest_actions::areas::site_rules::{MAINTENANCE, Redirect, Rules, SERVER_ERRORS};
 use serde_json::{Value, json};
 
 use crate::routes::{StaticPage, literal, not_in_a_cdn, static_page};
@@ -112,6 +112,61 @@ fn starts_with(text: &str) -> String {
                 class(&LETTERS[first..first + (1 << open)])
             };
         }
+    }
+    pattern
+}
+
+/// Leads the visitors of some paths to other places. The first that fits answers.
+pub(crate) fn redirects(rules: &Rules) -> Option<Value> {
+    let routes: Vec<_> = rules.redirects.iter().map(redirect).collect();
+    (!routes.is_empty()).then(|| json!({ "handler": "subroute", "routes": routes }))
+}
+
+/// It reads the address as the visitor sent it. In Caddy's own form of the path, a `%2F` or `%3F`
+/// in the rest would become a sign with a meaning.
+fn redirect(redirect: &Redirect) -> Value {
+    let Redirect { from, to, permanent } = redirect;
+    // Slashes at the start of the rest are left out. Behind a `/` they would name another site.
+    let (start, rest) = match from.strip_suffix("/*") {
+        Some(start) => (start, r"(?:/[/\\]*([^?]*))?"),
+        None => (from.trim_end_matches('/'), "/?()"),
+    };
+    let pattern = format!(r"^{}{rest}(\?.*)?$", exactly(start));
+
+    let (before, part) = match to.split_once('#') {
+        Some((before, part)) => (before, format!("#{part}")),
+        None => (to.as_str(), String::new()),
+    };
+    let query = if before.contains('?') { "" } else { "{http.regexp.to.2}" };
+    let before = match before.strip_suffix("/*") {
+        Some(before) => format!("{}/{{http.regexp.to.1}}", literal(before)),
+        None => literal(before),
+    };
+    json!({
+        "match": [{ "vars_regexp": { "{http.request.uri}": { "name": "to", "pattern": pattern } } }],
+        "handle": [{
+            "handler": "static_response",
+            // Both keep the method, so a form does not lose what a person wrote.
+            "status_code": if *permanent { 308 } else { 307 },
+            "headers": { "Location": [format!("{before}{query}{}", literal(&part))] }
+        }],
+        "terminal": true
+    })
+}
+
+/// A pattern for this path. Other programs may write an `%C3` in small letters.
+fn exactly(path: &str) -> String {
+    let mut pattern = String::new();
+    let mut escape = 0;
+    for letter in path.chars() {
+        escape = if letter == '%' { 3 } else { escape };
+        if escape > 0 && letter.is_ascii_alphabetic() {
+            pattern += &format!("(?i:{letter})");
+        } else {
+            pattern.extend((!letter.is_ascii_alphanumeric()).then_some('\\'));
+            pattern.push(letter);
+        }
+        escape = u8::saturating_sub(escape, 1);
     }
     pattern
 }

@@ -43,3 +43,9 @@ test('a value moves into a secret store and back', () => {
   // Here an empty value is not "keep it", because nothing was typed before.
   expect(changeOf(kept, { value: '', build_time: true })).toEqual({ value: '' })
 })
+
+test('a typed value takes the place of a database', () => {
+  const database = { database_id: 'svc_1', part: 'host' as const }
+  const kept = { ...item('A', 'service'), database, value: null, secret: false }
+  expect(changeOf(kept, { value: '', build_time: true })).toEqual({ value: '' })
+})

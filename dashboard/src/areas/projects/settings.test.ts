@@ -54,6 +54,17 @@ test('nothing changed', () => {
   expect(editOf(app, form)).toBeUndefined()
 })
 
+test('the number of copies is sent only if a person changed it', () => {
+  // The app was saved before copies existed.
+  expect(editOf(app, { ...form, copies: '1' })).toBeUndefined()
+  expect(editOf(app, { ...form, copies: '3' })).toEqual({ settings: { copies: 3 } })
+  const three = { ...app, settings: { ...(app.settings as object), copies: 3 } }
+  expect(editOf(three, { ...form, copies: '3' })).toBeUndefined()
+  expect(editOf(three, { ...form, copies: '1' })).toEqual({ settings: { copies: 1 } })
+  // A form without the field leaves it.
+  expect(editOf(three, form)).toBeUndefined()
+})
+
 test('only what changed is sent', () => {
   expect(editOf(app, { ...form, port: '3000', cpu_milli: '0.5' })).toEqual({
     settings: { port: 3000, cpu_milli: 500 },
@@ -214,4 +225,11 @@ test('private base images come from one field for each connection', () => {
   expect(editOf(saved, { ...form, 'base_images:con_2': '' })).toEqual({
     settings: { base_images: [] },
   })
+})
+
+test('who can open an app stays as it is without its field', () => {
+  const saved = { ...app, settings: { ...(app.settings as object), reach: 'private' } }
+  expect(editOf(saved, form)).toBeUndefined()
+  expect(editOf(saved, { ...form, reach: 'public' })).toEqual({ settings: { reach: 'public' } })
+  expect(editOf(saved, { ...form, reach: 'private' })).toBeUndefined()
 })

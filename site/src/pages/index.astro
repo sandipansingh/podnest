@@ -57,14 +57,16 @@ const engines = ['PostgreSQL', 'MySQL', 'MariaDB', 'MongoDB', 'Redis', 'Valkey',
 const copies: [string, string, boolean, string][] = [['orders', '387 MB', true, 'green'], ['customers', '1.2 GB', true, 'blue'], ['blog', '41 MB', false, 'yellow']];
 
 // Who may do what. The last column is for the visitor to try.
-const rights: [string, boolean, boolean, boolean][] = [
-  ['See projects and logs', true, true, true],
-  ['Deploy and go back', true, true, true],
-  ['Restart apps', true, true, false],
-  ['Read secret values', true, false, false],
-  ['Change domains', true, false, false],
-  ['Delete projects', true, false, false],
+const rights: [string, string, boolean, boolean, boolean][] = [
+  ['See projects and logs', 'scroll-text', true, true, true],
+  ['Deploy and go back', 'rocket', true, true, true],
+  ['Restart apps', 'rotate-cw', true, true, false],
+  ['Read secret values', 'key-round', true, false, false],
+  ['Change domains', 'globe', true, false, false],
+  ['Delete projects', 'trash-2', true, false, false],
 ];
+// Everybody behind these doors is somebody else: neighbours never share a color or a shape.
+const guest = (row: number, column: number) => ({ color: colors[(row * 3 + column * 2) % colors.length], w: [44, 56, 38, 50, 62][(row * 2 + column) % 5], h: [84, 70, 92, 76][(row + column * 3) % 4] });
 
 const security = [
   ['Company login', 'SAML, OIDC and SCIM. Users come and go with your directory.'],
@@ -87,7 +89,7 @@ const screens = [
 const faq = [
   ['Is Podnest really free?', 'Yes. There is no paid edition, no license key and no telemetry. Company login, SCIM, own roles and the full history are included. The code is under the Apache 2.0 license.'],
   ['Can I install it now?', RELEASED ? 'Yes. The install guide in the docs takes you through it.' : INSTALLS ? `Yes, as an early preview. Use a fresh server with Ubuntu 22.04, Ubuntu 24.04 or Debian 12, and keep nothing important on it yet. The public beta is planned for ${BETA}.` : `Not yet. There is nothing to install yet. The public beta is planned for ${BETA}. The code is already on GitHub, and you can run it on your own computer to look around.`],
-  ['What do I need?', 'A Linux server with Docker support, such as a small cloud server. Podnest is written in Rust. Its own parts needed about 138 MB of memory together after some use, measured on an Intel server and not counting Docker.'],
+  ['What do I need?', 'A Linux server with Docker support, such as a small cloud server. Podnest is written in Rust. Its own parts needed about 140 MB of memory together after some use, measured on an Intel server and not counting Docker.'],
   ['Do my sites stay up when Podnest is updated?', 'They are meant to. Your apps run in their own containers and do not need the dashboard to answer visitors.'],
   ['Which apps can I run?', 'Anything that runs in a container. Common frameworks are built without a Dockerfile, and one-click services need no code at all.'],
   ['Can I move from Dokploy or Coolify?', 'Yes. Podnest reads an export from Dokploy, or connects to Coolify, and shows you what it will bring over before it does.'],
@@ -146,8 +148,8 @@ const faq = [
   <section class="room" id="agents">
     <div class="wrap question" data-ask="wait" data-mood="look">
       <div>
-        <p class="kicker">Claude asks. You are the one who answers.</p>
-        <h2 class="title" aria-live="polite" data-ask-text>“Production is live. May I delete <u>staging</u>, with 3 apps and 1 database?”</h2>
+        <p class="kicker">Your AI agent asks. You are the one who answers.</p>
+        <h2 class="title" aria-live="polite" data-ask-text>“Production is live. May I delete <span class="keep"><mark>staging</mark>,</span> with 3 apps and 1 database?”</h2>
         <div class="answers"><button type="button" class="reply yes" data-yes>Yes, delete it</button><button type="button" class="reply" data-no>No, keep it</button><button type="button" class="reply yes" data-undo hidden>Take it back</button></div>
         <p class="under">Any app that speaks <a href="/features/ai/">MCP</a> can deploy and read logs with a key of its own. What is risky waits for a person, and the history says what the AI changed. Podnest hides secret values in the logs.</p>
       </div>
@@ -187,7 +189,7 @@ const faq = [
 
   <section class="room" id="code">
     <div class="wrap" data-tabs>
-      <h2 class="title said" data-in>Say it with <span role="tablist" aria-label="Tools">{tools.map((tool, i) => <><span class="keep"><button type="button" role="tab" id={`tool-${i}`} aria-controls={`tool-panel-${i}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1}>{tool.name}</button>{i < tools.length - 2 ? ',' : i === tools.length - 1 ? '.' : ''}</span>{i === tools.length - 2 ? ' or ' : ' '}</>)}</span> The dashboard has no secret doors.</h2>
+      <h2 class="title said" data-in>Say it with <span role="tablist" aria-label="Tools">{tools.map((tool, i) => <><span class="keep"><button type="button" role="tab" id={`tool-${i}`} aria-controls={`tool-panel-${i}`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1}>{tool.name}</button>{i !== tools.length - 2 && <i>{i === tools.length - 1 ? '.' : ','}</i>}</span>{i === tools.length - 2 ? ' or ' : ' '}</>)}</span> The dashboard has no secret doors.</h2>
       {tools.map((tool, i) => (
         <div class="sheet" role="tabpanel" id={`tool-panel-${i}`} aria-labelledby={`tool-${i}`} hidden={i !== 0}>
           <div><p>{tool.about}</p><p class="sheet-run"><span>then</span><code>{tool.run}</code></p></div>
@@ -203,7 +205,7 @@ const faq = [
       <div class="cut" data-in>
         <table data-role>
           <thead><tr><th scope="col"><span class="sr">Right</span></th><th scope="col">Admin</th><th scope="col">Member</th><th scope="col">Yours</th></tr></thead>
-          <tbody>{rights.map(([name, admin, member, own]) => <tr><th scope="row">{name}</th>{[admin, member].map((may, i) => <td><Bay class={may ? '' : 'shut'} color={['blue', 'yellow'][i]} /><span class="sr">{may ? 'Yes' : 'No'}</span></td>)}<td><Bay as="button" type="button" class={own ? '' : 'shut'} color="green" aria-pressed={own ? 'true' : 'false'} aria-label={name} /></td></tr>)}</tbody>
+          <tbody>{rights.map(([name, icon, admin, member, own], row) => <tr><th scope="row">{name}</th>{[admin, member].map((may, i) => <td><Bay class={may ? '' : 'shut'} {...guest(row, i)} mark={icon} /><span class="sr">{may ? 'Yes' : 'No'}</span></td>)}<td><Bay as="button" type="button" class={own ? '' : 'shut'} {...guest(row, 2)} mark={icon} aria-pressed={own ? 'true' : 'false'} aria-label={name} /></td></tr>)}</tbody>
         </table>
         <div>
           <p class="cut-says">Open and close the doors under “Yours”. <span data-role-says>This role has 2 of 6 rights.</span> Give it for the whole team, or for one project only.</p>
@@ -237,8 +239,9 @@ const faq = [
     <div class="wrap last-in">
       <h2 class="title words" data-fall>There is a free place for your app.</h2>
       <div><p>{INSTALLS ? 'One command on a fresh server, and you are ready for the first deploy.' : `The public beta comes on ${BETA}. Follow the repository to hear about it first.`}</p>
-      <a class="btn solid" href={INSTALLS ? '/docs/get-started/install/' : REPO}>{INSTALLS ? 'Install Podnest' : 'Follow on GitHub'}<Go /></a></div>
+      <a class="btn solid" href={INSTALLS ? '/docs/get-started/install/' : REPO}>{INSTALLS ? 'Install Podnest' : 'Follow on GitHub'}<Go /></a>
+      {INSTALLS && <div class="command"><code>{INSTALL}</code><button type="button" data-copy={INSTALL} aria-label="Copy the command"><CopyIcon /></button></div>}</div>
     </div>
-    <Crowd of="Podnest" count={11} />
+    <Crowd of="Podnest" count={11} free={5} />
   </section>
 </Site>

@@ -3,7 +3,9 @@ use podnest_db::{
     Db,
     entities::*,
     kinds::{ScopeType, ServerKind},
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    },
     testing::both,
 };
 use serde_json::{Value, json};
@@ -12,6 +14,7 @@ use super::*;
 use crate::{
     Actor, ActorKind, Outcome,
     areas::{
+        deploys::hidden_of_service,
         projects::CreateProject,
         teams::limits::{Amounts, CreateLimit},
     },
@@ -386,6 +389,50 @@ async fn no_password_is_in_a_record() {
         let text = format!("{records:?}{jobs:?}");
         assert!(text.contains("databases.set_password"));
         assert!(!text.contains("hunter2") && !text.contains(&first));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_password_is_hidden_in_a_log_however_the_database_writes_it() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let first = shop.password(&shop.rows().await.1);
+        let next = r"it's a\pass";
+        shop.run(SetPassword::new(&shop.id, Some(Secret::from(next))).unwrap()).await;
+        let hidden = hidden_of_service(&shop.cx, &shop.id).await.unwrap();
+        // The last one is the SHA-256 of the password.
+        for form in [
+            &*first,
+            next,
+            r"it''s a\pass",
+            r"it\'s a\\pass",
+            "postgres://app:it%27s%20a%5Cpass@db/app",
+            "9363299920f9fc9de4550cfb9178eed8283242739f799b2926266705f750640b",
+        ] {
+            let shown = hidden.hide(&format!("STATEMENT:  ALTER ROLE app PASSWORD '{form}'"));
+            assert!(!shown.contains("pass@") && !shown.contains(form), "{shown}");
+            assert!(shown.starts_with("STATEMENT:  ALTER ROLE app PASSWORD '"), "{shown}");
+        }
+
+        // This kind has a token in place of the password.
+        let new = NewDatabase {
+            environment_id: shop.environment.clone(),
+            server_id: "srv_1".into(),
+            name: "Edge".into(),
+            engine: "libsql".into(),
+            ..Default::default()
+        };
+        let (made, _) = shop.run(CreateDatabase::new(new).unwrap()).await;
+        let row = databases::Entity::find().filter(databases::Column::ServiceId.eq(&made.id));
+        let row = row.one(shop.cx.db.read()).await.unwrap().unwrap();
+        let password = Secret::from(shop.password(&row));
+        let url = url_to_show(shop.cx.db.read(), &made.id, &password, true).await.unwrap();
+        let url = url.unwrap();
+        let token = url.expose().split_once("authToken=").unwrap().1;
+        assert!(token.len() > 20);
+        let hidden = hidden_of_service(&shop.cx, &made.id).await.unwrap();
+        assert_eq!(hidden.hide(&format!("Bearer {token}")), "Bearer ***");
     })
     .await;
 }

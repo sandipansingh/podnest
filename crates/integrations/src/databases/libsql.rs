@@ -211,6 +211,10 @@ impl DatabaseEngine for LibSql {
         request(DUMP, db)
     }
 
+    fn dump_ending(&self) -> &'static str {
+        "sql"
+    }
+
     fn restore(&self, _: &DbSpec) -> ContainerCommand {
         ContainerCommand::new(script(RESTORE, &[REQUEST]))
     }

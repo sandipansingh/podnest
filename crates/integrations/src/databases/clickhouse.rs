@@ -352,6 +352,10 @@ impl DatabaseEngine for ClickHouse {
         script(DUMP, db)
     }
 
+    fn dump_ending(&self) -> &'static str {
+        "zip"
+    }
+
     fn restore(&self, db: &DbSpec) -> ContainerCommand {
         script(RESTORE, db)
     }

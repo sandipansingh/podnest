@@ -2,6 +2,7 @@
 
 use std::{path::Path, process::Command, sync::Arc, time::Duration};
 
+use futures_util::StreamExt;
 use podnest_actions::areas::databases::password_place;
 use podnest_core::{
     Config, ContainerCommand, ContainerSpec, Error, Result as Answer, Secret, SecretBox, new_id,
@@ -1067,6 +1068,14 @@ async fn whole_life(sample: &'static Sample) {
         assert!(!events.contains(secret), "a secret is in Docker's events");
         let shown = programs.iter().find(|args| args.contains(secret));
         assert_eq!(shown, None, "a secret is in the arguments of a program");
+    }
+
+    let lines = shop.host.logs(&shop.name, 0, false).await.unwrap();
+    let lines: Vec<_> = lines.map(|line| line.unwrap().text).collect().await;
+    assert!(!lines.is_empty());
+    for secret in &secrets {
+        let shown = lines.iter().find(|line| line.contains(secret));
+        assert_eq!(shown, None, "a secret is in the database's log");
     }
 
     let socket = folder.path().join("engine.sock");

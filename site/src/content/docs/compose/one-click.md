@@ -23,7 +23,7 @@ Podnest makes the passwords and shows them once. Save them then.
 
 If a service needs an image that needs a login, [save the login](/docs/apps/private-images/#save-the-login)
 first. Choose the registries when you install, or later under the service's **Settings**. The next
-version that starts uses a new choice. This is experimental and newer than 0.1.5-preview.2.
+version that starts uses a new choice. This is experimental, from version 0.1.5-preview.3.
 
 **Everyone who can update the service or change its env vars can use every image that the login can
 read.**

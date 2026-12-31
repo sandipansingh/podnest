@@ -1,7 +1,11 @@
 use std::collections::BTreeMap;
 
 use podnest_core::{Error, Result};
-use podnest_db::{WriteTx, kinds::ConnectionKind};
+use podnest_db::{
+    WriteTx,
+    entities::{deploys, services},
+    kinds::{ConnectionKind, ServiceKind},
+};
 use podnest_integrations::registries::registry_of;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -17,6 +21,7 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct AppSettings {
+    pub reach: Reach,
     pub build: BuildMethod,
     pub build_on: BuildPlace,
     /// The private images that the app's Dockerfile may use. A build gets no others from their
@@ -37,6 +42,9 @@ pub struct AppSettings {
     pub memory_mb: u64,
     /// 1000 is one processor core. Empty means no limit.
     pub cpu_milli: Option<u64>,
+    /// How many copies of the app run on each of its servers, 1 to 10. Visitors are shared between
+    /// them, and each may use the whole `memory_mb` and `cpu_milli`. Not for an app with volumes.
+    pub copies: u16,
     /// Saves a copy of the app's database before each new version starts. If that fails, the new
     /// version does not start.
     pub save_database: bool,
@@ -52,6 +60,49 @@ pub struct AppSettings {
 
 fn is_usual(options: &DockerOptions) -> bool {
     *options == DockerOptions::default()
+}
+
+/// Who can open an app.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Reach {
+    /// Everyone, at its addresses.
+    #[default]
+    Public,
+    /// Only the other apps in its environment. It has no address on the internet.
+    Private,
+    /// Nobody, because it opens no port, such as a worker, a queue reader or a chat bot. A new
+    /// version goes live when it keeps running.
+    Nobody,
+}
+
+impl Reach {
+    /// What a person wants for a service now. This decides whether visitors get in, so a value that
+    /// cannot be read lets nobody in. Only apps have this setting.
+    pub fn of(service: &services::Model) -> Self {
+        match service.kind {
+            ServiceKind::App => Self::read(&service.settings.0),
+            _ => Self::Public,
+        }
+    }
+
+    /// What the settings of an app or of one of its deploys say.
+    pub fn read(settings: &Value) -> Self {
+        match &settings["reach"] {
+            Value::Null => Self::Public,
+            reach => Self::deserialize(reach).unwrap_or(Self::Nobody),
+        }
+    }
+
+    /// Whether visitors may be sent to a version of an app. What the app is set to now counts, also
+    /// for older versions. One that was made without a port has nothing to answer with.
+    pub fn lets_visitors_in(service: &services::Model, deploy: &deploys::Model) -> bool {
+        Self::of(service) == Self::Public && !Self::opens_no_port(deploy)
+    }
+
+    pub fn opens_no_port(deploy: &deploys::Model) -> bool {
+        Self::read(&deploy.settings.0) == Self::Nobody
+    }
 }
 
 /// A private image that a Dockerfile starts from or copies from.
@@ -78,6 +129,8 @@ pub enum BuildPlace {
 
 /// Every answer with the app holds it, and every deploy keeps a copy.
 const LONGEST_PATCH: usize = 64 * 1024;
+/// Of an app on each of its servers.
+pub const MOST_COPIES: u16 = 10;
 const MOST_BASE_IMAGES: usize = 20;
 
 /// How the code becomes an image.
@@ -112,6 +165,7 @@ impl BuildMethod {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            reach: Reach::Public,
             build: BuildMethod::Auto,
             build_on: BuildPlace::Server,
             base_images: Vec::new(),
@@ -123,6 +177,7 @@ impl Default for AppSettings {
             health_timeout_seconds: 60,
             memory_mb: 512,
             cpu_milli: None,
+            copies: 1,
             save_database: false,
             docker: Box::default(),
             undo_on_errors: false,
@@ -164,6 +219,9 @@ impl AppSettings {
         if self.cpu_milli.is_some_and(|cpu| !(10..=1_024_000).contains(&cpu)) {
             return Err(wrong("cpu_milli", "It must be between 10 and 1024000."));
         }
+        if !(1..=MOST_COPIES).contains(&self.copies) {
+            return Err(wrong("copies", &format!("It must be between 1 and {MOST_COPIES}.")));
+        }
         self.docker.check(self.memory_mb)?;
         if self.start_command.as_deref().is_some_and(|command| command.trim().is_empty()) {
             return Err(wrong("start_command", "It is empty. Remove it to use the default."));
@@ -176,6 +234,12 @@ impl AppSettings {
         }
         if self.patch.as_ref().is_some_and(|patch| patch.len() > LONGEST_PATCH) {
             return Err(wrong("patch", "It may have at most 64 KB."));
+        }
+        if self.reach == Reach::Nobody && matches!(self.build, BuildMethod::Static { .. }) {
+            return Err(wrong(
+                "reach",
+                "A folder of finished files is a website, so it needs visitors.",
+            ));
         }
         BaseImage::check(&self.base_images)?;
         if let BuildMethod::Dockerfile { path } | BuildMethod::Static { dir: path } = &self.build {
@@ -239,6 +303,12 @@ impl BaseImage {
             |base: &Self| ("connections.read".to_owned(), target_of(team_id, &base.connection_id));
         new.map(need).collect()
     }
+}
+
+/// How many copies saved settings ask for, on each server of the app.
+pub fn copies(settings: &Value) -> u16 {
+    let copies = settings["copies"].as_u64().and_then(|copies| copies.try_into().ok());
+    copies.unwrap_or(1).clamp(1, MOST_COPIES)
 }
 
 fn wrong(name: &str, why: &str) -> Error {

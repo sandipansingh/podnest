@@ -12,12 +12,12 @@ use podnest_integrations::{Label, Provider, providers};
 
 use super::*;
 
-const EXAMPLE_USER: &str = "SomeUser";
-const EXAMPLE_DATABASE: &str = "SomeDatabase";
+pub(super) const EXAMPLE_USER: &str = "SomeUser";
+pub(super) const EXAMPLE_DATABASE: &str = "SomeDatabase";
 const EXAMPLE_PASSWORD: &str = "PASSWORD";
 
 /// A database that is only used to see what a kind makes of it.
-fn example(version: &str) -> DbSpec {
+pub(super) fn example(version: &str) -> DbSpec {
     DbSpec {
         name: "db".into(),
         environment_id: "env".into(),

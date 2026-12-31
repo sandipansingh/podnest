@@ -203,6 +203,10 @@ impl DatabaseEngine for Dragonfly {
         as_its_user(DUMP, db)
     }
 
+    fn dump_ending(&self) -> &'static str {
+        "rdb"
+    }
+
     fn restore(&self, db: &DbSpec) -> ContainerCommand {
         as_its_user(RESTORE, db)
     }

@@ -1,4 +1,4 @@
-//! Receives the files of an app from a computer, for `podnest up`.
+//! Receives the files of an app from a computer, for `podnest up` and the dashboard.
 
 use std::{
     collections::HashMap,
@@ -43,10 +43,34 @@ static ROOM: Semaphore = Semaphore::const_new(4);
 const ROOM_OF_A_TEAM: usize = 2;
 /// Uploads of a team that wait for a person's approval. Each one keeps its files until then.
 const WAITING_OF_A_TEAM: u64 = 5;
-/// How long an upload may take. The largest one needs 300 KB a second.
-const LONGEST: Duration = Duration::from_secs(30 * 60);
+/// The files of an app.
+const FILES: Expected = Expected {
+    field: "source",
+    most: LARGEST_UPLOAD,
+    // The largest one needs 300 KB a second.
+    longest: Duration::from_secs(30 * 60),
+};
 /// How long the sender may be silent.
 const SILENCE: Duration = Duration::from_secs(60);
+
+/// What is known about an upload before it comes.
+pub(in crate::routes) struct Expected {
+    /// The one that an error names.
+    pub field: &'static str,
+    pub most: u64,
+    pub longest: Duration,
+}
+
+impl Expected {
+    pub fn check(&self, size: Option<u64>) -> Result<()> {
+        let most = self.most / 1024 / 1024;
+        if size.is_some_and(|size| size > self.most) {
+            let message = format!("The upload is too big. It may have up to {most} MB.");
+            return Err(Error::invalid(self.field, message));
+        }
+        Ok(())
+    }
+}
 
 /// Deploy files from a computer
 ///
@@ -77,11 +101,8 @@ pub async fn upload(
         Ok(change) if plan.plan => return Ok(ChangeAnswer::Preview(change)),
         Ok(_) => {}
     }
-    let size = headers.get(header::CONTENT_LENGTH);
-    let size = size.and_then(|size| size.to_str().ok()?.parse::<u64>().ok());
-    if size.is_some_and(|size| size > LARGEST_UPLOAD) {
-        return Err(too_big().into());
-    }
+    let size = told_size(&headers);
+    FILES.check(size)?;
     let busy = || Error::conflict("Other uploads are running. Please try again in a moment.");
     let _room = ROOM.try_acquire().map_err(|_| busy())?;
     let db = state.cx.db.read();
@@ -100,7 +121,12 @@ pub async fn upload(
     }
 
     let file = upload_file(&state.config.data_dir, &id, action.id());
-    (action.size_bytes, action.sha256) = receive(body, size.unwrap_or(0), &file).await?;
+    let received = receive(body, size.unwrap_or(0), &file, &FILES).await?;
+    (action.size_bytes, action.sha256) = (received.size, received.sha256);
+    if !received.start.starts_with(&[0x1f, 0x8b]) {
+        fs::remove_file(&file).await.ok();
+        return Err(Error::invalid("source", "The files must be sent as a gzipped tar.").into());
+    }
     let answer = caller.change(&state, PlanOnly::default(), action).await;
     if answer.is_err() {
         fs::remove_file(&file).await.ok();
@@ -108,9 +134,9 @@ pub async fn upload(
     answer
 }
 
-fn too_big() -> Error {
-    let most = LARGEST_UPLOAD / 1024 / 1024;
-    Error::invalid("source", format!("The upload is too big. It may have up to {most} MB."))
+/// The size that the sender told.
+pub(in crate::routes) fn told_size(headers: &HeaderMap) -> Option<u64> {
+    headers.get(header::CONTENT_LENGTH)?.to_str().ok()?.parse().ok()
 }
 
 /// Whether this many bytes more leave enough of the disk free.
@@ -125,10 +151,10 @@ fn check_room(folder: &FilePath, more: u64) -> Result<()> {
 static UPLOADING: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(Mutex::default);
 
 /// One of the uploads that a team may send at the same time.
-struct TeamPlace(String);
+pub(in crate::routes) struct TeamPlace(String);
 
 impl TeamPlace {
-    fn take(team_id: &str) -> Option<Self> {
+    pub fn take(team_id: &str) -> Option<Self> {
         let mut all = UPLOADING.lock().unwrap_or_else(PoisonError::into_inner);
         let count = all.entry(team_id.to_owned()).or_default();
         if *count >= ROOM_OF_A_TEAM {
@@ -160,8 +186,21 @@ impl Drop for Unfinished {
     }
 }
 
-/// Saves the body, and returns its size and SHA-256. `said` is the size that the sender told.
-async fn receive(body: Body, said: u64, file: &FilePath) -> Result<(u64, String)> {
+/// What was saved.
+pub(in crate::routes) struct Received {
+    pub size: u64,
+    pub sha256: String,
+    /// The first bytes, which tell what it is.
+    pub start: Vec<u8>,
+}
+
+/// Saves the body. `said` is the size that the sender told.
+pub(in crate::routes) async fn receive(
+    body: Body,
+    said: u64,
+    file: &FilePath,
+    expected: &Expected,
+) -> Result<Received> {
     let folder = file.parent().unwrap_or(file);
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
     check_room(folder, said)?;
@@ -170,19 +209,18 @@ async fn receive(body: Body, said: u64, file: &FilePath) -> Result<(u64, String)
     options.write(true).create_new(true).mode(0o600);
     let mut to = fs::File::from_std(options.open(&part.0)?);
 
-    let broke_off = || Error::invalid("source", "The upload broke off. Please send it again.");
+    let broke_off =
+        || Error::invalid(expected.field, "The upload broke off. Please send it again.");
     let (mut size, mut hash, mut start) = (0, Sha256::new(), Vec::new());
     let mut chunks = body.into_data_stream();
-    let (end, mut looked) = (Instant::now() + LONGEST, 0);
+    let (end, mut looked) = (Instant::now() + expected.longest, 0);
     while let Some(chunk) = timeout(SILENCE, chunks.next()).await.map_err(|_| broke_off())? {
         if Instant::now() > end {
-            return Err(Error::invalid("source", "The upload took too long."));
+            return Err(Error::invalid(expected.field, "The upload took too long."));
         }
         let chunk = chunk.map_err(|_| broke_off())?;
         size += chunk.len() as u64;
-        if size > LARGEST_UPLOAD {
-            return Err(too_big());
-        }
+        expected.check(Some(size))?;
         // Others fill the disk as well.
         if size - looked > 8 * 1024 * 1024 {
             check_room(folder, 0)?;
@@ -194,13 +232,10 @@ async fn receive(body: Body, said: u64, file: &FilePath) -> Result<(u64, String)
         hash.update(&chunk);
         to.write_all(&chunk).await?;
     }
-    if !start.starts_with(&[0x1f, 0x8b]) {
-        return Err(Error::invalid("source", "The files must be sent as a gzipped tar."));
-    }
     to.sync_all().await?;
     fs::rename(&part.0, file).await.internal()?;
-    let hash = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
-    Ok((size, hash))
+    let sha256 = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(Received { size, sha256, start })
 }
 
 #[cfg(test)]

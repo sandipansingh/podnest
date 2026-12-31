@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 use super::{
     Backups, Source,
     restore::sentence,
-    verify::{check_disk, memory, name, no_room, note_errors, remove},
+    verify::{LOOK_AT_DISK_EVERY, check_disk, memory, name, no_room, note_errors, remove},
 };
 use crate::{
     databases::{Databases, Moving, OpenDatabase},
@@ -159,8 +159,8 @@ impl Backups<'_> {
         let cut_off = Arc::new(AtomicBool::new(false));
         let data = note_errors(old.dump().await?, cut_off.clone());
         tokio::select! {
-            loaded = new.load(data) => loaded?,
-            error = no_room(&*host) => return Err(error),
+            loaded = new.load_within(data, self.limits) => loaded.map_err(|failed| failed.error)?,
+            error = no_room(&*host, LOOK_AT_DISK_EVERY) => return Err(error),
         }
         if cut_off.load(Ordering::Relaxed) {
             return Err(Error::conflict("The old version did not give all its data."));

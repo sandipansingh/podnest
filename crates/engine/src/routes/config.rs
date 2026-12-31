@@ -83,7 +83,15 @@ pub(super) fn config(sites: &[Site], tls: &Tls, places: &Places) -> Result<Value
         }
         Tls::Public { .. } | Tls::Internal => {
             // Caddy would put its own way to HTTPS before the check.
-            let automatic = json!({ "disable_redirects": true });
+            let mut automatic = json!({ "disable_redirects": true });
+            // Let's Encrypt gives one for a star only to who can change the DNS, and Caddy cannot.
+            // It would try for ever.
+            let covered = |host: &str| places.certificates.iter().any(|own| own.facts.covers(host));
+            let stars = hosts.iter().filter(|host| host.starts_with("*.") && !covered(host));
+            let stars: Vec<_> = stars.collect();
+            if matches!(tls, Tls::Public { .. }) && !stars.is_empty() {
+                automatic["skip_certificates"] = json!(stars);
+            }
             servers["main"] =
                 json!({ "listen": [":443"], "automatic_https": automatic, "routes": routes });
             let mut plain =
@@ -284,6 +292,9 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
         handle.push(compress_files());
     }
     let maintenance = site_rules::maintenance(&site.rules);
+    if let (SiteTarget::App { .. } | SiteTarget::Page(_), None) = (&site.to, &maintenance) {
+        handle.extend(site_rules::redirects(&site.rules));
+    }
     handle.push(match &site.to {
         SiteTarget::App { environment_id, container, port } => {
             check_name(container)?;

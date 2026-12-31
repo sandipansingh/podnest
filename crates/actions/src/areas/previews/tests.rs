@@ -13,17 +13,20 @@ use crate::{
     Action, ActorKind, Outcome,
     areas::{
         connections::CreateConnection,
+        databases::{CreateDatabase, NewDatabase},
         deploys::{CreateDeploy, open_env},
-        env_vars::{CreateEnvVar, FromStore},
+        env_vars::{ConnectDatabase, CreateEnvVar, DatabasePart, FromStore},
         gate,
         git::Pushed,
         projects::CreateProject,
-        services::{ChangeService, CreateService, DeleteService, SourceSpec},
+        services::{ChangeService, CreateService, DeleteService, Reach, SourceSpec},
         site_rules::{self, ChangeSiteRules},
     },
     preview,
     testing::Team,
 };
+
+mod data;
 
 const ONE: &str = "1111111111111111111111111111111111111111";
 const TWO: &str = "2222222222222222222222222222222222222222";
@@ -197,11 +200,14 @@ async fn a_pull_request_gets_a_copy_that_follows_the_app() {
         shop.env(ScopeType::Service, &copy.id, "A", "preview").await;
         let mut change = ChangeService::new(&shop.app);
         change.settings.insert("memory_mb".into(), json!(256));
+        change.settings.insert("copies".into(), json!(3));
         shop.act(change).await;
         assert_eq!(shop.hear(&pull(TWO)).await, 1);
         let (again, _, copy) = shop.one().await;
         assert_eq!(again.id, row.id);
         assert_eq!(copy.settings.0["memory_mb"], 256);
+        // One is enough to look at.
+        assert_eq!(copy.settings.0["copies"], 1);
         assert_eq!(shop.waiting("git.push").await[0]["commit"], TWO);
         let deploy = shop.act(CreateDeploy::new(&copy.id, None)).await.id;
         let expected = pairs(&[("A", "preview"), ("B", "service"), ("C", "project")]);
@@ -232,6 +238,30 @@ async fn a_copy_reads_from_the_same_secret_store() {
         let deploy = deploys::Entity::find_by_id(deploy).one(shop.cx.db.read()).await.unwrap();
         let env = open_env(&shop.cx, &deploy.unwrap()).unwrap();
         assert_eq!(env["KEY"].store, Some(store));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_preview_does_not_get_the_database_of_its_app() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let original = Found::find(shop.cx.db.read(), &shop.app).await.unwrap();
+        let database = CreateDatabase::new(NewDatabase {
+            environment_id: original.place.environment.id,
+            server_id: crate::LOCAL_SERVER.into(),
+            name: "db".into(),
+            engine: "postgres".into(),
+            ..Default::default()
+        });
+        let database = shop.act(database.unwrap()).await.id;
+        let url = [("DATABASE_URL", DatabasePart::Url)];
+        shop.act(ConnectDatabase::new(&shop.app, database, url)).await;
+        shop.env(ScopeType::Service, &shop.app, "OWN", "value").await;
+        shop.hear(&pull(ONE)).await;
+        let copy = shop.one().await.2;
+        let deploy = shop.act(CreateDeploy::new(&copy.id, None)).await.id;
+        assert_eq!(shop.env_of(&deploy).await, pairs(&[("OWN", "value")]));
     })
     .await;
 }
@@ -567,6 +597,33 @@ async fn switching_on_the_login_gate_covers_open_previews() {
             shop.act(gate::SetLoginGate { service_id: shop.app.clone(), on }).await;
             assert!(gate::is_on(shop.cx.db.read(), &copy).await.unwrap());
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_that_closes_takes_its_open_previews_along() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.hear(&pull(ONE)).await;
+        let copy = async || Reach::of(&shop.one().await.2);
+        assert_eq!(copy().await, Reach::Public);
+        let memory = shop.one().await.2.settings.0["memory_mb"].clone();
+        let reach = async |value: &str| {
+            let mut change = ChangeService::new(&shop.app);
+            change.settings = [("reach".into(), json!(value))].into();
+            shop.act(change).await;
+        };
+        reach("private").await;
+        assert_eq!(copy().await, Reach::Private);
+        assert_eq!(shop.one().await.2.settings.0["memory_mb"], memory);
+        // It opens again with its next commit.
+        reach("public").await;
+        assert_eq!(copy().await, Reach::Private);
+        shop.hear(&pull(TWO)).await;
+        assert_eq!(copy().await, Reach::Public);
+        reach("nobody").await;
+        assert_eq!(copy().await, Reach::Nobody);
     })
     .await;
 }

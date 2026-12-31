@@ -30,7 +30,7 @@ use crate::{
         gate,
         projects::CreateProject,
         services::{CreateService, SourceSpec},
-        site_rules::ChangeSiteRules,
+        site_rules::{ChangeSiteRules, Redirect},
         teams::limits,
         volumes::CreateVolume,
     },
@@ -83,6 +83,7 @@ pub struct ShownRules {
     pub headers: BTreeMap<String, String>,
     /// How many bytes each page has. The page itself is among the hidden values.
     pub pages: BTreeMap<String, usize>,
+    pub redirects: Vec<Redirect>,
 }
 
 #[derive(Debug, Serialize)]
@@ -561,6 +562,12 @@ impl Walk<'_> {
                 ));
                 continue;
             }
+            // A star could cover an address of Podnest, which only the page for domains checks.
+            if let Err(error) = read_host("host", host) {
+                let reason = refusal(error)?;
+                item.notes.push(format!("Its address {shown} is not added. {reason}"));
+                continue;
+            }
             let mut create = CreateDomain::new(id, host);
             create.path.clone_from(path);
             create.port = domain.port.map(i64::from);
@@ -754,18 +761,20 @@ impl Walk<'_> {
         if *rules == FoundRules::default() {
             return Ok(());
         }
-        let FoundRules { pages, allow_ips, block_ips, headers } = rules.clone();
+        let FoundRules { pages, allow_ips, block_ips, headers, redirects } = rules.clone();
         let shown = ShownRules {
             allow_ips: allow_ips.clone(),
             block_ips: block_ips.clone(),
             headers: headers.clone(),
             pages: pages.iter().map(|(status, page)| (status.clone(), page.len())).collect(),
+            redirects: redirects.clone(),
         };
         let change = ChangeSiteRules {
             pages: Some(pages),
             allow_ips: Some(allow_ips),
             block_ips: Some(block_ips),
             headers: Some(headers),
+            redirects: Some(redirects),
             ..ChangeSiteRules::new(service_id)
         };
         if let Err(error) = change.preview(self.tx).await {
