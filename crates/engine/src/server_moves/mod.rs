@@ -4,6 +4,8 @@
 //! The old server goes on serving the app for a while, because an address needs time to lead
 //! somewhere else. That version stays as it is, also when the app is deployed again.
 
+use std::time::Duration;
+
 use podnest_actions::areas::{
     deploys::{RUNNING, open_env},
     moves::{HANDLER, Left, all_left, is_moving, left, save_left},
@@ -12,13 +14,14 @@ use podnest_actions::areas::{
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
-    entities::{deploys, servers, services},
+    entities::{deploys, servers, service_servers, services},
     kinds::DeployState,
     queue::{Job, JobKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
     },
 };
+use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -28,6 +31,8 @@ use crate::{
 };
 
 const HOUR_MS: i64 = 60 * 60 * 1000;
+/// The other moves wait for this one.
+const COPY_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
 inventory::submit! {
     Handler {
@@ -100,8 +105,11 @@ async fn copy(
         let gone = || Error::conflict("This version has no image any more. Deploy it again first.");
         let image = row.image.as_deref().ok_or_else(gone)?;
         log.say("Copying the image").await;
+        there.disk().await?.check_room_for_build()?;
         let here = engine.host(&found.service.server_id).await?;
-        there.load_image(here.save_image(image).await?).await?;
+        let copy = async { there.load_image(here.save_image(image).await?).await };
+        let slow = |_| Error::conflict("Copying the image took more than an hour.");
+        timeout(COPY_TIMEOUT, copy).await.map_err(slow)??;
     }
     // After a move back, it may still run there and have visitors.
     if !there.state(&row.id).await?.is_some_and(|state| state.running) {
@@ -220,6 +228,15 @@ async fn end(engine: &Engine, service_id: &str, old: &Left) -> Result<()> {
     if server.as_ref().is_some_and(|server| server.status == OFFLINE) {
         return Ok(());
     }
+    // After a move back, some of these versions are also where the app is now.
+    let service = services::Entity::find_by_id(service_id).one(db.read()).await?;
+    let kept = match service.filter(|service| service.server_id != old.server_id) {
+        Some(service) => {
+            let host = engine.host(&service.server_id).await?;
+            host.images(&format!("podnest-app/{service_id}")).await?
+        }
+        None => Vec::new(),
+    };
     // First the rows, so that no visitor is sent to a container that is about to go, and nobody can
     // go back to a version whose image is gone.
     let tx = db.begin_write().await?;
@@ -232,7 +249,10 @@ async fn end(engine: &Engine, service_id: &str, old: &Left) -> Result<()> {
     let rows = deploys::Entity::find().filter(deploys::Column::ServiceId.eq(service_id));
     let mine = |row: &deploys::Model| row.id == old.deploy_id || old.earlier.contains(&row.id);
     let rows: Vec<_> = rows.all(&*tx).await?.into_iter().filter(mine).collect();
-    for row in rows.iter().filter(|row| old.earlier.contains(&row.id)) {
+    let lost = |row: &&deploys::Model| {
+        old.earlier.contains(&row.id) && !kept.contains(&deploy::image_name(row))
+    };
+    for row in rows.iter().filter(lost) {
         let mut row = row.clone().into_active_model();
         row.image = Set(None);
         row.update(&*tx).await?;
@@ -273,18 +293,31 @@ pub(crate) async fn remove_lost(
     row: &deploys::Model,
     state: &ContainerState,
 ) -> Result<bool> {
+    // While one is moving, the answers below can come from before and after it. The next repair is
+    // soon enough.
+    let Ok(_moving) = engine.moving.try_lock() else { return Ok(false) };
     let db = engine.cx.db.read();
     let service = services::Entity::find_by_id(&row.service_id).one(db).await?;
     let here = service.is_none_or(|service| service.server_id == server_id);
-    let in_bin = Found::find_active(db, &row.service_id).await.is_err();
     if here || is_moving(db, &row.service_id).await? {
         return Ok(false);
     }
+    // An app can also run on several servers.
+    let copies = service_servers::Entity::find()
+        .filter(service_servers::Column::ServiceId.eq(&row.service_id))
+        .filter(service_servers::Column::ServerId.eq(server_id));
+    if copies.one(db).await?.is_some() {
+        return Ok(false);
+    }
     // It may have moved after the list of the live ones was made.
+    let in_bin = Found::find_active(db, &row.service_id).await.is_err();
     let stays = still_on(engine, server_id).await?;
     if !in_bin && stays.iter().any(|(_, deploy_id)| *deploy_id == row.id) {
         return Ok(false);
     }
     host.remove(&state.id).await?;
+    if !knows(engine, row, server_id).await? {
+        host.remove_image(&deploy::image_name(row)).await?;
+    }
     Ok(true)
 }
