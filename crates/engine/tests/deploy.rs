@@ -13,7 +13,7 @@ use podnest_db::{
 };
 use serde_json::json;
 use tokio::time::sleep;
-use world::{Registry, SITE, World, docker, git, run, runs};
+use world::{SITE, World, docker, git, registry::Registry, run, runs};
 
 #[test]
 fn a_good_app_goes_live() {
