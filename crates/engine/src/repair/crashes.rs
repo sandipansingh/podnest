@@ -14,7 +14,7 @@ use podnest_db::{
 use podnest_integrations::notifications::{Fact, Level};
 use tokio::{sync::mpsc, time::timeout};
 
-use super::{away, tell};
+use super::{away, may_build, tell};
 use crate::{Engine, build::output::BuildLog, sites::live, work::Every};
 
 const RULE: &str = "app.crashing";
@@ -79,11 +79,14 @@ impl Seen {
     }
 }
 
-/// Looks once at every live app.
+/// Looks once at every live app. While a server starts, crashes are normal: many apps crash until
+/// their database is there.
 pub async fn look_for_crashes(engine: &Engine) -> Result<()> {
     let db = engine.cx.db.read();
     let mut seen = engine.memory.crashes.lock().await;
-    let mut before = std::mem::take(&mut *seen);
+    // Kept as they are until the end, so that an error on the way forgets nothing.
+    let mut before = seen.clone();
+    let mut after = HashMap::new();
     let known: Vec<alerts::Model> = alerts::Entity::find()
         .filter(alerts::Column::Rule.eq(RULE))
         .filter(alerts::Column::State.eq(AlertState::Open))
@@ -95,8 +98,9 @@ pub async fn look_for_crashes(engine: &Engine) -> Result<()> {
     for server in servers::Entity::find().all(db).await? {
         let live = live(engine, &server.id).await?;
         let list = async { engine.host(&server.id).await?.list().await };
-        let there = if away(&server) {
-            Err(Error::conflict("The server does not answer."))
+        let starts = !may_build(engine, &server.id).await?;
+        let there = if starts || away(&server) {
+            Err(Error::conflict("Nobody can say yet."))
         } else {
             list.await
         };
@@ -105,7 +109,7 @@ pub async fn look_for_crashes(engine: &Engine) -> Result<()> {
             for (service, row) in live {
                 known.remove(&service.id);
                 if let Some(old) = before.remove(&row.id) {
-                    seen.insert(row.id, old);
+                    after.insert(row.id, old);
                 }
             }
             continue;
@@ -118,7 +122,7 @@ pub async fn look_for_crashes(engine: &Engine) -> Result<()> {
             let new = Seen::new(state.restarts, state.restarting, now);
             let mut one = before.remove(&row.id).unwrap_or(new);
             let found = one.look(state.restarts, state.restarting, now);
-            seen.insert(row.id.clone(), one);
+            after.insert(row.id.clone(), one);
             match (found, alert) {
                 (Now::Crashing, None) => tell_crashing(engine, service, row).await?,
                 (Now::Fine, Some(alert)) if state.running => {
@@ -135,6 +139,7 @@ pub async fn look_for_crashes(engine: &Engine) -> Result<()> {
     for alert in known.into_values() {
         tell::close(engine, alert, None).await?;
     }
+    *seen = after;
     Ok(())
 }
 
