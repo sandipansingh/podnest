@@ -373,8 +373,18 @@ fn a_restore_that_waits_for_an_app_ends_and_restarts_only_the_database() {
         let made = shop.backup().await;
         shop.write(id, "second");
         let db = format!("{id}-db");
-        let holds = "MYSQL_PWD=s3cret mariadb shop -e \"LOCK TABLES t READ; \
+        let holds = "MYSQL_PWD=s3cret mariadb shop -e \"START TRANSACTION; SELECT * FROM t; \
                      SELECT SLEEP(3000)\"";
+        // What MariaDB still has to tidy up after a write waits for the table as well. It asks for it
+        // without a pause, so the container would look as if it worked.
+        let tidy = "MYSQL_PWD=s3cret mariadb -Ne 'SHOW GLOBAL STATUS' | \
+                    grep -c '^Innodb_history_list_length[[:space:]]0$'; true";
+        let is_tidy = async || {
+            while shop.sh(id, tidy) == "0" {
+                sleep(Duration::from_millis(100)).await;
+            }
+        };
+        is_tidy().await;
         docker(&["exec", "-d", &db, "sh", "-c", holds]);
         let sleeps = "MYSQL_PWD=s3cret mariadb -Ne 'SHOW PROCESSLIST' | grep -c SLEEP; true";
         while shop.sh(id, sleeps) == "0" {
@@ -401,6 +411,7 @@ fn a_restore_that_waits_for_an_app_ends_and_restarts_only_the_database() {
         shop.write(id, "second");
         let copy = shop.backup().await;
         let locks = "MYSQL_PWD=s3cret mariadb shop -e 'LOCK TABLES t WRITE; SELECT SLEEP(3000)'";
+        is_tidy().await;
         docker(&["exec", "-d", &db, "sh", "-c", locks]);
         while shop.sh(id, sleeps) == "0" {
             sleep(Duration::from_millis(100)).await;
