@@ -64,7 +64,7 @@ choose another place:
 - If Podnest's own server has **Builds apps** switched off, a build server builds every app and
   Compose project.
 
-This is **experimental**, newer than version 0.1.5-preview.3. It was tried with two Dockers on one
+This is **experimental**, from version 0.1.5-preview.4. It was tried with two Dockers on one
 machine, not with real servers in different places.
 
 ## Build without the cache
@@ -101,4 +101,5 @@ secrets in it.
 - A Dockerfile may only name `docker/dockerfile` in its `# syntax` line.
 - Git submodules must be public, or [named in the settings](/docs/git/#private-submodules).
 - Builds never reach a private network.
+- Builds and apps cannot reach an address that only has IPv6.
 - A server that reaches the internet only through a web proxy cannot fetch from Git.

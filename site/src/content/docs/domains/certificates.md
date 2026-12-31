@@ -23,8 +23,9 @@ new app then needs no certificate of its own, and a name that no app uses shows 
 An app's own domain, such as `shop.example.com`, still gets its own certificate. If your token has an
 end date, make a new one before then, or the certificate cannot be renewed.
 
-This was tried with a real Cloudflare account and Let's Encrypt, on 0.1.5-preview.3. A renewal and
-other DNS providers were not tried.
+This was tried with a real Cloudflare account and Let's Encrypt, on 0.1.5-preview.3. A renewal was not
+tried yet: the first one is due around 1 March 2027. Other DNS providers are experimental, as
+they were not tried with a real account.
 
 ## A certificate of your own
 

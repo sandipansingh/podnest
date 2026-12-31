@@ -271,6 +271,12 @@ async fn check(tx: &WriteTx, service: &services::Model, copies: usize) -> Result
             format!("An app can run on at most {MOST_COPIES} more servers."),
         ));
     }
+    if copies > 0 && service.settings.0["most_copies"].is_u64() {
+        return Err(Error::conflict(
+            "This app gets more copies when it is busy, and that only works on one server. Take the \
+             highest number of copies out of its settings first.",
+        ));
+    }
     if has_volumes(&**tx, &service.id).await? {
         return Err(Error::conflict(
             "This app keeps data in a volume. A volume is on one server only, so each copy would \
@@ -301,6 +307,17 @@ pub(super) async fn refuse_several(tx: &WriteTx, service_id: &str) -> Result<()>
         ));
     }
     Ok(())
+}
+
+/// Fails if the number of copies of an app cannot follow how busy it is.
+pub(super) async fn refuse_servers(tx: &WriteTx, service_id: &str) -> Result<()> {
+    if copies_of(&**tx, service_id).await?.is_empty() {
+        return Ok(());
+    }
+    Err(Error::conflict(
+        "This app runs on several servers, and more copies when it is busy only work on one. Take \
+         the app back to one server first.",
+    ))
 }
 
 /// Whether only one copy of an app may run on a server, whatever its settings say.

@@ -14,7 +14,10 @@ export type Tab<Props> = {
   Component: ComponentType<Props>
 }
 
-export type AppTab = Tab<{ app: Service; project: Project }>
+export type AppTab = Tab<{ app: Service; project: Project }> & {
+  /** Leaves it out for some apps. */
+  fits?: (app: Service) => boolean
+}
 export type ProjectTab = Tab<{ project: Project }>
 
 const sorted = <T extends { order: number }>(tabs: T[]) =>

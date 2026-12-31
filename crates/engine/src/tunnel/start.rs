@@ -1,4 +1,5 @@
-//! When engine looks after the tunnel: every minute, and right after a person switches it.
+//! When engine looks after the tunnel: every minute, right after a person switches it, and as soon
+//! as a lost connection is back.
 
 use std::time::Duration;
 
@@ -19,7 +20,7 @@ inventory::submit! {
     Every {
         name: "tunnel",
         seconds: 60,
-        run: |engine| Box::pin(async move { follow(&engine, false).await.map(drop) }),
+        run: |engine| Box::pin(async move { look_after(&engine).await }),
     }
 }
 
@@ -43,6 +44,22 @@ async fn follow(engine: &Engine, is_new: bool) -> Result<TunnelState> {
     // Waiting does not help against a problem of the whole tunnel, such as a wrong token.
     let is_stuck = now.problems.iter().any(|problem| problem.host.is_none());
     Ok(if is_stuck { TunnelState::Off } else { now.state })
+}
+
+/// While the tunnel is away, only the program on this server is asked again. That costs nothing at
+/// Cloudflare, and nothing at all while the tunnel is connected or off.
+async fn look_after(engine: &Engine) -> Result<()> {
+    follow(engine, false).await?;
+    for _ in 0..10 {
+        if status(engine.cx.db.read()).await?.state != TunnelState::Connecting {
+            break;
+        }
+        sleep(Duration::from_secs(5)).await;
+        if engine.tunnel.state().await? == TunnelState::Connected {
+            follow(engine, false).await?;
+        }
+    }
+    Ok(())
 }
 
 /// A tunnel needs a few seconds to connect. The person who switched it on is waiting for it.

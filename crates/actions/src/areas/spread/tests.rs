@@ -375,11 +375,56 @@ async fn several_copies_and_a_port_exclude_each_other() {
     .await;
 }
 
+fn up_to(app: &str, most: Option<u16>) -> ChangeService {
+    let mut change = ChangeService::new(app);
+    change.settings.insert("most_copies".to_owned(), json!(most));
+    change
+}
+
+#[tokio::test]
+async fn the_highest_number_of_copies_counts() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (app, owner) = (&shop.app, &shop.team.owner);
+        let refused = |result: Result<Outcome<Ref>>| {
+            result.map(|_| ()).expect_err("refused").public_message()
+        };
+        // Each has 512 MB.
+        shop.limit(1536).await;
+        let four = refused(run(&shop.cx, owner, up_to(app, Some(4))).await);
+        assert!(four.contains("memory"), "{four}");
+        done(run(&shop.cx, owner, up_to(app, Some(3))).await);
+
+        let away = shop.refused(&["srv_b"]).await;
+        assert!(away.contains("when it is busy"), "{away}");
+        let volume = refused(run(&shop.cx, owner, CreateVolume::new(app, "data", "/data")).await);
+        assert!(volume.contains("one copy"), "{volume}");
+        let game = WantedPort { container: 7777, server: None, protocol: PortProtocol::Udp };
+        let ports = |ports: Vec<WantedPort>| SetPorts { service_id: app.clone(), ports };
+        let port = refused(run(&shop.cx, owner, ports(vec![game])).await);
+        assert!(port.contains("several copies"), "{port}");
+
+        done(run(&shop.cx, owner, up_to(app, None)).await);
+        done(run(&shop.cx, owner, ports(vec![game])).await);
+        let port = refused(run(&shop.cx, owner, up_to(app, Some(2))).await);
+        assert!(port.contains("ports of the server"), "{port}");
+        done(run(&shop.cx, owner, ports(vec![])).await);
+        done(shop.to(&["srv_b"]).await);
+        let away = refused(run(&shop.cx, owner, up_to(app, Some(2))).await);
+        assert!(away.contains("several servers"), "{away}");
+    })
+    .await;
+}
+
 #[test]
 fn the_number_of_copies_has_an_end() {
     for (copies, fits) in [(0, false), (1, true), (10, true), (11, false)] {
         let read = AppSettings::read(&json!({ "copies": copies }));
         assert_eq!(read.is_ok(), fits, "{copies}");
+    }
+    for (most, fits) in [(1, false), (2, true), (10, true), (11, false)] {
+        let read = AppSettings::read(&json!({ "copies": 2, "most_copies": most }));
+        assert_eq!(read.is_ok(), fits, "{most}");
     }
     assert_eq!(AppSettings::read(&json!({})).unwrap().copies, 1);
 }
