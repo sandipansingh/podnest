@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     io,
     path::PathBuf,
     pin::Pin,
@@ -201,6 +202,10 @@ impl Host for SshHost {
 
     async fn remove_volume(&self, name: &str) -> Result<()> {
         self.there(self.calls.remove_volume(name)).await
+    }
+
+    async fn volumes(&self) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
+        self.there(self.calls.volumes()).await
     }
 
     async fn usage(&self) -> Result<Vec<ContainerUsage>> {

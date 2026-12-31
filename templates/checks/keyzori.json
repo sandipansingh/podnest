@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "version": "93b5d75ac8e5a4cd0740bfe1a46b5663674767fb",
+  "checked_at": "2026-12-31T00:01:58.677Z",
+  "seconds": 0,
+  "reason": "an image could not be pulled: denied"
+}

@@ -9,7 +9,7 @@
 //! later.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     io::ErrorKind,
     sync::{
         Arc,
@@ -46,16 +46,16 @@ use tokio_util::{
 use super::{Backups, BoxRead, Source, backup_id, seal};
 use crate::{
     databases::{Databases, OpenDatabase},
-    host::{ENVIRONMENT, Host, RESERVED_BYTES},
-    network,
+    host::{CHECK, ENVIRONMENT, Host, RESERVED_BYTES},
     work::{Every, Handler},
 };
 
-/// On the container of a check, with the ID of the backup.
-const CHECK: &str = "dev.podnest.check";
+/// How the names of its container and volume start.
+const NAME: &str = "check-";
 const TRY_AGAIN_AFTER_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long a new, empty database may take until it answers.
 const PATIENCE: Duration = Duration::from_secs(180);
+const LOOK_AT_DISK_EVERY: Duration = Duration::from_secs(5);
 const ASK_EVERY: Duration = Duration::from_millis(500);
 const LET_GO: Duration = Duration::from_secs(10);
 /// After this many crashes it will not start by itself.
@@ -148,12 +148,20 @@ impl Backups<'_> {
         tx.commit().await
     }
 
-    /// Removes the containers of checks that no job works on.
+    /// Removes the containers and volumes of checks that no job works on. A volume can be left
+    /// alone, if engine ended right after its container was removed.
     async fn clear(&self, server_id: &str) -> Result<()> {
         let (db, host) = (self.engine.cx.db.read(), self.engine.host(server_id).await?);
-        for state in host.list().await? {
-            let labels = (state.labels.get(CHECK), state.labels.get(ENVIRONMENT));
-            let (Some(id), Some(environment)) = labels else { continue };
+        let volumes = host.volumes().await?;
+        let volumes = volumes.iter().filter_map(|(name, labels)| {
+            let id = labels.get(CHECK)?;
+            (name.strip_prefix(NAME) == Some(id)).then_some((&**id, labels.get(ENVIRONMENT)?))
+        });
+        let containers = host.list().await?;
+        let containers = containers.iter().filter_map(|state| {
+            Some((&**state.labels.get(CHECK)?, state.labels.get(ENVIRONMENT)?))
+        });
+        for (id, environment) in containers.chain(volumes).collect::<BTreeSet<_>>() {
             // Another install may use the same Docker.
             if environments::Entity::find_by_id(environment).one(db).await?.is_none() {
                 continue;
@@ -247,35 +255,78 @@ impl Backups<'_> {
         spec.volume = name(&row.id);
         spec.memory_mb = memory(&**host, wanted).await?;
         spec.tls = None;
-        network::ensure(&self.engine.cx.db, &**host, &spec.environment_id).await?;
         let source = Source { host: host.clone(), database: OpenDatabase { engine, spec } };
-        source.start_empty(&row.id, Settings::read(service)?.limits.image, stop).await?;
+        let image = Settings::read(service)?.limits.image;
+        // Only the second refusal counts. The first can come from trouble with the server, such as
+        // a restart of Docker.
+        if self.refusal(&source, &row.id, image.clone(), wanted, stop).await?.is_none() {
+            return Ok(Verdict::Good);
+        }
+        remove(&**host, &row.id).await?;
+        let refusal = self.refusal(&source, &row.id, image, wanted, stop).await?;
+        Ok(refusal.map_or(Verdict::Good, Verdict::Broken))
+    }
 
+    /// Restores the backup once into a new, empty database, and returns why that database refused
+    /// the data. An error says nothing about the backup: it comes from the server, from the place
+    /// that keeps the backup, or from the missing network.
+    async fn refusal(
+        &self,
+        source: &Source,
+        backup_id: &str,
+        image: Option<String>,
+        wanted_mb: u64,
+        stop: &CancellationToken,
+    ) -> Result<Option<String>> {
+        let (host, spec) = (&*source.host, &source.database.spec);
+        source.start_empty(backup_id, image, stop).await?;
         let cut_off = Arc::new(AtomicBool::new(false));
-        let data = note_errors(self.read(&row.id).await?, cut_off.clone());
-        let loaded = until(stop, async { Ok(source.load(data).await) }).await?;
-        let Err(error) = loaded else { return Ok(Verdict::Good) };
+        let data = note_errors(self.read(backup_id).await?, cut_off.clone());
+        let load = async {
+            tokio::select! {
+                loaded = source.load(data) => Ok(loaded),
+                error = no_room(host) => Err(error),
+            }
+        };
+        let Err(error) = until(stop, load).await? else { return Ok(None) };
         if cut_off.load(Ordering::Relaxed) {
             return Err(Error::conflict(
                 "The place that keeps the backup stopped answering during the check.",
             ));
         }
         // Whatever is the server's fault says nothing about the backup.
-        let state = host.state(&source.database.spec.name).await?;
-        if state.is_none_or(|state| state.out_of_memory) || source.database.spec.memory_mb < wanted
-        {
+        let state = host
+            .state(&spec.name)
+            .await?
+            .ok_or_else(|| Error::conflict("The container of the check was removed."))?;
+        if state.out_of_memory || spec.memory_mb < wanted_mb {
             return Err(Error::conflict(
                 "The server has too little free memory to check this backup.",
             ));
         }
-        check_disk(&**host, 0).await?;
-        match error {
-            Error::Internal(_) => Err(error),
-            error => Ok(Verdict::Broken(shorten(&format!(
-                "A copy of it could not be restored: {}",
-                error.public_message()
-            )))),
+        check_disk(host, 0).await?;
+        let ready = source.database.engine.ready(spec);
+        // One that crashes again and again is not slow: it cannot live with the data.
+        if state.running
+            && state.restarts < MOST_CRASHES
+            && !host.exec(&spec.name, &ready).await.is_ok_and(|out| out.exit_code == 0)
+        {
+            return Err(Error::conflict(
+                "The copy did not answer in time. The server may be too busy to check this backup.",
+            ));
         }
+        if matches!(error, Error::Internal(_)) {
+            return Err(error);
+        }
+        let reason = error.public_message();
+        if wants_network(&reason) {
+            return Err(Error::conflict(format!(
+                "This backup can only be restored with a network, because its data asks another \
+                 server. Checks have none, so that they never change anything outside: {}",
+                shorten(&reason)
+            )));
+        }
+        Ok(Some(shorten(&format!("A copy of it could not be restored: {reason}"))))
     }
 
     /// The data of a backup, or why the backup is broken. An error means that its store does not
@@ -313,6 +364,11 @@ impl Source {
         if let Some(image) = image {
             spec.image = image;
         }
+        // The data can hold programs, such as triggers and views that ask other databases. They must
+        // not reach the real one, the apps or the internet.
+        spec.offline = true;
+        spec.aliases.clear();
+        spec.ports.clear();
         spec.labels.insert(CHECK.to_owned(), backup_id.to_owned());
         until(stop, host.pull_image(&spec.image)).await?;
         // Not stopped halfway, because Docker would go on, and nobody would remove the container.
@@ -350,7 +406,7 @@ async fn until<T>(stop: &CancellationToken, work: impl Future<Output = Result<T>
 
 /// The name of the container of a check, and of its volume.
 fn name(backup_id: &str) -> String {
-    format!("check-{backup_id}")
+    format!("{NAME}{backup_id}")
 }
 
 async fn remove(host: &dyn Host, backup_id: &str) -> Result<()> {
@@ -382,6 +438,37 @@ async fn check_disk(host: &dyn Host, size: u64) -> Result<()> {
         "The server has too little free disk space to check this backup. It needs about {:.1} GB.",
         needed as f64 / (1024.0 * 1024.0 * 1024.0)
     )))
+}
+
+/// Ends when the data takes more room than expected, before the live databases have none left.
+async fn no_room(host: &dyn Host) -> Error {
+    loop {
+        sleep(LOOK_AT_DISK_EVERY).await;
+        // Docker may be busy for a moment.
+        if host.disk().await.is_ok_and(|disk| disk.is_full()) {
+            return Error::conflict(
+                "The server has too little free disk space to check this backup.",
+            );
+        }
+    }
+}
+
+/// Whether a database refused its data only because it could not reach another server.
+fn wants_network(reason: &str) -> bool {
+    let reason = reason.to_lowercase();
+    [
+        "translate host name",
+        "resolve host",
+        "name resolution",
+        "could not establish connection",
+        "network is unreachable",
+        "dns_error",
+        "not found address of host",
+        "can't connect to",
+        "unable to connect to foreign",
+    ]
+    .iter()
+    .any(|sign| reason.contains(sign))
 }
 
 /// How much memory the check may use, at most as much as the database itself.
@@ -426,5 +513,22 @@ fn notice(backup_id: &str, subject: &Subject, now: i64) -> Notice {
         ],
         url: None,
         at_ms: now,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_network_is_not_the_fault_of_the_backup() {
+        for reason in [
+            "ERROR:  could not establish connection\nDETAIL:  could not translate host name \"db\"",
+            "Code: 198. DB::Exception: Not found address of host: db. (DNS_ERROR)",
+            "ERROR 1429 (HY000): Unable to connect to foreign data source",
+        ] {
+            assert!(wants_network(reason), "{reason}");
+        }
+        assert!(!wants_network("ERROR:  relation \"items\" already exists"));
     }
 }

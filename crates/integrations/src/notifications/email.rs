@@ -1,17 +1,22 @@
 //! Sends the message as an email through an SMTP server.
 
-use std::{net::IpAddr, time::Duration};
+use std::{net::SocketAddr, time::Duration};
 
 use async_trait::async_trait;
 use lettre::{
-    AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
+    Message,
     message::{Mailbox, header::ContentType},
-    transport::smtp::{self, authentication::Credentials},
+    transport::smtp::{
+        self,
+        authentication::{Credentials, DEFAULT_MECHANISMS},
+        client::{AsyncSmtpConnection, TlsParameters},
+        extension::ClientId,
+    },
 };
 use podnest_core::{Error, OrInternal, Result, Secret};
 
 use super::{Notice, Notifier};
-use crate::{Field, Label, Provider, Settings, settings::Read};
+use crate::{Field, Label, Provider, Settings, network::Reach, settings::Read};
 
 inventory::submit! {
     Provider::<dyn Notifier> {
@@ -43,6 +48,8 @@ inventory::submit! {
     }
 }
 
+const UNREACHABLE: &str =
+    "Email could not be reached. Check the server, the port and the security.";
 /// For the whole conversation with the server.
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -60,6 +67,7 @@ struct Email {
     login: Option<(Secret, Secret)>,
     from: Mailbox,
     to: Vec<Mailbox>,
+    reach: Reach,
 }
 
 impl Email {
@@ -98,8 +106,9 @@ impl Email {
                 return Err(Error::invalid("username", "Enter the user of this password."));
             }
         };
-        // Only to this machine may a password travel without encryption.
-        if security == Security::None && login.is_some() && !is_this_machine(&host) {
+        // Only a stand-in in a test may get a password without encryption.
+        let is_stand_in = || host.parse().is_ok_and(|ip| settings.reach.allows_this_machine(ip));
+        if security == Security::None && login.is_some() && !is_stand_in() {
             return Err(Error::invalid(
                 "security",
                 "Podnest does not send a password without encryption. Choose starttls or tls.",
@@ -116,23 +125,42 @@ impl Email {
             login,
             from: address("from", settings.need("from")?.expose())?,
             to: recipients(&settings)?,
+            reach: settings.reach,
         })
     }
 
-    fn transport(&self) -> Result<AsyncSmtpTransport<Tokio1Executor>> {
-        type Transport = AsyncSmtpTransport<Tokio1Executor>;
-        let builder = match self.security {
-            Security::Starttls => Transport::starttls_relay(&self.host),
-            Security::Tls => Transport::relay(&self.host),
-            Security::None => Ok(Transport::builder_dangerous(&self.host)),
-        };
-        let mut builder = builder.map_err(|error| self.failed(&error))?.port(self.port);
-        if let Some((username, password)) = &self.login {
-            let credentials =
-                Credentials::new(username.expose().to_owned(), password.expose().to_owned());
-            builder = builder.credentials(credentials);
+    async fn deliver(&self, message: &Message) -> Result<()> {
+        let addresses = self.reach.addresses(&self.host, self.port).await.map_err(|error| {
+            error.refusal("Email").unwrap_or_else(|| Error::conflict(UNREACHABLE))
+        })?;
+        self.converse(&addresses, message).await.map_err(|error| self.failed(&error))
+    }
+
+    /// What lettre's `AsyncSmtpTransport` does, but that one looks up the name by itself. Here the
+    /// name is only what the certificate must say.
+    async fn converse(
+        &self,
+        addresses: &[SocketAddr],
+        message: &Message,
+    ) -> Result<(), smtp::Error> {
+        let tls = || TlsParameters::new(self.host.clone());
+        let from_the_start = if self.security == Security::Tls { Some(tls()?) } else { None };
+        let hello = ClientId::default();
+        let mut server =
+            AsyncSmtpConnection::connect_tokio1(addresses, None, &hello, from_the_start, None)
+                .await?;
+        if self.security == Security::Starttls {
+            server.starttls(tls()?, &hello).await?;
         }
-        Ok(builder.build())
+        if let Some((username, password)) = &self.login {
+            let login =
+                Credentials::new(username.expose().to_owned(), password.expose().to_owned());
+            server.auth(DEFAULT_MECHANISMS, &login).await?;
+        }
+        server.send(message.envelope(), &message.formatted()).await?;
+        // The server has the message, so it does not matter how this ends.
+        server.quit().await.ok();
+        Ok(())
     }
 
     /// An error that a person can read, without the sign-in details.
@@ -151,6 +179,9 @@ impl Email {
                     *words = words.replace(secret.expose(), "***");
                 }
             }
+            if !self.reach.first_team {
+                return Error::conflict(format!("Email answered with the error {code}."));
+            }
             let words: String = words.unwrap_or_default().chars().take(300).collect();
             return Error::conflict(format!("Email answered: {code} {words}"));
         }
@@ -161,7 +192,7 @@ impl Email {
         } else if error.is_client() {
             "Email could not use this server. Check the security setting."
         } else {
-            "Email could not be reached. Check the server, the port and the security."
+            UNREACHABLE
         })
     }
 }
@@ -174,17 +205,11 @@ impl Notifier for Email {
             message = message.to(to.clone());
         }
         let message = message.header(ContentType::TEXT_PLAIN).body(body(notice)).internal()?;
-        match tokio::time::timeout(TIMEOUT, self.transport()?.send(message)).await {
-            Ok(Ok(_)) => Ok(()),
-            Ok(Err(error)) => Err(self.failed(&error)),
+        match tokio::time::timeout(TIMEOUT, self.deliver(&message)).await {
+            Ok(result) => result,
             Err(_) => Err(Error::conflict("Email did not answer in time.")),
         }
     }
-}
-
-fn is_this_machine(host: &str) -> bool {
-    host.eq_ignore_ascii_case("localhost")
-        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 fn address(field: &str, text: &str) -> Result<Mailbox> {
@@ -234,7 +259,7 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::super::{Notifier, sample};
-    use crate::{Settings, open};
+    use crate::{Settings, open, open_with};
 
     /// A mail server for one message. It keeps what it was sent.
     async fn stand_in(sign_in: &'static str) -> (u16, Arc<Mutex<Vec<String>>>) {
@@ -362,6 +387,44 @@ mod tests {
         assert!(!lines.iter().any(|line| line.starts_with("Bcc:")), "{lines:?}");
         assert!(lines.iter().map(String::len).sum::<usize>() < 80_000);
         assert!(lines.iter().any(|line| line.contains("deploys/dpl_1")));
+    }
+
+    #[tokio::test]
+    async fn this_server_gets_no_mail() {
+        let (port, lines) = stand_in("235 welcome").await;
+        for host in ["127.0.0.1", "localhost", "127.1", "::1", "::ffff:127.0.0.1", "0.0.0.0"] {
+            let port = port.to_string();
+            let settings = settings(&[("host", host), ("port", &port)]).real(true);
+            let email = open::<dyn Notifier>("email", settings).unwrap();
+            let error = email.send(&sample()).await.unwrap_err();
+            assert!(error.public_message().contains("itself"), "{host}: {error}");
+        }
+        assert!(lines.lock().unwrap().is_empty());
+
+        let settings = settings(&[("host", "10.0.0.5")]).real(false);
+        let error = open::<dyn Notifier>("email", settings).unwrap().send(&sample()).await;
+        let error = error.unwrap_err();
+        assert!(error.public_message().contains("private network"), "{error}");
+
+        // Outside of tests, no password travels without encryption at all.
+        let login = settings_with_login().real(true);
+        let error = open::<dyn Notifier>("email", login).err().unwrap();
+        assert!(error.public_message().contains("without encryption"), "{error}");
+    }
+
+    fn settings_with_login() -> Settings {
+        settings(&[("username", "bot"), ("password", "hunter2")])
+    }
+
+    #[tokio::test]
+    async fn other_teams_do_not_see_what_the_mail_server_said() {
+        let (port, _) = stand_in("554 5.7.1 inside").await;
+        let mut settings = settings_with_login();
+        settings.insert("port".into(), Secret::from(port.to_string()));
+        let email = open_with::<dyn Notifier>("email", settings, false).unwrap();
+        let error = email.send(&sample()).await.unwrap_err();
+        assert!(error.public_message().contains("554"), "{error}");
+        assert!(!format!("{error:?}").contains("inside"), "{error:?}");
     }
 
     #[test]

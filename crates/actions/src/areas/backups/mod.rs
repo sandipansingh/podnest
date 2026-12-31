@@ -31,7 +31,9 @@ pub use make::{CreateBackup, DeleteBackup};
 pub use plans::{ChangePlan, CreatePlan, DeletePlan, PlanEdit, PutBackPlan, expiry};
 pub use restore::RestoreData;
 pub use schedule::Schedule;
-pub use stores::{ChangeStore, CreateStore, DeleteStore, Fields, PutBackStore, provider, settings};
+pub use stores::{
+    ChangeStore, CreateStore, DeleteStore, Fields, PutBackStore, open, provider, settings,
+};
 pub use verify::{VERIFY, VerifyBackup, is_checked, verify_group, verify_later};
 pub use with_deploy::{
     GO_BACK, GoBackWithDatabase, Mark, is_going_back, save_before_deploy, warn_of_new_structure,
