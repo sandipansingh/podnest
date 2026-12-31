@@ -717,6 +717,21 @@ async fn a_command_returns_its_output_and_code() {
     assert_eq!(error.code(), "conflict");
 }
 
+/// The app decides which program it is, so it may never stop writing.
+#[tokio::test]
+async fn a_command_that_writes_without_end_does_not_fill_the_memory() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let id = host.start(&env.spec("app", "sleep 300")).await.unwrap();
+    let before = memory_mb();
+    let yes = ["yes".to_owned(), "x".repeat(4000)];
+    let answer = tokio::time::timeout(Duration::from_secs(20), host.exec(&id, &yes)).await;
+    let grown = memory_mb().saturating_sub(before);
+    assert!(grown < 200, "{grown} MB more");
+    let error = answer.expect("it goes on").unwrap_err();
+    assert!(error.public_message().contains("too much"), "{error}");
+}
+
 async fn pipe(host: &LocalHost, id: &str, script: &str, input: Option<BoxRead>) -> BoxRead {
     host.exec_stream(id, &["sh".into(), "-c".into(), script.into()], input).await.unwrap()
 }
