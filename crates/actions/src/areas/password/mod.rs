@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, Secret};
 use podnest_db::{
     WriteTx,
-    entities::{members, sessions, teams, users},
+    entities::{linked_accounts, members, passkeys, sessions, sso_connections, teams, users},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait,
         IntoActiveModel, QueryFilter, QueryOrder,
@@ -14,6 +14,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::sign_in_with::works;
 use crate::{Action, Change, Cx, ROLE_OWNER, Risk, Target, Undo, register_action};
 
 /// The account of a person, as what a change is about. The record goes to their first team.
@@ -59,6 +60,42 @@ pub async fn strict_teams(db: &impl ConnectionTrait, user_id: &str) -> Result<Ve
         own.any(|member| member.role_id == ROLE_OWNER && member.project_id.is_none())
     };
     Ok(strict.into_iter().filter(|team| !owns(team)).map(|team| team.id).collect())
+}
+
+/// The ways the person has to sign in now, so that nobody removes the last one: the IDs of their
+/// passkeys and connected accounts, and `password`. In a strict team only its own company login
+/// counts, because the others do not let the person in.
+pub async fn ways_in(tx: &WriteTx, user_id: &str) -> Result<Vec<String>> {
+    let strict = strict_teams(&**tx, user_id).await?;
+    let mut ways = Vec::new();
+    if strict.is_empty() {
+        if find_user(tx, user_id).await?.password_hash.is_some() {
+            ways.push("password".to_owned());
+        }
+        let passkeys = passkeys::Entity::find().filter(passkeys::Column::UserId.eq(user_id));
+        ways.extend(passkeys.all(&**tx).await?.into_iter().map(|passkey| passkey.id));
+    }
+    let linked =
+        linked_accounts::Entity::find().filter(linked_accounts::Column::UserId.eq(user_id));
+    for account in linked.all(&**tx).await? {
+        let counts = strict.is_empty() || is_login_of(tx, &account, &strict).await?;
+        if counts && works(&**tx, &account).await? {
+            ways.push(account.id);
+        }
+    }
+    Ok(ways)
+}
+
+/// Whether the account is one at the company login of one of these teams.
+async fn is_login_of(
+    tx: &WriteTx,
+    account: &linked_accounts::Model,
+    teams: &[String],
+) -> Result<bool> {
+    let mut parts = account.provider.split(':');
+    let (Some("sso"), Some(id)) = (parts.next(), parts.next()) else { return Ok(false) };
+    let found = sso_connections::Entity::find_by_id(id).one(&**tx).await?;
+    Ok(found.is_some_and(|found| teams.contains(&found.team_id)))
 }
 
 #[derive(Debug, Serialize)]

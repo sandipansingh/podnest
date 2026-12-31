@@ -9,7 +9,9 @@ use podnest_db::{
     Db,
     entities::{linked_accounts, passkeys, sso_connections, users},
     kinds::SsoKind,
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    },
     testing::both,
     values::Json,
 };
@@ -258,6 +260,41 @@ async fn a_company_login_that_is_off_is_no_way_in() {
         web.call(&cookie, &remove, Value::Null).await.fails(409, "conflict");
         connect(&db, &team.id, &team.member.id, true).await;
         web.call(&cookie, &remove, Value::Null).await.is(200);
+    })
+    .await;
+}
+
+/// In a strict team only its own company login lets a person in, so nothing else is a way in.
+#[tokio::test]
+async fn in_a_strict_team_only_the_company_account_is_a_way_in() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let person = &team.member;
+        let cookie = web.fresh_session(person).await;
+        let passkey = add(&web, &cookie, &mut Phone::new(), "My phone").await.is(200);
+        let strict = web.join_strict_team(&person.id, ROLE_ADMIN).await;
+        // Another team's company login does not open the strict one.
+        connect(&db, &team.id, &person.id, true).await;
+        connect(&db, &strict, &person.id, true).await;
+        let account = |team: String| {
+            let db = db.clone();
+            async move {
+                let row = sso_connections::Entity::find()
+                    .filter(sso_connections::Column::TeamId.eq(team))
+                    .one(db.read());
+                let id = row.await.unwrap().unwrap().id;
+                let row = linked_accounts::Entity::find()
+                    .filter(linked_accounts::Column::Provider.starts_with(format!("sso:{id}")));
+                row.one(db.read()).await.unwrap().unwrap().id
+            }
+        };
+        let remove = async |id: String| {
+            web.call(&cookie, &format!("DELETE /me/linked-accounts/{id}"), Value::Null).await
+        };
+        remove(account(strict).await).await.fails(409, "conflict");
+        remove(account(team.id.clone()).await).await.is(200);
+        let passkey = format!("DELETE /me/passkeys/{}", passkey["id"].as_str().unwrap());
+        web.call(&cookie, &passkey, Value::Null).await.is(200);
     })
     .await;
 }

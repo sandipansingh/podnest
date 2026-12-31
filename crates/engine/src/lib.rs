@@ -3,6 +3,7 @@
 pub mod backups;
 pub mod build;
 pub mod compose;
+pub mod crons;
 pub mod databases;
 pub mod deploy;
 pub mod doctor;
@@ -11,8 +12,10 @@ pub mod git;
 pub mod hide;
 pub mod host;
 pub mod monitoring;
+pub mod moves;
 pub mod network;
 pub mod previews;
+pub mod purge;
 pub mod repair;
 pub mod routes;
 pub mod saml;
