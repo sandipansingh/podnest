@@ -5,49 +5,66 @@
 //! write, and it is known to fit before anybody restores it. The real database is not touched.
 
 use std::{
+    ffi::{CStr, CString},
     fs,
     io::{self, BufReader, ErrorKind, Read, Seek},
-    os::unix::fs::OpenOptionsExt,
-    path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
+    os::{
+        fd::{AsFd, OwnedFd},
+        unix::fs::OpenOptionsExt,
     },
+    path::Path,
+    sync::{Arc, OnceLock},
     time::{Duration, SystemTime},
 };
 
 use bytes::Bytes;
 use flate2::bufread::MultiGzDecoder;
-use podnest_actions::areas::{
-    backups::{
-        FROM_FILE, FROM_FILE_FOLDER, Subject, dump_file, dumps, is_named, open_jobs, verify_later,
+use futures_util::{StreamExt, TryStreamExt};
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::{
+        backups::{
+            FROM_FILE, FROM_FILE_FOLDER, Subject, dump_file, dumps, is_named, open_jobs,
+            verify_later,
+        },
+        databases::Settings,
     },
-    databases::Settings,
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
     entities::backups,
     kinds::{BackupState, JobKind},
 };
-use rustix::fs::OFlags;
+use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
 use tokio::{
     io::{copy, sink},
     sync::mpsc,
+    time::sleep,
 };
-use tokio_util::{io::StreamReader, sync::CancellationToken};
+use tokio_util::{
+    io::{ReaderStream, StreamReader},
+    sync::CancellationToken,
+};
 
 use super::{
     Backups, BoxRead, Source, backup_id,
     make::{check_room, file_name},
-    verify::{check_disk, memory, no_room, note_errors, remove, until},
+    verify::{check_disk, memory, no_room, remove, until},
 };
 use crate::{
     Engine,
+    host::RESERVED_BYTES,
     work::{Every, Handler},
 };
 
 /// What broke off or was never used goes after this time.
 const KEEP: Duration = Duration::from_secs(60 * 60);
+/// Not even 5 GB take this long. A file can also hold a program that never ends.
+const LONGEST: Duration = Duration::from_secs(3 * 60 * 60);
+/// Both the file and what the database makes of it need room, and some has to be left.
+const PART_OF_DISK: u64 = 3;
+/// More often than for a check, because a file can grow a lot in a moment.
+const LOOK_AT_DISK_EVERY: Duration = Duration::from_secs(1);
 const PIECE: usize = 64 * 1024;
 
 inventory::submit! {
@@ -57,7 +74,7 @@ inventory::submit! {
         run: |engine, job, stop| Box::pin(async move {
             let trial = job.payload["trial"].as_str();
             let trial = trial.ok_or_else(|| Error::not_found("backup"))?;
-            Backups::new(&engine).take_file(backup_id(&job)?, trial, &stop).await
+            Backups::new(&engine).take_file(backup_id(&job)?, trial, LONGEST, &stop).await
         }),
     }
 }
@@ -72,7 +89,13 @@ inventory::submit! {
 
 impl Backups<'_> {
     /// Makes the backup, whose row is already saved. It can be called again after it was interrupted.
-    async fn take_file(&self, id: &str, trial: &str, stop: &CancellationToken) -> Result<()> {
+    pub async fn take_file(
+        &self,
+        id: &str,
+        trial: &str,
+        longest: Duration,
+        stop: &CancellationToken,
+    ) -> Result<()> {
         let row = self.find(id).await?;
         let service_id = row.service_id.as_deref().ok_or_else(|| Error::not_found("database"))?;
         let file = dump_file(&self.engine.config.data_dir, service_id, id);
@@ -82,7 +105,7 @@ impl Backups<'_> {
         let host = self.engine.host(&self.service(service_id).await?.server_id).await?;
         // What an interrupted try may have left behind.
         remove(&*host, trial).await?;
-        let made = self.read_file(&row, service_id, &file, trial, stop).await;
+        let made = self.read_file(&row, service_id, &file, trial, longest, stop).await;
         if let Err(error) = remove(&*host, trial).await {
             // `clear` does it later.
             tracing::warn!("the container {trial} could not be removed: {error}");
@@ -116,6 +139,7 @@ impl Backups<'_> {
         service_id: &str,
         file: &Path,
         trial: &str,
+        longest: Duration,
         stop: &CancellationToken,
     ) -> Result<(u64, String)> {
         let service = self.service(service_id).await?;
@@ -123,7 +147,10 @@ impl Backups<'_> {
         let opened = open(&dumps(&self.engine.config.data_dir), file)?;
         let size = opened.metadata()?.len();
         check_disk(&*host, size).await?;
-        check_room(&*self.engine.host(podnest_actions::LOCAL_SERVER).await?).await?;
+        // Podnest's own server has the file, and perhaps the place for the backup.
+        let own = self.engine.host(LOCAL_SERVER).await?;
+        check_room(&*own).await?;
+        let free = host.disk().await?.free_bytes.saturating_sub(RESERVED_BYTES);
 
         let mut source = self.copy_of(&service, &host, trial).await?;
         source.database.spec.memory_mb = memory(&*host, source.database.spec.memory_mb).await?;
@@ -137,14 +164,20 @@ impl Backups<'_> {
 
         source.start_empty(&service.id, trial, image, stop).await?;
         let work = async {
-            source.import(data).await?;
-            let saved = self.save_file(&row.id, &*store, &name, source.dump().await?).await;
+            source.import(data, free / PART_OF_DISK).await?;
+            // It all fits on this disk, so more than that is not what the database holds.
+            let dump = at_most(source.dump().await?, free);
+            let saved = self.save_file(&row.id, &*store, &name, dump).await;
             saved.map_err(|failed| failed.about("data of the file", |reason| source.clean(reason)))
         };
         let work = async {
             tokio::select! {
                 made = work => made,
-                error = no_room(&*host) => Err(error),
+                error = no_room(&*host, LOOK_AT_DISK_EVERY) => Err(error),
+                error = no_room(&*own, LOOK_AT_DISK_EVERY) => Err(error),
+                () = sleep(longest) => Err(Error::conflict(
+                    "Reading the file took too long, so it was stopped.",
+                )),
             }
         };
         let made = until(stop, work).await;
@@ -166,18 +199,26 @@ impl Backups<'_> {
 }
 
 impl Source {
-    async fn import(&self, data: BoxRead) -> Result<()> {
+    async fn import(&self, data: BoxRead, most: u64) -> Result<()> {
         let (engine, spec) = (&self.database.engine, &self.database.spec);
         // The command only sees that its input ended.
-        let damaged = Arc::new(AtomicBool::new(false));
-        let data = note_errors(data, damaged.clone());
+        let failed = Arc::new(OnceLock::new());
+        let data = note_error(at_most(data, most), failed.clone());
         let command = engine.import(spec);
         let mut output = self.host.exec_stream_with(&spec.name, &command, Some(data)).await?;
         let read = copy(&mut output, &mut sink()).await;
-        if damaged.load(Ordering::Relaxed) {
-            return Err(Error::conflict(
-                "The file is damaged or not complete, so it cannot be unpacked.",
-            ));
+        match failed.get() {
+            None => {}
+            Some(ErrorKind::FileTooLarge) => {
+                return Err(Error::conflict(
+                    "What is in the file is too large for the free disk space of the server.",
+                ));
+            }
+            Some(_) => {
+                return Err(Error::conflict(
+                    "The file is damaged or not complete, so it cannot be unpacked.",
+                ));
+            }
         }
         read.map_err(|error| {
             let reason = self.clean(&error.to_string());
@@ -185,6 +226,25 @@ impl Source {
         })?;
         self.wait().await
     }
+}
+
+/// Ends with an error instead of giving more than this.
+fn at_most(data: BoxRead, most: u64) -> BoxRead {
+    let mut left = most;
+    let data = ReaderStream::with_capacity(data, PIECE).map(move |piece| {
+        let piece = piece?;
+        left = left.checked_sub(piece.len() as u64).ok_or(ErrorKind::FileTooLarge)?;
+        Ok::<_, io::Error>(piece)
+    });
+    Box::pin(StreamReader::new(data))
+}
+
+/// Keeps the kind of the error that ends the data.
+fn note_error(data: BoxRead, failed: Arc<OnceLock<ErrorKind>>) -> BoxRead {
+    let data = ReaderStream::with_capacity(data, PIECE).inspect_err(move |error| {
+        failed.set(error.kind()).ok();
+    });
+    Box::pin(StreamReader::new(data))
 }
 
 /// `web` faces the internet and can write here, so a link must not make `engine` open another file.
@@ -263,34 +323,82 @@ fn unpacked(mut file: fs::File) -> Result<BoxRead> {
 }
 
 /// Removes files that no job will read: those that broke off with a crash, and those of databases
-/// that are gone.
+/// that are gone. Every name is looked up in a folder that is already open, because `web` could put a
+/// link in place of a folder at any moment.
 async fn remove_old(engine: &Engine) -> Result<()> {
-    let folder = dumps(&engine.config.data_dir);
-    if !folder.symlink_metadata().is_ok_and(|folder| folder.is_dir()) {
+    let Ok(top) = open_folder(rustix::fs::CWD, dumps(&engine.config.data_dir)) else {
         return Ok(());
-    }
-    for service in fs::read_dir(folder)? {
-        let service = service?;
-        if !service.file_type()?.is_dir() {
-            fs::remove_file(service.path())?;
-            continue;
-        }
-        for file in fs::read_dir(service.path())? {
-            let file = file?;
-            let age = SystemTime::now().duration_since(file.metadata()?.modified()?);
-            if age.is_ok_and(|age| age < KEEP) {
-                continue;
-            }
-            // Asked now, because a job may have been saved just before.
-            let jobs = open_jobs(engine.cx.db.read()).await?;
-            let path = file.path();
-            let id = path.file_stem().and_then(|id| id.to_str()).unwrap_or_default();
-            if !is_named(&jobs, id)
-                && let Err(error) = fs::remove_file(&path)
-            {
-                tracing::warn!("an old file for a database stays: {error}");
-            }
+    };
+    for service in names(&top)? {
+        // The others still need their turn.
+        if let Err(error) = clean(engine, &top, &service).await {
+            tracing::warn!("some old files for databases stay: {error}");
         }
     }
     Ok(())
+}
+
+fn open_folder(place: impl AsFd, path: impl rustix::path::Arg) -> io::Result<OwnedFd> {
+    let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    Ok(rustix::fs::openat(place, path, flags, Mode::empty())?)
+}
+
+fn names(folder: &OwnedFd) -> io::Result<Vec<CString>> {
+    let names = Dir::read_from(folder)?.map(|entry| Ok(entry?.file_name().to_owned()));
+    let names: io::Result<Vec<CString>> = names.collect();
+    Ok(names?.into_iter().filter(|name| !matches!(name.to_bytes(), b"." | b"..")).collect())
+}
+
+/// One entry of the folder with the files, which holds a folder for each database.
+async fn clean(engine: &Engine, top: &OwnedFd, service: &CStr) -> Result<()> {
+    let is_old = |place: &OwnedFd, name: &CStr| -> io::Result<(bool, FileType)> {
+        let about = rustix::fs::statat(place, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        let changed = SystemTime::UNIX_EPOCH + Duration::from_secs(about.st_mtime.max(0) as u64);
+        let age = SystemTime::now().duration_since(changed);
+        Ok((age.is_ok_and(|age| age >= KEEP), FileType::from_raw_mode(about.st_mode)))
+    };
+    let (old, kind) = is_old(top, service)?;
+    if kind != FileType::Directory {
+        return Ok(rustix::fs::unlinkat(top, service, AtFlags::empty()).map_err(io::Error::from)?);
+    }
+    let folder = open_folder(top, service)?;
+    let mut last = Ok(());
+    for file in names(&folder)? {
+        if !is_old(&folder, &file).is_ok_and(|(old, _)| old) {
+            continue;
+        }
+        // Asked now, because a job may have been saved just before.
+        let jobs = open_jobs(engine.cx.db.read()).await?;
+        let id = file.to_str().unwrap_or_default().split('.').next().unwrap_or_default();
+        if !is_named(&jobs, id)
+            && let Err(error) = rustix::fs::unlinkat(&folder, &*file, AtFlags::empty())
+        {
+            last = Err(io::Error::from(error).into());
+        }
+    }
+    // Only an empty one goes. If a file comes at this moment, its sender is asked to try again.
+    if old && names(&folder)?.is_empty() {
+        rustix::fs::unlinkat(top, service, AtFlags::REMOVEDIR).ok();
+    }
+    last
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::AsyncReadExt;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_small_file_that_becomes_a_huge_one_is_stopped() {
+        let read = async |most| {
+            let failed = Arc::new(OnceLock::new());
+            let zeros: BoxRead = Box::pin(tokio::io::repeat(0).take(1_000_000));
+            let mut data = note_error(at_most(zeros, most), failed.clone());
+            let read = copy(&mut data, &mut sink()).await.ok();
+            (read, failed.get().copied())
+        };
+        assert_eq!(read(1_000_000).await, (Some(1_000_000), None));
+        assert_eq!(read(999_999).await, (None, Some(ErrorKind::FileTooLarge)));
+    }
 }

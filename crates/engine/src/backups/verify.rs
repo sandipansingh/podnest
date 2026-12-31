@@ -256,7 +256,7 @@ impl Backups<'_> {
                     let watched = async {
                         tokio::select! {
                             result = work(copy) => result,
-                            error = no_room(&*host) => Err(error),
+                            error = no_room(&*host, LOOK_AT_DISK_EVERY) => Err(error),
                         }
                     };
                     until(stop, watched).await
@@ -411,7 +411,7 @@ impl Backups<'_> {
         let load = async {
             tokio::select! {
                 loaded = source.load(data) => Ok(loaded),
-                error = no_room(host) => Err(error),
+                error = no_room(host, LOOK_AT_DISK_EVERY) => Err(error),
             }
         };
         let Err(error) = until(stop, load).await? else { return Ok(None) };
@@ -569,9 +569,9 @@ pub(super) async fn check_disk(host: &dyn Host, size: u64) -> Result<()> {
 }
 
 /// Ends when the data takes more room than expected, before the live databases have none left.
-pub(super) async fn no_room(host: &dyn Host) -> Error {
+pub(super) async fn no_room(host: &dyn Host, every: Duration) -> Error {
     loop {
-        sleep(LOOK_AT_DISK_EVERY).await;
+        sleep(every).await;
         // Docker may be busy for a moment.
         if host.disk().await.is_ok_and(|disk| disk.is_full()) {
             return Error::conflict(

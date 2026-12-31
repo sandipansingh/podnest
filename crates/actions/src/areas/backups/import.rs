@@ -18,7 +18,7 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{DAY_MS, NewBackup, Subject, Thing, insert, store_of_team, verify_group};
+use super::{DAY_MS, NewBackup, Subject, Thing, insert, store_of_team};
 use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, register_action};
 
 /// The handler of the job in `engine`. Its payload also holds the `trial`: the name of the container.
@@ -143,9 +143,9 @@ impl Action for BackupFromFile {
             payload: json!({
                 "handler": FROM_FILE, "backup_id": self.id, "trial": format!("{}-file", self.id),
             }),
+            // One at a time on a server, so that files never take all places of the real backups.
+            group_key: Some(format!("files:{server_id}")),
             server_id,
-            // Not the group of the service, because nothing else has to wait for it.
-            group_key: Some(verify_group(&self.service_id)),
             run_at_ms: now,
         };
         queue::enqueue(tx, job).await?;

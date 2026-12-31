@@ -207,3 +207,47 @@ async fn a_file_is_read_again_after_a_crash() {
     assert_eq!(shop.row(&id).await.state, BackupState::Done);
     shop.nothing_is_left(&id);
 }
+
+#[tokio::test]
+async fn a_file_that_never_ends_or_grows_too_much_is_stopped() {
+    let (_folder, db) = sqlite().await;
+    let shop = Shop::new(db, &POSTGRES).await;
+    let take = async |file: &[u8]| {
+        let (id, path) = shop.send(file).await;
+        let (longest, stop) = (Duration::from_secs(8), CancellationToken::new());
+        let trial = format!("{id}-file");
+        let taken = shop.backups().take_file(&id, &trial, longest, &stop).await;
+        assert!(!path.exists());
+        shop.nothing_is_left(&id);
+        assert_eq!(shop.row(&id).await.state, BackupState::Failed);
+        taken.unwrap_err().public_message()
+    };
+    assert!(take(b"SELECT pg_sleep(1000);").await.contains("too long"));
+    // A program that runs beside the database.
+    assert!(take(b"\\! sleep 1000\n").await.contains("too long"));
+}
+
+#[tokio::test]
+async fn only_old_files_that_nobody_needs_are_removed() {
+    let (_folder, db) = sqlite().await;
+    let shop = Shop::new(db, &POSTGRES).await;
+    let (_, waiting) = shop.send(b"SELECT 1;").await;
+    let dumps = waiting.parent().unwrap().parent().unwrap();
+    let elsewhere = shop.folder.path().join("elsewhere");
+    let old = |path: &Path| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let file = fs::File::create(path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - Duration::from_secs(7200)).unwrap();
+    };
+    let (left, new) = (dumps.join("svc_gone/bak_1.dump"), dumps.join("svc_gone/bak_2.dump"));
+    old(&left);
+    old(&waiting);
+    old(&elsewhere.join("bak_3.dump"));
+    fs::write(&new, "").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, dumps.join("svc_link")).unwrap();
+    let check = inventory::iter::<Every>.into_iter().find(|one| one.name == "backups.files");
+    (check.unwrap().run)(shop.engine.clone()).await.unwrap();
+    assert!(!left.exists() && new.exists() && waiting.exists());
+    assert!(elsewhere.join("bak_3.dump").exists(), "a link leads nowhere");
+    assert!(!dumps.join("svc_link").exists());
+}
