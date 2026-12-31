@@ -16,7 +16,7 @@ use podnest_actions::{
     Actor,
     areas::{
         connections::{open, read_settings},
-        git::{Pushed, TAGS, received},
+        git::{Pushed, TAGS, health, received},
         previews::{self, Pull},
     },
 };
@@ -122,6 +122,7 @@ async fn accept(
             Err(error) => return Err(error.into()),
         };
         signed = true;
+        health::heard(&state.cx, &row).await?;
         match event {
             Some(HookEvent::Push(push)) => {
                 let branch = match push.target {
