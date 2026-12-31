@@ -34,7 +34,7 @@ use crate::{
     Engine,
     build::{BuildRequest, Method},
     engine::BUILDS,
-    network,
+    network, patches, repo_settings,
     work::Handler,
 };
 
@@ -117,15 +117,15 @@ async fn steps(
     let source = source.ok_or_else(|| Error::conflict("The service has no source any more."))?;
     let image = image_name(&row);
     let host = engine.host(&found.service.server_id).await?;
+    let mut settings = AppSettings::read(&row.settings.0)?;
     let port = if source.kind == SourceKind::Image {
         log.say("Downloading the image").await;
         let commit = row.commit_sha.as_deref();
         until(stop, source::take(&*host, &source, commit, &image)).await?
     } else {
-        build(engine, found, &row, source, env, log, stop).await?
+        build(engine, found, &row, source, &mut settings, env, log, stop).await?
     };
 
-    let mut settings = AppSettings::read(&row.settings.0)?;
     let own = env.get("PORT").and_then(|value| value.value.expose().parse().ok());
     settings.port = Some(settings.port.or(own).or(port).unwrap_or(PORT));
     let mut change = row.clone().into_active_model();
@@ -154,11 +154,14 @@ async fn steps(
 }
 
 /// Makes the image of a deploy from its source code. Returns the port it says it listens on.
+/// `settings` become those of the file in the repository, if there is one.
+#[allow(clippy::too_many_arguments)]
 async fn build(
     engine: &Engine,
     found: &Found,
     row: &deploys::Model,
     source: SourceSpec,
+    settings: &mut AppSettings,
     env: &DeployEnv,
     log: &log::Writer,
     stop: &CancellationToken,
@@ -181,7 +184,14 @@ async fn build(
     change.commit_sha = Set(Some(commit.id));
     advance(engine, &row.id, DeployState::Building, change).await?;
 
-    let settings = AppSettings::read(&row.settings.0)?;
+    if let Some(patch) = &settings.patch {
+        patches::apply(code.path(), patch).await?;
+        log.say("The patch is applied").await;
+    }
+    let names = repo_settings::apply(code.path(), &source.root_dir, settings)?;
+    if !names.is_empty() {
+        log.say(&format!("From {}: {}", repo_settings::FILE, names.join(", "))).await;
+    }
     let request = BuildRequest {
         source: code.path().to_owned(),
         root_dir: source.root_dir,
