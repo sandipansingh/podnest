@@ -157,7 +157,7 @@ function QuietLine(props: {
             )
           })}
         </div>
-        <Button look="quiet" aria-label={`Remove ${name}`} onClick={props.remove}>
+        <Button look="danger-soft" aria-label={`Remove ${name}`} onClick={props.remove}>
           <Trash2 size={16} />
         </Button>
       </div>

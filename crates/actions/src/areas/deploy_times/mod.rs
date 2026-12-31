@@ -288,7 +288,8 @@ register_action!(StartNow);
 #[async_trait]
 impl Action for StartNow {
     const NAME: &'static str = "deploy_times.start_now";
-    const PERMISSION: &'static str = "deploys.create";
+    /// It sets the times aside, so it needs what changing them needs.
+    const PERMISSION: &'static str = SetDeployTimes::PERMISSION;
     const RISK: Risk = Risk::Risky;
     type Output = Ref;
 
@@ -297,10 +298,9 @@ impl Action for StartNow {
         Ok(found.place.target("deploy", &self.deploy_id))
     }
 
-    /// It sets the times aside, so it needs what changing them needs.
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let target = Found::find_active(&**tx, &self.service_id).await?.target();
-        Ok(vec![(SetDeployTimes::PERMISSION.to_owned(), target)])
+        Ok(vec![("deploys.create".to_owned(), target)])
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {

@@ -120,7 +120,7 @@ function Waiting(props: {
       title={`Deploy ${waiting.number} waits until ${moment(waiting.starts_at)}`}
       actions={
         props.may && (
-          <Button look="warn-soft" onClick={() => setAsks(true)}>
+          <Button look="go-soft" onClick={() => setAsks(true)}>
             Start it now
           </Button>
         )
@@ -132,7 +132,7 @@ function Waiting(props: {
         <Confirm
           title={`Start deploy ${waiting.number} now?`}
           action="Start it now"
-          look="warn"
+          look="go"
           pending={start.isPending}
           error={start.error}
           close={() => {

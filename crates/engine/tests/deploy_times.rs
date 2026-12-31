@@ -12,7 +12,6 @@ use podnest_actions::{
     },
     run as act,
 };
-use podnest_core::Clock;
 use podnest_db::{kinds::DeployState, testing::both};
 use world::{World, run};
 
