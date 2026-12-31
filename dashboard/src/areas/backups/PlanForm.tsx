@@ -3,6 +3,7 @@ import { api } from '../../api/client'
 import type { BackupPlan, BackupStore } from '../../api/schema'
 import { Field } from '../../ui'
 import { Select } from '../../ui/fields'
+import { ownZone, zoneNames } from '../../ui/zones'
 import { FormWindow } from '../teams/parts'
 import {
   only as onlyPart,
@@ -27,6 +28,8 @@ const fields = [
   'keep_days',
 ]
 
+const ZONES = zoneNames()
+
 export function PlanForm(props: {
   plan?: BackupPlan
   /** What a new plan is for, if that is already chosen. */
@@ -46,9 +49,7 @@ export function PlanForm(props: {
   const [schedule, setSchedule] = useState<Schedule>(
     plan ? read(plan.schedule) : { every: 'day', time: '03:00' },
   )
-  const [zone, setZone] = useState(
-    plan?.time_zone ?? new Intl.DateTimeFormat().resolvedOptions().timeZone,
-  )
+  const [zone, setZone] = useState(plan?.time_zone ?? ownZone())
   const [count, setCount] = useState(plan ? String(plan.keep_count ?? '') : '7')
   const [days, setDays] = useState(String(plan?.keep_days ?? ''))
 
@@ -117,18 +118,11 @@ export function PlanForm(props: {
         label="Time zone"
         name="time_zone"
         required
-        list="backup-time-zones"
+        suggestions={ZONES}
         value={zone}
         error={error}
         onChange={(event) => setZone(event.target.value)}
       />
-      <datalist id="backup-time-zones">
-        {['UTC', ...Intl.supportedValuesOf('timeZone')].map((name) => (
-          <option key={name} value={name}>
-            {name}
-          </option>
-        ))}
-      </datalist>
       <div className="grid items-start gap-4 sm:grid-cols-2">
         <Field
           label="How many to keep"
