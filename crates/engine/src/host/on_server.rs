@@ -35,7 +35,8 @@ use super::BoxRead;
 pub const IMAGE: &str =
     "busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028";
 
-/// The features that may do something on the server itself.
+/// The features that may do something on the server itself. On the server Podnest runs on, their
+/// actions must also ask `podnest_actions::areas::server_safety::more_on_own_server`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Task {
     /// Runs one of the fixed scripts for the firewall, SSH and updates.

@@ -37,8 +37,12 @@ async fn on_podnests_own_server_an_ai_does_not_even_look_alone() {
         let ai = Actor { kind: ActorKind::Mcp, ..team.key.clone() };
         let look = |server_id: &str| LookAtServer { server_id: server_id.into(), refresh: false };
         assert!(matches!(run(&cx, &ai, look(SECOND)).await.unwrap(), Outcome::Done { .. }));
-        let waits = run(&cx, &ai, look(LOCAL_SERVER)).await.unwrap();
-        assert!(matches!(waits, Outcome::Waiting { .. }));
+        let Outcome::Waiting { change, .. } = run(&cx, &ai, look(LOCAL_SERVER)).await.unwrap()
+        else {
+            panic!("an AI looked alone")
+        };
+        // Whoever approves it must know.
+        assert!(change.warnings[0].contains("full rights"), "{change:?}");
         assert_eq!(jobs::Entity::find().count(cx.db.read()).await.unwrap(), 1);
         // A role that an Owner made for looking after the other servers.
         let tx = cx.db.begin_write().await.unwrap();
