@@ -120,10 +120,13 @@ pub(crate) async fn newer_env(
         return Ok(None);
     }
     // Those of a preview belong to its environment.
-    let places = scopes(found).into_iter().fold(Condition::any(), |places, (scope, id)| {
-        let of_it = env_vars::Column::ScopeType.eq(scope).and(env_vars::Column::ScopeId.eq(id));
-        places.add(of_it)
-    });
+    let mut places = Condition::any();
+    for (scope, id) in scopes(found) {
+        let place = Condition::all()
+            .add(env_vars::Column::ScopeType.eq(scope))
+            .add(env_vars::Column::ScopeId.eq(id));
+        places = places.add(place);
+    }
     let connected: Vec<FromDatabase> = env_vars::Entity::find()
         .filter(places)
         .filter(env_vars::Column::DatabaseId.is_not_null())

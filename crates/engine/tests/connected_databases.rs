@@ -13,8 +13,8 @@ use podnest_actions::areas::{
 use podnest_core::new_id;
 use podnest_db::{
     entities::{build_logs, deploys, env_vars, jobs},
-    kinds::DeployState,
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    kinds::{DeployState, ScopeType},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
 };
 use tokio::time::sleep;
 use world::{World, run};
@@ -158,6 +158,16 @@ fn a_compose_project_gets_it_too() {
         world.remember_images(&id);
         let password = [("PASSWORD", DatabasePart::Password)];
         world.act(ConnectDatabase::new(&id, &database, password)).await;
+        // Previews have theirs at the environment.
+        let tx = world.cx.db.begin_write().await.unwrap();
+        env_vars::Entity::update_many()
+            .col_expr(env_vars::Column::ScopeType, Expr::value(ScopeType::Environment))
+            .col_expr(env_vars::Column::ScopeId, Expr::value(&*world.environment))
+            .filter(env_vars::Column::ScopeId.eq(&id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
         let deploy = world.act(CreateDeploy::new(&id, None)).await.id;
         world.finish().await;
         let deploy = world.deploy(&deploy).await;
