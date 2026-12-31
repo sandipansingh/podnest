@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { AppSettings, SourceSpec } from '../../api/schema'
 import { Field } from '../../ui'
-import { Select, TextArea } from '../../ui/fields'
+import { Check, Select, TextArea } from '../../ui/fields'
 import { FieldGroup } from './parts'
 import { BaseImages } from './RegistryChoice'
 import { SaveDatabase } from './SaveDatabase'
@@ -10,6 +10,10 @@ import { type SavedApp, UndoOnErrors } from './UndoOnErrors'
 /** The names of the fields here, which show their own errors. */
 export const SETTINGS = [
   'build',
+  'stage',
+  'install_command',
+  'build_command',
+  'output_dir',
   'patch',
   'start_command',
   'before_live_command',
@@ -39,7 +43,7 @@ export function AppFields({ settings = {}, error, builds, teamId, app }: Props) 
     <>
       {builds && (
         <FieldGroup title="Build" about="How the code becomes a version that can run.">
-          <Build build={settings.build ?? { method: 'auto' }} error={error} />
+          <Build settings={settings} error={error} />
           <div className="flex flex-col gap-5 @xl:col-span-2">
             <BaseImages teamId={teamId} saved={settings.base_images ?? []} />
           </div>
@@ -130,7 +134,8 @@ export function AppFields({ settings = {}, error, builds, teamId, app }: Props) 
   )
 }
 
-function Build({ build, error }: { build: AppSettings['build'] & object; error: unknown }) {
+function Build({ settings, error }: { settings: Partial<AppSettings>; error: unknown }) {
+  const build = settings.build ?? { method: 'auto' }
   const [method, setMethod] = useState<string>(build.method)
   const path = 'path' in build ? build.path : 'dir' in build ? build.dir : ''
   return (
@@ -150,24 +155,70 @@ function Build({ build, error }: { build: AppSettings['build'] & object; error: 
         <option value="static">Finished files, without a build</option>
       </Select>
       {method === 'dockerfile' && (
-        <Field
-          key="dockerfile"
-          label="Path of the Dockerfile"
-          name="build"
-          required
-          defaultValue={(build.method === method && path) || 'Dockerfile'}
-          error={error}
-        />
+        <>
+          <Field
+            key="dockerfile"
+            label="Path of the Dockerfile"
+            name="build"
+            required
+            defaultValue={(build.method === method && path) || 'Dockerfile'}
+            error={error}
+          />
+          <Field
+            label="Stage"
+            name="stage"
+            autoCapitalize="none"
+            defaultValue={(build.method === 'dockerfile' && build.stage) || ''}
+            hint="Stops at this stage of the Dockerfile, the name after AS. Empty means the last one."
+            error={error}
+          />
+        </>
       )}
       {method === 'static' && (
-        <Field
-          key="static"
-          label="Folder with the files"
-          name="build"
-          required
-          defaultValue={(build.method === method && path) || 'dist'}
-          error={error}
-        />
+        <>
+          <Field
+            key="static"
+            label="Folder with the files"
+            name="build"
+            required
+            defaultValue={(build.method === method && path) || 'dist'}
+            error={error}
+          />
+          <Check
+            name="single_page"
+            defaultChecked={build.method === 'static' && (build.single_page ?? false)}
+            label="Single-page app"
+            hint="Pages without a file of their own, such as /about, open index.html instead of an error."
+          />
+        </>
+      )}
+      {['auto', 'railpack', 'nixpacks'].includes(method) && (
+        <>
+          <Field
+            label="Install command"
+            name="install_command"
+            autoCapitalize="none"
+            defaultValue={settings.install_command ?? ''}
+            hint="Such as npm ci. Empty means the one that the build finds. Not used with a Dockerfile."
+            error={error}
+          />
+          <Field
+            label="Build command"
+            name="build_command"
+            autoCapitalize="none"
+            defaultValue={settings.build_command ?? ''}
+            hint="Such as npm run build. Empty means the one that the build finds. Not used with a Dockerfile."
+            error={error}
+          />
+          <Field
+            label="Output folder"
+            name="output_dir"
+            autoCapitalize="none"
+            defaultValue={settings.output_dir ?? ''}
+            hint="Only for a website, such as dist. Podnest then serves the files in it, and no program runs."
+            error={error}
+          />
+        </>
       )}
     </>
   )
