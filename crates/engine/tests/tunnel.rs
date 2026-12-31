@@ -796,6 +796,9 @@ async fn the_program_starts_and_stops_the_tunnel() {
         assert!(world.redirects_itself("panel.shop.test"));
         assert!(world.removes_made_up_addresses());
 
+        // Switching off opens it too. `podnest-admin tunnel-off` relies on that.
+        allow(false).await;
+        assert!(!world.redirects_itself("panel.shop.test"));
         switch_off(&cx, &team).await;
         finish().await;
         assert!(!world.removes_made_up_addresses());
