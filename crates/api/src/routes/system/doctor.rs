@@ -2,6 +2,7 @@
 
 use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
 
+use podnest_actions::areas::servers::OFFLINE;
 use podnest_core::{Config, Result};
 use podnest_db::{
     entities::{jobs, servers},
@@ -184,7 +185,7 @@ async fn waiting_jobs(state: &AppState) -> Result<Finding> {
 
 async fn servers(state: &AppState, team_id: &str) -> Result<Finding> {
     let lost = servers::Entity::find()
-        .filter(servers::Column::Status.ne("ok"))
+        .filter(servers::Column::Status.eq(OFFLINE))
         .filter(
             Condition::any()
                 .add(servers::Column::TeamId.is_null())
@@ -196,7 +197,7 @@ async fn servers(state: &AppState, team_id: &str) -> Result<Finding> {
     Ok(if names.is_empty() {
         good("servers", "All servers answer.")
     } else {
-        let message = format!("Servers with a problem: {}.", names.join(", "));
+        let message = format!("Servers that do not answer: {}.", names.join(", "));
         bad("servers", message, "Open the server's page to see what is wrong with it.")
     })
 }
