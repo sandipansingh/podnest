@@ -7,6 +7,7 @@ mod check;
 mod names;
 mod proof;
 mod records;
+mod star;
 mod wildcard;
 
 use std::collections::BTreeMap;
@@ -33,11 +34,15 @@ use crate::{
 };
 
 pub use check::{Check, checks, forget, save};
-pub use names::{check_headers, read_host};
+pub use names::{check_headers, read_host, read_name, star_covers, star_of};
 pub use proof::{PROOF_DAYS, needs_proof, proof_name, proof_value};
 pub use records::{
     CreateRecords, DnsAccount, MadeRecord, Records, RecordsLeft, RemoveRecords, all_records,
     forget_records, records, save_records,
+};
+pub use star::{
+    STATE, GetCertificate, StarAccount, StopCertificate, below_of_others, forget_star, star_accounts,
+    star_states,
 };
 pub use wildcard::{WILDCARD, Wildcard, wildcard};
 
@@ -80,7 +85,7 @@ impl CreateDomain {
 
     fn wanted(&self) -> Result<Wanted> {
         Ok(Wanted {
-            host: read_host("host", &self.host)?,
+            host: read_name("host", &self.host)?,
             path: self.path.clone(),
             port: self.port,
             redirect_to: self.redirect_to.clone(),
@@ -125,6 +130,9 @@ impl Action for CreateDomain {
             if let Some(error) = taken(tx, &there, &found).await? {
                 return Err(error);
             }
+        }
+        if below_of_others(&**tx, &wanted.host, &found.place.project.team_id).await? {
+            return Err(star::in_the_way(&wanted.host));
         }
         Ok(Change { after: wanted.describe(), ..Default::default() })
     }
@@ -351,6 +359,15 @@ impl Wanted {
             let to = read_host("redirect_to", to)?;
             if to == self.host {
                 return Err(Error::invalid("redirect_to", "It cannot lead to itself."));
+            }
+            if star_covers(&self.host, &to) {
+                let own = domains::Entity::find()
+                    .filter(domains::Column::Host.eq(&*to))
+                    .filter(domains::Column::Status.eq(ACTIVE));
+                if own.one(&**tx).await?.is_none() {
+                    let message = format!("{to} is one of these names, so it would go in a circle.");
+                    return Err(Error::invalid("redirect_to", message));
+                }
             }
             let there = domains::Entity::find()
                 .filter(domains::Column::Host.eq(&*to))
