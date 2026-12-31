@@ -1,12 +1,21 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # Installs Podnest on Ubuntu 22.04, Ubuntu 24.04 or Debian 12:
 #
-#   curl -fsSL https://podnest.dev/install.sh | sudo bash
+#   curl -fsSL https://podnest.dev/install.sh | sh
 #
-# To see the options: curl -fsSL https://podnest.dev/install.sh | bash -s -- --help
+# With your own domains, instead of a free address:
+#
+#   curl -fsSL https://podnest.dev/install.sh | sh -s -- --domain deploy.example.com --apps-domain apps.example.com
+#
+# To see all options: curl -fsSL https://podnest.dev/install.sh | sh -s -- --help
 #
 # It is safe to run again: it continues where it stopped, and never replaces an installed version.
 # This file only prepares the server. The scripts that belong to a version are inside its image.
+
+# "sh" is a smaller shell than bash on these systems, so everything below goes to bash.
+as_root=
+if [ "$(id -u)" != 0 ] && command -v sudo >/dev/null 2>&1; then as_root=sudo; fi
+exec $as_root bash -s -- "$@" <<'END_OF_INSTALLER'
 set -euo pipefail
 
 app=/opt/podnest
@@ -20,13 +29,14 @@ Usage: install.sh [options]
 
   --domain NAME        Address of the dashboard, such as deploy.example.com
   --apps-domain NAME   Apps get addresses under it, such as apps.example.com
+                       Without these two, Podnest starts on a free address from sslip.io
   --database KIND      sqlite (the default) or postgres, for Podnest's own data
   --version X          Install this version instead of the newest one
   --server-ip IP       Public address of this server, if it cannot be found
   --tls internal       Certificates that browsers do not trust. For tests only
   --image NAME         Use another image
   --restore FILE       Fill the new Podnest from the backups of a lost server. FILE is its recovery file
-  --yes                Ask nothing. Needs --domain and --apps-domain
+  --yes                Do not wait for DNS records
 T
 }
 
@@ -91,6 +101,13 @@ ask_domain() { # variable, option, prompt
     value=$answer
   done
   printf -v "$1" '%s' "$value"
+}
+
+# sslip.io answers every name that holds an IP address with that address, so nobody has to add DNS records.
+free_addresses() {
+  find_ip
+  [[ $server_ip =~ ^[0-9]+(\.[0-9]+){3}$ ]] || fail "The public address of this server could not be found. Add --server-ip with it, or --domain and --apps-domain."
+  domain=podnest.${server_ip//./-}.sslip.io apps_domain=apps.${server_ip//./-}.sslip.io
 }
 
 ask_domains() {
@@ -262,14 +279,25 @@ T
 }
 
 finish() {
-  local site=https://$domain ok=0
+  local site=https://$domain ok=0 until
   touch $app/installed
   if [ "$tls" = public ] && [ "$dns_ready" = 1 ]; then
     step "Getting a certificate..."
-    for _ in $(seq 30); do
-      if curl -fsS -m 5 -o /dev/null "$site/api/v1/system/health" 2>/dev/null; then ok=1; break; fi
+    until=$((SECONDS + ${PODNEST_CERTIFICATE_SECONDS:-60}))
+    while [ $SECONDS -lt $until ]; do
+      # Asked on this server, because many servers cannot reach their own public address.
+      if curl -fsS -m 5 -o /dev/null --noproxy '*' --resolve "$domain:443:127.0.0.1" "$site/api/v1/system/health" 2>/dev/null; then ok=1; break; fi
       sleep 2
     done
+    if [ $ok = 0 ] && [[ $domain == *.sslip.io ]]; then
+      # Better a warning in the browser than a page that does not open at all.
+      sed -i 's/^PODNEST_TLS=.*/PODNEST_TLS=internal/' $app/.env
+      $app/podnest-admin start || fail "Podnest did not start again. See: docker logs podnest-web"
+      tls=internal
+      say "No certificate came yet, so your browser will show a warning. You can go on past it."
+      say "Usually ports 80 and 443 are closed in your provider's firewall. Open them, then run:"
+      say "  podnest-admin change-domain --tls public"
+    fi
   fi
   if [ -s $data/data/setup-token ]; then
     step "Ready: $site/setup?token=$(cat $data/data/setup-token)"
@@ -279,6 +307,16 @@ finish() {
   fi
   if [ "$tls" = public ] && [ $ok = 0 ]; then
     say "The address does not answer over HTTPS yet. It will, once DNS points here and ports 80 and 443 are open."
+    say "Many providers have a firewall of their own, where you open these two ports."
+  fi
+  if [[ $domain == *.sslip.io ]]; then
+    say
+    say "This free address from sslip.io is for trying Podnest out. If $server_ip is not this server, install with --server-ip."
+    say "Use your own domain before you put anything important here: podnest-admin change-domain"
+  fi
+  if [[ $found == *-preview* ]]; then
+    say
+    say "Version $found is an early preview, not the beta. Don't use it for anything important yet."
   fi
   say
   say "Save a copy of $key somewhere safe."
@@ -310,9 +348,10 @@ main() {
     esac
     shift
   done
-  [ "$(id -u)" = 0 ] || fail "Run this as root, for example with sudo."
+  [ "$(id -u)" = 0 ] || fail "Run this as root."
   if [ -e $app/installed ]; then
     say "Podnest is already installed. To update it, run: podnest-admin update"
+    say "To give it other domains, run: podnest-admin change-domain"
     exit 0
   fi
 
@@ -327,11 +366,12 @@ main() {
   check_ports
   read_old_answers
   [ -z "$restore" ] || [ "$database" = sqlite ] || fail "--restore works only with SQLite. Move to PostgreSQL afterwards with: podnest-admin use-postgres"
-  ask_domains
+  [ -z "$domain$apps_domain" ] || ask_domains
   add_swap
   install_docker
+  if [ -z "$domain" ]; then free_addresses; fi
   find_ip
-  check_dns
+  if [[ $domain == *.sslip.io ]]; then dns_ready=1; else check_dns; fi
   download
   write_settings
   step "Starting Podnest..."
@@ -349,5 +389,6 @@ main() {
   finish
 }
 
-# On the last line, so that a download that stops half way runs nothing.
-main "$@"
+# On the last line and in brackets, so that a download that stops half way runs nothing.
+{ main "$@"; exit; }
+END_OF_INSTALLER

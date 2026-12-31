@@ -86,3 +86,15 @@
     outline-offset: 2px;
   }
 }
+
+/*
+ * iPhones zoom in when someone taps a field whose text is smaller than 16px. Not in a layer, so
+ * that no class on a field can make it smaller again.
+ */
+@media (any-pointer: coarse) {
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}

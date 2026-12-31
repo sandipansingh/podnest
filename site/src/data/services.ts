@@ -27,7 +27,7 @@ export const services: Service[] = readdirSync(join(root, 'checks'))
     if (check.ok !== true || !existsSync(path)) return [];
     const template = read(path);
     if (template.version !== check.version) return [];
-    const mark = marks.get(bare(template.name)) ?? marks.get(bare(slug));
+    const mark = marks.get(bare(template.name)) ?? marks.get(bare(slug)) ?? marks.get(bare(template.name.split(/ with(?:out)? /i)[0]));
     const kind = String(template.category ?? 'other').toLowerCase();
     return [{
       slug, name: bare(mark?.title ?? '') === bare(template.name) ? mark!.title : template.name, about: template.description ?? '', kind: same[kind] ?? kind, tags: (template.tags ?? []).slice(0, 4), version: template.version,
@@ -36,6 +36,12 @@ export const services: Service[] = readdirSync(join(root, 'checks'))
     }];
   })
   .sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
+
+// Both collections have some services, and some come in several versions.
+const names = services.map(({ name }) => name.toLowerCase());
+for (const [i, service] of services.entries()) {
+  if (names.filter((name) => name === names[i]).length > 1) service.name += ` (${service.slug})`;
+}
 
 const count = new Map<string, number>();
 for (const { kind } of services) count.set(kind, (count.get(kind) ?? 0) + 1);

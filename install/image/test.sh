@@ -2,9 +2,9 @@
 # Installs, updates, goes back and uninstalls on THIS machine, with the real Podnest image.
 # It needs root and a machine you can throw away: it removes everything Podnest has there.
 #
-#   PODNEST_THROWAWAY=yes install/image/test.sh [sqlite|postgres|to-postgres|lost-server]
+#   PODNEST_THROWAWAY=yes install/image/test.sh [sqlite|postgres|to-postgres|lost-server|change-domain|one-line]
 #
-# Without an argument it runs all four. PODNEST_BUILD_ARGS is added to each docker build. What the
+# Without an argument it runs all six. PODNEST_BUILD_ARGS is added to each docker build. What the
 # scripts do when something goes wrong is tested in more detail by install/tests/on-server.sh.
 set -uo pipefail
 [ "${PODNEST_THROWAWAY:-}" = yes ] || { echo "Set PODNEST_THROWAWAY=yes on a machine you can throw away."; exit 2; }
@@ -14,6 +14,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 registry=127.0.0.1:5056
 image=$registry/podnest
 domain=deploy.podnest.test
+apps=apps.podnest.test
 password="correct horse battery"
 asked=/var/lib/podnest/run/engine/update-request
 work=$(mktemp -d)
@@ -40,27 +41,38 @@ version() { call GET /system/version | field version; }
 projects() { call GET /projects | grep -oE '"name":"[^"]*"' | tr '\n' ' '; }
 new_project() { call POST /projects "{\"team_id\":\"$team\",\"name\":\"$1\"}" >/dev/null; }
 
+# Where there is a systemd, it would be faster than this test. on-server.sh tries that part. An update starts it again.
+without_systemd() { [ ! -d /run/systemd/system ] || systemctl stop podnest-update.path; }
 wait_for_request() { for _ in $(seq 20); do [ -e "$asked" ] && break; sleep 0.5; done; }
 
 first=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -n 1)
 second=${first%.*}.$((${first##*.} + 1))
 broken=${first%.*}.$((${first##*.} + 2))
 
-prepare() {
+prepare() { # the part that will run, or nothing for all
+  local tags="$first"
   docker rm -f podnest-test-registry >/dev/null 2>&1
   docker run -d --name podnest-test-registry -p $registry:5000 registry:2 >/dev/null || exit 2
-  # The same code with a higher version number is the update.
-  mkdir "$work/next"
-  (cd "$root" && git ls-files -co --exclude-standard -z | xargs -0 tar -c --ignore-failed-read 2>/dev/null) | tar -x -C "$work/next"
-  sed -i "s/^version = \"$first\"/version = \"$second\"/" "$work/next/Cargo.toml"
-  sed -i "/^name = \"podnest-/{n;s/\"$first\"/\"$second\"/}" "$work/next/Cargo.lock"
   # shellcheck disable=SC2086
-  "$root/install/image/build.sh" "$image" ${PODNEST_BUILD_ARGS:-} >"$work/build" 2>&1 &&
-    "$work/next/install/image/build.sh" "$image" ${PODNEST_BUILD_ARGS:-} >"$work/build" 2>&1 &&
-    printf 'FROM %s\nLABEL org.opencontainers.image.version=%s\nENTRYPOINT ["sh", "-c", "echo broken on purpose; exit 1"]\n' \
-      "$image:$second" "$broken" | docker build -q -t "$image:$broken" - >>"$work/build" 2>&1 ||
-    { tail -30 "$work/build"; exit 2; }
-  for tag in "$first" "$second" "$broken"; do docker push -q "$image:$tag" >/dev/null || exit 2; done
+  "$root/install/image/build.sh" "$image" ${PODNEST_BUILD_ARGS:-} >"$work/build" 2>&1 || { tail -30 "$work/build"; exit 2; }
+  case ${1:-} in
+    to-postgres | lost-server | change-domain | one-line) ;; # these never update
+    *)
+      # The same code with a higher version number is the update.
+      mkdir "$work/next"
+      (cd "$root" && git ls-files -co --exclude-standard -z | tar -c --ignore-failed-read --null -T - 2>/dev/null) | tar -x -C "$work/next"
+      sed -i "s/^version = \"$first\"/version = \"$second\"/" "$work/next/Cargo.toml"
+      sed -i "/^name = \"podnest-/{n;s/\"$first\"/\"$second\"/}" "$work/next/Cargo.lock"
+      # shellcheck disable=SC2086
+      if ! "$work/next/install/image/build.sh" "$image" ${PODNEST_BUILD_ARGS:-} >"$work/build" 2>&1 ||
+        ! printf 'FROM %s\nLABEL org.opencontainers.image.version=%s\nENTRYPOINT ["sh", "-c", "echo broken on purpose; exit 1"]\n' \
+          "$image:$second" "$broken" | docker build -q -t "$image:$broken" - >>"$work/build" 2>&1; then
+        tail -30 "$work/build"; exit 2
+      fi
+      tags+=" $second $broken"
+      ;;
+  esac
+  for tag in $tags; do docker push -q "$image:$tag" >/dev/null || exit 2; done
 }
 newest() { docker pull -q "$image:$1" >/dev/null && docker tag "$image:$1" "$image:latest" && docker push -q "$image:latest" >/dev/null; }
 
@@ -88,10 +100,10 @@ scenario() {
   check "engine reaches web by the name that apps on other servers need" docker exec podnest-engine sh -c 'getent hosts podnest-web.podnest-system_database'
 
   newest "$second"
+  without_systemd
   check "the dashboard asks for an update" is "$(code POST /system/update)" 200
   wait_for_request
   check "engine passes it to the server" is "$(cat "$asked")" latest
-  # systemd does this by itself where there is one. Then there is nothing left to do here.
   check "updates" admin requested-update
   check "and says how it went" is "$(call GET /system/version | grep -o '"state":"[a-z]*"')" '"state":"done"'
   check "runs the new version" is "$(version)" "$second"
@@ -104,6 +116,7 @@ scenario() {
   check "the new one does" is "$(sign_in "$password again")" 200
 
   newest "$broken"
+  without_systemd
   check "the dashboard asks for a broken version" is "$(code POST /system/update)" 200
   wait_for_request
   check "it is refused" no admin requested-update
@@ -144,7 +157,7 @@ to_postgres() {
 
 first_id() { grep -oE "\"id\":\"$1_[^\"]*\"" | head -n 1 | cut -d'"' -f4; }
 app_says() { for _ in $(seq "${2:-20}"); do [ "$(app_page)" = "$1" ] && return; sleep 1; done; echo "got: $(app_page)"; call GET "/deploys?service_id=$app"; return 1; }
-app_page() { curl -ksS -m 5 --noproxy '*' --resolve "$slug.apps.podnest.test:443:127.0.0.1" "https://$slug.apps.podnest.test/" 2>/dev/null; }
+app_page() { curl -ksS -m 5 --noproxy '*' --resolve "$slug.$apps:443:127.0.0.1" "https://$slug.$apps/" 2>/dev/null; }
 sql() { docker exec "$(docker ps -q --filter "label=dev.podnest.service=$database" | head -n 1)" psql -h 127.0.0.1 -U app -d app -tAc "$1"; }
 sql_says() { for _ in $(seq 90); do [ "$(sql "$1" 2>/dev/null)" = "$2" ] && return; sleep 1; done; echo "got:"; sql "$1"; return 1; }
 back_up() { # service. It waits until the backup is made
@@ -217,9 +230,79 @@ lost_server() {
   docker rm -f -v podnest-test-s3 >/dev/null
 }
 
-under_150_mb() {
-  docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' podnest-web podnest-engine podnest-caddy | tee "$work/memory"
-  awk '{ n = $2 + 0; if ($2 ~ /GiB/) n *= 1024; if ($2 ~ /KiB/) n /= 1024; sum += n } END { exit !(NR == 3 && sum < 150) }' "$work/memory"
+change_domain() {
+  local environment old=$domain
+  local domain=$old
+  echo; echo "== other domains for Podnest"
+  newest "$first"
+  check "installs" bash "$root/install/install.sh" --domain $domain --apps-domain apps.podnest.test --image $image --tls internal \
+    --server-ip 192.0.2.10 --yes
+  rm -f "$work/cookies"
+  code POST /setup "{\"token\":\"$(cat /var/lib/podnest/data/setup-token)\",\"email\":\"ada@example.com\",\"name\":\"Ada\",\"password\":\"$password\"}" >/dev/null
+  team=$(call GET /me | first_id team)
+  new_project one
+  environment=$(call GET "/environments?project_id=$(call GET /projects | first_id prj)" | first_id env)
+  app=$(call POST /services "{\"environment_id\":\"$environment\",\"kind\":\"app\",\"name\":\"Shop\",\"source\":{\"kind\":\"image\",\"repo\":\"caddy:2.11.9-alpine\"},\"settings\":{\"port\":8080,\"start_command\":\"caddy respond --listen :8080 open\"}}" | first_id svc)
+  slug=$(call GET "/services/$app" | field slug)
+  code POST "/services/$app/deploys" '{}' >/dev/null
+  check "an app is live" app_says open 120
+  check "its own domain is added" is "$(code POST "/services/$app/domains" '{"host":"shop.example.com"}')" 200
+  check "Podnest does not take that one" no admin change-domain --domain shop.example.com --yes
+  check "and says which" grep shop.example.com "$work/out"
+
+  export PODNEST_CERTIFICATE_SECONDS=8
+  # Nobody makes real certificates for names that end in .test.
+  check "changes nothing without certificates" no admin change-domain --domain podnest.new.test --apps-domain apps.new.test --tls public --yes
+  check "and names what is missing" grep "podnest.new.test $slug.apps.new.test" "$work/out"
+  check "everything is as it was" is "$(code GET /system/health) $(app_page)" "200 open"
+  apps=apps.new.test
+  check "Caddy forgets the new names again" no app_says open 1
+  apps=apps.podnest.test
+  unset PODNEST_CERTIFICATE_SECONDS
+  check "changes the domains" admin change-domain --domain podnest.new.test --apps-domain apps.new.test --yes
+  domain=podnest.new.test apps=apps.new.test
+  check "the dashboard is there, with the account" is "$(sign_in "$password")" 200
+  check "and the data" is "$(projects)" '"name":"one" '
+  check "the app has its new address" app_says open
+  domain=$old
+  check "the old address is gone" no is "$(code GET /system/health)" 200
+
+  check "goes back" admin change-domain --back --yes
+  apps=apps.podnest.test
+  check "to the old dashboard" is "$(sign_in "$password")" 200
+  check "and the old address of the app" app_says open
+  check "uninstalls" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
+}
+
+one_line() {
+  local domain=podnest.192-0-2-10.sslip.io
+  echo; echo "== one line, without any question"
+  newest "$first"
+  # This address belongs to nobody, so no real certificate can come.
+  check "installs through sh" bash -c "cat '$root/install/install.sh' | PODNEST_CERTIFICATE_SECONDS=8 sh -s -- --image $image --server-ip 192.0.2.10"
+  cp "$work/check" "$work/said"; cat "$work/said"
+  check "asks for no DNS records" no grep -q "Add these DNS" "$work/said"
+  check "opens anyway, and says why the browser warns" grep "change-domain --tls public" "$work/said"
+  check "shows where to sign up" grep "Ready: https://$domain/setup?token=" "$work/said"
+  check "the dashboard answers there" is "$(code GET /system/health)" 200
+  rm -f "$work/cookies"
+  check "that link makes the first account" is "$(code POST /setup "{\"token\":\"$(sed -n 's/.*setup?token=//p' "$work/said")\",\"email\":\"ada@example.com\",\"name\":\"Ada\",\"password\":\"$password\"}")" 201
+  check "a domain of your own gets real certificates" no admin change-domain --domain podnest.new.test --apps-domain apps.new.test --yes
+  check "running it again changes nothing" bash -c "sh '$root/install/install.sh' | grep 'already installed'"
+  check "uninstalls" admin uninstall --yes --remove-podnest-data
+}
+
+under_150_mb() { # the memory of their own processes, because "docker stats" says 0 on some machines
+  local part pid kb sum=0
+  : >"$work/memory"
+  for part in web engine caddy; do
+    kb=0
+    for pid in $(docker top "podnest-$part" -eo pid | tail -n +2); do kb=$((kb + $(awk '/^Pss:/ { print $2 }' "/proc/$pid/smaps_rollup"))); done
+    echo "$part: $kb kB" | tee -a "$work/memory"
+    [ "$kb" -gt 5000 ] || return 1 # nothing that runs is that small, so it was not measured
+    sum=$((sum + kb))
+  done
+  [ "$sum" -lt 153600 ]
 }
 
 cleanup() {
@@ -228,9 +311,9 @@ cleanup() {
   rm -rf "$work"
 }
 trap cleanup EXIT
-prepare
-for part in ${1:-sqlite postgres to-postgres lost-server}; do
-  case $part in to-postgres) to_postgres ;; lost-server) lost_server ;; *) scenario "$part" ;; esac
+prepare "$@"
+for part in ${1:-sqlite postgres to-postgres lost-server change-domain one-line}; do
+  case $part in to-postgres) to_postgres ;; lost-server) lost_server ;; change-domain) change_domain ;; one-line) one_line ;; *) scenario "$part" ;; esac
 done
 echo; echo "$passed passed, $failed failed"
 [ "$failed" = 0 ]
