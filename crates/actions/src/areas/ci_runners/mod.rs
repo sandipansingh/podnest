@@ -24,7 +24,8 @@ use serde_json::{Value, json};
 use utoipa::ToSchema;
 
 use crate::{
-    Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo, areas::connections::find_in_team,
+    Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
+    areas::connections::{find_in_team, target_of},
     instance_team, register_action,
 };
 
@@ -233,6 +234,21 @@ impl Action for ChangeCiRunner {
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         target(&**tx, Some(&self.id)).await
+    }
+
+    /// Its jobs hold the code that the connection opens, as with the source of an app.
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let before = self.before(tx).await?;
+        let same = |now: &&CiRunnerSetup, to: &CiRunnerSetup| {
+            (&now.connection_id, &now.repo) == (&to.connection_id, &to.repo)
+        };
+        Ok(match &self.to {
+            Some(to) if before.as_ref().filter(|now| same(now, to)).is_none() => {
+                let team_id = instance_team(&**tx).await?;
+                vec![("connections.read".to_owned(), target_of(&team_id, &to.connection_id))]
+            }
+            _ => Vec::new(),
+        })
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {

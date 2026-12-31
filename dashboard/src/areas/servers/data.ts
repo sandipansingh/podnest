@@ -25,6 +25,15 @@ export const useServer = (id: string) =>
     },
   )
 
+/** The newest samples first. Engine measures once a minute, if that is switched on. */
+export const useUsage = (id: string, limit: number, enabled = true) =>
+  api.useQuery(
+    'get',
+    '/servers/{id}/usage',
+    { params: { path: { id }, query: { limit } } },
+    { refetchInterval: 60_000, enabled },
+  )
+
 /** Reads again what is known about servers. */
 export function useRefreshServers() {
   const queries = useQueryClient()
@@ -93,3 +102,12 @@ export const useNotifiers = () =>
           .toSorted((a, b) => a.name.localeCompare(b.name)),
     },
   )
+
+/** Orders a look at a server. Podnest signs in, and installs Docker if it is missing. */
+export function useCheck(id: string) {
+  const refresh = useRefreshServers()
+  const { mutate, isPending, error } = api.useMutation('post', '/servers/{id}/check', {
+    onSuccess: refresh,
+  })
+  return { run: () => mutate({ params: { path: { id } } }), isPending, error }
+}

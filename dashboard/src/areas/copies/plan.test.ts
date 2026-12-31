@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { fileName, placesFor, readFile, warningsOf } from './plan'
+import { placesFor, plainName, readFile, warningsOf } from './plan'
 
 test('the warnings of a look first are read', () => {
   const change = { before: null, after: {}, warnings: ['Own domains stay with the original.'] }
@@ -40,7 +40,7 @@ test('only a file that Podnest wrote is taken', () => {
 })
 
 test('the file is named after the project', () => {
-  expect(fileName('My Shop')).toBe('my-shop.podnest.json')
-  expect(fileName('../Büro: 2')).toBe('b-ro-2.podnest.json')
-  expect(fileName('店')).toBe('project.podnest.json')
+  expect(plainName('My Shop')).toBe('my-shop')
+  expect(plainName('../Büro: 2')).toBe('b-ro-2')
+  expect(plainName('店')).toBe('project')
 })

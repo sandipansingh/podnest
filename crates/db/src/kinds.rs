@@ -27,7 +27,11 @@ kind!(ServerKind: Local Ssh);
 kind!(ConnectionKind: Git Dns Registry Secrets Logs Cloud Ai);
 kind!(ServiceKind: App Database Compose Template);
 kind!(SourceKind: Github Git Image Upload Inline);
-kind!(VolumeKind: Volume Folder File);
+kind!(
+    /// `Database` is the folder of a database that is a file, such as SQLite, in an app. The volume
+    /// belongs to the database.
+    VolumeKind: Volume Folder File Database
+);
 kind!(StoreKind: S3 Sftp Webdav Local);
 kind!(BackupState: Queued Running Done Failed);
 kind!(BackupReason: Schedule Manual BeforeDeploy BeforeUpdate BeforeRestore);

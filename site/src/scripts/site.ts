@@ -1,6 +1,8 @@
 // Motion and small controls of the website. Without JavaScript, or with less motion switched on,
 // everything is simply there.
-import { dock } from './dock';
+import { copy } from './copy';
+import { dots } from './dots';
+import { hop, start } from './pods';
 
 const all = <T extends Element = HTMLElement>(what: string, from: ParentNode = document) => [...from.querySelectorAll<T>(what)];
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -23,74 +25,29 @@ function loop(el: Element, round: (seen: () => boolean) => Promise<void>) {
   });
 }
 
-// Titles: each letter rolls up from below.
-for (const title of all('[data-roll]')) {
-  let n = 0;
-  if (!calm) {
-    for (const line of all('.line', title)) {
-      const words = (line.textContent ?? '').split(' ');
-      line.textContent = '';
-      words.forEach((word, i) => {
-        const box = document.createElement('span');
-        box.style.whiteSpace = 'nowrap';
-        for (const letter of word) {
-          const char = document.createElement('span');
-          char.className = 'char';
-          const inner = document.createElement('i');
-          inner.textContent = letter;
-          inner.style.setProperty('--n', String(n++));
-          char.append(inner);
-          box.append(char);
-        }
-        line.append(...(i ? [' ', box] : [box]));
-      });
-    }
-  }
+// Titles: light goes over the words, one after another.
+for (const title of all('[data-fall]')) {
+  if (calm) break;
+  const words = title.textContent!.split(' ');
+  title.replaceChildren(...words.flatMap((word, i) => {
+    const box = Object.assign(document.createElement('span'), { textContent: word });
+    box.style.setProperty('--n', String(i));
+    return i ? [' ', box] : [box];
+  }));
   title.classList.add('ready');
   watch(title, (seen) => seen && title.classList.add('in'), 0.4);
 }
 for (const el of all('[data-in]')) watch(el, (seen) => seen && el.classList.add('in'), 0.1);
 
-// The word in the first title that changes.
-for (const el of all('[data-swap]')) {
-  if (calm) break;
-  const words = el.dataset.swap!.split(',');
-  let i = 0;
-  loop(el, async () => {
-    await wait(2600);
-    const next = words[(i = (i + 1) % words.length)];
-    const old = el.offsetWidth;
-    await Promise.all([...letters(el)].map((letter, n) => move(letter, n, '0', '-0.5em', 1, 0)));
-    el.textContent = '';
-    for (const char of next) {
-      const letter = document.createElement('i');
-      letter.textContent = char;
-      el.append(letter);
-    }
-    const width = el.offsetWidth;
-    el.animate([{ width: `${old}px` }, { width: `${width}px` }], { duration: 450, easing: 'cubic-bezier(0.22,1,0.36,1)' });
-    await Promise.all([...letters(el)].map((letter, n) => move(letter, n, '0.5em', '0', 0, 1)));
-  });
-}
-function letters(el: HTMLElement) {
-  if (!el.children.length) {
-    const word = el.textContent ?? '';
-    el.textContent = '';
-    for (const char of word) el.append(Object.assign(document.createElement('i'), { textContent: char }));
-  }
-  return el.children as HTMLCollectionOf<HTMLElement>;
-}
-function move(el: HTMLElement, n: number, from: string, to: string, a: number, b: number) {
-  return el.animate(
-    [{ transform: `translateY(${from})`, opacity: a, filter: a ? 'none' : 'blur(3px)' }, { transform: `translateY(${to})`, opacity: b, filter: b ? 'none' : 'blur(3px)' }],
-    { duration: 320, delay: n * 28, easing: 'cubic-bezier(0.22,1,0.36,1)', fill: 'both' },
-  ).finished;
-}
-
 // Scenes: their parts appear one after another, stay for a while, and begin again.
 for (const scene of all('[data-play]')) {
   if (calm) continue;
   const parts = all('[data-at]', scene);
+  const rest = (part: HTMLElement) => {
+    part.classList.remove('here');
+    if ('wakes' in part.dataset) part.querySelector<HTMLElement>('[data-pod]')!.dataset.asleep = '';
+  };
+  parts.forEach(rest);
   scene.classList.add('playing');
   loop(scene, async (seen) => {
     let now = 0;
@@ -99,102 +56,18 @@ for (const scene of all('[data-play]')) {
       await wait(at - now);
       now = at;
       part.classList.add('here');
+      if ('wakes' in part.dataset) (delete part.querySelector<HTMLElement>('[data-pod]')!.dataset.asleep, hop(part.querySelector('[data-pod]')));
       if (!seen()) break;
     }
     await wait(Math.max(Number(scene.dataset.play) - now, 2500));
-    parts.forEach((part) => part.classList.remove('here'));
+    parts.forEach(rest);
     await wait(350);
   });
 }
 
-// The log of a deploy.
-for (const box of all('[data-build]')) {
-  const logs: Record<string, string[]> = JSON.parse(box.dataset.build!);
-  const log = box.querySelector<HTMLElement>('[data-log]')!;
-  const state = box.querySelector<HTMLElement>('[data-state]')!;
-  const bar = box.querySelector<HTMLElement>('.progress i')!;
-  const kinds = all<HTMLButtonElement>('.seg button', box);
-  let run = 0;
-  const say = (text: string, second: number, good = false) => {
-    const line = document.createElement('li');
-    const time = document.createElement('time');
-    time.textContent = `12:04:${String(second).padStart(2, '0')}`;
-    line.append(time, text);
-    line.classList.toggle('ok', good);
-    log.append(line);
-  };
-  const show = (building: boolean, part: number) => {
-    state.classList.toggle('on', !building);
-    state.lastElementChild!.textContent = building ? 'Building' : 'Live';
-    bar.style.transform = `scaleX(${part})`;
-  };
-  const play = async (kind: string) => {
-    const mine = ++run;
-    const lines = logs[kind];
-    log.textContent = '';
-    show(true, 0);
-    for (const [i, line] of lines.entries()) {
-      if (!calm) await wait(i ? 620 : 300);
-      if (mine !== run) return;
-      say(line, i * 7 + 1);
-      show(true, (i + 1) / (lines.length + 1));
-    }
-    if (!calm) await wait(600);
-    if (mine !== run) return;
-    say('Live at https://shop.example.com', 54, true);
-    show(false, 1);
-  };
-  const pick = (button: HTMLButtonElement) => {
-    kinds.forEach((other) => other.setAttribute('aria-pressed', String(other === button)));
-    play(button.textContent!);
-  };
-  kinds.forEach((button) => button.addEventListener('click', () => pick(button)));
-  box.querySelector('[data-again]')!.addEventListener('click', () => play(kinds.find((b) => b.ariaPressed === 'true')!.textContent!));
-  if (calm) show(false, 1);
-  else {
-    let i = -1;
-    let touched = false;
-    box.addEventListener('pointerdown', () => (touched = true));
-    loop(box, async () => {
-      if (touched) return void (await wait(1000));
-      i = (i + 1) % kinds.length;
-      pick(kinds[i]);
-      await wait(9500);
-    });
-  }
-}
-
-// Going back to an earlier version.
-for (const box of all('[data-back]')) {
-  if (calm) break;
-  const rows = all('li', box);
-  const toast = box.querySelector('[data-toast] span')!;
-  const live = (n: number) => {
-    rows.forEach((row, i) => {
-      row.classList.toggle('live', i === n);
-      row.querySelector('.badge')!.textContent = i === n ? 'Live' : 'Ready';
-    });
-    toast.textContent = n ? `Visitors see deploy ${47 - n} again` : 'Visitors see deploy 47';
-  };
-  let to = 0;
-  loop(box, async () => {
-    await wait(2200);
-    to = to === 0 ? 1 : to === 1 ? 2 : 0;
-    const button = rows[to].querySelector('.btn')!;
-    button.classList.add('press');
-    toast.textContent = `Going back to deploy ${47 - to}`;
-    if (to === 0) toast.textContent = 'Going forward to deploy 47';
-    await wait(900);
-    button.classList.remove('press');
-    live(to);
-    await wait(1800);
-  });
-}
-
-// Tabs. With a time they go on by themselves until somebody uses them.
+// Tabs.
 for (const box of all('[data-tabs]')) {
   const tabs = all<HTMLButtonElement>('[role=tab]', box);
-  const time = Number(box.dataset.tabs);
   const open = (n: number, focus = false) => {
     tabs.forEach((tab, i) => {
       tab.setAttribute('aria-selected', String(i === n));
@@ -203,138 +76,179 @@ for (const box of all('[data-tabs]')) {
     });
     if (focus) tabs[n].focus();
   };
-  let used = false;
-  const stop = () => {
-    used = true;
-    box.classList.remove('run');
-  };
   tabs.forEach((tab, i) => {
-    tab.addEventListener('click', () => (stop(), open(i)));
+    tab.addEventListener('click', () => open(i));
     tab.addEventListener('keydown', (event) => {
       const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
       if (!step) return;
       event.preventDefault();
-      stop();
       open((i + step + tabs.length) % tabs.length, true);
     });
   });
-  if (time && !calm) {
-    let n = 0;
-    box.style.setProperty('--time', `${time}ms`);
-    loop(box, async () => {
-      if (used) return void (await wait(1000));
-      box.classList.add('run');
-      open(n);
-      await wait(time);
-      n = (n + 1) % tabs.length;
-    });
-  }
 }
 
-// The search in the list of services.
-for (const box of all('[data-shelf]')) {
-  const field = box.querySelector('[data-find]')!;
-  if (calm) break;
-  const items = all('li', box);
-  const words = ['cms', 'analytics', 'n8n'];
-  let n = 0;
-  const filter = () => {
-    const text = field.textContent!;
-    items.forEach((item) => {
-      const hit = item.dataset.kind!.includes(text);
-      item.classList.toggle('off', !hit);
-      item.classList.toggle('hit', text.length > 1 && hit);
-    });
+start();
+
+// The cabinet at the top: a click deploys a pod again behind its door, or brings one into a free place.
+// Now and then one goes by itself.
+for (const rack of all('[data-rack]')) {
+  const show = dots(rack.querySelector<HTMLCanvasElement>('[data-dots]')!);
+  const bays = all('[data-place]', rack);
+  let turn = 0;
+  const say = async (words: string, tone?: string, stay = 0) => {
+    const mine = ++turn;
+    show(words, tone);
+    if (stay && (await wait(stay), mine === turn)) show('Hello');
   };
-  loop(box, async () => {
-    for (const letter of words[n]) {
-      field.textContent += letter;
-      filter();
-      await wait(150);
+  const deploy = async (bay: HTMLElement) => {
+    if (bay.classList.contains('busy')) return;
+    const { place } = bay.dataset;
+    const tag = bay.querySelector('[data-tag]')!;
+    const pod = bay.querySelector<HTMLElement>('[data-pod]')!;
+    bay.classList.add('busy');
+    if ('free' in bay.dataset) {
+      delete bay.dataset.free;
+      bay.classList.remove('free');
+      pod.classList.add('arrives');
+      tag.textContent = place!;
+      bay.setAttribute('aria-label', `${place}, live. Deploy it again`);
+      await wait(700);
+    } else {
+      bay.classList.add('shut');
+      tag.textContent = 'building';
+      say('Building');
+      await wait(1700);
+      bay.classList.remove('shut');
+      tag.textContent = place!;
+      await wait(330);
     }
-    await wait(2400);
-    while (field.textContent) {
-      field.textContent = field.textContent.slice(0, -1);
-      filter();
-      await wait(60);
-    }
-    await wait(700);
-    n = (n + 1) % words.length;
-  });
-}
-
-// One field after another lights up.
-for (const box of all('[data-walk]')) {
-  if (calm) break;
-  const items = [...box.children];
+    bay.classList.remove('busy');
+    hop(pod);
+    say(`${place} is up`, '#4ade80', 2600);
+  };
+  bays.forEach((bay) => bay.addEventListener('click', () => deploy(bay)));
   let n = 0;
-  loop(box, async () => {
-    items.forEach((item, i) => item.classList.toggle('on', i === n));
-    await wait(3000);
-    n = (n + 1) % items.length;
+  if (!calm) loop(rack, async (seen) => {
+    await wait(n ? 5200 : 3200);
+    if (!seen()) return;
+    const ready = bays.filter((bay) => !('free' in bay.dataset) && bay.offsetParent && !bay.matches(':hover'));
+    await deploy(ready[(n++ * 3) % ready.length]);
   });
 }
+for (const canvas of all<HTMLCanvasElement>('[data-dots]')) if (!canvas.closest('[data-rack]')) dots(canvas);
 
-for (const box of all('[data-filter]')) {
-  const cards = all('[data-group]', box.closest('.wrap')!.querySelector('.grid')!);
+// Whoever comes near the last button is welcome.
+for (const part of all('[data-cheer]')) {
+  const button = part.querySelector('.btn')!;
+  for (const [event, mood] of [['pointerenter', 'glad'], ['focus', 'glad'], ['pointerleave', 'look'], ['blur', 'look']]) button.addEventListener(event, () => (part.dataset.mood = mood));
+}
+
+// One push on its way down: the pod follows the page, and says where it is.
+for (const way of all('[data-way]')) {
+  const lift = way.querySelector<HTMLElement>('[data-lift]')!;
+  const stops = all('.stop', way);
+  if (calm) {
+    lift.textContent = 'live';
+    continue;
+  }
+  way.classList.add('moves');
+  let asked = false;
+  const place = () => {
+    asked = false;
+    const { top, height } = way.getBoundingClientRect();
+    const line = innerHeight * 0.55;
+    way.style.setProperty('--p', String(Math.min(Math.max((line - top) / height, 0), 1)));
+    let says = stops[0];
+    for (const stop of stops) {
+      const here = stop.getBoundingClientRect().top < line + 40;
+      stop.classList.toggle('on', here);
+      if (here) says = stop;
+    }
+    lift.textContent = says.dataset.liftSays!;
+  };
+  addEventListener('scroll', () => asked || ((asked = true), requestAnimationFrame(place)), { passive: true });
+  addEventListener('resize', place);
+  place();
+}
+for (const box of all('[data-pull]')) {
   const buttons = all<HTMLButtonElement>('button', box);
-  buttons.forEach((button) =>
-    button.addEventListener('click', () => {
-      buttons.forEach((other) => other.setAttribute('aria-pressed', String(other === button)));
-      cards.forEach((card) => (card.hidden = button.dataset.group !== 'all' && card.dataset.group !== button.dataset.group));
-    }),
-  );
+  buttons.forEach((button) => button.addEventListener('click', () => buttons.forEach((other) => {
+    other.setAttribute('aria-pressed', String(other === button));
+    other.classList.toggle('shut', other !== button);
+  })));
 }
 
-// A line that keeps going, such as the processor of an app.
-for (const svg of all<SVGSVGElement>('[data-chart]')) {
-  const number = svg.parentElement!.querySelector('[data-number]')!;
-  const points = Array.from({ length: 41 }, (_, i) => next(i));
-  function next(i: number) {
-    return 22 + 9 * Math.sin(i / 2.3) + 6 * Math.sin(i / 0.9) + (i % 17 > 13 ? 26 : 0);
-  }
-  let at = points.length;
-  const draw = () => {
-    const line = points.map((p, i) => `${i ? 'L' : 'M'}${i * 14} ${(140 - p * 1.7).toFixed(1)}`).join('');
-    svg.querySelector('.line')!.setAttribute('d', line);
-    svg.querySelector('.area')!.setAttribute('d', `${line}V150H0Z`);
-    number.textContent = `${points.at(-1)!.toFixed(1)}%`;
+// The question of an AI.
+for (const box of all('[data-ask]')) {
+  const text = box.querySelector('[data-ask-text]')!;
+  const [yes, no, undo] = ['yes', 'no', 'undo'].map((name) => box.querySelector<HTMLButtonElement>(`[data-${name}]`)!);
+  const question = text.innerHTML;
+  const say = (state: string, words: string) => {
+    box.dataset.ask = state;
+    box.dataset.mood = state === 'no' ? 'glad' : 'look';
+    all('.held .bay', box).forEach((bay) => bay.classList.toggle('shut', state === 'yes'));
+    text.innerHTML = words;
+    yes.hidden = no.hidden = state !== 'wait';
+    undo.hidden = state === 'wait';
+    undo.textContent = state === 'yes' ? 'Take it back' : 'Ask me again';
+    (state === 'wait' ? yes : undo).focus({ preventScroll: true });
   };
-  draw();
-  if (!calm) loop(svg, async () => {
-    await wait(700);
-    points.shift();
-    points.push(next(at++));
-    draw();
+  yes.addEventListener('click', () => say('yes', 'Done. It stays in the bin for 7 days, in case you change your mind.'));
+  no.addEventListener('click', () => say('no', 'Then it stays. Nothing was touched, and the history says who refused.'));
+  undo.addEventListener('click', () => say('wait', question));
+  // They know what a yes would mean.
+  for (const [event, mood] of [['pointerenter', 'afraid'], ['pointerleave', 'look']]) yes.addEventListener(event, () => box.dataset.ask === 'wait' && (box.dataset.mood = mood));
+}
+
+// The wall of services: type to find, and those that fit light up.
+for (const wall of all('[data-wall]')) {
+  const field = document.querySelector<HTMLInputElement>('[data-wall-find]')!;
+  const says = document.querySelector('[data-wall-says]')!;
+  const first = says.textContent!;
+  const bricks = all('a', wall);
+  let last = -1;
+  field.addEventListener('input', () => {
+    const word = field.value.trim().toLowerCase();
+    let hits = 0;
+    for (const brick of bricks) {
+      const hit = word.length > 1 && `${brick.textContent} ${brick.dataset.k}`.toLowerCase().includes(word);
+      brick.classList.toggle('lit', hit);
+      brick.classList.toggle('dim', word.length > 1 && !hit);
+      hits += Number(hit);
+    }
+    says.textContent = word.length < 2 ? first : hits === 1 ? 'One of them fits.' : `${hits || 'None'} of them fit.`;
+  });
+  // Until somebody types, one brick after another lights up.
+  if (!calm) loop(wall, async () => {
+    await wait(420);
+    if (field.value) return;
+    bricks[last]?.classList.remove('lit');
+    last = Math.floor(Math.random() * bricks.length);
+    bricks[last].classList.add('lit');
   });
 }
 
-for (const el of all('[data-count]')) {
-  if (calm) break;
-  const end = Number(el.dataset.count);
-  let done = false;
-  watch(el, (seen) => {
-    if (!seen || done) return;
-    done = true;
-    const start = performance.now();
-    const step = (now: number) => {
-      const part = Math.min((now - start) / 1200, 1);
-      el.textContent = String(Math.round(end * (1 - (1 - part) ** 4)));
-      if (part < 1) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  });
+for (const table of all('[data-role]')) {
+  const buttons = all<HTMLButtonElement>('button', table);
+  const says = document.querySelector('[data-role-says]')!;
+  buttons.forEach((button) => button.addEventListener('click', () => {
+    const open = button.ariaPressed !== 'true';
+    button.setAttribute('aria-pressed', String(open));
+    button.classList.toggle('shut', !open);
+    const on = buttons.filter((other) => other.ariaPressed === 'true').length;
+    says.textContent = on ? `This role has ${on} of ${buttons.length} rights.` : 'This role may do nothing.';
+  }));
+}
+
+for (const button of all('[data-reel]')) {
+  const reel = document.querySelector('.reel')!;
+  button.addEventListener('click', () => reel.scrollBy({ left: Number(button.dataset.reel) * reel.firstElementChild!.clientWidth, behavior: calm ? 'auto' : 'smooth' }));
 }
 
 for (const button of all<HTMLButtonElement>('[data-copy]')) {
-  button.addEventListener('click', async () => {
-    await navigator.clipboard.writeText(button.dataset.copy!);
-    button.setAttribute('aria-label', 'Copied');
-    button.classList.add('ok');
-    await wait(1600);
-    button.setAttribute('aria-label', 'Copy the command');
-    button.classList.remove('ok');
-  });
+  button.addEventListener('click', () =>
+    copy(button, () => button.dataset.copy!, (result) =>
+      button.setAttribute('aria-label', result === 'yes' ? 'Copied' : result === 'no' ? 'Could not copy' : 'Copy the command')));
 }
 
 // Menus.
@@ -357,5 +271,3 @@ burger?.addEventListener('click', () => {
 phone?.addEventListener('click', (event) => {
   if ((event.target as Element).closest('a')) burger!.click();
 });
-
-for (const box of all('[data-dock]')) dock(box, calm, watch);

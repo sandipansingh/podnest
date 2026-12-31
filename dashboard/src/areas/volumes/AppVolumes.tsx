@@ -134,8 +134,10 @@ function Row({ item, done, ...props }: Props & { item: Volume; done: () => void 
           }}
         >
           <p>
-            After its next deploy or restart, the app does not see these files any more. The volume
-            stays in the bin for 7 days. Then its files are deleted for good.
+            After its next deploy or restart, the app does not see these files any more.{' '}
+            {item.kind === 'database'
+              ? 'They stay in the database.'
+              : 'The volume stays in the bin for 7 days. Then its files are deleted for good.'}
           </p>
         </Confirm>
       )}
