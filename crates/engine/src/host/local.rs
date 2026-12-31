@@ -422,7 +422,6 @@ impl Host for LocalHost {
         Ok(port_of(&env, &config.exposed_ports.unwrap_or_default()))
     }
 
-
     async fn remove_volume(&self, name: &str) -> Result<()> {
         if name.is_empty() {
             return Ok(());
