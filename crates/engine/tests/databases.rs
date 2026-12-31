@@ -150,7 +150,7 @@ const LIBSQL: Sample = Sample {
         "set -e\n(",
         libsql!("CREATE TABLE t (v text)", ""),
         ")\n(",
-        libsql!("INSERT INTO t SELECT 1 + 1 || char(107,101,112,116)", ""),
+        libsql!("INSERT INTO t SELECT (1 + 1) || char(107,101,112,116)", ""),
         ")"
     ),
     read: libsql!("SELECT substr(v, 2) FROM t", "kept"),
