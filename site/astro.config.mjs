@@ -1,5 +1,14 @@
+import { existsSync, readdirSync } from 'node:fs';
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+
+// A folder without pages is left out of the menu until its first page arrives.
+const written = (folder) => {
+  const path = new URL(`./src/content/docs/${folder}/`, import.meta.url);
+  return existsSync(path) && readdirSync(path, { recursive: true }).some((file) => /\.mdx?$/.test(file));
+};
+const group = (label, folder) =>
+  written(folder) ? [{ label, items: [{ autogenerate: { directory: folder } }] }] : [];
 
 export default defineConfig({
   integrations: [
@@ -23,10 +32,24 @@ export default defineConfig({
         styleOverrides: { codeBackground: 'var(--panel)', borderColor: 'var(--line)' },
       },
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/sandipansingh/podnest' }],
+      // One folder per group, so a new page appears by itself.
       sidebar: [
-        { label: 'Start', items: ['status', 'features', 'requirements'] },
-        { label: 'How it will work', items: ['how-it-works', 'security'] },
-        { label: 'Project', items: ['contributing'] },
+        ...group('Get started', 'get-started'),
+        ...group('Apps', 'apps'),
+        ...group('Domains', 'domains'),
+        ...group('Databases', 'databases'),
+        ...group('Compose and services', 'compose'),
+        ...group('Git', 'git'),
+        ...group('Servers', 'servers'),
+        ...group('Teams and security', 'teams'),
+        ...group('Integrations', 'integrations'),
+        ...group('CLI and API', 'tools'),
+        ...group('Run Podnest', 'operate'),
+        ...group('Guides', 'guides'),
+        {
+          label: 'Project',
+          items: ['status', 'features', 'requirements', 'how-it-works', 'security', 'contributing'].map((page) => `docs/${page}`),
+        },
       ],
     }),
   ],
