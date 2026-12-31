@@ -222,7 +222,7 @@ function NewForm({ project, environments }: { project: Project; environments: En
           <div className="mt-4 flex flex-col gap-4">
             {kind === 'git' && (
               <>
-                <GitFields error={error} />
+                <GitFields error={error} noun="project" />
                 <PathField error={error} />
               </>
             )}

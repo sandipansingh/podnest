@@ -60,6 +60,8 @@ test('a pasted project is created, deployed, deleted and brought back', async ({
   await tab(page, 'Env vars').click()
   await expect(page.getByText('DB_PASSWORD')).toBeVisible()
   await expect(page.getByText('swordfish')).toHaveCount(0)
+  const password = page.getByRole('row', { name: /DB_PASSWORD.*Only this Compose project/ })
+  await expect(password).toContainText('Build and services')
 
   await tab(page, 'Deploys').click()
   await page.getByRole('link', { name: 'View logs of deploy 1' }).click()
@@ -203,6 +205,7 @@ test('a project from Git is created and its branch is changed', async ({ page, p
 
   await tab(page, 'Settings').click()
   await expect(page.getByRole('button', { name: 'Open the Compose file' })).toHaveCount(0)
+  await expect(page.getByLabel('Folder of the project')).toBeVisible()
   await page.getByLabel('Branch').fill('next')
   await page.getByLabel('Path of the Compose file').fill('deploy/compose.yml')
   await page.getByRole('button', { name: 'Save settings' }).click()
