@@ -8,7 +8,14 @@ use std::{
 };
 
 use podnest_core::{Secret, new_id};
+use podnest_db::{
+    entities::jobs,
+    kinds::JobState,
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+};
 use tokio::time::sleep;
+
+use crate::world::World;
 
 const IMAGE: &str = "podnest-test-lab";
 /// Already on every server, so that a test does not download them again and again.
@@ -25,6 +32,30 @@ pub struct Lab {
     images: tempfile::TempDir,
 }
 
+/// How many times longer everything may take, for a computer that is only simulated.
+pub fn slowness() -> u64 {
+    std::env::var("PODNEST_TEST_SLOW").map_or(1, |times| times.parse().unwrap())
+}
+
+/// `World::finish`, which gives up after some minutes.
+pub async fn patiently(world: &World) {
+    let end = Instant::now() + Duration::from_secs(150 * slowness());
+    loop {
+        world.work.look().await.unwrap();
+        let open = jobs::Entity::find()
+            .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+            .filter(jobs::Column::RunAt.lte(world.cx.clock.now_ms()))
+            .all(world.cx.db.read())
+            .await
+            .unwrap();
+        if open.is_empty() {
+            return;
+        }
+        assert!(Instant::now() < end, "still open: {open:?}");
+        sleep(Duration::from_millis(100)).await;
+    }
+}
+
 pub fn try_docker(args: &[&str]) -> Result<String, String> {
     let out = Command::new("docker").args(args).output().expect("docker runs");
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
@@ -39,8 +70,11 @@ impl Lab {
     /// Servers 1 to `count`, all managers of one Swarm.
     pub async fn start(count: usize) -> Self {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/lab");
-        let ca = "id=ca,src=/etc/ssl/certs/ca-certificates.crt";
-        docker(&["build", "-q", "--secret", ca, "-t", IMAGE, folder.to_str().unwrap()]);
+        // Set where it was brought along already, such as in a virtual machine.
+        if std::env::var("PODNEST_TEST_LAB_IMAGE").is_err() {
+            let ca = "id=ca,src=/etc/ssl/certs/ca-certificates.crt";
+            docker(&["build", "-q", "--secret", ca, "-t", IMAGE, folder.to_str().unwrap()]);
+        }
         let net = format!("172.30.{}", std::process::id() % 250);
         let id = format!("podnest-test-{}", new_id("lab"));
         docker(&["network", "create", "--subnet", &format!("{net}.0/24"), &id]);
@@ -135,7 +169,7 @@ impl Lab {
     }
 
     pub async fn until(&self, seconds: u64, what: &str, is_so: impl Fn() -> bool) {
-        let end = Instant::now() + Duration::from_secs(seconds);
+        let end = Instant::now() + Duration::from_secs(seconds * slowness());
         while !is_so() {
             assert!(Instant::now() < end, "not in {seconds} seconds: {what}");
             sleep(Duration::from_millis(300)).await;

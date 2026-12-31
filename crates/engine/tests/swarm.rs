@@ -90,7 +90,7 @@ async fn add_servers(world: &World, lab: &Lab) -> Vec<String> {
         world.act(CheckServer { id: id.clone() }).await;
         ids.push(id);
     }
-    world.finish().await;
+    lab::patiently(world).await;
     for id in &ids {
         let row = servers::Entity::find_by_id(id).one(world.cx.db.read()).await.unwrap().unwrap();
         assert_eq!(row.status, ONLINE);
@@ -111,6 +111,9 @@ impl<'a> Shop<'a> {
         let mut new = CreateCompose::new(&world.environment, name, stack);
         new.server_id.clone_from(&servers[0]);
         let id = world.act(new).await.id;
+        let mut change = ChangeCompose::new(&id);
+        change.timeout_seconds = Some(300 * lab::slowness() as u32);
+        world.act(change).await;
         let shop = Self { world, lab, id, slug: name.into(), servers: servers.to_vec() };
         shop.set_swarm(true).await;
         shop
@@ -137,7 +140,7 @@ impl<'a> Shop<'a> {
 
     async fn deploy(&self) -> deploys::Model {
         let id = self.world.act(CreateDeploy::new(&self.id, None)).await.id;
-        self.world.finish().await;
+        lab::patiently(self.world).await;
         self.world.deploy(&id).await
     }
 
@@ -178,7 +181,7 @@ impl<'a> Shop<'a> {
 
     async fn shows(&self, number: usize, text: &str, seconds: u64) {
         let mut last = None;
-        for _ in 0..seconds * 2 {
+        for _ in 0..seconds * 2 * lab::slowness() {
             last = Some(self.visit(number).await);
             if matches!(&last, Some(Ok((200, seen))) if seen == text) {
                 return;
@@ -194,7 +197,7 @@ fn browser(host: &str, address: &str) -> reqwest::Client {
         .no_proxy()
         .resolve(host, format!("{address}:443").parse().unwrap())
         .danger_accept_invalid_certs(true)
-        .timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(5 * lab::slowness()))
         .build()
         .unwrap()
 }
@@ -227,10 +230,10 @@ fn a_project_runs_on_a_swarm() {
 
         // Stopped, started, and off the Swarm. The data is the same all the time.
         world.act(StopCompose { id: shop.id.clone() }).await;
-        world.finish().await;
+        lab::patiently(&world).await;
         assert_eq!((shop.spread("web"), shop.spread("store")), (vec![0; 3], vec![0; 3]));
         world.act(StartCompose { id: shop.id.clone() }).await;
-        world.finish().await;
+        lab::patiently(&world).await;
         shop.shows(2, "two", 60).await;
         let starts = shop.inside("store", "wc -l < /data/starts").unwrap();
         assert_eq!(starts.trim(), "2");
@@ -303,7 +306,7 @@ async fn web_sees_all_copies(shop: &Shop<'_>) {
         ask(format!("/containers/{}/logs?since_ms=0", shop.name("web"))).await.into_data_stream();
     let mut seen = String::new();
     while seen.matches("from ").count() < 3 {
-        let more = timeout(Duration::from_secs(10), lines.next()).await;
+        let more = timeout(Duration::from_secs(10 * lab::slowness()), lines.next()).await;
         seen += std::str::from_utf8(&more.unwrap().unwrap().unwrap()).unwrap();
     }
 }
@@ -356,10 +359,10 @@ async fn rules_count_on_every_server(shop: &Shop<'_>) {
     let mut rules = ChangeSiteRules::new(&shop.id);
     rules.block_ips = Some(vec!["0.0.0.0/0".into()]);
     shop.world.act(rules).await;
-    shop.world.finish().await;
+    lab::patiently(shop.world).await;
     for number in 1..=3 {
         let mut status = 200;
-        for _ in 0..10 {
+        for _ in 0..10 * lab::slowness() {
             status = shop.visit(number).await.map_or(0, |(status, _)| status);
             if status == 403 {
                 break;
@@ -371,7 +374,7 @@ async fn rules_count_on_every_server(shop: &Shop<'_>) {
     let mut rules = ChangeSiteRules::new(&shop.id);
     rules.block_ips = Some(Vec::new());
     shop.world.act(rules).await;
-    shop.world.finish().await;
+    lab::patiently(shop.world).await;
     for number in 1..=3 {
         shop.shows(number, "one", 10).await;
     }
@@ -431,7 +434,7 @@ async fn a_broken_version_goes_back(shop: &Shop<'_>) {
     let broken = self::shop("three").replace("exec httpd", "echo no luck; exit 3; httpd");
     let mut change = ChangeCompose::new(&shop.id);
     change.compose = Some(broken.into());
-    change.timeout_seconds = Some(20);
+    change.timeout_seconds = Some(20 * lab::slowness() as u32);
     shop.world.act(change).await;
     let deploy = shop.deploy().await;
     assert_eq!(deploy.state, DeployState::Failed);
@@ -442,7 +445,7 @@ async fn a_broken_version_goes_back(shop: &Shop<'_>) {
     }
     let mut change = ChangeCompose::new(&shop.id);
     change.compose = Some(self::shop("two").into());
-    change.timeout_seconds = Some(300);
+    change.timeout_seconds = Some(300 * lab::slowness() as u32);
     shop.world.act(change).await;
 }
 
