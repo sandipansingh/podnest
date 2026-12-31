@@ -1,123 +1,63 @@
 //! Runs a script as the administrator of a server itself, not in a container.
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
-use anyhow::{Context, anyhow};
-use bollard::{
-    API_DEFAULT_VERSION, Docker,
-    container::LogOutput,
-    models::{ContainerCreateBody, HostConfig},
-    query_parameters::{
-        CreateContainerOptionsBuilder, CreateImageOptionsBuilder, InspectImageOptions,
-        LogsOptionsBuilder, RemoveContainerOptionsBuilder,
-    },
-};
-use futures_util::TryStreamExt;
+use anyhow::anyhow;
 use podnest_core::{Error, OrInternal, Result, new_id};
-use tokio::time::timeout;
+use tokio::{io::AsyncReadExt, time::timeout};
 
 use crate::{
-    host::ExecOutput,
+    host::{ExecOutput, Host, Task},
     servers::{Login, SshHost},
 };
 
-/// Has `nsenter`, and is on every server already for the health checks.
-const IMAGE: &str = "busybox:1.37";
-const DOCKER_TIMEOUT: Duration = Duration::from_secs(60);
+/// More than any script here writes.
+const MOST_OUTPUT: u64 = 16 * 1024 * 1024;
+/// Runs the script `$1`. After its output come the mark `$2`, how it ended and what it complained
+/// about, because a command on Podnest's own server returns only one text.
+const TELL_THE_END: &str = r#"exec 3>&1
+said=$(sh -c "$1" 2>&1 >&3 3>&-)
+code=$?
+printf '\n%s %s\n%s' "$2" "$code" "$said""#;
 
 pub enum Shell {
-    /// The server Podnest runs on.
-    Here(Here),
+    /// The server Podnest runs on. `engine` has no rights there, only Docker, so it takes the way
+    /// through `Task`. Only the fixed scripts of this folder go there.
+    Here(Arc<dyn Host>),
     /// Another one, over SSH.
     There(Arc<SshHost>),
 }
 
-/// `engine` has no rights on its own server, only Docker. So a small container steps out of its
-/// walls into the server. Only the fixed scripts of this folder run in it.
-pub struct Here {
-    socket: String,
-    /// Whose processes it sees: `host`, or in tests a stand-in server's.
-    pid: String,
+fn command(script: &str, mark: &str) -> Vec<String> {
+    ["sh", "-c", TELL_THE_END, "podnest", script, mark].map(str::to_owned).to_vec()
 }
 
-impl Here {
-    /// The same Docker as `LocalHost::from_env`.
-    pub fn from_env() -> Self {
-        let address = std::env::var("DOCKER_HOST").unwrap_or_default();
-        let socket = address.strip_prefix("unix://").unwrap_or("/var/run/docker.sock");
-        Self { socket: socket.to_owned(), pid: "host".to_owned() }
-    }
-
-    /// A container that plays the server.
-    #[doc(hidden)]
-    pub fn container(name: &str) -> Self {
-        Self { pid: format!("container:{name}"), ..Self::from_env() }
-    }
-
-    async fn run(&self, script: &str) -> Result<ExecOutput> {
-        let timeout = DOCKER_TIMEOUT.as_secs();
-        let docker = Docker::connect_with_unix(&self.socket, timeout, API_DEFAULT_VERSION);
-        let docker = docker.internal()?.negotiate_version().await.internal()?;
-        if docker.inspect_image(IMAGE, None::<InspectImageOptions>).await.is_err() {
-            let options = CreateImageOptionsBuilder::default().from_image(IMAGE).build();
-            let pull = docker.create_image(Some(options), None, None);
-            pull.try_collect::<Vec<_>>().await.internal()?;
-        }
-        // PID 1 is the server's first program, and it lives in all of the server's own spaces.
-        let enter = ["nsenter", "-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "sh", "-c", script];
-        let body = ContainerCreateBody {
-            image: Some(IMAGE.into()),
-            cmd: Some(enter.map(str::to_owned).to_vec()),
-            labels: Some(HashMap::from([("dev.podnest.part".into(), "server-safety".into())])),
-            host_config: Some(HostConfig {
-                pid_mode: Some(self.pid.clone()),
-                network_mode: Some("none".into()),
-                privileged: Some(true),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let helper = Helper { docker, name: new_id("podnest-server-safety") };
-        let options = CreateContainerOptionsBuilder::default().name(&helper.name).build();
-        helper.docker.create_container(Some(options), body).await.internal()?;
-        helper.docker.start_container(&helper.name, None).await.internal()?;
-
-        let options = LogsOptionsBuilder::default().follow(true).stdout(true).stderr(true).build();
-        let mut output = helper.docker.logs(&helper.name, Some(options));
-        let mut result = ExecOutput::default();
-        while let Some(part) = output.try_next().await.internal()? {
-            match part {
-                LogOutput::StdErr { message } => result.err.extend_from_slice(&message),
-                part => result.out.extend_from_slice(&part.into_bytes()),
-            }
-        }
-        let ended = helper.docker.inspect_container(&helper.name, None).await.internal()?.state;
-        result.exit_code = ended.and_then(|state| state.exit_code).context("it was cut off")?;
-        Ok(result)
-    }
+/// Nothing if the end is missing.
+fn read(said: &[u8], mark: &str) -> Option<ExecOutput> {
+    let mark = format!("\n{mark} ");
+    let at = said.windows(mark.len()).position(|part| part == mark.as_bytes())?;
+    let end = String::from_utf8_lossy(&said[at + mark.len()..]).into_owned();
+    let (code, err) = end.split_once('\n')?;
+    Some(ExecOutput { exit_code: code.parse().ok()?, out: said[..at].to_vec(), err: err.into() })
 }
 
-/// Removes the container, also when nobody waits for it any more.
-struct Helper {
-    docker: Docker,
-    name: String,
-}
-
-impl Drop for Helper {
-    fn drop(&mut self) {
-        let (docker, name) = (self.docker.clone(), std::mem::take(&mut self.name));
-        tokio::spawn(async move {
-            let options = RemoveContainerOptionsBuilder::default().force(true).v(true).build();
-            docker.remove_container(&name, Some(options)).await.ok();
-        });
-    }
+async fn run_here(host: &dyn Host, script: &str) -> Result<ExecOutput> {
+    // Nobody can know it, so nothing on the server can write it to pretend an end.
+    let mark = new_id("end");
+    let output = host.run_on_server(Task::Safety, &command(script, &mark)).await?;
+    let mut said = Vec::new();
+    output.take(MOST_OUTPUT).read_to_end(&mut said).await.internal()?;
+    read(&said, &mark).ok_or_else(|| {
+        let said = String::from_utf8_lossy(&said[..said.len().min(1000)]).into_owned();
+        anyhow!("a script on Podnest's own server was cut off: {said}").into()
+    })
 }
 
 impl Shell {
     /// What the script printed. It must end well.
     pub async fn run(&self, script: &str, limit: Duration) -> Result<String> {
         let output = match self {
-            Self::Here(here) => timeout(limit, here.run(script))
+            Self::Here(host) => timeout(limit, run_here(&**host, script))
                 .await
                 .map_err(|_| Error::from(anyhow!("no answer in {} seconds", limit.as_secs())))?,
             Self::There(host) => host.run_as_admin("exec sh -s", script.as_bytes(), limit).await,
@@ -134,5 +74,32 @@ impl Shell {
             Self::Here(_) => None,
             Self::There(host) => Some(host.login()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    use super::*;
+
+    fn run(script: &str) -> Vec<u8> {
+        let command = command(script, "end_1");
+        Command::new(&command[0]).args(&command[1..]).output().unwrap().stdout
+    }
+
+    #[test]
+    fn output_complaints_and_the_end_are_told_apart() {
+        let output = read(&run("echo one; echo bad >&2; printf two; exit 64"), "end_1").unwrap();
+        assert_eq!((output.exit_code, &output.out[..]), (64, &b"one\ntwo"[..]));
+        assert_eq!(output.err, b"bad");
+        let quiet = read(&run("true"), "end_1").unwrap();
+        assert_eq!((quiet.exit_code, quiet.out.len(), quiet.err.len()), (0, 0, 0));
+    }
+
+    #[test]
+    fn a_script_that_was_cut_off_has_no_end() {
+        assert!(read(b"0\n", "end_1").is_none());
+        assert!(read(b"0\nend_2 0\n", "end_1").is_none());
     }
 }

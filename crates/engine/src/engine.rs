@@ -48,8 +48,8 @@ pub struct Engine {
     /// For each server, held while its routes are read and sent, so that an older list never
     /// replaces a newer one. A server that does not answer holds up only itself.
     routing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    /// The certificates that the Caddy of a server refused.
-    pub(crate) refused: Mutex<HashMap<String, Vec<String>>>,
+    /// The certificates that the Caddy of a server refused: the ID and the chain.
+    pub(crate) refused: Mutex<HashMap<String, Vec<(String, String)>>>,
 }
 
 impl Engine {
@@ -112,12 +112,22 @@ impl Engine {
         self.servers.let_ask(server_id, gated).await?;
         let tls = self.tls(server_id).await?;
         let behind = domains::behind_cloudflare(self.cx.db.read(), &sites).await?;
-        let certificates = certificates::of(self, &sites).await?;
-        let caddy = self.caddy(server_id).await?;
-        let caddy = caddy.with_cloudflare(domains::cloudflare(), behind);
-        let refused = caddy.apply_with(&sites, &tls, certificates).await?;
+        let caddy = self.caddy(server_id).await?.with_cloudflare(domains::cloudflare(), behind);
+        // Trying again what Caddy refused would end busy connections each time, for nothing.
+        let mut refused = self.refused.lock().await.remove(server_id).unwrap_or_default();
+        let all = certificates::of(self, &sites).await?;
+        refused.retain(|(id, chain)| all.iter().any(|one| one.id == *id && one.chain == *chain));
+        let new: Vec<_> = all
+            .iter()
+            .filter(|one| !refused.iter().any(|(id, _)| *id == one.id))
+            .cloned()
+            .collect();
+        let result = caddy.apply_with(&sites, &tls, new).await;
+        let left_out = result.as_deref().unwrap_or_default();
+        let left_out = all.into_iter().filter(|one| left_out.contains(&one.id));
+        refused.extend(left_out.map(|one| (one.id, one.chain)));
         self.refused.lock().await.insert(server_id.to_owned(), refused);
-        Ok(())
+        result.map(drop)
     }
 
     pub(crate) async fn tls(&self, server_id: &str) -> Result<Tls> {

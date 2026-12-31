@@ -32,13 +32,14 @@ use podnest_db::{
 use podnest_engine::{
     Engine,
     build::{Builder, IDLE},
-    host::{Host, LocalHost},
+    host::{Host, LocalHost, Task},
     routes::Caddy,
-    server_safety::{Here, Safety, Shell, sign_in_again},
+    server_safety::{Safety, Shell, sign_in_again},
     servers::{Login, SshHost, first_contact},
     work::Work,
 };
 use tokio::{
+    io::AsyncReadExt,
     net::TcpStream,
     time::{sleep, timeout},
 };
@@ -147,9 +148,15 @@ impl Server {
         Safety::new(Shell::There(self.host("/podnest").await.into())).unwrap()
     }
 
+    /// This machine's Docker, for which this container is the server itself.
+    fn own_host(&self) -> LocalHost {
+        let first = docker(&["inspect", "-f", "{{.State.Pid}}", &self.0]).parse().unwrap();
+        LocalHost::from_env(&Config::from_env().unwrap()).unwrap().with_first_process(first)
+    }
+
     /// The way it looks after its own.
     fn inside(&self) -> Safety {
-        Safety::new(Shell::Here(Here::container(&self.0))).unwrap()
+        Safety::new(Shell::Here(Arc::new(self.own_host()))).unwrap()
     }
 
     /// Not in the second of an earlier change, which would not count as after it.
@@ -320,6 +327,49 @@ async fn on_podnests_own_server_only_the_owners_sign_in_counts() {
     assert!(reason(change(&safety, Step::TakeBack).await).contains("No change waits"));
 }
 
+/// Scheduled commands and the terminal use the same way in.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs privileged containers"]
+async fn what_was_started_on_podnests_own_server_ends_with_its_container() {
+    let server = Server::start().await;
+    let host = server.own_host();
+    let shell = |script: &str| ["sh", "-c", script].map(str::to_owned).to_vec();
+    let sleeps = || docker(&["exec", &server.0, "sh", "-c", "pgrep -fxc 'sleep 4321' || true"]);
+    let left = || docker(&["ps", "-aq", "--filter", "label=dev.podnest.task=job"]);
+
+    let command = shell("sleep 4321 & hostname; sleep 4321");
+    let mut output = host.run_on_server(Task::Job, &command).await.unwrap();
+    until("the job starts", || sleeps() == "2").await;
+    docker(&["rm", "-f", &left()]);
+    assert_eq!(sleeps(), "0");
+    let mut said = String::new();
+    output.read_to_string(&mut said).await.unwrap();
+    // The name of the server, not of the small container.
+    assert_eq!(said.trim(), docker(&["exec", &server.0, "hostname"]));
+
+    let terminal = host.make_on_server(Task::Terminal, &command).await.unwrap();
+    assert_eq!(sleeps(), "0", "it runs before somebody starts it");
+    docker(&["start", &terminal]);
+    until("the terminal starts", || sleeps() == "2").await;
+    docker(&["rm", "-f", &terminal]);
+    assert_eq!(sleeps(), "0");
+
+    // One that ends by itself leaves no container.
+    let mut output = host.run_on_server(Task::Job, &shell("echo done")).await.unwrap();
+    said.clear();
+    output.read_to_string(&mut said).await.unwrap();
+    assert_eq!(said, "done\n");
+    until("the container goes", || left().is_empty()).await;
+}
+
+async fn until(what: &str, is_so: impl Fn() -> bool) {
+    let since = Instant::now();
+    while !is_so() {
+        assert!(since.elapsed() < Duration::from_secs(20), "not in time: {what}");
+        sleep(Duration::from_millis(100)).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs privileged containers"]
 async fn fail2ban_blocks_and_lets_in_again() {
@@ -385,6 +435,38 @@ async fn looks_and_changes_go_through_the_queue() {
         // It looked again, so people see how the server is now.
         let now = server_safety::read(cx.db.read(), &id).await.unwrap().unwrap();
         assert!(!now.can_change);
+    })
+    .await;
+}
+
+/// On Podnest's own server each look starts a container with full rights.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_cannot_take_itself_back_does_not_order_looks_without_end() {
+    let server = Server::only_ssh().await;
+    both(async |db| {
+        let (cx, team) = Team::new(db).await;
+        let Login { host, private_key, host_key, .. } =
+            server.host("/podnest").await.login().clone();
+        let add = AddServer::new(None, "Second", host, 22, "root", Some(private_key)).unwrap();
+        let id = add.id().to_owned();
+        run(&cx, &team.owner, add).await.unwrap();
+        run(&cx, &team.owner, SaveHostKey { id: id.clone(), host_key }).await.unwrap();
+        let work = work(&cx);
+        let now = cx.clock.now_ms() / 1000;
+        for (until, later) in [(now - 60, 0), (now + 600, 1)] {
+            let wait = format!(
+                "mkdir -p /var/lib/podnest-safety; \
+                 echo firewall 100 {until} >/var/lib/podnest-safety/pending"
+            );
+            docker(&["exec", &server.0, "sh", "-c", &wait]);
+            let look = LookAtServer { server_id: id.clone(), refresh: false };
+            run(&cx, &team.owner, look).await.unwrap();
+            assert_eq!(finish(&cx, &work).await, None);
+            let found = server_safety::read(cx.db.read(), &id).await.unwrap().unwrap();
+            assert_eq!(found.pending.expect("it still waits").until, until * 1000);
+            let waiting = jobs::Entity::find().filter(jobs::Column::State.eq(JobState::Waiting));
+            assert_eq!(waiting.all(cx.db.read()).await.unwrap().len(), later);
+        }
     })
     .await;
 }

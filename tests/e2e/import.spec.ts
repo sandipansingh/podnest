@@ -15,7 +15,7 @@ const open = async (page: Page) => {
 test('a Dokploy export comes over and can be undone', async ({ page, podnest }) => {
   await setUp(page, podnest)
   await open(page)
-  await page.getByRole('radio', { name: 'Dokploy' }).check()
+  await page.getByRole('link', { name: 'Dokploy', exact: true }).click()
   await page.getByLabel('Export file').setInputFiles(sample)
   await page.getByLabel('Passphrase').fill('wrong passphrase')
   await page.getByRole('button', { name: 'Show what comes over' }).click()
@@ -33,9 +33,9 @@ test('a Dokploy export comes over and can be undone', async ({ page, podnest }) 
   await expect(page.getByLabel('Passphrase')).toHaveValue('corner shop sample')
   await page.getByRole('button', { name: 'Show what comes over' }).click()
 
-  await page.getByRole('button', { name: 'Import', exact: true }).click()
+  await page.getByRole('button', { name: 'Import', exact: true }).last().click()
   await expect(page.getByRole('heading', { name: 'Import from Dokploy' })).toBeVisible()
-  await expect(page.getByText(/^Done\. It created 1 project/)).toBeVisible()
+  await expect(page.getByText(/^It created 1 project/)).toBeVisible()
   expect(await page.content()).not.toContain('invented-pass')
 
   await page.getByRole('button', { name: 'Undo' }).click()
@@ -97,7 +97,7 @@ test('Coolify is read first, and what is missing is listed', async ({ page, podn
   const change = { before: null, after: { from: 'Coolify', items }, warnings: ['Data stays.'] }
   answer = async () => ({ status: 200, json: { plan_id: null, change } })
   await show.click()
-  await expect(page.getByText('This creates 1 project, 1 app from Coolify.')).toBeVisible()
+  await expect(page.getByText('This creates 1 project and 1 app from Coolify.')).toBeVisible()
   const part = (name: string) => page.getByRole('region', { name })
   await expect(part('You have to do this by hand')).toContainText('KEY is locked')
   await expect(part('Comes over: Shop, production')).toContainText('Here Railpack builds it.')
@@ -106,9 +106,16 @@ test('Coolify is read first, and what is missing is listed', async ({ page, podn
   await expect(part('Good to know')).toContainText('Data stays.')
   expect(asked.every(({ plan }) => plan)).toBe(true)
 
+  // The button is on top and again below the list, and a refusal is never out of sight.
+  const start = page.getByRole('button', { name: 'Import', exact: true })
+  await expect(start).toHaveCount(2)
+  answer = async () => ({ status: 409, json: { error: { code: 'conflict', message: 'Not now.' } } })
+  await start.last().click()
+  await expect(page.getByText('Not now.')).toBeInViewport()
+
   // An answer without an ID waits for somebody else.
   answer = async () => ({ status: 202, json: { plan_id: 'pln_1', change } })
-  await page.getByRole('button', { name: 'Import', exact: true }).click()
+  await start.first().click()
   await expect(page.getByRole('link', { name: 'Open the approval' })).toHaveAttribute(
     'href',
     '/approvals/pln_1',
@@ -132,7 +139,7 @@ test('the page fits on a phone', async ({ page, podnest }) => {
     route.fulfill({ json: { id: 'imp_1', state: 'done', from: 'Coolify', items: [long] } }),
   )
   await page.goto(`${podnest.url}/import/imp_1`)
-  await expect(page.getByText('Done. It created 1 app.')).toBeVisible()
+  await expect(page.getByText('It created 1 app.')).toBeVisible()
   const wide = await page.evaluate(() => document.documentElement.scrollWidth)
   expect(wide).toBeLessThanOrEqual(360)
 })

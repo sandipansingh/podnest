@@ -18,7 +18,7 @@ function save(certificate: string, name: string) {
   URL.revokeObjectURL(address)
 }
 
-/** Such as PostgreSQL, which cannot be told to refuse them. */
+/** Such as MySQL, which cannot be told to refuse them. */
 const alsoPlain =
   'This kind of database also lets programs in that do not encrypt. Switch TLS on in every program that connects from outside.'
 
