@@ -108,7 +108,9 @@ export function QuietForm(props: { app: Service; times?: DeployTimes; close: () 
           />
           <datalist id="deploy-time-zones">
             {['UTC', ...Intl.supportedValuesOf('timeZone')].map((name) => (
-              <option key={name} value={name} />
+              <option key={name} value={name}>
+                {name}
+              </option>
             ))}
           </datalist>
         </>
@@ -173,7 +175,13 @@ function QuietLine(props: {
           required
           value={line.until}
           hint={
-            line.until === '00:00' ? 'Midnight' : endsNextDay(line) ? 'On the next day' : undefined
+            line.until !== '00:00'
+              ? endsNextDay(line)
+                ? 'On the next day'
+                : undefined
+              : line.from === line.until
+                ? 'All day'
+                : 'Midnight'
           }
           onChange={(event) => change({ until: event.target.value })}
         />

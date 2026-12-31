@@ -73,7 +73,10 @@ test('quiet times are chosen, a deploy waits, and it is started anyway', async (
   await expect(box.getByText('Every day, ')).toBeVisible()
 
   await page.getByRole('button', { name: 'Deploy', exact: true }).click()
-  await page.goBack().catch(() => undefined)
+  await page.waitForURL(/\/deploys\/dep_/)
+  await expect(page.getByText('This app is not deployed at this time.')).toBeVisible()
+  await pictures(page, 'waiting-deploy')
+  await page.goBack()
   await expect(box.getByText('Deploy 1 waits until')).toBeVisible()
 
   await box.getByRole('button', { name: 'Plan a deploy' }).click()

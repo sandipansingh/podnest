@@ -2989,6 +2989,26 @@
         ],
         "type": "string"
       },
+      "DeployTimes": {
+        "description": "When an app is not deployed",
+        "properties": {
+          "quiet": {
+            "items": {
+              "$ref": "#/components/schemas/QuietTime"
+            },
+            "type": "array"
+          },
+          "time_zone": {
+            "description": "Such as Asia/Kolkata",
+            "type": "string"
+          }
+        },
+        "required": [
+          "time_zone",
+          "quiet"
+        ],
+        "type": "object"
+      },
       "DeployTrigger": {
         "enum": [
           "push",
@@ -3548,6 +3568,22 @@
             "type": [
               "string",
               "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "EditDeployTimes": {
+        "properties": {
+          "times": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeployTimes",
+                "description": "Empty takes all of them away"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -6894,6 +6930,25 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "NewPlannedDeploy": {
+        "properties": {
+          "at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "commit_sha": {
+            "description": "Empty means the newest one at that time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "at"
+        ],
         "type": "object"
       },
       "NewPodnestDomains": {
@@ -11041,6 +11096,39 @@
         ],
         "type": "string"
       },
+      "PlannedDeploy": {
+        "properties": {
+          "actor_id": {
+            "description": "The person or key that planned it",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "commit_sha": {
+            "description": "Empty means the newest one at that time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "description": "Why it did not start",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "at"
+        ],
+        "type": "object"
+      },
       "PodnestDomains": {
         "properties": {
           "apps_domain": {
@@ -11483,6 +11571,81 @@
           "team_id",
           "messages"
         ],
+        "type": "object"
+      },
+      "QuietTime": {
+        "description": "A time of the day on some days of the week",
+        "properties": {
+          "days": {
+            "description": "1 is Monday and 7 is Sunday",
+            "items": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "from": {
+            "description": "Such as 17:00",
+            "type": "string"
+          },
+          "until": {
+            "description": "It ends on the next day if this is not after `from`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "days",
+          "from",
+          "until"
+        ],
+        "type": "object"
+      },
+      "ReadDeployTimes": {
+        "description": "When an app is deployed",
+        "properties": {
+          "opens_at": {
+            "description": "If this is such a time: when it is over",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "planned": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlannedDeploy",
+                "description": "The deploy that somebody planned"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "times": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeployTimes",
+                "description": "When it is not deployed. Empty means that it always may be. Going back to an earlier version\nalways works"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waiting": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WaitingDeploy",
+                "description": "The deploy that waits until then"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
         "type": "object"
       },
       "Received": {
@@ -13546,6 +13709,18 @@
         ],
         "type": "string"
       },
+      "StartWaiting": {
+        "properties": {
+          "deploy_id": {
+            "description": "The one that waits",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deploy_id"
+        ],
+        "type": "object"
+      },
       "Step": {
         "properties": {
           "changes": {
@@ -14391,6 +14566,27 @@
           "database"
         ],
         "type": "string"
+      },
+      "WaitingDeploy": {
+        "properties": {
+          "deploy_id": {
+            "type": "string"
+          },
+          "number": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "starts_at": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deploy_id",
+          "number",
+          "starts_at"
+        ],
+        "type": "object"
       },
       "WantedGpus": {
         "additionalProperties": false,
@@ -29318,6 +29514,216 @@
         "x-podnest-permission": "services.update"
       }
     },
+    "/services/{id}/deploy-times": {
+      "get": {
+        "operationId": "read_deploy_times",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadDeployTimes"
+                }
+              }
+            }
+          }
+        },
+        "summary": "When an app is deployed, and which deploy waits"
+      },
+      "put": {
+        "description": "Every deploy that is asked for then waits until the time is over, also one from a push. Only the\nnewest one starts. Going back to an earlier version never waits.",
+        "operationId": "set_deploy_times",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditDeployTimes"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Choose the times of a week when an app is not deployed",
+        "x-podnest-action": "deploy_times.set",
+        "x-podnest-permission": "services.update"
+      }
+    },
+    "/services/{id}/deploy-times/start-now": {
+      "post": {
+        "operationId": "start_waiting_deploy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartWaiting"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Start a deploy that waits, although the app is not deployed at this time",
+        "x-podnest-action": "deploy_times.start_now",
+        "x-podnest-permission": "deploys.create"
+      }
+    },
     "/services/{id}/deploys": {
       "post": {
         "operationId": "create_deploy",
@@ -31200,6 +31606,179 @@
         "summary": "Move an app, a database or a Compose project to another server, with its data",
         "x-podnest-action": "services.move",
         "x-podnest-permission": "services.update"
+      }
+    },
+    "/services/{id}/planned-deploy": {
+      "delete": {
+        "operationId": "unplan_deploy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Take away the planned deploy of an app",
+        "x-podnest-action": "deploy_times.unplan",
+        "x-podnest-permission": "deploys.create"
+      },
+      "post": {
+        "description": "It replaces the one that was planned before.",
+        "operationId": "plan_deploy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPlannedDeploy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Deploy an app once at a chosen time",
+        "x-podnest-action": "deploy_times.plan",
+        "x-podnest-permission": "deploys.create"
       }
     },
     "/services/{id}/ports": {
