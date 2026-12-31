@@ -49,6 +49,7 @@ const FAST: Pace = Pace {
     gather: Duration::from_millis(50),
     again: Duration::from_millis(300),
     measure: Duration::from_secs(1),
+    containers: 4,
 };
 const LIMITS: Limits =
     Limits { file: 20_000, service: 10_000_000, together: 10_000_000, free: 1024 };
@@ -405,6 +406,35 @@ async fn off_means_off_and_cleared_lines_do_not_come_back() {
         tx.commit().await.unwrap();
         old_logs::tidy(&install.cx, &install.store()).await.unwrap();
         assert!(!folder_of(install.data.path(), &shop).exists());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn new_containers_never_raise_the_number_that_is_followed() {
+    both(|db| async move {
+        let install = Install::new(db).await;
+        let shop = install.service("Shop").await;
+        install.keep(&shop, true).await;
+        // The one that comes last is the first in the list.
+        let first = install.deploy(&shop, "").await;
+        sleep(Duration::from_millis(5)).await;
+        let mut apps = Vec::new();
+        for number in 1..=4 {
+            let script = format!("echo {number}; {QUIET}");
+            apps.push(install.app(&shop, "", &script).await.0);
+        }
+        let _engine = install.engine();
+        for number in ["1", "2", "3", "4"] {
+            install.wait_for(&shop, number).await;
+        }
+        let labels = [("service", &*shop), ("deploy", &*first)];
+        let _late = App::run(&labels, &format!("echo late; {QUIET}"));
+        sleep(Duration::from_secs(2)).await;
+        assert!(!install.texts(&shop).contains(&"late".to_owned()));
+        // There is a place again.
+        apps.pop();
+        install.wait_for(&shop, "late").await;
     })
     .await;
 }

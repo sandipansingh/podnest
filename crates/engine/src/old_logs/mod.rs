@@ -105,12 +105,10 @@ const MORE_LINES: Duration = Duration::from_millis(20);
 /// One server that does not answer must not hold up the others.
 const LONGEST_LIST: Duration = Duration::from_secs(10);
 const LONGEST_OPEN: Duration = Duration::from_secs(15);
-/// Containers of one service that are followed at the same time.
-const MOST_AT_ONCE: usize = 50;
 /// Of the ID of a container and of a service in a Compose file, in characters.
 const LONGEST_NAME: usize = 100;
 
-/// How often and how long. Tests are faster.
+/// How often, how long and how many. Tests are faster.
 #[derive(Clone, Copy)]
 pub struct Pace {
     /// Between two looks for new containers and changed settings.
@@ -122,6 +120,8 @@ pub struct Pace {
     pub again: Duration,
     /// Between two times that the room of all services together is measured.
     pub measure: Duration,
+    /// Containers of one service that are followed at the same time.
+    pub containers: usize,
 }
 
 impl Pace {
@@ -130,6 +130,7 @@ impl Pace {
         gather: Duration::from_millis(500),
         again: Duration::from_secs(60),
         measure: Duration::from_secs(60),
+        containers: 50,
     };
 }
 
@@ -365,15 +366,10 @@ impl Keeper<'_> {
                 (one.running || one.restarting, one.labels.get(DEPLOY), &one.name)
             });
             let service = &wanted[service_id];
-            let mut reading = 0;
             for (server_id, host, container) in containers {
                 let reads = self.start(service_id, service, server_id, host, container);
                 if reads && !container.running && !container.restarting {
                     // The next one waits until this one is read to its end.
-                    break;
-                }
-                reading += usize::from(reads);
-                if reading >= MOST_AT_ONCE {
                     break;
                 }
             }
@@ -389,6 +385,10 @@ impl Keeper<'_> {
         host: &Arc<dyn Host>,
         container: &ContainerState,
     ) -> bool {
+        // All that run count, wherever they are in the list. A server that a team owns could else
+        // show new ones that come first, again and again.
+        let running = |copy: &&Copy| copy.service_id == service_id && copy.task.is_some();
+        let is_full = self.copies.values().filter(running).count() >= self.pace.containers;
         let copy = self.copies.entry(container.id.clone()).or_insert_with(|| Copy {
             service_id: service_id.to_owned(),
             server_id: server_id.to_owned(),
@@ -401,7 +401,7 @@ impl Keeper<'_> {
             return true;
         }
         let nothing_new = !container.running && copy.read_to_end == Some(container.restarts);
-        if nothing_new || copy.again.is_some_and(|again| again > Instant::now()) {
+        if is_full || nothing_new || copy.again.is_some_and(|again| again > Instant::now()) {
             return false;
         }
         // It stands in every line, and a server that a team owns can answer with anything.
