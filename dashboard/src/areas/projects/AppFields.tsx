@@ -6,6 +6,7 @@ import { FieldGroup } from './parts'
 import { ReachChoice } from './Reach'
 import { BaseImages } from './RegistryChoice'
 import { SaveDatabase } from './SaveDatabase'
+import { type SavedApp, UndoOnErrors } from './UndoOnErrors'
 
 /** The names of the fields here, which show their own errors. */
 export const SETTINGS = [
@@ -29,10 +30,12 @@ type Props = {
   error: unknown
   builds: boolean
   teamId: string
+  /** Only once it is saved. */
+  app?: SavedApp
 }
 
 /** How an app is built and run. `settingsOf` reads what was written. */
-export function AppFields({ settings = {}, error, builds, teamId }: Props) {
+export function AppFields({ settings = {}, error, builds, teamId, app }: Props) {
   const cores = settings.cpu_milli ? settings.cpu_milli / 1000 : undefined
   const [reach, setReach] = useState(settings.reach ?? 'public')
   return (
@@ -119,6 +122,14 @@ export function AppFields({ settings = {}, error, builds, teamId }: Props) {
         <div className="@xl:col-span-2">
           <SaveDatabase settings={settings} />
         </div>
+        {reach === 'public' ? (
+          <div className="@xl:col-span-2">
+            <UndoOnErrors settings={settings} app={app} />
+          </div>
+        ) : (
+          // It counts the errors that visitors get, and there are none.
+          settings.undo_on_errors && <input type="hidden" name="undo_on_errors" value="on" />
+        )}
       </FieldGroup>
       <FieldGroup title="Limits" about="So that one app cannot take the whole server.">
         <Field
@@ -189,9 +200,14 @@ function Build({ build, error }: { build: AppSettings['build'] & object; error: 
   )
 }
 
-type GitProps = { source?: SourceSpec; error: unknown; branches?: string[] }
+type GitProps = {
+  source?: SourceSpec
+  error: unknown
+  branches?: string[]
+  noun?: 'app' | 'project'
+}
 
-export function GitFields({ source, error, branches = [] }: GitProps) {
+export function GitFields({ source, error, branches = [], noun = 'app' }: GitProps) {
   return (
     <>
       <Field
@@ -211,11 +227,11 @@ export function GitFields({ source, error, branches = [] }: GitProps) {
         ))}
       </datalist>
       <Field
-        label="Folder of the app"
+        label={`Folder of the ${noun}`}
         name="root_dir"
         autoCapitalize="none"
         defaultValue={source?.root_dir ?? ''}
-        hint="For a repository with several apps, such as apps/web."
+        hint={`For a repository with several ${noun}s, such as ${noun}s/web.`}
         error={error}
       />
     </>

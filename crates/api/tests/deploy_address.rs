@@ -381,6 +381,32 @@ async fn nobody_opens_an_old_version_after_going_back_with_the_database() {
 }
 
 #[tokio::test]
+async fn an_app_says_why_its_deploys_are_paused() {
+    both(|db| async move {
+        let world = World::new(db).await;
+        let read = format!("GET /services/{}", world.service);
+        let why = async |at: Option<i64>| {
+            let tx = world.web.cx.db.begin_write().await.unwrap();
+            let change = services::Entity::update_many();
+            let change = change.col_expr(services::Column::AutoDeployPausedAt, Expr::value(at));
+            change.exec(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+            let one = world.web.call(&world.owner, &read, Value::Null).await.is(200);
+            let all = world.web.call(&world.owner, "GET /services", Value::Null).await.is(200);
+            assert_eq!(all["items"][0]["auto_deploy_paused_why"], one["auto_deploy_paused_why"]);
+            one["auto_deploy_paused_why"].clone()
+        };
+        assert_eq!(why(Some(1_000)).await, "from_the_start");
+        world.ready().await;
+        assert_eq!(why(Some(1_000)).await, "from_the_start");
+        // Going back needs a version that was there before.
+        assert_eq!(why(Some(i64::MAX)).await, "went_back");
+        assert_eq!(why(None).await, Value::Null);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn only_two_versions_wake_up_at_once() {
     both(|db| async move {
         let world = World::new(db).await;

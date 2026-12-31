@@ -41,11 +41,11 @@ mode() { stat -c %a "$1"; }
 id_of() { docker inspect -f '{{.Id}}' "$1"; }
 
 run_dir=/var/lib/podnest/run/engine
-ask_for_update() { # what engine does when someone presses "Update" in the dashboard
+ask_for_update() { # version, seconds to wait. What engine does when someone presses "Update" in the dashboard
   rm -f $run_dir/update-status.json
   docker exec podnest-engine sh -c 'echo "$1" >'$run_dir/update-request sh "$1" || return 1
   if [ -d /run/systemd/system ]; then
-    for _ in $(seq 120); do grep -Eqs 'done|failed' $run_dir/update-status.json && break; sleep 1; done
+    for _ in $(seq "${2:-120}"); do grep -Eqs 'done|failed' $run_dir/update-status.json && break; sleep 1; done
   else podnest-admin requested-update >/dev/null 2>&1 </dev/null; fi
   docker exec podnest-web cat $run_dir/update-status.json >"$work/out"
 }
@@ -236,6 +236,8 @@ scenario() {
   ask_for_update 'x"; touch /tmp/podnest-bad; "'
   check "refuses a request that is not a version" said '"state":"failed","version":"0\.2\.0","tried":"".*not a version'
   check "without running it" test ! -e /tmp/podnest-bad
+  for _ in $(seq 8); do ask_for_update 'not a version' 5 2>/dev/null; done
+  check "still listens after many requests at once" said '"state":"failed".*not a version'
   ask_for_update 0.3.0
   check "a failed update says so" said '"state":"failed","version":"0\.2\.0","tried":"0\.3\.0".*update to 0\.3\.0 failed'
   ask_for_update 9.9.9

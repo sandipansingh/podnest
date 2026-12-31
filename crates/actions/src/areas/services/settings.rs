@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
 
+use super::docker::DockerOptions;
 use crate::{
     Target,
     areas::connections::{find_in_team, target_of},
@@ -44,6 +45,18 @@ pub struct AppSettings {
     /// Saves a copy of the app's database before each new version starts. If that fails, the new
     /// version does not start.
     pub save_database: bool,
+    /// Watches a new version for its first 10 minutes. If clearly more visitors get server errors
+    /// than with the version before, that one goes live again. It needs the app's request log. It
+    /// does not happen if the structure of the app's database changed, but Podnest knows only a
+    /// database that it runs in the same environment. With another one, leave this off if new
+    /// versions change the structure.
+    pub undo_on_errors: bool,
+    #[serde(skip_serializing_if = "is_usual")]
+    pub docker: Box<DockerOptions>,
+}
+
+fn is_usual(options: &DockerOptions) -> bool {
+    *options == DockerOptions::default()
 }
 
 /// Who can open an app.
@@ -160,6 +173,8 @@ impl Default for AppSettings {
             memory_mb: 512,
             cpu_milli: None,
             save_database: false,
+            docker: Box::default(),
+            undo_on_errors: false,
         }
     }
 }
@@ -198,6 +213,7 @@ impl AppSettings {
         if self.cpu_milli.is_some_and(|cpu| !(10..=1_024_000).contains(&cpu)) {
             return Err(wrong("cpu_milli", "It must be between 10 and 1024000."));
         }
+        self.docker.check(self.memory_mb)?;
         if self.start_command.as_deref().is_some_and(|command| command.trim().is_empty()) {
             return Err(wrong("start_command", "It is empty. Remove it to use the default."));
         }
@@ -216,7 +232,7 @@ impl AppSettings {
                 "A folder of finished files is a website, so it needs visitors.",
             ));
         }
-        self.check_base_images()?;
+        BaseImage::check(&self.base_images)?;
         if let BuildMethod::Dockerfile { path } | BuildMethod::Static { dir: path } = &self.build {
             super::source::inside("build", path)?;
         }
@@ -228,14 +244,16 @@ impl AppSettings {
         }
         Ok(())
     }
+}
 
-    fn check_base_images(&self) -> Result<()> {
-        if self.base_images.len() > MOST_BASE_IMAGES {
+impl BaseImage {
+    pub(crate) fn check(all: &[Self]) -> Result<()> {
+        if all.len() > MOST_BASE_IMAGES {
             let why = format!("It may have at most {MOST_BASE_IMAGES} images.");
             return Err(wrong("base_images", &why));
         }
         let mut registries = BTreeMap::new();
-        for BaseImage { image, connection_id } in &self.base_images {
+        for Self { image, connection_id } in all {
             let fits =
                 |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-/:[]".contains(c);
             let last = image.rsplit('/').next().unwrap_or_default();
@@ -256,9 +274,9 @@ impl AppSettings {
         Ok(())
     }
 
-    /// Whether the base images use connections of this team to registries.
-    pub(super) async fn check_connections(&self, tx: &WriteTx, team_id: &str) -> Result<()> {
-        for base in &self.base_images {
+    /// Whether they use connections of this team to registries.
+    pub(crate) async fn check_connections(all: &[Self], tx: &WriteTx, team_id: &str) -> Result<()> {
+        for base in all {
             if find_in_team(&**tx, team_id, &base.connection_id).await?.kind
                 != ConnectionKind::Registry
             {
@@ -268,14 +286,12 @@ impl AppSettings {
         Ok(())
     }
 
-    /// Whoever writes a Dockerfile can read the images it uses, so a person who names a new one
-    /// must be allowed to use the connection.
-    pub(super) fn needs(&self, now: Option<&Self>, team_id: &str) -> Vec<(String, Target)> {
-        let had = |base: &&BaseImage| now.is_some_and(|now| now.base_images.contains(base));
-        let new = self.base_images.iter().filter(|base| !had(base));
-        let need = |base: &BaseImage| {
-            ("connections.read".to_owned(), target_of(team_id, &base.connection_id))
-        };
+    /// Whoever writes a Dockerfile can read the images it uses, so a person who names one that is
+    /// not there `now` must be allowed to use the connection.
+    pub(crate) fn needs(all: &[Self], now: &[Self], team_id: &str) -> Vec<(String, Target)> {
+        let new = all.iter().filter(|base| !now.contains(base));
+        let need =
+            |base: &Self| ("connections.read".to_owned(), target_of(team_id, &base.connection_id));
         new.map(need).collect()
     }
 }

@@ -15,7 +15,7 @@ use podnest_actions::{
     run,
     testing::Team,
 };
-use podnest_core::{Config, ContainerCommand, ContainerSpec, Result, Secret, new_id};
+use podnest_core::{Config, ContainerCommand, ContainerSpec, Error, Result, Secret, new_id};
 use podnest_db::{
     Db,
     entities::{backup_plans, backups, databases as database_rows, environments, jobs, services},
@@ -34,7 +34,10 @@ use podnest_integrations::{
     databases::{DatabaseEngine, DbSpec},
 };
 use serde_json::json;
-use tokio::time::{Instant, sleep};
+use tokio::{
+    io::AsyncReadExt,
+    time::{Instant, sleep},
+};
 use tokio_util::sync::CancellationToken;
 
 const PASSWORD: &str = "p%41s's\"$w/@:#?";
@@ -945,4 +948,42 @@ into_another! {
     libsql_goes_into_another: LIBSQL,
     #[ignore = "needs docker.dragonflydb.io, which Podnest's older cloud machines block"]
     dragonfly_goes_into_another: Sample { engine: "dragonfly", ..REDIS },
+}
+
+/// Such as to hide names before a preview gets the data.
+#[tokio::test]
+async fn a_copy_can_be_changed_without_touching_the_real_one() {
+    both(|db| async move {
+        let shop = Shop::new(db, &POSTGRES).await;
+        shop.write("first");
+        let id = shop.run(CreateBackup::new(&shop.service, &shop.store)).await.id;
+        assert_eq!(shop.work().await, None);
+        let (trial, stop) = (new_id("trial"), CancellationToken::new());
+        let left = |what: &[&str]| {
+            let name = format!("name=check-{trial}");
+            docker(&[what, &["-q", "--filter", &name]].concat()).unwrap()
+        };
+        let backups = shop.backups();
+        let dump = backups.on_a_copy(&id, &trial, &stop, |copy| async move {
+            let spec = &copy.database.spec;
+            let networks = ["inspect", "-f", "{{.HostConfig.NetworkMode}}", &spec.name];
+            assert_eq!(docker(&networks).unwrap(), "none");
+            let sql = "CREATE TABLE hidden (v text)";
+            let change = ["psql", "-XqU", &spec.username, "-d", &spec.database, "-c", sql];
+            let done = copy.host.exec(&spec.name, &change.map(String::from)).await?;
+            assert_eq!(done.exit_code, 0);
+            let mut dump = Vec::new();
+            copy.dump().await?.read_to_end(&mut dump).await?;
+            Ok(dump)
+        });
+        assert!(!dump.await.unwrap().is_empty());
+        assert_eq!((left(&["ps", "-a"]), left(&["volume", "ls"])), (String::new(), String::new()));
+        shop.holds("first");
+
+        let wrong = |_| async { Err::<(), _>(Error::conflict("Not hidden.")) };
+        let error = shop.backups().on_a_copy(&id, &trial, &stop, wrong).await.unwrap_err();
+        assert_eq!(error.public_message(), "Not hidden.");
+        assert_eq!((left(&["ps", "-a"]), left(&["volume", "ls"])), (String::new(), String::new()));
+    })
+    .await;
 }

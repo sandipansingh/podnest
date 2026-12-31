@@ -22,7 +22,13 @@ async fn logs_come_from_the_server_of_the_container() {
         }
         _ => StatusCode::NOT_FOUND.into_response(),
     };
-    let app = Router::new().route("/servers/{server}/containers/{id}/logs", get(logs));
+    let together = async |Path((servers, id)): Path<(String, String)>| {
+        let line = json!({ "at_ms": 1, "stream": "out", "source": id, "text": servers });
+        format!("{line}\n")
+    };
+    let app = Router::new()
+        .route("/servers/{server}/containers/{id}/logs", get(logs))
+        .route("/swarm/{servers}/containers/{id}/logs", get(together));
     let listener = UnixListener::bind(&socket).unwrap();
     tokio::spawn(async { axum::serve(listener, app).await });
 
@@ -32,10 +38,20 @@ async fn logs_come_from_the_server_of_the_container() {
     assert_eq!(lines.len(), 1);
     assert_eq!(lines[0].text, "hello");
 
+    // All copies on a Docker Swarm.
+    let lines = engine.logs("swarm:srv_a,srv_b", "web-1", 0).await.unwrap();
+    assert_eq!(lines.try_collect::<Vec<_>>().await.unwrap()[0].text, "srv_a,srv_b");
+
     let refused = async |server, id| engine.logs(server, id, 0).await.map(drop).unwrap_err();
     assert!(matches!(refused("srv_b", "web-1").await, Error::NotFound { .. }));
     assert_eq!(refused("srv_lost", "web-1").await.public_message(), "It is offline.");
-    for (server, id) in [("srv_a/../srv_b", "web-1"), ("srv_a", "x/../y"), ("srv_a", "x?a=b")] {
+    for (server, id) in [
+        ("srv_a,srv_b", "web-1"),
+        ("swarm:srv_a,../x", "web-1"),
+        ("srv_a/../srv_b", "web-1"),
+        ("srv_a", "x/../y"),
+        ("srv_a", "x?a=b"),
+    ] {
         assert!(matches!(refused(server, id).await, Error::NotFound { .. }));
     }
 }

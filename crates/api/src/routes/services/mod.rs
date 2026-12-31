@@ -21,8 +21,8 @@ use podnest_actions::{
         databases::{
             DeleteDatabase, Overview, RestartDatabase, StartDatabase, StopDatabase, overviews,
         },
-        deploys::{RestartApp, StartApp, StopApp, scopes, stopped_apps},
-        domains::{ChangeDomain, CreateDomain, DeleteDomain},
+        deploys::{RestartApp, StartApp, StopApp, scopes, stopped_apps, went_back},
+        domains::{ChangeDomain, CreateDomain, CreateRecords, DeleteDomain, RemoveRecords},
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, FromStore, open},
         moves::{LastMove, MoveService as Move, last_move},
         services::{
@@ -74,9 +74,22 @@ pub struct Service {
     /// A person stopped it
     #[serde(default)]
     pub stopped: bool,
-    /// Set after going back to an earlier deploy: new ones do not go live by themselves.
+    /// If set, new deploys do not go live by themselves. Only the very first one does, if it is not from
+    /// a push.
     pub auto_deploy_paused_at: Option<i64>,
+    /// Only while they are paused
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_deploy_paused_why: Option<PausedWhy>,
     pub created_at: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PausedWhy {
+    /// Somebody went back to an earlier deploy.
+    WentBack,
+    /// It was added like this, because a push did not deploy it where it was imported from.
+    FromTheStart,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -179,6 +192,8 @@ pub fn routes() -> Routes {
         .change::<CreateDomain>(routes!(domains::create))
         .change::<ChangeDomain>(routes!(domains::change))
         .change::<DeleteDomain>(routes!(domains::delete))
+        .change::<CreateRecords>(routes!(domains::create_records))
+        .change::<RemoveRecords>(routes!(domains::remove_records))
 }
 
 impl Service {
@@ -188,6 +203,7 @@ impl Service {
         source: Option<SourceSpec>,
         database: Option<Overview>,
         stopped: &HashSet<String>,
+        went_back: &HashSet<String>,
     ) -> Self {
         let Found { service, place } = found;
         // Those that are no app keep it in their settings.
@@ -199,6 +215,11 @@ impl Service {
             ServiceKind::Database | ServiceKind::Template => Ok(service.settings.0.clone()),
         };
         let domain = state.config.apps_domain.as_ref();
+        let why = if went_back.contains(&service.id) {
+            PausedWhy::WentBack
+        } else {
+            PausedWhy::FromTheStart
+        };
         Self {
             created_at: created_at_ms(&service.id).unwrap_or_default(),
             url: domain
@@ -219,6 +240,7 @@ impl Service {
             version: service.version,
             stopped: is_stopped,
             auto_deploy_paused_at: service.auto_deploy_paused_at,
+            auto_deploy_paused_why: service.auto_deploy_paused_at.map(|_| why),
         }
     }
 }
@@ -260,11 +282,12 @@ async fn list(
     let stopped = stopped_apps(db).await?;
     let all: Vec<_> = page.items.iter().map(|found| &found.service).collect();
     let mut databases = overviews(db, &all).await?;
+    let back = went_back(db, all).await?;
     let mut items = Vec::new();
     for found in page.items {
         let source = SourceSpec::find(db, &found.service.id).await?;
         let database = databases.remove(&found.service.id);
-        items.push(Service::new(&state, found, source, database, &stopped));
+        items.push(Service::new(&state, found, source, database, &stopped, &back));
     }
     Ok(Json(Page { items, next: page.next }))
 }
@@ -283,7 +306,8 @@ async fn read(
     let source = SourceSpec::find(db, &id).await?;
     let stopped = stopped_apps(db).await?;
     let database = overviews(db, &[&found.service]).await?.remove(&id);
-    Ok(Json(Service::new(&state, found, source, database, &stopped)))
+    let back = went_back(db, [&found.service]).await?;
+    Ok(Json(Service::new(&state, found, source, database, &stopped, &back)))
 }
 
 /// Create a service. Only apps and databases for now

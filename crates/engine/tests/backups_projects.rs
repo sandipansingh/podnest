@@ -5,7 +5,7 @@ mod world;
 use podnest_actions::areas::{
     backups::{CreateBackup, CreateStore, Fields, PODNEST, RestoreData, VerifyBackup},
     compose::{ChangeCompose, CreateCompose, Stack, StartCompose, StopCompose},
-    deploys::{CreateDeploy, StartApp, StopApp},
+    deploys::{CreateDeploy, StartApp, StopApp, Waking, wake},
     volumes::CreateVolume,
 };
 use podnest_core::Secret;
@@ -23,7 +23,7 @@ use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
-    time::{Duration, sleep},
+    time::{Duration, sleep, timeout},
 };
 use tokio_util::sync::CancellationToken;
 use world::{World, docker, run, runs};
@@ -361,10 +361,17 @@ fn an_app_gets_its_files_back_and_nothing_starts_it_meanwhile() {
         app.push_text("version one");
         let one = app.deploy().await.id;
         inside(&one, "echo cat > picture");
+        // A container that was left behind, whose deploy is no longer known, is stopped like others.
+        let label = format!("dev.podnest.service={id}");
+        let gone = "dev.podnest.deploy=dep_gone";
+        let labels = ["--label", &label, "--label", gone, "--label", "dev.podnest.managed=true"];
+        let left = [&["run", "-d", "--rm"], &labels[..], &["busybox:1.37", "sleep", "600"]];
+        let left = docker(&left.concat()).trim().to_owned();
         world.act(CreateBackup::new(&id, &store).offline(true)).await;
         world.finish().await;
         let made = newest(&world).await;
         assert_eq!(made.state, BackupState::Done);
+        assert_eq!(runs(&left), None);
         assert_eq!(app.visit("/").await, (200, "version one".into()));
 
         inside(&one, "echo dog > picture; echo x > later");
@@ -395,6 +402,19 @@ fn an_app_gets_its_files_back_and_nothing_starts_it_meanwhile() {
         tokio::join!(world.finish(), wait);
         assert_eq!(world.deploy(&two).await.reason, None);
         assert_eq!(app.visit("/").await, (200, "version two".into()));
+
+        // A visitor of an old version cannot start it meanwhile, and holds up nothing.
+        docker(&["stop", "-t", "0", &one]);
+        let service = world.service(&id).await;
+        let copying = compose::lock(&id).await;
+        assert_eq!(wake(&world.cx, &service, &one).await.unwrap(), Waking::Soon);
+        timeout(Duration::from_secs(30), world.finish()).await.expect("it waits for the copy");
+        assert_eq!(runs(&one), Some(false));
+        drop(copying);
+        assert_eq!(wake(&world.cx, &service, &one).await.unwrap(), Waking::Soon);
+        world.finish().await;
+        assert_eq!(runs(&one), Some(true));
+        docker(&["stop", "-t", "0", &one]);
 
         // engine ends in the middle of a copy. The next one starts the app.
         docker(&["stop", "-t", "0", &two]);

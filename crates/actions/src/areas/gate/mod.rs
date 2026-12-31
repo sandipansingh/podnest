@@ -17,7 +17,7 @@ use serde_json::json;
 
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo,
-    areas::{previews::open_copies, services::Found},
+    areas::{ports, previews::open_copies, services::Found},
     register_action,
 };
 
@@ -120,10 +120,14 @@ impl Action for SetLoginGate {
             (false, true) => Some("Visitors have to sign in, and so do other programs."),
             _ => None,
         };
+        let mut warnings: Vec<String> = warning.map(str::to_owned).into_iter().collect();
+        if self.on {
+            warnings.extend(ports::unguarded(&**tx, &service.id).await?);
+        }
         Ok(Change {
             before: json!({ "login_gate": before }),
             after: json!({ "login_gate": self.on }),
-            warnings: warning.map(str::to_owned).into_iter().collect(),
+            warnings,
         })
     }
 

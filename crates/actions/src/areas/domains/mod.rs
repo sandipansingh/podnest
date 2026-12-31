@@ -6,6 +6,7 @@
 mod check;
 mod names;
 mod proof;
+mod records;
 mod wildcard;
 
 use std::collections::BTreeMap;
@@ -38,6 +39,10 @@ use crate::{
 pub use check::{Check, checks, forget, save};
 pub use names::{check_headers, read_host};
 pub use proof::{PROOF_DAYS, needs_proof, proof_name, proof_value};
+pub use records::{
+    CreateRecords, DnsAccount, MadeRecord, Records, RecordsLeft, RemoveRecords, all_records,
+    forget_records, records, save_records,
+};
 pub use wildcard::{WILDCARD, Wildcard, wildcard};
 
 /// It does not lead to its server yet, or nobody looked. Visitors get nothing.
@@ -284,6 +289,7 @@ impl Action for DeleteDomain {
                 ));
             }
         }
+        warnings.extend(records::warning(tx, &self.id).await?);
         Ok(Change { before: Wanted::of(&row).describe(), warnings, ..Default::default() })
     }
 

@@ -17,8 +17,10 @@ use crate::{
         databases::{CreateDatabase, NewDatabase},
         deploys::CreateDeploy,
         env_vars::CreateEnvVar,
+        ports::{PortProtocol, SetPorts, WantedPort},
         projects::CreateProject,
         services::CreateService,
+        volumes::{AddServerFolder, CreateFile, CreateVolume},
     },
     run,
     testing::Team,
@@ -261,6 +263,52 @@ async fn an_app_without_visitors_gets_no_port_on_the_server() {
         let about = &files["README.md"];
         assert!(about.contains("`worker` opens no port"), "{about}");
         assert!(about.contains("only the other services here, on http://api:3000"), "{about}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_keeps_its_volumes_ports_and_docker_options() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let docker = json!({
+            "user": "1000", "tmpfs": { "/cache": 8 }, "read_only": true, "stop_seconds": 30,
+            "ulimits": { "nofile": { "soft": 10, "hard": 20 } }, "hosts": { "mail": "192.0.2.9" },
+            "drop_rights": true, "keep_rights": ["NET_BIND_SERVICE"],
+        });
+        let app = shop.app("Game", Some("nginx:1.29"), json!({ "docker": docker })).await;
+        let (cx, team) = (&shop.cx, &shop.team);
+        done(cx, team, CreateVolume::new(&app, "Maps", "/maps")).await;
+        let secret = Secret::from("hunter2-in-a-file");
+        let file = done(cx, team, CreateFile::new(&app, "Rules", "/etc/rules", secret)).await;
+        done(cx, team, AddServerFolder::new(&app, "Films", "/mnt/films", true, "/films")).await;
+        let port =
+            |server, protocol| WantedPort { container: 7000, server: Some(server), protocol };
+        let ports = vec![port(7000, PortProtocol::Tcp), port(7001, PortProtocol::Udp)];
+        done(cx, team, SetPorts { service_id: app, ports }).await;
+
+        let files = shop.export().await;
+        let all = files.values().cloned().collect::<Vec<_>>().join("\n");
+        assert!(!all.contains("hunter2"), "{all}");
+        let file = format!("./game/{file}:/etc/rules:ro");
+        for text in [
+            "7000:7000",
+            "7001:7000/udp",
+            "game-maps:/maps",
+            &file,
+            "/mnt/films:/films:ro",
+            "/cache:size=8m",
+            "read_only: true",
+            "stop_grace_period",
+            "soft: 10",
+            "192.0.2.9",
+            "cap_add",
+            "ALL",
+            "starts empty here",
+            "opens port 7001/udp",
+        ] {
+            assert!(all.contains(text), "{text} is not in\n{all}");
+        }
     })
     .await;
 }

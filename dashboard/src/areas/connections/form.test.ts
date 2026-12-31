@@ -1,6 +1,13 @@
 import { expect, test } from 'vitest'
 import type { Connection, Provider, ProviderField } from '../../api/schema'
-import { changedSettings, groupsOf, needsSecrets, newSettings, savedValues } from './form'
+import {
+  changedSettings,
+  groupsOf,
+  messagesOf,
+  needsSecrets,
+  newSettings,
+  savedValues,
+} from './form'
 
 const field = (id: string, more: Partial<ProviderField> = {}): ProviderField => ({
   id,
@@ -75,4 +82,15 @@ test('another address needs the secrets again', () => {
   const changed = changedSettings(connection, fields, { url: 'https://b.example', user: 'ada' })
   expect(changed).toEqual({ url: 'https://b.example', user: 'ada' })
   expect(needsSecrets(fields, changed)).toBe(true)
+})
+
+test('a Git connection says when its host last sent a message', () => {
+  const now = 1_800_000_000_000
+  const heard = { kind: 'git', last_message_at: now - 180_000 } as const
+  expect(messagesOf(heard, now)).toBe('Last message 3 minutes ago')
+  expect(messagesOf({ kind: 'git' }, now)).toBe('No message about a push yet')
+})
+
+test('other connections never get a message, so they say nothing', () => {
+  expect(messagesOf({ kind: 'dns' }, 0)).toBeUndefined()
 })

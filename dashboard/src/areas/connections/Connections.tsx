@@ -4,13 +4,14 @@ import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Connection } from '../../api/schema'
 import { Button, Load, Screen } from '../../ui'
+import { useNow } from '../../ui/now'
 import { Status } from '../../ui/Status'
 import { Table, Tools } from '../../ui/Table'
 import { Tile } from '../../ui/Tile'
 import { Window } from '../../ui/Window'
 import { ChangeConnection, DeleteConnection } from './ChangeConnection'
 import { type Team, useConnections, useTeams } from './data'
-import { type Group, groupsOf, providerOf, statusOf } from './form'
+import { type Group, groupsOf, messagesOf, providerOf, statusOf } from './form'
 import { NewConnection } from './NewConnection'
 
 export default function Connections() {
@@ -66,6 +67,7 @@ type AccountsProps = { connections: Connection[]; groups: Group[]; teams: Team[]
 
 function Accounts({ connections, groups, teams, empty }: AccountsProps) {
   const can = useCan()
+  const now = useNow()
   const [text, find] = useState('')
   const [open, setOpen] = useState<{ what: 'change' | 'delete'; connection: Connection }>()
   const close = () => setOpen(undefined)
@@ -119,9 +121,15 @@ function Accounts({ connections, groups, teams, empty }: AccountsProps) {
             : []),
           {
             title: 'Status',
-            cell: ({ status }) => {
-              const { text: word, look } = statusOf(status)
-              return <Status look={look}>{word}</Status>
+            cell: (one) => {
+              const { text: word, look } = statusOf(one.status)
+              const messages = messagesOf(one, now)
+              return (
+                <>
+                  <Status look={look}>{word}</Status>
+                  {messages && <p className="text-[13px] text-muted">{messages}</p>}
+                </>
+              )
             },
           },
         ]}

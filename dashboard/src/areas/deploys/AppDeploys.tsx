@@ -18,7 +18,17 @@ export default function AppDeploys({ app, project }: { app: Service; project: Pr
   )
 }
 
-/** After someone went back to an earlier deploy. */
+function whyPaused({ auto_deploy_paused_why, live_deploy_id }: Service): string {
+  if (auto_deploy_paused_why !== 'from_the_start') {
+    return 'Someone went back to an earlier deploy. New ones are still built, but visitors do not see them until automatic deploys go on.'
+  }
+  const imported = 'This was imported from a place where a push did not deploy it.'
+  return live_deploy_id
+    ? `${imported} New versions are built, but visitors do not see them until automatic deploys go on.`
+    : `${imported} A push only builds a new version. The first one goes live when you press Deploy, and later ones wait until automatic deploys go on.`
+}
+
+/** After someone went back to an earlier deploy, or from the start for an imported app. */
 function Paused({ app, may }: { app: Service; may: boolean }) {
   const refresh = useRefresh()
   const resume = api.useMutation('post', '/services/{id}/resume', {
@@ -34,10 +44,7 @@ function Paused({ app, may }: { app: Service; may: boolean }) {
             <CirclePause size={16} className="text-muted" />
             Automatic deploys are paused
           </p>
-          <p className="text-muted">
-            Someone went back to an earlier deploy. New ones are still built, but visitors do not
-            see them until automatic deploys go on.
-          </p>
+          <p className="text-muted">{whyPaused(app)}</p>
         </div>
         {may && (
           <div className="flex flex-wrap gap-2">
