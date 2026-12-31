@@ -134,7 +134,7 @@ async fn images(
     log: &log::Writer,
     stop: &CancellationToken,
 ) -> Result<()> {
-    let host = engine.host(&found.service.server_id)?;
+    let host = engine.host(&found.service.server_id).await?;
     for (name, service) in &version.project.services {
         let Some(image) = version.settings.images.get(name) else {
             let image = service.image.as_deref().unwrap_or_default();

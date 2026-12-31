@@ -2,12 +2,16 @@
 
 mod world;
 
-use podnest_actions::areas::{
-    compose::{
-        ChangeCompose, CreateCompose, DeleteCompose, RestoreCompose, Stack, Web, save_version,
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::{
+        compose::{
+            ChangeCompose, CreateCompose, DeleteCompose, RestoreCompose, Stack, Web, save_version,
+        },
+        deploys::{CreateDeploy, Rollback},
+        gate,
+        services::SourceSpec,
     },
-    deploys::{CreateDeploy, Rollback},
-    services::SourceSpec,
 };
 use podnest_core::{Secret, new_id};
 use podnest_db::{
@@ -19,7 +23,7 @@ use podnest_db::{
     testing::both,
     values::Json,
 };
-use podnest_engine::{compose, repair::repair};
+use podnest_engine::{compose, repair::repair, sites};
 use serde_json::json;
 use world::{World, docker, run, runs};
 
@@ -343,6 +347,27 @@ fn repair_follows_the_database() {
         assert_eq!(visit("shop.example.com").await, "page");
         assert_eq!(visit("extra.example.com").await, "extra");
         assert_eq!(visit("shop--extra.apps.test").await, "extra");
+
+        // The login gate is in front of every address of the project, and only while it is on.
+        let gates = async || {
+            let sites = sites::of(&world.engine, LOCAL_SERVER).await.unwrap();
+            let sites = sites.into_iter().filter(|site| site.host != "deploy.example.com");
+            sites.map(|site| site.gate).collect::<Vec<_>>()
+        };
+        assert_eq!(gates().await, vec![None; 4]);
+        let tx = world.cx.db.begin_write().await.unwrap();
+        gate::save(&tx, &shop.id, true).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(gates().await, vec![Some(shop.id.clone()); 4]);
+        let tx = world.cx.db.begin_write().await.unwrap();
+        gate::save(&tx, &shop.id, false).await.unwrap();
+        tx.commit().await.unwrap();
+
+        // In Docker, a volume has the ID of its row, so that it is found when it is deleted for good.
+        let rows = volumes::Entity::find().filter(volumes::Column::ServiceId.eq(&shop.id));
+        for row in rows.all(world.cx.db.read()).await.unwrap() {
+            assert_eq!(docker(&["volume", "inspect", "-f", "{{.Name}}", &row.id]), row.id);
+        }
 
         // Somebody removed one by hand. The others are left alone, and so is the task that ended.
         let (database, task) = (shop.docker_id("db"), shop.docker_id("setup"));

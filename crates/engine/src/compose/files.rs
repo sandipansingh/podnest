@@ -119,7 +119,7 @@ pub(super) async fn put(
 ) -> Result<()> {
     let used = used(version);
     let tar = pack(&version.files, &used)?;
-    let host = engine.host(&found.service.server_id)?;
+    let host = engine.host(&found.service.server_id).await?;
     host.pull_image(HELPER_IMAGE).await?;
     let service_id = &found.service.id;
     let helper = ContainerSpec {

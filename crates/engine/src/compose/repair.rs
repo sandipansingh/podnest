@@ -47,7 +47,7 @@ pub async fn repair(engine: &Engine) -> Result<()> {
 
 pub(crate) async fn repair_server(engine: &Engine, server_id: &str) -> Result<()> {
     let live = live(engine, server_id).await?;
-    let host = engine.host(server_id)?;
+    let host = engine.host(server_id).await?;
     for (service_id, own) in run::containers(&*host).await? {
         if live.iter().any(|(service, _)| service.id == service_id) {
             continue;
@@ -105,7 +105,7 @@ async fn remove_dead(
                 return Ok(());
             }
             let own = own.iter().map(|state| (state.name.clone(), Vec::new())).collect();
-            run::remove(&*engine.host(server_id)?, own, None).await
+            run::remove(&*engine.host(server_id).await?, own, None).await
         }
         Err(error) => Err(error),
     }

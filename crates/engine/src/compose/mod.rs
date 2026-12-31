@@ -265,7 +265,7 @@ pub async fn make_live(engine: &Engine, service_id: &str, version_id: &str) -> R
 /// Removes the containers of a project. Its volumes stay. The caller holds `lock`.
 pub async fn stop(engine: &Engine, service_id: &str) -> Result<()> {
     let service = Found::find(engine.cx.db.read(), service_id).await?.service;
-    let host = engine.host(&service.server_id)?;
+    let host = engine.host(&service.server_id).await?;
     let own = run::containers(&*host).await?.remove(service_id).unwrap_or_default();
     run::remove(&*host, own.into_iter().map(|c| (c.name, Vec::new())).collect(), None).await
 }
@@ -296,7 +296,7 @@ async fn save(engine: &Engine, change: deploys::ActiveModel) -> Result<()> {
 /// Removes what was built for a version that will never run.
 async fn remove_images(engine: &Engine, found: &Found, row: &deploys::Model) {
     let result = async {
-        let host = engine.host(&found.service.server_id)?;
+        let host = engine.host(&found.service.server_id).await?;
         for image in StackSettings::read(&row.settings.0)?.images.values() {
             host.remove_image(image).await?;
         }

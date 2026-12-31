@@ -74,7 +74,7 @@ pub(super) async fn apply(
     log: Option<&log::Writer>,
 ) -> Result<()> {
     let server = &found.service.server_id;
-    let host = engine.host(server)?;
+    let host = engine.host(server).await?;
     let volumes = files::ensure_volumes(engine, found, version).await?;
     let mut planned = plan(found, version, &volumes)?;
     let there = containers(&*host).await?.remove(&found.service.id).unwrap_or_default();
@@ -94,7 +94,7 @@ pub(super) async fn apply(
         }
         network::ensure(&engine.cx.db, &*host, &found.service.environment_id).await?;
     }
-    engine.caddy(server)?.join(&found.service.environment_id).await?;
+    engine.caddy(server).await?.join(&found.service.environment_id).await?;
 
     // The ones that need others stop first.
     let after = |state: &ContainerState| {
@@ -255,7 +255,7 @@ pub(super) async fn check(
     version: &Version,
     end: Instant,
 ) -> Result<()> {
-    let host = engine.host(&found.service.server_id)?;
+    let host = engine.host(&found.service.server_id).await?;
     settle(&*host, found, version, end).await?;
     for web in &version.settings.web {
         page(&*host, found, version, web, end).await?;

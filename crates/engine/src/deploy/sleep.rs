@@ -61,7 +61,7 @@ async fn sleep(engine: &Engine, deploy_id: &str) -> Result<()> {
     if live || RUNNING.contains(&row.state) {
         return Ok(());
     }
-    let host = engine.host(&service.server_id)?;
+    let host = engine.host(&service.server_id).await?;
     if host.state(&row.id).await?.is_some_and(|state| state.running || state.restarting) {
         host.stop(&row.id, STOP).await?;
     }
@@ -81,7 +81,7 @@ async fn remove_old(engine: &Engine, service: &services::Model) -> Result<()> {
         .filter(|row| service.live_deploy_id.as_ref() != Some(&row.id))
         .skip(IMAGES_KEPT)
         .collect();
-    let host = engine.host(&service.server_id)?;
+    let host = engine.host(&service.server_id).await?;
     for row in old {
         host.remove(&row.id).await?;
         host.remove_image(row.image.as_deref().unwrap_or_default()).await?;

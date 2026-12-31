@@ -3,8 +3,13 @@
 
 use std::collections::{HashMap, HashSet};
 
-use podnest_actions::areas::{deploys::RUNNING, services::Found};
-use podnest_core::{Error, Result};
+use futures_util::future::join_all;
+use podnest_actions::areas::{
+    deploys::RUNNING,
+    servers::{OFFLINE, WAITING},
+    services::Found,
+};
+use podnest_core::Result;
 use podnest_db::{
     entities::{deploys, environments, jobs, servers, services},
     kinds::{DeployState, JobState},
@@ -54,23 +59,33 @@ inventory::submit! {
     Handler {
         kind: JobKind::Update,
         name: "routes.apply",
-        run: |engine, job, _| Box::pin(async move { engine.apply_routes(&job.server_id).await }),
+        run: |engine, job, _| Box::pin(async move {
+            // The job itself always runs here, but the app's Caddy is on the app's server.
+            let service = job.payload["service_id"].as_str().unwrap_or_default();
+            let service = services::Entity::find_by_id(service).one(engine.cx.db.read()).await?;
+            let server = service.map_or(job.server_id, |service| service.server_id);
+            engine.apply_routes(&server).await
+        }),
     }
 }
 
 /// Repairs every server. One that cannot be reached does not keep the others waiting.
 pub async fn repair(engine: &Engine) -> Result<RepairReport> {
+    // One without an answer is repaired when it is back, and a new one after its first check.
+    let there = servers::Entity::find()
+        .filter(servers::Column::Status.is_not_in([WAITING, OFFLINE]))
+        .all(engine.cx.db.read())
+        .await?;
     let mut all = RepairReport::default();
     let mut problem = None;
-    for server in servers::Entity::find().all(engine.cx.db.read()).await? {
-        match repair_server(engine, &server.id).await {
+    for result in join_all(there.iter().map(|server| repair_server(engine, &server.id))).await {
+        match result {
             Ok(report) => {
                 all.started.extend(report.started);
                 all.stopped.extend(report.stopped);
                 all.removed.extend(report.removed);
                 all.failed.extend(report.failed);
             }
-            Err(Error::NotBuiltYet) => {}
             Err(error) => problem = Some(error),
         }
     }
@@ -79,7 +94,7 @@ pub async fn repair(engine: &Engine) -> Result<RepairReport> {
 
 pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairReport> {
     let db = engine.cx.db.read();
-    let host = engine.host(server_id)?;
+    let host = engine.host(server_id).await?;
     let mut report =
         RepairReport { failed: give_up(engine, server_id).await?, ..Default::default() };
 
@@ -142,7 +157,7 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
     }
 
     // Caddy forgets the networks when its container is made again.
-    let caddy = engine.caddy(server_id)?;
+    let caddy = engine.caddy(server_id).await?;
     let in_use: HashSet<&str> = live.iter().map(|(s, _)| &*s.environment_id).collect();
     for id in in_use {
         if let Err(error) = caddy.join(id).await {
