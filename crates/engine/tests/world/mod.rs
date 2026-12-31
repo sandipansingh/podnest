@@ -174,6 +174,11 @@ impl World {
         there.lines().next().unwrap().parse().unwrap()
     }
 
+    /// The name of Caddy's container.
+    pub fn caddy_name(&self) -> String {
+        format!("{}-caddy", self.id)
+    }
+
     /// As after a restart, with other places on other servers.
     pub fn restart_with(&mut self, places: Places) {
         let places = (places, self.engine.outside.clone());

@@ -23,6 +23,8 @@ pub struct Site {
     /// The service whose login gate is in front of this address, whatever the target is. `web`
     /// decides who gets in, and nobody does while `web` does not answer.
     pub gate: Option<String>,
+    /// The service whose request log is on, for a site that its visitors see.
+    pub log: Option<String>,
 }
 
 #[derive(Clone, Debug)]

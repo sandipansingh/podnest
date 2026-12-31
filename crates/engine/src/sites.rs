@@ -2,7 +2,10 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use podnest_actions::{LOCAL_SERVER, areas::gate};
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::{gate, request_logs},
+};
 use podnest_core::Result;
 use podnest_db::{
     entities::{deploys, domains, environments, projects, services},
@@ -24,6 +27,8 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
     // Every address of a service needs its gate, or that address is a way around it.
     let gated = gate::all_on(engine.cx.db.read()).await?;
     let gate = |service: &services::Model| gated.get(&service.id).cloned();
+    let logged = request_logs::all_on(engine.cx.db.read()).await?;
+    let log = |service: &services::Model| logged.get(&service.id).cloned();
     let ids: Vec<&str> = live.iter().map(|(service, _)| &*service.id).collect();
     let of_apps = domains::Entity::find()
         .filter(domains::Column::ServiceId.is_in(ids))
@@ -40,7 +45,7 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         };
         let headers = serde_json::from_value(domain.headers.0).unwrap_or_default();
         let path = Some(domain.path).filter(|path| path != "/");
-        add(Site { host: domain.host, path, to, headers, gate: gate(service) });
+        add(Site { host: domain.host, path, to, headers, gate: gate(service), log: log(service) });
     }
     // These come later, so they win. With a wildcard for all apps, another app's address and the
     // dashboard's pass the check of an own domain too.
@@ -48,14 +53,21 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         for (service, deploy) in &live {
             let host = format!("{}.{domain}", service.slug);
             let to = app(service, deploy, None);
-            add(Site { host, path: None, to, headers: BTreeMap::new(), gate: gate(service) });
+            add(Site {
+                host,
+                path: None,
+                to,
+                headers: BTreeMap::new(),
+                gate: gate(service),
+                log: log(service),
+            });
         }
     }
     if server_id == LOCAL_SERVER
         && let Some(host) = engine.config.dashboard_domain.clone()
     {
         let to = SiteTarget::Dashboard;
-        add(Site { host, path: None, to, headers: BTreeMap::new(), gate: None });
+        add(Site { host, path: None, to, headers: BTreeMap::new(), gate: None, log: None });
     }
     Ok(sites.into_values().collect())
 }

@@ -9,6 +9,7 @@ pub mod host;
 pub mod monitoring;
 pub mod network;
 pub mod repair;
+mod request_logs;
 pub mod routes;
 pub mod saml;
 pub mod servers;

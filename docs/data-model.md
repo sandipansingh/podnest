@@ -128,5 +128,10 @@ nowhere else.
 | `usage_samples` | service_id or server_id, at, cpu_milli, memory_bytes, disk_bytes, net_in, net_out |
 | `request_logs` | service_id, deploy_id, at, method, path, status, duration_ms, bytes, country |
 | `uptime_checks` | service_id, at, ok, duration_ms |
+| `visitor_counts` | service_id, day, kind, name, count |
+| `visitors_seen` | service_id, day, visitor (a hash). Deleted a day later |
+| `visitor_salts` | day, salt. Deleted together with `visitors_seen` |
 
-`request_logs` does not store the visitor's full IP address.
+`request_logs` does not store the visitor's address, not even a part of it. Caddy cuts the address
+before it writes it down, and `visitors_seen` holds only a hash that means nothing once the salt of
+the day is gone.

@@ -175,6 +175,7 @@ impl World {
             to,
             headers: BTreeMap::new(),
             gate,
+            log: None,
         };
         let app = || SiteTarget::App {
             environment_id: self.id.clone(),

@@ -180,6 +180,7 @@ impl World {
             },
             headers: BTreeMap::new(),
             gate: None,
+            log: None,
         };
         let start = Instant::now();
         while let Err(error) =

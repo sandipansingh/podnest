@@ -350,6 +350,7 @@ async fn serves_an_app(install: Install) {
         to: SiteTarget::App { environment_id: env.0.clone(), container, port: 8080 },
         headers: BTreeMap::new(),
         gate: None,
+        log: None,
     };
     caddy.apply(&[site], &Tls::Off).await.unwrap();
     let visit = [
