@@ -1,7 +1,7 @@
 use podnest_db::{
     Db,
     entities::{deploys, environments, jobs, services},
-    kinds::{DeployState, DeployTrigger, ServiceKind},
+    kinds::{DeployState, DeployTrigger, JobState, ServiceKind},
     sea_orm::sea_query::Expr,
     testing::both,
     values::Json,
@@ -11,6 +11,7 @@ use super::*;
 use crate::{
     LOCAL_SERVER, Outcome,
     areas::{
+        backups::GoBackWithDatabase,
         databases::{ConnectApp, CreateDatabase, NewDatabase},
         deploys::{ResumeDeploys, Rollback, switch_group},
         projects::CreateProject,
@@ -195,6 +196,7 @@ async fn a_version_from_before_a_server_folder_needs_the_owner_to_go_live() {
         let old = shop.deploy(app, '0', 1, DeployState::Ready).await;
         let go = |deploy_id: &str| Rollback { deploy_id: deploy_id.into() };
         shop.needs_the_owner(go(&old)).await;
+        shop.needs_the_owner(GoBackWithDatabase::new(&old)).await;
         let resume = || ResumeDeploys { service_id: app.clone(), publish_newest: true };
         shop.needs_the_owner(resume()).await;
         // One that came later was made by people who knew.
@@ -208,6 +210,38 @@ async fn a_version_from_before_a_server_folder_needs_the_owner_to_go_live() {
         let folder = AddServerFolder::new(&other, "Films", "/mnt/films", true, "/films");
         let error = run(&shop.cx, &shop.team.owner, folder).await.map(drop).unwrap_err();
         assert!(error.public_message().contains("on its way"), "{error}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn no_server_folder_comes_while_an_app_goes_back() {
+    both(|db| async move {
+        let (shop, folder) = Shop::new(db).await;
+        let other = shop.new_app("Mail").await;
+        let old = shop.deploy(&other, '0', 1, DeployState::Ready).await;
+        run(&shop.cx, &shop.team.admin, Rollback { deploy_id: old }).await.unwrap();
+        let films = || AddServerFolder::new(&other, "Films", "/mnt/films", true, "/films");
+        let error = run(&shop.cx, &shop.team.owner, films()).await.map(drop).unwrap_err();
+        assert!(error.public_message().contains("on its way"), "{error}");
+
+        // The same for one that comes back from the bin.
+        shop.go(DeleteVolume { service_id: shop.app.clone(), id: folder.clone() }).await;
+        let old = shop.deploy(&shop.app, '0', 2, DeployState::Ready).await;
+        run(&shop.cx, &shop.team.admin, Rollback { deploy_id: old }).await.unwrap();
+        let restore = || RestoreVolume { id: folder.clone() };
+        let error = run(&shop.cx, &shop.team.owner, restore()).await.map(drop).unwrap_err();
+        assert!(error.public_message().contains("on its way"), "{error}");
+
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        jobs::Entity::update_many()
+            .col_expr(jobs::Column::State, Expr::value(JobState::Done))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        shop.go(films()).await;
+        shop.go(restore()).await;
     })
     .await;
 }

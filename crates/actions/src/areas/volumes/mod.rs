@@ -384,6 +384,7 @@ impl Action for RestoreVolume {
             databases::volume_of(&**tx, &found.service, &row).await?;
         }
         if row.kind == VolumeKind::Folder {
+            folder::check_no_version_comes(tx, &row.service_id).await?;
             folder::check_inside(tx, &row).await?;
         }
         let before = describe(&row);

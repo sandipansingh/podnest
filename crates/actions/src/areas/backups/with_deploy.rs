@@ -31,6 +31,7 @@ use crate::{
         moves::{is_moving, left},
         services::Found,
         teams::limits,
+        volumes::needs_for_version,
     },
     register_action,
 };
@@ -413,7 +414,10 @@ impl Action for GoBackWithDatabase {
 
     /// Whoever may go back may not always replace data.
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        Ok(vec![("backups.restore".to_owned(), self.target(tx).await?)])
+        let (deploy, app) = self.app(tx).await?;
+        let mut needs = needs_for_version(tx, &app.service.id, &deploy.id).await?;
+        needs.push(("backups.restore".to_owned(), self.target(tx).await?));
+        Ok(needs)
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {

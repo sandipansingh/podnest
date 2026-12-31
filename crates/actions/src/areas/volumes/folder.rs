@@ -2,12 +2,16 @@
 //! owner of the install can give it to an app.
 
 use podnest_core::{container::is_private_folder, created_at_ms};
-use podnest_db::entities::deploys;
+use podnest_db::{
+    entities::{deploys, jobs},
+    kinds::JobState,
+};
 
 use super::*;
 use crate::areas::{
+    backups::refuse_while_going_back,
     compose::{check_server_folders, folders_warning, mount_needed, server_folder},
-    deploys::RUNNING,
+    deploys::{RUNNING, switch_group},
     moves::is_moving,
 };
 
@@ -99,15 +103,7 @@ impl AddServerFolder {
         if is_moving(&**tx, &self.service_id).await? {
             return Err(Error::conflict("This app is moving to another server. Try again then."));
         }
-        let running = deploys::Entity::find()
-            .filter(deploys::Column::ServiceId.eq(&self.service_id))
-            .filter(deploys::Column::State.is_in(RUNNING));
-        if running.one(&**tx).await?.is_some() {
-            return Err(Error::conflict(
-                "A new version of this app is on its way, and it would get the folder too. Try again \
-                 when it is there.",
-            ));
-        }
+        check_no_version_comes(tx, &self.service_id).await?;
         let wrong = |message: String| Error::invalid("server_path", message);
         let (path, _) = Some(self.server_path.trim())
             .filter(|path| !path.contains(':'))
@@ -132,6 +128,31 @@ impl AddServerFolder {
         check_inside(tx, &row).await?;
         Ok(row)
     }
+}
+
+/// Fails while a version is about to go live. Whoever asked for it did not need `servers.mount`, and it
+/// would get the folder.
+pub(super) async fn check_no_version_comes(tx: &WriteTx, service_id: &str) -> Result<()> {
+    refuse_while_going_back(&**tx, service_id).await?;
+    let running = deploys::Entity::find()
+        .filter(deploys::Column::ServiceId.eq(service_id))
+        .filter(deploys::Column::State.is_in(RUNNING));
+    let switches = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.eq(switch_group(service_id)))
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+        .all(&**tx)
+        .await?;
+    // Others stop, start or move the version that is live, or let an old one sleep.
+    let goes_live = |job: &jobs::Model| {
+        ["rollback", "switch"].iter().any(|handler| job.payload.0["handler"] == *handler)
+    };
+    if running.one(&**tx).await?.is_some() || switches.iter().any(goes_live) {
+        return Err(Error::conflict(
+            "Another version of this app is on its way, and it would get the folder too. Try again \
+             when it is there.",
+        ));
+    }
+    Ok(())
 }
 
 /// An app that can write in an outer folder could make an inner one a link to anywhere.
