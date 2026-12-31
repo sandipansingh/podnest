@@ -552,7 +552,9 @@ fn a_stopped_project_stays_stopped_until_it_is_started() {
         world.act(StopCompose { id: shop.id.clone() }).await;
         world.finish().await;
         shop.change(|change| change.compose = Some(site("three").into())).await;
+        world.wants(json!(["deploy.live"])).await;
         shop.works().await;
+        assert_eq!(world.told_of("deploy.live").await.len(), 1);
         compose::repair(&world.engine).await.unwrap();
         assert_eq!(shop.visit("/").await, ok("three"));
     });

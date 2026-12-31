@@ -519,6 +519,37 @@ async fn a_commit_can_say_that_it_is_not_deployed(provider: &'static str) {
 }
 
 #[test]
+fn a_commit_that_says_no_does_not_hold_up_the_push_before_it() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, "github").await;
+        let says = |page: &str, message: &str| {
+            shop.app.push_text(page);
+            git(&shop.app.folder, &["commit", "-q", "--amend", "-m", message]);
+            git(&shop.app.folder, &["rev-parse", "HEAD"])
+        };
+        let tell = async |commit: &str| {
+            assert_eq!(shop.send(shop.message("main", commit)).await.0, 200);
+        };
+        let old = says("old", "Before Podnest");
+        shop.pushed(&says("one", "One")).await;
+        // Both pushes are there before Podnest looks.
+        let two = says("two", "Two");
+        tell(&two).await;
+        tell(&says("three", "Three [skip ci]")).await;
+        world.finish().await;
+        shop.shows("/", "two").await;
+        assert_eq!(shop.deploys().await.len(), 2);
+        // An old message that comes again does not bring back a version from before.
+        shop.pushed(&old).await;
+        // In one push, the newest commit speaks for all.
+        says("four", "Four");
+        shop.pushed(&says("five", "Five [skip ci]")).await;
+        assert_eq!(shop.deploys().await.len(), 2);
+    });
+}
+
+#[test]
 fn a_commit_at_github_can_say_that_it_is_not_deployed() {
     run(a_commit_can_say_that_it_is_not_deployed("github"));
 }

@@ -175,8 +175,13 @@ pub async fn differ(
         .map_err(|_| Error::invalid("source", "Comparing two commits took over 15 minutes."))?
 }
 
-/// The whole message of a commit.
-pub async fn message(url: &Secret, commit: &str, reach: Reach) -> Result<String> {
+/// What a commit's message holds, in any case, if a push of it is not to be deployed.
+const SKIP: [&str; 3] = ["--grep=[skip ci]", "--grep=[ci skip]", "--grep=[skip deploy]"];
+
+/// Whether a commit says that it is not to be deployed.
+///
+/// Git looks for that itself, because whoever can push decides how long a message is.
+pub async fn says_skip(url: &Secret, commit: &str, reach: Reach) -> Result<bool> {
     let remote = Remote::parse(url)?;
     let folder = tempfile::tempdir()?;
     let git = Git::new(&remote, folder.path(), reach).await?;
@@ -185,11 +190,26 @@ pub async fn message(url: &Secret, commit: &str, reach: Reach) -> Result<String>
         // Without the files, where the Git server can do that.
         let args = ["fetch", "-q", "--depth=1", "--no-tags", "--filter=tree:0", "origin", commit];
         git.run(&args).await.map_err(|failure| failure.explain(None))?;
-        Ok::<_, Error>(git.run(&["log", "-1", "--format=%B", "FETCH_HEAD"]).await?)
+        let args = ["log", "--no-walk", "-i", "-F", "--format=%H"];
+        let args = [&args[..], &SKIP, &["FETCH_HEAD"]].concat();
+        Ok::<_, Error>(!git.run(&args).await?.is_empty())
     };
-    tokio::time::timeout(LONGEST_FETCH, steps)
+    // It only looks at one commit, and holds up the deploy meanwhile.
+    tokio::time::timeout(LONGEST_LIST, steps)
         .await
-        .map_err(|_| Error::invalid("source", "Reading a commit took over 15 minutes."))?
+        .map_err(|_| Error::invalid("source", "Reading a commit took over a minute."))?
+}
+
+/// Whether `commit` came after `old`, and `newest` holds it.
+pub async fn is_between(
+    url: &Secret,
+    old: &str,
+    commit: &str,
+    newest: &str,
+    reach: Reach,
+) -> Result<bool> {
+    Ok(history(url, newest, reach).await?.contains(commit)
+        && history(url, commit, reach).await?.contains(old))
 }
 
 /// An empty repository without files, which only knows where the other one is.

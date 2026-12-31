@@ -16,11 +16,14 @@ async fn a_real_push_is_never_lost_to_a_look_without_one() {
         };
         let (look, one, again, two) =
             (job(None, 0), job(Some("one"), 0), job(Some("one"), 1), job(Some("two"), 0));
+        // What a push replaces is remembered, because the newest commit may say that it is not to be
+        // deployed.
+        let two_after_one = PushJob { earlier: vec!["one".into()], ..two.clone() };
         for (first, second, stays) in [
             (&look, &again, &again),
             (&look, &one, &one),
             (&again, &look, &again),
-            (&again, &two, &two),
+            (&again, &two, &two_after_one),
             (&two, &again, &two),
             (&two, &look, &two),
         ] {

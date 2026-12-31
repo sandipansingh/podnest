@@ -33,6 +33,10 @@ pub struct PushJob {
     /// How often it was looked for already.
     #[serde(default)]
     pub tries: usize,
+    /// The commits of pushes that this one replaced while they waited, the newest first. One of them
+    /// is deployed if the newest commit says that it is not to be.
+    #[serde(default)]
+    pub earlier: Vec<String>,
 }
 
 /// A push that a Git host told about, with its signature checked.
@@ -133,7 +137,7 @@ pub async fn received(
             branch: Some(pushed.branch.clone()),
             commit: Some(pushed.commit.clone()),
             message: pushed.message.as_deref().and_then(first_line),
-            tries: 0,
+            ..Default::default()
         };
         enqueue(&tx, server_id, &push, cx.clock.now_ms()).await?;
     }
@@ -146,22 +150,30 @@ fn first_line(message: &str) -> Option<String> {
     (!line.is_empty()).then(|| line.chars().take(500).collect())
 }
 
+/// Enough for a row of quick pushes.
+const MOST_EARLIER: usize = 10;
+
 /// Saves the job. Of those for the same branch only one waits. A new push replaces it. A repeated
 /// one gives way to another push, and a look without a push gives way to everything.
 pub async fn enqueue(tx: &WriteTx, server_id: &str, push: &PushJob, run_at_ms: i64) -> Result<()> {
     let branch = push.branch.as_deref().unwrap_or_default();
     let group = format!("{HANDLER}:{}:{branch}", push.service_id);
-    if push.commit.is_none() || push.tries > 0 {
-        let waits = jobs::Entity::find()
-            .filter(jobs::Column::GroupKey.eq(&group))
-            .filter(jobs::Column::State.eq(JobState::Waiting));
-        let waits = waits.one(&**tx).await?;
-        if waits.is_some_and(|job| push.commit.is_none() || !job.payload.0["commit"].is_null()) {
+    let waits = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.eq(&group))
+        .filter(jobs::Column::State.eq(JobState::Waiting));
+    let waits = waits.one(&**tx).await?;
+    let mut push = push.clone();
+    if let Some(job) = waits {
+        let before: PushJob = serde_json::from_value(job.payload.0).internal()?;
+        if push.commit.is_none() || push.tries > 0 && before.commit.is_some() {
             return Ok(());
         }
+        push.earlier.extend(before.commit.into_iter().chain(before.earlier));
+        push.earlier.retain(|one| push.commit.as_ref() != Some(one));
+        push.earlier.truncate(MOST_EARLIER);
     }
     queue::cancel_waiting(tx, &group).await?;
-    let mut payload = serde_json::to_value(push).internal()?;
+    let mut payload = serde_json::to_value(&push).internal()?;
     payload["handler"] = json!(HANDLER);
     let job = NewJob {
         kind: JobKind::Check,

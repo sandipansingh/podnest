@@ -342,8 +342,11 @@ fn a_person_stops_starts_and_restarts_an_app() {
         // A new version does not start it, also not one that was on its way when a person stopped it.
         // A push or an AI made it, and nobody who may start the app was asked.
         app.push_text("version two");
+        world.wants(json!(["deploy.live"])).await;
         world.act(StopApp { id: app.id.clone() }).await;
         let two = app.deploy().await.id;
+        // Nobody sees it yet, so there is nothing to tell.
+        assert_eq!(world.told_of("deploy.live").await.len(), 0);
         assert_eq!(app.live().await, Some(two.clone()));
         assert_eq!(runs(&two), Some(false));
         assert_eq!(app.visit("/").await.0, 503);
