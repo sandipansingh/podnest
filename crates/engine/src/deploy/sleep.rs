@@ -1,0 +1,95 @@
+//! Versions that are not live are stopped. Their images stay, so that going back is quick.
+
+use std::time::Duration;
+
+use podnest_actions::areas::deploys::{RUNNING, switch_group};
+use podnest_core::Result;
+use podnest_db::{
+    WriteTx,
+    entities::{deploys, services},
+    kinds::DeployState,
+    queue::{self, JobKind, NewJob},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        QueryOrder,
+    },
+};
+use serde_json::json;
+
+use super::{deploy_id, find};
+use crate::{Engine, work::Handler};
+
+/// The time an old version gets to finish its open requests.
+pub(crate) const GRACE_MS: i64 = 30_000;
+const STOP: Duration = Duration::from_secs(10);
+/// Besides the live one.
+const IMAGES_KEPT: usize = 10;
+
+inventory::submit! {
+    Handler {
+        kind: JobKind::Switch,
+        name: "sleep",
+        run: |engine, job, _| Box::pin(async move { sleep(&engine, deploy_id(&job)?).await }),
+    }
+}
+
+/// Stops a version after a while. It waits in line with the switches of its service, so it can
+/// never stop one that is just going live.
+pub async fn sleep_later(
+    engine: &Engine,
+    tx: &WriteTx,
+    service: &services::Model,
+    deploy_id: &str,
+    after_ms: i64,
+) -> Result<()> {
+    let job = NewJob {
+        kind: JobKind::Switch,
+        payload: json!({ "handler": "sleep", "deploy_id": deploy_id }),
+        server_id: service.server_id.clone(),
+        group_key: Some(switch_group(&service.id)),
+        run_at_ms: engine.cx.clock.now_ms() + after_ms,
+    };
+    queue::enqueue(tx, job).await?;
+    Ok(())
+}
+
+async fn sleep(engine: &Engine, deploy_id: &str) -> Result<()> {
+    let row = find(engine, deploy_id).await?;
+    let service = services::Entity::find_by_id(&row.service_id).one(engine.cx.db.read()).await?;
+    let Some(service) = service else { return Ok(()) };
+    let live = service.live_deploy_id.as_ref() == Some(&row.id) && service.deleted_at.is_none();
+    if live || RUNNING.contains(&row.state) {
+        return Ok(());
+    }
+    let host = engine.host(&service.server_id).await?;
+    if host.state(&row.id).await?.is_some_and(|state| state.running || state.restarting) {
+        host.stop(&row.id, STOP).await?;
+    }
+    remove_old(engine, &service).await
+}
+
+/// Only the last versions can come back, because images are what fills a disk.
+async fn remove_old(engine: &Engine, service: &services::Model) -> Result<()> {
+    let old: Vec<deploys::Model> = deploys::Entity::find()
+        .filter(deploys::Column::ServiceId.eq(&service.id))
+        .filter(deploys::Column::State.eq(DeployState::Ready))
+        .filter(deploys::Column::Image.is_not_null())
+        .order_by_desc(deploys::Column::Number)
+        .all(engine.cx.db.read())
+        .await?
+        .into_iter()
+        .filter(|row| service.live_deploy_id.as_ref() != Some(&row.id))
+        .skip(IMAGES_KEPT)
+        .collect();
+    let host = engine.host(&service.server_id).await?;
+    for row in old {
+        host.remove(&row.id).await?;
+        host.remove_image(row.image.as_deref().unwrap_or_default()).await?;
+        let tx = engine.cx.db.begin_write().await?;
+        let mut row = row.into_active_model();
+        row.image = Set(None);
+        row.update(&*tx).await?;
+        tx.commit().await?;
+    }
+    Ok(())
+}

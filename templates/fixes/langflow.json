@@ -1,0 +1,1 @@
+{"compose": {"services": {"langflow": {"environment": {"LANGFLOW_CONFIG_DIR": "/app/langflow"}}}}}

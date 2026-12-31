@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
-    areas::{environments::Place, projects::move_services},
+    areas::{environments::Place, projects::move_services, teams::limits},
     register_action,
 };
 
@@ -99,7 +99,7 @@ register_action!(CreateService);
 impl Action for CreateService {
     const NAME: &'static str = "services.create";
     const PERMISSION: &'static str = "services.create";
-    const RISK: Risk = Risk::Safe;
+    const RISK: Risk = Risk::Risky;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -148,6 +148,7 @@ impl Action for CreateService {
         if let Some(source) = &self.source {
             source.save(tx, &self.source_id, &self.id).await?;
         }
+        limits::hold(tx, &self.environment_id, Some(&self.id)).await?;
         let undo = Undo::Run {
             action: DeleteService::NAME,
             args: json!({ "id": self.id }),
@@ -190,7 +191,7 @@ register_action!(ChangeService);
 impl Action for ChangeService {
     const NAME: &'static str = "services.change";
     const PERMISSION: &'static str = "services.update";
-    const RISK: Risk = Risk::Safe;
+    const RISK: Risk = Risk::Risky;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -233,8 +234,13 @@ impl Action for ChangeService {
         if let Some(name) = &self.name {
             row.name = Set(clean_name(name)?);
         }
-        row.settings = Set(Json(merge(&found.service.settings.0, &self.settings)));
+        let settings = merge(&found.service.settings.0, &self.settings);
+        let grows = limits::grows(&found.service.settings.0, &settings);
+        row.settings = Set(Json(settings));
         row.update(&**tx).await?;
+        if grows {
+            limits::hold(tx, &found.service.environment_id, Some(&self.id)).await?;
+        }
         if let Some(source) = &self.source {
             source.save(tx, &self.source_id, &self.id).await?;
         } else if self.no_source {
@@ -291,7 +297,7 @@ impl Action for DeleteService {
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        move_to(tx, &self.id, Some(cx.clock.now_ms()), RestoreService::NAME).await
+        move_to(cx, tx, &self.id, Some(cx.clock.now_ms()), RestoreService::NAME).await
     }
 }
 
@@ -306,7 +312,7 @@ register_action!(RestoreService);
 impl Action for RestoreService {
     const NAME: &'static str = "services.restore";
     const PERMISSION: &'static str = "services.delete";
-    const RISK: Risk = Risk::Safe;
+    const RISK: Risk = Risk::Risky;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -328,12 +334,16 @@ impl Action for RestoreService {
         Ok(Change { before, after, warnings: Vec::new() })
     }
 
-    async fn apply(&self, _cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
-        move_to(tx, &self.id, None, DeleteService::NAME).await
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        let done = move_to(cx, tx, &self.id, None, DeleteService::NAME).await?;
+        let environment_id = Found::find(&**tx, &self.id).await?.service.environment_id;
+        limits::hold(tx, &environment_id, Some(&self.id)).await?;
+        Ok(done)
     }
 }
 
 async fn move_to(
+    cx: &Cx,
     tx: &WriteTx,
     id: &str,
     to: Option<i64>,
@@ -345,7 +355,7 @@ async fn move_to(
         .column(services::Column::Id)
         .filter(services::Column::Id.eq(id))
         .into_query();
-    move_services(tx, itself, from, to).await?;
+    move_services(cx, tx, itself, from, to).await?;
     let expects = describe(&Found::find(&**tx, id).await?);
     let undo = Undo::Run { action: back, args: json!({ "id": id }), expects };
     Ok((Ref { id: id.to_owned() }, undo))

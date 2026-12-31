@@ -50,7 +50,8 @@ export function buildOf(method: string, path: string): BuildMethod {
 function sourceOf(saved: SourceSpec, form: Form): SourceSpec {
   const next = { ...saved }
   if (form.repo !== undefined && form.repo !== saved.repo) {
-    if (saved.kind === 'image') {
+    const isName = !/[:@]/.test(form.repo)
+    if (saved.kind === 'image' || (saved.connection_id && saved.kind === 'git' && isName)) {
       next.repo = form.repo
     } else {
       const { kind, repo } = gitSource(form.repo)
