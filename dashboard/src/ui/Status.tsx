@@ -1,0 +1,42 @@
+/** The only colors of the dashboard. They stand for these four, and never without a word. */
+export type Look = 'live' | 'building' | 'failed' | 'asleep'
+
+const looks: Record<Look, string> = {
+  live: 'bg-live-bg text-live',
+  building: 'bg-building-bg text-building',
+  failed: 'bg-failed-bg text-failed',
+  asleep: 'bg-asleep-bg text-asleep',
+}
+
+const words: Record<Look, string> = {
+  live: 'text-live',
+  building: 'text-building',
+  failed: 'text-failed',
+  asleep: 'text-asleep',
+}
+
+type StatusProps = {
+  look: Look
+  /** Such as `Live` or `Waiting for DNS`. */
+  children: string
+  /** Without its ground, for rows and cards that have many. */
+  quiet?: boolean
+  /** Reads it out when it changes. Give it to one status of a page at most. */
+  announce?: string
+}
+
+export function Status({ look, children, quiet, announce }: StatusProps) {
+  return (
+    <span
+      role={announce ? 'status' : undefined}
+      aria-label={announce}
+      className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap ${quiet ? words[look] : `rounded-sm px-2 py-0.5 ${looks[look]}`}`}
+    >
+      <span
+        aria-hidden="true"
+        className={`size-1.5 rounded-full bg-current ${look === 'building' ? 'motion-safe:animate-pulse' : ''}`}
+      />
+      {children}
+    </span>
+  )
+}

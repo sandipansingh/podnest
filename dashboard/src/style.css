@@ -29,6 +29,64 @@
   --font-mono: 'JetBrains Mono Variable', var(--font-mono);
   --radius-sm: var(--radius-small);
   --radius-md: var(--radius);
+  --animate-panel: panel 160ms ease-out;
+  --animate-land: land 18s ease-out infinite both;
+  --animate-lit: lit 18s linear infinite both;
+
+  @keyframes panel {
+    from {
+      opacity: 0;
+      transform: translateX(1rem);
+    }
+  }
+
+  /* A block comes down into its dock, stays, and leaves again. See ui/Docks.tsx. */
+  @keyframes land {
+    0%,
+    100% {
+      opacity: 0;
+      transform: translateY(-44px);
+      fill: var(--text);
+    }
+    9%,
+    14% {
+      opacity: 1;
+      transform: none;
+      fill: var(--text);
+    }
+    26%,
+    84% {
+      opacity: 1;
+      transform: none;
+      fill: var(--selected);
+    }
+    94% {
+      opacity: 0;
+      transform: none;
+      fill: var(--selected);
+    }
+  }
+
+  @keyframes lit {
+    0%,
+    10% {
+      opacity: 0;
+    }
+    13%,
+    82% {
+      opacity: 1;
+    }
+    86%,
+    100% {
+      opacity: 0;
+    }
+  }
+}
+
+/* The quiet ground of maps. */
+@utility bg-dots {
+  background-image: radial-gradient(var(--line) 1px, transparent 1px);
+  background-size: 20px 20px;
 }
 
 @layer base {

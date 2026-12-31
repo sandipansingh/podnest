@@ -24,3 +24,8 @@ Picked by the owner on 31 December 2026: the **Dock** logo, in **black and white
 
 Dashboard pages are not designed here. For each page, find reference designs, show them to the
 owner, and build only what they choose.
+
+What they chose on 31 December 2026 is built as shared parts in `src/ui`. Use them, and do not draw
+your own box, table, tab or label: `Screen`, `Trail`, `Tabs`, `Choices`, `Status`, `Table`, `Tools`,
+`List`, `Section`, `Cards`, `Facts`, `Meter`, `Checklist`, `SidePanel`, `Window` and `Steps`. Icons
+come from `lucide-react`.

@@ -1,11 +1,11 @@
-import { expect, setUp, test } from './podnest.ts'
+import { expect, openSettings, setUp, test } from './podnest.ts'
 
 test('an account is saved, changed, deleted and brought back, and its token stays hidden', async ({
   page,
   podnest,
 }) => {
   await setUp(page, podnest)
-  await page.getByRole('link', { name: 'Connections' }).click()
+  await openSettings(page, 'Connections')
   await page.getByRole('button', { name: 'New connection' }).click()
   await page.getByLabel('Provider').selectOption('git/gitea')
   await page.getByLabel('Name', { exact: true }).fill('Our Gitea')

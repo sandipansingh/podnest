@@ -2,21 +2,27 @@ import type { UseQueryResult } from '@tanstack/react-query'
 import { type ComponentProps, type ReactNode, useId } from 'react'
 import { ApiError, codeOf } from '../api/client'
 import { useTitle } from './branding'
+import { BarTitle } from './Trail'
 
-type ButtonProps = ComponentProps<'button'> & { look?: 'main' | 'plain' }
+type Look = 'main' | 'plain' | 'quiet'
 
-export function Button({ look = 'main', className = '', ...props }: ButtonProps) {
-  const looks = {
-    main: 'bg-button text-button-text',
-    plain: 'border border-line-strong',
-  }
-  return (
-    <button
-      type="button"
-      className={`cursor-pointer rounded-sm px-3 py-1.5 font-medium disabled:cursor-default disabled:opacity-50 ${looks[look]} ${className}`}
-      {...props}
-    />
-  )
+const looks: Record<Look, string> = {
+  main: 'border border-transparent bg-button text-button-text',
+  plain: 'border border-line-strong hover:bg-selected',
+  quiet: 'border border-transparent text-muted hover:bg-selected hover:text-text',
+}
+
+/** The look of a button, for a link that stands where a button would. */
+export const buttonLook = (look: Look = 'main') =>
+  `inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm px-3 py-1.5 font-medium disabled:cursor-default disabled:opacity-50 ${looks[look]}`
+
+/** `main` once on a page, for the main thing to do there. */
+export function Button({
+  look,
+  className = '',
+  ...props
+}: ComponentProps<'button'> & { look?: Look }) {
+  return <button type="button" className={`${buttonLook(look)} ${className}`} {...props} />
 }
 
 type FieldProps = ComponentProps<'input'> & { label: string; hint?: string; error?: unknown }
@@ -34,7 +40,7 @@ export function Field({ label, hint, error, name, ...props }: FieldProps) {
         name={name}
         aria-invalid={problem !== undefined}
         aria-describedby={note ? `${id}-note` : undefined}
-        className="rounded-sm border border-line-strong bg-panel px-3 py-1.5"
+        className="h-9 rounded-sm border border-line-strong bg-page px-3 py-1.5"
         {...props}
       />
       {note && (
@@ -88,13 +94,31 @@ export function Load<T>(props: { query: UseQueryResult<T>; children: (data: T) =
   )
 }
 
+type ScreenProps = {
+  title: string
+  /** Beside the title, for a page of one thing. */
+  status?: ReactNode
+  /** The grey line below the title: what it is, or its address. */
+  about?: ReactNode
+  /** Buttons at the right, one of them `main` at most. */
+  actions?: ReactNode
+  children: ReactNode
+}
+
 /** The frame of one screen. */
-export function Screen(props: { title: string; actions?: ReactNode; children: ReactNode }) {
+export function Screen(props: ScreenProps) {
   useTitle(props.title)
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex min-h-9 items-center justify-between gap-4">
-        <h1 className="text-xl font-medium">{props.title}</h1>
+      <BarTitle>{props.title}</BarTitle>
+      <div className="flex min-h-9 flex-wrap items-start justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h1 className="text-xl font-medium wrap-anywhere">{props.title}</h1>
+            {props.status}
+          </div>
+          {props.about && <div className="text-muted wrap-anywhere">{props.about}</div>}
+        </div>
         {props.actions}
       </div>
       {props.children}
