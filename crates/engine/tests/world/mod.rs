@@ -16,7 +16,7 @@ use std::{
 };
 
 use podnest_actions::{
-    Action, Cx, Outcome,
+    Action, Cx, LOCAL_SERVER, Outcome,
     areas::{
         deploys::CreateDeploy,
         env_vars::{ChangeEnvVar, CreateEnvVar},
@@ -39,6 +39,7 @@ use podnest_engine::{
     build::{Builder, IDLE},
     host::LocalHost,
     routes::Caddy,
+    servers::Places,
     work::Work,
 };
 use serde_json::{Value, json};
@@ -149,13 +150,18 @@ impl World {
             .unwrap()
             .id;
         let bench = Bench::shared();
-        let (engine, work) = engine(&id, &cx, &config, &bench);
+        let (engine, work) = engine(&id, &cx, &config, &bench, Places::default());
         Self { id, dir, git, bench, config, cx, team, environment, engine, work }
     }
 
     /// Another engine for the same install, as after a restart.
     pub fn restart_engine(&mut self) {
-        (self.engine, self.work) = engine(&self.id, &self.cx, &self.config, &self.bench);
+        self.restart_with(Places::default());
+    }
+
+    /// As after a restart, with other places on other servers.
+    pub fn restart_with(&mut self, places: Places) {
+        (self.engine, self.work) = engine(&self.id, &self.cx, &self.config, &self.bench, places);
     }
 
     pub async fn act<A: Action>(&self, action: A) -> A::Output {
@@ -167,6 +173,10 @@ impl World {
 
     /// An app from a new Git repository.
     pub async fn app(&self, name: &str) -> App<'_> {
+        self.app_on(LOCAL_SERVER, name).await
+    }
+
+    pub async fn app_on(&self, server_id: &str, name: &str) -> App<'_> {
         let folder = self.dir.path().join(name);
         fs::create_dir(&folder).unwrap();
         git(&folder, &["init", "-q", "-b", "main"]);
@@ -174,6 +184,7 @@ impl World {
         let mut source = SourceSpec::of(SourceKind::Git);
         source.repo = Some(format!("http://{}/{name}/.git", self.git));
         new.source = Some(source);
+        new.server_id = server_id.to_owned();
         let id = self.act(new).await.id;
         App { world: self, id, name: name.into(), folder }
     }
@@ -367,11 +378,17 @@ impl App<'_> {
 /// Listens on `PORT`.
 pub const SITE: &str = "FROM busybox:1.37\nCOPY . /app\nCMD exec httpd -f -p $PORT -h /app/www\n";
 
-fn engine(id: &str, cx: &Cx, config: &Config, bench: &Bench) -> (Arc<Engine>, Work) {
+fn engine(
+    id: &str,
+    cx: &Cx,
+    config: &Config,
+    bench: &Bench,
+    places: Places,
+) -> (Arc<Engine>, Work) {
     let host = Arc::new(LocalHost::new("/var/run/docker.sock".into(), config));
     let caddy = Caddy::new(config.caddy_socket.clone()).with_container(format!("{id}-caddy"));
     let engine = Engine::new(cx.clone(), config.clone(), host, caddy, bench.1.clone());
-    let engine = Arc::new(engine);
+    let engine = Arc::new(engine.with_places(places));
     (engine.clone(), Work::new(engine))
 }
 
