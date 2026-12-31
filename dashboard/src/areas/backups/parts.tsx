@@ -125,7 +125,7 @@ export function More({ label, children }: { label: string; children: ReactNode }
         id={id}
         popover="auto"
         onBeforeToggle={place}
-        className="fixed inset-auto m-0 min-w-44 rounded-md border border-line-strong bg-raised p-1 text-text shadow-over"
+        className="fixed inset-auto m-0 min-w-44 rounded-md border border-line-strong bg-raised p-1 text-text shadow-over transition-opacity duration-150 motion-safe:starting:opacity-0"
       >
         {children}
       </div>

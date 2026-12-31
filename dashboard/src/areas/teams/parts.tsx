@@ -1,8 +1,9 @@
 import { ChevronDown, type LucideIcon } from 'lucide-react'
-import { type ComponentProps, type FormEvent, type ReactNode, useId, useState } from 'react'
+import { type ComponentProps, type FormEvent, type ReactNode, useId } from 'react'
 import type { Team } from '../../api/schema'
 import { Button, Problem } from '../../ui'
 import { Section } from '../../ui/Card'
+import { CopyButton } from '../../ui/Copy'
 import { useNow } from '../../ui/now'
 import { List } from '../../ui/Table'
 import { Tile } from '../../ui/Tile'
@@ -174,17 +175,7 @@ export function Rights(props: { title: string; permissions: string[]; close: () 
 
 /** Text to take along, such as an address for somebody else's settings page. */
 export function Copy({ label, text }: { label: string; text: string }) {
-  const [copied, setCopied] = useState<boolean>()
   const id = useId()
-  // The browser refuses without https, and then people select the text themselves.
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopied(true)
-    } catch {
-      setCopied(false)
-    }
-  }
   return (
     <div className="flex flex-col gap-2">
       <label htmlFor={id} className="font-medium">
@@ -198,14 +189,8 @@ export function Copy({ label, text }: { label: string; text: string }) {
           onFocus={(event) => event.currentTarget.select()}
           className="h-10 min-w-0 flex-1 rounded-md border border-line-strong/80 bg-page px-3 font-mono"
         />
-        <Button look="plain" aria-label={`Copy: ${label}`} onClick={copy}>
-          Copy
-        </Button>
+        <CopyButton text={text} label={label} />
       </div>
-      <output className="text-muted empty:hidden">
-        {copied === true && 'Copied.'}
-        {copied === false && 'Your browser did not allow it. Select the text and copy it.'}
-      </output>
     </div>
   )
 }
