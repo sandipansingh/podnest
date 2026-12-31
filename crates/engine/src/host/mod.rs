@@ -15,6 +15,7 @@ use futures_util::stream::BoxStream;
 use podnest_core::{ContainerSpec, Error, LogLine, Result};
 use tokio::io::AsyncRead;
 
+pub(crate) use beside::IMAGE as HELPER_IMAGE;
 pub use local::LocalHost;
 pub(crate) use usage::of_server;
 
@@ -65,6 +66,14 @@ pub trait Host: Send + Sync {
         since_ms: i64,
         follow: bool,
     ) -> Result<BoxStream<'static, Result<LogLine>>>;
+    /// The newest lines that are there now, oldest first. It does not wait for more.
+    async fn last_logs(
+        &self,
+        _id: &str,
+        _lines: u32,
+    ) -> Result<BoxStream<'static, Result<LogLine>>> {
+        Err(Error::NotBuiltYet)
+    }
     /// Runs a command inside a running container and waits for it. All output is kept in memory, so
     /// use `exec_stream` for anything large.
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput>;
@@ -96,10 +105,24 @@ pub trait Host: Send + Sync {
     async fn load_image(&self, tar: BoxRead) -> Result<String>;
     /// Downloads an image such as `postgres:17`, unless it is already on the server. The error of a
     /// missing one is written for the person who chose it. Only public images for now.
+    ///
+    /// Not for a name that a user typed: use `take_image` for that. This one also accepts a copy
+    /// that is already on the server, and that can be private to another team.
     async fn pull_image(&self, image: &str) -> Result<()>;
     /// The kind of processor, which an image must be made for.
     async fn architecture(&self) -> Result<Architecture> {
         Ok(if cfg!(target_arch = "aarch64") { Architecture::Arm64 } else { Architecture::X86_64 })
+    }
+    /// Downloads what an image such as `nginx:latest` is now, gives it a second name that no later
+    /// download can move, and returns the port it says it listens on.
+    ///
+    /// It never uses a copy that is only on the server, because that can be another team's app.
+    async fn take_image(&self, _image: &str, _name: &str) -> Result<Option<u16>> {
+        Err(Error::NotBuiltYet)
+    }
+    /// Changes when the image behind this name does. `None` if the server has none.
+    async fn image_id(&self, _name: &str) -> Result<Option<String>> {
+        Err(Error::NotBuiltYet)
     }
     /// Removing a missing image is fine.
     async fn remove_image(&self, image: &str) -> Result<()>;
@@ -133,7 +156,17 @@ pub struct ContainerState {
     pub exit_code: Option<i64>,
     pub restarts: u32,
     pub out_of_memory: bool,
+    /// Empty while it does not run, or when it has no test.
+    pub health: Option<Health>,
     pub labels: BTreeMap<String, String>,
+}
+
+/// What the test of a container says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Health {
+    Starting,
+    Healthy,
+    Unhealthy,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

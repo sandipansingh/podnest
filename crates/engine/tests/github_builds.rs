@@ -212,6 +212,30 @@ if [ "$1" = run ]; then
   docker run -v "$SSL_CERT_FILE:$inside:ro" "$@"
   exit
 fi
+# The steps of Railpack's builds need the certificates too, so its images get them. BuildKit takes
+# those from a registry beside it.
+if [[ "$1 $2 $*" = "buildx build "*railpack-plan.json* ]]; then
+  builder="buildx_buildkit_${4}0"
+  work="$(mktemp -d)"
+  trap 'docker rm -fv "$4-registry" >/dev/null; rm -r "$work"' EXIT
+  {
+    printf '[registry."%s"]\nmirrors = ["localhost:5000"]\n' ghcr.io docker.io
+    printf '[registry."localhost:5000"]\nhttp = true\n'
+  } >"$work/buildkitd.toml"
+  docker cp -q "$work/buildkitd.toml" "$builder:/etc/buildkit/buildkitd.toml"
+  docker restart "$builder" >/dev/null
+  docker run -d --name "$4-registry" --network "container:$builder" registry:3 >/dev/null
+  cp "$SSL_CERT_FILE" "$work/own.crt"
+  echo "cafile=$inside" >"$work/npmrc"
+  plan="$(printf '%s\n' "$@" | grep railpack-plan.json)"
+  for image in $(jq -r '[.. | objects | .image? | strings] | unique[]' "$plan"); do
+    printf 'FROM %s\nCOPY own.crt %s\nCOPY own.crt %s\nCOPY npmrc /root/.npmrc\n' "$image" \
+      "$inside" /usr/local/share/ca-certificates/own.crt >"$work/Dockerfile"
+    path="${image#ghcr.io/}"
+    [[ "$path" = */* ]] || path="library/$path"
+    docker buildx build -q --builder "$4" --push -t "localhost:5000/$path" "$work" || exit
+  done
+fi
 docker "$@" || exit
 if [ "$1 $2 $3" = "buildx create --name" ]; then
   docker buildx inspect --bootstrap "$4" >/dev/null

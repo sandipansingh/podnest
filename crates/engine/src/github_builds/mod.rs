@@ -106,7 +106,10 @@ pub(crate) async fn ask(
     };
     let branch = match row.branch.clone().or_else(|| source.branch.clone()) {
         Some(branch) => branch,
-        None => newest(&source::address(engine, found, source).await?, None).await?.branch,
+        None => {
+            let url = source::address(engine, found, source).await?;
+            newest(&url, None, source::reach(engine, found).await?).await?.branch
+        }
     };
     save_branch(engine, row, &branch).await?;
 
@@ -203,7 +206,6 @@ fn script(source: &SourceSpec, settings: &AppSettings, image: &str, railpack: &s
         ("method", method),
         ("path", path),
         ("root", &source.root_dir),
-        ("patch", patch(settings)),
         ("railpack", railpack),
         ("buildkit", BUILDKIT_IMAGE),
         ("static_dockerfile", STATIC_DOCKERFILE),
@@ -212,10 +214,6 @@ fn script(source: &SourceSpec, settings: &AppSettings, image: &str, railpack: &s
         script += &format!("{name}={}\n", quote(value));
     }
     script + SCRIPT
-}
-
-fn patch(_settings: &AppSettings) -> &str {
-    ""
 }
 
 async fn clean(engine: &Engine) -> Result<()> {

@@ -9,9 +9,9 @@ builder="podnest-$$"
 send() {
   local at="$1" token
   shift
-  token="$(curl -fsS -H "authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-    "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$PODNEST" | jq -r .value)"
-  # Not on the command line, where other programs could see it.
+  # The tokens are not on the command line, where other programs could see them.
+  token="$(curl -fsS -H @- "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$PODNEST" \
+    <<<"authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" | jq -r .value)"
   curl -fsS -X POST -H @- "$@" "$PODNEST$at" <<<"authorization: bearer $token" >/dev/null
 }
 
@@ -51,9 +51,6 @@ with_files() {
 
 if [ -e .gitmodules ]; then
   git submodule update -q --init --recursive --depth=1
-fi
-if [ -n "$patch" ]; then
-  printf '%s\n' "$patch" | git apply -
 fi
 cd "./$root"
 docker buildx create --name "$builder" --driver docker-container \
