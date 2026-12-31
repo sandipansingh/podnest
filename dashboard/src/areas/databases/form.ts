@@ -37,6 +37,9 @@ export function limitsOf(settings: unknown): Limits {
   }
 }
 
+export const isStopped = (settings: unknown) =>
+  (settings as { stopped?: unknown } | null | undefined)?.stopped === true
+
 export function newFrom(form: FormData): NewService {
   const limits = filled(limitsFrom(form))
   const server = text(form, 'server_id')

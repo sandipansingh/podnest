@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { editFrom, limitsOf, newFrom, openFrom } from './form'
+import { editFrom, isStopped, limitsOf, newFrom, openFrom } from './form'
 
 const form = (values: Record<string, string>) => {
   const data = new FormData()
@@ -67,6 +67,12 @@ test('limits are read from the settings, whatever they hold', () => {
     cpu_milli: 500,
     image: 'a:1',
   })
+})
+
+test('only what a person stopped counts as stopped', () => {
+  expect(isStopped({ stopped: true })).toBe(true)
+  expect(isStopped({ stopped: false })).toBe(false)
+  expect(isStopped(null)).toBe(false)
 })
 
 test('an edit sends only what is different', () => {

@@ -15,7 +15,7 @@ import {
   useEngines,
   usePlaces,
 } from './data'
-import { editFrom, limitsOf } from './form'
+import { editFrom, isStopped, limitsOf } from './form'
 import { LimitFields, limitNames } from './LimitFields'
 import { hasSecret, OnlyOnce, Part, StateLabel, Values, Waits } from './parts'
 
@@ -124,7 +124,7 @@ function Details({
 }
 
 function Actions(props: { database: Saved; mayUpdate: boolean; mayDelete: boolean }) {
-  const { id, name, database } = props.database
+  const { id, name, settings } = props.database
   const [ask, setAsk] = useState<Ask>()
   const navigate = useNavigate()
   const changed = useChanged()
@@ -135,14 +135,14 @@ function Actions(props: { database: Saved; mayUpdate: boolean; mayDelete: boolea
   })
   const stop = api.useMutation('post', '/services/{id}/stop', {
     onSuccess: async (answer) => {
-      close()
       await changed(`${name} was stopped.`, answer)
+      close()
     },
   })
   const restart = api.useMutation('post', '/services/{id}/restart', {
     onSuccess: async (answer) => {
-      close()
       await changed(`${name} is restarting.`, answer)
+      close()
     },
   })
   const remove = api.useMutation('delete', '/services/{id}', {
@@ -154,7 +154,8 @@ function Actions(props: { database: Saved; mayUpdate: boolean; mayDelete: boolea
     },
   })
   const waits = [start, stop, restart, remove].some(({ data }) => data && !('id' in data))
-  const stopped = database.state === 'stopped'
+  // What a person chose. The state can also be a failure to do so.
+  const stopped = isStopped(settings)
 
   return (
     <div className="flex flex-col gap-4">
@@ -228,8 +229,8 @@ function Password({ id, name }: { id: string; name: string }) {
   const changed = useChanged()
   const change = api.useMutation('post', '/databases/{id}/password', {
     onSuccess: async (answer) => {
-      setOwn(undefined)
       await changed(`The password of ${name} was changed.`, answer)
+      setOwn(undefined)
     },
   })
   const made = change.data
@@ -289,8 +290,8 @@ function Settings({ database, least }: { database: Saved; least: number | undefi
   const changed = useChanged()
   const save = api.useMutation('patch', '/services/{id}', {
     onSuccess: async (answer) => {
-      setEdit(undefined)
       await changed(`${name} was changed.`, answer)
+      setEdit(undefined)
     },
   })
   const send = (body: NonNullable<typeof edit>) => save.mutate({ params: { path: { id } }, body })

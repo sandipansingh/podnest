@@ -29,9 +29,9 @@ export function Access(props: {
   const changed = useChanged()
   const change = api.useMutation('post', '/databases/{id}/public-access', {
     onSuccess: async (answer, { body }) => {
-      setWanted(undefined)
       const now = body.enabled ? 'open to the internet' : 'closed to the internet'
       await changed(`${name} is ${now}.`, answer)
+      setWanted(undefined)
     },
   })
   const ask = (access: PublicAccess) => {
@@ -47,6 +47,7 @@ export function Access(props: {
               <p>
                 Open. Anyone on the internet can try to sign in. Connections{' '}
                 {found.tls ? 'can be encrypted (TLS).' : 'are not encrypted.'}
+                {!found.public_host && ' Programs reach it at the address of this server.'}
               </p>
               <Values
                 of={[
