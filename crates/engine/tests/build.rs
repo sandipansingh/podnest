@@ -824,8 +824,8 @@ struct GitServer {
     address: String,
     first: String,
     latest: String,
-    /// Commits with a submodule: one at an allowed address, one at a refused one.
-    submodules: [String; 2],
+    /// The folder that the server's `repo.git` is made from.
+    work: PathBuf,
     connections: Arc<AtomicUsize>,
 }
 
@@ -839,41 +839,18 @@ impl GitServer {
         let dir = tempfile::tempdir().unwrap();
         let work = dir.path().join("work");
         fs::create_dir(&work).unwrap();
-        let git = |args: &[&str]| {
-            let out = Command::new("git")
-                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
-                .args(args)
-                .current_dir(&work)
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-            String::from_utf8(out.stdout).unwrap().trim().to_owned()
-        };
+        let git = |args: &[&str]| git_in(&work, args);
         git(&["init", "-q"]);
         let mut commits = vec![];
         for version in ["one", "two"] {
             fs::write(work.join("version"), version).unwrap();
             git(&["add", "."]);
-            git(&["-c", "commit.gpgsign=false", "commit", "-q", "-m", version]);
+            git(&["commit", "-q", "-m", version]);
             commits.push(git(&["rev-parse", "HEAD"]));
         }
-        // Two more branches, each with the first commit as a submodule. "0.0.0.0" also leads to this
-        // machine, but the tests' switch allows only 127.0.0.1.
-        let mut with_submodule = |host: &str| {
-            git(&["checkout", "-q", "-b", host, &commits[1]]);
-            let port = address.rsplit(':').next().unwrap();
-            let text = format!(
-                "[submodule \"sub\"]\n\tpath = sub\n\turl = http://{host}:{port}/repo.git\n"
-            );
-            fs::write(work.join(".gitmodules"), text).unwrap();
-            git(&["add", "."]);
-            let link = format!("160000,{},sub", commits[0]);
-            git(&["update-index", "--add", "--cacheinfo", &link]);
-            git(&["-c", "commit.gpgsign=false", "commit", "-q", "-m", "submodule"]);
-            git(&["rev-parse", "HEAD"])
-        };
-        let submodules = ["127.0.0.1", "0.0.0.0"].map(&mut with_submodule);
-        git(&["clone", "-q", "--bare", ".", "../repo.git"]);
+        for name in ["../repo.git", "../public.git"] {
+            git(&["clone", "-q", "--bare", ".", name]);
+        }
 
         let connections = Arc::new(AtomicUsize::new(0));
         let count = connections.clone();
@@ -886,12 +863,35 @@ impl GitServer {
         });
         let latest = commits.pop().unwrap();
         let first = commits.pop().unwrap();
-        Self { _dir: dir, address, first, latest, submodules, connections }
+        Self { _dir: dir, address, first, latest, work, connections }
+    }
+
+    /// A new commit that has the first one as a submodule at this address.
+    fn with_submodule(&self, url: &str) -> String {
+        let text = format!("[submodule \"sub\"]\n\tpath = sub\n\turl = {url}\n");
+        fs::write(self.work.join(".gitmodules"), text).unwrap();
+        let link = format!("160000,{},sub", self.first);
+        git_in(&self.work, &["add", "."]);
+        git_in(&self.work, &["update-index", "--add", "--cacheinfo", &link]);
+        git_in(&self.work, &["commit", "-q", "-m", "submodule"]);
+        git_in(&self.work, &["push", "-q", "-f", "../repo.git", "HEAD:refs/heads/submodule"]);
+        git_in(&self.work, &["rev-parse", "HEAD"])
     }
 
     fn url(&self, token: &str) -> Secret {
         format!("http://x-access-token:{token}@{}/repo.git", self.address).into()
     }
+}
+
+fn git_in(folder: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
+        .args(args)
+        .current_dir(folder)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
 /// One request, handed to the program that Git itself ships for this.
@@ -913,7 +913,12 @@ async fn answer_git(stream: TcpStream, root: PathBuf) -> std::io::Result<()> {
     stream.read_exact(&mut body).await?;
 
     let expected = BASE64_STANDARD.encode(format!("x-access-token:{TOKEN}"));
-    if header("authorization") != format!("Basic {expected}") {
+    let allowed = if target.starts_with("/public.git/") {
+        header("authorization").is_empty()
+    } else {
+        header("authorization") == format!("Basic {expected}")
+    };
+    if !allowed {
         return stream
             .write_all(
                 b"HTTP/1.1 401 No\r\nWWW-Authenticate: Basic realm=\"x\"\r\n\
@@ -1089,21 +1094,34 @@ fn a_redirect_is_followed_only_where_the_address_itself_may_lead() {
     });
 }
 
+/// Whoever writes the commit chooses the address, so Podnest's own access is not for it.
 #[test]
-fn a_submodule_is_fetched_only_where_the_address_itself_may_lead() {
+fn only_a_public_submodule_is_fetched() {
     run(async {
         let server = GitServer::start().await;
-        let [allowed, outside] = &server.submodules;
-        let get = async |commit: &str| {
-            let dir = tempfile::tempdir().unwrap();
-            let got = fetch(&server.url(TOKEN), commit, dir.path(), Reach::new(true)).await;
+        let (address, port) = (&server.address, server.address.rsplit(':').next().unwrap());
+        let get = async |url: String| {
+            let (commit, dir) = (server.with_submodule(&url), tempfile::tempdir().unwrap());
+            let got = fetch(&server.url(TOKEN), &commit, dir.path(), Reach::new(true)).await;
             (got, dir)
         };
-        let (got, dir) = get(allowed).await;
+        // This server answers only without a token here.
+        let (got, dir) = get(format!("http://{address}/public.git")).await;
         got.unwrap();
         assert_eq!(fs::read_to_string(dir.path().join("sub/version")).unwrap(), "one");
-        let (_, all) = refused(get(outside).await.0);
-        assert!(all.contains("leads to this server itself"), "{all}");
+
+        for (url, because) in [
+            (format!("http://{address}/repo.git"), "Git says"),
+            (format!("ssh://git@{address}/public.git"), "Git says"),
+            // It also leads to this machine, but the tests' switch allows only 127.0.0.1.
+            (format!("http://0.0.0.0:{port}/public.git"), "on this server"),
+            // Even for the first team, because a stranger's pull request could ask for it.
+            ("http://10.0.0.5/public.git".into(), "in a private network"),
+        ] {
+            let (_, all) = refused(get(url.clone()).await.0);
+            assert!(all.contains("must be public") && all.contains(because), "{url}: {all}");
+            assert!(!all.contains(TOKEN), "{url}: {all}");
+        }
     });
 }
 
