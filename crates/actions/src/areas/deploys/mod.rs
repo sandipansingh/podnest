@@ -153,7 +153,7 @@ impl Action for CreateDeploy {
             .await?;
         // Only the newest one counts, so the older ones that have not started are skipped.
         let group = deploy_group(&self.service_id);
-        // Those that wait for an image from GitHub have started, but their job waits.
+        // Those that wait for an image from GitHub are building, but their job waits.
         let waiting = jobs::Entity::find()
             .filter(jobs::Column::GroupKey.eq(&group))
             .filter(jobs::Column::State.eq(JobState::Waiting))
@@ -169,7 +169,7 @@ impl Action for CreateDeploy {
             .filter(
                 Condition::any().add(deploys::Column::State.eq(DeployState::Queued)).add(
                     Condition::all()
-                        .add(deploys::Column::State.is_in(RUNNING))
+                        .add(deploys::Column::State.eq(DeployState::Building))
                         .add(deploys::Column::Id.is_in(waiting)),
                 ),
             )
