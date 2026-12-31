@@ -793,6 +793,18 @@ async fn an_image_is_downloaded_once() {
     }
 }
 
+/// Whoever owns these names at Docker Hub could otherwise replace the image of an app.
+#[tokio::test]
+async fn names_of_our_own_images_are_never_downloaded() {
+    let host = local();
+    for name in
+        ["podnest-app/svc_1:dep_1", "docker.io/podnest-app/a", "index.docker.io/podnest-app/a"]
+    {
+        let error = host.pull_image(name).await.unwrap_err();
+        assert!(error.public_message().contains("used by Podnest"), "{error}");
+    }
+}
+
 #[tokio::test]
 async fn a_port_can_be_opened_to_the_outside() {
     let host = local();

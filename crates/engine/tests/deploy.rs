@@ -13,7 +13,7 @@ use podnest_db::{
 };
 use serde_json::json;
 use tokio::time::sleep;
-use world::{SITE, World, docker, git, run, runs};
+use world::{Registry, SITE, World, docker, git, run, runs};
 
 #[test]
 fn a_good_app_goes_live() {
@@ -362,5 +362,59 @@ fn a_domain_cannot_take_the_address_of_another_app() {
         thief.deploy().await;
         assert_eq!(shop.visit("/").await.1, "shop");
         assert_eq!(world.visit("own.test", "/").await.unwrap().1, "thief");
+    });
+}
+
+#[test]
+fn a_ready_made_image_goes_live_and_back() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let registry = Registry::start().await;
+        let app = world.image_app("shop", &registry.publish("shop:latest", "version one")).await;
+        let first = app.deploy().await;
+        assert_eq!(first.state, DeployState::Ready, "{:?}", first.reason);
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+        assert_eq!(first.commit_sha, None);
+
+        // The same name now means something else, as with every "latest".
+        registry.publish("shop:latest", "version two");
+        let second = app.deploy().await;
+        assert_eq!(second.state, DeployState::Ready, "{:?}", second.reason);
+        assert_eq!(app.visit("/").await, (200, "version two".into()));
+
+        world.act(Rollback { deploy_id: first.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+    }));
+}
+
+#[test]
+fn only_images_of_a_registry_can_be_used() {
+    run(async {
+        let world = World::new().await;
+        let other = world.app("other").await;
+        other.push_text("a secret of another team");
+        let image = other.deploy().await.image.unwrap();
+        let id = docker(&["image", "inspect", "-f", "{{.Id}}", &image]);
+        let short = id.trim_start_matches("sha256:")[..12].to_owned();
+        for (name, image) in [("name", &image), ("id", &id), ("short", &short)] {
+            let app = world.image_app(name, image).await;
+            let deploy = app.deploy().await;
+            assert_eq!(deploy.state, DeployState::Failed, "{image}");
+            assert!(deploy.reason.unwrap().contains(image.as_str()));
+            assert_eq!(runs(&deploy.id), None);
+        }
+        assert_eq!(other.visit("/").await, (200, "a secret of another team".into()));
+    });
+}
+
+#[test]
+fn an_image_has_no_commits() {
+    run(async {
+        let world = World::new().await;
+        let app = world.image_app("shop", "busybox:1.37").await;
+        let deploy = app.deploy_commit(&"a".repeat(40)).await;
+        assert_eq!(deploy.state, DeployState::Failed);
+        assert!(deploy.reason.unwrap().contains("commit"));
     });
 }

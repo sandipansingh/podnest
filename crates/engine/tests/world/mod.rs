@@ -2,6 +2,7 @@
 //! makes in Docker is removed at the end.
 #![allow(dead_code)]
 
+mod registry;
 mod repository;
 
 use std::{
@@ -46,6 +47,7 @@ use podnest_engine::{
 use serde_json::{Value, json};
 use tokio::{runtime::Runtime, time::sleep};
 
+pub use registry::Registry;
 pub use repository::{SITE, commit, git, serve_git};
 
 /// The shared builder's connections and timers live in one runtime, so all tests use it.
@@ -169,12 +171,22 @@ impl World {
         let folder = self.dir.path().join(name);
         fs::create_dir(&folder).unwrap();
         git(&folder, &["init", "-q", "-b", "main"]);
+        let repo = format!("http://{}/{name}/.git", self.git);
+        App { folder, ..self.app_from(name, SourceKind::Git, &repo).await }
+    }
+
+    /// An app from a ready-made image.
+    pub async fn image_app(&self, name: &str, image: &str) -> App<'_> {
+        self.app_from(name, SourceKind::Image, image).await
+    }
+
+    async fn app_from(&self, name: &str, kind: SourceKind, from: &str) -> App<'_> {
         let mut new = CreateService::new(&self.environment, ServiceKind::App, name);
-        let mut source = SourceSpec::of(SourceKind::Git);
-        source.repo = Some(format!("http://{}/{name}/.git", self.git));
+        let mut source = SourceSpec::of(kind);
+        source.repo = Some(from.into());
         new.source = Some(source);
         let id = self.act(new).await.id;
-        App { world: self, id, name: name.into(), folder }
+        App { world: self, id, name: name.into(), folder: PathBuf::new() }
     }
 
     /// Works until no job is left that is due.
