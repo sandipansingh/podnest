@@ -15,6 +15,8 @@ dirs = "7"
 flate2 = "1"
 futures-util = "0.3"
 ignore = "0.4"
+podnest-core = { path = "../core" }
+podnest-mcp = { path = "../mcp" }
 reqwest = { version = "0.13", features = ["json", "stream", "query"] }
 rpassword = "8"
 serde = { version = "1", features = ["derive"] }
@@ -33,5 +35,4 @@ path = "src/main.rs"
 axum = { version = "0.8", features = ["ws"] }
 podnest-actions = { path = "../actions" }
 podnest-api = { path = "../api" }
-podnest-core = { path = "../core" }
 podnest-db = { path = "../db" }
