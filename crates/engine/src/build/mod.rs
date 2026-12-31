@@ -33,7 +33,7 @@ mod static_site;
 mod upload;
 
 pub use access::Access;
-pub use source::{Commit, fetch, is_on, newest};
+pub use source::{Commit, commits, differ, fetch, is_on, newest, tags};
 pub(crate) use source::{file, folder};
 pub use upload::{LARGEST_UPLOAD, unpack};
 

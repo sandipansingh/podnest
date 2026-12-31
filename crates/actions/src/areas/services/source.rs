@@ -133,6 +133,11 @@ impl SourceSpec {
             }
         }
         inside("root_dir", &self.root_dir)?;
+        for place in &self.watch_paths {
+            // All start at the top of the repository, so a `/` in front is fine.
+            let place = place.strip_prefix('!').unwrap_or(place);
+            inside("watch_paths", place.trim_start_matches('/'))?;
+        }
         if let Some(id) = &self.connection_id {
             let connection = connections::Entity::find_by_id(id).one(&**tx).await?;
             let connection = connection

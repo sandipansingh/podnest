@@ -39,3 +39,20 @@ async fn a_real_push_is_never_lost_to_a_look_without_one() {
     })
     .await;
 }
+
+#[test]
+fn a_pattern_fits_whole_names() {
+    for (pattern, name, fits) in [
+        ("v*", "v1.2", true),
+        ("v*", "web-v1", false),
+        ("*", "", true),
+        ("web-*-?", "web-a-b-1", true),
+        ("web-*-?", "web-a-b-10", false),
+        ("prod", "prod", true),
+        ("prod", "prod2", false),
+        ("v1.*", "v1x2", false),
+        ("*a*a*a*a*a*a*a*b", &"a".repeat(200), false),
+    ] {
+        assert_eq!(super::fits(pattern, name), fits, "{pattern} and {name}");
+    }
+}

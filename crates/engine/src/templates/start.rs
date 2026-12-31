@@ -8,7 +8,7 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use podnest_actions::areas::{
-    compose::{Project, StackSettings},
+    compose::{Project, StackSettings, count_live},
     deploys::open_env,
     services::Found,
     templates::{START, TemplateSettings, UpdateMark, is_busy},
@@ -296,28 +296,15 @@ impl<'a> Start<'a> {
 
     /// Starts the version from before, unless a person had stopped it.
     async fn old_again(&self, live: &str) -> Result<()> {
-        self.count_again(live).await?;
-        let found = Found::find(self.engine.cx.db.read(), self.id()).await?;
+        let tx = self.engine.cx.db.begin_write().await?;
+        // The new version does not count in the limits of the team any more.
+        count_live(&tx, self.id()).await?;
+        let found = Found::find(&*tx, self.id()).await?;
+        tx.commit().await?;
         if TemplateSettings::of(&found.service)?.stopped {
             return Ok(());
         }
         compose::up(self.engine, self.id(), live).await
-    }
-
-    /// Writes down again what the old version may use. A limit that was lowered since counts for the
-    /// next change, so it must not keep the old version from coming back.
-    async fn count_again(&self, live: &str) -> Result<()> {
-        let tx = self.engine.cx.db.begin_write().await?;
-        let version = deploys::Entity::find_by_id(live).one(&*tx).await?;
-        let version = version.ok_or_else(|| Error::not_found("version"))?;
-        let version = StackSettings::read(&version.settings.0)?;
-        let mut settings = TemplateSettings::of(&Found::find(&*tx, self.id()).await?.service)?;
-        settings.total_memory_mb = version.total_memory_mb;
-        settings.total_cpu_milli = version.total_cpu_milli;
-        let mut row = services::ActiveModel { id: Set(self.id().to_owned()), ..Default::default() };
-        row.settings = Set(Json(settings.to_json()));
-        row.update(&*tx).await?;
-        tx.commit().await
     }
 
     async fn put_back(&self) -> Result<()> {

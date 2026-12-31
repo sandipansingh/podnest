@@ -2,24 +2,29 @@
 
 use std::collections::BTreeMap;
 
-use axum::extract::{Path, State};
+use axum::{
+    Json,
+    extract::{Path, State},
+};
 use podnest_actions::{
     Ref,
     areas::{
         compose::{
-            ChangeCompose, CreateCompose, DeleteCompose, ShowCompose, Shown, Stack, StackSettings,
-            Web,
+            ChangeCompose, CreateCompose, DeleteCompose, PartState, ShowCompose, Shown, Stack,
+            StackSettings, Web, address,
         },
-        services::SourceSpec,
+        services::{Found, SourceSpec},
     },
 };
-use podnest_core::Secret;
-use serde::Deserialize;
+use podnest_core::{Error, Secret};
+use podnest_db::{entities::deploys, kinds::ServiceKind, sea_orm::EntityTrait};
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use utoipa_axum::routes;
 
 use crate::{
-    ApiError, AppState, Body, Caller, ChangeAnswer, Changed, PlanOnly, Query, Routes, later::Id,
+    Answer, ApiError, AppState, Body, Caller, ChangeAnswer, Changed, Page, PlanOnly, Query, Routes,
+    later::Id,
 };
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -78,12 +83,82 @@ pub struct EditCompose {
     pub timeout_seconds: Option<u32>,
 }
 
+/// A service in the Compose file.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ComposeService {
+    pub name: String,
+    pub state: PartState,
+    /// How it ended
+    pub exit_code: Option<i64>,
+    /// How often it was started again after a crash
+    pub restarts: u32,
+    /// Where visitors reach it, if it has a page
+    pub url: Option<String>,
+}
+
 pub fn routes() -> Routes {
     Routes::new()
+        .read(routes!(services))
         .change::<CreateCompose>(routes!(create))
         .change::<ChangeCompose>(routes!(change))
         .change::<DeleteCompose>(routes!(delete))
         .change::<ShowCompose>(routes!(show))
+}
+
+/// The services of a Compose project, and what each does now
+///
+/// Those of the live version, or of the saved file before the first deploy.
+#[utoipa::path(get, path = "/compose/{id}/services", operation_id = "list_compose_services",
+    params(("id" = String, Path)), responses((status = 200, body = Page<ComposeService>)))]
+async fn services(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+) -> Answer<Page<ComposeService>> {
+    let db = state.cx.db.read();
+    let Found { service, place } = Found::find_active(db, &id).await?;
+    caller.require("services.read", &place.target("service", &id))?;
+    if !matches!(service.kind, ServiceKind::Compose | ServiceKind::Template) {
+        return Err(Error::not_found("service").into());
+    }
+    let live = match &service.live_deploy_id {
+        Some(live) => deploys::Entity::find_by_id(live).one(db).await.map_err(Error::from)?,
+        None => None,
+    };
+    let is_live = live.is_some();
+    let settings = live.map_or(service.settings.0, |live| live.settings.0);
+    let settings = StackSettings::read(&settings)?;
+    let mut names = settings.names(&state.cx, &id)?;
+    // Without an answer, the page still shows what there is.
+    let now = state.engine.compose(&service.server_id, &id).await;
+    if let Err(error) = &now {
+        tracing::warn!("the state of {id} is not known: {error}");
+    }
+    if let Ok(now) = &now {
+        // A new version may have more services while it starts.
+        names.extend(now.iter().map(|part| part.name.clone()));
+        names.sort();
+        names.dedup();
+    }
+    let url = |name: &str| {
+        let at = settings.web.iter().position(|web| web.service == name).filter(|_| is_live)?;
+        let web = Web { host: None, ..settings.web[at].clone() };
+        let host = address(&service.slug, state.config.apps_domain.as_ref()?, &web, at)?;
+        Some(format!("https://{host}"))
+    };
+    let show = |name: String| {
+        let part = now.as_ref().map(|now| now.iter().find(|part| part.name == name));
+        let part = part.map_err(|_| PartState::Unknown);
+        ComposeService {
+            url: url(&name),
+            state: part
+                .map_or_else(|state| state, |part| part.map_or(PartState::Stopped, |p| p.state)),
+            exit_code: part.ok().flatten().and_then(|part| part.exit_code),
+            restarts: part.ok().flatten().map_or(0, |part| part.restarts),
+            name,
+        }
+    };
+    Ok(Json(Page { items: names.into_iter().map(show).collect(), next: None }))
 }
 
 /// Create a Compose project. It runs with its first deploy

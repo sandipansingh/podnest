@@ -15,7 +15,7 @@ use std::{collections::BTreeMap, pin::Pin, time::Duration};
 
 use async_trait::async_trait;
 use futures_util::stream::BoxStream;
-use podnest_core::{ContainerSpec, Error, LogLine, Result};
+use podnest_core::{ContainerCommand, ContainerSpec, Error, LogLine, Result};
 use podnest_integrations::registries::Login;
 use tokio::io::AsyncRead;
 
@@ -85,6 +85,10 @@ pub trait Host: Send + Sync {
     /// Runs a command inside a running container and waits for it. All output is kept in memory, so
     /// use `exec_stream` for anything large.
     async fn exec(&self, id: &str, command: &[String]) -> Result<ExecOutput>;
+    /// Like `exec`, for a command that needs a secret.
+    async fn exec_with(&self, _id: &str, _command: &ContainerCommand) -> Result<ExecOutput> {
+        Err(Error::NotBuiltYet)
+    }
     /// Runs a command in a small container of its own that shares the network of a running one, and
     /// waits for it. The command sees the ports of that container and has the programs of busybox.
     /// It must end by itself. Many images have no shell, so `exec` cannot do this.
@@ -113,6 +117,15 @@ pub trait Host: Send + Sync {
         command: &[String],
         input: Option<BoxRead>,
     ) -> Result<BoxRead>;
+    /// Like `exec_stream`, for a command that needs a secret.
+    async fn exec_stream_with(
+        &self,
+        _id: &str,
+        _command: &ContainerCommand,
+        _input: Option<BoxRead>,
+    ) -> Result<BoxRead> {
+        Err(Error::NotBuiltYet)
+    }
     /// Runs a command on the server itself, outside of every container and as its most powerful
     /// user, and returns what it writes while it runs. How it ended is not told. Dropping it early
     /// does not stop the command. Whoever calls this must know that the owner of the install asked
