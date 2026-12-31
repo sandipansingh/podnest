@@ -1,6 +1,7 @@
 //! What `web` tells `engine` after a push. The deploy itself is the action `deploys.create`.
 
 pub mod deploy_hooks;
+pub mod health;
 #[cfg(test)]
 mod tests;
 

@@ -2013,6 +2013,14 @@
           "kind": {
             "$ref": "#/components/schemas/ConnectionKind"
           },
+          "last_message_at": {
+            "description": "When a Git host last sent a message that was signed right, such as for a push. Empty if\nnone has arrived yet.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },
@@ -2028,7 +2036,7 @@
             "type": "array"
           },
           "status": {
-            "description": "`unchecked` until it was used.",
+            "description": "`ok` if it worked the last time, `failing` if its token or key was refused, and\n`unchecked` until it was used.",
             "type": "string"
           },
           "team_id": {
@@ -7632,6 +7640,14 @@
                 "kind": {
                   "$ref": "#/components/schemas/ConnectionKind"
                 },
+                "last_message_at": {
+                  "description": "When a Git host last sent a message that was signed right, such as for a push. Empty if\nnone has arrived yet.",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "name": {
                   "type": "string"
                 },
@@ -7647,7 +7663,7 @@
                   "type": "array"
                 },
                 "status": {
-                  "description": "`unchecked` until it was used.",
+                  "description": "`ok` if it worked the last time, `failing` if its token or key was refused, and\n`unchecked` until it was used.",
                   "type": "string"
                 },
                 "team_id": {
