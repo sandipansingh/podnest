@@ -9,8 +9,9 @@ sidebar:
 Experimental. No real provider was tried yet.
 :::
 
-The owner of the install sets up each provider in **Settings**: Google, GitHub, GitLab, Microsoft,
-Bitbucket, Discord or Infomaniak.
+The owner of the install sets up each provider under **Settings**, then **Settings** again, on the
+**Sign-in** tab. This needs a domain for the dashboard. The providers are Google, GitHub, GitLab, Microsoft,
+Bitbucket, Discord and Infomaniak.
 
 Then each person connects their account once, under **Your account** and **Other accounts**. From
 then on they can sign in with it. An email address alone never connects an account. If the setting of

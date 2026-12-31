@@ -25,9 +25,9 @@ public repository that is everyone.
 
 ## From a link (deploy hooks)
 
-A deploy hook lets another program start a deploy. Open the app's **Deploys**, make a hook under
-**Deploy hooks**, and copy its address. It is shown only once. The other program calls it with
-`POST`:
+A deploy hook lets another program start a deploy. Open the app's **Settings**. Under **Deploy
+hooks**, type a name and choose **Create deploy hook**. Copy the address. It is shown only once. The
+other program calls it with `POST`:
 
 ```sh
 curl -X POST https://deploy.example.com/api/v1/hooks/deploy/YOUR-TOKEN
