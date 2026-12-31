@@ -3,6 +3,7 @@ import { useCan } from '../../api/access'
 import { api, codeOf } from '../../api/client'
 import { Empty, Load, Screen } from '../../ui'
 import { OwnLook } from './OwnLook'
+import { SignInProviders } from './SignInProviders'
 import { Updates } from './Updates'
 
 export default function Settings() {
@@ -32,6 +33,9 @@ export default function Settings() {
                   </dd>
                 </dl>
                 <p className="text-muted">These were set when Podnest was installed.</p>
+              </Section>
+              <Section title="Sign-in with other accounts">
+                <SignInProviders domain={dashboard_domain} />
               </Section>
             </>
           )}

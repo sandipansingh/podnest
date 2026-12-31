@@ -4,6 +4,7 @@ mod catalog;
 #[cfg(test)]
 mod collect;
 mod copies;
+mod start;
 
 pub use copies::Copies;
 

@@ -74,8 +74,8 @@ function Dialog({ me, signedIn, close }: Waiting & { me: Me }) {
           Show that it is you
         </h2>
         <p className="text-muted">
-          You signed in a while ago, and this changes how you sign in. With the company login you
-          leave this page, so come back and try again after it.
+          You signed in a while ago, and this changes how you sign in. With another account or the
+          company login you leave this page, so try again when you are back.
         </p>
         <SignInForm
           email={me.email}
