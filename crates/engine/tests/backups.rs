@@ -368,7 +368,14 @@ impl Shop {
 
     /// Also the changes of databases, which most tests make themselves.
     async fn work_on_all(&self) -> Option<String> {
-        self.work_on(&[JobKind::Backup, JobKind::Restore, JobKind::Verify, JobKind::Update]).await
+        self.work_on(&[
+            JobKind::Backup,
+            JobKind::Restore,
+            JobKind::Verify,
+            JobKind::Update,
+            JobKind::Upgrade,
+        ])
+        .await
     }
 
     async fn work_on(&self, kinds: &[JobKind]) -> Option<String> {

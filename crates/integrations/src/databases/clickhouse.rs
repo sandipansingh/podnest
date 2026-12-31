@@ -288,12 +288,17 @@ impl DatabaseEngine for ClickHouse {
                 "backups*",
                 "logger*",
                 "storage_configuration*",
+                "merge_tree.disk",
+                "merge_tree.storage_policy",
+                "database_disk*",
+                "named_collections_storage*",
                 "profiles",
                 "profiles.default",
                 "remote_servers*",
                 "zookeeper*",
             ],
             takes_short_names: false,
+            whole: &[],
             fronts: &[],
         })
     }

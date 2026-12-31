@@ -224,6 +224,81 @@ mod tests {
         }
     }
 
+    /// They would be lost with the next new container.
+    #[test]
+    fn no_kind_puts_files_outside_of_its_volume() {
+        let places: [(&str, &[&str]); 6] = [
+            (
+                "mysql",
+                &[
+                    "innodb_data_home_dir",
+                    "innodb-data-home",
+                    "innodb_data_file_path",
+                    "innodb_undo_directory",
+                    "loose_innodb_undo_d",
+                    "innodb_log_group_home_dir",
+                    "innodb_doublewrite_dir",
+                    "innodb_directories",
+                    "innodb_redo_log_archive_dirs",
+                    "replica_load_tmpdir",
+                    "relay_log",
+                    "log_bin_index",
+                    "slow_query_log_file",
+                    "slow_query_log_f",
+                    "loose_general_log_file",
+                ],
+            ),
+            (
+                "mariadb",
+                &[
+                    "aria_log_dir_path",
+                    "aria-log-d",
+                    "innodb_undo_directory",
+                    "log_basename",
+                    "log_slow_query_file",
+                    "wsrep_provider",
+                ],
+            ),
+            ("postgres", &["data_directory", "log_directory", "stats_temp_directory"]),
+            ("keydb", &["storage-provider", "dir", "db-s3-object"]),
+            ("mongodb", &["storage.dbPath", "systemLog.path"]),
+            (
+                "clickhouse",
+                &["access_control_path", "tmp_path", "format_schema_path", "merge_tree.disk"],
+            ),
+        ];
+        for (id, names) in places {
+            let rules = crate::open::<dyn DatabaseEngine>(id, Default::default()).unwrap().rules();
+            for name in names {
+                let options = [((*name).to_owned(), "/tmp".to_owned())].into();
+                assert!(rules.as_ref().unwrap().check(&options).is_err(), "{id} {name}");
+            }
+            for name in ["search_path", "innodb_log_file_size", "storage.directoryPerDB"] {
+                let options = [(name.to_owned(), "1".to_owned())].into();
+                rules.as_ref().unwrap().check(&options).unwrap();
+            }
+        }
+    }
+
+    /// They are also the beginnings of names that are refused.
+    #[test]
+    fn slow_queries_can_be_written_down() {
+        let names = [
+            "slow_query_log",
+            "slow-query-log",
+            "general_log",
+            "log_slow_query",
+            "innodb_doublewrite",
+        ];
+        for id in ["mysql", "mariadb"] {
+            let rules = crate::open::<dyn DatabaseEngine>(id, Default::default()).unwrap().rules();
+            for name in names {
+                let options = [(name.to_owned(), "1".to_owned())].into();
+                rules.as_ref().unwrap().check(&options).unwrap();
+            }
+        }
+    }
+
     /// Everyone on the server can read the arguments of a program.
     #[test]
     fn no_secret_is_in_the_arguments_of_any_kind() {

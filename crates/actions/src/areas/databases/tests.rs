@@ -941,8 +941,12 @@ impl Shop {
 async fn a_newer_version_leaves_a_way_back() {
     both(|db| async move {
         let mut shop = Shop::new(db).await;
-        let mut old = shop.create("Old");
-        old.version = Some("16".into());
+        let [old, other_db] = ["Old", "Second"].map(|name| {
+            let mut new = shop.create(name);
+            new.version = Some("16".into());
+            new
+        });
+        let other_db = shop.run(other_db).await.0.id;
         shop.id = shop.run(old).await.0.id;
         let id = shop.id.clone();
         let store = shop.store().await;
@@ -974,6 +978,10 @@ async fn a_newer_version_leaves_a_way_back() {
         assert_eq!(shop.undo(&event).await.unwrap_err().code(), "conflict");
         let twice = run(&shop.cx, &shop.team.admin, to("18")).await;
         assert_eq!(twice.unwrap_err().code(), "conflict");
+        // One at a time for a team, because it can take hours and others need the server too.
+        let next = UpgradeDatabase::new(other_db, "17", None, &*store);
+        let error = run(&shop.cx, &shop.team.admin, next).await.unwrap_err();
+        assert!(error.public_message().contains("Another database"), "{error}");
         let backups = backups::Entity::find().all(shop.cx.db.read()).await.unwrap();
         assert_eq!(backups.len(), 1);
         assert!(backups[0].expires_at.is_some());

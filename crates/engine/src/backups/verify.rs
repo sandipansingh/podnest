@@ -52,7 +52,7 @@ use super::{
 };
 use crate::{
     databases::{Databases, download::Image},
-    host::{CHECK, ENVIRONMENT, Host, RESERVED_BYTES},
+    host::{CHECK, ENVIRONMENT, Host, RESERVED_BYTES, logs::newest_lines},
     work::{Every, Handler},
 };
 
@@ -586,13 +586,9 @@ impl Source {
             if state.out_of_memory || state.restarts >= MOST_CRASHES || start.elapsed() >= PATIENCE
             {
                 let mut reason = "An empty database for the check did not start.".to_owned();
-                let lines = async {
-                    let lines = host.logs(&spec.name, 0, false).await?;
-                    lines.map_ok(|line| line.text).try_collect::<Vec<_>>().await
-                };
-                let lines = lines.await.unwrap_or_default();
-                let last = &lines[lines.len().saturating_sub(5)..];
+                let last = newest_lines(&**host, &spec.name, 5).await;
                 if !last.is_empty() {
+                    let last: Vec<_> = last.into_iter().map(|line| line.text).collect();
                     let last = self.clean(&last.join("\n"));
                     reason.push_str(&format!(" Its last log lines:\n{last}\n"));
                 }

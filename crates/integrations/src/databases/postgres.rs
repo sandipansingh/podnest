@@ -274,6 +274,7 @@ impl DatabaseEngine for Postgres {
                 "logging_collector",
             ],
             takes_short_names: false,
+            whole: &[],
             fronts: &[],
         })
     }

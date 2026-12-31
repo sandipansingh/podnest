@@ -20,6 +20,8 @@ pub struct Rules {
     pub kept: &'static [&'static str],
     /// Whether the program also takes the beginning of a name, such as `--por` for `--port`.
     pub takes_short_names: bool,
+    /// Names that are allowed, although a kept name begins with them.
+    pub whole: &'static [&'static str],
     /// What the program allows in front of every name.
     pub fronts: &'static [&'static str],
 }
@@ -28,11 +30,25 @@ fn same(name: &str) -> String {
     name.to_ascii_lowercase().replace('-', "_")
 }
 
+/// Whether it says where files are.
+fn is_place(name: &str) -> bool {
+    // PostgreSQL looks for tables along this one.
+    name != "search_path"
+        && name.split(['_', '.']).any(|word| {
+            ["dir", "dirs", "path", "directory", "directories"]
+                .iter()
+                .any(|end| word.ends_with(end))
+        })
+}
+
 impl Rules {
     fn keeps(&self, name: &str) -> bool {
         let mut name = &*same(name);
         while let Some(rest) = self.fronts.iter().find_map(|front| name.strip_prefix(front)) {
             name = rest;
+        }
+        if self.whole.contains(&name) {
+            return false;
         }
         self.kept.iter().any(|kept| match kept.strip_suffix('*') {
             Some(start) => {
@@ -74,6 +90,12 @@ impl Rules {
                      settings. So it cannot be set here."
                 ));
             }
+            if is_place(&plain_name) {
+                return wrong(format!(
+                    "{name} names a folder. Everything outside of the database's volume is lost with \
+                     its next restart, so Podnest sets the folders itself."
+                ));
+            }
             if self.keeps(name) {
                 return wrong(format!("Podnest sets {name} itself."));
             }
@@ -87,8 +109,12 @@ impl Rules {
 mod tests {
     use super::*;
 
-    const RULES: Rules =
-        Rules { kept: &["port", "ssl_*"], takes_short_names: true, fronts: &["loose_"] };
+    const RULES: Rules = Rules {
+        kept: &["port", "ssl_*"],
+        takes_short_names: true,
+        whole: &[],
+        fronts: &["loose_"],
+    };
 
     fn check(name: &str, value: &str) -> Result<()> {
         RULES.check(&[(name.to_owned(), value.to_owned())].into())

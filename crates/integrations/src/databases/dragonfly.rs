@@ -140,6 +140,8 @@ impl DatabaseEngine for Dragonfly {
                 "dir",
                 "dbfilename",
                 "df_snapshot_format",
+                "tiered_*",
+                "spill_file_prefix",
                 "flagfile",
                 "fromenv",
                 "tryfromenv",
@@ -153,6 +155,7 @@ impl DatabaseEngine for Dragonfly {
                 "cluster_*",
             ],
             takes_short_names: false,
+            whole: &[],
             // `--noport` is `--port=false`.
             fronts: &["no"],
         })

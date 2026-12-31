@@ -206,6 +206,20 @@ impl Databases {
             (Wanted::Stopped, Some(state)) => self.host.stop(&state.id, GRACE).await,
             (Wanted::Gone | Wanted::Stopped, None) => Ok(()),
             (Wanted::Running, state) => {
+                let state = match state {
+                    // Such as after going back to a volume that knows only an older password. Nobody may
+                    // use that one, so the change comes before the network.
+                    Some(state)
+                        if rows.database.next_password_sealed.is_some()
+                            && !rows.is_current(&state)
+                            && !rows.is_too_open(&state) =>
+                    {
+                        self.start_alone(service_id).await?;
+                        self.change_password(&mut rows).await?;
+                        self.host.state(&rows.service.slug).await?
+                    }
+                    state => state,
+                };
                 self.run(&mut rows, state).await?;
                 if rows.database.next_password_sealed.is_some() {
                     self.change_password(&mut rows).await?;
@@ -253,9 +267,18 @@ impl Databases {
         }
         image.get(&*self.host).await?;
         self.take_down(service_id).await?;
-        self.host.start(&spec).await?;
-        self.wait(&rows, &open, None).await?;
+        if let Some(marker) = &rows.volume.marker_id {
+            volume::check(&*self.host, &spec, &rows.volume.id, marker).await?;
+        }
+        image.start(&*self.host, &spec).await?;
+        let next = self.next(&rows, &open)?;
+        self.wait(&rows, &open, next.as_ref()).await?;
         Ok(open)
+    }
+
+    pub(crate) async fn has_container(&self, service_id: &str) -> Result<bool> {
+        let slug = self.rows(service_id).await?.service.slug;
+        Ok(self.host.state(&slug).await?.is_some())
     }
 
     /// Whether it runs and answers, so that apps may have saved something in it.
@@ -424,13 +447,7 @@ impl Databases {
             }
             image.start(&*self.host, &spec).await?;
         }
-        let next = match &rows.database.next_password_sealed {
-            Some(next) => {
-                let password = self.unseal(Some(next), &password_place(&rows.database.id))?;
-                Some(DbSpec { password, ..open.spec.clone() })
-            }
-            None => None,
-        };
+        let next = self.next(rows, &open)?;
         self.wait(rows, &open, next.as_ref()).await?;
         if rows.volume.marker_id.is_none() {
             rows.volume = volume::mark(&self.db, &*self.host, &spec, &rows.volume).await?;
@@ -439,6 +456,13 @@ impl Databases {
             image.forget_others(&*self.host, &rows.service.id).await;
         }
         Ok(())
+    }
+
+    /// The same with the next password, if there is one.
+    fn next(&self, rows: &Rows, open: &OpenDatabase) -> Result<Option<DbSpec>> {
+        let Some(next) = &rows.database.next_password_sealed else { return Ok(None) };
+        let password = self.unseal(Some(next), &password_place(&rows.database.id))?;
+        Ok(Some(DbSpec { password, ..open.spec.clone() }))
     }
 
     async fn remove(&self, state: &ContainerState) -> Result<()> {

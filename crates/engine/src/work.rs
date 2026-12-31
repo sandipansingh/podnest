@@ -169,8 +169,10 @@ impl Work {
             None | Some(Ok(Ok(()))) => None,
             Some(Ok(Err(error))) => {
                 // A database repeats rows of its data in its errors.
-                let holds_data =
-                    matches!(kind, JobKind::Backup | JobKind::Restore | JobKind::Verify);
+                let holds_data = matches!(
+                    kind,
+                    JobKind::Backup | JobKind::Restore | JobKind::Verify | JobKind::Upgrade
+                );
                 if holds_data && !matches!(error, Error::Internal(_)) {
                     tracing::error!("{what} failed. The dashboard says why.");
                 } else {
@@ -207,7 +209,8 @@ fn at_once(kind: JobKind, builds: i64) -> u32 {
     match kind {
         JobKind::Deploy => builds.try_into().unwrap_or(1).max(1),
         JobKind::Restore | JobKind::Verify | JobKind::Purge => 1,
-        JobKind::Backup | JobKind::Update => 2,
+        // An upgrade can take hours. A team has only one of them at a time on a server.
+        JobKind::Backup | JobKind::Update | JobKind::Upgrade => 2,
         JobKind::Switch | JobKind::Check => 4,
         // Mostly they wait for an app, and some for hours. They must not hold up the others.
         JobKind::Cron => 20,

@@ -255,6 +255,65 @@ async fn a_crash_during_an_update_loses_nothing() {
     assert_eq!(shop.saved().await.1.version, "18");
     shop.holds("second");
     shop.left_only(2).await;
+
+    // Killed right after the new version counted: the rest is an ordinary change.
+    docker(&["rm", "-f", &shop.name]).unwrap();
+    Backups::new(&shop.engine).upgrade(&upgrade, &CancellationToken::new()).await.unwrap();
+    assert_eq!(shop.work_on_all().await, None);
+    shop.holds("second");
+}
+
+/// What somebody makes after the first look.
+#[tokio::test]
+async fn a_user_made_during_an_update_is_not_lost() {
+    let (_folder, db) = one_db().await;
+    let shop = Shop::of_version(db, &POSTGRES, Some("17")).await;
+    shop.write("first");
+    shop.run(shop.to("18")).await;
+    let make = async {
+        while shop.rows().await.pop().unwrap().state != BackupState::Done {
+            sleep(Duration::from_millis(20)).await;
+        }
+        shop.client(r#"psql -XqU "$1" -d "$3" -c "CREATE ROLE reader""#, "").unwrap();
+    };
+    let (error, ()) = tokio::join!(shop.work_on_all(), make);
+    let error = error.unwrap();
+    assert!(error.contains("the user reader") && error.contains("runs again"), "{error}");
+    assert_eq!(shop.saved().await.1.version, "17");
+    shop.holds("first");
+    shop.left_only(1).await;
+}
+
+/// The new version starts with its network, but does not answer. An app may have used it before that.
+#[tokio::test]
+async fn a_new_version_that_hangs_keeps_its_volume() {
+    let (_folder, db) = one_db().await;
+    let shop = Shop::of_version(db, &MYSQL, Some("8.4")).await;
+    shop.write("first");
+    shop.run(shop.to("9.7")).await;
+    let upgrade = shop.upgrade().await;
+    let backups = Backups::new(&shop.engine).waiting_at_most(Duration::from_secs(40));
+    let hang = async {
+        let new = "mysql:9.7 true podnest-";
+        let format = "{{.Config.Image}} {{.State.Running}} {{.HostConfig.NetworkMode}}";
+        loop {
+            let now = docker(&["inspect", "-f", format, &shop.name]);
+            if now.is_ok_and(|now| now.starts_with(new)) {
+                break docker(&["pause", &shop.name]).unwrap();
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let stop = CancellationToken::new();
+    let (done, _) = tokio::join!(backups.upgrade(&upgrade, &stop), hang);
+    let error = done.unwrap_err().public_message();
+    assert!(error.contains("kept for 7 days") && error.contains("runs again"), "{error}");
+    let (service, row, _) = shop.saved().await;
+    assert_eq!(row.version, "8.4");
+    shop.holds("first");
+    shop.left_only(2).await;
+    let back = way_back(shop.engine.cx.db.read(), &service).await.unwrap().unwrap();
+    assert_eq!((back.version.as_str(), back.volume_id), ("9.7", upgrade.volume_id));
 }
 
 /// The new version has all the data, but then it cannot start.

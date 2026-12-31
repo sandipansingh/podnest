@@ -248,6 +248,7 @@ impl DatabaseEngine for Flavor {
                 "dir",
                 "dbfilename",
                 "db_s3_object",
+                "storage_provider",
                 // Without it, a restart would lose the data, and so would a restore.
                 "append_only",
                 "appendonly",
@@ -263,6 +264,7 @@ impl DatabaseEngine for Flavor {
                 "cluster_*",
             ],
             takes_short_names: false,
+            whole: &[],
             fronts: &[],
         })
     }

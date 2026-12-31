@@ -241,6 +241,7 @@ impl DatabaseEngine for MongoDb {
                 "setparameter.enablelocalhostauthbypass",
             ],
             takes_short_names: false,
+            whole: &[],
             fronts: &[],
         })
     }

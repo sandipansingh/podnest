@@ -5,18 +5,24 @@
 //! counts, and the old one goes into the bin as it is, together with what is needed to start it
 //! again. Going back is the same exchange in the other direction.
 
-use podnest_db::{entities::settings, kinds::BackupReason, sea_orm::QueryOrder};
+use podnest_db::{
+    entities::{jobs, settings},
+    kinds::{BackupReason, JobState},
+    sea_orm::QueryOrder,
+};
 
 use super::*;
 use crate::areas::{
     audit::KEPT_MS,
     backups::{self, NewBackup, Subject},
+    moves::is_moving,
 };
 
 /// The handler of the job in `engine`.
 pub const UPGRADE: &str = "databases.upgrade";
 /// Together with the ID of a volume, the key of its `Before`.
 const KEY: &str = "database_before:";
+const MOVING: &str = "It is moving to another server. Try again when it is there.";
 
 /// What a volume in the bin was used with.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -278,9 +284,27 @@ impl Action for UpgradeDatabase {
         input::engine(&database.engine)?.container(&now)?;
         Subject::find(&**tx, &self.id).await?.check_ready(&**tx).await?;
         let store = backups::store_of_team(&**tx, &self.store_id, &project.team_id).await?;
-        let jobs = backups::open_jobs(&**tx).await?;
-        if jobs.iter().any(|job| job["handler"] == UPGRADE && job["service_id"] == *self.id) {
-            return Err(Error::conflict("An update of this database is already running."));
+        if is_moving(&**tx, &self.id).await? {
+            return Err(Error::conflict(MOVING));
+        }
+        for job in backups::open_jobs(&**tx).await? {
+            if job["handler"] != UPGRADE {
+                continue;
+            }
+            if job["service_id"] == *self.id {
+                return Err(Error::conflict("An update of this database is already running."));
+            }
+            // It can take hours, and other teams need the server too.
+            let Some(id) = job["service_id"].as_str() else { continue };
+            let Ok(other) = find(&**tx, id).await else { continue };
+            if other.project.team_id == project.team_id
+                && other.service.server_id == service.server_id
+            {
+                return Err(Error::conflict(
+                    "Another database of your team is being updated on this server. Try again when \
+                     that is done.",
+                ));
+            }
         }
         let mut warnings = vec![
             "Podnest first makes a backup and tries it with the new version, while the database runs. \
@@ -331,7 +355,7 @@ impl Action for UpgradeDatabase {
         payload["handler"] = json!(UPGRADE);
         payload["trial"] = json!(backups::trial_of(&self.backup_id));
         let job = NewJob {
-            kind: JobKind::Update,
+            kind: JobKind::Upgrade,
             payload,
             server_id: service.server_id.clone(),
             group_key: Some(service.id.clone()),
@@ -393,6 +417,12 @@ impl Upgrade {
         Ok(())
     }
 
+    /// Leaves the rest to an ordinary change. For an update that was interrupted after `finish`.
+    pub async fn apply_later(&self, cx: &Cx, tx: &WriteTx) -> Result<()> {
+        let service = find_active(&**tx, &self.service_id).await?.service;
+        super::apply_later(cx, tx, &service).await
+    }
+
     /// Forgets the new volume, after `engine` has removed it.
     pub async fn forget_volume(&self, tx: &WriteTx) -> Result<()> {
         volumes::Entity::delete_many()
@@ -448,6 +478,17 @@ impl Action for GoBackToVersion {
         let jobs = backups::open_jobs(&**tx).await?;
         if jobs.iter().any(|job| job["handler"] == UPGRADE && job["service_id"] == *self.id) {
             return Err(Error::conflict("An update of this database is still running."));
+        }
+        if is_moving(&**tx, &self.id).await? {
+            return Err(Error::conflict(MOVING));
+        }
+        // Otherwise the backup would go into the other volume.
+        let restore = jobs::Entity::find()
+            .filter(jobs::Column::GroupKey.eq(&self.id))
+            .filter(jobs::Column::Kind.eq(JobKind::Restore))
+            .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));
+        if restore.one(&**tx).await?.is_some() {
+            return Err(Error::conflict("Wait until its backup is restored."));
         }
         Ok(Change {
             before: json!({
