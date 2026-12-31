@@ -225,16 +225,33 @@ impl World {
 
     /// What a visitor gets, as the status and the text.
     pub async fn visit(&self, host: &str, path: &str) -> Result<(u16, String), reqwest::Error> {
-        let port = docker(&["port", &format!("{}-caddy", self.id), "443/tcp"]);
+        let answer = self.ask(host, path).await?;
+        Ok((answer.status().as_u16(), answer.text().await?))
+    }
+
+    /// The certificate that a visitor sees. `None` while there is no answer.
+    pub async fn certificate(&self, host: &str) -> Option<Vec<u8>> {
+        let answer = self.ask(host, "/").await.ok()?;
+        let info = answer.extensions().get::<reqwest::tls::TlsInfo>()?;
+        info.peer_certificate().map(<[u8]>::to_vec)
+    }
+
+    /// The name of Caddy's container.
+    pub fn caddy(&self) -> String {
+        format!("{}-caddy", self.id)
+    }
+
+    async fn ask(&self, host: &str, path: &str) -> Result<reqwest::Response, reqwest::Error> {
+        let port = docker(&["port", &self.caddy(), "443/tcp"]);
         let address = port.lines().next().unwrap().parse().unwrap();
         let client = reqwest::Client::builder()
             .no_proxy()
             .resolve(host, address)
             .danger_accept_invalid_certs(true)
+            .tls_info(true)
             .timeout(Duration::from_secs(10))
             .build()?;
-        let answer = client.get(format!("https://{host}:{}{path}", address.port())).send().await?;
-        Ok((answer.status().as_u16(), answer.text().await?))
+        client.get(format!("https://{host}:{}{path}", address.port())).send().await
     }
 }
 
