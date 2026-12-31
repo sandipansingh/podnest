@@ -313,6 +313,7 @@ main() {
   [ "$(id -u)" = 0 ] || fail "Run this as root, for example with sudo."
   if [ -e $app/installed ]; then
     say "Podnest is already installed. To update it, run: podnest-admin update"
+    say "To give it other domains, run: podnest-admin change-domain"
     exit 0
   fi
 

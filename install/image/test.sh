@@ -2,9 +2,9 @@
 # Installs, updates, goes back and uninstalls on THIS machine, with the real Podnest image.
 # It needs root and a machine you can throw away: it removes everything Podnest has there.
 #
-#   PODNEST_THROWAWAY=yes install/image/test.sh [sqlite|postgres|to-postgres|lost-server]
+#   PODNEST_THROWAWAY=yes install/image/test.sh [sqlite|postgres|to-postgres|lost-server|change-domain]
 #
-# Without an argument it runs all four. PODNEST_BUILD_ARGS is added to each docker build. What the
+# Without an argument it runs all five. PODNEST_BUILD_ARGS is added to each docker build. What the
 # scripts do when something goes wrong is tested in more detail by install/tests/on-server.sh.
 set -uo pipefail
 [ "${PODNEST_THROWAWAY:-}" = yes ] || { echo "Set PODNEST_THROWAWAY=yes on a machine you can throw away."; exit 2; }
@@ -14,6 +14,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 registry=127.0.0.1:5056
 image=$registry/podnest
 domain=deploy.podnest.test
+apps=apps.podnest.test
 password="correct horse battery"
 asked=/var/lib/podnest/run/engine/update-request
 work=$(mktemp -d)
@@ -144,7 +145,7 @@ to_postgres() {
 
 first_id() { grep -oE "\"id\":\"$1_[^\"]*\"" | head -n 1 | cut -d'"' -f4; }
 app_says() { for _ in $(seq "${2:-20}"); do [ "$(app_page)" = "$1" ] && return; sleep 1; done; echo "got: $(app_page)"; call GET "/deploys?service_id=$app"; return 1; }
-app_page() { curl -ksS -m 5 --noproxy '*' --resolve "$slug.apps.podnest.test:443:127.0.0.1" "https://$slug.apps.podnest.test/" 2>/dev/null; }
+app_page() { curl -ksS -m 5 --noproxy '*' --resolve "$slug.$apps:443:127.0.0.1" "https://$slug.$apps/" 2>/dev/null; }
 sql() { docker exec "$(docker ps -q --filter "label=dev.podnest.service=$database" | head -n 1)" psql -h 127.0.0.1 -U app -d app -tAc "$1"; }
 sql_says() { for _ in $(seq 90); do [ "$(sql "$1" 2>/dev/null)" = "$2" ] && return; sleep 1; done; echo "got:"; sql "$1"; return 1; }
 back_up() { # service. It waits until the backup is made
@@ -217,6 +218,40 @@ lost_server() {
   docker rm -f -v podnest-test-s3 >/dev/null
 }
 
+change_domain() {
+  local environment domain=$domain old=$domain
+  echo; echo "== other domains for Podnest"
+  newest "$first"
+  check "installs" bash "$root/install/install.sh" --domain $domain --apps-domain apps.podnest.test --image $image --tls internal \
+    --server-ip 192.0.2.10 --yes
+  rm -f "$work/cookies"
+  code POST /setup "{\"token\":\"$(cat /var/lib/podnest/data/setup-token)\",\"email\":\"ada@example.com\",\"name\":\"Ada\",\"password\":\"$password\"}" >/dev/null
+  team=$(call GET /me | first_id team)
+  new_project one
+  environment=$(call GET "/environments?project_id=$(call GET /projects | first_id prj)" | first_id env)
+  app=$(call POST /services "{\"environment_id\":\"$environment\",\"kind\":\"app\",\"name\":\"Shop\",\"source\":{\"kind\":\"image\",\"repo\":\"caddy:2.11.9-alpine\"},\"settings\":{\"port\":8080,\"start_command\":\"caddy respond --listen :8080 open\"}}" | first_id svc)
+  slug=$(call GET "/services/$app" | field slug)
+  code POST "/services/$app/deploys" '{}' >/dev/null
+  check "an app is live" app_says open 120
+  check "its own domain is added" is "$(code POST "/services/$app/domains" '{"host":"shop.example.com"}')" 200
+  check "Podnest does not take that one" no admin change-domain --domain shop.example.com --yes
+  check "and says which" grep shop.example.com "$work/out"
+
+  check "changes the domains" admin change-domain --domain podnest.new.test --apps-domain apps.new.test --yes
+  domain=podnest.new.test apps=apps.new.test
+  check "the dashboard is there, with the account" is "$(sign_in "$password")" 200
+  check "and the data" is "$(projects)" '"name":"one" '
+  check "the app has its new address" app_says open
+  domain=$old
+  check "the old address is gone" no is "$(code GET /system/health)" 200
+
+  check "goes back" admin change-domain --back --yes
+  apps=apps.podnest.test
+  check "to the old dashboard" is "$(sign_in "$password")" 200
+  check "and the old address of the app" app_says open
+  check "uninstalls" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
+}
+
 under_150_mb() { # the memory of their own processes, because "docker stats" says 0 on some machines
   local part pid kb sum=0
   : >"$work/memory"
@@ -237,8 +272,8 @@ cleanup() {
 }
 trap cleanup EXIT
 prepare
-for part in ${1:-sqlite postgres to-postgres lost-server}; do
-  case $part in to-postgres) to_postgres ;; lost-server) lost_server ;; *) scenario "$part" ;; esac
+for part in ${1:-sqlite postgres to-postgres lost-server change-domain}; do
+  case $part in to-postgres) to_postgres ;; lost-server) lost_server ;; change-domain) change_domain ;; *) scenario "$part" ;; esac
 done
 echo; echo "$passed passed, $failed failed"
 [ "$failed" = 0 ]
