@@ -5,6 +5,7 @@ import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { OldLogs as Kept, Stream } from '../../api/schema'
 import { Button, Load, Problem } from '../../ui'
+import { DayField } from '../../ui/DayField'
 import { box } from '../../ui/fields'
 import { Choice, control } from '../logs/Choice'
 import { forFile } from '../logs/clean'
@@ -177,8 +178,8 @@ function Lines({ service, part, name, kept }: Of & { kept: Kept }) {
           </Button>
           {time.choice === 'own' && (
             <div className="flex basis-full flex-wrap gap-2 motion-safe:animate-pop">
-              <Moment label="From" value={from} change={setFrom} />
-              <Moment label="To" value={to} change={setTo} />
+              <Moment label="From" value={from} usual="00:00" max={to} change={setFrom} />
+              <Moment label="To" value={to} usual="23:59" min={from} change={setTo} />
             </div>
           )}
         </div>
@@ -222,16 +223,40 @@ function emptyText(state: { busy: boolean; on: boolean; filtered: boolean; more:
     : 'Nothing is saved.'
 }
 
-function Moment(props: { label: string; value: string; change: (value: string) => void }) {
+/** A day with a time. Without a time, the whole day counts. */
+function Moment(props: {
+  label: string
+  /** Such as `2026-12-31T10:00`, or empty. */
+  value: string
+  usual: string
+  min?: string
+  max?: string
+  change: (value: string) => void
+}) {
+  const { label, value, usual, min, max, change } = props
+  const [day = '', time = usual] = value.split('T')
   return (
-    <label className="flex items-center gap-2 text-muted">
-      {props.label}
-      <input
-        type="datetime-local"
-        value={props.value}
-        onChange={(event) => props.change(event.target.value)}
-        className={`h-9 text-text scheme-dark ${box}`}
+    <div className="flex min-w-72 flex-1 items-center gap-2 max-md:min-w-full">
+      <span aria-hidden="true" className="w-10 shrink-0 text-muted">
+        {label}
+      </span>
+      <DayField
+        label={label}
+        value={day}
+        min={min?.slice(0, 10)}
+        max={max?.slice(0, 10)}
+        choose={(chosen) => change(chosen && `${chosen}T${time}`)}
       />
-    </label>
+      <div className="w-32 shrink-0">
+        <input
+          type="time"
+          aria-label={`${label}, time`}
+          value={day && time}
+          disabled={!day}
+          onChange={(event) => change(`${day}T${event.target.value || usual}`)}
+          className={`h-9 scheme-dark ${box}`}
+        />
+      </div>
+    </div>
   )
 }
