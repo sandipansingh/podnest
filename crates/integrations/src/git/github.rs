@@ -58,6 +58,13 @@ inventory::submit! {
                 "Only for GitHub Enterprise Server, such as https://github.example.com.",
             )
             .optional(),
+            Field::text(
+                "install_url",
+                "Repository choice",
+                "Where to choose the repositories that the app may read. Podnest fills it in when \
+                 it makes the app for you.",
+            )
+            .optional(),
         ],
         open: |settings| Ok(Box::new(GitHub::new(settings)?)),
     }
@@ -88,10 +95,62 @@ impl Place {
     }
 }
 
+/// A GitHub App that was just made for this install.
+#[derive(Debug)]
+pub struct NewApp {
+    /// The account it belongs to.
+    pub owner: String,
+    /// For the provider `github`.
+    pub settings: Settings,
+}
+
+/// Gets the key of an app that a person just made from a manifest. The code works once, for an hour.
+/// `url` is only for GitHub Enterprise Server.
+pub async fn finish_app(code: &str, url: Option<&str>) -> Result<NewApp> {
+    let mut settings: Settings =
+        url.map(|url| ("url".to_owned(), Secret::from(url))).into_iter().collect();
+    let place = Place::new(&settings)?;
+    if code.is_empty() || !code.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) {
+        return Err(expired());
+    }
+    let http = Http::new("GitHub", &Settings::from([("code".into(), Secret::from(code))]))?;
+    let url = join(&place.api, ["app-manifests", code, "conversions"])?;
+    let app: AppAnswer = match http.json(versioned(http.post(url))).await {
+        Err(Error::NotFound { .. }) => return Err(expired()),
+        answer => answer?,
+    };
+    settings.insert("app_id".into(), Secret::from(app.id.to_string()));
+    settings.insert("private_key".into(), app.pem);
+    if let Some(secret) = app.webhook_secret {
+        settings.insert("hook_secret".into(), secret);
+    }
+    let install_url = format!("{}/installations/new", app.html_url);
+    settings.insert("install_url".into(), install_url.into());
+    Ok(NewApp { owner: app.owner.login, settings })
+}
+
+fn expired() -> Error {
+    Error::invalid("code", "GitHub does not know this code any more. Please connect GitHub again.")
+}
+
 fn versioned(request: RequestBuilder) -> RequestBuilder {
     request
         .header("accept", "application/vnd.github+json")
         .header("x-github-api-version", "2022-11-28")
+}
+
+#[derive(Deserialize)]
+struct AppAnswer {
+    id: u64,
+    html_url: String,
+    owner: Account,
+    pem: Secret,
+    webhook_secret: Option<Secret>,
+}
+
+#[derive(Deserialize)]
+struct Account {
+    login: String,
 }
 
 #[derive(Deserialize)]
@@ -281,6 +340,9 @@ fn no_access(owner: &str, name: &str) -> Error {
 
 impl GitHub {
     fn new(settings: Settings) -> Result<Self> {
+        if settings.contains_key("install_url") {
+            settings.url("install_url")?;
+        }
         Ok(Self {
             http: Http::new("GitHub", &settings)?,
             place: Place::new(&settings)?,
@@ -780,5 +842,36 @@ mod tests {
         let error = github(Some(&server.uri())).repos().await.unwrap_err();
         assert!(error.public_message().contains("GitHub"), "{error}");
         assert!(!format!("{error:?}").contains("PRIVATE KEY"));
+    }
+
+    #[tokio::test]
+    async fn a_new_app_is_fetched_with_its_code() {
+        let server = MockServer::start().await;
+        let answer = json!({
+            "id": 4711, "slug": "podnest-acme", "name": "Podnest acme", "pem": key(),
+            "webhook_secret": "s3cret", "client_id": "Iv1.x", "client_secret": "unused",
+            "html_url": "https://github.com/apps/podnest-acme", "owner": { "login": "acme" },
+        });
+        Mock::given(method("POST"))
+            .and(path("/api/v3/app-manifests/c0de/conversions"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(answer))
+            .mount(&server)
+            .await;
+        let app = finish_app("c0de", Some(&server.uri())).await.unwrap();
+        assert_eq!(app.owner, "acme");
+        let mut expected = settings(Some(&server.uri()));
+        let install = "https://github.com/apps/podnest-acme/installations/new";
+        expected.insert("install_url".into(), Secret::from(install));
+        assert_eq!(app.settings, expected);
+        assert!(open::<dyn GitHost>("github", app.settings.clone()).is_ok());
+        // The dashboard shows it as a link.
+        expected.insert("install_url".into(), Secret::from("javascript:alert(1)"));
+        assert!(open::<dyn GitHost>("github", expected).is_err());
+        assert!(!format!("{app:?}").contains("s3cret"));
+        // The code comes from a browser.
+        for bad in ["", "..", "a/b", "a?b"] {
+            assert!(finish_app(bad, Some(&server.uri())).await.is_err(), "{bad}");
+        }
+        assert_eq!(finish_app("old", Some(&server.uri())).await.unwrap_err().code(), "invalid");
     }
 }

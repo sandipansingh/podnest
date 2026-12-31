@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::sync::LazyLock;
+use std::{net::UdpSocket, sync::LazyLock};
 
 use aws_lc_rs::{
     encoding::{AsDer, Pkcs8V1Der},
@@ -26,6 +26,7 @@ use podnest_db::{
 };
 use serde_json::{Value, json};
 use sha2::Sha256;
+use url::Url;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{header, method, path},
@@ -358,6 +359,117 @@ async fn a_large_message_does_not_tell_which_apps_exist() {
         for answer in &answers {
             assert_eq!((answer.status, &answer.text), (400, &answers[0].text));
         }
+    })
+    .await;
+}
+
+/// The part of the address that comes back from GitHub.
+async fn start(web: &Web, cookie: &str, team: &Team) -> (Url, Value) {
+    let line = format!("GET /git/github/new?team_id={}&organization=acme-inc", team.id);
+    let form = web.call(cookie, &line, Value::Null).await.is(200);
+    let manifest = serde_json::from_str(form["manifest"].as_str().unwrap()).unwrap();
+    (form["action"].as_str().unwrap().parse().unwrap(), manifest)
+}
+
+fn state_of(action: &Url) -> String {
+    let state = action.query_pairs().find(|(name, _)| name == "state");
+    state.unwrap().1.into_owned()
+}
+
+#[tokio::test]
+async fn connecting_github_starts_with_a_form() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let (action, manifest) = start(&web, &owner, &team).await;
+        assert_eq!(action.host_str(), Some("github.com"));
+        assert_eq!(action.path(), "/organizations/acme-inc/settings/apps/new");
+        let ours = "https://deploy.example.com";
+        assert_eq!(manifest["hook_attributes"]["url"], format!("{ours}/api/v1/hooks/github"));
+        assert_eq!(manifest["redirect_url"], format!("{ours}/connect/github"));
+        assert_eq!(manifest["public"], false);
+        assert_eq!(manifest["default_permissions"]["contents"], "read");
+        assert!(manifest["name"].as_str().unwrap().len() <= 34);
+
+        let member = web.session(&team.member).await;
+        let line = format!("GET /git/github/new?team_id={}", team.id);
+        web.call(&member, &line, Value::Null).await.fails(403, "forbidden");
+        let trick = format!("{line}&organization=..%2F..%2Fevil");
+        web.call(&owner, &trick, Value::Null).await.fails(400, "invalid");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_who_started_can_finish_connecting_github() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let state = state_of(&start(&web, &owner, &team).await.0);
+        let line = "POST /git/github/finish";
+        // The state is right in none of these, so GitHub is never asked.
+        let other = web.session(&Team::add(&web.cx, "other").await.owner).await;
+        let body = json!({ "code": "abc", "state": state });
+        web.call(&other, line, body.clone()).await.fails(400, "invalid");
+        web.call("", line, body.clone()).await.fails(401, "signed_out");
+        let forged = json!({ "code": "abc", "state": format!("{state}x") });
+        web.call(&owner, line, forged).await.fails(400, "invalid");
+        web.call(&owner, &format!("{line}?plan=true"), body.clone()).await.fails(409, "conflict");
+        // An hour later the code is worth nothing. The session is new, as it lasts a minute here.
+        team.clock.advance(std::time::Duration::from_secs(3601));
+        let owner = web.session(&team.owner).await;
+        let message = web.call(&owner, line, body).await.fails(400, "invalid");
+        assert!(message.contains("too long"), "{message}");
+        assert!(connections::Entity::find().all(web.cx.db.read()).await.unwrap().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn finishing_saves_the_app_of_github() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        // Connections refuse this machine's address 127.0.0.1, so it has to be the other one.
+        let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+        socket.connect("192.0.2.1:9").unwrap();
+        let ip = socket.local_addr().unwrap().ip();
+        let listener = std::net::TcpListener::bind((ip, 0)).unwrap();
+        let host = MockServer::builder().listener(listener).start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v3/app-manifests/abc/conversions"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+                "id": 4711, "owner": { "login": "acme" }, "pem": *KEY,
+                "webhook_secret": "s3cret", "html_url": "https://github.com/apps/podnest-acme",
+            })))
+            .up_to_n_times(1)
+            .mount(&host)
+            .await;
+        let started = json!({
+            "team_id": team.id, "user_id": team.owner.id, "url": host.uri(),
+            "until": web.cx.clock.now_ms() + 60_000,
+        });
+        let sealed = web.cx.secrets.seal(started.to_string().as_bytes(), "github_app:state");
+        let owner = web.session(&team.owner).await;
+        let finish = json!({ "code": "abc", "state": sealed.unwrap() });
+        let done = web.call(&owner, "POST /git/github/finish", finish.clone()).await;
+        assert!(!done.text.contains("s3cret") && !done.text.contains("PRIVATE KEY"));
+        let id = done.is(200)["id"].as_str().unwrap().to_owned();
+
+        let read = web.call(&owner, &format!("GET /connections/{id}"), Value::Null).await;
+        assert!(!read.text.contains("s3cret") && !read.text.contains("PRIVATE KEY"));
+        let read = read.is(200);
+        assert_eq!((&read["provider"], &read["name"]), (&json!("github"), &json!("GitHub acme")));
+        let install = json!({
+            "name": "install_url", "secret": false,
+            "value": "https://github.com/apps/podnest-acme/installations/new",
+        });
+        assert!(read["settings"].as_array().unwrap().contains(&install), "{read}");
+        // Its messages count from now on.
+        let answer = deliver(&web, "4711", "s3cret", push("acme/shop", "main")).await;
+        assert_eq!(answer.is(200), json!({ "accepted": false }));
+
+        let message = web.call(&owner, "POST /git/github/finish", finish).await;
+        assert!(message.fails(400, "invalid").contains("connect GitHub again"));
     })
     .await;
 }

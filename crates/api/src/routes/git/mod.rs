@@ -1,4 +1,7 @@
-//! What a connection to a Git host can see. The connections themselves are in `routes/connections`.
+//! What a connection to a Git host can see, and connecting GitHub. The connections themselves are
+//! in `routes/connections`.
+
+mod github;
 
 use axum::{
     Json,
@@ -30,7 +33,7 @@ pub struct Branch {
 }
 
 pub fn routes() -> Routes {
-    Routes::new().read(routes!(list_repos)).read(routes!(list_branches))
+    github::routes(Routes::new().read(routes!(list_repos)).read(routes!(list_branches)))
 }
 
 async fn host(state: &AppState, caller: &Caller, id: &str) -> Result<Box<dyn GitHost>> {
