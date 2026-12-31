@@ -15,7 +15,7 @@ const open = async (page: Page) => {
 test('a Dokploy export comes over and can be undone', async ({ page, podnest }) => {
   await setUp(page, podnest)
   await open(page)
-  await page.getByRole('radio', { name: 'Dokploy' }).check()
+  await page.getByRole('link', { name: 'Dokploy', exact: true }).click()
   await page.getByLabel('Export file').setInputFiles(sample)
   await page.getByLabel('Passphrase').fill('wrong passphrase')
   await page.getByRole('button', { name: 'Show what comes over' }).click()
@@ -35,7 +35,7 @@ test('a Dokploy export comes over and can be undone', async ({ page, podnest }) 
 
   await page.getByRole('button', { name: 'Import', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Import from Dokploy' })).toBeVisible()
-  await expect(page.getByText(/^Done\. It created 1 project/)).toBeVisible()
+  await expect(page.getByText(/^It created 1 project/)).toBeVisible()
   expect(await page.content()).not.toContain('invented-pass')
 
   await page.getByRole('button', { name: 'Undo' }).click()
@@ -132,7 +132,7 @@ test('the page fits on a phone', async ({ page, podnest }) => {
     route.fulfill({ json: { id: 'imp_1', state: 'done', from: 'Coolify', items: [long] } }),
   )
   await page.goto(`${podnest.url}/import/imp_1`)
-  await expect(page.getByText('Done. It created 1 app.')).toBeVisible()
+  await expect(page.getByText('It created 1 app.')).toBeVisible()
   const wide = await page.evaluate(() => document.documentElement.scrollWidth)
   expect(wide).toBeLessThanOrEqual(360)
 })

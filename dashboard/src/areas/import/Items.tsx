@@ -1,5 +1,8 @@
 import type { ImportItem } from '../../api/schema'
-import { Section } from '../teams/parts'
+import { Panel } from '../../ui'
+import { Section } from '../../ui/Card'
+import { List, Row } from '../../ui/Table'
+import { Tile } from '../../ui/Tile'
 import { kindInWords, rulesInWords, sort } from './found'
 
 function Notes({ notes }: { notes: string[] }) {
@@ -16,44 +19,47 @@ function Notes({ notes }: { notes: string[] }) {
 function Item({ item }: { item: ImportItem }) {
   const vars = item.env_vars.length
   return (
-    <li className="flex flex-col gap-1 px-4 py-3 contain-inline-size">
-      <p className="wrap-anywhere">
-        <span className="font-medium">{item.name}</span>{' '}
-        <span className="text-muted">{kindInWords(item.kind)}</span>
-      </p>
-      {item.address && (
-        <p className="text-muted wrap-anywhere">
-          Other apps reach it at <span className="font-mono">{item.address}</span>
-        </p>
-      )}
-      {vars > 0 && (
-        <details>
-          <summary className="cursor-pointer">
-            {vars === 1 ? '1 env var' : `${vars} env vars`}
-          </summary>
-          <p className="font-mono text-muted wrap-anywhere">{item.env_vars.join(', ')}</p>
-        </details>
-      )}
-      {item.scheduled_jobs?.map((job, at) => (
-        <div key={at}>
-          <p className="wrap-anywhere">
-            Scheduled job {job.name}{' '}
-            <span className="text-muted">
-              ({job.schedule}, {job.time_zone})
-            </span>
+    <li className="flex items-start gap-3 px-4 py-3">
+      <Tile of={[item.kind]} size="small" />
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <div>
+          <p className="font-medium wrap-anywhere">{item.name}</p>
+          <p className="text-muted wrap-anywhere">
+            <span className="inline-block first-letter:uppercase">{kindInWords(item.kind)}</span>
+            {item.address && (
+              <>
+                . Other apps reach it at <span className="font-mono">{item.address}</span>
+              </>
+            )}
           </p>
-          <pre className="font-mono whitespace-pre-wrap text-muted wrap-anywhere">
-            {job.command}
-          </pre>
         </div>
-      ))}
-      {item.site_rules && <Notes notes={rulesInWords(item.site_rules)} />}
-      <Notes notes={item.notes} />
+        {vars > 0 && (
+          <details>
+            <summary className="cursor-pointer">
+              {vars === 1 ? '1 env var' : `${vars} env vars`}
+            </summary>
+            <p className="font-mono text-muted wrap-anywhere">{item.env_vars.join(', ')}</p>
+          </details>
+        )}
+        {item.scheduled_jobs?.map((job, at) => (
+          <div key={at} className="flex flex-col gap-1">
+            <p className="wrap-anywhere">
+              Scheduled job {job.name}{' '}
+              <span className="text-muted">
+                ({job.schedule}, {job.time_zone})
+              </span>
+            </p>
+            <pre className="rounded-sm border border-line bg-page px-3 py-2 font-mono whitespace-pre-wrap text-muted wrap-anywhere">
+              {job.command}
+            </pre>
+          </div>
+        ))}
+        {item.site_rules && <Notes notes={rulesInWords(item.site_rules)} />}
+        <Notes notes={item.notes} />
+      </div>
     </li>
   )
 }
-
-const list = 'divide-y divide-line rounded-md border border-line bg-panel'
 
 /** What an import creates, what it leaves out, and what a person has to type in. */
 export function Items({ items, warnings = [] }: { items: ImportItem[]; warnings?: string[] }) {
@@ -62,15 +68,22 @@ export function Items({ items, warnings = [] }: { items: ImportItem[]; warnings?
     <>
       {toType.length > 0 && (
         <Section title="You have to do this by hand">
-          <ul className={list}>
+          <List>
             {toType.map(({ item, note }, at) => (
-              <li key={at} className="px-4 py-3 wrap-anywhere">
-                <span className="font-medium">{item.name}</span>
-                {item.environment && <span className="text-muted"> in {item.environment}</span>}
-                <p>{note}</p>
-              </li>
+              <Row
+                key={at}
+                title={
+                  <>
+                    {item.name}
+                    {item.environment && (
+                      <span className="font-normal text-muted"> in {item.environment}</span>
+                    )}
+                  </>
+                }
+                about={note}
+              />
             ))}
-          </ul>
+          </List>
         </Section>
       )}
       {places.map(({ project, environment, items: here }) => (
@@ -78,25 +91,27 @@ export function Items({ items, warnings = [] }: { items: ImportItem[]; warnings?
           key={`${project}\n${environment}`}
           title={`Comes over: ${environment ? `${project}, ${environment}` : project}`}
         >
-          <ul className={list}>
+          <List>
             {here.map((item, at) => (
               <Item key={at} item={item} />
             ))}
-          </ul>
+          </List>
         </Section>
       ))}
       {leftOut.length > 0 && (
         <Section title="Does not come over">
-          <ul className={list}>
+          <List>
             {leftOut.map((item, at) => (
               <Item key={at} item={item} />
             ))}
-          </ul>
+          </List>
         </Section>
       )}
       {warnings.length + notes.length > 0 && (
         <Section title="Good to know">
-          <Notes notes={[...warnings, ...notes]} />
+          <Panel>
+            <Notes notes={[...warnings, ...notes]} />
+          </Panel>
         </Section>
       )}
     </>

@@ -39,7 +39,7 @@ test('a project is copied with its apps, and the copy can be taken back', async 
   await tab(page, 'Settings').click()
 
   await page.getByRole('button', { name: 'Copy project' }).click()
-  const form = page.getByRole('form', { name: 'Copy Shop' })
+  const form = page.getByRole('dialog', { name: 'Copy Shop', exact: true })
   await expect(form.getByLabel('Name of the copy')).toHaveValue('Shop copy')
   await expect(form.getByLabel('Name of the copy')).toBeFocused()
   await form.getByLabel('Name of the copy').fill('Shop 2')
@@ -67,18 +67,21 @@ test('an environment is copied inside its project', async ({ page, podnest }) =>
   await tab(page, 'Settings').click()
   const environments = page.getByRole('region', { name: 'Environments' })
   await environments.getByRole('button', { name: 'Copy production' }).click()
-  await environments.getByLabel('Name of the copy').fill('staging')
-  await environments.getByRole('button', { name: 'Copy environment' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Create the copy' }).click()
+  const form = page.getByRole('dialog', { name: 'Copy production', exact: true })
+  await form.getByLabel('Name of the copy').fill('staging')
+  await form.getByRole('button', { name: 'Copy environment' }).click()
+  await page.getByRole('button', { name: 'Create the copy' }).click()
   await expect(environments.getByRole('button', { name: 'Rename staging' })).toBeVisible()
-  await expect(environments.getByLabel('Name of the copy')).toBeHidden()
+  await expect(form).toBeHidden()
 
   // The server says why not, and the form stays.
   await environments.getByRole('button', { name: 'Copy production' }).click()
-  await environments.getByLabel('Name of the copy').fill('staging')
-  await environments.getByRole('button', { name: 'Copy environment' }).click()
-  await expect(environments.getByRole('alert')).toContainText('staging')
-  await expect(environments.getByLabel('Name of the copy')).toHaveValue('staging')
+  await form.getByLabel('Name of the copy').fill('staging')
+  await form.getByRole('button', { name: 'Copy environment' }).click()
+  await expect(form.getByRole('alert')).toContainText('staging')
+  await expect(form.getByLabel('Name of the copy')).toHaveValue('staging')
+  await page.keyboard.press('Escape')
+  await expect(form).toBeHidden()
 })
 
 test('an app is copied to another project, and moved', async ({ page, podnest }) => {
@@ -88,12 +91,12 @@ test('an app is copied to another project, and moved', async ({ page, podnest })
   await shopWithApp(page)
 
   await page.getByRole('button', { name: 'Copy app' }).click()
-  const copy = page.getByRole('form', { name: 'Copy Web' })
+  const copy = page.getByRole('dialog', { name: 'Copy Web', exact: true })
   await expect(copy.getByLabel('Environment')).toHaveValue(/^env_/)
   await copy.getByLabel('Name of the copy').fill('Site')
   await copy.getByLabel('Environment').selectOption('Blog / production')
   await copy.getByRole('button', { name: 'Copy app' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Create the copy' }).click()
+  await page.getByRole('button', { name: 'Create the copy' }).click()
   await expect(title(page, 'Site')).toBeVisible()
   await expect(
     page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'Blog' }),
@@ -101,7 +104,7 @@ test('an app is copied to another project, and moved', async ({ page, podnest })
 
   await tab(page, 'Settings').click()
   await page.getByRole('button', { name: 'Move app' }).click()
-  const move = page.getByRole('form', { name: 'Move Site' })
+  const move = page.getByRole('dialog', { name: 'Move Site', exact: true })
   await expect(move.getByRole('option')).toHaveText(['Shop / production'])
   await move.getByRole('button', { name: 'Move app' }).click()
   const question = page.getByRole('dialog', {
@@ -126,7 +129,7 @@ test('tags are made, given to an app, changed and deleted', async ({ page, podne
   await page.getByRole('button', { name: 'Change customer' }).click()
   await expect(page.getByLabel('Color')).toHaveValue('#1f6feb')
   await page.getByLabel('Name', { exact: true }).fill('client')
-  await page.getByRole('button', { name: 'Save' }).click()
+  await page.getByRole('button', { name: 'Save tag' }).click()
   await expect(page.getByRole('button', { name: 'Change client' })).toBeVisible()
 
   await page.goBack()
@@ -175,8 +178,9 @@ test('a project is exported and imported', async ({ page, podnest }) => {
 
   await page.getByRole('link', { name: 'Projects' }).first().click()
   await page.getByRole('link', { name: 'Import' }).click()
-  await page.getByRole('link', { name: 'Import it here' }).click()
-  await expect(title(page, 'Import from Podnest')).toBeVisible()
+  const from = page.getByRole('navigation', { name: 'Where from' })
+  await from.getByRole('link', { name: 'Podnest' }).click()
+  await expect(page.getByRole('form', { name: 'Import from Podnest' })).toBeVisible()
   const look = page.getByRole('button', { name: 'Show what comes over' })
   const wrong = {
     name: 'a.json',
