@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, anyhow};
+use anyhow::{Context, anyhow, bail};
 use podnest_core::{Error, OrInternal, Result, Secret};
 use russh::{
     Channel, ChannelMsg, Disconnect, Preferred,
@@ -36,6 +36,8 @@ const FRESH: Duration = Duration::from_secs(5);
 const SIGN_INS_AT_ONCE: usize = 4;
 /// Who connected to a socket there and was not looked at yet.
 const VISITORS_WAITING: usize = 64;
+/// Of a command that `Link::run` waits for.
+const MOST_OUTPUT: usize = 32 * 1024 * 1024;
 const KEEPALIVE: Duration = Duration::from_secs(15);
 
 /// How to sign in on a server.
@@ -290,6 +292,9 @@ impl Link {
                     ChannelMsg::ExtendedData { data, .. } => output.err.extend_from_slice(&data),
                     ChannelMsg::ExitStatus { exit_status } => exit_code = Some(exit_status.into()),
                     _ => {}
+                }
+                if output.out.len() + output.err.len() > MOST_OUTPUT {
+                    bail!("the command wrote too much");
                 }
             }
             output.exit_code = exit_code.context("the command was cut off")?;

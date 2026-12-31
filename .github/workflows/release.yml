@@ -25,6 +25,7 @@ jobs:
   build:
     if: ${{ !inputs.publish || github.ref == 'refs/heads/main' }}
     strategy:
+      fail-fast: false # so that only the failed half runs again
       matrix:
         include:
           - { arch: amd64, runner: ubuntu-24.04 }
@@ -37,6 +38,12 @@ jobs:
     env:
       ARCH: ${{ matrix.arch }}
     steps:
+      # Some of GitHub's machines run a proxy of their own on port 443, which Podnest needs. Then "Re-run
+      # failed jobs" gets another machine. Without this it shows only after the long build.
+      - name: Ports 80 and 443 are free on this machine
+        run: |
+          taken=$(sudo ss -Hltnp '( sport = :80 or sport = :443 )')
+          [ -z "$taken" ] || { echo "::error::Not Podnest's fault, run the failed jobs again: $taken"; exit 1; }
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false

@@ -1,7 +1,8 @@
+import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
-import { Load } from '../../ui'
+import { buttonLook, Load } from '../../ui'
 import { Facts, Section } from '../../ui/Card'
 import { useChangeSettings } from './data'
 import { type Look, lookOf } from './look'
@@ -47,7 +48,14 @@ function WithLook({ saved, values, domains }: Props) {
   return (
     <Page actions={mayEdit && <SaveLook saved={saved} look={look} pending={save.isPending} />}>
       <LookForm saved={saved} look={look} change={setLook} save={save} mayEdit={mayEdit} />
-      <Section title="Addresses" about="They were set when Podnest was installed.">
+      <Section
+        title="Addresses"
+        actions={
+          <Link to="/settings/domains" className={buttonLook('plain')}>
+            Change domains
+          </Link>
+        }
+      >
         <Facts
           facts={[
             { title: 'Dashboard', value: <Address text={domains.dashboard} /> },

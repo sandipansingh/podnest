@@ -41,13 +41,22 @@ mode() { stat -c %a "$1"; }
 id_of() { docker inspect -f '{{.Id}}' "$1"; }
 
 run_dir=/var/lib/podnest/run/engine
-ask_for_update() { # what engine does when someone presses "Update" in the dashboard
+ask_for_update() { # version, seconds to wait. What engine does when someone presses "Update" in the dashboard
   rm -f $run_dir/update-status.json
   docker exec podnest-engine sh -c 'echo "$1" >'$run_dir/update-request sh "$1" || return 1
   if [ -d /run/systemd/system ]; then
-    for _ in $(seq 120); do grep -Eqs 'done|failed' $run_dir/update-status.json && break; sleep 1; done
+    for _ in $(seq "${2:-120}"); do grep -Eqs 'done|failed' $run_dir/update-status.json && break; sleep 1; done
   else podnest-admin requested-update >/dev/null 2>&1 </dev/null; fi
   docker exec podnest-web cat $run_dir/update-status.json >"$work/out"
+}
+
+ask_for_domains() { # the same for "Change the domains". The text is what the request holds
+  rm -f $run_dir/domains-status.json
+  docker exec podnest-engine sh -c 'printf "$1" >'$run_dir/domains-new' && mv '$run_dir/domains-new' '$run_dir/domains-request sh "$1" || return 1
+  if [ -d /run/systemd/system ]; then
+    for _ in $(seq 60); do grep -Eqs 'done|failed' $run_dir/domains-status.json && break; sleep 1; done
+  else podnest-admin requested-domains >/dev/null 2>&1 </dev/null; fi
+  docker exec podnest-web cat $run_dir/domains-status.json >"$work/out"
 }
 
 build() { # build version schema break caddy-tag
@@ -236,6 +245,8 @@ scenario() {
   ask_for_update 'x"; touch /tmp/podnest-bad; "'
   check "refuses a request that is not a version" said '"state":"failed","version":"0\.2\.0","tried":"".*not a version'
   check "without running it" test ! -e /tmp/podnest-bad
+  for _ in $(seq 8); do ask_for_update 'not a version' 5 2>/dev/null; done
+  check "still listens after many requests at once" said '"state":"failed".*not a version'
   ask_for_update 0.3.0
   check "a failed update says so" said '"state":"failed","version":"0\.2\.0","tried":"0\.3\.0".*update to 0\.3\.0 failed'
   ask_for_update 9.9.9
@@ -481,7 +492,7 @@ damaged_database() {
 of_now() { sed -n 's/^PODNEST_\(DASHBOARD_DOMAIN\|APPS_DOMAIN\|TLS\)=//p' /opt/podnest/.env | sort | tr '\n' ' '; }
 of_web() { docker exec podnest-web printenv PODNEST_DASHBOARD_DOMAIN PODNEST_APPS_DOMAIN PODNEST_TLS | sort | tr '\n' ' '; }
 change_domain() {
-  local old="apps.podnest.test deploy.podnest.test internal " new="apps.new.test internal new.test " caddy
+  local old="apps.podnest.test deploy.podnest.test internal " new="apps.new.test internal new.test " caddy before text
   export PODNEST_CERTIFICATE_SECONDS=1
   echo "== other domains for Podnest"
   newest 0.2.0; forget
@@ -509,9 +520,49 @@ change_domain() {
   check "Caddy was not replaced" is "$(id_of podnest-caddy)" "$caddy"
   check "goes back" admin change-domain --back --yes
   check "to the old ones, with the data" is "$(of_now)$(of_web)$(notes)" "$old$old"'["first"]'
+
+  echo "== other domains, asked for in the dashboard"
+  before=$(id_of podnest-web)
+  check "web cannot ask by itself" no docker exec podnest-web sh -c "echo x >$run_dir/domains-request"
+  for text in 'new.test' 'new.test\nx y\n' '$(touch /tmp/podnest-bad)\napps.new.test\n' '-new.test\napps.new.test\n' '\n'; do
+    ask_for_domains "$text"
+    check "refuses the request \"$text\"" said '"state":"failed".*does not hold two domains'
+  done
+  check "without running it" test ! -e /tmp/podnest-bad
+  echo 'secret.test' >"$work/secret"; rm -f $run_dir/domains-status.json; ln -s "$work/secret" $run_dir/domains-request
+  if [ -d /run/systemd/system ]; then sleep 3; else podnest-admin requested-domains >/dev/null 2>&1 </dev/null; fi
+  check "never reads through a link" no grep secret $run_dir/domains-status.json
+  check "and no request stays" test ! -L $run_dir/domains-request
+  ask_for_domains 'taken.new.test\napps.new.test\n'
+  check "refuses the domain of an app" said '"state":"failed","version":"0\.2\.0","tried":"taken.new.test".*Nothing was changed'
+  flock /opt/podnest/.lock sleep 4 & sleep 0.5
+  ask_for_domains 'new.test\napps.new.test\n'; wait $!
+  check "says when an update runs" said '"state":"failed".*still running'
+  check "Podnest was not touched by all that" is "$(of_now)$(id_of podnest-web)" "$old$before"
+  # The stand-in of engine does not tell Caddy, so the new address leads nowhere in the end.
+  export PODNEST_CERTIFICATE_SECONDS=15
+  sed -i 's/PODNEST_CERTIFICATE_SECONDS:-120/PODNEST_CERTIFICATE_SECONDS:-15/' /opt/podnest/podnest-admin # systemd does not see ours
+  rm -f /var/lib/podnest/data/asked
+  ask_for_domains 'new.test\napps.new.test\n'
+  check "goes back by itself if the new address does not answer" said '"state":"failed".*so the old domains are back'
+  check "without signing anybody out" no grep sign-everybody-out /var/lib/podnest/data/asked
+  check "with the certificates' setting and the data" is "$(of_now)$(of_web)$(notes)" "$old$old"'["first"]'
+  check "a hosted app still answers after that" app_answers
+  curl -fsS --unix-socket /var/lib/podnest/run/caddy/admin.sock -X POST -H 'Content-Type: application/json' http://localhost/config/apps/http/servers/podnest/routes \
+    -d '{"match":[{"host":["new.test"]}],"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"podnest-web.podnest:3000"}]}]}'
+  rm -f /var/lib/podnest/data/asked
+  ask_for_domains 'new.test\napps.new.test\n'
+  check "moves when it does" said '"state":"done","version":"0\.2\.0","tried":"new.test".*https://new.test'
+  check "really" is "$(of_now)$(of_web)" "$new$new"
+  check "keeps the old name from apps, then signs everybody out" is "$(cat /var/lib/podnest/data/asked)" "remember-address $domain
+sign-everybody-out"
+  check "the answer is valid JSON" bash -c "docker exec -i podnest-web python3 -m json.tool <$work/out"
+  check "goes back on the server" admin change-domain --back --yes
   # With a tunnel, Caddy listens on no port for HTTPS, and nothing on this server can ask for the new address.
   curl -fsS --unix-socket /var/lib/podnest/run/caddy/admin.sock -X PUT -H 'Content-Type: application/json' \
     http://localhost/config/apps/http/servers/main -d '{"listen":[":8081"]}' || true
+  ask_for_domains 'new.test\napps.new.test\n'
+  check "names the command behind a tunnel" said '"state":"failed".*podnest-admin change-domain --domain new.test'
   check "changes them behind a tunnel too" admin change-domain --domain new.test --apps-domain apps.new.test --yes
   check "without advice that would break the tunnel" no said "type A"
   check "and says so" said "through the tunnel"
