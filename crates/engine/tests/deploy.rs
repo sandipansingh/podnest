@@ -41,7 +41,7 @@ use tokio::{
     time::sleep,
 };
 use world::{
-    SITE, World, docker, git,
+    Bench, SITE, World, docker, git,
     registry::{PASSWORD, Registry, USERNAME},
     run, runs,
 };
@@ -801,7 +801,9 @@ fn the_builder_downloads_a_private_image_with_a_login() {
     run(async {
         let world = World::new().await;
         let host = world.engine.host(LOCAL_SERVER).await.unwrap();
-        let builder = &world.engine.builder;
+        // Its own, because this test looks at what stays in it.
+        let bench = Bench::new();
+        let builder = &bench.1;
         let name = format!("podnest-app/{}:one", world.environment);
         // It wakes the builder, whose network the registry gets.
         let hub = "docker.io/library/busybox:1.37";
@@ -809,7 +811,7 @@ fn the_builder_downloads_a_private_image_with_a_login() {
         let outside = Registry::private().await;
         outside.publish("acme/shop:1", "private");
         let free = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
-        let registry = outside.private_inside(world.buildkit(), free);
+        let registry = outside.private_inside(&bench.0, free);
         let image = format!("{}/acme/shop:1", registry.address);
         let login = |password: &str| Login {
             registry: registry.address.clone(),
@@ -840,7 +842,7 @@ fn the_builder_downloads_a_private_image_with_a_login() {
             let taken = take_with_builder(builder, &*host, &image, Some(&login), &name).await;
             assert!(taken.is_ok(), "{image}: {taken:?}");
         }
-        let kept = || docker(&["exec", world.buildkit(), "buildctl", "du", "--verbose"]);
+        let kept = || docker(&["exec", &bench.0, "buildctl", "du", "--verbose"]);
         assert!(!kept().contains("pulled from docker.io/library/busybox"), "{}", kept());
 
         // Its publisher knows the name of the private one, and has no login.
@@ -879,10 +881,10 @@ fn the_builder_downloads_a_private_image_with_a_login() {
         take_with_builder(builder, &*host, hub, None, &app).await.unwrap();
         assert!(kept().contains("pulled from docker.io/library/busybox"));
         let note = "echo docker.io/library/busybox > /var/lib/buildkit/podnest-private/build_cut";
-        docker(&["exec", world.buildkit(), "sh", "-c", note]);
+        docker(&["exec", &bench.0, "sh", "-c", note]);
         take_with_builder(builder, &*host, &image, None, &app).await.unwrap_err();
         assert!(!kept().contains("pulled from docker.io/library/busybox"), "{}", kept());
-        let notes = ["exec", world.buildkit(), "ls", "/var/lib/buildkit/podnest-private"];
+        let notes = ["exec", &bench.0, "ls", "/var/lib/buildkit/podnest-private"];
         assert_eq!(docker(&notes), "");
     });
 }
