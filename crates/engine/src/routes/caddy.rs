@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::{Context, anyhow};
 use bollard::{
@@ -28,6 +28,8 @@ pub struct Caddy {
     changing: Arc<Mutex<()>>,
     /// Empty means the Docker of this server.
     docker: Option<PathBuf>,
+    /// What it answers to the check whether a name leads here.
+    here: String,
     /// Where the login gate asks. Empty means `web` itself.
     web: Option<String>,
 }
@@ -42,6 +44,7 @@ impl Caddy {
             container: "podnest-caddy".into(),
             changing: Arc::default(),
             docker: None,
+            here: String::new(),
             web: None,
         }
     }
@@ -49,6 +52,14 @@ impl Caddy {
     /// For a Caddy whose container has another name.
     pub fn with_container(self, name: impl Into<String>) -> Self {
         Self { container: name.into(), ..self }
+    }
+
+    pub(crate) fn with_here(self, here: impl Into<String>) -> Self {
+        Self { here: here.into(), ..self }
+    }
+
+    pub(crate) fn here(&self) -> &str {
+        &self.here
     }
 
     pub(crate) fn container(&self) -> &str {
@@ -71,14 +82,19 @@ impl Caddy {
     /// site or header, replaces Caddy's config, which can drop an HTTP/1.1 request that arrives in
     /// the same millisecond.
     pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
-        let (config, targets) =
-            (config(sites, tls, self.web.as_deref().unwrap_or(WEB))?, config::targets(sites));
+        let web = self.web.as_deref().unwrap_or(WEB);
+        let (config, targets) = (config(sites, tls, web, &self.here)?, config::targets(sites));
         let docker = self.docker()?;
         let _changing = self.changing.lock().await;
         // The new config needs its files. The ones in use change last, when nothing can fail.
         targets::add(&docker, &self.container, &targets).await?;
         self.load(&config).await?;
         targets::replace(&docker, &self.container, &targets).await
+    }
+
+    /// The names it has a certificate for.
+    pub async fn certificates(&self) -> Result<HashSet<String>> {
+        targets::certificates(&self.docker()?, &self.container).await
     }
 
     /// Replaces Caddy's whole config, unless it is the same. Use `apply`; this is public for its

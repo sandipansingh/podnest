@@ -71,7 +71,8 @@ pub(crate) async fn own_domains(engine: &Engine, server_id: &str) -> Result<Vec<
         };
         let headers = serde_json::from_value(domain.headers.0).unwrap_or_default();
         let gate = gated.get(&service.id).cloned();
-        sites.push(Site { host: domain.host, to, headers, gate });
+        let path = Some(domain.path).filter(|path| path != "/");
+        sites.push(Site { host: domain.host, path, to, headers, gate });
     }
     Ok(sites)
 }
@@ -86,7 +87,8 @@ pub(crate) async fn addresses(engine: &Engine, server_id: &str) -> Result<Vec<Si
             let web = Web { host: None, ..web };
             if let Some(host) = address(&service.slug, apps_domain, &web, number) {
                 let (to, headers) = (target(&service, &web), BTreeMap::new());
-                sites.push(Site { host, to, headers, gate: gated.get(&service.id).cloned() });
+                let gate = gated.get(&service.id).cloned();
+                sites.push(Site { host, path: None, to, headers, gate });
             }
         }
     }

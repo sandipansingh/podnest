@@ -154,7 +154,11 @@ impl World {
         start("caddy", &options, &command);
         let port = docker(&["port", &name("caddy"), "80/tcp"]);
         let port = port.lines().next().unwrap().rsplit_once(':').unwrap().1.parse().unwrap();
-        let client = Client::builder().redirect(Policy::none()).no_proxy().build().unwrap();
+        // A new connection for each request. Caddy closes the old ones a moment after a change, and
+        // a POST that is on its way in one of them fails.
+        let client =
+            Client::builder().redirect(Policy::none()).no_proxy().pool_max_idle_per_host(0);
+        let client = client.build().unwrap();
         let world = Self { id: id.clone(), folder, caddy, port, client, cx, team, service_id };
         world.route(false).await;
         world.until(DASHBOARD, "/api/v1/system/health", 200).await;
@@ -165,8 +169,13 @@ impl World {
     /// What `engine` makes from the database, with the gate on or off.
     async fn route(&self, gate: bool) {
         let gate = gate.then(|| self.service_id.clone());
-        let site =
-            |host: &str, to, gate| Site { host: host.into(), to, headers: BTreeMap::new(), gate };
+        let site = |host: &str, to, gate| Site {
+            host: host.into(),
+            path: None,
+            to,
+            headers: BTreeMap::new(),
+            gate,
+        };
         let app = || SiteTarget::App {
             environment_id: self.id.clone(),
             container: format!("{}-shop", self.id),

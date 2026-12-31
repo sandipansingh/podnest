@@ -7,6 +7,7 @@ mod targets;
 use std::{collections::BTreeMap, net::Ipv4Addr};
 
 pub use caddy::Caddy;
+pub(crate) use config::HERE;
 
 /// One address and what visitors get there.
 #[derive(Clone, Debug)]
@@ -14,6 +15,8 @@ pub struct Site {
     /// A name such as `shop.com`, or `*.apps.example.com` for every name one level below.
     /// An exact name wins over a `*`.
     pub host: String,
+    /// Only this part of the site, such as `/blog` with everything below it. The rest is empty.
+    pub path: Option<String>,
     pub to: SiteTarget,
     /// Added to every answer, replacing what the app sends under the same name.
     pub headers: BTreeMap<String, String>,

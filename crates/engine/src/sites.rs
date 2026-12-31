@@ -39,7 +39,8 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
             None => app(service, deploy, domain.port),
         };
         let headers = serde_json::from_value(domain.headers.0).unwrap_or_default();
-        add(Site { host: domain.host, to, headers, gate: gate(service) });
+        let path = Some(domain.path).filter(|path| path != "/");
+        add(Site { host: domain.host, path, to, headers, gate: gate(service) });
     }
     for site in compose::own_domains(engine, server_id).await? {
         add(site);
@@ -50,7 +51,7 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         for (service, deploy) in &live {
             let host = format!("{}.{domain}", service.slug);
             let to = app(service, deploy, None);
-            add(Site { host, to, headers: BTreeMap::new(), gate: gate(service) });
+            add(Site { host, path: None, to, headers: BTreeMap::new(), gate: gate(service) });
         }
     }
     for site in compose::addresses(engine, server_id).await? {
@@ -59,7 +60,8 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
     if server_id == LOCAL_SERVER
         && let Some(host) = engine.config.dashboard_domain.clone()
     {
-        add(Site { host, to: SiteTarget::Dashboard, headers: BTreeMap::new(), gate: None });
+        let to = SiteTarget::Dashboard;
+        add(Site { host, path: None, to, headers: BTreeMap::new(), gate: None });
     }
     Ok(sites.into_values().collect())
 }

@@ -7,6 +7,7 @@ pub mod crons;
 pub mod databases;
 pub mod deploy;
 pub mod doctor;
+pub mod domains;
 mod engine;
 pub mod git;
 pub mod hide;

@@ -175,6 +175,7 @@ impl World {
     async fn serve_sites(&self) {
         let site = Site {
             host: "shop.test".into(),
+            path: None,
             to: SiteTarget::App {
                 environment_id: format!("{}-env", self.id),
                 container: format!("{}-app", self.id),
