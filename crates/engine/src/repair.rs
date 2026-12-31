@@ -18,7 +18,7 @@ use podnest_actions::areas::{
 use podnest_core::Result;
 use podnest_db::{
     entities::{deploys, environments, jobs, servers, services},
-    kinds::{DeployState, JobState},
+    kinds::{DeployState, JobState, ServiceKind},
     queue::JobKind,
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
@@ -29,7 +29,7 @@ use crate::{
     Engine,
     backups::{self, with_deploy},
     compose, deploy,
-    host::ENVIRONMENT,
+    host::{ENVIRONMENT, Host},
     server_moves,
     sites::live,
     spread,
@@ -148,6 +148,12 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
         keep.insert(row.id.as_str());
         let there = containers.get(&row.id).is_some_and(|state| state.running || state.restarting);
         if there {
+            if service.kind == ServiceKind::App
+                && service.server_id == server_id
+                && let Err(error) = ports_of(engine, &*host, service, row).await
+            {
+                tracing::error!("the ports of {} are not right: {error}", row.id);
+            }
             continue;
         }
         // Its files are copied now, or somebody starts it.
@@ -230,6 +236,19 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
         tracing::warn!("repaired: {report:?}");
     }
     Ok(report)
+}
+
+async fn ports_of(
+    engine: &Engine,
+    host: &dyn Host,
+    service: &services::Model,
+    row: &deploys::Model,
+) -> Result<()> {
+    let found = Found::find_active(engine.cx.db.read(), &service.id).await?;
+    if is_going_back(engine.cx.db.read(), &service.id).await? {
+        return Ok(());
+    }
+    deploy::ports::repair(engine, host, &found, row).await
 }
 
 /// Lets an old version finish its requests, unless a job already decides about it.

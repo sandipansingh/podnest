@@ -1,6 +1,7 @@
 //! Services. Apps can be made here. Databases, Compose stacks and one-click services have more to
 //! prepare, so their areas have actions of their own.
 
+mod docker;
 mod settings;
 mod source;
 #[cfg(test)]
@@ -25,10 +26,11 @@ use serde_json::{Value, json};
 
 use crate::{
     Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
-    areas::{environments::Place, projects::move_services, teams::limits},
+    areas::{environments::Place, projects::move_services, teams::limits, volumes::beside_folders},
     register_action,
 };
 
+pub use docker::{DockerOptions, Ulimit};
 pub use settings::{AppSettings, BaseImage, BuildMethod, BuildPlace};
 pub use source::SourceSpec;
 
@@ -212,6 +214,10 @@ impl Action for ChangeService {
         let found = Found::find(&**tx, &self.id).await?;
         let team_id = &found.place.project.team_id;
         let mut needs = Vec::new();
+        // Whoever changes what runs beside folders of the server has these folders too.
+        if self.source.is_some() || self.no_source || !self.settings.is_empty() {
+            needs.extend(beside_folders(tx, &self.id).await?);
+        }
         if let Some(source) = &self.source {
             let now = SourceSpec::find(&**tx, &self.id).await?;
             needs.extend(source.needs(now.as_ref(), team_id));

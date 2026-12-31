@@ -788,7 +788,8 @@ fn body(
         .map(|(name, value)| format!("{name}={}", value.expose()));
     let ports = spec.ports.iter().map(|port| {
         let binding = PortBinding { host_port: Some(port.server.to_string()), host_ip: None };
-        (format!("{}/tcp", port.container), Some(vec![binding]))
+        let protocol = if port.udp { "udp" } else { "tcp" };
+        (format!("{}/{protocol}", port.container), Some(vec![binding]))
     });
     let extras = &spec.extras;
     let links = extras.links.iter().map(|(container, name)| format!("{container}:{name}"));
@@ -1050,7 +1051,7 @@ mod tests {
 
     #[test]
     fn a_taken_port_is_found_in_what_docker_says() {
-        let ports = [80, 8080, 5432].map(|server| Port { container: 80, server });
+        let ports = [80, 8080, 5432].map(|server| Port { container: 80, server, udp: false });
         for reason in [
             "Bind for 0.0.0.0:5432 failed: port is already allocated",
             "Bind for :::5432 failed: port is already allocated",

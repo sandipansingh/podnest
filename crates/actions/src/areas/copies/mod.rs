@@ -12,8 +12,8 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, clean_name, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{env_vars, environments, projects, services},
-    kinds::{EnvironmentKind, ScopeType, ServiceKind},
+    entities::{env_vars, environments, projects, services, volumes},
+    kinds::{EnvironmentKind, ScopeType, ServiceKind, VolumeKind},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
 };
 use serde::{Deserialize, Serialize};
@@ -40,13 +40,23 @@ pub use moving::{ChangeEnvironment, MOVED};
 /// Env vars and code of the original end up in the copy, where whoever made it can read them. So it
 /// takes someone who can change them in the original too.
 /// The copy of a database has the password of its original.
-fn of_original(target: &Target, all: &[services::Model]) -> Vec<(String, Target)> {
+/// Config files can hold passwords too, and whoever may change them can read them.
+async fn of_original(
+    tx: &WriteTx,
+    target: &Target,
+    all: &[services::Model],
+) -> Result<Vec<(String, Target)>> {
     let database = all.iter().any(|service| service.kind == ServiceKind::Database);
-    ["services.update", "env_vars.update"]
+    let files = volumes::Entity::find()
+        .filter(volumes::Column::ServiceId.is_in(all.iter().map(|service| &service.id)))
+        .filter(volumes::Column::Kind.eq(VolumeKind::File));
+    let file = files.one(&**tx).await?.is_some();
+    Ok(["services.update", "env_vars.update"]
         .into_iter()
         .chain(database.then_some("databases.update"))
+        .chain(file.then_some("volumes.update"))
         .map(|name| (name.to_owned(), target.clone()))
-        .collect()
+        .collect())
 }
 
 /// What it takes to set the values from secret stores that these have.
@@ -124,7 +134,7 @@ impl Action for DuplicateProject {
         let services = self.services(tx).await?;
         let mut needs = of_copy(&self.target(tx).await?, &services);
         let original = projects_area::target(self.original(tx).await?);
-        needs.extend(of_original(&original, &services));
+        needs.extend(of_original(tx, &original, &services).await?);
         let environments = environments_of(tx, &self.project_id).await?;
         let places = environments.into_iter().map(|environment| environment.id);
         let places = places.chain([self.project_id.clone()]);
@@ -235,7 +245,7 @@ impl Action for DuplicateEnvironment {
         let mut needs = of_copy(&self.target(tx).await?, &services);
         let original = self.original(tx).await?;
         let original = original.target("environment", &self.environment_id);
-        needs.extend(of_original(&original, &services));
+        needs.extend(of_original(tx, &original, &services).await?);
         let places = [self.environment_id.clone()];
         needs.extend(of_stores(tx, &original.team_id, places, &services).await?);
         Ok(needs)
@@ -332,7 +342,7 @@ impl Action for DuplicateService {
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
         let original = self.original(tx).await?;
         let services = [original.service.clone()];
-        let mut needs = of_original(&original.target(), &services);
+        let mut needs = of_original(tx, &original.target(), &services).await?;
         needs.extend(of_copy(&self.target(tx).await?, &services));
         needs.extend(of_stores(tx, &original.target().team_id, [], &services).await?);
         Ok(needs)

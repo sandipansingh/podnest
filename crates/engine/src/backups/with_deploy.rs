@@ -425,7 +425,7 @@ impl<'a> Way<'a> {
         for state in host.list().await? {
             let own = state.labels.get(deploy::SERVICE).is_some_and(|id| id == self.service_id);
             if own && (state.running || state.restarting) {
-                host.stop(&state.id, STOP).await?;
+                deploy::stop_container(self.engine, host, &state).await?;
             }
         }
         Ok(())

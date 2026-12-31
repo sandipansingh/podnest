@@ -21,6 +21,7 @@ use crate::{
         services::{CreateService, SourceSpec},
         site_rules,
         teams::limits::{Amounts, CreateLimit},
+        volumes::CreateFile,
     },
     preview, run,
     testing::Team,
@@ -748,6 +749,14 @@ async fn secrets_need_a_permission_of_their_own() {
         assert_eq!(shop.refused(admin, copy(&shop.app)).await.0, "forbidden");
         assert_eq!(shop.refused(admin, move_to(&shop.app, &staging)).await.0, "forbidden");
         grant(&shop, admin, &staging, &["services.*", "env_vars.*"]).await;
+        // A config file can hold a password, and whoever may change it in the copy can read it.
+        let mail = shop.new_app(&shop.production, "Mail").await;
+        run(&shop.cx, admin, copy(&mail)).await.unwrap();
+        let text = Secret::from("hunter2");
+        shop.go(CreateFile::new(&mail, "Settings", "/etc/mail", text)).await;
+        assert_eq!(shop.refused(admin, copy(&mail)).await.0, "forbidden");
+        grant(&shop, admin, &staging, &["services.*", "env_vars.*", "volumes.*"]).await;
+        run(&shop.cx, admin, copy(&mail)).await.unwrap();
         // The copy of a database has the password of its original.
         assert_eq!(shop.refused(admin, copy(&shop.database)).await.0, "forbidden");
         run(&shop.cx, admin, move_to(&shop.app, &staging)).await.unwrap();
