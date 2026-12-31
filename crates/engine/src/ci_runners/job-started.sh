@@ -1,7 +1,19 @@
 #!/bin/bash
-# GitHub's program runs this before anything from the repository. If it fails, the job ends here.
-# Whatever it cannot read counts as a no.
+# GitHub's program runs this before anything from the repository. Whatever it cannot read counts as
+# a no. A failed step alone does not end a job: steps with "if: always()" would still run. So a no
+# ends the whole container.
 set -euo pipefail
+
+finish() {
+  [ $? -eq 0 ] && return
+  echo "::error::Podnest stopped this job before it ran, and its container with it."
+  # Only in a job's container, because it ends every program. The log gets a moment to be sent.
+  if [ -e /opt/podnest-ci/job-started.sh ]; then
+    sleep 5 || true
+    kill -KILL -1
+  fi
+}
+trap finish EXIT
 
 from=$(jq -er --arg own "$GITHUB_REPOSITORY" '
   if .pull_request then .pull_request.head.repo.full_name // "a deleted fork"

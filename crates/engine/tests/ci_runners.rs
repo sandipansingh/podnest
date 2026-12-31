@@ -211,11 +211,15 @@ impl Bench {
     }
 }
 
-/// A program that does nothing until somebody writes /tmp/done.
+/// A program that does nothing until somebody writes /tmp/done. If somebody writes /tmp/event, it
+/// gets a job, and goes on after a refusal, as GitHub's does for steps with "if: always()".
 fn publish(image: &str, text: &str) {
     let folder = tempfile::tempdir().unwrap();
     let program = "#!/bin/bash\ndocker ps >/tmp/docker 2>&1 || echo refused >>/tmp/docker\n\
-                   touch /tmp/ready\nuntil [ -e /tmp/done ]; do sleep 0.1; done\n";
+                   touch /tmp/ready\nuntil [ -e /tmp/done ]; do\n  if [ -e /tmp/event ]; then\n    \
+                   GITHUB_EVENT_PATH=/tmp/event GITHUB_REPOSITORY=acme/shop \
+                   bash -e \"$ACTIONS_RUNNER_HOOK_JOB_STARTED\" || true\n    \
+                   echo a step runs\n    rm /tmp/event\n  fi\n  sleep 0.1\ndone\n";
     fs::write(folder.path().join("run.sh"), program).unwrap();
     let file = format!(
         "FROM debian:12\nLABEL text={text}\nCOPY --chmod=755 run.sh /home/runner/\nUSER 1001\n"
@@ -322,6 +326,24 @@ fn a_job_has_no_way_to_the_server() {
         assert!(said.contains("have no Docker") && said.ends_with("refused"), "{said}");
         let secrets = docker(&["logs", &name]);
         assert!(!secrets.contains(CONFIG), "{secrets}");
+    });
+}
+
+#[test]
+fn a_refused_job_ends_with_its_whole_container() {
+    run(async {
+        let bench = Bench::new(1).await;
+        bench.wait_for(&[(&["podnest"], REPO)]);
+        bench.look().await;
+        let name = bench.containers().remove(0);
+        until("the program runs", || has(&name, "/tmp/ready")).await;
+        // This image has no jq, so the event cannot be read.
+        docker(&["exec", &name, "sh", "-c", "echo {} >/tmp/event"]);
+        let state = ["inspect", "-f", "{{.State.Running}}", &name];
+        until("the container ended", || docker(&state) == "false").await;
+        let said = docker(&["logs", &name]);
+        assert!(said.contains("Podnest stopped this job"), "{said}");
+        assert!(!said.contains("a step runs"), "{said}");
     });
 }
 

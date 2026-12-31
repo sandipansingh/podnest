@@ -858,7 +858,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_jobs_that_wait_are_listed_and_forks_are_marked() {
+    async fn only_waiting_jobs_of_the_repository_itself_are_listed() {
         let wanted = json!({
             "repositories": ["shop"],
             "permissions": { "actions": "read", "administration": "write" },
@@ -867,17 +867,13 @@ mod tests {
         let run = |id: u32, from: serde_json::Value| json!({ "id": id, "head_repository": from });
         let own = json!({ "full_name": "Acme/shop" });
         let job = |id: u32, status: &str| json!({ "id": id, "status": status, "labels": ["x"] });
-        for (state, runs) in [
-            (
-                "queued",
-                json!([
-                    run(3, json!(null)),
-                    run(2, json!({ "full_name": "evil/shop" })),
-                    run(1, own.clone())
-                ]),
-            ),
-            ("in_progress", json!([run(4, own.clone()), run(1, own)])),
-        ] {
+        // More strangers than are looked at, and all of them have waited longer.
+        let strangers = (100..150).map(|id| run(id, json!({ "full_name": "evil/shop" })));
+        let mut queued = vec![run(1, own.clone()), run(3, json!(null))];
+        queued.extend(strangers);
+        for (state, runs) in
+            [("queued", json!(queued)), ("in_progress", json!([run(4, own.clone()), run(1, own)]))]
+        {
             Mock::given(method("GET"))
                 .and(path("/api/v3/repos/acme/shop/actions/runs"))
                 .and(query_param("status", state))
@@ -890,8 +886,6 @@ mod tests {
         }
         for (run, jobs) in [
             (1, json!([job(11, "queued"), job(12, "queued")])),
-            (2, json!([job(21, "queued")])),
-            (3, json!([job(31, "queued")])),
             (4, json!([job(41, "completed"), job(42, "in_progress"), job(43, "queued")])),
         ] {
             Mock::given(method("GET"))
@@ -902,8 +896,8 @@ mod tests {
         }
         let host = github(Some(&server.uri()));
         let waiting = host.jobs().unwrap().waiting("acme/shop").await.unwrap();
-        let waiting: Vec<_> = waiting.iter().map(|job| (job.id, job.from_fork)).collect();
-        assert_eq!(waiting, [(11, false), (12, false), (21, true), (31, true), (43, false)]);
+        let waiting: Vec<_> = waiting.iter().map(|job| job.id).collect();
+        assert_eq!(waiting, [11, 12, 43]);
     }
 
     #[tokio::test]

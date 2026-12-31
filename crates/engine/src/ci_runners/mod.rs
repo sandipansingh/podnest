@@ -164,8 +164,7 @@ async fn serve(
 
 fn is_ours(job: &WaitingJob, label: &str) -> bool {
     let is = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
-    !job.from_fork
-        && job.labels.iter().any(|name| is(name, label))
+    job.labels.iter().any(|name| is(name, label))
         && job
             .labels
             .iter()
@@ -271,18 +270,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_jobs_that_ask_for_this_runner_and_come_from_the_repository_itself_count() {
-        let job = |labels: &[&str], from_fork| WaitingJob {
+    fn only_jobs_that_ask_for_this_runner_count() {
+        let job = |labels: &[&str]| WaitingJob {
             id: 1,
             labels: labels.iter().map(|label| label.to_string()).collect(),
-            from_fork,
         };
-        assert!(is_ours(&job(&["podnest"], false), "podnest"));
-        assert!(is_ours(&job(&["self-hosted", "Linux", "Podnest"], false), "podnest"));
-        assert!(!is_ours(&job(&["podnest"], true), "podnest"));
-        assert!(!is_ours(&job(&["self-hosted"], false), "podnest"));
-        assert!(!is_ours(&job(&["podnest", "gpu"], false), "podnest"));
-        assert!(!is_ours(&job(&["ubuntu-latest"], false), "podnest"));
-        assert!(!is_ours(&job(&[], false), "podnest"));
+        assert!(is_ours(&job(&["podnest"]), "podnest"));
+        assert!(is_ours(&job(&["self-hosted", "Linux", "Podnest"]), "podnest"));
+        assert!(!is_ours(&job(&["self-hosted"]), "podnest"));
+        assert!(!is_ours(&job(&["podnest", "gpu"]), "podnest"));
+        assert!(!is_ours(&job(&["ubuntu-latest"]), "podnest"));
+        assert!(!is_ours(&job(&[]), "podnest"));
     }
 }

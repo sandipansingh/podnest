@@ -85,23 +85,22 @@ impl JobHost for GitHub {
             let path = ["repos", owner, name, "actions", "runs"];
             let request = self
                 .request(Method::GET, &path, &token)?
-                .query(&[("status", state), ("per_page", "30")]);
+                .query(&[("status", state), ("per_page", "100")]);
             let runs: RunsAnswer = self.http.json(request).await?;
+            // Left out before anything is counted, so that strangers cannot fill the places.
+            let own = |run: &RunAnswer| {
+                let head = run.head_repository.as_ref();
+                head.is_some_and(|head| head.full_name.eq_ignore_ascii_case(repo))
+            };
             // GitHub names the newest first, but the oldest have waited longest.
-            for run in runs.workflow_runs.into_iter().rev().take(MOST_RUNS) {
-                let same = |head: Named| head.full_name.eq_ignore_ascii_case(repo);
-                let from_fork = !run.head_repository.is_some_and(same);
+            for run in runs.workflow_runs.into_iter().rev().filter(own).take(MOST_RUNS) {
                 let id = run.id.to_string();
                 let path = ["repos", owner, name, "actions", "runs", &id, "jobs"];
                 let request =
                     self.request(Method::GET, &path, &token)?.query(&[("per_page", "100")]);
                 let jobs: JobsAnswer = self.http.json(request).await?;
                 let jobs = jobs.jobs.into_iter().filter(|job| job.status == "queued");
-                waiting.extend(jobs.map(|job| WaitingJob {
-                    id: job.id,
-                    labels: job.labels,
-                    from_fork,
-                }));
+                waiting.extend(jobs.map(|job| WaitingJob { id: job.id, labels: job.labels }));
             }
         }
         // A run that started in between is in both lists.

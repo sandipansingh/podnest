@@ -59,8 +59,6 @@ pub struct WaitingJob {
     pub id: u64,
     /// A runner needs all of these to get the job.
     pub labels: Vec<String>,
-    /// Whether the code comes from another repository, or nobody knows from where.
-    pub from_fork: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
