@@ -124,7 +124,7 @@ async fn steps(
         let commit = row.commit_sha.as_deref();
         until(stop, source::take(&*host, &source, commit, &image)).await?
     } else {
-        build(engine, &*host, &row, source, &mut settings, env, log, stop).await?
+        build(engine, &*host, found, &row, source, &mut settings, env, log, stop).await?
     };
 
     let own = env.get("PORT").and_then(|value| value.value.expose().parse().ok());
@@ -160,6 +160,7 @@ async fn steps(
 async fn build(
     engine: &Engine,
     host: &dyn Host,
+    found: &Found,
     row: &deploys::Model,
     source: SourceSpec,
     settings: &mut AppSettings,
@@ -173,7 +174,7 @@ async fn build(
     let code = tempfile::tempdir_in(&folder)?;
     log.say("Getting the source code").await;
     let known = ran_before(engine, row).await?;
-    let get = source::get(&source, row.commit_sha.as_deref(), known, code.path());
+    let get = source::get(engine, found, &source, row.commit_sha.as_deref(), known, code.path());
     let commit = until(stop, get).await?;
     let mut change = row.clone().into_active_model();
     if row.commit_message.is_none() {

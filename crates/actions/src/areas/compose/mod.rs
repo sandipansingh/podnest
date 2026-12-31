@@ -123,7 +123,13 @@ impl Action for CreateCompose {
     }
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        if self.stack.server_folders.is_empty() { Ok(Vec::new()) } else { mount_needed(tx).await }
+        let team_id = Place::find(&**tx, &self.environment_id).await?.project.team_id;
+        let source = self.source.iter().flat_map(|source| source.needs(None, &team_id));
+        let mut needs: Vec<_> = source.collect();
+        if !self.stack.server_folders.is_empty() {
+            needs.extend(mount_needed(tx).await?);
+        }
+        Ok(needs)
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -310,12 +316,17 @@ impl Action for ChangeCompose {
     }
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        let service = compose(tx, &self.id, false).await?.service;
-        // Whoever changes what runs with the server's folders has these folders too.
-        if self.only_name() || self.settings(&service)?.server_folders.is_empty() {
-            return Ok(Vec::new());
+        let found = compose(tx, &self.id, false).await?;
+        let mut needs = Vec::new();
+        if let Some(source) = &self.source {
+            let now = SourceSpec::find(&**tx, &self.id).await?;
+            needs.extend(source.needs(now.as_ref(), &found.place.project.team_id));
         }
-        mount_needed(tx).await
+        // Whoever changes what runs with the server's folders has these folders too.
+        if !self.only_name() && !self.settings(&found.service)?.server_folders.is_empty() {
+            needs.extend(mount_needed(tx).await?);
+        }
+        Ok(needs)
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
