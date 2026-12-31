@@ -25,7 +25,7 @@ const LOOKS: Record<Stream, string> = {
 const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 
 type Props = {
-  lines: LogLines
+  lines: Pick<LogLines, 'shown' | 'shownDropped' | 'sources'>
   filter: Filter
   empty: string
   /** Not for builds, where many tools write everything to the error output. */
@@ -59,12 +59,12 @@ export function LogRows({ lines, filter, empty, marksErrors, children }: Props) 
     if (following && box.current) box.current.scrollTop = box.current.scrollHeight
   })
 
-  // Dropped lines above must not move what someone is reading.
+  // Neither dropped lines above nor older ones that came there may move what someone is reading.
   const droppedBefore = useRef(0)
   useLayoutEffect(() => {
     const gone = shownDropped - droppedBefore.current
     droppedBefore.current = shownDropped
-    if (gone > 0 && !following && box.current) box.current.scrollTop -= gone * ROW
+    if (gone !== 0 && !following && box.current) box.current.scrollTop -= gone * ROW
   }, [shownDropped, following])
 
   const [first, last] = rowsInView({ ...view, count, row: ROW, extra: EXTRA })
