@@ -23,6 +23,7 @@ import { useStartDeploy } from '../deploys/parts'
 import { isRunning } from '../deploys/words'
 import { marksOf, shortOf } from '../map/more'
 import { PanelDeploys } from '../map/PanelDeploys'
+import { PendingChanges } from '../pending-changes/PendingChanges'
 import { useEnvironments, useRefresh } from './data'
 import { sourceName } from './source'
 import { appTabs, TabLinks, Trail } from './tabs'
@@ -127,6 +128,7 @@ function Page({ app, project }: { app: Service; project: Project }) {
       >
         <Problem error={start.error} />
         <TabLinks base={base} first="Overview" tabs={appTabs} />
+        <PendingChanges app={app} project={project} base={base} />
         {path === undefined ? (
           <Overview app={app} project={project} base={base} />
         ) : tab ? (

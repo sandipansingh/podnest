@@ -1161,6 +1161,35 @@
         },
         "type": "object"
       },
+      "ChangedBy": {
+        "properties": {
+          "actor_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor_type": {
+            "description": "`person`, `api_key`, `mcp` or `system`",
+            "type": "string"
+          },
+          "at": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "actor_type",
+          "at"
+        ],
+        "type": "object"
+      },
       "ChangedFile": {
         "properties": {
           "done": {
@@ -11043,6 +11072,110 @@
         "enum": [
           "went_back",
           "from_the_start"
+        ],
+        "type": "string"
+      },
+      "PendingChange": {
+        "properties": {
+          "after": {
+            "description": "What is saved now"
+          },
+          "before": {
+            "description": "In the live version. Empty if there is nothing, or if it is not shown. For a volume it is\nthe path in the app"
+          },
+          "by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChangedBy",
+                "description": "Who changed it last. Empty if you may not read the audit log, or if it does not say it"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "change": {
+            "$ref": "#/components/schemas/PendingChangeKind"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PendingKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "secret": {
+            "description": "Its values are never shown",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "change",
+          "secret"
+        ],
+        "type": "object"
+      },
+      "PendingChangeKind": {
+        "enum": [
+          "added",
+          "changed",
+          "removed"
+        ],
+        "type": "string"
+      },
+      "PendingChanges": {
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/PendingChange"
+            },
+            "type": "array"
+          },
+          "complete": {
+            "description": "Whether everything could be compared. For a version from before Podnest kept its settings,\nthis only knows its env vars",
+            "type": "boolean"
+          },
+          "hidden": {
+            "description": "How many more there are that you may not see, such as env vars",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "live_deploy_id": {
+            "description": "The version that visitors see. Without one, nothing is compared",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "not_compared": {
+            "description": "Names of env vars whose value is in a secret store. Podnest cannot tell whether it changed\nthere",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "on_its_way": {
+            "description": "Whether a deploy that is not over yet has all of these changes",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "changes",
+          "hidden",
+          "not_compared",
+          "complete",
+          "on_its_way"
+        ],
+        "type": "object"
+      },
+      "PendingKind": {
+        "enum": [
+          "setting",
+          "source",
+          "env_var",
+          "volume",
+          "file"
         ],
         "type": "string"
       },
@@ -31543,6 +31676,34 @@
         "summary": "Move an app, a database or a Compose project to another server, with its data",
         "x-podnest-action": "services.move",
         "x-podnest-permission": "services.update"
+      }
+    },
+    "/services/{id}/pending-changes": {
+      "get": {
+        "description": "Only for apps and Compose projects.",
+        "operationId": "read_pending_changes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingChanges"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What is saved but not live yet"
       }
     },
     "/services/{id}/ports": {
