@@ -11,6 +11,8 @@ export default defineConfig({
         target: process.env.PODNEST_WEB ?? 'http://127.0.0.1:3000',
         // `web` compares the page's address with the one it was asked at, and refuses other sites.
         changeOrigin: false,
+        // For the terminal.
+        ws: true,
       },
     },
   },

@@ -54,6 +54,11 @@
     {
       "name": "GOOD_JOB_EXECUTION_MODE",
       "value": "async"
+    },
+    {
+      "name": "PASSWORD",
+      "make": "password",
+      "length": 32
     }
   ],
   "web": [
