@@ -5,7 +5,7 @@ import { LiveLog } from '../logs/LiveLog'
 import { OldLogs, type Of } from './OldLogs'
 
 /** The log of a service: as it is written now, and what was saved before. */
-export function Logs(props: Of) {
+export function Logs({ copies, ...props }: Of & { copies?: number }) {
   const { service, part, name } = props
   const [chosen, choose] = useState<'live' | 'older'>('live')
   return (
@@ -22,7 +22,7 @@ export function Logs(props: Of) {
       {chosen === 'live' ? (
         // So that the newest line is on the screen together with the choices above.
         <div className="h-[58dvh] min-h-96">
-          <LiveLog of={{ service: service.id, part }} name={name} fill />
+          <LiveLog of={{ service: service.id, part }} name={name} copies={copies} fill />
         </div>
       ) : (
         <OldLogs {...props} />
