@@ -32,5 +32,6 @@ jobs:
         with:
           shared-key: full
           save-if: false
-      - run: for n in 1 2 3 4; do scripts/test.sh -p podnest-engine --test backups_inside -- --nocapture a_restore_that_waits || true; done
-      - run: for n in 1 2; do scripts/test.sh -p podnest-engine --test backups_inside -- --nocapture || true; done
+      - run: timeout 900 scripts/test.sh -p podnest-engine --test deploy -- --nocapture || true
+      - run: docker ps -a; docker system df; docker logs --tail 60 $(docker ps -aq --filter name=build) || true
+        if: always()
