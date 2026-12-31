@@ -4,10 +4,11 @@ import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { ComposeService, Deploy, Project, Service } from '../../api/schema'
 import { Button, Empty, Load, Panel, Problem, Screen } from '../../ui'
+import { Status } from '../../ui/Status'
 import { Confirm } from '../../ui/changes'
 import { Select } from '../../ui/fields'
-import { Status, useStartDeploy } from '../deploys/parts'
-import { isRunning } from '../deploys/words'
+import { useStartDeploy } from '../deploys/parts'
+import { isRunning, statusOf } from '../deploys/words'
 import { LiveLog } from '../logs/LiveLog'
 import { useRefresh } from '../projects/data'
 import { sourceName } from '../projects/source'
@@ -181,7 +182,7 @@ function Overview({ service, newest, parts = [] }: Props) {
             {newest ? (
               <div className="flex flex-col items-start gap-1">
                 <p className="flex flex-wrap items-center gap-3">
-                  <Status deploy={newest} />
+                  <Status look={statusOf(newest).look}>{statusOf(newest).word}</Status>
                   <Link
                     to="/deploys/$deployId"
                     params={{ deployId: newest.id }}

@@ -16,6 +16,9 @@ export const SETTINGS = [
   'cpu_milli',
 ]
 
+/** The same for `GitFields` and `DeployWhen`. */
+export const GIT = ['branch', 'root_dir', 'tag_pattern', 'watch_paths']
+
 type Props = { settings?: Partial<AppSettings>; error: unknown; builds: boolean }
 
 /** How an app is built and run. `settingsOf` reads what was written. */
@@ -168,6 +171,44 @@ export function GitFields({ source, error, branches = [] }: GitProps) {
         hint="For a repository with several apps, such as apps/web."
         error={error}
       />
+    </>
+  )
+}
+
+/** What of a repository deploys the app by itself. */
+export function DeployWhen({ source, error }: { source: SourceSpec; error: unknown }) {
+  const [on, setOn] = useState(source.tag_pattern ? 'tag' : 'push')
+  return (
+    <>
+      <Select
+        label="Deploy when someone pushes"
+        name="deploy_on"
+        value={on}
+        onChange={(event) => setOn(event.target.value)}
+        hint="Needs a connection to the Git host, with its messages switched on."
+      >
+        <option value="push">New commits on the branch</option>
+        <option value="tag">A new tag</option>
+      </Select>
+      {on === 'tag' ? (
+        <Field
+          label="Tags that deploy"
+          name="tag_pattern"
+          required
+          autoCapitalize="none"
+          defaultValue={source.tag_pattern ?? 'v*'}
+          hint="A * stands for any text. The highest version deploys. If you set a branch, only tags on it count."
+          error={error}
+        />
+      ) : (
+        <TextArea
+          label="Only if one of these changed"
+          name="watch_paths"
+          defaultValue={(source.watch_paths ?? []).join('\n')}
+          hint="One folder or file on each line, from the top of the repository, such as apps/web. A ! in front leaves one out. Empty means every push deploys."
+          error={error}
+        />
+      )}
     </>
   )
 }

@@ -8,7 +8,7 @@ import { Confirm, offerUndo } from '../../ui/changes'
 import { DeployHooks } from '../deploys/DeployHooks'
 import { AppCopies } from '../copies/AppCopies'
 import { AppTags } from '../tags/AppTags'
-import { AppFields, GitFields, SETTINGS } from './AppFields'
+import { AppFields, DeployWhen, GIT, GitFields, SETTINGS } from './AppFields'
 import { useRefresh } from './data'
 import { editOf, formOf } from './settings'
 
@@ -66,8 +66,9 @@ function SettingsForm({ app, mayEdit }: { app: Service; mayEdit: boolean }) {
           />
         )}
         {git && <GitFields source={app.source ?? undefined} error={error} />}
+        {git && app.source && <DeployWhen source={app.source} error={error} />}
         <AppFields settings={app.settings as Settings} error={error} builds={kind !== 'image'} />
-        <Problem error={error} fields={['name', 'repo', 'branch', 'root_dir', ...SETTINGS]} />
+        <Problem error={error} fields={['name', 'repo', ...GIT, ...SETTINGS]} />
         {mayEdit && (
           <Button type="submit" disabled={save.isPending} className="self-start">
             Save settings
