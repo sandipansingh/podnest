@@ -22,8 +22,9 @@ inventory::submit! {
         fields: &[Field::secret(
             "api_token",
             "API token",
-            "Create one at dash.cloudflare.com under My Profile, API Tokens, with the template \
-             \"Edit zone DNS\".",
+            "Create one at dash.cloudflare.com under My Profile, API Tokens. Choose a custom \
+             token with these permissions: Zone, Zone: Read. Zone, DNS: Edit. Allow it only for \
+             this domain.",
         )],
         open: |settings| {
             Ok(Box::new(Cloudflare::new(settings, "https://api.cloudflare.com/client/v4")?))
