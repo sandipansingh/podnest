@@ -51,6 +51,9 @@ struct Plain {
     hook_secret: Option<Secret>,
 }
 
+/// Large projects have hundreds of thousands of branches, tags and pull requests.
+const MOST_REFS: usize = 64 * 1024 * 1024;
+
 /// What a Git server says about itself: each name with its commit, and what `HEAD` points to.
 struct Refs {
     commits: Vec<(String, String)>,
@@ -114,7 +117,7 @@ impl Plain {
             Err(Error::NotFound { .. }) => return Err(Error::not_found("repository")),
             answer => answer?,
         };
-        let body = answer.bytes().await.map_err(|error| self.http.failed(error))?;
+        let body = self.http.up_to(answer, MOST_REFS).await?;
         read_refs(&body).ok_or_else(|| self.http.error("did not answer like a Git server."))
     }
 }

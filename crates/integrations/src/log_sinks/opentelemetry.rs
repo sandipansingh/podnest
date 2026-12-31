@@ -125,7 +125,7 @@ impl LogSink for OpenTelemetry {
             request = request.header(name, value);
         }
         let answer = self.http.send(request).await?;
-        let body = answer.bytes().await.map_err(|error| self.http.failed(error))?;
+        let body = self.http.up_to(answer, 1024 * 1024).await?;
         if body.is_empty() {
             return Ok(());
         }

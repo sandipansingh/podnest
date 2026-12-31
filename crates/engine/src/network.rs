@@ -144,7 +144,8 @@ async fn range(db: &Db, id: &str, in_use: &[String]) -> Result<(String, bool)> {
     Ok((subnet, true))
 }
 
-/// A range is chosen once, so a project must not move to another team.
+/// A range is chosen once. Before a project may leave the first team, `team_moves` gives it another
+/// one.
 async fn reach(tx: &WriteTx, environment: &environments::Model) -> Result<Reach> {
     // It may run code from a stranger's pull request.
     if environment.kind == EnvironmentKind::Preview {

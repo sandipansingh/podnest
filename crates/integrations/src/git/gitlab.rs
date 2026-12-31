@@ -235,6 +235,7 @@ impl GitLab {
     ) -> Result<Vec<T>> {
         let mut all = Vec::new();
         let mut page = String::from("1");
+        let mut pages = 0;
         while !page.is_empty() {
             let request = self
                 .api(Method::GET, repo, rest)?
@@ -243,10 +244,12 @@ impl GitLab {
             let answer = self.http.send(request).await?;
             let next = answer.headers().get("x-next-page").and_then(|value| value.to_str().ok());
             page = next.unwrap_or_default().to_owned();
-            let body = answer.bytes().await.map_err(|error| self.http.failed(error))?;
+            let body = self.http.body(answer).await?;
             let items: Vec<T> = serde_json::from_slice(&body)
                 .map_err(|_| self.http.error("gave an answer that Podnest does not understand."))?;
             all.extend(items);
+            pages += 1;
+            self.http.check_length(pages, all.len())?;
         }
         Ok(all)
     }
@@ -366,6 +369,16 @@ mod tests {
             description: "Deploying".into(),
             url: Some("https://podnest.test/d/1".into()),
         }
+    }
+
+    #[tokio::test]
+    async fn a_list_without_an_end_is_an_error() {
+        let server = MockServer::start().await;
+        let answer = ResponseTemplate::new(200).insert_header("x-next-page", "2");
+        Mock::given(any()).respond_with(answer.set_body_json(json!([]))).mount(&server).await;
+        let gitlab = GitLab::new(settings(&server.uri())).unwrap();
+        let error = gitlab.list::<Value>("acme/web", &[], &[]).await.unwrap_err();
+        assert!(error.public_message().contains("too long"), "{error}");
     }
 
     #[tokio::test]
