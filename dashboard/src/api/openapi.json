@@ -858,6 +858,39 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_MadeDeployHook": {
+        "allOf": [
+          {
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "url": {
+                "description": "Shown only this once. Without a domain for Podnest it starts with `/`",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "url"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_MadeInvite": {
         "allOf": [
           {
@@ -928,6 +961,13 @@
         "allOf": [
           {
             "properties": {
+              "connection_url": {
+                "description": "The address for apps with this password in it, shown only this once. If you chose the\npassword yourself, it is only here for kinds that need a token instead of it",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "id": {
                 "type": "string"
               },
@@ -1137,6 +1177,111 @@
           }
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
+      "CloudChoice": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "CloudChoices": {
+        "properties": {
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/CloudChoice"
+            },
+            "type": "array"
+          },
+          "locations": {
+            "items": {
+              "$ref": "#/components/schemas/CloudChoice"
+            },
+            "type": "array"
+          },
+          "sizes": {
+            "items": {
+              "$ref": "#/components/schemas/CloudServerSize"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "locations",
+          "sizes",
+          "images"
+        ],
+        "type": "object"
+      },
+      "CloudOffer": {
+        "properties": {
+          "location": {
+            "type": "string"
+          },
+          "monthly_price": {
+            "description": "Without tax, such as `3.79 EUR`. Empty if the cloud does not tell it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "location"
+        ],
+        "type": "object"
+      },
+      "CloudServerSize": {
+        "properties": {
+          "arm": {
+            "type": "boolean"
+          },
+          "cpus": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "disk_gb": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "memory_mb": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "offers": {
+            "items": {
+              "$ref": "#/components/schemas/CloudOffer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "cpus",
+          "memory_mb",
+          "disk_gb",
+          "arm",
+          "offers"
+        ],
+        "type": "object"
       },
       "CodeNeeded": {
         "description": "The password was right, but a two-factor code is needed too.",
@@ -1441,6 +1586,13 @@
       },
       "DatabaseConnection": {
         "properties": {
+          "certificate": {
+            "description": "With this file, a program can check that it talks to this database, such as with\n`sslmode=verify-ca` and `sslrootcert` for PostgreSQL. Empty if it is closed, or open without\nTLS",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "database_name": {
             "type": [
               "string",
@@ -1472,6 +1624,14 @@
               "null"
             ]
           },
+          "tls": {
+            "description": "Whether programs on the internet can connect with TLS",
+            "type": "boolean"
+          },
+          "tls_only": {
+            "description": "False if a program outside can also connect without TLS. Then set TLS in every such program,\nor its connection is not encrypted",
+            "type": "boolean"
+          },
           "url_without_password": {
             "description": "Holds the word PASSWORD in place of the password",
             "type": "string"
@@ -1491,9 +1651,52 @@
           "version",
           "host",
           "port",
+          "tls",
+          "tls_only",
           "url_without_password"
         ],
         "type": "object"
+      },
+      "DatabaseOverview": {
+        "properties": {
+          "engine": {
+            "type": "string"
+          },
+          "engine_name": {
+            "type": "string"
+          },
+          "problem": {
+            "description": "Why the last change failed",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/DatabaseState"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine",
+          "engine_name",
+          "version",
+          "state"
+        ],
+        "type": "object"
+      },
+      "DatabaseState": {
+        "description": "How a database is",
+        "enum": [
+          "starting",
+          "downloading",
+          "running",
+          "stopped",
+          "failed"
+        ],
+        "type": "string"
       },
       "Deploy": {
         "properties": {
@@ -2323,6 +2526,59 @@
         },
         "type": "object"
       },
+      "EngineChoice": {
+        "description": "A kind of database that this install offers",
+        "properties": {
+          "experimental": {
+            "type": "boolean"
+          },
+          "has_database_name": {
+            "description": "False if this kind has no named databases",
+            "type": "boolean"
+          },
+          "has_username": {
+            "description": "False if this kind has no users",
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "least_memory_mb": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "tls": {
+            "description": "Whether it can encrypt connections from the internet",
+            "type": "boolean"
+          },
+          "tls_only": {
+            "description": "Whether it then refuses a program that does not use TLS",
+            "type": "boolean"
+          },
+          "versions": {
+            "description": "The default first",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "versions",
+          "tls",
+          "tls_only",
+          "least_memory_mb",
+          "has_username",
+          "has_database_name",
+          "experimental"
+        ],
+        "type": "object"
+      },
       "EngineHealth": {
         "description": "How `engine` is doing.",
         "properties": {
@@ -2494,6 +2750,10 @@
               "string",
               "null"
             ]
+          },
+          "fixing": {
+            "description": "Whether it is doing that now.",
+            "type": "boolean"
           },
           "message": {
             "description": "What was found, for people.",
@@ -2952,7 +3212,7 @@
             "type": "string"
           },
           "url": {
-            "description": "Shown only this once",
+            "description": "Shown only this once. Without a domain for Podnest it starts with `/`",
             "type": "string"
           }
         },
@@ -2996,6 +3256,13 @@
       },
       "MadeService": {
         "properties": {
+          "connection_url": {
+            "description": "The address for apps with this password in it, shown only this once. If you chose the\npassword yourself, it is only here for kinds that need a token instead of it",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "type": "string"
           },
@@ -3397,21 +3664,44 @@
           "connection_id": {
             "type": "string"
           },
+          "image": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "monthly_price": {
+            "description": "Exactly as `GET /connections/{id}/servers-to-rent` shows it. If the cloud asks for another\nprice when the server is ordered, nothing is bought.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },
-          "region": {
+          "order_key": {
+            "description": "Any text of 8 to 100 characters, made up once for each order. Sending the same one again\norders nothing.",
             "type": "string"
           },
           "size": {
             "type": "string"
+          },
+          "team_id": {
+            "description": "Empty means every team can use it. Only the first team may add such a server.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
-          "connection_id",
           "name",
-          "region",
-          "size"
+          "connection_id",
+          "location",
+          "size",
+          "image",
+          "order_key"
         ],
         "type": "object"
       },
@@ -5268,6 +5558,117 @@
         ],
         "type": "object"
       },
+      "Page_DeployHook": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "last_used_at": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "Page_EngineChoice": {
+        "properties": {
+          "items": {
+            "items": {
+              "description": "A kind of database that this install offers",
+              "properties": {
+                "experimental": {
+                  "type": "boolean"
+                },
+                "has_database_name": {
+                  "description": "False if this kind has no named databases",
+                  "type": "boolean"
+                },
+                "has_username": {
+                  "description": "False if this kind has no users",
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "least_memory_mb": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "tls": {
+                  "description": "Whether it can encrypt connections from the internet",
+                  "type": "boolean"
+                },
+                "tls_only": {
+                  "description": "Whether it then refuses a program that does not use TLS",
+                  "type": "boolean"
+                },
+                "versions": {
+                  "description": "The default first",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "versions",
+                "tls",
+                "tls_only",
+                "least_memory_mb",
+                "has_username",
+                "has_database_name",
+                "experimental"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_EnvVar": {
         "properties": {
           "items": {
@@ -6300,6 +6701,64 @@
         ],
         "type": "object"
       },
+      "Page_ServerUsage": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "at": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "cpu_milli": {
+                  "description": "Thousandths of one core that were busy.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "disk_bytes": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "memory_bytes": {
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "net_in": {
+                  "description": "Not measured for servers yet, so always 0.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "net_out": {
+                  "description": "Not measured for servers yet, so always 0.",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "at",
+                "cpu_milli",
+                "memory_bytes",
+                "disk_bytes",
+                "net_in",
+                "net_out"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass it as `after` to get the next page. Empty on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "Page_Service": {
         "properties": {
           "items": {
@@ -6316,6 +6775,17 @@
                 "created_at": {
                   "format": "int64",
                   "type": "integer"
+                },
+                "database": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/DatabaseOverview",
+                      "description": "Only for a database"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 },
                 "environment_id": {
                   "type": "string"
@@ -7201,6 +7671,7 @@
             "type": "boolean"
           },
           "port": {
+            "description": "From 1024 to 65535. The one it has, or a free one, by default",
             "format": "int64",
             "type": [
               "integer",
@@ -7208,6 +7679,7 @@
             ]
           },
           "tls": {
+            "description": "On by default, if this kind of database can",
             "type": [
               "boolean",
               "null"
@@ -7254,6 +7726,54 @@
         },
         "required": [
           "url"
+        ],
+        "type": "object"
+      },
+      "RentedServer": {
+        "description": "How Podnest rented a server.",
+        "properties": {
+          "cloud_id": {
+            "description": "The server's ID at the cloud.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "connection_id": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "monthly_price": {
+            "description": "The price that was agreed to, without tax.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The server's name in the account at the cloud.",
+            "type": "string"
+          },
+          "order": {
+            "description": "`waiting`, `sent` (nobody knows yet whether it worked), `dropped` (nothing was ordered) or\n`placed`.",
+            "type": "string"
+          },
+          "size": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "name",
+          "location",
+          "size",
+          "image",
+          "order"
         ],
         "type": "object"
       },
@@ -7817,6 +8337,17 @@
                   "string",
                   "null"
                 ]
+              },
+              "rented": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RentedServer",
+                    "description": "Only if Podnest rented it from a cloud."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -7966,6 +8497,7 @@
             "type": "integer"
           },
           "cpu_milli": {
+            "description": "Thousandths of one core that were busy.",
             "format": "int64",
             "type": "integer"
           },
@@ -7978,10 +8510,12 @@
             "type": "integer"
           },
           "net_in": {
+            "description": "Not measured for servers yet, so always 0.",
             "format": "int64",
             "type": "integer"
           },
           "net_out": {
+            "description": "Not measured for servers yet, so always 0.",
             "format": "int64",
             "type": "integer"
           }
@@ -8009,6 +8543,17 @@
           "created_at": {
             "format": "int64",
             "type": "integer"
+          },
+          "database": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DatabaseOverview",
+                "description": "Only for a database"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "environment_id": {
             "type": "string"
@@ -11688,6 +12233,51 @@
         "summary": "Repositories that a connection to a Git host can read, asked from the host itself"
       }
     },
+    "/connections/{id}/servers-to-rent": {
+      "get": {
+        "description": "It asks the cloud each time.",
+        "operationId": "list_cloud_choices",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudChoices"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What a cloud rents out, and the prices"
+      }
+    },
+    "/databases/engines": {
+      "get": {
+        "operationId": "list_database_engines",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_EngineChoice"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The kinds of databases you can create"
+      }
+    },
     "/databases/{id}/connection": {
       "get": {
         "operationId": "read_connection",
@@ -11809,7 +12399,8 @@
     },
     "/databases/{id}/public-access": {
       "post": {
-        "operationId": "post_databases_id_public_access",
+        "description": "The database restarts.",
+        "operationId": "set_database_public_access",
         "parameters": [
           {
             "in": "path",
@@ -11844,26 +12435,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -11911,7 +12486,8 @@
           }
         },
         "summary": "Open it to the internet, or close it",
-        "x-podnest-planned": true
+        "x-podnest-action": "databases.set_public_access",
+        "x-podnest-permission": "databases.update"
       }
     },
     "/databases/{id}/tunnel": {
@@ -12911,7 +13487,7 @@
     },
     "/hooks/deploy/{token}": {
       "post": {
-        "operationId": "post_hooks_deploy_token",
+        "operationId": "deploy_hook",
         "parameters": [
           {
             "in": "path",
@@ -12920,15 +13496,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "description": "Only show what would happen. The answer is then the one of 202.",
-            "in": "query",
-            "name": "plan",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
           }
         ],
         "responses": {
@@ -12936,74 +13503,13 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Received"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Received"
                 }
               }
-            },
-            "description": "OK"
-          },
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "change": {
-                      "description": "What a change does. Secret values are never in it.",
-                      "properties": {
-                        "after": {},
-                        "before": {},
-                        "warnings": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        }
-                      },
-                      "required": [
-                        "before",
-                        "after",
-                        "warnings"
-                      ],
-                      "type": "object"
-                    },
-                    "plan_id": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "change"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Nothing was done yet. A person has to approve it first."
+            }
           }
         },
-        "summary": "Start a deploy",
-        "x-podnest-planned": true
+        "summary": "Start a deploy of the newest commit. The secret address is the only thing it needs"
       }
     },
     "/hooks/git/{connection}": {
@@ -17847,7 +18353,8 @@
     },
     "/servers/create-in-cloud": {
       "post": {
-        "operationId": "post_servers_create_in_cloud",
+        "description": "Read the server to see how the order goes. Podnest never sends an order twice.",
+        "operationId": "rent_server",
         "parameters": [
           {
             "description": "Only show what would happen. The answer is then the one of 202.",
@@ -17874,26 +18381,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -17940,8 +18431,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Rent a new server and add it",
-        "x-podnest-planned": true
+        "summary": "Rent a new server and add it. This costs money",
+        "x-podnest-action": "servers.rent",
+        "x-podnest-permission": "servers.create"
       }
     },
     "/servers/{id}": {
@@ -18860,6 +19352,89 @@
         "x-podnest-planned": true
       }
     },
+    "/servers/{id}/remove-from-cloud": {
+      "post": {
+        "description": "It stays in the list until the cloud has deleted it. If the cloud refuses, the server says why.",
+        "operationId": "give_server_back",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Give a rented server back, with everything on it",
+        "x-podnest-action": "servers.remove_from_cloud",
+        "x-podnest-permission": "servers.delete"
+      }
+    },
     "/servers/{id}/safety": {
       "get": {
         "operationId": "read_server_safety",
@@ -19480,6 +20055,7 @@
     },
     "/servers/{id}/usage": {
       "get": {
+        "description": "The newest first. It is empty while monitoring is switched off.",
         "operationId": "get_servers_id_usage",
         "parameters": [
           {
@@ -19491,14 +20067,18 @@
             }
           },
           {
+            "description": "How many at most, up to 100, which is also the default.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "format": "int64",
+              "minimum": 0,
               "type": "integer"
             }
           },
           {
+            "description": "The `next` of the page before.",
             "in": "query",
             "name": "after",
             "required": false,
@@ -19512,36 +20092,13 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/ServerUsage"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_ServerUsage"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Memory, CPU and disk over time",
-        "x-podnest-planned": true
+        "summary": "Memory, CPU and disk over time"
       }
     },
     "/services": {
@@ -20475,28 +21032,12 @@
     },
     "/services/{id}/deploy-hooks": {
       "get": {
-        "operationId": "get_services_id_deploy_hooks",
+        "operationId": "list_deploy_hooks",
         "parameters": [
           {
             "in": "path",
             "name": "id",
             "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "after",
-            "required": false,
             "schema": {
               "type": "string"
             }
@@ -20507,39 +21048,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/DeployHook"
-                      },
-                      "type": "array"
-                    },
-                    "next": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "type": "string"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "items"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/Page_DeployHook"
                 }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "Addresses that start a deploy",
-        "x-podnest-planned": true
+        "summary": "Addresses that start a deploy"
       },
       "post": {
-        "operationId": "post_services_id_deploy_hooks",
+        "operationId": "create_deploy_hook",
         "parameters": [
           {
             "in": "path",
@@ -20574,26 +21092,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/MadeDeployHook"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_MadeDeployHook"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -20640,13 +21142,14 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Create a deploy hook",
-        "x-podnest-planned": true
+        "summary": "Create a deploy hook. An AI cannot do this, because the address is shown only once",
+        "x-podnest-action": "deploy_hooks.create",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/deploy-hooks/{item}": {
       "delete": {
-        "operationId": "delete_services_id_deploy_hooks_item",
+        "operationId": "delete_deploy_hook",
         "parameters": [
           {
             "in": "path",
@@ -20679,26 +21182,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -20745,8 +21232,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Delete a deploy hook",
-        "x-podnest-planned": true
+        "summary": "Delete a deploy hook. Its address stops working at once",
+        "x-podnest-action": "deploy_hooks.delete",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/deploys": {
@@ -22947,6 +23435,7 @@
     },
     "/services/{id}/upload": {
       "post": {
+        "description": "The body is a gzipped tar of at most 500 MB, with paths relative to the app's folder. The app's\nsource must be `upload`.",
         "operationId": "post_services_id_upload",
         "parameters": [
           {
@@ -22967,31 +23456,25 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/gzip": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -23039,7 +23522,8 @@
           }
         },
         "summary": "Deploy files from a computer",
-        "x-podnest-planned": true
+        "x-podnest-action": "deploys.upload",
+        "x-podnest-permission": "deploys.create"
       }
     },
     "/services/{id}/usage": {
@@ -24615,9 +25099,10 @@
     },
     "/system/doctor/{name}/fix": {
       "post": {
-        "operationId": "post_system_doctor_name_fix",
+        "operationId": "fix_problem",
         "parameters": [
           {
+            "description": "The name of the finding",
             "in": "path",
             "name": "name",
             "required": true,
@@ -24640,26 +25125,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/Id"
-                    },
-                    {
-                      "properties": {
-                        "audit_event_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "audit_event_id"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/Changed_Id"
                 }
               }
-            },
-            "description": "OK"
+            }
           },
           "202": {
             "content": {
@@ -24706,8 +25175,9 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Let Podnest fix a problem by itself",
-        "x-podnest-planned": true
+        "summary": "Fix a problem that `GET /system/doctor` found. The finding is `fixing` until it is done",
+        "x-podnest-action": "system.fix",
+        "x-podnest-permission": "system.update"
       }
     },
     "/system/health": {

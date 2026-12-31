@@ -123,7 +123,13 @@ impl Action for CreateCompose {
     }
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        if self.stack.server_folders.is_empty() { Ok(Vec::new()) } else { mount_needed(tx).await }
+        let team_id = Place::find(&**tx, &self.environment_id).await?.project.team_id;
+        let source = self.source.iter().flat_map(|source| source.needs(None, &team_id));
+        let mut needs: Vec<_> = source.collect();
+        if !self.stack.server_folders.is_empty() {
+            needs.extend(mount_needed(tx).await?);
+        }
+        Ok(needs)
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -310,12 +316,17 @@ impl Action for ChangeCompose {
     }
 
     async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
-        let service = compose(tx, &self.id, false).await?.service;
-        // Whoever changes what runs with the server's folders has these folders too.
-        if self.only_name() || self.settings(&service)?.server_folders.is_empty() {
-            return Ok(Vec::new());
+        let found = compose(tx, &self.id, false).await?;
+        let mut needs = Vec::new();
+        if let Some(source) = &self.source {
+            let now = SourceSpec::find(&**tx, &self.id).await?;
+            needs.extend(source.needs(now.as_ref(), &found.place.project.team_id));
         }
-        mount_needed(tx).await
+        // Whoever changes what runs with the server's folders has these folders too.
+        if !self.only_name() && !self.settings(&found.service)?.server_folders.is_empty() {
+            needs.extend(mount_needed(tx).await?);
+        }
+        Ok(needs)
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -386,9 +397,12 @@ impl Action for ChangeCompose {
             settings.seal(cx, &self.id, &content)?;
         }
         if !self.only_name() {
-            // Empty for a file from Git, which the next deploy counts.
+            // A file from Git is not known here. The next deploy counts it.
             let content = settings.open(cx, &self.id)?;
             settings.count_text(content.compose.expose(), &|_| None);
+            if let Some(live) = live_settings(tx, &found.service).await? {
+                settings.count_at_least(&live);
+            }
         }
         let grows = limits::grows(&found.service.settings.0, &settings.to_json());
         let mut row = found.service.clone().into_active_model();
@@ -534,22 +548,46 @@ fn describe(found: &Found) -> Value {
     json!({ "name": found.service.name, "in_bin": found.service.deleted_at.is_some() })
 }
 
+async fn live_settings(tx: &WriteTx, service: &services::Model) -> Result<Option<StackSettings>> {
+    let Some(id) = &service.live_deploy_id else { return Ok(None) };
+    let live = deploys::Entity::find_by_id(id).one(&**tx).await?;
+    live.map(|live| StackSettings::read(&live.settings.0)).transpose()
+}
+
 /// Writes down what a version may use, before it starts. Fails if a limit of the team, project,
-/// environment or service does not allow it.
+/// environment or service does not allow it. Until it is live, the one that runs counts too.
 pub async fn count_version(tx: &WriteTx, service_id: &str, version: &StackSettings) -> Result<()> {
     let service = Found::find_active(&**tx, service_id).await?.service;
-    let mut settings = service.settings.0.clone();
-    settings["total_memory_mb"] = json!(version.total_memory_mb);
-    settings["total_cpu_milli"] = json!(version.total_cpu_milli);
-    if settings == service.settings.0 {
-        return Ok(());
+    let mut version = version.clone();
+    if let Some(live) = live_settings(tx, &service).await? {
+        version.count_at_least(&live);
     }
-    let grows = limits::grows(&service.settings.0, &settings);
+    let old = service.settings.0.clone();
     let environment_id = service.environment_id.clone();
+    let new = save_totals(tx, service, &version).await?;
+    if limits::grows(&old, &new) {
+        limits::hold(tx, &environment_id, Some(service_id)).await?;
+    }
+    Ok(())
+}
+
+/// After a version went live: only this one counts now.
+pub async fn count_live(tx: &WriteTx, service_id: &str) -> Result<()> {
+    let service = Found::find(&**tx, service_id).await?.service;
+    if let Some(live) = live_settings(tx, &service).await? {
+        save_totals(tx, service, &live).await?;
+    }
+    Ok(())
+}
+
+async fn save_totals(tx: &WriteTx, service: services::Model, of: &StackSettings) -> Result<Value> {
+    let mut settings = service.settings.0.clone();
+    settings["total_memory_mb"] = json!(of.total_memory_mb);
+    settings["total_cpu_milli"] = json!(of.total_cpu_milli);
     let mut row = service.into_active_model();
-    row.settings = Set(Json(settings));
+    row.settings = Set(Json(settings.clone()));
     row.update(&**tx).await?;
-    if grows { limits::hold(tx, &environment_id, Some(service_id)).await } else { Ok(()) }
+    Ok(settings)
 }
 
 /// Checks and saves a version of a one-click service, and returns its ID: a deploy that nobody

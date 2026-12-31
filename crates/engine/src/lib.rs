@@ -6,6 +6,7 @@ pub mod compose;
 pub mod crons;
 pub mod databases;
 pub mod deploy;
+pub mod doctor;
 mod engine;
 pub mod git;
 pub mod hide;

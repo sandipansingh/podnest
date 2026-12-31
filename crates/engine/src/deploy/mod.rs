@@ -10,12 +10,16 @@ mod rollback;
 mod sleep;
 pub(crate) mod source;
 pub(crate) mod switch;
+mod upload;
 
 use std::collections::BTreeMap;
 
-use podnest_actions::areas::{
-    deploys::{DeployEnv, RUNNING, open_env},
-    services::{AppSettings, BuildMethod, Found, SourceSpec},
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::{
+        deploys::{DeployEnv, RUNNING, open_env},
+        services::{AppSettings, BuildMethod, Found, SourceSpec},
+    },
 };
 use podnest_core::{ContainerSpec, Error, Result, Secret};
 use podnest_db::{
@@ -32,9 +36,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Engine,
-    build::{BuildRequest, Method},
+    build::{BuildRequest, Commit, Method},
     engine::BUILDS,
-    host::Host,
     network, patches, repo_settings,
     work::Handler,
 };
@@ -45,6 +48,7 @@ pub use rollback::rollback;
 pub(crate) use sleep::GRACE_MS;
 pub use sleep::sleep_later;
 pub use switch::switch_to;
+pub use upload::remove_old as remove_old_uploads;
 
 /// The label with a deploy's ID on its container.
 pub const DEPLOY: &str = "dev.podnest.deploy";
@@ -124,7 +128,7 @@ async fn steps(
         let commit = row.commit_sha.as_deref();
         until(stop, source::take(&*host, &source, commit, &image)).await?
     } else {
-        build(engine, &*host, found, &row, source, &mut settings, env, log, stop).await?
+        build(engine, found, &row, source, &mut settings, env, log, stop).await?
     };
 
     let own = env.get("PORT").and_then(|value| value.value.expose().parse().ok());
@@ -159,7 +163,6 @@ async fn steps(
 #[allow(clippy::too_many_arguments)]
 async fn build(
     engine: &Engine,
-    host: &dyn Host,
     found: &Found,
     row: &deploys::Model,
     source: SourceSpec,
@@ -172,10 +175,22 @@ async fn build(
     let folder = engine.config.data_dir.join(BUILDS);
     tokio::fs::create_dir_all(&folder).await?;
     let code = tempfile::tempdir_in(&folder)?;
-    log.say("Getting the source code").await;
-    let known = ran_before(engine, row).await?;
-    let get = source::get(engine, found, &source, row.commit_sha.as_deref(), known, code.path());
-    let commit = until(stop, get).await?;
+    // A person may have changed the source since then, but these files were sent for this deploy.
+    let commit = if source.kind == SourceKind::Upload || upload::has_own(engine, row) {
+        if row.commit_sha.is_some() {
+            return Err(Error::invalid("commit_sha", "This app gets files, not commits."));
+        }
+        log.say("Unpacking the files").await;
+        // They are unpacked on Podnest's own server, wherever the app runs.
+        engine.host(LOCAL_SERVER).await?.disk().await?.check_room_for_build()?;
+        Commit { message: upload::get(engine, row, code.path()).await?, ..Default::default() }
+    } else {
+        log.say("Getting the source code").await;
+        let known = ran_before(engine, row).await?;
+        let commit = row.commit_sha.as_deref();
+        let get = source::get(engine, found, &source, commit, known, code.path());
+        until(stop, get).await?
+    };
     let mut change = row.clone().into_active_model();
     if row.commit_message.is_none() {
         change.commit_message = Set(Some(commit.message));
@@ -183,7 +198,9 @@ async fn build(
     if !commit.branch.is_empty() {
         change.branch = Set(Some(commit.branch));
     }
-    change.commit_sha = Set(Some(commit.id));
+    if !commit.id.is_empty() {
+        change.commit_sha = Set(Some(commit.id));
+    }
     advance(engine, &row.id, DeployState::Building, change).await?;
 
     if let Some(patch) = &settings.patch {
@@ -207,7 +224,8 @@ async fn build(
         image: image_name(row),
         memory_mb: build_memory_mb(),
     };
-    let built = engine.builder.build(host, &request, log.sender(), stop.clone()).await?;
+    let host = engine.host(&found.service.server_id).await?;
+    let built = engine.builder.build(&*host, &request, log.sender(), stop.clone()).await?;
     Ok(built.port)
 }
 
