@@ -3,9 +3,8 @@ use std::io::Write as _;
 use flate2::{Compression, write::GzEncoder};
 use tar::{Builder, EntryType, Header};
 
-use crate::host::{Host, LocalHost};
-
 use super::{image::rewritten, quote};
+use crate::host::{Host, LocalHost};
 
 const NAME: &str = "podnest-app/svc_1:dep_1";
 
@@ -113,7 +112,8 @@ async fn docker_uses_only_our_name() {
     })
     .to_string();
     let mut named = part("manifest.v1+json", &image);
-    named["annotations"] = serde_json::json!({ "io.containerd.image.name": theirs });
+    named["annotations"] =
+        serde_json::json!({ "io.containerd.image.name": format!("docker.io/{theirs}") });
     let index = serde_json::json!({ "schemaVersion": 2, "manifests": [named] }).to_string();
     let (layout, layout_text) = ("oci-layout", r#"{"imageLayoutVersion":"1.0.0"}"#);
     let list = serde_json::json!([{
