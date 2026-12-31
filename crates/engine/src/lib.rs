@@ -13,6 +13,7 @@ pub mod saml;
 pub mod servers;
 pub mod sites;
 pub mod start;
+pub mod templates;
 pub mod tunnel;
 pub mod work;
 
