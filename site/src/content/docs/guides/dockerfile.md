@@ -20,4 +20,5 @@ COPY index.html /usr/share/nginx/html/index.html
 3. Deploy.
 
 Your app must listen on `0.0.0.0` at the port in `PORT`. A Dockerfile may only name
-`docker/dockerfile` in its `# syntax` line, and private base images cannot be used yet.
+`docker/dockerfile` in its `# syntax` line. For a private base image, see
+[Private images](/docs/apps/private-images/#for-a-dockerfile).

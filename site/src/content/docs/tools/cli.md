@@ -48,5 +48,8 @@ forgets a key, and `use` switches between servers.
 | `podnest api` | Calls any route of the [API](/docs/tools/api/) |
 | `podnest mcp` | Serves an [AI app](/docs/tools/mcp/) |
 
+`env` and `dev` never get values from a [secret store](/docs/apps/secret-stores/). `dev` asks you to
+type them.
+
 Most commands use the app of the folder, or the one you name with `-s`. `podnest <command> --help`
 shows every option. A change that waits for a person's approval ends with exit code 3.
