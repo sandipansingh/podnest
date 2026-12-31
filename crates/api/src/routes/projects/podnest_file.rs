@@ -265,7 +265,8 @@ async fn write_kind(db: &DatabaseConnection, service: &services::Model) -> Resul
             let own = |(name, value): (&String, &Value)| {
                 let one = json!({ name.as_str(): value });
                 // Its connections belong to one team.
-                let fits = name != "base_images" && AppSettings::read(&one).is_ok();
+                let of_a_connection = ["base_images", "submodules"].contains(&name.as_str());
+                let fits = !of_a_connection && AppSettings::read(&one).is_ok();
                 fits.then(|| (name.clone(), value.clone()))
             };
             let settings: Value =

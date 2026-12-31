@@ -25,6 +25,9 @@ use super::gate::{self, Gate};
 /// A clone that takes longer than this hangs.
 const LONGEST_FETCH: Duration = Duration::from_secs(15 * 60);
 const LONGEST_LIST: Duration = Duration::from_secs(60);
+/// So that code which asks for more and more submodules ends.
+const MOST_SUBMODULES: usize = 200;
+const DEEPEST_SUBMODULE: usize = 10;
 
 /// The dates of packed files are between 1990 and 2024: some programs refuse older or future ones.
 const OLDEST: u64 = 631_152_000;
@@ -220,11 +223,18 @@ async fn empty(git: &Git<'_>) -> Result<(), GitFailure> {
 ///
 /// Submodules are fetched like a stranger would: without the token, without SSH keys, and never from
 /// a private network. Whoever can push to this repository, or open a pull request, chooses their
-/// addresses, and could otherwise read everything else that Podnest can.
+/// addresses, and could otherwise read everything else that Podnest can. Only `private`, the
+/// addresses that a person allowed, are fetched with the sign-in that each of them holds.
 ///
 /// `url` is `https://`, `http://`, `ssh://` or `user@host:path`, and may hold a token.
 /// `commit` is the full hash. Neither the token nor the address appears in an error.
-pub async fn fetch(url: &Secret, commit: &str, into: &Path, reach: Reach) -> Result<Commit> {
+pub async fn fetch(
+    url: &Secret,
+    commit: &str,
+    into: &Path,
+    reach: Reach,
+    private: &[Secret],
+) -> Result<Commit> {
     if !matches!(commit.len(), 40 | 64) || !commit.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(Error::invalid("commit", "The commit must be a full commit hash."));
     }
@@ -232,19 +242,8 @@ pub async fn fetch(url: &Secret, commit: &str, into: &Path, reach: Reach) -> Res
     let git = Git::new(&remote, into, reach).await?;
 
     let steps = async {
-        git.run(&["init", "-q"]).await?;
-        git.run(&["remote", "add", "origin", &remote.address]).await?;
-        git.run(&["fetch", "-q", "--depth=1", "--no-tags", "origin", commit])
-            .await
-            .map_err(|failure| failure.explain(Some(commit)))?;
-        git.run(&["checkout", "-q", "--detach", "FETCH_HEAD"]).await?;
-        if into.join(".gitmodules").exists() {
-            let public = remote.without_access();
-            let git = Git::new(&public, into, Reach::new(false)).await?;
-            git.run(&["submodule", "update", "-q", "--init", "--recursive", "--depth=1"])
-                .await
-                .map_err(|failure| failure.explain_submodule(reach.first_team))?;
-        }
+        get_commit(&git, commit).await?;
+        add_submodules(&remote, into, reach, private).await?;
         Ok::<_, Error>(git.run(&["log", "-1", "--format=%s"]).await?)
     };
     let message = tokio::time::timeout(LONGEST_FETCH, steps)
@@ -253,6 +252,130 @@ pub async fn fetch(url: &Secret, commit: &str, into: &Path, reach: Reach) -> Res
     // Builds do not need it, and it would end up in many images.
     tokio::fs::remove_dir_all(into.join(".git")).await?;
     Ok(Commit { id: commit.to_owned(), message, ..Default::default() })
+}
+
+/// Fills the empty folder of `git` with the files of one commit.
+async fn get_commit(git: &Git<'_>, commit: &str) -> Result<()> {
+    git.run(&["init", "-q", "--template="]).await?;
+    git.run(&["remote", "add", "origin", &git.remote.address]).await?;
+    git.run(&["fetch", "-q", "--depth=1", "--no-tags", "origin", commit])
+        .await
+        .map_err(|failure| failure.explain(Some(commit)))?;
+    git.run(&["checkout", "-q", "--detach", "FETCH_HEAD"]).await?;
+    Ok(())
+}
+
+/// Fetches the submodules of the code in `top`, and those inside them.
+///
+/// The code only decides which of the `private` addresses it means. Git never signs in at an address
+/// that comes from the code, so it does not matter if Podnest and Git read one differently.
+async fn add_submodules(
+    remote: &Remote,
+    top: &Path,
+    reach: Reach,
+    private: &[Secret],
+) -> Result<()> {
+    let private = private
+        .iter()
+        .map(|url| Remote::parse(url).map(Remote::exactly))
+        .collect::<Result<Vec<_>>>()?;
+    let public = remote.without_access();
+    let (mut folders, mut signed_in, mut count) = (vec![(top.to_owned(), 0)], vec![], 0);
+    while let Some((folder, depth)) = folders.pop() {
+        if !folder.join(".gitmodules").exists() {
+            continue;
+        }
+        let git = Git::new(&public, &folder, Reach::new(false)).await?;
+        for Submodule { path, commit, address } in submodules(&git, reach.first_team).await? {
+            count += 1;
+            if count > MOST_SUBMODULES || depth == DEEPEST_SUBMODULE {
+                return Err(Error::invalid(
+                    "source",
+                    format!(
+                        "The code has more than {MOST_SUBMODULES} submodules, or more than \
+                         {DEEPEST_SUBMODULE} inside each other."
+                    ),
+                ));
+            }
+            let wanted = private.iter().find(|remote| remote.is_at(&address));
+            let Some(wanted) = wanted else {
+                let args = ["--literal-pathspecs", "submodule", "update", "-q", "--init"];
+                let args = [&args[..], &["--depth=1", "--", &path]].concat();
+                git.run(&args).await.map_err(|failure| {
+                    failure
+                        .explain_submodule(&format!("the submodule \"{path}\""), reach.first_team)
+                })?;
+                // One that the code switched off has no files, and no `.gitmodules` either.
+                folders.push((folder.join(&path), depth + 1));
+                continue;
+            };
+            let place = empty_folder(&folder, &path)?;
+            let git = Git::new(wanted, &place, reach).await?;
+            get_commit(&git, &commit).await.map_err(|error| {
+                let why = error.public_message();
+                Error::invalid("source", format!("Could not get the submodule \"{path}\". {why}"))
+            })?;
+            signed_in.push(place.join(".git"));
+            folders.push((place, depth + 1));
+        }
+    }
+    // As for the code itself. Those of the others are in the `.git` folder above them.
+    for git in signed_in {
+        tokio::fs::remove_dir_all(git).await?;
+    }
+    Ok(())
+}
+
+struct Submodule {
+    path: String,
+    commit: String,
+    /// Without the "../" that it may start with.
+    address: String,
+}
+
+/// The submodules of the commit in the folder of `git`, but not those inside them.
+async fn submodules(git: &Git<'_>, first_team: bool) -> Result<Vec<Submodule>> {
+    // This only writes down the addresses, and works out those that start with "../".
+    git.run(&["submodule", "--quiet", "init"])
+        .await
+        .map_err(|failure| failure.explain_submodule("the submodules", first_team))?;
+    let args = ["config", "-z", "--blob", "HEAD:.gitmodules", "--get-regexp"];
+    let names = git.run(&[&args[..], &["^submodule\\..*\\.path$"]].concat()).await;
+    let names: HashMap<_, _> = names
+        .as_deref()
+        .unwrap_or_default()
+        .split('\0')
+        .filter_map(|line| line.split_once('\n'))
+        .filter_map(|(key, path)| {
+            Some((path, key.strip_prefix("submodule.")?.strip_suffix(".path")?))
+        })
+        .collect();
+    let mut all = vec![];
+    // Git allows no path here that leads out of the folder.
+    for line in git.run(&["ls-files", "-s", "-z"]).await?.split('\0') {
+        let Some((entry, path)) = line.split_once('\t') else { continue };
+        let Some(entry) = entry.strip_prefix("160000 ") else { continue };
+        let commit = entry.split(' ').next().unwrap_or_default().to_owned();
+        let address = match names.get(path) {
+            Some(name) => {
+                let key = format!("submodule.{name}.url");
+                git.run(&["config", "--local", "--get", &key]).await.unwrap_or_default()
+            }
+            None => String::new(),
+        };
+        all.push(Submodule { path: path.to_owned(), commit, address });
+    }
+    Ok(all)
+}
+
+/// The folder of a submodule. Git made it empty, and a link must not lead anywhere else.
+fn empty_folder(root: &Path, path: &str) -> Result<PathBuf> {
+    let place = folder(root, path)?;
+    if place != root.canonicalize()?.join(path) || std::fs::read_dir(&place)?.next().is_some() {
+        let message = format!("The folder of the submodule \"{path}\" cannot be used.");
+        return Err(Error::invalid("source", message));
+    }
+    Ok(place)
 }
 
 /// A Git address split into what may be seen and what may not.
@@ -324,10 +447,9 @@ impl Remote {
             }
             parsed.set_username("").map_err(|_| wrong())?;
             parsed.set_password(None).map_err(|_| wrong())?;
-            // Only for this host, so that another one never gets it.
+            // Only for this repository, so that nothing else at its host ever gets it.
             remote.config = Secret::from(format!(
-                "[http \"{}/\"]\n\textraHeader = Authorization: Basic {header}\n",
-                parsed.origin().ascii_serialization()
+                "[http \"{parsed}\"]\n\textraHeader = Authorization: Basic {header}\n",
             ));
         } else if let Some(password) = parsed.password() {
             remote.hidden.push(password.to_owned());
@@ -336,6 +458,44 @@ impl Remote {
         remote.hidden.push(remote.address.clone());
         remote.hidden.retain(|secret| !secret.is_empty());
         Ok(remote)
+    }
+
+    /// It never follows the host to another repository.
+    fn exactly(self) -> Self {
+        let config = format!("[http]\n\tfollowRedirects = false\n{}", self.config.expose());
+        Self { config: config.into(), ..self }
+    }
+
+    /// Whether another address means the same repository, maybe over SSH.
+    fn is_at(&self, address: &str) -> bool {
+        fn name(path: &str) -> String {
+            // Most hosts do not tell capital letters apart. Podnest fetches its own address anyway.
+            let path = path.trim_matches('/').to_lowercase();
+            path.strip_suffix(".git").unwrap_or(&path).to_owned()
+        }
+        let Ok(own) = Url::parse(&self.address) else { return false };
+        let same = |host: Option<&str>, path: &str| {
+            let host = host.filter(|host| !host.is_empty());
+            host.map(str::to_lowercase) == own.host_str().map(str::to_lowercase)
+                && !name(path).is_empty()
+                && name(path) == name(own.path())
+        };
+        match Url::parse(address) {
+            Ok(url) if url.query().is_some() || url.fragment().is_some() => false,
+            Ok(url) => match url.scheme() {
+                "https" | "http" => {
+                    url.port_or_known_default() == own.port_or_known_default()
+                        && same(url.host_str(), url.path())
+                }
+                // The port is that of the SSH server.
+                "ssh" => same(url.host_str(), url.path()),
+                _ => false,
+            },
+            // user@host:path
+            Err(_) => address.split_once(':').is_some_and(|(host, path)| {
+                !host.contains('/') && same(host.rsplit('@').next(), &path.replace(' ', "%20"))
+            }),
+        }
     }
 
     fn without_access(&self) -> Self {
@@ -492,10 +652,11 @@ struct GitFailure {
 }
 
 impl GitFailure {
-    fn explain_submodule(self, may_quote: bool) -> Error {
-        let mut text = "Could not get a submodule. Submodules must be public and use https, \
-                        because Podnest's access is only for the repository itself."
-            .to_owned();
+    fn explain_submodule(self, what: &str, may_quote: bool) -> Error {
+        let mut text = format!(
+            "Could not get {what}. A submodule must be public and use https, or a person must name \
+             its repository in the app's settings, under private submodules."
+        );
         if let Some(Unreachable::Refused(_)) = self.problem {
             text += " This one is in a private network or on this server.";
         } else if let (true, Some(last)) = (may_quote, self.text.lines().last()) {

@@ -5,6 +5,7 @@ use podnest_db::{
     kinds::{DeployState, SourceKind, VolumeKind},
     sea_orm::{ActiveModelTrait, ColumnTrait, IntoActiveModel, QueryFilter, QueryOrder},
     testing::both,
+    values::Json,
 };
 
 use super::*;
@@ -740,6 +741,38 @@ async fn grant(shop: &Shop, actor: &Actor, staging: &str, permissions: &[&str]) 
         role_id: Set(id),
         project_id: Set(Some(shop.project.clone())),
         environment_id: Set(Some(shop.production.clone())),
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_copy_with_private_submodules_needs_the_right_to_use_their_connection() {
+    both(|db| async move {
+        let shop = Shop::new(db.clone()).await;
+        let staging = shop.staging().await;
+        let admin = &shop.team.admin;
+        grant(&shop, admin, &staging, &["services.*", "env_vars.*"]).await;
+        let app = shop.new_app(&shop.production, "Books").await;
+        let copy = || {
+            let mut copy = DuplicateService::new(&app, "mine");
+            copy.environment_id = Some(staging.clone());
+            copy
+        };
+        run(&shop.cx, admin, copy()).await.unwrap();
+        let named = json!([{ "repo": "acme/payroll", "connection_id": "con_code" }]);
+        let tx = db.begin_write().await.unwrap();
+        services::ActiveModel {
+            id: Set(app.clone()),
+            settings: Set(Json(json!({ "submodules": named }))),
+            ..Default::default()
+        }
+        .update(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(shop.refused(admin, copy()).await.0, "forbidden");
+        assert_eq!(shop.refused(admin, move_to(&app, &staging)).await.0, "forbidden");
+        shop.go(copy()).await;
     })
     .await;
 }

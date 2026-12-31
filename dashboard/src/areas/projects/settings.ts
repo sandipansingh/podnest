@@ -3,6 +3,7 @@ import type {
   BaseImage,
   BuildMethod,
   EditService,
+  PrivateSubmodule,
   Service,
   SourceSpec,
 } from '../../api/schema'
@@ -30,7 +31,11 @@ export function editOf(app: Service, form: Form): EditService | undefined {
   const source = app.source && sourceOf(app.source, form)
   if (source && !same(source, app.source)) edit.source = source
   const old = app.settings as Partial<AppSettings>
-  const saved: Record<string, unknown> = { ...old, base_images: inOrder(old.base_images ?? []) }
+  const saved: Record<string, unknown> = {
+    ...old,
+    base_images: inOrder(old.base_images ?? []),
+    submodules: byRepo(old.submodules ?? []),
+  }
   const changed = Object.entries(settingsOf(form)).filter(([name, value]) => {
     // A switch that is off is not in the form, and off is the default.
     return !same(value, saved[name] || null)
@@ -40,16 +45,18 @@ export function editOf(app: Service, form: Form): EditService | undefined {
 }
 
 /**
- * Empty fields are `null`, which means the default. Without their fields, private base images are
- * left out, because naming them would delete the saved ones. The Docker options have a form of their
- * own.
+ * Empty fields are `null`, which means the default. Without their fields, private base images and
+ * submodules are left out, because naming them would delete the saved ones. The Docker options have
+ * a form of their own.
  */
 export function settingsOf(form: Form) {
   const number = (text?: string) => (text ? Number(text) : null)
   const cores = number(form.cpu_milli)
   const base_images = baseImagesOf(form)
+  const submodules = submodulesOf(form)
   return {
     ...(base_images && { base_images }),
+    ...(submodules && { submodules }),
     build: buildOf(form),
     build_on: form.build_on === 'github' ? 'github' : 'server',
     install_command: form.install_command || null,
@@ -66,19 +73,35 @@ export function settingsOf(form: Form) {
     undo_on_errors: form.undo_on_errors ? true : null,
     // People think in cores, the API in thousandths of one.
     cpu_milli: cores === null ? null : Math.round(cores * 1000),
-  } satisfies { [name in keyof Omit<AppSettings, 'base_images' | 'docker'>]: unknown }
+  } satisfies { [name in keyof Omit<AppSettings, 'base_images' | 'submodules' | 'docker'>]: unknown }
 }
 
 /** Each connection has its own field, with one image on each line. */
 export const BASE_IMAGES = 'base_images:'
 
 export function baseImagesOf(form: Form): BaseImage[] | undefined {
-  const fields = Object.entries(form).filter(([name]) => name.startsWith(BASE_IMAGES))
+  const images = linesOfEach(form, BASE_IMAGES)
+  return images && inOrder(images.map(([connection_id, image]) => ({ image, connection_id })))
+}
+
+/** Each connection has its own field, with one repository on each line. */
+export const SUBMODULES = 'submodules:'
+
+function submodulesOf(form: Form): PrivateSubmodule[] | undefined {
+  const repos = linesOfEach(form, SUBMODULES)
+  return repos && byRepo(repos.map(([connection_id, repo]) => ({ repo, connection_id })))
+}
+
+const byRepo = (all: PrivateSubmodule[]) =>
+  all.toSorted((a, b) => (a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : 0))
+
+/** The lines in the fields of all connections, each with its connection. */
+function linesOfEach(form: Form, prefix: string): [string, string][] | undefined {
+  const fields = Object.entries(form).filter(([name]) => name.startsWith(prefix))
   if (fields.length === 0) return undefined
-  const images = fields.flatMap(([name, text = '']) =>
-    linesOf(text).map((image) => ({ image, connection_id: name.slice(BASE_IMAGES.length) })),
+  return fields.flatMap(([name, text = '']) =>
+    linesOf(text).map((line): [string, string] => [name.slice(prefix.length), line]),
   )
-  return inOrder(images)
 }
 
 export const inOrder = (images: BaseImage[]) =>

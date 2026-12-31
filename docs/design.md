@@ -234,7 +234,10 @@ are styled.
 1. **Push.** GitHub calls the webhook. The signature is verified, repeat deliveries are
    ignored, and a deploy is created for the exact commit. Only pushes to the production
    branch deploy in stage 1. GitHub does not resend missed webhooks, so on start Podnest also checks each production branch and deploys any commit it missed.
-   Podnest's access is only for the repository itself, so Git submodules must be public.
+   Podnest's access is only for the repository itself, because whoever can push writes the addresses
+   of its Git submodules. So they must be public, or a person who may use the connection names their
+   repositories in the app's settings. Podnest signs in only at the address of a named one, which
+   comes from the Git host. The code of forks never gets one.
    A service can follow tags instead, such as `v*`. Then the highest version deploys, and not the
    tag that was pushed last, so a fix for an old version does not replace a newer one. With a
    branch as well, only tags on that branch count. A service can also watch some folders. Then a

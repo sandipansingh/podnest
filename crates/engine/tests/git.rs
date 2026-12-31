@@ -283,40 +283,73 @@ fn one_push_to_several_branches_deploys_all_of_them() {
     });
 }
 
+/// A second private repository at the same host, and a submodule of the shop that leads there.
+fn payroll(shop: &Shop) -> String {
+    let private = shop.app.folder.parent().unwrap().join("payroll");
+    fs::create_dir(&private).unwrap();
+    fs::write(private.join("index.html"), "from the submodule").unwrap();
+    for args in [&["init", "-q", "-b", "main"][..], &["add", "-A"], &["commit", "-qm", "x"]] {
+        git(&private, args);
+    }
+    git(&private, &["rev-parse", "HEAD"])
+}
+
+async fn deploy_with(shop: &Shop<'_>, submodule: &str, url: &str) -> deploys::Model {
+    let modules = format!("[submodule \"p\"]\n\tpath = www/p\n\turl = {url}\n");
+    let index = ("www/index.html", "one");
+    shop.app.push(&[("Dockerfile", world::SITE), index, (".gitmodules", &modules)]);
+    let link = format!("160000,{submodule},www/p");
+    git(&shop.app.folder, &["update-index", "--add", "--cacheinfo", &link]);
+    git(&shop.app.folder, &["commit", "-qm", "a submodule"]);
+    shop.pushed(&git(&shop.app.folder, &["rev-parse", "HEAD"])).await;
+    shop.deploys().await.pop().unwrap()
+}
+
 #[test]
 fn a_submodule_never_gets_the_token() {
     run(async {
         let world = World::new().await;
         let shop = Shop::new(&world, "gitlab").await;
-        let private = shop.app.folder.parent().unwrap().join("payroll");
-        fs::create_dir(&private).unwrap();
-        fs::write(private.join("index.html"), "from the submodule").unwrap();
-        for args in [&["init", "-q", "-b", "main"][..], &["add", "-A"], &["commit", "-qm", "x"]] {
-            git(&private, args);
-        }
-        let commit = git(&private, &["rev-parse", "HEAD"]);
-        let link = format!("160000,{commit},www/p");
-        let deploy_with = async |url: String| {
-            let modules = format!("[submodule \"p\"]\n\tpath = www/p\n\turl = {url}\n");
-            let index = ("www/index.html", "one");
-            shop.app.push(&[("Dockerfile", world::SITE), index, (".gitmodules", &modules)]);
-            git(&shop.app.folder, &["update-index", "--add", "--cacheinfo", &link]);
-            git(&shop.app.folder, &["commit", "-qm", "a submodule"]);
-            shop.pushed(&git(&shop.app.folder, &["rev-parse", "HEAD"])).await;
-            shop.deploys().await.pop().unwrap()
-        };
+        let commit = payroll(&shop);
         let address = &shop.host.address;
         // The second one could use a key of the server.
         for url in [format!("{address}/acme/payroll.git"), "ssh://git@127.0.0.1/payroll".into()] {
-            let deploy = deploy_with(url.clone()).await;
+            let deploy = deploy_with(&shop, &commit, &url).await;
             let reason = deploy.reason.unwrap_or_default();
             assert_eq!(deploy.state, DeployState::Failed, "{url}");
             assert!(reason.contains("submodule") && reason.contains("public"), "{reason}");
             assert!(!reason.contains(TOKEN), "{reason}");
         }
-        let deploy = deploy_with(format!("{address}/public/payroll.git")).await;
+        let deploy = deploy_with(&shop, &commit, &format!("{address}/public/payroll.git")).await;
         assert_eq!(deploy.state, DeployState::Ready, "{:?}", deploy.reason);
         shop.shows("/p/", "from the submodule").await;
+    });
+}
+
+#[test]
+fn a_private_submodule_that_a_person_named_is_deployed() {
+    run(async {
+        for provider in ["azure_devops", "bitbucket", "forgejo", "gitea", "github", "gitlab"] {
+            let world = World::new().await;
+            let shop = Shop::new(&world, provider).await;
+            let commit = payroll(&shop);
+            let folder = if provider == "azure_devops" { "acme/_git" } else { "acme" };
+            let url = format!("{}/{folder}/payroll", shop.host.address);
+            let named = |repo: &str| json!([{ "repo": repo, "connection_id": shop.connection }]);
+
+            shop.app.set("submodules", named("acme/other")).await;
+            let deploy = deploy_with(&shop, &commit, &url).await;
+            assert_eq!(deploy.state, DeployState::Failed, "{provider}");
+
+            shop.app.set("submodules", named("acme/payroll")).await;
+            // GitHub has no sign-in for it, so the server builds the app.
+            shop.app.set("build_on", json!("github")).await;
+            let deploy = deploy_with(&shop, &commit, &url).await;
+            let log = world.log(&deploy.id).await.join("\n");
+            assert_eq!(deploy.state, DeployState::Ready, "{provider}: {:?}", deploy.reason);
+            assert!(log.contains("private submodules") && !log.contains(TOKEN), "{log}");
+            shop.shows("/p/", "from the submodule").await;
+        }
     });
 }
 

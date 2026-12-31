@@ -181,6 +181,25 @@ test('a connection is not kept for a repo of another host', () => {
   })
 })
 
+test('private submodules are named for each connection, one on each line', () => {
+  // Without the fields, such as while the connections load, what is saved stays.
+  const submodules = [
+    { repo: 'acme/a', connection_id: 'con_2' },
+    { repo: 'acme/b', connection_id: 'con_3' },
+  ]
+  const saved = {
+    ...app,
+    settings: { ...(app.settings as object), submodules: [...submodules].reverse() },
+  }
+  expect(editOf(saved, form)).toBeUndefined()
+  const written = { ...form, 'submodules:con_2': ' acme/a\n\n', 'submodules:con_3': 'acme/b' }
+  expect(editOf(app, written)).toEqual({ settings: { submodules } })
+  expect(editOf(saved, written)).toBeUndefined()
+  expect(editOf(saved, { ...written, 'submodules:con_3': '' })).toEqual({
+    settings: { submodules: [submodules[0]] },
+  })
+})
+
 test('an image has no branch or folder', () => {
   const image = { ...app, source: { kind: 'image' as const, repo: 'nginx:1', root_dir: '' } }
   const { branch: _, root_dir: __, ...short } = form

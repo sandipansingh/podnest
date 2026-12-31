@@ -1285,6 +1285,7 @@ struct GitServer {
     /// The folder that the server's `repo.git` is made from.
     work: PathBuf,
     connections: Arc<AtomicUsize>,
+    signed_in: Arc<Mutex<Vec<String>>>,
 }
 
 const TOKEN: &str = "ghs_hunter2";
@@ -1306,22 +1307,24 @@ impl GitServer {
             git(&["commit", "-q", "-m", version]);
             commits.push(git(&["rev-parse", "HEAD"]));
         }
-        for name in ["../repo.git", "../public.git"] {
+        for name in ["repo", "public", "lib", "lib-secret", "secret"] {
+            let name = &format!("../{name}.git");
             git(&["clone", "-q", "--bare", ".", name]);
         }
 
         let connections = Arc::new(AtomicUsize::new(0));
-        let count = connections.clone();
+        let signed_in = Arc::new(Mutex::new(Vec::new()));
+        let (count, seen) = (connections.clone(), signed_in.clone());
         let root = dir.path().to_owned();
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 count.fetch_add(1, Ordering::Relaxed);
-                tokio::spawn(answer_git(stream, root.clone()));
+                tokio::spawn(answer_git(stream, root.clone(), seen.clone()));
             }
         });
         let latest = commits.pop().unwrap();
         let first = commits.pop().unwrap();
-        Self { _dir: dir, address, first, latest, work, connections }
+        Self { _dir: dir, address, first, latest, work, connections, signed_in }
     }
 
     /// A new commit that has the first one as a submodule at this address.
@@ -1336,8 +1339,34 @@ impl GitServer {
         git_in(&self.work, &["rev-parse", "HEAD"])
     }
 
+    /// A new commit in the repository `to`, with these submodules: path, address and commit.
+    fn with_submodules(&self, to: &str, modules: &[(&str, &str, &str)]) -> String {
+        git_in(&self.work, &["read-tree", &self.first]);
+        let mut text = String::new();
+        for (path, url, commit) in modules {
+            text += &format!("[submodule \"{path}\"]\n\tpath = {path}\n\turl = {url}\n");
+            let link = format!("160000,{commit},{path}");
+            git_in(&self.work, &["update-index", "--add", "--cacheinfo", &link]);
+        }
+        fs::write(self.work.join(".gitmodules"), text).unwrap();
+        git_in(&self.work, &["add", ".gitmodules"]);
+        git_in(&self.work, &["commit", "-q", "-m", "submodules"]);
+        let to = format!("../{to}.git");
+        git_in(&self.work, &["push", "-q", "-f", &to, "HEAD:refs/heads/submodules"]);
+        git_in(&self.work, &["rev-parse", "HEAD"])
+    }
+
     fn url(&self, token: &str) -> Secret {
-        format!("http://x-access-token:{token}@{}/repo.git", self.address).into()
+        self.url_of("repo", token)
+    }
+
+    fn url_of(&self, name: &str, token: &str) -> Secret {
+        format!("http://x-access-token:{token}@{}/{name}.git", self.address).into()
+    }
+
+    /// The repositories that were asked for with a sign-in since the last call.
+    fn signed_in(&self) -> BTreeSet<String> {
+        std::mem::take(&mut *self.signed_in.lock().unwrap()).into_iter().collect()
     }
 }
 
@@ -1353,7 +1382,11 @@ fn git_in(folder: &Path, args: &[&str]) -> String {
 }
 
 /// One request, handed to the program that Git itself ships for this.
-async fn answer_git(stream: TcpStream, root: PathBuf) -> std::io::Result<()> {
+async fn answer_git(
+    stream: TcpStream,
+    root: PathBuf,
+    signed_in: Arc<Mutex<Vec<String>>>,
+) -> std::io::Result<()> {
     let mut stream = BufReader::new(stream);
     let mut line = String::new();
     stream.read_line(&mut line).await?;
@@ -1370,6 +1403,17 @@ async fn answer_git(stream: TcpStream, root: PathBuf) -> std::io::Result<()> {
     let mut body = vec![0; header("content-length").parse().unwrap_or(0)];
     stream.read_exact(&mut body).await?;
 
+    if !header("authorization").is_empty() {
+        let name = target.split('/').nth(1).unwrap_or_default();
+        signed_in.lock().unwrap().push(name.to_owned());
+    }
+    if let Some(rest) = target.strip_prefix("/moved.git/") {
+        let answer = format!(
+            "HTTP/1.1 302 Moved\r\nLocation: /secret.git/{rest}\r\nContent-Length: 0\r\n\
+             Connection: close\r\n\r\n"
+        );
+        return stream.write_all(answer.as_bytes()).await;
+    }
     let expected = BASE64_STANDARD.encode(format!("x-access-token:{TOKEN}"));
     let allowed = if target.starts_with("/public.git/") {
         header("authorization").is_empty()
@@ -1417,7 +1461,7 @@ fn fetches_a_commit_without_keeping_the_token() {
         let server = GitServer::start().await;
         for (commit, version) in [(&server.latest, "two"), (&server.first, "one")] {
             let dir = tempfile::tempdir().unwrap();
-            fetch(&server.url(TOKEN), commit, dir.path(), Reach::new(true)).await.unwrap();
+            fetch(&server.url(TOKEN), commit, dir.path(), Reach::new(true), &[]).await.unwrap();
             assert_eq!(fs::read_to_string(dir.path().join("version")).unwrap(), version);
             // Only the app's files are left, so there is no place for the token.
             assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
@@ -1432,7 +1476,7 @@ fn a_missing_commit_says_so() {
         let dir = tempfile::tempdir().unwrap();
         let missing = "0123456789012345678901234567890123456789";
         let (error, all) =
-            refused(fetch(&server.url(TOKEN), missing, dir.path(), Reach::new(true)).await);
+            refused(fetch(&server.url(TOKEN), missing, dir.path(), Reach::new(true), &[]).await);
         assert!(error.public_message().contains("0123456"), "{all}");
         assert!(!all.contains(TOKEN) && !all.contains(&server.address), "{all}");
     });
@@ -1444,7 +1488,8 @@ fn a_refused_token_says_so() {
         let server = GitServer::start().await;
         let dir = tempfile::tempdir().unwrap();
         let result =
-            fetch(&server.url("ghs_wrong"), &server.latest, dir.path(), Reach::new(true)).await;
+            fetch(&server.url("ghs_wrong"), &server.latest, dir.path(), Reach::new(true), &[])
+                .await;
         let (error, all) = refused(result);
         assert!(error.public_message().contains("access"), "{all}");
         assert!(!all.contains("ghs_wrong"), "{all}");
@@ -1466,14 +1511,15 @@ fn only_real_git_addresses_and_commits_are_fetched() {
             "-x@host:repo",
         ];
         for address in addresses {
-            let error =
-                fetch(&address.into(), commit, dir.path(), Reach::new(true)).await.unwrap_err();
+            let error = fetch(&address.into(), commit, dir.path(), Reach::new(true), &[])
+                .await
+                .unwrap_err();
             assert_eq!(error.code(), "invalid", "{address}");
         }
         for commit in ["--upload-pack=id", "main", ""] {
             let url = "https://example.com/a.git".into();
             assert_eq!(
-                fetch(&url, commit, dir.path(), Reach::new(true)).await.unwrap_err().code(),
+                fetch(&url, commit, dir.path(), Reach::new(true), &[]).await.unwrap_err().code(),
                 "invalid"
             );
         }
@@ -1507,7 +1553,7 @@ fn a_typed_address_never_leads_into_the_servers_own_network() {
             for (error, all) in [
                 refused(newest(&url, None, reach).await),
                 refused(is_on(&url, None, commit, reach).await),
-                refused(fetch(&url, commit, dir.path(), reach).await),
+                refused(fetch(&url, commit, dir.path(), reach, &[]).await),
             ] {
                 assert_eq!(error.code(), "invalid");
                 assert!(error.public_message().contains(because), "{}: {all}", url.expose());
@@ -1560,7 +1606,7 @@ fn only_a_public_submodule_is_fetched() {
         let (address, port) = (&server.address, server.address.rsplit(':').next().unwrap());
         let get = async |url: String| {
             let (commit, dir) = (server.with_submodule(&url), tempfile::tempdir().unwrap());
-            let got = fetch(&server.url(TOKEN), &commit, dir.path(), Reach::new(true)).await;
+            let got = fetch(&server.url(TOKEN), &commit, dir.path(), Reach::new(true), &[]).await;
             (got, dir)
         };
         // This server answers only without a token here.
@@ -1581,6 +1627,112 @@ fn only_a_public_submodule_is_fetched() {
             assert!(!all.contains(TOKEN), "{url}: {all}");
         }
     });
+}
+
+/// A person names the repositories. The code only says which of them it wants.
+#[test]
+fn a_named_private_submodule_is_fetched_however_its_address_is_written() {
+    run(async {
+        let server = GitServer::start().await;
+        let (address, first) = (&server.address, &*server.first);
+        let named = [server.url_of("lib", TOKEN)];
+        for url in [
+            format!("http://{address}/lib.git"),
+            format!("http://{address}/lib/"),
+            format!("http://someone@{address}/LIB.git"),
+            "../lib.git".into(),
+            "git@127.0.0.1:lib.git".into(),
+            "ssh://git@127.0.0.1:2222/lib.git".into(),
+        ] {
+            let modules = [("libs/a", &*url, first), ("public", "../public.git", first)];
+            let commit = server.with_submodules("repo", &modules);
+            let dir = tempfile::tempdir().unwrap();
+            let got =
+                fetch(&server.url(TOKEN), &commit, dir.path(), Reach::new(true), &named).await;
+            got.unwrap_or_else(|error| panic!("{url}: {error}"));
+            for path in ["libs/a", "public"] {
+                let version = fs::read_to_string(dir.path().join(path).join("version")).unwrap();
+                assert_eq!(version, "one", "{url}: {path}");
+            }
+            // It would hold the address and the history.
+            assert!(!dir.path().join("libs/a/.git").exists(), "{url}");
+            assert_eq!(server.signed_in(), set(&["repo.git", "lib.git"]), "{url}");
+        }
+    });
+}
+
+#[test]
+fn a_private_submodule_that_nobody_named_never_gets_the_sign_in() {
+    run(async {
+        let server = GitServer::start().await;
+        let (address, first) = (&server.address, &*server.first);
+        let get = async |modules: &[(&str, &str, &str)], names: &[&str]| {
+            let commit = server.with_submodules("repo", modules);
+            let named: Vec<_> = names.iter().map(|name| server.url_of(name, TOKEN)).collect();
+            let dir = tempfile::tempdir().unwrap();
+            let got =
+                fetch(&server.url(TOKEN), &commit, dir.path(), Reach::new(true), &named).await;
+            (got, dir)
+        };
+        for url in [
+            format!("http://{address}/secret.git"),
+            format!("http://{address}/lib-secret.git"),
+            format!("http://{address}/lib.git/../secret.git"),
+            format!("http://{address}/lib.git/%2e%2e/secret.git"),
+            format!("http://{address}/secret.git?/lib.git"),
+            format!("http://{address}/secret.git#/lib.git"),
+            "git@127.0.0.1:secret.git".into(),
+        ] {
+            let modules = [("lib", "../lib.git", first), ("x", &*url, first)];
+            let (_, all) = refused(get(&modules, &["lib"]).await.0);
+            assert!(all.contains("\"x\"") && all.contains("must be public"), "{url}: {all}");
+            assert!(!all.contains(TOKEN), "{url}: {all}");
+            assert!(server.signed_in().is_subset(&set(&["repo.git", "lib.git"])), "{url}");
+        }
+
+        // Two names for one place, so that Podnest and Git could mean different ones.
+        let double = format!(
+            "[submodule \"a\"]\n\tpath = x\n\turl = ../secret.git\n\
+             [submodule \"b\"]\n\tpath = x\n\turl = ../lib.git\n"
+        );
+        server.with_submodules("repo", &[("x", "../lib.git", first)]);
+        fs::write(server.work.join(".gitmodules"), double).unwrap();
+        git_in(&server.work, &["commit", "-qam", "two names"]);
+        git_in(&server.work, &["push", "-qf", "../repo.git", "HEAD:refs/heads/submodules"]);
+        let commit = git_in(&server.work, &["rev-parse", "HEAD"]);
+        let (dir, named) = (tempfile::tempdir().unwrap(), [server.url_of("lib", TOKEN)]);
+        let _ = fetch(&server.url(TOKEN), &commit, dir.path(), Reach::new(true), &named).await;
+        assert!(server.signed_in().is_subset(&set(&["repo.git", "lib.git"])));
+
+        // A submodule inside the named one is asked about by its own name.
+        let inner = server.with_submodules("lib", &[("in", "../secret.git", first)]);
+        let modules = [("lib", "../lib.git", &*inner)];
+        let (_, all) = refused(get(&modules, &["lib"]).await.0);
+        assert!(all.contains("\"in\"") && all.contains("must be public"), "{all}");
+        assert!(!server.signed_in().contains("secret.git"));
+        let (got, dir) = get(&modules, &["lib", "secret"]).await;
+        got.unwrap();
+        assert_eq!(fs::read_to_string(dir.path().join("lib/in/version")).unwrap(), "one");
+        assert!(!dir.path().join("lib/.git").exists() && !dir.path().join("lib/in/.git").exists());
+
+        // Code that asks for ever more ends.
+        let mut deep = first.to_owned();
+        for _ in 0..11 {
+            deep = server.with_submodules("lib", &[("in", "../lib.git", &*deep)]);
+        }
+        let (_, all) = refused(get(&[("lib", "../lib.git", &*deep)], &["lib"]).await.0);
+        assert!(all.contains("more than 10 inside each other"), "{all}");
+
+        // Nor does the host lead the sign-in somewhere else.
+        server.signed_in();
+        let (_, all) = refused(get(&[("m", "../moved.git", first)], &["moved"]).await.0);
+        assert!(all.contains("\"m\"") && !all.contains(TOKEN), "{all}");
+        assert_eq!(server.signed_in(), set(&["repo.git", "moved.git"]));
+    });
+}
+
+fn set(names: &[&str]) -> BTreeSet<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
 }
 
 #[test]
