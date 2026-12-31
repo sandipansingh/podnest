@@ -27,8 +27,8 @@ use podnest_actions::{
 };
 use podnest_core::new_id;
 use podnest_db::{
-    entities::{connections, deploys, domains, jobs, services, settings},
-    kinds::{ConnectionKind, DeployState, ServiceKind, SourceKind},
+    entities::{deploys, domains, jobs, services, settings},
+    kinds::{DeployState, ServiceKind, SourceKind},
     queue::{JobKind, NewJob, enqueue},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
@@ -934,28 +934,6 @@ fn a_registry_cannot_send_a_download_to_something_inside_the_server() {
     });
 }
 
-/// Saves a connection to a registry. Not with the action, because that refuses the address of this
-/// machine.
-async fn connect(world: &World, address: &str, password: &str) -> String {
-    let id = new_id("con");
-    let settings = json!({ "address": address, "username": USERNAME, "password": password });
-    let settings = settings.to_string();
-    let sealed = world.cx.secrets.seal(settings.as_bytes(), &format!("connections:{id}"));
-    let row = connections::ActiveModel {
-        id: Set(id.clone()),
-        team_id: Set(world.team.id.clone()),
-        kind: Set(ConnectionKind::Registry),
-        provider: Set("plain".into()),
-        name: Set("Our registry".into()),
-        settings_sealed: Set(sealed.unwrap().into()),
-        status: Set("unchecked".into()),
-    };
-    let tx = world.cx.db.begin_write().await.unwrap();
-    connections::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
-    tx.commit().await.unwrap();
-    id
-}
-
 #[test]
 fn a_private_image_needs_the_login_of_its_connection() {
     run(async {
@@ -968,7 +946,7 @@ fn a_private_image_needs_the_login_of_its_connection() {
         assert!(without.contains("connection"), "{without}");
 
         let connection = async |address: &str, password: &str| {
-            let id = connect(&world, address, password).await;
+            let id = world.connect(address, password).await;
             let mut source = SourceSpec::of(SourceKind::Image);
             source.repo = Some(image.clone());
             source.connection_id = Some(id);
@@ -1129,7 +1107,7 @@ fn a_dockerfile_gets_the_private_images_of_its_app_and_no_others() {
         app.push(&[("Dockerfile", &start)]);
         assert_eq!(app.deploy().await.state, DeployState::Failed, "without a login");
 
-        let connection = connect(&world, &address, PASSWORD).await;
+        let connection = world.connect(&address, PASSWORD).await;
         app.set("base_images", json!([{ "image": base, "connection_id": connection }])).await;
         let deploy = app.deploy().await;
         assert_eq!(deploy.state, DeployState::Ready, "{:?}", deploy.reason);

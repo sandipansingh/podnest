@@ -59,7 +59,7 @@ saved and deleted with `?path=`.
 | Previews | `GET /services/{id}/previews` · `GET` `PATCH /services/{id}/previews/settings` · `POST /previews/{id}/approve` · `POST /previews/{id}/close` |
 | Databases | `POST /databases/{id}/password` · `POST /databases/{id}/public-access` · `GET /databases/{id}/connection` · `POST /databases/{id}/folders` (gives an app the folder of a SQLite database) |
 | Backups | CRUD `/backup-stores` · CRUD `/backup-plans` · `GET /backups` · `POST /backups` · `POST /backups/{id}/restore` · `POST /backups/{id}/verify` |
-| Templates | `GET /templates` · `GET /templates/{slug}` · `POST /templates/{slug}/install` · `POST /services/{id}/update` |
+| Templates | `GET /templates` · `GET /templates/{slug}` · `POST /templates/{slug}/install` · `POST /services/{id}/update` · `PUT /services/{id}/registries` |
 | Git and connections | CRUD `/connections` · `GET /connections/{id}/repos` · `GET /connections/{id}/branches?repo=` · `GET /services/{id}/github-workflow` · `GET /git/build-place` · `GET /git/github/new` · `POST /git/github/finish` · `GET /providers` |
 | Servers | CRUD `/servers` · `POST /servers/{id}/check` · `POST /servers/{id}/trust-new-key` · `POST /servers/create-in-cloud` · `GET /servers/{id}/usage` · `/containers` · `/images` · `/terminal` (WebSocket) · `GET` and `PUT /servers/{id}/terminal-access` · `GET /servers/{id}/safety` · `POST /servers/{id}/safety/look` · `/changes` · `GET /servers/{id}/safety/images` · `POST /servers/{id}/safety/images/scan` |
 | Sandboxes | `GET` and `POST /sandboxes` · `GET` and `DELETE /sandboxes/{id}` · `POST /sandboxes/{id}/commands`, `/files` and `/files/read` · `GET /sandboxes/{id}/runs` · `GET /sandboxes/{id}/runs/{run}?wait=20` · `GET` and `PUT /sandbox-settings` |

@@ -34,8 +34,8 @@ use podnest_actions::{
 use podnest_core::{Config, Secret, new_id};
 use podnest_db::{
     Db,
-    entities::{build_logs, deploys, domains, env_vars, environments, jobs, services},
-    kinds::{JobState, ScopeType, ServiceKind, SourceKind},
+    entities::{build_logs, connections, deploys, domains, env_vars, environments, jobs, services},
+    kinds::{ConnectionKind, JobState, ScopeType, ServiceKind, SourceKind},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
     values::Json,
 };
@@ -280,6 +280,29 @@ impl World {
             Outcome::Done { value, .. } => value,
             _ => panic!("it waits for approval"),
         }
+    }
+
+    /// Saves a connection to a registry. Not with the action, because that refuses the address of
+    /// this machine.
+    pub async fn connect(&self, address: &str, password: &str) -> String {
+        let id = new_id("con");
+        let settings =
+            json!({ "address": address, "username": registry::USERNAME, "password": password });
+        let settings = settings.to_string();
+        let sealed = self.cx.secrets.seal(settings.as_bytes(), &format!("connections:{id}"));
+        let row = connections::ActiveModel {
+            id: Set(id.clone()),
+            team_id: Set(self.team.id.clone()),
+            kind: Set(ConnectionKind::Registry),
+            provider: Set("plain".into()),
+            name: Set("Our registry".into()),
+            settings_sealed: Set(sealed.unwrap().into()),
+            status: Set("unchecked".into()),
+        };
+        let tx = self.cx.db.begin_write().await.unwrap();
+        connections::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        id
     }
 
     /// An app from a new Git repository.
