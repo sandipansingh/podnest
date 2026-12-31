@@ -1,7 +1,7 @@
 name: check
 
-# Test minutes are limited while the repository is private, so a pull request runs only the quick
-# checks. Everything runs on the batch branches that go into main. See "Merging" in docs/areas.md.
+# GitHub runs only some jobs at once, so a pull request runs only the quick checks. Everything runs
+# on the batch branches that go into main. See "Merging" in docs/areas.md.
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
@@ -37,6 +37,8 @@ jobs:
           # people's merged changes look like this pull request's own.
           BASE: HEAD^1
           PR_TITLE: ${{ github.event.pull_request.title }}
+          # Shared files are a note here, and an error on the batch that goes into main.
+          SHARED: ${{ startsWith(github.head_ref, 'batch/') && 'stop' || 'note' }}
 
   full:
     if: github.event_name == 'push'
