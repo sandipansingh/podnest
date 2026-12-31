@@ -334,7 +334,6 @@ async fn the_certificate_of_a_star_is_offered_followed_and_stopped() {
             key: Set(format!("{STATE}{id}")),
             value: Set(Some(Json(json!(state)))),
             value_sealed: Set(Some("SEALED".to_owned().into())),
-            ..Default::default()
         };
         settings::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
         tx.commit().await.unwrap();
