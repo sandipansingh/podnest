@@ -1584,7 +1584,7 @@ async fn commands_of_the_old_team_end_first_and_are_forgotten() {
 }
 
 #[tokio::test]
-async fn known_holes_are_looked_for_again_and_an_app_goes_on_sleeping() {
+async fn what_podnest_saw_is_forgotten_and_what_a_person_chose_goes_along() {
     both(|db| async move {
         let all = Agency::new(db.clone()).await;
         all.free().await;
@@ -1594,10 +1594,47 @@ async fn known_holes_are_looked_for_again_and_an_app_goes_on_sleeping() {
         let sleep = json!({ "after_minutes": 30, "since_ms": 5 });
         all.setting(format!("app_sleep:{}", all.app), sleep).await;
         all.setting(format!("app_asleep:{}", all.app), json!(true)).await;
+        for key in ["self_heal", "self_heal_seen", "autoscale", "image_seen"] {
+            all.setting(format!("{key}:{}", all.app), json!({})).await;
+        }
         all.go(all.away()).await;
-        assert!(!all.has_setting(&format!("hole_watch_app:{}", all.app)).await);
+        for (key, stays) in [
+            ("hole_watch_app", false),
+            ("image_seen", false),
+            ("self_heal", true),
+            ("self_heal_seen", true),
+            ("autoscale", true),
+        ] {
+            assert_eq!(all.has_setting(&format!("{key}:{}", all.app)).await, stays, "{key}");
+        }
         assert_eq!(app_sleep::of(db.read(), &all.app).await.unwrap().unwrap().after_minutes, 30);
         assert!(app_sleep::is_asleep(db.read(), &all.app).await.unwrap());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn choices_for_an_app_take_their_right_in_the_new_team() {
+    both(|db| async move {
+        let all = Agency::new(db.clone()).await;
+        let takes = async || {
+            let tx = db.begin_write().await.unwrap();
+            let needs = all.away().needs(&tx).await.unwrap();
+            needs
+                .iter()
+                .any(|(name, place)| name == "services.update" && place.team_id == all.client.id)
+        };
+        assert!(!takes().await);
+        for name in ["site_rules", "app_sleep", "self_heal"] {
+            let key = format!("{name}:{}", all.app);
+            all.setting(key.clone(), json!({})).await;
+            assert!(takes().await, "{name}");
+            all.save(async |tx| {
+                let row = settings::Entity::delete_many().filter(settings::Column::Key.eq(key));
+                row.exec(&**tx).await.unwrap();
+            })
+            .await;
+        }
     })
     .await;
 }
