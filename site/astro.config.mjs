@@ -8,7 +8,7 @@ const written = (folder) => {
   return existsSync(path) && readdirSync(path, { recursive: true }).some((file) => /\.mdx?$/.test(file));
 };
 const group = (label, folder) =>
-  written(folder) ? [{ label, items: [{ autogenerate: { directory: folder } }] }] : [];
+  written(folder) ? [{ label, collapsed: true, items: [{ autogenerate: { directory: folder } }] }] : [];
 
 // The picture that chats and social sites show for a link.
 const picture = [
@@ -43,13 +43,13 @@ export default defineConfig({
         PageTitle: './src/components/docs/PageTitle.astro',
       },
       customCss: [
-        '@fontsource-variable/inter',
+        '@fontsource-variable/inter-tight',
         '@fontsource-variable/jetbrains-mono',
         './src/styles/theme.css',
       ],
       expressiveCode: {
         themes: ['github-dark'],
-        styleOverrides: { codeBackground: 'var(--panel)', borderColor: 'var(--line)', borderRadius: '8px', codeFontFamily: 'var(--sl-font-mono)', codeFontSize: '13px', codeLineHeight: '22px', frames: { terminalBackground: 'var(--panel)', shadowColor: 'transparent', editorActiveTabIndicatorTopColor: 'transparent', terminalTitlebarBackground: 'var(--panel)', editorTabBarBackground: 'var(--panel)', editorActiveTabBackground: 'var(--panel)', editorTabBarBorderBottomColor: 'var(--line)', terminalTitlebarBorderBottomColor: 'var(--line)' } },
+        styleOverrides: { codeBackground: 'var(--panel)', borderColor: 'var(--line)', borderRadius: '12px', codeFontFamily: 'var(--sl-font-mono)', codeFontSize: '13px', codeLineHeight: '22px', frames: { terminalBackground: 'var(--panel)', shadowColor: 'transparent', editorActiveTabIndicatorTopColor: 'transparent', terminalTitlebarBackground: 'var(--panel)', editorTabBarBackground: 'var(--panel)', editorActiveTabBackground: 'var(--panel)', editorTabBarBorderBottomColor: 'var(--line)', terminalTitlebarBorderBottomColor: 'var(--line)' } },
       },
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/sandipansingh/podnest' }],
       // One folder per group, so a new page appears by itself.

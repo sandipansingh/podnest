@@ -1,12 +1,13 @@
 ---
 // Every address that does not exist. Cloudflare sends it with the state 404.
 import Site from '../layouts/Site.astro';
+import Bay from '../components/site/Bay.astro';
 import Go from '../components/site/Go.astro';
 ---
 <Site title="Page not found · Podnest" description="This page does not exist." hidden>
   <section class="lost">
-    <svg viewBox="0 0 64 64" width="120" height="120" fill="currentColor" aria-hidden="true"><path d="M5 14h13v31h28V14h13v44H5Z" /><path class="lost-block" d="M23 5h18v34H23Z" /></svg>
-    <h1 class="title">Nothing docked here.</h1>
+    <div class="cabinet lost-rack" aria-hidden="true"><Bay kind="fan" /><Bay class="screen"><canvas class="dots" data-dots="404" data-cols="60" style="--dots: 60 / 13"></canvas></Bay><Bay tag="free" class="free" /><Bay pod="docs" /><Bay kind="vent" /></div>
+    <h1 class="title">Nobody lives here.</h1>
     <p class="lead">This page does not exist, or it has moved.</p>
     <div class="actions"><a class="btn solid" href="/">Start page<Go /></a><a class="btn line" href="/docs/">Read the docs</a></div>
   </section>

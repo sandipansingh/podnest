@@ -1,0 +1,6 @@
+---
+// A small living app. It looks at the pointer, blinks, and hops when it is touched (scripts/pods.ts).
+import { looks } from '../../data/pods';
+const { name = '', color = looks[name]?.color ?? 'green', w = looks[name]?.w ?? 60, h = looks[name]?.h ?? 60, asleep = false } = Astro.props;
+---
+<span class="pod" data-pod data-asleep={asleep || undefined} aria-hidden="true" style={`--c: var(--pod-${color}); --w: ${w}%; --h: ${h}%`}><span class="pod-body"><span class="eyes"><i></i><i></i></span></span></span>
