@@ -136,6 +136,7 @@ export function VersionDockerfile(props: { app: Service; deployId: string; numbe
   return (
     <>
       <Button
+        look="plain"
         aria-label="Show the Dockerfile of this deploy"
         title="It can hold passwords, so it is written to the history who opens it"
         disabled={show.isPending}
