@@ -60,7 +60,11 @@ export default function ServerSafety() {
       </Load>
       <Images serverId={serverId} />
       <p>
-        <Link to="/server-jobs/$serverId" params={{ serverId }} className="underline">
+        <Link
+          to="/servers/$serverId/$tab"
+          params={{ serverId, tab: 'scheduled-jobs' }}
+          className="underline"
+        >
           Scheduled jobs of this server
         </Link>
       </p>
