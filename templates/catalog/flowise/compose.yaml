@@ -55,6 +55,7 @@ services:
     depends_on:
       - redis
       - flowise
+    user: root
 volumes:
   redis_data: null
   flowise_data: null

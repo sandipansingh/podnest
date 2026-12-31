@@ -162,3 +162,11 @@ test("does not count the clock or the random source as access to the server's fi
   const t = small("", "services:\n  a:\n    image: x:1\n    volumes: ['/dev/urandom:/dev/random:ro', '/etc/localtime:/etc/localtime:ro']\n");
   assert.deepEqual(t.needs, []);
 });
+
+test("replaces an image that was removed from Docker Hub", () => {
+  for (const image of ["minio/minio", "docker.io/minio/minio:latest@sha256:ab", "minio/minio:RELEASE.2025-04-22T22-12-26Z"]) {
+    const t = small("", `services:\n  a:\n    image: ${image}\n`);
+    assert.equal(t.compose.services.a.image, "pgsty/minio:RELEASE.2026-06-18T00-00-00Z");
+  }
+  assert.equal(small("", "services:\n  a:\n    image: quay.io/minio/minio:x\n").compose.services.a.image, "quay.io/minio/minio:x");
+});
