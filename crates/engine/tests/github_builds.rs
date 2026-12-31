@@ -91,6 +91,7 @@ impl GitHub {
             statuses: shop.host.statuses.clone(),
             comments: shop.host.comments.clone(),
             refuses: shop.host.refuses.clone(),
+            tests: shop.host.tests.clone(),
         };
         let code = Router::new().fallback(git_host::answer).with_state(code);
         let router = Router::new()
@@ -355,7 +356,8 @@ fn github_builds_an_app_and_podnest_starts_it() {
         let github = GitHub::start(&shop).await;
         shop.app.env("GREETING", "it's a \"secret\" $HOME").await;
         let dockerfile = format!(
-            "{}RUN --mount=type=secret,id=GREETING cp /run/secrets/GREETING /app/www/greeting\n",
+            "{}RUN --mount=type=secret,id=GREETING cp /run/secrets/GREETING /app/www/greeting\n\
+             ARG PODNEST_COMMIT\nRUN echo $PODNEST_COMMIT >/app/www/commit\n",
             SITE.replace("CMD", "ENV PORT=3210\nCMD"),
         );
         let commit =
@@ -378,6 +380,7 @@ fn github_builds_an_app_and_podnest_starts_it() {
         assert_eq!(deploy.state, DeployState::Ready, "{:?}\n{log}\n{output}", deploy.reason);
         assert_eq!(deploy.settings.0["port"], 3210);
         shop.shows("/", "from GitHub").await;
+        shop.shows("/commit", &format!("{commit}\n")).await;
         shop.shows("/greeting", "it's a \"secret\" $HOME").await;
 
         // Nothing stays behind, and it cannot be sent twice.
@@ -435,6 +438,31 @@ fn github_builds_a_folder_of_files() {
 }
 
 #[test]
+fn github_stops_at_the_chosen_stage() {
+    let file = "FROM busybox:1.37 AS web\nRUN mkdir /site && echo web >/site/index.html\n\
+                CMD httpd -f -p $PORT -h /site\nFROM web AS last\nRUN echo last >/site/index.html\n";
+    let build = json!({ "method": "dockerfile", "path": "Dockerfile", "stage": "web" });
+    run(builds(&[("Dockerfile", file)], build, "web\n"));
+}
+
+#[test]
+fn github_builds_a_single_page_app() {
+    run(async {
+        let world = world().await;
+        let shop = Shop::new(&world, "github").await;
+        let github = GitHub::start(&shop).await;
+        let build = json!({ "method": "static", "dir": "public", "single_page": true });
+        shop.app.set("build", build).await;
+        let commit = shop.app.push(&[("public/index.html", "one page")]);
+        pushed(&shop, &commit).await;
+        let (worked, output) = github.work(&shop, &github.started()[0]).await;
+        assert!(worked, "{output}");
+        world.finish().await;
+        shop.shows("/about", "one page").await;
+    });
+}
+
+#[test]
 fn github_builds_with_a_patch_and_the_settings_in_the_repository() {
     run(async {
         let world = world().await;
@@ -465,6 +493,30 @@ fn github_builds_an_app_without_a_dockerfile() {
     let index = "require('http').createServer((_, a) => a.end('node')).listen(process.env.PORT)";
     let files = [("package.json", package), ("index.js", index)];
     run(builds(&files, json!({ "method": "auto" }), "node"));
+}
+
+#[test]
+#[ignore = "downloads a lot"]
+fn github_builds_with_the_commands_of_the_settings() {
+    run(async {
+        let world = world().await;
+        let shop = Shop::new(&world, "github").await;
+        let github = GitHub::start(&shop).await;
+        shop.app
+            .set("build_command", json!("mkdir out && echo \"it's $WORD\" >out/index.html"))
+            .await;
+        shop.app.set("output_dir", json!("out")).await;
+        shop.app.env("WORD", "built").await;
+        let commit = shop.app.push(&[("package.json", r#"{ "name": "a" }"#)]);
+        let deploy = pushed(&shop, &commit).await;
+        let (worked, output) = github.work(&shop, &github.started()[0]).await;
+        assert!(worked, "{output}");
+        world.finish().await;
+        let deploy = world.deploy(&deploy.id).await;
+        assert_eq!(deploy.state, DeployState::Ready, "{:?}\n{output}", deploy.reason);
+        shop.shows("/", "it's built\n").await;
+        shop.shows("/about", "it's built\n").await;
+    });
 }
 
 #[test]

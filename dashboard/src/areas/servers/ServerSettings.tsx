@@ -6,6 +6,7 @@ import type { ServerDetails } from '../../api/schema'
 import { Button, Field, Panel, Problem } from '../../ui'
 import { Copy } from '../../ui/Copy'
 import { Section } from '../../ui/Card'
+import { Check } from '../../ui/fields'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { formOf } from '../projects/settings'
 import { useCheck, useRefreshServers } from './data'
@@ -16,11 +17,11 @@ import { mayChange, mayRemove } from './tabs'
 export default function ServerSettings({ server }: { server: ServerDetails }) {
   const can = useCan()
   const change = mayChange(can, server)
-  const { name, host, port, username, builds_at_once: builds } = server
+  const { name, host, port, username, roles, builds_at_once: builds } = server
   return (
     <div className="flex max-w-4xl flex-col gap-8">
       {change && (
-        <Edit key={JSON.stringify([name, host, port, username, builds])} server={server} />
+        <Edit key={JSON.stringify([name, host, port, username, roles, builds])} server={server} />
       )}
       {change && server.fingerprint && <NewKey server={server} />}
       {mayRemove(can, server) && (
@@ -91,6 +92,26 @@ function Edit({ server }: { server: ServerDetails }) {
               </div>
             </>
           )}
+          <fieldset className="flex flex-col gap-2">
+            <legend className="mb-2 font-medium">What it does</legend>
+            <input type="hidden" name="has_roles" value="1" />
+            <Check
+              label="Runs apps, databases and other services"
+              name="role_run"
+              defaultChecked={server.roles.includes('run')}
+              hint="Without it, nothing new comes here. What runs here already stays."
+            />
+            <Check
+              label="Builds apps"
+              name="role_build"
+              defaultChecked={server.roles.includes('build')}
+              hint={
+                remote
+                  ? 'Apps that choose “On a build server” can then be built here.'
+                  : 'Without it, a build server builds every app, so you need one.'
+              }
+            />
+          </fieldset>
           <Field
             label="Builds side by side"
             name="builds_at_once"

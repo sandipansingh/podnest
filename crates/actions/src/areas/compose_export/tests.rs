@@ -41,7 +41,7 @@ impl Shop {
             id: Set(crate::LOCAL_SERVER.into()),
             name: Set("This server".into()),
             kind: Set(ServerKind::Local),
-            roles: Set(Json(json!([]))),
+            roles: Set(Json(json!(["run", "build"]))),
             builds_at_once: Set(1),
             status: Set("ok".into()),
             ..Default::default()

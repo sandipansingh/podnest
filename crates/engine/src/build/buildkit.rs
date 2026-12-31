@@ -39,7 +39,10 @@ use super::{
     output::{BuildLog, Lines, Progress, port_of_image},
     private, source,
 };
-use crate::{host::Host, network};
+use crate::{
+    host::{BoxRead, Host, RESERVED_BYTES, only},
+    network,
+};
 
 /// Version 0.35.2.
 pub const IMAGE: &str =
@@ -48,11 +51,17 @@ pub const IMAGE: &str =
 const CACHE: &str = "2000,5000,20000";
 /// Enough to delete the cache.
 const CLEAR_MEMORY_MB: u64 = 512;
+const LOOK_AT_DISK: Duration = Duration::from_secs(3);
+/// Less than a build needs to begin, because the image takes some of that.
+const KEEP_FREE: u64 = RESERVED_BYTES / 2;
+/// When to try again if a builder could not be stopped.
+const SLEEP_AGAIN: Duration = Duration::from_secs(60);
 const MB: i64 = 1024 * 1024;
 /// The most that a build may answer with, where it gives files instead of an image.
 const LARGEST_ANSWER: usize = 16 * 1024 * 1024;
 /// How many lines at the end of a failed build are searched for the reason.
 const LAST_LINES: usize = 200;
+const LONGEST_REASON: usize = 4 * 1024;
 
 /// A Dockerfile can name an image that reads it instead of BuildKit. Such a reader may use the cache
 /// folders of every app, so only the official one works.
@@ -72,11 +81,23 @@ const KEY: &str = "cd /var/lib/buildkit
     }
     cat podnest-key";
 
+/// Prints which cache folders an app uses: nothing, or a word that is new since its last build
+/// without a cache. It lives as long as the cache. $0 is the app's cache name.
+const FRESH: &str = "cd /var/lib/buildkit
+    if [ \"$1\" = yes ]; then
+        mkdir -p podnest-fresh
+        head -c 32 /dev/urandom | sha256sum | cut -c 1-64 > \"podnest-fresh/$0\"
+    fi
+    if [ -s \"podnest-fresh/$0\" ]; then cat \"podnest-fresh/$0\"; fi";
+
 #[derive(Clone)]
 pub struct BuildKit(Arc<Inner>);
 
 struct Inner {
     docker: Docker,
+    /// Whether it is on another server. Its Docker may belong to a team, so nothing it says is
+    /// taken as it is.
+    away: bool,
     name: String,
     idle: Duration,
     state: Mutex<State>,
@@ -94,14 +115,23 @@ struct State {
 
 impl BuildKit {
     pub fn new(name: &str, idle: Duration) -> Result<Self> {
-        // The time is for one answer of Docker, and a big app takes a while to send.
-        let docker = Docker::connect_with_defaults().internal()?;
-        Ok(Self(Arc::new(Inner {
+        Ok(Self::with(Docker::connect_with_defaults().internal()?, false, name, idle))
+    }
+
+    /// The one in the Docker of another server.
+    pub fn away(docker: Docker, name: &str, idle: Duration) -> Self {
+        Self::with(docker, true, name, idle)
+    }
+
+    fn with(docker: Docker, away: bool, name: &str, idle: Duration) -> Self {
+        Self(Arc::new(Inner {
+            // The time is for one answer of Docker, and a big app takes a while to send.
             docker: docker.with_timeout(Duration::from_secs(15 * 60)),
+            away,
             name: name.into(),
             idle,
             state: Mutex::default(),
-        })))
+        }))
     }
 
     pub async fn stop_leftovers(&self) -> Result<()> {
@@ -115,9 +145,9 @@ impl BuildKit {
 
     /// Another builder that lives for one build. What it downloads with a login is never in a cache
     /// that somebody else's build can use.
-    pub fn for_one_build(&self) -> Result<OneBuild> {
+    pub fn for_one_build(&self) -> OneBuild {
         let name = format!("{}{}", one_builds(&self.0.name), new_id("one"));
-        Ok(OneBuild(Some(Self::new(&name, self.0.idle)?)))
+        OneBuild(Some(Self::with(self.0.docker.clone(), self.0.away, &name, self.0.idle)))
     }
 
     pub async fn clear_cache(&self, railpack: &str) -> Result<()> {
@@ -223,6 +253,15 @@ impl Work {
         }
     }
 
+    /// Which cache folders the app uses now. With `renew` it gets new, empty ones.
+    pub async fn fresh(&self, app: &str, renew: bool) -> Result<String> {
+        let renew = if renew { "yes" } else { "no" };
+        match self.kit.0.run(&["sh", "-c", FRESH, app, renew]).await? {
+            (Some(0), word) => Ok(word),
+            (_, text) => Err(anyhow!("the cache folders of an app: {text}").into()),
+        }
+    }
+
     /// Runs `buildctl build` and hands the image to the host while it is written.
     pub async fn solve(
         &self,
@@ -239,7 +278,16 @@ impl Work {
             let mut chunks = tokio_stream(for_host).peekable();
             // A build that fails writes no image, and then there is nothing to load.
             match std::pin::Pin::new(&mut chunks).peek().await {
-                Some(Ok(_)) => host.load_image(Box::pin(StreamReader::new(chunks))).await.map(Some),
+                Some(Ok(_)) => {
+                    let mut image: BoxRead = Box::pin(StreamReader::new(chunks));
+                    if self.kit.0.away {
+                        image = only(image, &req.image);
+                    }
+                    tokio::select! {
+                        loaded = host.load_image(image) => loaded.map(Some),
+                        error = disk_full(host) => Err(error),
+                    }
+                }
                 _ => Ok(None),
             }
         };
@@ -325,9 +373,12 @@ impl Work {
             command.push(format!("--source-policy-file={POLICY}"));
         }
         command.extend(recipe.args.iter().cloned());
+        if req.no_cache {
+            command.push("--no-cache".into());
+        }
 
         let (exec, mut output) = inner.exec(command, env).await?;
-        let mut progress = Progress::default();
+        let mut progress = Progress::new(log);
         let mut lines = Lines::default();
         let mut size = 0;
         let mut last = VecDeque::new();
@@ -432,9 +483,15 @@ impl Work {
             return Ok(None);
         }
         let options = DownloadFromContainerOptionsBuilder::default().path(result).build();
-        let tar: Vec<Bytes> =
-            docker.download_from_container(&name, Some(options)).try_collect().await.internal()?;
-        source::unpack_one(&tar.concat()).map(Some)
+        let mut parts = docker.download_from_container(&name, Some(options));
+        let mut tar = vec![];
+        while let Some(part) = parts.try_next().await.internal()? {
+            tar.extend_from_slice(&part);
+            if tar.len() > LARGEST_ANSWER {
+                return Err(anyhow!("the plan of the build is too large").into());
+            }
+        }
+        source::unpack_one(&tar).map(Some)
     }
 }
 
@@ -626,6 +683,9 @@ impl Inner {
         let mut text = vec![];
         while let Some(chunk) = output.next().await {
             text.extend_from_slice(&chunk.internal()?.into_bytes());
+            if text.len() > LARGEST_ANSWER {
+                return Err(anyhow!("a command of the builder answered with too much").into());
+            }
         }
         Ok((self.exit_code(&exec).await?, String::from_utf8_lossy(&text).trim().to_owned()))
     }
@@ -692,7 +752,7 @@ impl Inner {
                 log.hide(&address)
             ));
         }
-        let error = log.hide(&error);
+        let error = log.short(&error, LONGEST_REASON);
         let error = ["error: ", "failed to solve: "]
             .iter()
             .fold(error.as_str(), |error, start| error.strip_prefix(start).unwrap_or(error));
@@ -749,16 +809,40 @@ impl Inner {
         if state.builds.is_empty() {
             let round = state.round;
             drop(state);
+            let idle = self.idle;
             tokio::spawn(async move {
-                tokio::time::sleep(self.idle).await;
-                let mut state = self.state.lock().await;
-                if state.round == round && state.builds.is_empty() {
-                    match self.stop().await {
-                        Ok(()) => state.ours = false,
-                        Err(error) => tracing::warn!(%error, "BuildKit could not be put to sleep"),
+                tokio::time::sleep(idle).await;
+                let mut inner = Some(self);
+                // Another server may be away for a while. When it is not one of ours any more,
+                // nobody holds its builder.
+                while let Some(kit) = inner {
+                    if kit.sleep(round).await {
+                        return;
                     }
+                    let known = Arc::downgrade(&kit);
+                    drop(kit);
+                    tokio::time::sleep(SLEEP_AGAIN).await;
+                    inner = known.upgrade();
                 }
             });
+        }
+    }
+
+    /// Stops the container, unless a build has begun since `round`. `false` means try again.
+    async fn sleep(&self, round: u64) -> bool {
+        let mut state = self.state.lock().await;
+        if state.round != round || !state.builds.is_empty() {
+            return true;
+        }
+        match self.stop().await {
+            Ok(()) => {
+                state.ours = false;
+                true
+            }
+            Err(error) => {
+                tracing::warn!(%error, "BuildKit could not be put to sleep");
+                false
+            }
         }
     }
 
@@ -893,6 +977,22 @@ fn labels(part: &str) -> HashMap<String, String> {
 
 fn now_seconds() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+/// Ends when the disk of the app's server is almost full. An image can be much larger there than on
+/// its way.
+async fn disk_full(host: &dyn Host) -> Error {
+    loop {
+        tokio::time::sleep(LOOK_AT_DISK).await;
+        if let Ok(disk) = host.disk().await
+            && disk.free_bytes < KEEP_FREE
+        {
+            return Error::conflict(
+                "The disk of the app's server is almost full, so the new image was not loaded. \
+                 Free some space and try again.",
+            );
+        }
+    }
 }
 
 fn tokio_stream<T>(mut from: mpsc::Receiver<T>) -> impl futures_util::Stream<Item = T> + Unpin {
