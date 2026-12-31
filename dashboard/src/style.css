@@ -88,6 +88,22 @@
 }
 
 /*
+ * Browsers paint a field that they filled in themselves bright yellow or blue, with dark text, and
+ * let no page change that color. A shadow inside the field covers it. `:is` skips names that a
+ * browser does not know.
+ */
+input:is(
+  :autofill,
+  :-webkit-autofill-strong-password,
+  :-webkit-autofill-strong-password-viewable,
+  :-webkit-autofill-and-obscured
+) {
+  box-shadow: inset 0 0 0 100px var(--field, var(--page));
+  -webkit-text-fill-color: var(--text);
+  caret-color: var(--text);
+}
+
+/*
  * iPhones zoom in when someone taps a field whose text is smaller than 16px. Not in a layer, so
  * that no class on a field can make it smaller again.
  */
