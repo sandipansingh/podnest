@@ -34,6 +34,7 @@ use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{
         backups::{refuse_while_going_back, warn_of_new_structure},
+        deploy_times,
         env_vars::{FromDatabase, FromStore, open},
         pending_changes, previews,
         services::{Found, Reach, SourceSpec},
@@ -117,9 +118,25 @@ pub struct CreateDeploy {
     pub trigger: DeployTrigger,
     /// The person or key that asked for it.
     pub actor_id: Option<String>,
+    /// It does not wait for the end of a time without deploys, see `areas/deploy_times`.
+    #[serde(default)]
+    pub at_any_time: bool,
 }
 
 impl CreateDeploy {
+    /// The ID of the new deploy.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn service_id(&self) -> &str {
+        &self.service_id
+    }
+
+    pub fn commit_sha(&self) -> Option<&str> {
+        self.commit_sha.as_deref()
+    }
+
     pub fn new(service_id: impl Into<String>, commit_sha: Option<String>) -> Self {
         Self {
             id: new_id("dep"),
@@ -130,6 +147,7 @@ impl CreateDeploy {
             commit_message: None,
             trigger: DeployTrigger::Manual,
             actor_id: None,
+            at_any_time: false,
         }
     }
 }
@@ -249,12 +267,14 @@ impl Action for CreateDeploy {
         })
         .exec_without_returning(&**tx)
         .await?;
+        pending_changes::remember(cx, tx, &found, &self.id, &env).await;
         let mut payload = json!({ "handler": "deploy", "deploy_id": self.id });
         if self.no_cache {
             payload[NO_CACHE] = true.into();
         }
-        pending_changes::remember(cx, tx, &found, &self.id, &env).await;
-        enqueue(cx, tx, &found, JobKind::Deploy, payload).await?;
+        if self.at_any_time || !deploy_times::hold(cx, tx, &found, &payload).await? {
+            enqueue(cx, tx, &found, JobKind::Deploy, payload).await?;
+        }
         let reason = "A deploy cannot be taken back. Go back to an earlier one instead.".to_owned();
         Ok((Ref { id: self.id.clone() }, Undo::Impossible { reason }))
     }
@@ -602,6 +622,24 @@ async fn enqueue(
         run_at_ms: cx.clock.now_ms(),
     };
     queue::enqueue(tx, job).await?;
+    Ok(())
+}
+
+/// Gives a deploy that waited what one made now would get.
+pub(super) async fn renew(
+    cx: &Cx,
+    tx: &WriteTx,
+    found: &Found,
+    deploy: deploys::Model,
+) -> Result<()> {
+    let env = current_env(cx, &**tx, found).await?;
+    let sealed = seal_env(cx, &deploy.id, &env)?;
+    pending_changes::remember(cx, tx, found, &deploy.id, &env).await;
+    let mut deploy = deploy.into_active_model();
+    deploy.env_sealed = Set(Some(sealed));
+    deploy.settings = Set(found.service.settings.clone());
+    deploy.reason = Set(None);
+    deploy.update(&**tx).await?;
     Ok(())
 }
 

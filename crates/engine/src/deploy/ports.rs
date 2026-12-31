@@ -7,7 +7,8 @@
 use podnest_actions::areas::{
     app_sleep::is_asleep,
     backups::is_going_back,
-    deploys::{RUNNING, deploy_group, is_stopped, switch_group},
+    deploy_times::{is_deploying, is_held},
+    deploys::{deploy_group, is_stopped, switch_group},
     ports::{self, AppPort, PortProtocol, save_problem},
     services::Found,
 };
@@ -170,11 +171,11 @@ pub(crate) async fn is_busy(engine: &Engine, id: &str) -> Result<bool> {
     let db = engine.cx.db.read();
     let busy = jobs::Entity::find()
         .filter(jobs::Column::GroupKey.is_in([switch_group(id), deploy_group(id)]))
-        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]));
-    let deploys = deploys::Entity::find()
-        .filter(deploys::Column::ServiceId.eq(id))
-        .filter(deploys::Column::State.is_in(RUNNING));
-    Ok(busy.one(db).await?.is_some() || deploys.one(db).await?.is_some())
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+        .all(db)
+        .await?;
+    // One that waits for the end of a quiet time can wait for days.
+    Ok(busy.iter().any(|job| !is_held(job)) || is_deploying(db, id).await?)
 }
 
 /// The same for the repair, unless a job of the app is about to do it.
