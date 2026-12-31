@@ -36,6 +36,12 @@ Railpack and Nixpacks find the commands by themselves. To use others, fill in:
 
 For a repository with several apps, set **Folder of the app**, such as `apps/web`.
 
+## Build without the cache
+
+Podnest keeps what a build made, so that the next one is quicker. If a build uses something old,
+open the deploy and press **Without cache**. It makes everything again, and later builds use the new
+parts. In the API, send `"no_cache": true` with a new deploy. Builds on GitHub never use a cache.
+
 ## Nixpacks, Heroku and Paketo
 
 These three are **experimental**, from version 0.1.5-preview.2. They build on your own server only,

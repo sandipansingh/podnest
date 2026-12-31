@@ -6167,6 +6167,13 @@
               "string",
               "null"
             ]
+          },
+          "no_cache": {
+            "description": "Build everything again, instead of using what earlier builds left",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "type": "object"

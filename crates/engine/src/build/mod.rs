@@ -82,6 +82,8 @@ pub struct BuildRequest {
     /// Those in `env` that are not secret and come from Podnest. A Dockerfile can also ask for them
     /// as arguments.
     pub facts: BTreeMap<String, String>,
+    /// Makes everything again, also the cache folders. Later builds use what this one makes.
+    pub no_cache: bool,
     /// For downloading one private image. The steps of the build cannot see it.
     pub login: Option<Access>,
     /// The private images that a Dockerfile may use. The steps of the build cannot see the logins.
@@ -261,7 +263,14 @@ impl Builder {
         if let (false, Some(awake)) = (req.bases.is_empty(), self.awake.get()) {
             awake(work.container());
         }
-        let caches = cache_name(&key, req.app());
+        let mut caches = cache_name(&key, req.app());
+        let fresh = work.fresh(&caches, req.no_cache).await?;
+        if !fresh.is_empty() {
+            caches = cache_name(&caches, &fresh);
+        }
+        if req.no_cache {
+            log.say("This build does not use the cache").await;
+        }
         let mut recipe = match recipe {
             Some(recipe) => recipe,
             None => self.look(req, root, &caches, work, log).await?,
@@ -329,11 +338,17 @@ impl BuildRequest {
 
     /// Changes when a value changes, so that no step made with the old one is used again. New code
     /// mostly has a new commit, and must not lose the steps before it, so that one does not count.
-    pub(crate) fn fingerprint(&self) -> String {
+    fn fingerprint(&self) -> String {
         let new_each_time = |name: &str| {
             [facts::COMMIT, facts::BRANCH].contains(&name) && self.facts.contains_key(name)
         };
         fingerprint(self.env.iter().filter(|(name, _)| !new_each_time(name)))
+    }
+
+    /// The same for steps that also have to run again when the app got new cache folders. It does
+    /// not give their names away.
+    pub(crate) fn values(&self, caches: &str) -> String {
+        hash([&*self.fingerprint(), caches])
     }
 }
 
@@ -430,6 +445,7 @@ mod tests {
                     .filter(|_| is_fact)
                     .map(|(name, value)| (name.to_owned(), value.to_owned()))
                     .collect(),
+                no_cache: false,
                 login: None,
                 bases: vec![],
                 image: "podnest-app/svc_1:dep_1".into(),

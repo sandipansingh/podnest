@@ -202,6 +202,11 @@ function Actions(props: {
   const [asking, setAsking] = useState(false)
   const path = { params: { path: { id: deploy.id } } }
   const again = useStartDeploy()
+  const start = (no_cache: boolean) =>
+    again.mutate({
+      params: { path: { id: service.id } },
+      body: { commit_sha: deploy.commit_sha ?? null, ...(no_cache && { no_cache }) },
+    })
   const stop = api.useMutation('post', '/deploys/{id}/cancel', {
     // Also if it was refused, because then the deploy is already over.
     onSettled: refresh,
@@ -223,16 +228,24 @@ function Actions(props: {
           <Button
             look={deploy.state === 'ready' ? 'go-soft' : 'go'}
             disabled={again.isPending}
-            onClick={() =>
-              again.mutate({
-                params: { path: { id: service.id } },
-                body: { commit_sha: deploy.commit_sha ?? null },
-              })
-            }
+            onClick={() => start(false)}
           >
             Deploy again
           </Button>
         )}
+        {service.source &&
+          service.source.kind !== 'image' &&
+          !isRunning(deploy) &&
+          can('deploys.create', place) && (
+            <Button
+              aria-label="Build again without cache"
+              title="Makes everything again, instead of using what earlier builds left"
+              disabled={again.isPending}
+              onClick={() => start(true)}
+            >
+              Without cache
+            </Button>
+          )}
         {mayGoBack && (
           <Button
             look="warn"

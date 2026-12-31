@@ -1311,6 +1311,7 @@ fn no_other_name_of_docker_hub_gets_around_the_list() {
                 args: [].into(),
                 env: [].into(),
                 facts: Default::default(),
+                no_cache: false,
                 login: None,
                 bases: vec![Access { login: login.clone(), image: "acme/base".into() }],
                 image: format!("podnest-app/{}:one", world.environment),

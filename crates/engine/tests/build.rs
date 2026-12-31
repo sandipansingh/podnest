@@ -164,6 +164,7 @@ impl Bench {
             args: BTreeMap::new(),
             env: BTreeMap::new(),
             facts: BTreeMap::new(),
+            no_cache: false,
             login: None,
             bases: vec![],
             image,
@@ -425,6 +426,30 @@ fn a_changed_value_is_not_taken_from_the_cache() {
             let key = docker_text(&["run", "--rm", &request.image, "cat", "/key"]);
             assert_eq!(key, value);
         }
+    });
+}
+
+#[test]
+fn a_build_without_the_cache_makes_everything_again() {
+    run(async {
+        let bench = Bench::shared();
+        let source = with_dockerfile(
+            "FROM busybox:1.37\nRUN cat /proc/sys/kernel/random/uuid >/made\n\
+             RUN --mount=type=cache,target=/kept echo x >>/kept/all && cat /kept/all >/cached\n\
+             CMD cat /made /cached\n",
+        );
+        let mut request = bench.request(source.path(), Method::Auto);
+        let mut made = vec![];
+        for no_cache in [false, false, true, false] {
+            request.no_cache = no_cache;
+            bench.build(&request).await.0.unwrap();
+            made.push(docker_text(&["run", "--rm", &request.image]));
+        }
+        assert_eq!(made[0], made[1]);
+        assert_ne!(made[1], made[2]);
+        // The builds after it do not go back to the old layers.
+        assert_eq!(made[2], made[3]);
+        assert!(made[2].ends_with("\nx"), "{made:?}");
     });
 }
 

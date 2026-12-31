@@ -471,6 +471,16 @@ async fn a_deploy_keeps_the_values_of_its_time() {
         shop.go(DeleteEnvVar { id: own }).await;
         let second = shop.go(CreateDeploy::new(&app, None)).await.0.id;
 
+        let db = shop.cx.db.read();
+        assert!(!deploys::is_without_cache(db, &shop.deploy(&second).await).await.unwrap());
+        let mut fresh = CreateDeploy::new(&app, None);
+        fresh.no_cache = true;
+        let fresh = shop.go(fresh).await.0.id;
+        assert!(deploys::is_without_cache(db, &shop.deploy(&fresh).await).await.unwrap());
+        // The newer deploy ends the job of this one, as a wait for a build server does.
+        shop.go(CreateDeploy::new(&app, None)).await;
+        assert!(deploys::is_without_cache(db, &shop.deploy(&fresh).await).await.unwrap());
+
         let env = deploys::open_env(&shop.cx, &shop.deploy(&first).await).unwrap();
         assert_eq!(env["WHERE"].value.expose(), "service");
         assert_eq!(env["ONLY_TEAM"].value.expose(), tricky);

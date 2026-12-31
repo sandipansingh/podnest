@@ -173,6 +173,7 @@ pub async fn take_with_builder(
         args: BTreeMap::new(),
         env: BTreeMap::new(),
         facts: BTreeMap::new(),
+        no_cache: false,
         login: login.map(|login| Access { login: login.clone(), image: image.to_owned() }),
         bases: vec![],
         image: name.to_owned(),

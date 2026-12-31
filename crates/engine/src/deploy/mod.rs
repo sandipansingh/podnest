@@ -29,7 +29,7 @@ use podnest_actions::{
     LOCAL_SERVER,
     areas::{
         databases,
-        deploys::{DeployEnv, PORT, RUNNING, is_stopped, open_env},
+        deploys::{DeployEnv, PORT, RUNNING, is_stopped, is_without_cache, open_env},
         previews::is_fork,
         services::{AppSettings, BuildMethod, BuildPlace, Found, SourceSpec},
         volumes,
@@ -373,6 +373,7 @@ async fn build(
             .chain(public)
             .collect(),
         facts,
+        no_cache: is_without_cache(engine.cx.db.read(), row).await?,
         login: None,
         bases,
         image: image_name(row),

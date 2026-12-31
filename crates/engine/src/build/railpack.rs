@@ -60,7 +60,7 @@ pub async fn recipe(
             "--local=context=app".into(),
             "--local=dockerfile=extra".into(),
             // Makes BuildKit run the steps again when a value changed.
-            format!("--opt=build-arg:secrets-hash={}", req.fingerprint()),
+            format!("--opt=build-arg:secrets-hash={}", req.values(caches)),
             format!("--opt=build-arg:cache-key={caches}"),
         ],
         asks_for_secrets: false,

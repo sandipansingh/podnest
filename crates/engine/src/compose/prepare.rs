@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, path::Path};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use podnest_actions::areas::{
     compose::{Content, From, MOST_BYTES, StackSettings, check_file},
-    deploys::{DeployEnv, RUNNING},
+    deploys::{DeployEnv, RUNNING, is_without_cache},
     previews::is_fork,
     services::{Found, SourceSpec},
 };
@@ -161,6 +161,8 @@ async fn images(
         log.say("The code of a fork gets no private base images").await;
         bases.clear();
     }
+    let row = find(engine, &version.id).await?;
+    let no_cache = is_without_cache(engine.cx.db.read(), &row).await?;
     let mut ids = BTreeMap::new();
     for (name, service) in &version.project.services {
         let own = own_image(&found.service.id, &version.id, name);
@@ -182,6 +184,7 @@ async fn images(
             args: build.args.clone(),
             env: version.env.clone(),
             facts: BTreeMap::new(),
+            no_cache,
             login: None,
             // A login can end after an hour, so each build gets a new one.
             bases: until(stop, source::bases(engine, found, &bases)).await?,
