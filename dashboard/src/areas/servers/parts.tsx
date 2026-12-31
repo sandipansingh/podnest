@@ -88,11 +88,13 @@ export function Box({ title, icon: Icon, about, actions, className = '', childre
 }
 
 /** Name and value pairs, as many beside each other as fit. */
-export function Details({ items }: { items: { title: string; value: ReactNode }[] }) {
+export function Details(props: {
+  items: { title: string; value: ReactNode; /** Has a line for itself. */ long?: boolean }[]
+}) {
   return (
-    <dl className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,12rem),1fr))] gap-x-6 gap-y-5">
-      {items.map(({ title, value }) => (
-        <div key={title} className="min-w-0">
+    <dl className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-x-6 gap-y-5">
+      {props.items.map(({ title, value, long }) => (
+        <div key={title} className={`min-w-0 ${long ? 'col-span-full' : ''}`}>
           <dt className="text-muted">{title}</dt>
           <dd className="mt-0.5 font-medium wrap-anywhere">{value}</dd>
         </div>

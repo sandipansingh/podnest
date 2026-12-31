@@ -98,8 +98,15 @@ export default function Servers() {
 function Where({ server }: { server: Server }) {
   const look = 'text-[13px] font-normal text-muted'
   if (server.kind === 'local') return <p className={look}>Podnest runs here</p>
-  const address = addressOf(server)
-  return address && <p className={`font-mono break-all ${look}`}>{address}</p>
+  const [user, host] = addressOf(server)?.split('@') ?? []
+  return (
+    host && (
+      <p className={`font-mono break-all ${look}`}>
+        <span className="max-md:hidden">{user}@</span>
+        {host}
+      </p>
+    )
+  )
 }
 
 const None = () => <span className="text-muted">Not known</span>

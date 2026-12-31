@@ -209,7 +209,7 @@ function Order({ account, choices, children }: AccountProps & { choices: CloudCh
                       value={size.id}
                       checked={size.id === sizeId}
                       onChange={() => setSizeId(size.id)}
-                      className="size-4 accent-button"
+                      className="relative z-10 size-4 accent-button"
                     />
                     <span>
                       {size.name}

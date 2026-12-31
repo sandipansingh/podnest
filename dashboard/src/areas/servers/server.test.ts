@@ -20,7 +20,7 @@ test('each state has a word', () => {
   expect(stateOf('online')).toEqual({ word: 'Online', look: 'live' })
   expect(stateOf('ok').word).toBe('Online')
   expect(stateOf('offline')).toEqual({ word: 'Offline', look: 'failed' })
-  expect(stateOf('waiting').word).toBe('Not checked yet')
+  expect(stateOf('waiting').word).toBe('Not checked')
   expect(stateOf('offline', true).word).toBe('Checking')
 })
 

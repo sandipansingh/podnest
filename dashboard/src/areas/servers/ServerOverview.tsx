@@ -15,7 +15,7 @@ import { orderWord, priceOf } from './order'
 import { Box, Copy, Details } from './parts'
 import { commandFor } from './server'
 import { mayChange, mayMeasure } from './tabs'
-import { amountOf, isFresh, type Kind, KINDS, percent } from './usage'
+import { amountOf, isFresh, type Kind, KINDS, percent, sizeOf } from './usage'
 
 /** The first tab: what the server is, what it does right now, and what runs on it. */
 export function ServerOverview({ server }: { server: ServerDetails }) {
@@ -52,6 +52,9 @@ function AddKey({ publicKey, username }: { publicKey: string; username: string }
 function Summary({ server }: { server: ServerDetails }) {
   const now = useNow()
   const team = useTeams().find(({ id }) => id === server.team_id)
+  const can = useCan()
+  const newest = useUsage(server.id, 100, mayMeasure(can, server)).data?.items[0]
+  const size = newest && sizeOf(newest)
   const { rented, last_seen_at: seen, builds_at_once: builds } = server
   return (
     <Box title="Summary" icon={Server}>
@@ -61,6 +64,7 @@ function Summary({ server }: { server: ServerDetails }) {
             title: 'Used by',
             value: server.team_id ? (team?.name ?? 'One team') : 'Every team',
           },
+          ...(size ? [{ title: 'Size', value: size }] : []),
           { title: 'Builds side by side', value: builds },
           ...(seen
             ? [
@@ -80,6 +84,7 @@ function Summary({ server }: { server: ServerDetails }) {
             ? [
                 {
                   title: 'Its key',
+                  long: true,
                   value: <span className="font-mono text-[13px]">{server.fingerprint}</span>,
                 },
               ]
@@ -103,7 +108,7 @@ function Usage({ server }: { server: ServerDetails }) {
           <>
             <div className="grid gap-4 lg:grid-cols-2">
               <Box title="Live" icon={Activity} about={live ? undefined : 'Not measured right now'}>
-                <div className="flex flex-wrap justify-around gap-6">
+                <div className="flex flex-wrap justify-around gap-x-2 gap-y-6">
                   <Ring sample={newest} kind="cpu" live={live} />
                   <Ring sample={newest} kind="memory" live={live} />
                 </div>
@@ -160,7 +165,9 @@ function Ring({ sample, kind, live }: { sample: ServerUsage; kind: Kind; live: b
         </p>
       </div>
       {live && total && (
-        <p className="text-muted">{kind === 'cpu' ? `${used} of ${total}` : `of ${total}`}</p>
+        <p className="text-muted">
+          {kind === 'cpu' ? `${Number.parseFloat(used)} of ${total}` : `of ${total}`}
+        </p>
       )}
     </div>
   )

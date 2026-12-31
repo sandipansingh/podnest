@@ -1,5 +1,5 @@
 import { ArrowLeft, Plus, Send, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { NotificationTarget, Provider } from '../../api/schema'
@@ -62,7 +62,8 @@ export default function AlertPlaces() {
             [one.name, nameOf(one)].some((name) => name.toLowerCase().includes(wanted)),
           )
           return (
-            <div className="grid overflow-hidden rounded-lg border border-line bg-panel shadow-card md:grid-cols-[18rem_minmax(0,1fr)]">
+            // The space below keeps the notice with Undo off the button that saves.
+            <div className="mb-20 grid overflow-hidden rounded-lg border border-line bg-panel shadow-card md:grid-cols-[18rem_minmax(0,1fr)]">
               <div
                 className={`flex min-w-0 flex-col gap-3 border-line p-3 md:border-r ${open ? 'max-md:hidden' : ''}`}
               >
@@ -74,7 +75,7 @@ export default function AlertPlaces() {
                       <button
                         type="button"
                         aria-current={one.id === place?.id}
-                        className="flex w-full cursor-pointer items-center gap-3 rounded-md p-2 text-left transition-colors hover:bg-raised aria-[current=true]:bg-selected"
+                        className="flex w-full cursor-pointer items-center gap-3 rounded-md p-2 text-left transition-colors hover:bg-raised md:aria-[current=true]:bg-selected"
                         onClick={() => pick(one.id)}
                       >
                         <Tile of={[one.provider]} name={nameOf(one)} size="small" />
@@ -393,30 +394,31 @@ function Events({ events, change }: { events: string[]; change: (events: string[
     <fieldset className="flex flex-col gap-2">
       <legend className="mb-2 font-medium">What it gets</legend>
       {choices.map(([value, label]) => (
-        <Check
-          key={value}
-          type="radio"
-          name="choice"
-          label={label}
-          checked={choice === value}
-          onChange={() => choose(value)}
-        />
-      ))}
-      {choice === 'some' && (
-        <div className="flex flex-col gap-2 pl-6">
-          {options.map(({ event, label }) => (
-            <Check
-              key={event}
-              label={label}
-              checked={ticked.includes(event)}
-              onChange={({ target }) => tick(event, target.checked)}
-            />
-          ))}
-          {ticked.length === 0 && (
-            <p className="text-muted">Choose at least one, or it is paused.</p>
+        <Fragment key={value}>
+          <Check
+            type="radio"
+            name="choice"
+            label={label}
+            checked={choice === value}
+            onChange={() => choose(value)}
+          />
+          {value === 'some' && choice === 'some' && (
+            <div className="flex flex-col gap-2 pl-6">
+              {options.map(({ event, label: about }) => (
+                <Check
+                  key={event}
+                  label={about}
+                  checked={ticked.includes(event)}
+                  onChange={({ target }) => tick(event, target.checked)}
+                />
+              ))}
+              {ticked.length === 0 && (
+                <p className="text-muted">Choose at least one, or it is paused.</p>
+              )}
+            </div>
           )}
-        </div>
-      )}
+        </Fragment>
+      ))}
     </fieldset>
   )
 }

@@ -7,7 +7,7 @@ export function stateOf(status: string, checking = false): { word: string; look:
   // Podnest's own server is `ok` until it was looked at for the first time.
   if (status === 'online' || status === 'ok') return { word: 'Online', look: 'live' }
   if (status === 'offline') return { word: 'Offline', look: 'failed' }
-  if (status === 'waiting') return { word: 'Not checked yet', look: 'asleep' }
+  if (status === 'waiting') return { word: 'Not checked', look: 'asleep' }
   return { word: status, look: 'asleep' }
 }
 

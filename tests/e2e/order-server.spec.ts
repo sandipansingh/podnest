@@ -39,7 +39,7 @@ async function startOrder(page: Page) {
   await page.getByLabel('Provider').selectOption('cloud/hetzner')
   await page.getByLabel(/token/i).fill('not a real token')
   await page.getByRole('button', { name: 'Save connection' }).click()
-  await expect(page.getByLabel('Account')).toBeVisible()
+  await expect(page.getByLabel('Account', { exact: true })).toBeVisible()
   await page.getByLabel('Name', { exact: true }).fill('Berlin')
 }
 
@@ -59,9 +59,11 @@ test('a server is ordered once, after its price was shown', async ({ page, podne
 
   const sizes = page.getByRole('radio')
   await expect(sizes).toHaveCount(2)
-  await expect(page.getByRole('row').nth(1)).toHaveAccessibleName(/^CX23 2 4 GB 40 GB 3.79 EUR$/)
+  await expect(page.getByRole('row').nth(1)).toHaveText(
+    'CX232 CPUs, 4 GB memory, 40 GB disk24 GB40 GB3.79 EUR',
+  )
   await expect(page.getByRole('button', { name: 'Continue' })).toBeDisabled()
-  await page.getByRole('cell', { name: '3.79 EUR' }).click()
+  await page.getByRole('row').nth(1).click()
   await expect(sizes.first()).toBeChecked()
   const order = page.getByRole('region', { name: 'Your order' })
   await expect(order.getByText('3.79 EUR a month, without tax')).toBeVisible()

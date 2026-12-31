@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { allows } from '../../api/access'
 import { api } from '../../api/client'
 import { Button, buttonLook, Empty, Field, Load, Problem } from '../../ui'
-import { focus, Select, TextArea } from '../../ui/fields'
+import { Select, TextArea } from '../../ui/fields'
 import { Choices } from '../../ui/Tabs'
 import { Steps, Window } from '../../ui/Window'
 import type { Team } from '../connections/data'
@@ -15,6 +15,12 @@ import { commandFor, newServerOf } from './server'
 import Servers from './Servers'
 
 const EVERY_TEAM = 'every'
+/** A window focuses what it finds first when it opens, unless a field asks for it. */
+const first = (field: HTMLElement | null) => {
+  field?.setAttribute('autofocus', '')
+  field?.focus()
+}
+
 type Way = 'command' | 'key' | 'order'
 
 /** A window over the list, with its own address. */
@@ -108,7 +114,7 @@ function Form({ ownKey, teams, close, done }: WaysProps & { ownKey: boolean }) {
           : 'Podnest makes a new key. You add it with one command, in the next step.'}
       </p>
       <div className="grid gap-5 sm:grid-cols-2">
-        <Field ref={focus} label="Name" name="name" required error={error} />
+        <Field ref={first} label="Name" name="name" required error={error} />
         <Field
           label="Address"
           name="host"

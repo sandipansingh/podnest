@@ -23,7 +23,7 @@ test('a server is added over SSH, checked, changed, removed and brought back', a
   await setUp(page, podnest)
   await addServer(page)
   await expect(page.getByText('root@203.0.113.7')).toBeVisible()
-  await expect(page.getByText('Not checked yet')).toBeVisible()
+  await expect(page.getByText('Not checked')).toBeVisible()
   await expect(page.getByText(/mkdir -p ~\/\.ssh && echo 'ssh-ed25519 /)).toBeVisible()
 
   await openTab(page, 'Settings')
@@ -183,7 +183,7 @@ test('a server shows what it uses, or where to switch that on', async ({ page, p
   await page.reload()
   const live = page.getByRole('region', { name: 'Live' })
   await expect(live.getByText('10%')).toBeVisible()
-  await expect(live.getByText('0.4 cores of 4 cores')).toBeVisible()
+  await expect(live.getByText('0.4 of 4 cores')).toBeVisible()
   await expect(live.getByText('of 8 GB')).toBeVisible()
   await expect(page.getByRole('region', { name: 'Disk' }).getByText('25%')).toBeVisible()
 

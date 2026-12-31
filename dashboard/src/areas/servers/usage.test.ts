@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { ServerUsage } from '../../api/schema'
-import { amountOf, bytes, cores, isFresh, lineOf, piecesOf } from './usage'
+import { amountOf, bytes, cores, isFresh, lineOf, piecesOf, sizeOf } from './usage'
 
 const GB = 1024 ** 3
 const sample = (at: number, cpu_milli: number, sized = true): ServerUsage => ({
@@ -55,4 +55,9 @@ test('small amounts stay readable', () => {
 test('a number from long ago does not count for now', () => {
   expect(isFresh(sample(0, 1), 4 * 60_000)).toBe(true)
   expect(isFresh(sample(0, 1), 6 * 60_000)).toBe(false)
+})
+
+test('the size of a server is only told if it is known', () => {
+  expect(sizeOf(sample(0, 1))).toBe('4 cores, 8 GB')
+  expect(sizeOf(sample(0, 1, false))).toBeUndefined()
 })

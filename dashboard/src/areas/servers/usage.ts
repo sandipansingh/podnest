@@ -51,6 +51,12 @@ export function amountOf(sample: ServerUsage, kind: Kind): Amount {
   }
 }
 
+/** Such as `4 cores, 8 GB`, if the sample says it. */
+export function sizeOf(sample: ServerUsage): string | undefined {
+  const { cpu_total_milli: cpu, memory_total_bytes: memory } = sample
+  return cpu && memory ? `${cores(cpu)}, ${bytes(memory)}` : undefined
+}
+
 /** An old number says nothing about now, such as after measuring was switched off. */
 export const isFresh = (sample: ServerUsage, now: number) => now - sample.at < 5 * 60_000
 
