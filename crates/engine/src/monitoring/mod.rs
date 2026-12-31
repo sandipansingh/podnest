@@ -1,22 +1,31 @@
-//! Finds sites, disks and servers in trouble, and tells the team. `check` runs once a minute.
+//! Finds sites, disks and servers in trouble, and tells the team. `check` runs once a minute, and
+//! so does `Meter::measure`, which saves what apps and servers use.
 //!
-//! Nothing is kept in memory between two checks. What has to be remembered is in the database: the
-//! last answers of a site in `uptime_checks`, and what the team already knows in `alerts`.
+//! `check` keeps nothing in memory. What has to be remembered is in the database: the last answers
+//! of a site in `uptime_checks`, and what the team already knows in `alerts`.
 //!
-//! Lost servers and full disks are always looked for. Sites are only asked while the setting
-//! `monitoring.enabled` is `true`.
+//! Lost servers and full disks are always looked for. Sites are only asked, and usage is only
+//! measured, while the setting `monitoring.enabled` is `true`.
 
 mod disks;
 pub mod notify;
 mod servers;
 mod sites;
 mod trouble;
+mod usage;
+mod work;
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use podnest_core::{Clock, Result};
-use podnest_db::{Db, entities::servers::Entity as Servers, sea_orm::EntityTrait};
+use podnest_db::{
+    Db,
+    entities::{servers::Entity as Servers, settings},
+    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+};
+
+pub use usage::Meter;
 
 use crate::{host::Host, routes::Tls};
 
@@ -44,4 +53,13 @@ pub async fn check(watch: &Watch<'_>) -> Result<()> {
     let full = disks::check(watch, &all).await;
     let down = sites::check(watch, &all).await;
     lost.and(full).and(down)
+}
+
+/// Whether the setting `monitoring.enabled` is on.
+async fn is_on(watch: &Watch<'_>) -> Result<bool> {
+    let setting = settings::Entity::find()
+        .filter(settings::Column::Key.eq("monitoring.enabled"))
+        .one(watch.db.read())
+        .await?;
+    Ok(setting.and_then(|setting| setting.value).is_some_and(|value| value.0 == true))
 }

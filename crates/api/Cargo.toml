@@ -29,6 +29,7 @@ podnest-integrations = { path = "../integrations" }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+rustix = { version = "1", features = ["fs"] }
 sha2 = "0.11"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 tracing = "0.1"
@@ -39,6 +40,9 @@ webauthn-rs = { version = "0.6", features = ["conditional-ui", "danger-allow-sta
 
 [dev-dependencies]
 async-trait = "0.1"
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+hex = "0.4"
+hmac = "0.13"
 openidconnect = { version = "4", default-features = false }
 podnest-integrations = { path = "../integrations", features = ["testing"] }
 tempfile = "3"
@@ -47,3 +51,4 @@ tokio-tungstenite = "0.30"
 totp-rs = "6"
 tower = { version = "0.5", features = ["util"] }
 webauthn-authenticator-rs = { version = "0.6", features = ["softpasskey"] }
+wiremock = "0.6"

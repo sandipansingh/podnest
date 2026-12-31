@@ -1,12 +1,14 @@
 import { useState } from 'react'
 import type { AppSettings, SourceSpec } from '../../api/schema'
 import { Field } from '../../ui'
-import { Select } from '../../ui/fields'
+import { Select, TextArea } from '../../ui/fields'
 
 /** The names of the fields here, which show their own errors. */
 export const SETTINGS = [
   'build',
+  'patch',
   'start_command',
+  'before_live_command',
   'port',
   'health_path',
   'health_timeout_seconds',
@@ -22,11 +24,27 @@ export function AppFields({ settings = {}, error, builds }: Props) {
   return (
     <>
       {builds && <Build build={settings.build ?? { method: 'auto' }} error={error} />}
+      {builds && (
+        <TextArea
+          label="Patch"
+          name="patch"
+          defaultValue={settings.patch ?? ''}
+          hint="The text of a git diff. It changes the code before each build. Do not put secrets in it."
+          error={error}
+        />
+      )}
       <Field
         label="Start command"
         name="start_command"
         defaultValue={settings.start_command ?? ''}
         hint="Empty means the one that the build finds."
+        error={error}
+      />
+      <Field
+        label="Command before going live"
+        name="before_live_command"
+        defaultValue={settings.before_live_command ?? ''}
+        hint="Runs once in each new version, such as database migrations. If it fails, the old version stays. While automatic deploys are paused, new versions stop before it."
         error={error}
       />
       <Field

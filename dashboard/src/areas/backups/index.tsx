@@ -7,4 +7,8 @@ export const area: Area = {
   nav: 'main',
   order: 4,
   Component: lazy(() => import('./Backups')),
+  pages: [
+    { path: '/backups/plans', Component: lazy(() => import('./Plans')) },
+    { path: '/backups/stores', Component: lazy(() => import('./Stores')) },
+  ],
 }

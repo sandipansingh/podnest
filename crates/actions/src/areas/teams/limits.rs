@@ -278,13 +278,22 @@ async fn of_scope(
     Ok(limit.one(&**tx).await?)
 }
 
+/// The memory in MB that a service may use, from its settings, and its processor limit if it has
+/// one. A Compose project saves the sum of its whole file as `total_memory_mb` and
+/// `total_cpu_milli`, because its `memory_mb` is what each of its services gets.
+fn amounts(settings: &Value) -> (i64, Option<i64>) {
+    if let Some(total) = settings["total_memory_mb"].as_i64() {
+        return (total, settings["total_cpu_milli"].as_i64());
+    }
+    let default = AppSettings::default().memory_mb as i64;
+    (settings["memory_mb"].as_i64().unwrap_or(default), settings["cpu_milli"].as_i64())
+}
+
 /// Whether new settings let a service use more. Without its own processor limit it may take
 /// everything.
 pub fn grows(old: &Value, new: &Value) -> bool {
-    let default = AppSettings::default().memory_mb as i64;
-    let memory = |settings: &Value| settings["memory_mb"].as_i64().unwrap_or(default);
-    let cpu = |settings: &Value| settings["cpu_milli"].as_i64().unwrap_or(i64::MAX);
-    memory(new) > memory(old) || cpu(new) > cpu(old)
+    let ((old_memory, old_cpu), (memory, cpu)) = (amounts(old), amounts(new));
+    memory > old_memory || cpu.unwrap_or(i64::MAX) > old_cpu.unwrap_or(i64::MAX)
 }
 
 /// Fails if the services in this environment, its project or its team use more than they may.
@@ -311,20 +320,15 @@ pub async fn hold(tx: &WriteTx, environment_id: &str, service_id: Option<&str>) 
         {
             return over(format!("{most} services"));
         }
-        let amount = |service: &services::Model, name: &str| service.settings.0[name].as_i64();
+        let amounts = services.iter().map(|service| amounts(&service.settings.0));
         if let Some(most) = limit.memory_mb {
-            let default = AppSettings::default().memory_mb as i64;
-            let used = services
-                .iter()
-                .map(|service| amount(service, "memory_mb").unwrap_or(default))
-                .fold(0, i64::saturating_add);
+            let used = amounts.clone().map(|(memory, _)| memory).fold(0, i64::saturating_add);
             if used > most {
                 return over(format!("{most} MB of memory"));
             }
         }
         if let Some(most) = limit.cpu_milli {
-            let used: Option<Vec<i64>> =
-                services.iter().map(|service| amount(service, "cpu_milli")).collect();
+            let used: Option<Vec<i64>> = amounts.map(|(_, cpu)| cpu).collect();
             let Some(used) = used else {
                 return Err(Error::conflict(format!(
                     "This {word} has a processor limit, so each service in it needs its own \

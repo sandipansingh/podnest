@@ -6,6 +6,7 @@ mod repository;
 
 use std::{
     fs::{self, File},
+    net::{IpAddr, UdpSocket},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -26,7 +27,7 @@ use podnest_db::{
 use repository::{SITE, commit, git, serve_git};
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
-use tokio::time::{interval, sleep};
+use tokio::time::{interval, sleep, timeout};
 
 const CADDY: &str = "podnest-caddy";
 const SITE_HOST: &str = "my-shop.apps.test";
@@ -42,7 +43,7 @@ async fn from_git_to_live_and_back() {
         git(&code, &["init", "-q", "-b", "main"]);
         let push = |text: &str| commit(&code, &[("Dockerfile", SITE), ("www/index.html", text)]);
         let first = push("version one");
-        let address = serve_git(folder.path().join("code")).await;
+        let address = serve_git(folder.path().join("code"), own_address()).await;
         let mut podnest = Podnest::start(folder.path(), &database).await;
 
         // A new owner, a project and an app.
@@ -71,6 +72,11 @@ async fn from_git_to_live_and_back() {
         let one = text(&one["id"]);
         let inside = docker(&["exec", &one, "printenv", "SHOP_KEY"]);
         assert_eq!(inside, SECRET);
+        let built = podnest.live_log(&format!("/deploys/{one}/logs"), "This version is live").await;
+        assert!(built.contains("COPY . /app") && built.contains("event: end"), "{built}");
+        docker(&["exec", &one, "sh", "-c", "echo hello, the key is $SHOP_KEY > /proc/1/fd/1"]);
+        let log = podnest.live_log(&format!("/services/{app}/logs"), "hello, the key is ***").await;
+        assert!(!log.contains(SECRET), "{log}");
 
         // A new version, while visitors use the site.
         push("version two");
@@ -80,6 +86,34 @@ async fn from_git_to_live_and_back() {
         sleep(Duration::from_secs(2)).await;
         visitors.stop("version two").await;
         let two = text(&two["id"]);
+
+        // Podnest is killed in the middle of a build, while another deploy waits. The site stays,
+        // and both deploys go on by themselves.
+        // The folder's name is new each time, so the step does not come from the cache.
+        let step = format!("\nRUN sleep 6 # {}\n", folder.path().display());
+        let slow = SITE.replacen('\n', &step, 1);
+        commit(&code, &[("Dockerfile", &slow), ("www/index.html", "version three")]);
+        let other = json!({
+            "environment_id": environments["items"][0]["id"],
+            "kind": "app",
+            "name": "Other",
+            "source": { "kind": "git", "repo": format!("http://{address}/my-shop/.git") },
+        });
+        let other = text(&podnest.post("/services", other).await["id"]);
+        let visitors = Visitors::start(&podnest);
+        let three = podnest.start_deploy(&app).await;
+        let waits = podnest.start_deploy(&other).await;
+        while podnest.get(&format!("/deploys/{three}")).await["state"] != "building" {
+            sleep(Duration::from_millis(50)).await;
+        }
+        sleep(Duration::from_secs(2)).await;
+        podnest.kill();
+        assert_eq!(podnest.visit().await.unwrap(), "version two");
+        podnest.run().await;
+        podnest.is_live(&three).await;
+        podnest.is_live(&waits).await;
+        sleep(Duration::from_secs(1)).await;
+        visitors.stop("version three").await;
 
         // Back to the first one, without a build.
         let lines = podnest.log_lines().await;
@@ -98,12 +132,12 @@ async fn from_git_to_live_and_back() {
         // Podnest may go away. The sites stay.
         let line = format!("/services/{app}");
         let before = podnest.get(&line).await;
+        let visitors = Visitors::start(&podnest);
         podnest.kill();
-        for _ in 0..20 {
-            assert_eq!(podnest.visit().await.unwrap(), "version one");
-        }
+        sleep(Duration::from_secs(1)).await;
         podnest.run().await;
         sleep(Duration::from_secs(5)).await;
+        visitors.stop("version one").await;
         assert_eq!(podnest.get(&line).await, before);
         assert_eq!(text(&podnest.get(&format!("/deploys/{two}")).await["state"]), "ready");
         assert_eq!(podnest.visit().await.unwrap(), "version one");
@@ -117,6 +151,9 @@ async fn from_git_to_live_and_back() {
             "projects.create",
             "services.create",
             "env_vars.create",
+            "deploys.create",
+            "deploys.create",
+            "services.create",
             "deploys.create",
             "deploys.create",
             "deploys.rollback",
@@ -271,10 +308,32 @@ impl Podnest {
         serde_json::from_str(&text).unwrap()
     }
 
+    /// Reads a live log until this text comes, and what follows at once.
+    async fn live_log(&self, path: &str, wanted: &str) -> String {
+        let request = self.browser.get(format!("{}{path}", self.api));
+        let mut answer = request.header("cookie", &self.cookie).send().await.unwrap();
+        assert_eq!(answer.headers()["content-type"], "text/event-stream", "{path}");
+        let mut seen = String::new();
+        let wait = |seen: &str| Duration::from_secs(if seen.contains(wanted) { 2 } else { 10 });
+        while let Ok(Ok(Some(part))) = timeout(wait(&seen), answer.chunk()).await {
+            seen.push_str(std::str::from_utf8(&part).unwrap());
+        }
+        assert!(seen.contains(wanted), "{path}: {seen}\n{}", self.log());
+        seen
+    }
+
     /// Deploys the newest commit and waits until it is live.
     async fn deploy(&self, app: &str) -> Value {
-        let made = self.post(&format!("/services/{app}/deploys"), json!({})).await;
-        let line = format!("/deploys/{}", text(&made["id"]));
+        let id = self.start_deploy(app).await;
+        self.is_live(&id).await
+    }
+
+    async fn start_deploy(&self, app: &str) -> String {
+        text(&self.post(&format!("/services/{app}/deploys"), json!({})).await["id"])
+    }
+
+    async fn is_live(&self, id: &str) -> Value {
+        let line = format!("/deploys/{id}");
         let start = Instant::now();
         loop {
             let deploy = self.get(&line).await;
@@ -391,6 +450,13 @@ async fn visit(browser: &Client, site: &str) -> Result<String, String> {
     let status = answer.status();
     let text = answer.text().await.map_err(|error| format!("{error:?}"))?;
     if status == StatusCode::OK { Ok(text) } else { Err(format!("{status} {text}")) }
+}
+
+/// The address of this machine in its network. Nothing is sent to find it.
+fn own_address() -> IpAddr {
+    let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+    socket.connect("192.0.2.1:9").unwrap();
+    socket.local_addr().unwrap().ip()
 }
 
 fn text(value: &Value) -> String {
