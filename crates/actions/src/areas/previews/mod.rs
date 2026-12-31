@@ -33,7 +33,8 @@ pub use data::{
     all_copied, copied, data_done, hidden_data, newest_backup,
 };
 pub use state::{
-    Branches, CLEAN, Details, OF_BRANCH, Wanted, all_details, clean_later, forget_lost, is_fork,
+    Branches, CLEAN, Details, OF_BRANCH, Wanted, all_details, clean_later, comment_on, forget_lost,
+    is_fork, save_comment,
 };
 pub(crate) use state::{check_commit, is_of_branch, open_copies};
 

@@ -868,12 +868,32 @@ async fn undo_brings_back_what_was_wanted() {
             service_id: shop.app.clone(),
             on: Some(false),
             branches: Some(Branches::default()),
+            comments: Some(false),
         };
         let outcome = run(&shop.cx, &shop.team.owner, change).await.unwrap();
         let Outcome::Done { audit_event_id, .. } = outcome else { panic!("it waits") };
-        assert_eq!(Wanted::read(shop.cx.db.read(), &shop.app).await.unwrap(), Wanted::default());
+        let quiet = Wanted { comments: false, ..Wanted::default() };
+        assert_eq!(Wanted::read(shop.cx.db.read(), &shop.app).await.unwrap(), quiet);
         crate::undo(&shop.cx, &shop.team.owner, &audit_event_id).await.unwrap();
         assert_eq!(Wanted::read(shop.cx.db.read(), &shop.app).await.unwrap(), before);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_comment_belongs_to_one_pull_request_of_one_repository() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.hear(&pull(ONE)).await;
+        let (mut row, ..) = shop.one().await;
+        let db = shop.cx.db.read();
+        assert_eq!(comment_on(db, &row, "acme/shop").await.unwrap(), None);
+        save_comment(&shop.cx, &row, "acme/shop", "11").await.unwrap();
+        assert_eq!(comment_on(db, &row, "acme/shop").await.unwrap().as_deref(), Some("11"));
+        // Elsewhere, 11 can be somebody else's comment.
+        assert_eq!(comment_on(db, &row, "acme/other").await.unwrap(), None);
+        row.pull_request += 1;
+        assert_eq!(comment_on(db, &row, "acme/shop").await.unwrap(), None);
     })
     .await;
 }

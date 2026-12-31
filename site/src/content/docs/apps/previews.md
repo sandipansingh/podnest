@@ -10,6 +10,12 @@ the app, choose **Previews**, and switch them on.
 
 A push to the pull request updates its preview. Closing the pull request removes it.
 
+Podnest writes one comment with the address on the pull request and keeps it up to date. If your GitHub
+app may only read pull requests, give it the permission **Pull requests: Read and write** in its
+settings at GitHub, and then accept that where it is installed. Gitea and Forgejo tokens need to write
+issues. Without it, previews work and only the comment is missing. Take away the tick on the
+**Previews** tab if you want no comments.
+
 ## Branches without a pull request
 
 Under **Previews of branches**, choose **Choose branches**. The next push to a branch then makes its

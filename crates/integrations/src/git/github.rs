@@ -26,8 +26,8 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::{
-    Branch, CommitState, CommitStatus, GitHost, HookEvent, JobHost, PullRequest, Push, PushTarget,
-    Repo, StartWorkflow, Workflow, WorkflowEnd, moment,
+    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, JobHost, PullRequest, Push,
+    PushTarget, Repo, StartWorkflow, Workflow, WorkflowEnd, Written, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -529,6 +529,26 @@ impl GitHost for GitHub {
         self.http.send(self.request(Method::POST, &path, &token)?.json(&body)).await.map(drop)
     }
 
+    async fn comment(&self, comment: &Comment) -> Result<Option<String>> {
+        let (owner, name) = split(&comment.repo)?;
+        let token = self.token_for(owner, name, json!({ "pull_requests": "write" })).await?;
+        // For GitHub, a pull request is an issue too.
+        let number = comment.pull_request.to_string();
+        let request = match &comment.id {
+            Some(id) => {
+                let path = ["repos", owner, name, "issues", "comments", id];
+                self.request(Method::PATCH, &path, &token)?
+            }
+            None => {
+                let path = ["repos", owner, name, "issues", &number, "comments"];
+                self.request(Method::POST, &path, &token)?
+            }
+        };
+        let written: Written =
+            self.http.json(request.json(&json!({ "body": comment.text }))).await?;
+        Ok(Some(written.id.to_string()))
+    }
+
     fn jobs(&self) -> Option<&dyn JobHost> {
         Some(self)
     }
@@ -547,6 +567,7 @@ mod tests {
     use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::*};
 
     use super::*;
+    use crate::git::tests::comments;
     use crate::{git::Runner, open, signature::sign};
 
     const MAIN: &str = "95dcfa3633004da0049d3d0fa03f80589cbcaf31";
@@ -775,6 +796,23 @@ mod tests {
             "ref": r#ref, "after": after, "repository": { "full_name": "acme/shop" },
             "head_commit": { "id": NEXT, "message": "Fix cart", "author": { "name": "Ada" } },
         })
+    }
+
+    #[tokio::test]
+    async fn a_comment_is_written_once_and_changed() {
+        let server = stand_in(
+            json!({ "repositories": ["shop"], "permissions": { "pull_requests": "write" } }),
+        )
+        .await;
+        let new = (
+            ("POST", "/api/v3/repos/acme/shop/issues/7/comments".into()),
+            json!({ "body": "Ready" }),
+        );
+        let change = (
+            ("PATCH", "/api/v3/repos/acme/shop/issues/comments/11".into()),
+            json!({ "body": "Removed" }),
+        );
+        comments(&*github(Some(&server.uri())), &server, "acme/shop", [new, change]).await;
     }
 
     #[tokio::test]

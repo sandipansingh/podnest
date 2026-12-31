@@ -29,6 +29,10 @@ pub const CLEAN: &str = "previews.clean";
 const ON: &str = "previews_on:";
 /// With the ID of a service. Holds [`Branches`].
 const BRANCHES: &str = "previews_branches:";
+/// With the ID of a service whose previews are not told as a comment on the pull request.
+const QUIET: &str = "previews_quiet:";
+/// With the ID of a preview. Holds [`Written`].
+const COMMENT: &str = "preview_comment:";
 /// With the ID of a preview. Holds [`Details`].
 const DETAILS: &str = "preview:";
 /// With the ID of a copy that runs a fork's code. Holds the approved commit, or null. It belongs to
@@ -65,12 +69,20 @@ impl Branches {
 }
 
 /// What of an app gets previews.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Wanted {
     /// Whether each pull request does.
     #[serde(rename = "previews")]
     pub pulls: bool,
     pub branches: Branches,
+    /// Whether a comment on the pull request says where the preview is.
+    pub comments: bool,
+}
+
+impl Default for Wanted {
+    fn default() -> Self {
+        Self { pulls: false, branches: Branches::default(), comments: true }
+    }
 }
 
 impl Wanted {
@@ -83,11 +95,13 @@ impl Wanted {
                 .transpose()
                 .internal()?
                 .unwrap_or_default(),
+            comments: read(db, &format!("{QUIET}{service_id}")).await?.is_none(),
         })
     }
 
     pub(super) async fn save(&self, tx: &WriteTx, service_id: &str) -> Result<()> {
         write(tx, &format!("{ON}{service_id}"), self.pulls.then_some(json!(true))).await?;
+        write(tx, &format!("{QUIET}{service_id}"), (!self.comments).then_some(json!(true))).await?;
         let branches = (self.branches != Branches::default()).then(|| json!(self.branches));
         write(tx, &format!("{BRANCHES}{service_id}"), branches).await
     }
@@ -140,6 +154,36 @@ impl Details {
         }
         Ok(())
     }
+}
+
+/// The comment about a preview, and the pull request it is on: a preview can go from one to another,
+/// and an app to another repository. There the same ID can be somebody else's comment.
+#[derive(Serialize, Deserialize)]
+struct Written {
+    repo: String,
+    pull_request: i64,
+    id: String,
+}
+
+/// The ID that the Git host gave the comment about this preview. `None` if there is none in `repo`.
+pub async fn comment_on(
+    db: &impl ConnectionTrait,
+    row: &previews::Model,
+    repo: &str,
+) -> Result<Option<String>> {
+    let Some(value) = read(db, &format!("{COMMENT}{}", row.id)).await? else { return Ok(None) };
+    let written: Written = serde_json::from_value(value).internal()?;
+    let same = written.repo == repo && written.pull_request == row.pull_request;
+    Ok(same.then_some(written.id))
+}
+
+/// Only `engine` calls it.
+pub async fn save_comment(cx: &Cx, row: &previews::Model, repo: &str, id: &str) -> Result<()> {
+    let written =
+        Written { repo: repo.to_owned(), pull_request: row.pull_request, id: id.to_owned() };
+    let tx = cx.db.begin_write().await?;
+    write(&tx, &format!("{COMMENT}{}", row.id), Some(json!(written))).await?;
+    tx.commit().await
 }
 
 /// By the ID of the preview.
@@ -228,9 +272,9 @@ pub async fn forget_lost(cx: &Cx) -> Result<()> {
         .await?
         .into_iter()
         .collect();
-    let of_services = [ON, BRANCHES, FORK, data::FROM, data::COPIED];
+    let of_services = [ON, BRANCHES, QUIET, FORK, data::FROM, data::COPIED];
     let known = of_services.map(|start| (start, &services)).into_iter();
-    let known = known.chain([(DETAILS, &previews)]);
+    let known = known.chain([(DETAILS, &previews), (COMMENT, &previews)]);
     for (start, there) in known {
         let rows = settings::Entity::find().filter(settings::Column::Key.starts_with(start));
         for row in rows.all(&*tx).await? {

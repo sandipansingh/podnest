@@ -98,6 +98,8 @@ pub struct PreviewSettings {
     /// Whether each pull request gets a preview
     pub on: bool,
     pub branches: BranchPreviews,
+    /// Whether a comment on each pull request says where its preview is
+    pub comments: bool,
     /// Empty if previews use the env vars of the app as they are, with its real database
     pub data: Option<CopiedDatabase>,
 }
@@ -139,6 +141,7 @@ pub struct BranchPreviews {
 pub struct ChangePreviewSettings {
     pub on: Option<bool>,
     pub branches: Option<BranchPreviews>,
+    pub comments: Option<bool>,
 }
 
 impl From<Branches> for BranchPreviews {
@@ -252,9 +255,9 @@ async fn settings(
 ) -> Answer<PreviewSettings> {
     let db = state.cx.db.read();
     caller.require("services.read", &Found::find_active(db, &id).await?.target())?;
-    let Wanted { pulls, branches } = Wanted::read(db, &id).await?;
+    let Wanted { pulls, branches, comments } = Wanted::read(db, &id).await?;
     let data = hidden_data(db, &id).await?.map(Into::into);
-    Ok(Json(PreviewSettings { on: pulls, branches: branches.into(), data }))
+    Ok(Json(PreviewSettings { on: pulls, branches: branches.into(), comments, data }))
 }
 
 /// Change what of an app gets previews. Open ones that no longer fit are removed
@@ -272,7 +275,12 @@ async fn set(
         .change(
             &state,
             plan,
-            SetPreviews { service_id: id, on: new.on, branches: new.branches.map(Into::into) },
+            SetPreviews {
+                service_id: id,
+                on: new.on,
+                branches: new.branches.map(Into::into),
+                comments: new.comments,
+            },
         )
         .await
 }

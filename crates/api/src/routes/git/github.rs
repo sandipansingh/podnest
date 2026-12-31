@@ -115,7 +115,8 @@ async fn start(
         "default_events": ["push", "pull_request"],
         "default_permissions": {
             // `actions` starts the workflow of an app that is built on GitHub.
-            "actions": "write", "contents": "read", "metadata": "read", "pull_requests": "read",
+            // `pull_requests` writes one comment with the address of a preview.
+            "actions": "write", "contents": "read", "metadata": "read", "pull_requests": "write",
             "statuses": "write",
         },
     });

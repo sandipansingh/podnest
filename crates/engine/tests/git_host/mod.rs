@@ -58,7 +58,9 @@ pub struct Host {
     pub address: String,
     pub down: Arc<AtomicBool>,
     pub statuses: Statuses,
-    /// Whether the token may not write states of commits.
+    /// Comments on pull requests: the method with the path, and the body.
+    pub comments: Statuses,
+    /// Whether the token may not write states of commits or comments.
     pub refuses: Arc<AtomicBool>,
 }
 
@@ -70,7 +72,9 @@ pub struct Serves {
     pub root: PathBuf,
     pub down: Arc<AtomicBool>,
     pub statuses: Statuses,
-    /// Whether the token may not write states of commits.
+    /// Comments on pull requests: the method with the path, and the body.
+    pub comments: Statuses,
+    /// Whether the token may not write states of commits or comments.
     pub refuses: Arc<AtomicBool>,
 }
 
@@ -79,19 +83,21 @@ impl Host {
         podnest_integrations::network::allow_this_machine();
         let down = Arc::new(AtomicBool::new(false));
         let statuses = Statuses::default();
+        let comments = Statuses::default();
         let root = app.folder.parent().unwrap().to_owned();
         let refuses = Arc::new(AtomicBool::new(false));
         let serves = Serves {
             root,
             down: down.clone(),
             statuses: statuses.clone(),
+            comments: comments.clone(),
             refuses: refuses.clone(),
         };
         let router = Router::new().fallback(answer).with_state(serves);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, router).await });
-        Self { address, down, statuses, refuses }
+        Self { address, down, statuses, comments, refuses }
     }
 }
 
@@ -120,6 +126,14 @@ pub async fn answer(
         let body = serde_json::from_slice(&body).unwrap();
         serves.statuses.lock().unwrap().push((path.to_owned(), body));
         return axum::Json(json!({})).into_response();
+    }
+    if ["/comments", "/notes", "/threads"].iter().any(|part| path.contains(part)) {
+        if serves.refuses.load(Ordering::Relaxed) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        let body = serde_json::from_slice(&body).unwrap();
+        serves.comments.lock().unwrap().push((format!("{method} {path}"), body));
+        return axum::Json(json!({ "id": 11 })).into_response();
     }
     let login = headers.get(AUTHORIZATION).and_then(|value| value.to_str().ok());
     let login = login.and_then(|login| BASE64_STANDARD.decode(login.strip_prefix("Basic ")?).ok());
