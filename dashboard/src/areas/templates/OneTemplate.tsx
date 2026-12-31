@@ -20,6 +20,7 @@ import { Tile } from '../../ui/Tile'
 import { Trail } from '../../ui/Trail'
 import { ago } from '../deploys/words'
 import { useEnvironments, useProjects, useRefresh } from '../projects/data'
+import { ServerChoice } from '../projects/ServerChoice'
 import { useTemplate } from './data'
 import { markFor } from './marks'
 import { Parts } from './Parts'
@@ -185,15 +186,15 @@ function InProject({ project, ...props }: InstallProps & { project: Project }) {
         return allowed.length === 0 ? (
           <Empty>Your role does not allow new services in this project.</Empty>
         ) : (
-          <InstallForm environments={allowed} {...props} />
+          <InstallForm environments={allowed} teamId={project.team_id} {...props} />
         )
       }}
     </Load>
   )
 }
 
-function InstallForm(props: InstallProps & { environments: Environment[] }) {
-  const { template, environments, onMade } = props
+function InstallForm(props: InstallProps & { environments: Environment[]; teamId: string }) {
+  const { template, environments, teamId, onMade } = props
   const navigate = useNavigate()
   const refresh = useRefresh()
   // A second click can come before the button is off, and would install it twice.
@@ -225,11 +226,13 @@ function InstallForm(props: InstallProps & { environments: Environment[] }) {
         if (sent.current) return
         sent.current = true
         const form = new FormData(event.currentTarget)
+        const server = form.get('server_id')
         install.mutate({
           params: { path: { slug: template.slug } },
           body: {
             name: String(form.get('name')),
             environment_id: String(form.get('environment_id')),
+            ...(server && { server_id: String(server) }),
             variables: valuesOf(template.variables, form),
           },
         })
@@ -250,10 +253,11 @@ function InstallForm(props: InstallProps & { environments: Environment[] }) {
         hint="Its address is made from it."
         error={install.error}
       />
+      <ServerChoice teamId={teamId} error={install.error} />
       {template.variables.map((variable) => (
         <Asked key={variable.name} variable={variable} />
       ))}
-      <Problem error={install.error} fields={['name']} />
+      <Problem error={install.error} fields={['name', 'server_id']} />
       <Button look="go" type="submit" className="mt-1 h-10" disabled={install.isPending}>
         Install
       </Button>
