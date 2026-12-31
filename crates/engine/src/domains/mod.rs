@@ -48,8 +48,8 @@ use tokio::{
 pub use dns::{Dns, Silent};
 pub(crate) use place::cloudflare;
 pub use records::look_after_records;
-pub use star::look_after_stars;
 pub(crate) use star::certificates as star_certificates;
+pub use star::look_after_stars;
 pub(crate) use wildcard::certificate;
 pub use wildcard::{Acme, look_after_wildcard};
 
@@ -442,7 +442,9 @@ impl<'a> Server<'a> {
         let state = star_states(db, [&*row.id]).await?.remove(&row.id).unwrap_or_default();
         Ok(match (state.problem, state.expires_at) {
             (Some(problem), _) => problem,
-            (None, None) => format!("Podnest gets the certificate for {host}. It takes some minutes."),
+            (None, None) => {
+                format!("Podnest gets the certificate for {host}. It takes some minutes.")
+            }
             (None, Some(_)) => format!(
                 "Podnest has a certificate for {host}, but does not use it, because another team \
                  here has one of these names. Add the names that you need one by one."

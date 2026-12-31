@@ -253,7 +253,8 @@ pub(crate) async fn certificate(engine: &Engine, server_id: &str) -> Result<Opti
     {
         return Ok(None);
     }
-    let made = load(&engine.cx, WILDCARD).await?.certificate.filter(|made| made.is_good(domain, now));
+    let made =
+        load(&engine.cx, WILDCARD).await?.certificate.filter(|made| made.is_good(domain, now));
     let Some(made) = made else { return Ok(None) };
     match facts(&made.chain) {
         Ok(facts) => {
@@ -569,10 +570,8 @@ fn place(row: &str) -> String {
 
 pub(super) async fn load(cx: &Cx, key: &str) -> Result<Kept> {
     let nothing = || Kept { row: key.to_owned(), ..Kept::default() };
-    let row = settings::Entity::find()
-        .filter(settings::Column::Key.eq(key))
-        .one(cx.db.read())
-        .await?;
+    let row =
+        settings::Entity::find().filter(settings::Column::Key.eq(key)).one(cx.db.read()).await?;
     let Some(sealed) = row.and_then(|row| row.value_sealed) else { return Ok(nothing()) };
     let opened = cx.secrets.open(sealed.as_str(), &place(key)).ok();
     let kept = opened.and_then(|text| serde_json::from_slice::<Kept>(&text).ok());

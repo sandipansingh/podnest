@@ -71,12 +71,7 @@ export function SetUpDomain({ app, domain, mayChange, close }: Props) {
           Close
         </Button>
         {done && address && (
-          <a
-            href={address}
-            target="_blank"
-            rel="noreferrer"
-            className={buttonLook()}
-          >
+          <a href={address} target="_blank" rel="noreferrer" className={buttonLook()}>
             <ExternalLink size={16} />
             Open
           </a>
@@ -101,14 +96,14 @@ const dnsSteps = (domain: Domain, step: Step) => [
 ]
 
 const certificateStep = (step: Step) => ({
-    title: 'Podnest gets the certificate for HTTPS',
-    children: (
-      <p className="text-muted">
-        {step === 'certificate'
-          ? 'The DNS record is right. This usually takes about a minute.'
-          : 'You do nothing here. It starts when the record works, and takes about a minute.'}
-      </p>
-    ),
+  title: 'Podnest gets the certificate for HTTPS',
+  children: (
+    <p className="text-muted">
+      {step === 'certificate'
+        ? 'The DNS record is right. This usually takes about a minute.'
+        : 'You do nothing here. It starts when the record works, and takes about a minute.'}
+    </p>
+  ),
 })
 
 function StillNot({ domain, step }: { domain: Domain; step: Step }) {

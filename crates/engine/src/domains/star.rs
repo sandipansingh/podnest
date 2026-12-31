@@ -169,8 +169,8 @@ async fn throw_away(engine: &Engine, id: &str, server_id: Option<&str>) -> Resul
         return save(cx, &state, &kept).await;
     }
     let tx = cx.db.begin_write().await?;
-    let row = settings::Entity::delete_many()
-        .filter(settings::Column::Key.eq(format!("{STATE}{id}")));
+    let row =
+        settings::Entity::delete_many().filter(settings::Column::Key.eq(format!("{STATE}{id}")));
     row.exec(&*tx).await?;
     tx.commit().await
 }

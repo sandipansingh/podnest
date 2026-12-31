@@ -502,3 +502,25 @@ fn a_proof_that_the_person_added_a_moment_ago_is_not_podnests() {
         assert_eq!(account.held(), [proof]);
     });
 }
+
+#[test]
+fn a_star_gets_its_record_too() {
+    run(async {
+        let install = Install::new().await;
+        let (_, account) = install.connect("shop.test").await;
+        let id = install.world.act(CreateDomain::new(&install.service, "*.shop.test")).await.id;
+        // One for a single name has nothing to do with it.
+        account.by_hand("A shop.test 198.51.100.1");
+        install.look().await;
+        install.world.act(CreateRecords { id: id.clone() }).await;
+        install.look().await;
+        let star = "A *.shop.test 203.0.113.7";
+        assert_eq!(account.held(), ["A shop.test 198.51.100.1", star]);
+        install.names.leads("*.shop.test", &[SERVER]);
+        install.look().await;
+        assert_eq!(install.status(&id).await, ACTIVE);
+        install.world.act(DeleteDomain { id }).await;
+        install.look().await;
+        assert_eq!(account.held(), ["A shop.test 198.51.100.1"]);
+    });
+}

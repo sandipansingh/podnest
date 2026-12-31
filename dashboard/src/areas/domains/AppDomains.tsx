@@ -126,11 +126,7 @@ function partsOf({ noun, tunnel, mayChange, mayRemove, setOpened }: PartsProps) 
     {
       title: 'Domain',
       cell: (domain) => (
-        <Address
-          href={addressOf(domain)}
-          name={domain.host}
-          problem={problemOf(domain)}
-        >
+        <Address href={addressOf(domain)} name={domain.host} problem={problemOf(domain)}>
           {state(domain)}
         </Address>
       ),

@@ -16,7 +16,10 @@ use podnest_db::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{ACTIVE, DnsAccount, LOOK, Wildcard, check, find, records, star_covers, star_of, target, tell_engine};
+use super::{
+    ACTIVE, DnsAccount, LOOK, Wildcard, check, find, records, star_covers, star_of, target,
+    tell_engine,
+};
 use crate::{
     Action, Change, Cx, Ref, Risk, Target, Undo,
     areas::{connections, services::Found, tunnel},
@@ -64,11 +67,7 @@ async fn chosen(tx: &WriteTx, id: &str) -> Result<Option<StarAccount>> {
 
 /// Whether another team already uses a name that this star covers. Its visitors would get the
 /// certificate of the star.
-pub async fn below_of_others(
-    db: &impl ConnectionTrait,
-    star: &str,
-    team_id: &str,
-) -> Result<bool> {
+pub async fn below_of_others(db: &impl ConnectionTrait, star: &str, team_id: &str) -> Result<bool> {
     let Some(base) = star_of(star) else { return Ok(false) };
     let below = domains::Entity::find()
         .filter(domains::Column::Host.ends_with(format!(".{base}")))

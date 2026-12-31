@@ -339,7 +339,10 @@ async fn the_certificate_of_a_star_is_offered_followed_and_stopped() {
         settings::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
         tx.commit().await.unwrap();
         let failed = shown(&id).await;
-        assert_eq!((&failed["state"], &failed["problem"]), (&json!("failed"), &json!("Not reached.")));
+        assert_eq!(
+            (&failed["state"], &failed["problem"]),
+            (&json!("failed"), &json!("Not reached."))
+        );
         assert!(!failed.to_string().contains("SEALED"), "a key never leaves");
 
         let other = Team::add(&web.cx, "other").await;

@@ -41,8 +41,8 @@ pub use records::{
     forget_records, records, save_records,
 };
 pub use star::{
-    STATE, GetCertificate, StarAccount, StopCertificate, below_of_others, forget_star, star_accounts,
-    star_states,
+    GetCertificate, STATE, StarAccount, StopCertificate, below_of_others, forget_star,
+    star_accounts, star_states,
 };
 pub use wildcard::{WILDCARD, Wildcard, wildcard};
 
@@ -365,7 +365,8 @@ impl Wanted {
                     .filter(domains::Column::Host.eq(&*to))
                     .filter(domains::Column::Status.eq(ACTIVE));
                 if own.one(&**tx).await?.is_none() {
-                    let message = format!("{to} is one of these names, so it would go in a circle.");
+                    let message =
+                        format!("{to} is one of these names, so it would go in a circle.");
                     return Err(Error::invalid("redirect_to", message));
                 }
             }

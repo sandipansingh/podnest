@@ -21,14 +21,14 @@ use podnest_actions::{
             CreateDomain, GetCertificate, StopCertificate, WILDCARD, Wildcard, checks, proof_value,
             wildcard,
         },
-        services::Found,
+        projects::CreateProject,
     },
     testing::Team,
 };
 use podnest_core::{Error, Result, Secret, new_id};
 use podnest_db::{
-    entities::{domains, projects, servers, settings},
-    kinds::ConnectionKind,
+    entities::{domains, environments, servers, services, settings},
+    kinds::{ConnectionKind, ServerKind},
     sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
 };
 use podnest_engine::domains::{
@@ -195,14 +195,7 @@ impl Install {
         let dns = Dns::only(address);
         let (port, secure_port) = (world.caddy_at(80).port(), world.caddy_at(443).port());
         let acme = authority.acme();
-        world.see(Outside {
-            dns,
-            acme,
-            port,
-            secure_port,
-            anywhere: true,
-            ..Outside::default()
-        });
+        world.see(Outside { dns, acme, port, secure_port, anywhere: true, ..Outside::default() });
         Self { world, names, authority, asked: Arc::default() }
     }
 
@@ -497,7 +490,8 @@ fn a_person_lets_podnest_get_the_certificate_of_a_star() {
         world.act(StopCertificate { id: id.clone() }).await;
         assert!(install.problem(&id).await.unwrap().contains("has no certificate"));
         assert!(!world.caddy_config().contains("PRIVATE KEY"));
-        let left = settings::Entity::find().filter(settings::Column::Key.starts_with("domain_star"));
+        let left =
+            settings::Entity::find().filter(settings::Column::Key.starts_with("domain_star"));
         assert!(left.all(world.cx.db.read()).await.unwrap().is_empty());
         install.visit("blue.shop.test").await.unwrap_err();
     });
@@ -527,23 +521,73 @@ fn a_star_gives_no_certificate_to_the_visitors_of_another_team() {
         assert_eq!(install.visit("blue.shop.test").await.unwrap(), "hello");
 
         // The other team shows later that a name below it is its own.
-        give_project_to(world, &theirs.id, &other.id).await;
+        give_to(world, &theirs.id, &other).await;
         theirs.domain("theirs.shop.test").await;
         world.engine.apply_routes("srv_local").await.unwrap();
         assert!(!world.caddy_config().contains("PRIVATE KEY"));
-        assert!(install.problem(&id).await.unwrap().contains("another team"));
+        let problem = install.problem(&id).await.unwrap();
+        assert!(problem.contains("another team"), "{problem}");
     });
 }
 
-/// The project of this service belongs to another team from now on.
-async fn give_project_to(world: &World, service_id: &str, team_id: &str) {
-    let found = Found::find(world.cx.db.read(), service_id).await.unwrap();
+/// The service is in a project of this team from now on.
+async fn give_to(world: &World, service_id: &str, team: &Team) {
+    let new = CreateProject::new(&team.id, "Theirs");
+    let made = podnest_actions::run(&world.cx, &team.owner, new).await.unwrap();
+    let podnest_actions::Outcome::Done { value, .. } = made else { panic!("it waits") };
+    let environment = environments::Entity::find()
+        .filter(environments::Column::ProjectId.eq(value.id))
+        .one(world.cx.db.read())
+        .await;
+    move_service(world, service_id, |service| {
+        service.environment_id = Set(environment.unwrap().unwrap().id);
+    })
+    .await;
+}
+
+async fn move_service(
+    world: &World,
+    service_id: &str,
+    change: impl FnOnce(&mut services::ActiveModel),
+) {
     let tx = world.cx.db.begin_write().await.unwrap();
-    let change = projects::ActiveModel {
-        id: Set(found.place.project.id),
-        team_id: Set(team_id.to_owned()),
-        ..Default::default()
-    };
-    change.update(&*tx).await.unwrap();
+    let mut service =
+        services::ActiveModel { id: Set(service_id.to_owned()), ..Default::default() };
+    change(&mut service);
+    service.update(&*tx).await.unwrap();
     tx.commit().await.unwrap();
+}
+
+#[test]
+fn the_key_of_a_star_is_only_where_its_app_is() {
+    run(async {
+        let install = Install::new().await;
+        let world = &install.world;
+        let shop = world.app("shop").await;
+        shop.push_text("hello");
+        shop.deploy().await;
+        install.names.leads(STAR, &[&world.caddy_at(443).ip().to_string()]);
+        install.connect("shop.test", false).await;
+        let id = world.act(CreateDomain::new(&shop.id, STAR)).await.id;
+        install.problem(&id).await;
+        world.act(GetCertificate { id: id.clone() }).await;
+        assert_eq!(install.problem(&id).await, None);
+        assert!(world.caddy_config().contains("PRIVATE KEY"));
+
+        // The app runs somewhere else from now on.
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let elsewhere = servers::ActiveModel {
+            id: Set("srv_other".into()),
+            team_id: Set(Some(world.team.id.clone())),
+            name: Set("Other".into()),
+            kind: Set(ServerKind::Ssh),
+            status: Set("online".into()),
+            ..Default::default()
+        };
+        servers::Entity::insert(elsewhere).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        move_service(world, &shop.id, |service| service.server_id = Set("srv_other".into())).await;
+        world.engine.apply_routes("srv_local").await.unwrap();
+        assert!(!world.caddy_config().contains("PRIVATE KEY"));
+    });
 }
