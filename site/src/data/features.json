@@ -252,7 +252,7 @@
       {
         "name": "Private image registries",
         "status": "experimental",
-        "proof": "Automatic tests in the repository; choosing the login needs the API"
+        "proof": "Automatic tests in the repository; not tried with a real registry account"
       },
       {
         "name": "Heroku and Paketo buildpacks",
@@ -350,7 +350,8 @@
       },
       {
         "name": "Secrets from Vault, OpenBao, AWS, Azure and other stores",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Log and metric export, such as OpenTelemetry, Loki and Prometheus",
@@ -388,7 +389,8 @@
       },
       {
         "name": "Sandboxes",
-        "status": "planned"
+        "status": "experimental",
+        "proof": "Automatic tests in the repository; see docs/status.md"
       },
       {
         "name": "Docker Swarm and high availability",
