@@ -181,15 +181,15 @@ impl World {
         fs::create_dir(&folder).unwrap();
         git(&folder, &["init", "-q", "-b", "main"]);
         let repo = format!("http://{}/{name}/.git", self.git);
-        App { folder, ..self.app_from(name, SourceKind::Git, &repo).await }
+        App { folder, ..self.app_from(server_id, name, SourceKind::Git, &repo).await }
     }
 
     /// An app from a ready-made image.
     pub async fn image_app(&self, name: &str, image: &str) -> App<'_> {
-        self.app_from(name, SourceKind::Image, image).await
+        self.app_from(LOCAL_SERVER, name, SourceKind::Image, image).await
     }
 
-    async fn app_from(&self, name: &str, kind: SourceKind, from: &str) -> App<'_> {
+    async fn app_from(&self, server_id: &str, name: &str, kind: SourceKind, from: &str) -> App<'_> {
         let mut new = CreateService::new(&self.environment, ServiceKind::App, name);
         let mut source = SourceSpec::of(kind);
         source.repo = Some(from.into());
