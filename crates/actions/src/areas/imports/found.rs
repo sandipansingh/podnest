@@ -16,6 +16,10 @@ use crate::areas::{databases::Limits, services::SourceSpec};
 pub struct Found {
     /// The platform, such as "Dokploy".
     pub from: String,
+    /// The addresses are Podnest's own. They can be usual words such as `db`, so env vars get the
+    /// new ones only where a value certainly names a host.
+    #[serde(default)]
+    pub from_podnest: bool,
     pub projects: Vec<FoundProject>,
     /// About things that belong to no project, such as servers and keys.
     pub notes: Vec<String>,

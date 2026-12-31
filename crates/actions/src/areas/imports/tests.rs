@@ -74,6 +74,7 @@ fn shop() -> Found {
     };
     Found {
         from: "Dokploy".into(),
+        from_podnest: false,
         projects: vec![FoundProject {
             name: "Shop".into(),
             environments: vec![staging, live],
@@ -91,6 +92,7 @@ fn one(service: FoundService) -> Found {
     };
     Found {
         from: "Dokploy".into(),
+        from_podnest: false,
         projects: vec![FoundProject {
             name: "Shop".into(),
             environments: vec![environment],

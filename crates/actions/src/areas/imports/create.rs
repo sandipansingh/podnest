@@ -17,6 +17,7 @@ use super::{FoundEnvironment, FoundProject, FoundService, FoundVar, MountKind, R
 use crate::{
     Action, Cx,
     areas::{
+        copies::Renamed,
         databases::{CreateDatabase, NewDatabase},
         env_vars::CreateEnvVar,
         environments::{CreateEnvironment, RenameEnvironment},
@@ -63,7 +64,7 @@ pub enum State {
 /// Without `cx` it only acts it out: it writes bare rows, so that every check sees what came before
 /// it. The caller takes them back. Both ways must give the same items.
 pub async fn all(run: &RunImport, tx: &WriteTx, cx: Option<&Cx>) -> Result<Made> {
-    let mut walk = Walk { run, tx, cx, made: Made::default() };
+    let mut walk = Walk { run, tx, cx, made: Made::default(), renamed: Renamed::default() };
     for project in &run.found.projects {
         walk.project(project).await?;
     }
@@ -75,6 +76,8 @@ struct Walk<'a> {
     tx: &'a WriteTx,
     cx: Option<&'a Cx>,
     made: Made,
+    /// Only filled for [`Found::from_podnest`](super::Found).
+    renamed: Renamed,
 }
 
 /// A service in another environment of the same project, which cannot be reached here.
@@ -89,14 +92,14 @@ impl Walk<'_> {
         let name = tidy(&found.name);
         let id = self.make_project(&name).await?;
         self.made.project_ids.push(id.clone());
-        let mut item = Item {
+        let item = Item {
             kind: "project".to_owned(),
             name: name.clone(),
             project: name.clone(),
             notes: found.notes.clone(),
             ..Default::default()
         };
-        self.vars(ScopeType::Project, &id, &found.env, &mut item).await?;
+        let number = self.made.items.len();
         self.made.items.push(item);
 
         let all = &found.environments;
@@ -125,7 +128,29 @@ impl Walk<'_> {
             let place = Place { id: environment_id, name: own_name, project: name.clone() };
             self.environment(&place, environment, &others).await?;
         }
+        self.vars_of_place(ScopeType::Project, &id, &found.env, number).await
+    }
+
+    /// The env vars of a project or an environment, after its services have their new addresses.
+    async fn vars_of_place(
+        &mut self,
+        scope_type: ScopeType,
+        id: &str,
+        vars: &[FoundVar],
+        number: usize,
+    ) -> Result<()> {
+        let mut item = std::mem::take(&mut self.made.items[number]);
+        self.vars(scope_type, id, &self.with_new_addresses(vars), &mut item).await?;
+        self.made.items[number] = item;
         Ok(())
+    }
+
+    fn with_new_addresses(&self, vars: &[FoundVar]) -> Vec<FoundVar> {
+        let new = |var: &FoundVar| {
+            let value = self.renamed.apply(&var.name, var.value.expose()).into();
+            FoundVar { value, ..var.clone() }
+        };
+        vars.iter().map(new).collect()
     }
 
     async fn environment(
@@ -134,9 +159,8 @@ impl Walk<'_> {
         found: &FoundEnvironment,
         elsewhere: &[&Elsewhere<'_>],
     ) -> Result<()> {
-        let mut item =
-            Item { notes: found.notes.clone(), ..place.item("environment", &place.name) };
-        self.vars(ScopeType::Environment, &place.id, &found.env, &mut item).await?;
+        let item = Item { notes: found.notes.clone(), ..place.item("environment", &place.name) };
+        let number = self.made.items.len();
         self.made.items.push(item);
 
         let mut made = Vec::new();
@@ -150,8 +174,16 @@ impl Walk<'_> {
                 Some((found.old_address.clone()?, item.address.clone()?))
             })
             .collect();
+        if self.run.found.from_podnest {
+            for (old, new) in &addresses {
+                self.renamed.add(old, new);
+            }
+        }
         for (found, (id, mut item)) in made {
-            if let Some(id) = id {
+            if let (Some(id), true) = (&id, self.run.found.from_podnest) {
+                let vars = self.with_new_addresses(&found.env);
+                self.vars(ScopeType::Service, id, &vars, &mut item).await?;
+            } else if let Some(id) = id {
                 let vars: Vec<_> = found
                     .env
                     .iter()
@@ -167,7 +199,7 @@ impl Walk<'_> {
             }
             self.made.items.push(item);
         }
-        Ok(())
+        self.vars_of_place(ScopeType::Environment, &place.id, &found.env, number).await
     }
 
     /// Gives no ID if Podnest refuses it. The item then says why.

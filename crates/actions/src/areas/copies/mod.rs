@@ -32,6 +32,7 @@ use crate::{
 };
 use copy::{Copy, can_copy, environments_of, services_of, warnings};
 
+pub(crate) use addresses::Renamed;
 pub use moving::{ChangeEnvironment, MOVED};
 
 /// Env vars and code of the original end up in the copy, where whoever made it can read them. So it

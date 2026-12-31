@@ -1,0 +1,105 @@
+//! Exporting a project to a file, and importing that file.
+mod common;
+
+use common::Web;
+use podnest_actions::testing::Team;
+use podnest_db::testing::both;
+use serde_json::{Value, json};
+
+#[tokio::test]
+async fn an_exported_project_can_be_imported() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let project = web.new_project(&owner, &team, "Shop").await;
+        let line = format!("GET /environments?project_id={project}");
+        let list = web.call(&owner, &line, Value::Null).await.is(200);
+        let production = list["items"][0]["id"].as_str().unwrap().to_owned();
+        let new = json!({ "environment_id": production, "kind": "app", "name": "web",
+            "source": { "kind": "image", "repo": "nginx" }, "settings": { "memory_mb": 300 } });
+        let app = web.call(&owner, "POST /services", new).await.is(200);
+        let app = app["id"].as_str().unwrap().to_owned();
+        let new = json!({ "environment_id": production, "kind": "database", "name": "db",
+            "database": { "engine": "postgres", "username": "db", "database_name": "db",
+                "password": "correct-horse-battery" } });
+        web.call(&owner, "POST /services", new).await.is(200);
+        for (name, value, secret) in [
+            ("CACHE_HOST", "db", false),
+            ("DATABASE_URL", "postgres://db:correct-horse-battery@db:5432/db", true),
+        ] {
+            let new = json!({ "name": name, "value": value, "secret": secret });
+            let line = format!("POST /services/{app}/env-vars");
+            web.call(&owner, &line, new).await.is(200);
+        }
+        let line = format!("PUT /services/{app}/login-gate");
+        web.call(&owner, &line, json!({ "on": true })).await.is(200);
+
+        let line = format!("GET /projects/{project}/export");
+        let mut file = web.call(&owner, &line, Value::Null).await.is(200);
+        let text = file.to_string();
+        assert!(!text.contains("correct-horse"), "{text}");
+        assert!(!text.contains("svc_") && !text.contains("prj_"), "{text}");
+        let web_app = &mut file["environments"][0]["services"][0];
+        assert_eq!((&web_app["name"], &web_app["login_gate"]), (&json!("web"), &json!(true)));
+        assert_eq!(web_app["settings"], json!({ "memory_mb": 300 }));
+        let vars = web_app["env_vars"].as_array_mut().unwrap();
+        assert_eq!(vars[0]["value"], "db");
+        assert_eq!((&vars[1]["name"], &vars[1]["value"]), (&json!("DATABASE_URL"), &Value::Null));
+
+        // Without the value, a look says what is missing.
+        let new = json!({ "team_id": team.id, "name": "Second", "export": file });
+        let seen = web.call(&owner, "POST /projects/import?plan=true", new.clone()).await.is(200);
+        assert!(seen.to_string().contains("The env var DATABASE_URL is secret"), "{seen}");
+        let list = web.call(&owner, "GET /projects", Value::Null).await.is(200);
+        assert_eq!(list["items"].as_array().unwrap().len(), 1);
+
+        let mut new = new;
+        let vars = &mut new["export"]["environments"][0]["services"][0]["env_vars"];
+        vars[1]["value"] = json!("postgres://db:new-and-hidden@db:5432/db");
+        let seen = web.call(&owner, "POST /projects/import?plan=true", new.clone()).await.is(200);
+        assert!(!seen.to_string().contains("new-and-hidden"), "{seen}");
+        let made = web.call(&owner, "POST /projects/import", new).await.is(200);
+        let second = made["id"].as_str().unwrap();
+        let line = format!("GET /projects/{second}");
+        assert_eq!(web.call(&owner, &line, Value::Null).await.is(200)["name"], "Second");
+
+        let line = format!("GET /projects/{second}/export");
+        let copy = web.call(&owner, &line, Value::Null).await.is(200);
+        let services = &copy["environments"][0]["services"];
+        // The name of the user and of the database stay, only the address is new.
+        assert_eq!(services[1]["address"], "db-2");
+        assert_eq!(
+            (&services[1]["username"], &services[1]["database_name"]),
+            (&json!("db"), &json!("db"))
+        );
+        assert_eq!(services[0]["env_vars"][0]["value"], "db-2");
+        assert_eq!(services[0]["login_gate"], true);
+        assert_eq!(services[0]["settings"], json!({ "memory_mb": 300 }));
+
+        let line = format!("POST /audit-events/{}/undo", made["audit_event_id"].as_str().unwrap());
+        web.call(&owner, &line, json!({})).await.is(200);
+        web.call(&owner, &format!("GET /projects/{second}"), Value::Null).await.is(404);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_file_is_only_for_people_who_see_all_of_it() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db).await;
+        let owner = web.session(&team.owner).await;
+        let project = web.new_project(&owner, &team, "Shop").await;
+        let line = format!("GET /projects/{project}/export");
+        let other = Team::add(&web.cx, "other").await;
+        let other = web.session(&other.owner).await;
+        web.call(&other, &line, Value::Null).await.is(404);
+        web.call(&owner, &format!("{line}?format=compose"), Value::Null).await.is(501);
+        web.call(&owner, &format!("{line}?format=zip"), Value::Null).await.is(400);
+
+        let mut file = web.call(&owner, &line, Value::Null).await.is(200);
+        file["podnest"] = json!(2);
+        let new = json!({ "team_id": team.id, "export": file });
+        web.call(&owner, "POST /projects/import", new).await.is(400);
+    })
+    .await;
+}
