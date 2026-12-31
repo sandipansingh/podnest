@@ -14,11 +14,11 @@ async function start(page: Page, podnest: Podnest) {
 /** The tabs of a database. The menu also has a link to settings. */
 const parts = (page: Page) => page.getByRole('navigation', { name: 'Parts' })
 
-async function create(page: Page) {
+async function create(page: Page, kind = 'PostgreSQL') {
   await page.getByRole('link', { name: 'New database' }).click()
   await page.getByLabel('Name', { exact: true }).fill('Shop DB')
-  await page.getByRole('radio', { name: 'PostgreSQL' }).check({ force: true })
-  await page.getByLabel('Version').selectOption('17')
+  await page.getByRole('radio', { name: kind }).check({ force: true })
+  if (kind === 'PostgreSQL') await page.getByLabel('Version').selectOption('17')
   await page.getByRole('button', { name: 'Create database' }).click()
 }
 
@@ -88,9 +88,26 @@ test('a problem is shown at its field, also when that was hidden', async ({ page
   await expect(username).toHaveAttribute('aria-invalid', 'true')
 })
 
-test('opening a database to the internet warns first', async ({ page, podnest }) => {
+test('PostgreSQL that is open to the internet takes only encrypted connections', async ({
+  page,
+  podnest,
+}) => {
   await start(page, podnest)
   await create(page)
+  await page.getByRole('link', { name: 'Open the database' }).click()
+  await parts(page).getByRole('link', { name: 'Internet access' }).click()
+  await page.getByRole('button', { name: 'Open to the internet' }).click()
+  const question = page.getByRole('dialog')
+  await expect(question.getByLabel('Encrypt connections (TLS)')).toBeChecked()
+  await expect(question).not.toContainText('Switch TLS on in every program')
+  await question.getByRole('button', { name: 'Open to the internet' }).click()
+  await expect(page.getByText('Connections are always encrypted (TLS).')).toBeVisible()
+})
+
+test('opening a database to the internet warns first', async ({ page, podnest }) => {
+  await start(page, podnest)
+  // It also takes connections without TLS, unlike PostgreSQL.
+  await create(page, 'MySQL')
   await page.getByRole('link', { name: 'Open the database' }).click()
 
   await parts(page).getByRole('link', { name: 'Internet access' }).click()

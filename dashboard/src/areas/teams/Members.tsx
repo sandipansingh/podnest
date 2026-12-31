@@ -1,40 +1,106 @@
 import { useNavigate } from '@tanstack/react-router'
-import { type ReactNode, useState } from 'react'
+import { Mail, Pencil, Trash2, UserPlus } from 'lucide-react'
+import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Invite, Member, Role, Team } from '../../api/schema'
-import { Button, Empty, Field, Load, Problem } from '../../ui'
+import { Button, Field, Load } from '../../ui'
 import { Confirm, offerUndo } from '../../ui/changes'
 import { focus } from '../../ui/fields'
+import { Table, Tools } from '../../ui/Table'
+import { BarActions } from '../../ui/Trail'
 import { closeUndo } from '../../ui/undo'
 import { useProjects, useRefresh } from '../projects/data'
 import { useAllEnvironments, useInvites, useMembers, useRoles } from './data'
 import { GrantFields, readGrant } from './Grant'
-import { List, OnlyOnce, Section, time } from './parts'
+import { Face, Filter, FormWindow, IconButton, Named, OnlyOnce, Section, When } from './parts'
 import { byPerson, type Person } from './people'
 import { mayGive } from './permissions'
 
+const WHOLE_TEAM = 'The whole team'
+const FIELDS = ['email', 'project_id', 'environment_id', 'role_id']
+
+/** One role of a person. Those with several have a row for each. */
+type Line = { member: Member; person: Person; first: boolean }
+
 export default function Members({ team }: { team: Team }) {
   const members = useMembers(team.id)
+  const names = useNames(team.id)
+  const me = api.useQuery('get', '/me')
+  const [text, find] = useState('')
+  const [role, setRole] = useState('')
+
+  const lines = (all: Member[]): Line[] =>
+    byPerson(all).flatMap((person) =>
+      person.roles
+        .filter(
+          ({ name, email, role_id }) =>
+            `${name} ${email}`.toLowerCase().includes(text.toLowerCase()) &&
+            (!role || role_id === role),
+        )
+        .map((member, at) => ({ member, person, first: at === 0 })),
+    )
   return (
     <>
+      <NewInvite team={team} />
       <Section title="People">
+        <Tools label="Find a person" text={text} find={find}>
+          <Filter label="Role" value={role} onChange={(event) => setRole(event.target.value)}>
+            <option value="">All roles</option>
+            {names.roles.map(({ id, name }) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </Filter>
+        </Tools>
         <Load query={members}>
           {(items) => (
-            <List>
-              {byPerson(items).map((person) => (
-                <li key={person.user_id} className="flex flex-col gap-3 px-4 py-3">
-                  <PersonRow person={person} team={team} />
-                </li>
-              ))}
-            </List>
+            <Table
+              label="People"
+              rows={lines(items)}
+              id={({ member }) => member.id}
+              empty="Nobody fits this search."
+              columns={[
+                {
+                  title: 'Person',
+                  cell: ({ person }) => (
+                    <Named icon={<Face name={person.name} />} about={person.email}>
+                      {person.name}
+                      {person.user_id === me.data?.id && (
+                        <span className="font-normal text-muted"> (you)</span>
+                      )}
+                    </Named>
+                  ),
+                },
+                { title: 'Role', cell: ({ member }) => <RoleCell {...names.said(member)} /> },
+                {
+                  title: 'Where',
+                  wideOnly: true,
+                  cell: ({ member }) => <span className="text-muted">{names.whereOf(member)}</span>,
+                },
+              ]}
+              actions={(line) => <RoleActions {...line} team={team} />}
+            />
           )}
         </Load>
       </Section>
-      <Invites team={team} />
+      <OpenInvites team={team} />
     </>
   )
 }
+
+/** On a phone a narrower place stands below the role, as there is no room for its column. */
+function RoleCell({ role, where }: { role: string; where: string }) {
+  return (
+    <>
+      {role}
+      {where !== WHOLE_TEAM && <span className="block text-muted md:hidden">{where}</span>}
+    </>
+  )
+}
+
+type Given = Pick<Member, 'role_id' | 'project_id' | 'environment_id'>
 
 /** Names for the role and the place of a member or an invite. */
 function useNames(team_id: string) {
@@ -42,103 +108,56 @@ function useNames(team_id: string) {
   const projects = useProjects()
   const environments = useAllEnvironments()
   const role = (id: string): Role | undefined => roles.data?.find((one) => one.id === id)
+  const roleOf = ({ role_id }: Given) => role(role_id)?.name ?? 'Unknown role'
+  const whereOf = ({ project_id, environment_id }: Given) => {
+    if (!project_id) return WHOLE_TEAM
+    // Someone may see a member without seeing the project, or it is in the bin.
+    const project = projects.data?.find((one) => one.id === project_id)?.name ?? project_id
+    if (!environment_id) return project
+    const environment = environments.data?.find((one) => one.id === environment_id)?.name
+    return `${project}, only ${environment ?? environment_id}`
+  }
   return {
     role,
-    inWords(given: Pick<Member, 'role_id' | 'project_id' | 'environment_id'>) {
-      const { role_id, project_id, environment_id } = given
-      const name = role(role_id)?.name ?? 'Unknown role'
-      if (!project_id) return `${name} in the whole team`
-      // Someone may see a member without seeing the project, or it is in the bin.
-      const project = projects.data?.find((one) => one.id === project_id)?.name ?? project_id
-      if (!environment_id) return `${name} in ${project}`
-      const environment = environments.data?.find((one) => one.id === environment_id)?.name
-      return `${name} in ${project}, only ${environment ?? environment_id}`
-    },
+    roles: roles.data ?? [],
+    whereOf,
+    said: (given: Given) => ({ role: roleOf(given), where: whereOf(given) }),
+    inWords: (given: Given) =>
+      `${roleOf(given)} in ${given.project_id ? whereOf(given) : 'the whole team'}`,
   }
 }
 
-function PersonRow({ person, team }: { person: Person; team: Team }) {
-  const [adding, setAdding] = useState(false)
-  const refresh = useRefresh()
+/** Someone with a role in one project may do it there only, so this asks in each of their places. */
+function useMaySomewhere(team: Team) {
   const can = useCan()
-  const me = api.useQuery('get', '/me')
-  const add = api.useMutation('post', '/members', {
-    onSuccess: async (answer) => {
-      offerUndo(`${person.name} got another role.`, answer)
-      await refresh()
-      setAdding(false)
-    },
-  })
-  // Someone with a role in one project may give another one there, so this asks in each place.
-  const mayAdd = (me.data?.teams ?? []).some(
-    (role) =>
-      role.id === team.id &&
-      can('members.create', {
-        team_id: team.id,
-        project_id: role.project_id,
-        environment_id: role.environment_id,
-      }),
-  )
-  return (
-    <>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="mr-auto min-w-0">
-          <h3 className="font-medium break-words">
-            {person.name}
-            {person.user_id === me.data?.id && <span className="text-muted"> (you)</span>}
-          </h3>
-          <p className="break-words text-muted">{person.email}</p>
-        </div>
-        {mayAdd && !adding && (
-          <Button
-            look="plain"
-            aria-label={`Give ${person.name} another role`}
-            onClick={() => setAdding(true)}
-          >
-            Add role
-          </Button>
-        )}
-      </div>
-      <ul className="flex flex-col gap-2" aria-label={`Roles of ${person.name}`}>
-        {person.roles.map((member) => (
-          <li key={member.id}>
-            <RoleRow member={member} last={person.roles.length === 1} />
-          </li>
-        ))}
-      </ul>
-      {adding && (
-        <GrantForm
-          team_id={team.id}
-          permission="members.create"
-          action="Add role"
-          pending={add.isPending}
-          error={add.error}
-          send={(form) =>
-            add.mutate({
-              body: { team_id: team.id, user_id: person.user_id, ...readGrant(form) },
-            })
-          }
-          close={() => {
-            add.reset()
-            setAdding(false)
-          }}
-        />
-      )}
-    </>
-  )
+  const mine = api.useQuery('get', '/me').data?.teams ?? []
+  return (permission: string) =>
+    mine.some(
+      ({ id, project_id, environment_id }) =>
+        id === team.id && can(permission, { team_id: team.id, project_id, environment_id }),
+    )
 }
 
-function RoleRow({ member, last }: { member: Member; last: boolean }) {
-  const [open, setOpen] = useState<'change' | 'remove'>()
+function RoleActions({ member, person, first, team }: Line & { team: Team }) {
+  const [open, setOpen] = useState<'add' | 'change' | 'remove'>()
   const navigate = useNavigate()
   const refresh = useRefresh()
   const names = useNames(member.team_id)
   const can = useCan()
+  const maySomewhere = useMaySomewhere(team)
   const me = api.useQuery('get', '/me')
   const { id, team_id, project_id, environment_id, name } = member
   const myself = member.user_id === me.data?.id
+  const last = person.roles.length === 1
   const params = { path: { id } }
 
+  const add = api.useMutation('post', '/members', {
+    onSuccess: async (answer) => {
+      offerUndo(`${name} got another role.`, answer)
+      await refresh()
+      setOpen(undefined)
+    },
+  })
   const change = api.useMutation('patch', '/members/{id}', {
     onSuccess: async (answer) => {
       offerUndo(`The role of ${name} was changed.`, answer)
@@ -159,6 +178,7 @@ function RoleRow({ member, last }: { member: Member; last: boolean }) {
     },
   })
   const close = () => {
+    add.reset()
     change.reset()
     remove.reset()
     setOpen(undefined)
@@ -170,40 +190,61 @@ function RoleRow({ member, last }: { member: Member; last: boolean }) {
   const above = !role || !mayGive(me.data?.teams ?? [], role.permissions, place)
   const text = names.inWords(member)
 
-  if (open === 'change') {
-    return (
-      <GrantForm
-        team_id={team_id}
-        permission="members.update"
-        given={member}
-        action="Save role"
-        pending={change.isPending}
-        error={change.error}
-        send={(form) => change.mutate({ params, body: readGrant(form) })}
-        close={close}
-      />
-    )
-  }
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="mr-auto min-w-0 break-words">{text}</span>
+    <>
+      {first && maySomewhere('members.create') && (
+        <IconButton
+          icon={UserPlus}
+          label={`Give ${name} another role`}
+          onClick={() => setOpen('add')}
+        />
+      )}
       {!above && can('members.update', place) && (
-        <Button
-          look="plain"
-          aria-label={`Change ${name}: ${text}`}
+        <IconButton
+          icon={Pencil}
+          label={`Change ${name}: ${text}`}
           onClick={() => setOpen('change')}
-        >
-          Change
-        </Button>
+        />
       )}
       {!above && can('members.delete', place) && (
-        <Button
-          look="plain"
-          aria-label={`Remove ${name}: ${text}`}
+        <IconButton
+          icon={Trash2}
+          label={`Remove ${name}: ${text}`}
           onClick={() => setOpen('remove')}
+        />
+      )}
+      {open === 'add' && (
+        <FormWindow
+          title={`Give ${name} another role`}
+          action="Add role"
+          pending={add.isPending}
+          error={add.error}
+          fields={FIELDS}
+          send={(form) =>
+            add.mutate({ body: { team_id, user_id: member.user_id, ...readGrant(form) } })
+          }
+          close={close}
         >
-          Remove
-        </Button>
+          <GrantFields team_id={team_id} permission="members.create" error={add.error} />
+        </FormWindow>
+      )}
+      {open === 'change' && (
+        <FormWindow
+          title={`Change the role of ${name}`}
+          action="Save role"
+          pending={change.isPending}
+          error={change.error}
+          fields={FIELDS}
+          send={(form) => change.mutate({ params, body: readGrant(form) })}
+          close={close}
+        >
+          <GrantFields
+            team_id={team_id}
+            permission="members.update"
+            given={member}
+            error={change.error}
+          />
+        </FormWindow>
       )}
       {open === 'remove' && (
         <Confirm
@@ -214,65 +255,25 @@ function RoleRow({ member, last }: { member: Member; last: boolean }) {
           onConfirm={() => remove.mutate({ params })}
           close={close}
         >
-          <p className="break-words">
+          <p className="wrap-anywhere">
             {member.email}: {text}.
           </p>
           {last && (
             <p>
               {myself ? 'You lose' : 'They lose'} all access to this team, and{' '}
               {myself ? 'your' : 'their'} API keys for it are deleted for good. Invites that{' '}
-              {myself ? 'you' : 'they'} sent still work, so check the open ones below.
+              {myself ? 'you' : 'they'} sent still work, so check the open ones too.
             </p>
           )}
         </Confirm>
       )}
-    </div>
+    </>
   )
 }
 
-type GrantFormProps = {
-  team_id: string
-  permission: string
-  given?: Member
-  action: string
-  pending: boolean
-  error: unknown
-  send: (form: FormData) => void
-  close: () => void
-  children?: ReactNode
-}
-
-function GrantForm(props: GrantFormProps) {
-  const { team_id, permission, given, error } = props
-  return (
-    <form
-      className="flex max-w-md flex-col gap-4"
-      onSubmit={(event) => {
-        event.preventDefault()
-        props.send(new FormData(event.currentTarget))
-      }}
-    >
-      {props.children}
-      <GrantFields team_id={team_id} permission={permission} given={given} error={error} />
-      <Problem error={error} fields={['email', 'project_id', 'environment_id', 'role_id']} />
-      <div className="flex gap-2">
-        <Button type="submit" disabled={props.pending}>
-          {props.action}
-        </Button>
-        <Button look="plain" onClick={props.close}>
-          Cancel
-        </Button>
-      </div>
-    </form>
-  )
-}
-
-function Invites({ team }: { team: Team }) {
-  const invites = useInvites(team.id)
+function NewInvite({ team }: { team: Team }) {
   const refresh = useRefresh()
-  const names = useNames(team.id)
-  const can = useCan()
-  const me = api.useQuery('get', '/me')
+  const maySomewhere = useMaySomewhere(team)
   const [adding, setAdding] = useState(false)
   const [made, setMade] = useState<{ email: string; url: string }>()
   const create = api.useMutation('post', '/invites', {
@@ -288,17 +289,42 @@ function Invites({ team }: { team: Team }) {
       await refresh()
     },
   })
-  const mayInvite = (me.data?.teams ?? []).some(
-    (role) =>
-      role.id === team.id &&
-      can('invites.create', {
-        team_id: team.id,
-        project_id: role.project_id,
-        environment_id: role.environment_id,
-      }),
-  )
   return (
     <>
+      {maySomewhere('invites.create') && (
+        <BarActions>
+          <Button onClick={() => setAdding(true)}>Invite someone</Button>
+        </BarActions>
+      )}
+      {adding && (
+        <FormWindow
+          title={`Invite someone to ${team.name}`}
+          action="Make invite link"
+          pending={create.isPending}
+          error={create.error}
+          fields={FIELDS}
+          send={(form) =>
+            create.mutate({
+              body: { team_id: team.id, email: String(form.get('email')), ...readGrant(form) },
+            })
+          }
+          close={() => {
+            create.reset()
+            setAdding(false)
+          }}
+        >
+          <Field
+            ref={focus}
+            label="Email"
+            name="email"
+            type="email"
+            autoComplete="off"
+            required
+            error={create.error}
+          />
+          <GrantFields team_id={team.id} permission="invites.create" error={create.error} />
+        </FormWindow>
+      )}
       {made && (
         <OnlyOnce
           title="Send this link"
@@ -306,76 +332,60 @@ function Invites({ team }: { team: Team }) {
           secret={made.url}
           close={() => setMade(undefined)}
         >
-          <p className="break-words">
+          <p className="wrap-anywhere">
             Send it to {made.email}. It works once, for 7 days. It is shown only now, and Podnest
             sends no email by itself.
           </p>
         </OnlyOnce>
       )}
-      <Section
-        title="Open invites"
-        actions={
-          mayInvite &&
-          !adding && (
-            <Button look="plain" onClick={() => setAdding(true)}>
-              Invite someone
-            </Button>
-          )
-        }
-      >
-        {adding && (
-          <GrantForm
-            team_id={team.id}
-            permission="invites.create"
-            action="Make invite link"
-            pending={create.isPending}
-            error={create.error}
-            send={(form) =>
-              create.mutate({
-                body: {
-                  team_id: team.id,
-                  email: String(form.get('email')),
-                  ...readGrant(form),
-                },
-              })
-            }
-            close={() => {
-              create.reset()
-              setAdding(false)
-            }}
-          >
-            <Field
-              ref={focus}
-              label="Email"
-              name="email"
-              type="email"
-              autoComplete="off"
-              required
-              error={create.error}
-            />
-          </GrantForm>
-        )}
-        <Load query={invites}>
-          {(items) =>
-            items.length === 0 ? (
-              <Empty>No invite is open.</Empty>
-            ) : (
-              <List>
-                {items.map((invite) => (
-                  <li key={invite.id} className="px-4 py-3">
-                    <InviteRow invite={invite} text={names.inWords(invite)} />
-                  </li>
-                ))}
-              </List>
-            )
-          }
-        </Load>
-      </Section>
     </>
   )
 }
 
-function InviteRow({ invite, text }: { invite: Invite; text: string }) {
+function OpenInvites({ team }: { team: Team }) {
+  const invites = useInvites(team.id)
+  const names = useNames(team.id)
+  return (
+    <Load query={invites}>
+      {(items) =>
+        items.length > 0 && (
+          <Section title="Open invites">
+            <Table
+              label="Open invites"
+              rows={items}
+              id={(invite) => invite.id}
+              empty=""
+              columns={[
+                {
+                  title: 'Email',
+                  cell: (invite) => <Named icon={<Face icon={Mail} />}>{invite.email}</Named>,
+                },
+                { title: 'Role', cell: (invite) => <RoleCell {...names.said(invite)} /> },
+                {
+                  title: 'Where',
+                  wideOnly: true,
+                  cell: (invite) => <span className="text-muted">{names.whereOf(invite)}</span>,
+                },
+                {
+                  title: 'Link ends',
+                  wideOnly: true,
+                  cell: (invite) => (
+                    <span className="text-muted">
+                      <When at={invite.expires_at} />
+                    </span>
+                  ),
+                },
+              ]}
+              actions={(invite) => <TakeBack invite={invite} />}
+            />
+          </Section>
+        )
+      }
+    </Load>
+  )
+}
+
+function TakeBack({ invite }: { invite: Invite }) {
   const [asking, setAsking] = useState(false)
   const refresh = useRefresh()
   const can = useCan()
@@ -386,23 +396,14 @@ function InviteRow({ invite, text }: { invite: Invite; text: string }) {
       await refresh()
     },
   })
+  if (!can('invites.delete', invite)) return null
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <div className="mr-auto min-w-0">
-        <p className="break-words">{invite.email}</p>
-        <p className="break-words text-muted">
-          {text}. Works until {time(invite.expires_at)}.
-        </p>
-      </div>
-      {can('invites.delete', invite) && (
-        <Button
-          look="plain"
-          aria-label={`Take back the invite for ${invite.email}`}
-          onClick={() => setAsking(true)}
-        >
-          Take back
-        </Button>
-      )}
+    <>
+      <IconButton
+        icon={Trash2}
+        label={`Take back the invite for ${invite.email}`}
+        onClick={() => setAsking(true)}
+      />
       {asking && (
         <Confirm
           title={`Take back the invite for ${invite.email}?`}
@@ -418,6 +419,6 @@ function InviteRow({ invite, text }: { invite: Invite; text: string }) {
           <p>Its link stops working for good. You can make a new one.</p>
         </Confirm>
       )}
-    </div>
+    </>
   )
 }

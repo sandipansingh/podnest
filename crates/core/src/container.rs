@@ -74,6 +74,9 @@ pub struct Extras {
     pub stop_seconds: Option<u32>,
     /// With `restart`: not after it ended well.
     pub only_after_failure: bool,
+    /// The IDs of NVIDIA cards that it may use, such as `GPU-18a3e86f-…`. Set them only for an app
+    /// of the server's own team, because a card gives code a way to the server's kernel.
+    pub gpus: Vec<String>,
 }
 
 /// A file or folder of a volume, which must be there already.

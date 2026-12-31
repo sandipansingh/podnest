@@ -36,4 +36,6 @@ test("says a download the network refused is untested, and keeps signed links ou
   const refused = 'Error: failed to copy: Get "https://host.example/blob?sig=abc": Forbidden (agent proxy: no rule)';
   assert.equal(pullFailure(refused), "not tested: this machine's network blocks host.example");
   assert.equal(pullFailure("a\nmanifest for x:9 not found"), "an image could not be pulled: manifest for x:9 not found");
+  assert.match(pullFailure("write /var/lib/docker/x: no space left on device"), /^not tested: .*disk/);
+  assert.match(pullFailure("toomanyrequests: You have reached your unauthenticated pull rate limit"), /^not tested: .*registry/);
 });

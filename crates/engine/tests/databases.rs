@@ -971,6 +971,14 @@ async fn whole_life(sample: &'static Sample) {
     let restore = open.engine.restore(&open.spec);
     let mut read = shop.host.exec_stream_with(&shop.name, &restore, Some(input)).await.unwrap();
     read.read_to_end(&mut Vec::new()).await.unwrap();
+    // Some restart to take the copy, and until then the old one answers.
+    let ready = open.engine.ready(&open.spec);
+    for _ in 0..300 {
+        if shop.host.exec_with(&shop.name, &ready).await.is_ok_and(|out| out.exit_code == 0) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     let check = open.engine.check(&open.spec);
     assert_eq!(shop.host.exec_with(&shop.name, &check).await.unwrap().exit_code, 0);
     assert_eq!(shop.read(FIRST).await.unwrap(), "kept");

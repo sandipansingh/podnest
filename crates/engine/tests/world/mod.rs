@@ -139,6 +139,8 @@ impl World {
         start_caddy(&id, dir.path());
 
         let config = Config {
+            // Never the default: that is the database of a Podnest installed on this machine.
+            database_url: format!("sqlite://{}/podnest.db", dir.path().display()),
             data_dir: dir.path().join("podnest"),
             caddy_socket: dir.path().join("run/admin.sock"),
             engine_socket: dir.path().join("engine.sock"),
@@ -214,6 +216,17 @@ impl World {
     /// The name of BuildKit's container. All tests of a file share it.
     pub fn buildkit(&self) -> &str {
         &self.bench.0
+    }
+
+    /// What Caddy uses now.
+    pub fn caddy_config(&self) -> String {
+        let out = Command::new("curl")
+            .args(["-sS", "http://caddy/config/", "-H", "Host;", "--unix-socket"])
+            .arg(self.dir.path().join("run/admin.sock"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
     }
 
     /// Caddy starts over with the settings it had before any site.

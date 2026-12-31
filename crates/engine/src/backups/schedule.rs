@@ -1,12 +1,12 @@
-use podnest_actions::areas::backups::{self as area, NewBackup, Schedule, Subject};
+use podnest_actions::areas::backups::{self as area, NewBackup, PODNEST, Schedule, Thing};
 use podnest_core::{Error, Result, created_at_ms};
 use podnest_db::{
-    entities::{backup_plans, backups},
-    kinds::{BackupReason, BackupState},
+    entities::{backup_plans, backups, jobs},
+    kinds::{BackupReason, BackupState, JobKind, JobState},
     sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder},
 };
 
-use super::Backups;
+use super::{Backups, recover::AFTER_LOSS};
 
 impl Backups<'_> {
     /// Starts the backups that are due. One that was missed while Podnest was off is made now, and
@@ -28,16 +28,22 @@ impl Backups<'_> {
 
     async fn start_if_due(&self, plan: &backup_plans::Model) -> Result<()> {
         let cx = &self.engine.cx;
-        let Some(service_id) = &plan.service_id else { return Ok(()) };
         if !self.is_due(cx.db.read(), plan).await? {
             return Ok(());
         }
-        let subject = match Subject::find(cx.db.read(), service_id).await {
+        let thing = match Thing::find_saved(cx.db.read(), plan.service_id.as_deref()).await {
             Err(Error::NotFound { .. }) => return Ok(()),
-            subject => subject?,
+            thing => thing?,
         };
         // Nothing changes in it meanwhile. It is backed up when it runs again.
-        if subject.check_running().is_err() {
+        if thing.check_running().is_err() {
+            return Ok(());
+        }
+        // The server was lost, and the data is not back yet. A backup of the empty database would
+        // only push out the good ones.
+        if let Some(id) = &plan.service_id
+            && self.waits_for_its_data(id).await?
+        {
             return Ok(());
         }
         let tx = cx.db.begin_write().await?;
@@ -47,7 +53,7 @@ impl Backups<'_> {
             return Ok(());
         }
         let new = NewBackup {
-            service_id: service_id.clone(),
+            service_id: thing.service_id().unwrap_or(PODNEST).to_owned(),
             store_id: plan.store_id.clone(),
             plan_id: Some(plan.id.clone()),
             reason: BackupReason::Schedule,
@@ -55,6 +61,17 @@ impl Backups<'_> {
         };
         area::enqueue(cx, &tx, new).await?;
         tx.commit().await
+    }
+
+    async fn waits_for_its_data(&self, service_id: &str) -> Result<bool> {
+        let last = jobs::Entity::find()
+            .filter(jobs::Column::GroupKey.eq(service_id))
+            .filter(jobs::Column::Kind.eq(JobKind::Restore))
+            .order_by_desc(jobs::Column::Id)
+            .one(self.engine.cx.db.read())
+            .await?;
+        let after_loss = |job: &jobs::Model| job.payload.0[AFTER_LOSS] == true;
+        Ok(last.is_some_and(|job| after_loss(&job) && job.state != JobState::Done))
     }
 
     /// Whether a time of the schedule has passed since the last backup, or since the plan was made.

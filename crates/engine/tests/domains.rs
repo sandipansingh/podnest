@@ -371,6 +371,31 @@ fn a_proxy_that_always_uses_https_is_followed() {
 }
 
 #[test]
+fn caddy_learns_which_names_lead_to_cloudflare() {
+    run(async {
+        let (world, names) = world().await;
+        let app = world.app("shop").await;
+        app.push_text("hello");
+        app.deploy().await;
+        app.domain("shop.test").await;
+        let believed =
+            || world.caddy_config().contains(r#""{http.request.header.Cf-Connecting-Ip}""#);
+        for (to, expected) in [
+            (&["127.0.0.1"][..], false),
+            (&["104.16.0.1", "2606:4700::1"], true),
+            // One way around Cloudflare is enough to write anything.
+            (&["104.16.0.1", "198.51.100.1"], false),
+            (&["104.16.0.1"], true),
+            (&[], false),
+        ] {
+            names.leads("shop.test", to);
+            look(&world.engine, Some(&app.id)).await.unwrap();
+            assert_eq!(believed(), expected, "{to:?}");
+        }
+    });
+}
+
+#[test]
 fn a_redirect_and_headers_work_and_the_way_to_https_too() {
     run(async {
         let (world, names) = world().await;

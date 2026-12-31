@@ -35,6 +35,7 @@ async fn deploys_a_push(provider: &'static str) {
     assert_eq!(deploy.state, DeployState::Ready, "{:?}\n{log}", deploy.reason);
     assert_eq!(deploy.trigger, DeployTrigger::Push);
     assert_eq!(deploy.commit_sha.as_deref(), Some(&*commit));
+    assert_eq!(deploy.branch.as_deref(), Some("main"));
     shop.shows("/", "version one").await;
 
     // It also counts once if it comes again after the deploy.
@@ -316,5 +317,166 @@ fn a_submodule_never_gets_the_token() {
         let deploy = deploy_with(format!("{address}/public/payroll.git")).await;
         assert_eq!(deploy.state, DeployState::Ready, "{:?}", deploy.reason);
         shop.shows("/p/", "from the submodule").await;
+    });
+}
+
+#[test]
+fn a_new_tag_deploys_at_every_host() {
+    run(async {
+        for provider in
+            ["azure_devops", "bitbucket", "forgejo", "gitea", "github", "gitlab", "plain"]
+        {
+            let world = World::new().await;
+            let shop = Shop::new(&world, provider).await;
+            shop.follow(|source| {
+                source.branch = None;
+                source.tag_pattern = Some("v*".into());
+            })
+            .await;
+            let one = shop.app.push_text("one");
+            shop.send(shop.message("main", &one)).await;
+            world.finish().await;
+            assert_eq!(shop.deploys().await.len(), 0, "{provider}: a push without a tag");
+            shop.tagged("other").await;
+            assert_eq!(shop.deploys().await.len(), 0, "{provider}: a tag that does not fit");
+            shop.tagged("v1.9").await;
+            let all = shop.deploys().await;
+            assert_eq!(all.len(), 1, "{provider}");
+            assert_eq!(all[0].state, DeployState::Ready, "{provider}: {:?}", all[0].reason);
+            assert_eq!(all[0].commit_sha, Some(one), "{provider}");
+            assert_eq!(all[0].branch.as_deref(), Some("v1.9"), "{provider}");
+            shop.shows("/", "one").await;
+        }
+    });
+}
+
+#[test]
+fn the_highest_version_is_what_deploys() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, "github").await;
+        shop.follow(|source| {
+            source.branch = None;
+            source.tag_pattern = Some("v*".into());
+        })
+        .await;
+        shop.app.push_text("nine");
+        shop.tagged("v1.9").await;
+        shop.app.push_text("ten");
+        shop.tagged("v1.10").await;
+        shop.shows("/", "ten").await;
+        // A fix for an older version, and a trial before a version that is out already.
+        shop.app.push_text("a fix");
+        shop.tagged("v1.9.1").await;
+        shop.app.push_text("a trial");
+        shop.tagged("v1.10-rc1").await;
+        shop.wait().await;
+        assert_eq!(shop.deploys().await.len(), 2);
+        shop.shows("/", "ten").await;
+
+        // A person who presses Deploy gets the same, and not the newest commit of the branch.
+        shop.app.deploy().await;
+        let last = shop.deploys().await.pop().unwrap();
+        assert_eq!(last.branch.as_deref(), Some("v1.10"));
+        shop.shows("/", "ten").await;
+    });
+}
+
+#[test]
+fn a_tag_has_to_be_on_the_branch_if_there_is_one() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, "github").await;
+        shop.follow(|source| source.tag_pattern = Some("v*".into())).await;
+        let one = shop.app.push_text("one");
+        shop.tagged("v1").await;
+        git(&shop.app.folder, &["checkout", "-q", "-b", "next"]);
+        shop.app.push_text("not on main");
+        shop.tagged("v2").await;
+        shop.wait().await;
+        let all: Vec<_> = shop.deploys().await.into_iter().filter_map(|d| d.commit_sha).collect();
+        assert_eq!(all, [one]);
+        shop.shows("/", "one").await;
+    });
+}
+
+#[test]
+fn only_changes_in_the_chosen_folders_deploy() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, "github").await;
+        shop.follow(|source| source.watch_paths = vec!["/www".into(), "!/www/notes".into()]).await;
+        let push = |page: &str, others: &[(&str, &str)]| {
+            let site = [("Dockerfile", world::SITE), ("www/index.html", page)];
+            shop.app.push(&[&site[..], others].concat())
+        };
+        // The first one always deploys.
+        shop.pushed(&push("one", &[])).await;
+        shop.shows("/", "one").await;
+        for other in ["README.md", "www/notes/today.md", "www2/index.html"] {
+            shop.pushed(&push("one", &[(other, "nothing for visitors")])).await;
+        }
+        shop.wait().await;
+        assert_eq!(shop.deploys().await.len(), 1);
+        // All commits since the live version count, and not only the newest.
+        push("two", &[]);
+        shop.pushed(&push("two", &[("README.md", "more")])).await;
+        shop.shows("/", "two").await;
+        assert_eq!(shop.deploys().await.len(), 2);
+        // A person decides for themselves.
+        push("two", &[("README.md", "even more")]);
+        shop.app.deploy().await;
+        assert_eq!(shop.deploys().await.len(), 3);
+    });
+}
+
+#[test]
+fn every_git_host_shows_how_a_deploy_went() {
+    run(async {
+        // Where the state is in the message of each host, and its words for good and bad.
+        for (provider, good, bad) in [
+            ("azure_devops", "succeeded", "failed"),
+            ("bitbucket", "SUCCESSFUL", "FAILED"),
+            ("forgejo", "success", "failure"),
+            ("gitea", "success", "failure"),
+            ("github", "success", "failure"),
+            ("gitlab", "success", "failed"),
+        ] {
+            let world = World::new().await;
+            let shop = Shop::new(&world, provider).await;
+            let last = || shop.host.statuses.lock().unwrap().last().cloned().unwrap();
+            let commit = shop.app.push_text("one");
+            shop.pushed(&commit).await;
+            let (path, body) = last();
+            assert!(path.contains(&commit), "{provider}: {path}");
+            assert_eq!(body["state"], good, "{provider}: {body}");
+            assert!(body.to_string().contains("shop"), "{provider}: {body}");
+
+            let commit = shop.app.push(&[("Dockerfile", "FROM scratch\nCOPY nothing /\n")]);
+            shop.pushed(&commit).await;
+            let (path, body) = last();
+            assert!(path.contains(&commit), "{provider}: {path}");
+            assert_eq!(body["state"], bad, "{provider}: {body}");
+            // Anyone can read a public repository.
+            let reason = shop.deploys().await.pop().unwrap().reason.unwrap();
+            assert!(!body.to_string().contains(&reason), "{provider}: {body}");
+        }
+    });
+}
+
+#[test]
+fn a_host_that_refuses_the_state_does_not_hold_up_a_deploy() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, "github").await;
+        shop.host.refuses.store(true, Ordering::Relaxed);
+        shop.pushed(&shop.app.push_text("one")).await;
+        assert_eq!(shop.deploys().await[0].state, DeployState::Ready);
+        shop.shows("/", "one").await;
+        assert_eq!(shop.host.statuses.lock().unwrap().len(), 0);
+        // It is told again later.
+        shop.host.refuses.store(false, Ordering::Relaxed);
+        shop.wait().await;
+        assert_eq!(shop.host.statuses.lock().unwrap().last().unwrap().1["state"], "success");
     });
 }

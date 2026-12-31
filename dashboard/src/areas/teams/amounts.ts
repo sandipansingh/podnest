@@ -22,17 +22,16 @@ export function changedAmounts(old: Amounts, next: Amounts): Partial<Amounts> {
   return Object.fromEntries(changed.map((name) => [name, next[name] ?? null]))
 }
 
-export function amountsInWords({ cpu_milli, memory_mb, services_max }: Amounts): string[] {
-  const words: string[] = []
+/** Each in words, such as `1.5 cores`. Without a limit it is left out. */
+export function amountsInWords({ cpu_milli, memory_mb, services_max }: Amounts) {
+  const words: { cpu?: string; memory?: string; services?: string } = {}
   if (typeof cpu_milli === 'number') {
-    words.push(`${cpu_milli / 1000} processor ${cpu_milli === 1000 ? 'core' : 'cores'}`)
+    words.cpu = `${cpu_milli / 1000} ${cpu_milli === 1000 ? 'core' : 'cores'}`
   }
   if (typeof memory_mb === 'number') {
     const whole = memory_mb > 0 && memory_mb % 1024 === 0
-    words.push(`${whole ? `${memory_mb / 1024} GB` : `${memory_mb} MB`} memory`)
+    words.memory = whole ? `${memory_mb / 1024} GB` : `${memory_mb} MB`
   }
-  if (typeof services_max === 'number') {
-    words.push(`${services_max} ${services_max === 1 ? 'service' : 'services'}`)
-  }
+  if (typeof services_max === 'number') words.services = String(services_max)
   return words
 }

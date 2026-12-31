@@ -17,7 +17,7 @@ use podnest_integrations::{Kind, ProviderInfo, all, backup_stores::BackupStore, 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::team_target;
+use super::{ON_THIS_SERVER, team_target};
 use crate::{Action, Change, Cx, Ref, Risk, Target, Undo, instance_team, mark, register_action};
 
 /// What a person filled in, by the field's id. In a change, empty removes a field.
@@ -134,7 +134,9 @@ impl Action for CreateStore {
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         check(tx, &self.team_id, self.kind, &filled(&self.settings)).await?;
         let after = json!({ "name": clean_name(&self.name)?, "kind": self.kind });
-        Ok(Change { after, ..Default::default() })
+        let local = self.kind == StoreKind::Local;
+        let warnings = local.then(|| ON_THIS_SERVER.to_owned()).into_iter().collect();
+        Ok(Change { after, warnings, ..Default::default() })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {

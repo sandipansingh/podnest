@@ -10,7 +10,7 @@ export const Bar = createContext<{
   actions: HTMLElement | null
 }>({ trail: null, title: null, actions: null })
 
-/** The way back up. It shows in the bar on top, wherever the page draws it. */
+/** The way back up. It shows in the bar on top, wherever the page draws it. Phones only have room for the page before. */
 export function Trail({ steps }: { steps: { to: string; title: string }[] }) {
   const { trail } = useContext(Bar)
   if (!trail) return null
@@ -18,7 +18,7 @@ export function Trail({ steps }: { steps: { to: string; title: string }[] }) {
     <nav aria-label="Breadcrumb" className="min-w-0">
       <ol className="flex min-w-0 items-center text-muted">
         {steps.map((step) => (
-          <li key={step.to} className="flex min-w-0 items-center">
+          <li key={step.to} className="flex min-w-0 items-center max-md:not-last:hidden">
             <Link to={step.to} className="truncate hover:text-text">
               {step.title}
             </Link>

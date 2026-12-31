@@ -258,6 +258,8 @@ impl Shop {
             server_id: LOCAL_SERVER.into(),
             name,
             engine: sample.engine.into(),
+            // Long, because a short name can turn up in an encrypted file by chance.
+            username: Some("shop_owner".into()),
             password: Some(Secret::from(PASSWORD)),
             ..Default::default()
         };

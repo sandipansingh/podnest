@@ -27,9 +27,9 @@ use podnest_actions::{
 use podnest_core::{ContainerCommand, ContainerSpec, Error, Mount, Secret, new_id};
 use podnest_db::{
     Db,
-    entities::{alerts, servers},
+    entities::{alerts, jobs, servers},
     kinds::{AlertState, ConnectionKind},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter},
+    sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
     testing::both,
 };
 use podnest_engine::{
@@ -339,6 +339,11 @@ async fn serves_an_app(install: Install) {
     assert_eq!((row.status.as_str(), row.last_seen_at.is_some()), (ONLINE, true));
     // Again, as after an update of the server.
     install.servers.check(&install.id).await.unwrap();
+    // Apps there cannot reach its private network.
+    let rules = docker(&["exec", &install.machine.name, "iptables", "-t", "mangle", "-S"]);
+    for hook in ["FORWARD -i podnest-+ -j PODNEST-OUT", "INPUT -i podnest-+ -j PODNEST-HOST"] {
+        assert_eq!(rules.matches(hook).count(), 1, "{rules}");
+    }
 
     let host = install.servers.host(&install.id).await.unwrap();
     let env = Env::new(&*host).await;
@@ -383,6 +388,51 @@ async fn serves_an_app(install: Install) {
     assert_eq!(answer.unwrap(), "hi");
     // Networks with a container in them cannot be removed.
     there(&["rm", "-fv", &install.places.caddy]).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_gets_what_is_new_after_an_update_of_podnest() {
+    both(|db| async move {
+        let mut install = Install::new(db, "root").await;
+        let checks = async |install: &Install| {
+            let checks = jobs::Entity::find().filter(jobs::Column::ServerId.eq(&install.id));
+            checks.all(install.cx.db.read()).await.unwrap().len()
+        };
+        install.look().await;
+        assert_eq!(checks(&install).await, 0, "nobody had it checked yet");
+        install.servers.check(&install.id).await.unwrap();
+        install.look().await;
+        assert_eq!(checks(&install).await, 0, "it was just made ready");
+
+        let local = Arc::new(LocalHost::new("/var/run/docker.sock".into(), &config()));
+        let caddy = Caddy::new("/nowhere".into());
+        install.servers = Servers::new(install.cx.clone(), config(), local, caddy)
+            .with_places(install.places.clone());
+        let rename = async |from: &str, to: &str| {
+            let tx = install.cx.db.begin_write().await.unwrap();
+            tx.execute_unprepared(&format!("ALTER TABLE {from} RENAME TO {to}")).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        rename("jobs", "jobs_away").await;
+        assert_eq!(install.look().await, ONLINE, "one job that cannot be saved stops nothing");
+        rename("jobs_away", "jobs").await;
+        install.look().await;
+        install.look().await;
+        assert_eq!(checks(&install).await, 1, "it was tried again, and then only once");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_without_its_firewall_gets_no_apps() {
+    let machine = Machine::start(&[]).await;
+    docker(&["exec", &machine.name, "sh", "-c", "rm $(command -v iptables-restore)"]);
+    let places =
+        Places { caddy: new_id("never"), check_ports: String::new(), ..Default::default() };
+    let host = SshHost::with_places(machine.login("root").await, &config(), places).unwrap();
+    let error = host.set_up().await.unwrap_err();
+    let message = error.public_message();
+    assert!(message.contains("firewall") && message.contains("not found"), "{message}");
 }
 
 /// The machine is a container on this computer, so only made-up numbers show where they are from.
