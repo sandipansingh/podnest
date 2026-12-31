@@ -8,14 +8,15 @@ use podnest_core::{Error, Result};
 use podnest_integrations::network::{Reach, Unreachable};
 use reqwest::{Client, StatusCode, Url, redirect::Policy};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Value, json, value::RawValue};
 
-const MOST_BYTES: usize = 4 << 20;
+/// More than the longest answers of today's models.
+const MOST_BYTES: usize = 256 << 10;
 
 pub struct Provider {
     client: Client,
     url: Url,
-    account: Account,
+    pub account: Account,
     reach: Reach,
 }
 
@@ -26,7 +27,7 @@ struct Completion {
 
 #[derive(Deserialize)]
 struct Choice {
-    message: Value,
+    message: Box<RawValue>,
 }
 
 impl Provider {
@@ -45,7 +46,7 @@ impl Provider {
     }
 
     /// The model's next message, exactly as it came. Some providers want it back like that.
-    pub async fn next(&self, messages: &[Value], tools: &[Value]) -> Result<Value> {
+    pub async fn next(&self, messages: &[Box<RawValue>], tools: &[Value]) -> Result<Box<RawValue>> {
         if let Err(error) = self.reach.check_url(&self.url) {
             return Err(refused(error));
         }
@@ -65,7 +66,8 @@ impl Provider {
         }
         let completion: Option<Completion> = serde_json::from_slice(&bytes).ok();
         let message = completion.and_then(|done| done.choices.into_iter().next());
-        message.map(|choice| choice.message).filter(Value::is_object).ok_or_else(|| {
+        let message = message.map(|choice| choice.message);
+        message.filter(|message| message.get().starts_with('{')).ok_or_else(|| {
             Error::conflict(
                 "The AI provider gave an answer that Podnest does not understand. Check the \
                  address. It must take \"chat completions\" as OpenAI does.",

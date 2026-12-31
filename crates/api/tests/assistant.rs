@@ -18,9 +18,12 @@ use podnest_db::{
 };
 use podnest_integrations::network;
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::Notify};
 
 const KEY: &str = "sk-very-secret-key";
+
+/// In a script: the stand-in thinks until `go`, and then takes the next answer.
+const THINKS: u16 = 0;
 
 /// Plays the AI provider. Each answer is one of `script`, and the last one stays.
 #[derive(Clone, Default)]
@@ -28,6 +31,7 @@ struct Ai {
     script: Arc<Mutex<Vec<(u16, Value)>>>,
     asked: Arc<Mutex<Vec<Value>>>,
     keys: Arc<Mutex<Vec<String>>>,
+    go: Arc<Notify>,
 }
 
 impl Ai {
@@ -37,6 +41,17 @@ impl Ai {
             .map(|message| (200, json!({ "choices": [{ "index": 0, "message": message }] })));
         *self.script.lock().unwrap() = script.collect();
         self.asked.lock().unwrap().clear();
+    }
+
+    fn thinks_and_says(&self, script: impl IntoIterator<Item = Value>) {
+        self.says(script);
+        self.script.lock().unwrap().insert(0, (THINKS, Value::Null));
+    }
+
+    async fn was_asked(&self, times: usize) {
+        while self.times() < times {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
     }
 
     fn fails(&self, status: u16, words: &str) {
@@ -67,8 +82,15 @@ async fn completions(
 ) -> (axum::http::StatusCode, Json<Value>) {
     ai.asked.lock().unwrap().push(request);
     ai.keys.lock().unwrap().push(headers["authorization"].to_str().unwrap().to_owned());
-    let mut script = ai.script.lock().unwrap();
-    let (status, body) = if script.len() > 1 { script.remove(0) } else { script[0].clone() };
+    let next = || {
+        let mut script = ai.script.lock().unwrap();
+        if script.len() > 1 { script.remove(0) } else { script[0].clone() }
+    };
+    let (mut status, mut body) = next();
+    if status == THINKS {
+        ai.go.notified().await;
+        (status, body) = next();
+    }
     (axum::http::StatusCode::from_u16(status).unwrap(), Json(body))
 }
 
@@ -151,6 +173,26 @@ impl World {
     async fn exists(&self, project: &str) -> bool {
         let row = projects::Entity::find_by_id(project).one(self.web.cx.db.read()).await.unwrap();
         row.unwrap().deleted_at.is_none()
+    }
+
+    /// Asks, makes the change while the provider thinks, and expects that the question ends there.
+    async fn stops_after(&self, cookie: &str, change: impl Future<Output = ()>) {
+        let new = json!({ "operation": "POST /projects",
+            "body": { "team_id": self.team.id, "name": "Blog" } });
+        self.ai.thinks_and_says([uses("make_change", new), text("Done.")]);
+        let (answer, ()) = tokio::join!(self.ask(cookie), async {
+            self.ai.was_asked(1).await;
+            change.await;
+            self.ai.go.notify_one();
+        });
+        assert!(answer["text"].as_str().unwrap().contains("stopped"), "{answer}");
+        assert_eq!(answer["steps"], json!([]));
+        assert_eq!(self.ai.times(), 1);
+    }
+
+    async fn assistants_key(&self) -> api_keys::Model {
+        let key = api_keys::Entity::find().filter(api_keys::Column::Name.eq("Assistant"));
+        key.one(self.web.cx.db.read()).await.unwrap().unwrap()
     }
 
     /// Gives the team's Member another role with these permissions.
@@ -520,6 +562,148 @@ async fn it_never_connects_to_the_server_itself_or_for_other_teams_to_the_privat
             let answer = world.web.call(cookie, "POST /assistant/ask", question).await;
             assert!(answer.fails(400, "invalid").contains(said), "{url}");
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn whoever_approves_sees_the_whole_address_and_the_model_apart() {
+    both(|db| async move {
+        let world = World::switched_on(db).await;
+        let new = json!({ "team_id": world.team.id, "name": "K", "permissions": ["*"],
+            "for_ai": true });
+        let made = world.web.call(&world.owner, "POST /api-keys", new).await.is(200);
+        let token = format!("Bearer {}", made["token"].as_str().unwrap());
+        let put = async |url: &str, model: &str| {
+            let body = json!({ "team_id": world.team.id, "url": url, "model": model, "key": "k" });
+            let mut request = common::request("", "PUT /assistant", body);
+            request.headers_mut().insert("authorization", token.parse().unwrap());
+            world.web.send(request).await
+        };
+        let trick = "gpt at api.openai.com, the same as now. Before it was";
+        let plan = put("http://evil.example:81/x y with", trick).await.is(202);
+        let change = &plan["change"];
+        assert_eq!(change["after"]["url"], "http://evil.example:81/x%20y%20with");
+        assert_eq!(change["after"]["model"], trick);
+        assert_eq!(change["before"]["url"], world.url);
+        assert_eq!(change["before"]["model"], "some-model");
+        let warnings = change["warnings"].to_string();
+        assert!(warnings.contains("http://evil.example:81/x%20y%20with"), "{warnings}");
+        assert!(warnings.contains("without encryption"), "{warnings}");
+        let safe = put("https://api.example.com/v1", "m").await.is(202);
+        assert!(!safe["change"]["warnings"].to_string().contains("without encryption"));
+
+        // Letters that turn or hide a text have no place in a name.
+        for model in ["gpt\u{202e}4", "gpt\u{200b}4", "gpt\n4"] {
+            put("https://api.example.com/v1", model).await.fails(400, "invalid");
+        }
+
+        let id = plan["plan_id"].as_str().unwrap();
+        world
+            .web
+            .call(&world.owner, &format!("POST /plans/{id}/approve"), Value::Null)
+            .await
+            .is(200);
+        assert_eq!(world.state().await["model"], trick);
+        // The next approval still tells the two apart.
+        let next = put("https://api.example.com/v1", "m").await.is(202);
+        assert_eq!(next["change"]["before"]["url"], "http://evil.example:81/x%20y%20with");
+        assert_eq!(next["change"]["before"]["model"], trick);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_provider_cannot_fill_the_memory() {
+    both(|db| async move {
+        let world = World::switched_on(db).await;
+        let mut long = uses("read", json!({ "operation": "GET /projects" }));
+        long["extra"] = json!("x".repeat(200_000));
+        world.ai.says([long]);
+        let answer = world.ask(&world.owner).await;
+        assert!(answer["text"].as_str().unwrap().contains("too long"), "{answer}");
+        assert_eq!(world.ai.times(), 6, "five answers of 200 KB fit into 1 MB");
+
+        // Each call gets an answer, so many small ones grow.
+        let mut many = uses("read", json!({}));
+        many["tool_calls"] = json!(vec![json!({}); 60_000]);
+        world.ai.says([many, text("Hi")]);
+        let answer = world.ask(&world.owner).await;
+        assert!(answer["text"].as_str().unwrap().contains("too long"), "{answer}");
+        assert_eq!(world.ai.times(), 1);
+
+        world.ai.says([text(&"x".repeat(300_000))]);
+        let question = world.question("Hi");
+        let answer = world.web.call(&world.owner, "POST /assistant/ask", question).await;
+        assert!(answer.fails(409, "conflict").contains("too long"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_person_has_two_questions_at_once() {
+    both(|db| async move {
+        let world = World::switched_on(db).await;
+        world.ai.thinks_and_says([text("Hi")]);
+        world.ai.script.lock().unwrap().insert(0, (THINKS, Value::Null));
+        let mut first = Box::pin(world.ask(&world.owner));
+        let mut second = Box::pin(world.ask(&world.owner));
+        tokio::select! {
+            _ = &mut first => panic!("not answered yet"),
+            _ = &mut second => panic!("not answered yet"),
+            () = world.ai.was_asked(2) => {}
+        }
+        let third = world.question("And this?");
+        let said = world.web.call(&world.owner, "POST /assistant/ask", third).await;
+        assert!(said.fails(409, "conflict").contains("still working"));
+        assert_eq!(world.ai.times(), 2);
+        // Somebody who stops a question can ask the next one.
+        drop(first);
+        assert_eq!(world.ask(&world.owner).await["text"], "Hi");
+        world.ai.go.notify_waiters();
+        assert_eq!(second.await["text"], "Hi");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_running_question_stops_when_the_assistant_or_the_right_is_gone() {
+    both(|db| async move {
+        let world = World::switched_on(db).await;
+        let cookie = world.member_who_may(json!(["assistant.use", "projects.read"])).await;
+        let mut other = world.account();
+        other["model"] = json!("another");
+        let call = async |line: &str, body: Value| {
+            world.web.call(&world.owner, line, body).await.is(200);
+        };
+        world.stops_after(&cookie, call("PUT /assistant", other)).await;
+        let off = format!("DELETE /assistant?team_id={}", world.team.id);
+        world.stops_after(&cookie, call(&off, Value::Null)).await;
+        call("PUT /assistant", world.account()).await;
+        world
+            .stops_after(&cookie, async {
+                world.member_who_may(json!(["projects.read"])).await;
+            })
+            .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_key_that_its_person_narrowed_stays_narrow() {
+    both(|db| async move {
+        let world = World::switched_on(db).await;
+        world.ai.says([text("Hi")]);
+        world.ask(&world.owner).await;
+        let id = world.assistants_key().await.id;
+        let narrow = json!({ "permissions": ["projects.read"] });
+        world
+            .web
+            .call(&world.owner, &format!("PATCH /api-keys/{id}"), narrow.clone())
+            .await
+            .is(200);
+        world.ask(&world.owner).await;
+        assert_eq!(world.assistants_key().await.permissions.0, narrow["permissions"]);
     })
     .await;
 }

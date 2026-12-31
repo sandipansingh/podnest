@@ -30,7 +30,7 @@ const PROVIDER: &str = "assistant";
 const KEY_LASTS_MS: i64 = 2 * 24 * 60 * 60 * 1000;
 
 /// The account that a team's assistant uses.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Account {
     /// Without `/chat/completions`.
     pub url: String,
@@ -75,7 +75,7 @@ pub fn target_of(team_id: &str) -> Target {
     }
 }
 
-/// Switches the assistant on with an account, or off. Off forgets the key.
+/// Switches the assistant on with an account, or off. Undo keeps the account before, sealed.
 #[derive(Serialize, Deserialize)]
 pub struct ChangeAssistant {
     pub team_id: String,
@@ -97,12 +97,22 @@ impl Action for ChangeAssistant {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let mut warnings = Vec::new();
         let after = match self.checked(tx).await? {
-            Some(account) => json!({ "uses": describe(&account), "key": "a new one" }),
+            Some(Account { url, model, .. }) => {
+                warnings.push(format!(
+                    "Everything the assistant reads goes to {url}, such as names, settings and \
+                     logs. So does the key."
+                ));
+                if url.starts_with("http:") {
+                    warnings.push("It goes there without encryption.".to_owned());
+                }
+                json!({ "url": url, "model": model, "key": "a new one" })
+            }
             None => shown(None),
         };
         let before = shown(find(&**tx, &self.team_id).await?.as_ref());
-        Ok(Change { before, after, warnings: Vec::new() })
+        Ok(Change { before, after, warnings })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<((), Undo)> {
@@ -119,7 +129,7 @@ impl Action for ChangeAssistant {
                 team_id: Set(self.team_id.clone()),
                 kind: Set(ConnectionKind::Ai),
                 provider: Set(PROVIDER.to_owned()),
-                name: Set(describe(account)),
+                name: Set(name_of(account)),
                 settings_sealed: Set(sealed.into()),
                 status: Set(UNCHECKED.to_owned()),
             };
@@ -137,17 +147,17 @@ impl Action for ChangeAssistant {
 
 /// With a mark of the key, so that undo refuses when there is another one since.
 fn shown(row: Option<&connections::Model>) -> Value {
-    json!({
-        "uses": row.map(|row| &row.name),
-        "key": row.map(|row| mark(&row.settings_sealed)),
-    })
+    let (url, model) = row.and_then(|row| row.name.split_once(BETWEEN)).unzip();
+    json!({ "url": url, "model": model, "key": row.map(|row| mark(&row.settings_sealed)) })
 }
 
-/// Such as `some-model at api.example.com`. People see it in the history.
-fn describe(account: &Account) -> String {
-    let url = Url::parse(&account.url).ok();
-    let host = url.as_ref().and_then(Url::host_str).unwrap_or_default();
-    format!("{} at {host}", account.model)
+/// An address has no spaces, so the first one of these always ends it, whatever the model's name.
+const BETWEEN: &str = " with ";
+
+/// What people see in the list of connections. A preview cannot open the settings, so it reads the
+/// address and the model from here.
+fn name_of(account: &Account) -> String {
+    format!("{}{BETWEEN}{}", account.url, account.model)
 }
 
 impl ChangeAssistant {
@@ -184,7 +194,9 @@ impl Account {
             }
         }
         let model = self.model.trim();
-        if model.is_empty() || model.len() > 200 || model.chars().any(char::is_control) {
+        // Other letters could look like something else to the person who approves it.
+        let plain = |byte: u8| byte.is_ascii_graphic() || byte == b' ';
+        if model.is_empty() || model.len() > 200 || !model.bytes().all(plain) {
             return Err(Error::invalid(
                 "model",
                 "Enter the model's name, as the provider writes it.",
@@ -195,6 +207,9 @@ impl Account {
             return Err(Error::invalid("key", "Enter the key from the provider."));
         }
         let url = url.as_str().trim_end_matches('/').to_owned();
+        if url.len() > 500 {
+            return wrong("This address is too long.");
+        }
         Ok(Self { url, model: model.to_owned(), key: key.into() })
     }
 }
@@ -245,11 +260,8 @@ impl Action for AskAssistant {
         })
         .on_conflict(
             OnConflict::column(api_keys::Column::Id)
-                .update_columns([
-                    api_keys::Column::TokenHash,
-                    api_keys::Column::Permissions,
-                    api_keys::Column::ExpiresAt,
-                ])
+                // Not its permissions: the person may have narrowed them.
+                .update_columns([api_keys::Column::TokenHash, api_keys::Column::ExpiresAt])
                 .to_owned(),
         )
         .exec_without_returning(&**tx)

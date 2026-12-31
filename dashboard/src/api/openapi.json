@@ -11311,6 +11311,7 @@
     },
     "/assistant": {
       "delete": {
+        "description": "Undo can switch it on again, so its key stays saved, encrypted. End a leaked key at the provider.",
         "operationId": "switch_assistant_off",
         "parameters": [
           {
@@ -11386,7 +11387,7 @@
             "description": "Nothing was done yet. A person has to approve it first."
           }
         },
-        "summary": "Switch the AI assistant off, and forget its key",
+        "summary": "Switch the AI assistant off",
         "x-podnest-action": "assistant.change",
         "x-podnest-permission": "assistant.update"
       },

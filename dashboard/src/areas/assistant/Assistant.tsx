@@ -171,7 +171,11 @@ function Account(props: { state: State; team_id: string; mayChange: boolean }) {
             setAsking(false)
           }}
         >
-          <p>Podnest forgets its key. To use another model, switch it on again.</p>
+          <p>Questions that are still running stop. To use another model, switch it on again.</p>
+          <p>
+            Undo can bring the account back, so Podnest keeps its key, encrypted. If the key leaked,
+            end it at the provider.
+          </p>
         </Confirm>
       )}
     </div>

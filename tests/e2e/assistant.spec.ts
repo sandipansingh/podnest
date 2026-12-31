@@ -87,7 +87,6 @@ test.describe(() => {
       // The model's text stays text.
       await expect(talk.getByText('It waits for you. <img src')).toBeVisible()
       await expect(talk.getByText('Read: GET /projects')).toBeVisible()
-      await page.screenshot({ path: '/tmp/chat.png', fullPage: true })
       await talk.getByRole('link', { name: 'Look at it and decide' }).click()
       await expect(page.getByRole('heading', { name: 'Project deleted', level: 1 })).toBeVisible()
       await expect(page.getByRole('main').getByText('My Shop').first()).toBeVisible()
@@ -96,7 +95,6 @@ test.describe(() => {
       await page.getByRole('button', { name: 'Switch off' }).click()
       await page.getByRole('dialog').getByRole('button', { name: 'Switch off' }).click()
       await expect(page.getByText('The assistant is off.')).toBeVisible()
-      await page.screenshot({ path: '/tmp/off.png', fullPage: true })
     } finally {
       server.closeAllConnections()
       server.close()
