@@ -433,7 +433,7 @@ impl Action for GoBackWithDatabase {
             ));
         }
         let Way { app, database, copy, .. } = self.find(tx).await?;
-        database.check_running()?;
+        database.check_ready(&**tx).await?;
         // A new version that starts meanwhile could change the restored database again.
         let running = deploys::Entity::find()
             .filter(deploys::Column::ServiceId.eq(&app.service.id))

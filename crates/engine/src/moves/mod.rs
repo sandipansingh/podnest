@@ -46,7 +46,8 @@ pub async fn moved(engine: &Engine, service_id: &str) -> Result<()> {
     let live = found.service.live_deploy_id.as_deref();
     if let Some(id) = live.filter(|id| old.iter().any(|state| state.name == *id)) {
         let row = deploy::find(engine, id).await?;
-        deploy::start(engine, &found, &row).await?;
+        let held = crate::compose::lock_soon(service_id).await?;
+        deploy::start(engine, &found, &row, &held).await?;
         // Its visitors wait, so they are not kept until it has passed its check.
         engine.apply_routes(&found.service.server_id).await?;
         deploy::check::check(&*host, &row).await?;

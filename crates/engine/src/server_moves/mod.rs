@@ -207,7 +207,8 @@ async fn copy(
         log.say("Starting it there").await;
         let mut found = found.clone();
         found.service.server_id = to.to_owned();
-        deploy::start(engine, &found, row).await?;
+        let held = crate::compose::lock_soon(&row.service_id).await?;
+        deploy::start(engine, &found, row, &held).await?;
     }
     log.say("Waiting for its first answer").await;
     deploy::check::check(&*there, row).await

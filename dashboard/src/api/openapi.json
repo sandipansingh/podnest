@@ -5259,7 +5259,7 @@
       "NewBackup": {
         "properties": {
           "service_id": {
-            "description": "`podnest` for Podnest's own data",
+            "description": "A database, or an app, Compose project or one-click service with volumes. `podnest` for Podnest's own data",
             "type": "string"
           },
           "store_id": {
@@ -14183,6 +14183,7 @@
         "summary": "Backups, newest first"
       },
       "post": {
+        "description": "A backup of an app, a Compose project or a one-click service holds all its volumes. It is offline\nwhile they are copied, and starts again by itself.",
         "operationId": "create_backup",
         "parameters": [
           {
@@ -14386,12 +14387,21 @@
             }
           },
           {
-            "description": "Do not save the data that is there now first. Only for a database that is too broken to be\ncopied, because this restore cannot be undone.",
+            "description": "Do not save the data that is there now first. Only for one that is too broken to be copied,\nbecause this restore cannot be undone.",
             "in": "query",
             "name": "without_copy",
             "required": false,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Put the data into this service instead of the one it was made from, which may be gone. It must\nbe of the same kind. The backup is tried first, and nothing changes if it does not fit",
+            "in": "query",
+            "name": "into",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
           {

@@ -27,7 +27,7 @@ use podnest_db::{
 
 use crate::{
     Engine,
-    backups::with_deploy,
+    backups::{self, with_deploy},
     compose, deploy,
     host::ENVIRONMENT,
     server_moves,
@@ -150,11 +150,19 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
         if there {
             continue;
         }
-        // A person may have switched since the list was made.
+        // Its files are copied now, or somebody starts it.
+        let Some(held) = compose::try_lock(&service.id) else { continue };
+        // Engine ended in the middle of a restore, so the files may be half. It goes on by itself, and
+        // then starts the app.
+        if backups::is_restoring(db, &service.id).await? {
+            continue;
+        }
+        // A person may have switched since the list was made, or a backup may have come and gone.
         let mut found = Found::find_active(db, &service.id).await?;
         let moved = found.service.server_id != server_id;
         if (!moved && found.service.live_deploy_id.as_ref() != Some(&row.id))
             || is_stopped(db, &service.id).await?
+            || host.state(&row.id).await?.is_some_and(|state| state.running || state.restarting)
         {
             continue;
         }
@@ -163,7 +171,7 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
             continue;
         }
         found.service.server_id = server_id.to_owned();
-        match deploy::start(engine, &found, row).await {
+        match deploy::start(engine, &found, row, &held).await {
             Ok(()) => report.started.push(row.id.clone()),
             // The other sites still need their repair.
             Err(error) => tracing::error!("{} is live but cannot start: {error}", row.id),

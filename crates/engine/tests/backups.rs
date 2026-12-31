@@ -216,6 +216,7 @@ struct Shop {
     /// The user and the name of the database.
     login: [String; 2],
     url: String,
+    password: &'static str,
     folder: tempfile::TempDir,
     sample: &'static Sample,
 }
@@ -245,6 +246,7 @@ impl Shop {
             name: String::new(),
             login: Default::default(),
             url: String::new(),
+            password: PASSWORD,
             folder,
             sample,
         };
@@ -314,7 +316,7 @@ impl Shop {
     fn client(&self, script: &str, value: &str) -> std::result::Result<String, String> {
         let [user, database] = &self.login;
         let command = ["exec", &self.name, "sh", "-c", script, "client"];
-        docker(&[&command[..], &[user, PASSWORD, database, value, &self.url]].concat())
+        docker(&[&command[..], &[user, self.password, database, value, &self.url]].concat())
     }
 
     #[track_caller]
@@ -601,7 +603,7 @@ async fn a_crash_during_a_restore_keeps_the_copy_from_before() {
         {
             // engine dies as soon as the copy is done.
             let backups = shop.backups();
-            let restore = backups.restore(&made.id, Some(&before), false, &stop);
+            let restore = backups.restore(&made.id, Some(&before), None, false, &stop);
             let saved = async {
                 while shop.row(&before).await.state != BackupState::Done {
                     sleep(Duration::from_millis(5)).await;
@@ -850,4 +852,95 @@ async fn a_restore_that_was_given_up_says_what_to_do() {
         assert!(error.ends_with("so restore that one."), "{error}");
     })
     .await;
+}
+
+/// The database is gone for good, and its backup goes into a new one with another user, password and
+/// name.
+async fn goes_into_another(db: Db, sample: &'static Sample) {
+    println!("engine: {}", sample.engine);
+    let mut shop = Shop::new(db, sample).await;
+    shop.write("first");
+    let made = shop.backup().await;
+    let new = NewDatabase {
+        environment_id: shop.environment.clone(),
+        server_id: LOCAL_SERVER.into(),
+        name: new_id("new").replace('_', "-"),
+        engine: sample.engine.into(),
+        username: Some("somebody_else".into()),
+        // ClickHouse can only restore under the name that is in the backup.
+        database_name: (sample.engine != "clickhouse").then(|| "elsewhere".into()),
+        password: Some(Secret::from("another-password")),
+        ..Default::default()
+    };
+    let other = shop.run(CreateDatabase::new(new).unwrap()).await.id;
+    let cx = shop.engine.cx.clone();
+    let tx = cx.db.begin_write().await.unwrap();
+    jobs::Entity::delete_many().exec(&*tx).await.unwrap();
+    let row = backups::Entity::find_by_id(&made.id).one(&*tx).await.unwrap().unwrap();
+    let mut row = row.into_active_model();
+    row.service_id = Set(None);
+    row.update(&*tx).await.unwrap();
+    tx.commit().await.unwrap();
+    let host = Arc::new(LocalHost::new("/var/run/docker.sock".into(), &shop.engine.config));
+    let mut databases = Databases::new(cx.db.clone(), cx.secrets.clone(), host);
+    databases.patience = Duration::from_secs(120);
+    databases.apply(&other).await.unwrap();
+    let open = databases.open(&other).await.unwrap();
+    let old = std::mem::replace(&mut shop.name, open.spec.name.clone());
+    shop.login = [open.spec.username.clone(), open.spec.database.clone()];
+    shop.url = open.engine.url(&open.spec).expose().to_owned();
+    shop.password = "another-password";
+    shop.write("second");
+
+    let restore = || RestoreData::new(&made.id, false).into_service(Some(other.clone()));
+    shop.run(restore()).await;
+    assert_eq!(shop.work().await, None);
+    shop.holds("first");
+    shop.write("third");
+    shop.holds("third");
+    let trial = format!("name=check-{}", made.id);
+    for list in [&["ps", "-aq"][..], &["volume", "ls", "-q"]] {
+        let left = docker(&[list, &["--filter", &trial]].concat()).unwrap();
+        assert_eq!(left, "", "the trial is removed");
+    }
+
+    // One that does not fit changes nothing, and nothing is copied for it.
+    fs::write(shop.file(&made), fs::read(shop.file(&made)).unwrap().split_off(1)).unwrap();
+    let count = shop.rows().await.len();
+    shop.run(restore()).await;
+    let error = shop.work().await.unwrap();
+    assert!(error.contains("does not fit.") && error.contains("nothing was changed"), "{error}");
+    shop.holds("third");
+    let rows = shop.rows().await;
+    assert_eq!(rows.len(), count + 1);
+    assert_eq!(rows.last().unwrap().state, BackupState::Queued, "it is tidied later");
+    assert_ne!(old, shop.name);
+}
+
+macro_rules! into_another {
+    ($($(#[$note:meta])* $test:ident: $sample:expr,)*) => {$(
+        $(#[$note])*
+        #[tokio::test]
+        async fn $test() {
+            const SAMPLE: &Sample = &$sample;
+            // What differs here is the engine. The rows are tested on both databases in the actions.
+            let folder = tempfile::tempdir().unwrap();
+            let url = format!("sqlite://{}/podnest.db", folder.path().display());
+            let db = Db::connect(&url).await.unwrap();
+            goes_into_another(db, SAMPLE).await;
+        }
+    )*};
+}
+
+into_another! {
+    postgres_goes_into_another: POSTGRES,
+    mysql_goes_into_another: MYSQL,
+    mariadb_goes_into_another: MARIADB,
+    clickhouse_goes_into_another: CLICKHOUSE,
+    redis_goes_into_another: REDIS,
+    mongodb_goes_into_another: MONGODB,
+    #[ignore = "needs ghcr.io, which Podnest's older cloud machines block"]
+    libsql_goes_into_another: LIBSQL,
+    #[ignore = "needs docker.dragonflydb.io, which Podnest's older cloud machines block"]
+    dragonfly_goes_into_another: Sample { engine: "dragonfly", ..REDIS },
 }

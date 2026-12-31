@@ -20,7 +20,7 @@ use podnest_db::{
 use serde_json::json;
 
 use super::{deploy_id, find, start};
-use crate::{Engine, spread, work::Handler};
+use crate::{Engine, compose, spread, work::Handler};
 
 /// The time an old version gets to finish its open requests.
 pub(crate) const GRACE_MS: i64 = 30_000;
@@ -76,7 +76,8 @@ async fn sleep(engine: &Engine, deploy_id: &str) -> Result<()> {
             && is_live(engine, &now, &row).await?
         {
             let found = Found::find_active(db, &row.service_id).await?;
-            return start(engine, &found, &row).await;
+            let held = compose::lock_soon(&row.service_id).await?;
+            return start(engine, &found, &row, &held).await;
         }
     }
     spread::sleep(engine, &row).await?;
