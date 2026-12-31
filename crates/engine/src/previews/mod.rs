@@ -51,7 +51,7 @@ async fn clean(engine: &Engine, job: &Job) -> Result<()> {
         return Ok(());
     }
     engine.apply_routes(&job.server_id).await?;
-    let host = engine.host(&job.server_id)?;
+    let host = engine.host(&job.server_id).await?;
     for container in host.list().await? {
         if container.labels.get(SERVICE) == Some(&details.copy_id) {
             host.remove(&container.id).await?;
@@ -66,7 +66,7 @@ async fn clean(engine: &Engine, job: &Job) -> Result<()> {
         tx.commit().await?;
     }
     // Its range of addresses is free for another environment only when the network is gone.
-    if engine.caddy(&job.server_id)?.leave(&row.environment_id).await? {
+    if engine.caddy(&job.server_id).await?.leave(&row.environment_id).await? {
         let tx = engine.cx.db.begin_write().await?;
         let id = Set(row.environment_id);
         environments::ActiveModel { id, network_subnet: Set(None), ..Default::default() }
