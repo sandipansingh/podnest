@@ -15876,6 +15876,188 @@
         ],
         "type": "object"
       },
+      "TeamTemplate": {
+        "properties": {
+          "changed_at": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string"
+          },
+          "version": {
+            "description": "Goes up with every change",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "team_id",
+          "name",
+          "description",
+          "version",
+          "changed_at"
+        ],
+        "type": "object"
+      },
+      "TeamTemplateContent": {
+        "additionalProperties": false,
+        "description": "What a person writes. It has no `Debug`, because it may hold a password until it is checked.",
+        "properties": {
+          "compose": {
+            "description": "The Compose file. It starts ready-made images, and uses `${NAME}` for what differs",
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Files next to the Compose file, by path. `${NAME}` in them is filled in",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "memory_mb": {
+            "description": "For each container without a limit of its own",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "open_ports": {
+            "description": "Opens the ports in the file on the server. Websites do not need it",
+            "type": "boolean"
+          },
+          "timeout_seconds": {
+            "description": "How long a new version may take until it works",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "variables": {
+            "description": "What each `${NAME}` gets with an install",
+            "items": {
+              "$ref": "#/components/schemas/TeamTemplateVariable"
+            },
+            "type": "array"
+          },
+          "web": {
+            "description": "The pages visitors can open. Empty means the only one there is",
+            "items": {
+              "$ref": "#/components/schemas/Web"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "compose"
+        ],
+        "type": "object"
+      },
+      "TeamTemplateDetails": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TeamTemplate"
+          },
+          {
+            "properties": {
+              "content": {
+                "$ref": "#/components/schemas/TeamTemplateContent"
+              }
+            },
+            "required": [
+              "content"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "TeamTemplateVariable": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/ValueFrom"
+          },
+          "name": {
+            "type": "string"
+          },
+          "required": {
+            "description": "For `person`: an install needs it",
+            "type": "boolean"
+          },
+          "service": {
+            "description": "For `address`: the service with that page. Empty means the first page",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "description": "For `person` what the field holds at first, and for `fixed` the value. It may use other\nvariables, as in `https://${HOST}`. Never a secret",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "from"
+        ],
+        "type": "object"
+      },
+      "TeamTwoFactor": {
+        "properties": {
+          "required": {
+            "type": "boolean"
+          },
+          "without_codes": {
+            "description": "Who has no codes and so could not reach the team. Only for those who may change the rule,\nempty for everyone else.",
+            "items": {
+              "$ref": "#/components/schemas/WithoutCodes"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "required",
+          "without_codes"
+        ],
+        "type": "object"
+      },
+      "TeamTwoFactorRule": {
+        "properties": {
+          "required": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "required"
+        ],
+        "type": "object"
+      },
       "TellAbout": {
         "description": "Which holes a team hears about. Always only those that a newer version closes: nobody can do\nanything about the others yet.",
         "enum": [
@@ -34775,6 +34957,123 @@
           }
         },
         "summary": "Known holes in one app or database"
+      }
+    },
+    "/services/{id}/image-updates": {
+      "get": {
+        "operationId": "read_image_updates",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageUpdates"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Whether there is a newer version of a service's image"
+      },
+      "put": {
+        "operationId": "change_image_updates",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WantedImageUpdates"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Tell the team about newer versions of an image, or also deploy them at an hour you choose",
+        "x-podnest-action": "image_updates.change",
+        "x-podnest-permission": "services.update"
       }
     },
     "/services/{id}/log-targets": {
