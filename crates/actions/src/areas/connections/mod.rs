@@ -19,7 +19,7 @@ use podnest_db::{
 };
 use podnest_integrations::{
     Field, Integration, Kind, Provider, ProviderInfo, Settings, all, clouds::CloudProvider,
-    dns::DnsProvider, git::GitHost, log_sinks::LogSink, secret_stores::SecretStore,
+    dns::DnsProvider, git::GitHost, log_sinks::LogSink, open_with, secret_stores::SecretStore,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -41,7 +41,8 @@ pub struct ConnectionRef {
 ///
 /// First make sure that it belongs to the right team, best with `find_in_team`.
 ///
-/// Only the team that owns the install may connect to private addresses.
+/// Only a connection of the first team may lead into a private network, now and whenever Podnest
+/// connects.
 pub async fn open<T>(cx: &Cx, row: &connections::Model) -> Result<Box<T>>
 where
     T: ?Sized + Integration,
@@ -51,7 +52,7 @@ where
         return Err(Error::conflict(format!("The connection {} is of another kind.", row.name)));
     }
     let first_team = instance_team(cx.db.read()).await? == row.team_id;
-    podnest_integrations::open_with(&row.provider, read_settings(&cx.secrets, row)?, first_team)
+    open_with::<T>(&row.provider, read_settings(&cx.secrets, row)?, first_team)
 }
 
 /// A connection of this team. One of another team counts as missing.
@@ -396,7 +397,8 @@ async fn shown(
     Ok(json!({ "settings": settings, "secrets": secrets }))
 }
 
-/// Whether the provider accepts these settings. It does not connect.
+/// Whether the provider accepts these settings. It does not connect, and `shown` has checked the
+/// addresses, so it takes them all.
 fn check(kind: ConnectionKind, id: &str, settings: &Settings) -> Result<()> {
     let provider = find_provider(kind, id)?;
     for name in settings.keys() {
@@ -404,17 +406,11 @@ fn check(kind: ConnectionKind, id: &str, settings: &Settings) -> Result<()> {
     }
     let settings = settings.clone();
     match kind {
-        ConnectionKind::Git => podnest_integrations::open::<dyn GitHost>(id, settings).map(drop),
-        ConnectionKind::Dns => {
-            podnest_integrations::open::<dyn DnsProvider>(id, settings).map(drop)
-        }
-        ConnectionKind::Secrets => {
-            podnest_integrations::open::<dyn SecretStore>(id, settings).map(drop)
-        }
-        ConnectionKind::Logs => podnest_integrations::open::<dyn LogSink>(id, settings).map(drop),
-        ConnectionKind::Cloud => {
-            podnest_integrations::open::<dyn CloudProvider>(id, settings).map(drop)
-        }
+        ConnectionKind::Git => open_with::<dyn GitHost>(id, settings, true).map(drop),
+        ConnectionKind::Dns => open_with::<dyn DnsProvider>(id, settings, true).map(drop),
+        ConnectionKind::Secrets => open_with::<dyn SecretStore>(id, settings, true).map(drop),
+        ConnectionKind::Logs => open_with::<dyn LogSink>(id, settings, true).map(drop),
+        ConnectionKind::Cloud => open_with::<dyn CloudProvider>(id, settings, true).map(drop),
         ConnectionKind::Registry | ConnectionKind::Ai => Err(Error::not_found("provider")),
     }
 }
