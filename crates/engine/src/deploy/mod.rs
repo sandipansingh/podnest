@@ -34,7 +34,6 @@ use crate::{
     Engine,
     build::{BuildRequest, Method},
     engine::BUILDS,
-    host::Host,
     network, patches, repo_settings,
     work::Handler,
 };
@@ -124,7 +123,7 @@ async fn steps(
         let commit = row.commit_sha.as_deref();
         until(stop, source::take(&*host, &source, commit, &image)).await?
     } else {
-        build(engine, &*host, found, &row, source, &mut settings, env, log, stop).await?
+        build(engine, found, &row, source, &mut settings, env, log, stop).await?
     };
 
     let own = env.get("PORT").and_then(|value| value.value.expose().parse().ok());
@@ -159,7 +158,6 @@ async fn steps(
 #[allow(clippy::too_many_arguments)]
 async fn build(
     engine: &Engine,
-    host: &dyn Host,
     found: &Found,
     row: &deploys::Model,
     source: SourceSpec,
