@@ -307,6 +307,8 @@ async fn prepare<'a>(
         ))
     };
     let one = async |member: &Member| {
+        let is_deploy = mode != Mode::Repair;
+        firewall::open(engine, &member.server_id, &cluster.addresses, is_deploy).await?;
         images::bring(cluster, member, images).await?;
         if member.node_id == cluster.own_node {
             let used = version.project.services.values().flat_map(|service| &service.mounts);
@@ -324,6 +326,14 @@ async fn prepare<'a>(
         }
         Ok::<_, Error>(())
     };
+    // They get no containers, but can still be managers, and those must hear each other.
+    for (server_id, _) in &cluster.left_out {
+        let is_deploy = mode != Mode::Repair;
+        let open = firewall::open(engine, server_id, &cluster.addresses, is_deploy);
+        if let Err(error) = open.await {
+            tracing::warn!("{server_id} may not let the other servers of the Swarm in: {error}");
+        }
+    }
     let (mut ready, mut wrong) = (Vec::new(), Vec::new());
     for member in &cluster.members {
         let result = match is_wrong(member).await {

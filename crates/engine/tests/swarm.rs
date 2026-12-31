@@ -268,6 +268,8 @@ fn a_project_runs_on_a_swarm() {
             let rules = lab.sh(number, "iptables -t mangle -S");
             assert_eq!(rules.contains("gwbridge"), number == 3, "server {number}: {rules}");
             assert!(rules.contains("-i podnest-+ -j PODNEST-OUT"));
+            let known = lab.sh(number, "ls /etc/podnest-safety/swarm.rules 2>/dev/null || true");
+            assert_eq!(known.is_empty(), number != 3, "server {number}");
         }
         let kept = format!("docker exec {} cat /data/starts", shop.name("store"));
         // Two never used the data at once.
@@ -355,6 +357,12 @@ async fn nothing_gets_around(shop: &Shop<'_>) {
     shop.inside("web", "nc -w 5 -z 1.1.1.1 443").unwrap();
 
     for number in 1..=3 {
+        // Each server's own firewall knows whom to let in, should somebody switch it on.
+        let let_in = lab.sh(number, "cat /etc/podnest-safety/swarm.rules");
+        for other in 1..=3 {
+            assert!(let_in.contains(&lab.address(other)), "server {number}: {let_in}");
+        }
+        assert!(!let_in.contains("0.0.0.0"), "{let_in}");
         // Nothing listens but SSH, Caddy and the Swarm itself.
         let ports = lab.sh(
             number,

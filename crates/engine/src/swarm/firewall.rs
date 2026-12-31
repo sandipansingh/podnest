@@ -2,12 +2,20 @@
 //! `install/server/podnest-firewall`, which is on every server, and which the servers run again
 //! after a restart, before Docker starts.
 
-use std::{collections::HashSet, sync::Mutex, time::Duration};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    net::IpAddr,
+    sync::Mutex,
+    time::Duration,
+};
 
 use podnest_actions::areas::swarm as saved;
-use podnest_core::Result;
+use podnest_core::{Error, Result};
 
-use crate::{Engine, server_safety::Shell};
+use crate::{
+    Engine,
+    server_safety::{Shell, let_swarm_in},
+};
 
 const LIMIT: Duration = Duration::from_secs(30);
 const ON: &str = "/usr/local/lib/podnest/podnest-firewall swarm >&2 ||
@@ -29,6 +37,8 @@ echo right
 /// Podnest's own server was checked since `engine` started. A look needs a container with all
 /// rights there, so not every minute. The timer of the script keeps the rules.
 static CHECKED_HERE: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+/// Whom the server firewall of each server lets in, since `engine` started. The server keeps it.
+static LET_IN: Mutex<Option<HashMap<String, BTreeSet<IpAddr>>>> = Mutex::new(None);
 /// One project must not take the rules away while another one that needs them starts. The lock of a
 /// project does not help against that.
 static RULES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -64,6 +74,36 @@ pub(super) async fn ensure(engine: &Engine, server_id: &str, is_deploy: bool) ->
     Ok(true)
 }
 
+/// The server firewall, if the owner has it or switches it on later, lets the other servers of the
+/// Swarm in. Without this, no copy would reach another one.
+pub(super) async fn open(
+    engine: &Engine,
+    server_id: &str,
+    others: &BTreeSet<IpAddr>,
+    is_deploy: bool,
+) -> Result<()> {
+    let _rules = RULES.lock().await;
+    let known = || {
+        let all = LET_IN.lock().unwrap_or_else(|broken| broken.into_inner());
+        all.as_ref().and_then(|all| all.get(server_id)) == Some(others)
+    };
+    if !is_deploy && known() {
+        return Ok(());
+    }
+    let list: Vec<IpAddr> = others.iter().copied().collect();
+    let opened = async { let_swarm_in(&shell(engine, server_id).await?, &list).await };
+    opened.await.map_err(|error| {
+        tracing::error!("the server firewall of {server_id} for a Swarm: {error:?}");
+        Error::conflict(
+            "Its firewall could not be told to let the other servers of the Docker Swarm in. Check \
+             the server again, then deploy.",
+        )
+    })?;
+    let mut all = LET_IN.lock().unwrap_or_else(|broken| broken.into_inner());
+    all.get_or_insert_default().insert(server_id.to_owned(), others.clone());
+    Ok(())
+}
+
 /// Other stacks on the Swarm are left alone again. Does nothing while a project of Podnest is, or
 /// is about to be, on a Swarm.
 pub(super) async fn lift(engine: &Engine, servers: &[String]) -> Result<()> {
@@ -83,8 +123,15 @@ pub(super) async fn lift(engine: &Engine, servers: &[String]) -> Result<()> {
         if let Some(all) = &mut *CHECKED_HERE.lock().unwrap_or_else(|broken| broken.into_inner()) {
             all.remove(server_id);
         }
+        if let Some(all) = &mut *LET_IN.lock().unwrap_or_else(|broken| broken.into_inner()) {
+            all.remove(server_id);
+        }
         // Too strict is no danger, so this is not tried again.
-        let lifted = async { shell(engine, server_id).await?.run(OFF, LIMIT).await };
+        let lifted = async {
+            let shell = shell(engine, server_id).await?;
+            shell.run(OFF, LIMIT).await?;
+            let_swarm_in(&shell, &[]).await
+        };
         if let Err(error) = lifted.await {
             tracing::warn!("the firewall for a Swarm stays on {server_id}: {error}");
         }
