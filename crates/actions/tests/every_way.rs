@@ -15,7 +15,10 @@ use podnest_actions::{
         previews::{Branches, Pull, SetPreviews, UpdatePreview},
         projects::CreateProject,
         services::{ChangeService, CreateService, DeleteService, RestoreService, SourceSpec},
-        templates::{DeleteTemplateService, InstallTemplate, RestoreTemplateService, template_id},
+        templates::{
+            CreateTeamTemplate, DeleteTemplateService, InstallTemplate, RestoreTemplateService,
+            TeamTemplateContent, template_id,
+        },
     },
     run,
     testing::Team,
@@ -54,10 +57,11 @@ enum Way {
     CopyOfProject,
     Import,
     Template,
+    OwnTemplate,
 }
 
 impl Way {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::App,
         Self::Pasted,
         Self::Compose,
@@ -70,6 +74,7 @@ impl Way {
         Self::CopyOfProject,
         Self::Import,
         Self::Template,
+        Self::OwnTemplate,
     ];
     /// What makes a service from another one.
     const COPIES: [Self; 6] = [
@@ -92,7 +97,7 @@ impl Way {
                 "copies"
             }
             Self::Import => "imports",
-            Self::Template => "templates",
+            Self::Template | Self::OwnTemplate => "templates",
         }
     }
 }
@@ -183,6 +188,15 @@ impl Shop {
         tx.commit().await.unwrap();
     }
 
+    /// The owner saved it before, so that only the install itself is asked about.
+    async fn own_template(&self) -> String {
+        let content: TeamTemplateContent = serde_json::from_value(json!({
+            "name": new_id("own"), "compose": FILE, "variables": [{ "name": "KEY", "from": "person" }],
+        }))
+        .unwrap();
+        made(self.act(CreateTeamTemplate::new(&self.team.id, content)).await).id
+    }
+
     async fn make(&self, way: Way, actor: &Actor, wish: Wish) -> Result<Outcome<Ref>> {
         match way {
             Way::App => {
@@ -249,9 +263,15 @@ impl Shop {
                 let project = place.unwrap().project_id;
                 run(&self.cx, actor, DuplicateProject::new(project, "New")).await
             }
-            Way::Template => {
-                self.list_template().await;
-                let mut new = InstallTemplate::new(&self.cx, "blog", wish.environment, "New");
+            Way::Template | Way::OwnTemplate => {
+                let template = match way {
+                    Way::Template => {
+                        self.list_template().await;
+                        "blog".into()
+                    }
+                    _ => self.own_template().await,
+                };
+                let mut new = InstallTemplate::new(&self.cx, template, wish.environment, "New");
                 new.server_id = wish.server;
                 Ok(match run(&self.cx, actor, new).await? {
                     Outcome::Done { value, audit_event_id } => {
@@ -265,8 +285,12 @@ impl Shop {
                 let place = environments::Entity::find_by_id(wish.environment).one(db).await?;
                 let project = projects::Entity::find_by_id(place.unwrap().project_id).one(db);
                 let team_id = project.await?.unwrap().team_id;
-                let what =
-                    What::App { source: wish.source, settings: [].into(), auto_deploy: true };
+                let what = What::App {
+                    source: wish.source,
+                    settings: [].into(),
+                    dockerfile: None,
+                    auto_deploy: true,
+                };
                 let environment = FoundEnvironment {
                     name: "production".into(),
                     services: vec![FoundService::new("New", what)],
@@ -471,7 +495,7 @@ async fn no_way_gets_around_the_limits() {
 #[tokio::test]
 async fn no_way_out_of_the_bin_gets_around_the_limits() {
     each(
-        &[Way::App, Way::Pasted, Way::Compose, Way::Database, Way::Template],
+        &[Way::App, Way::Pasted, Way::Compose, Way::Database, Way::Template, Way::OwnTemplate],
         async |shop, way| {
             let id = made(shop.make(way, &shop.team.owner, shop.wish()).await).id;
             let back = match way {
@@ -485,7 +509,7 @@ async fn no_way_out_of_the_bin_gets_around_the_limits() {
                     shop.limit(Some(1), None).await;
                     shop.act(RestoreCompose { id }).await
                 }
-                Way::Template => {
+                Way::Template | Way::OwnTemplate => {
                     shop.act(DeleteTemplateService { id: id.clone() }).await.unwrap();
                     shop.limit(Some(1), None).await;
                     shop.act(RestoreTemplateService { id }).await
@@ -616,7 +640,9 @@ async fn no_way_reaches_another_team() {
         .unwrap();
         tx.commit().await.unwrap();
 
-        if [Way::App, Way::Pasted, Way::Compose, Way::Database, Way::Template].contains(&way) {
+        if [Way::App, Way::Pasted, Way::Compose, Way::Database, Way::Template, Way::OwnTemplate]
+            .contains(&way)
+        {
             let wish = Wish { server: "srv_theirs".into(), ..shop.wish() };
             refused(shop.make(way, &shop.team.owner, wish).await);
         }
@@ -679,8 +705,12 @@ async fn every_way_asks_for_the_right_to_use_a_connection() {
 /// Env vars have a permission of their own, so making a project is no way around it.
 #[tokio::test]
 async fn env_vars_of_a_new_project_need_their_own_right() {
-    each(&[Way::Compose, Way::Template], async |shop, way| {
+    each(&[Way::Compose, Way::Template, Way::OwnTemplate], async |shop, way| {
         shop.list_template().await;
+        let template = match way {
+            Way::OwnTemplate => shop.own_template().await,
+            _ => "blog".into(),
+        };
         let make = async |actor: Actor| {
             if way == Way::Compose {
                 let mut stack = Stack::new(FILE);
@@ -688,7 +718,7 @@ async fn env_vars_of_a_new_project_need_their_own_right() {
                 let new = CreateCompose::new(&shop.environment, "New", stack);
                 return run(&shop.cx, &actor, new).await.map(drop);
             }
-            let mut new = InstallTemplate::new(&shop.cx, "blog", &shop.environment, "New");
+            let mut new = InstallTemplate::new(&shop.cx, &template, &shop.environment, "New");
             new.variables.insert("KEY".into(), "hunter2".into());
             run(&shop.cx, &actor, new).await.map(drop)
         };

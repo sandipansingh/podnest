@@ -72,6 +72,73 @@ test('the password is changed', async ({ page, podnest }) => {
   await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
 })
 
+test('a team requires codes of everyone, and nobody is locked out', async ({
+  page,
+  podnest,
+  browser,
+}) => {
+  await setUp(page, podnest)
+  const { teams } = await (await page.request.get(`${podnest.url}/api/v1/me`)).json()
+  const team = `${podnest.url}/teams/${teams[0].id}`
+  const invite = await page.request.post(`${podnest.url}/api/v1/invites`, {
+    headers: { origin: podnest.url },
+    data: { team_id: teams[0].id, email: 'bob@example.com', role_id: 'role_admin' },
+  })
+  const link = (await invite.json()).url
+  const bob = await (await browser.newContext()).newPage()
+  await bob.goto(`${podnest.url}${link}`)
+  await bob.getByLabel('Your name').fill('Bob')
+  await bob.getByLabel('Password').fill('a long enough password')
+  await bob.getByRole('button', { name: 'Create account and join' }).click()
+  await expect(bob.getByRole('main').getByRole('table').getByRole('link')).toHaveCount(1)
+  const notice = region(bob, 'Two-factor codes needed')
+  await expect(notice).toHaveCount(0)
+
+  // The Owner needs codes first.
+  await page.goto(`${team}/settings`)
+  const rule = region(page, 'Two-factor codes for everyone')
+  await expect(rule.getByRole('button', { name: 'Require codes' })).toBeDisabled()
+  await rule.getByRole('link', { name: 'your own account' }).click()
+  const { key } = await switchOn(page)
+  await page.goto(`${team}/settings`)
+  await rule.getByRole('button', { name: 'Require codes' }).click()
+  const ask = page.getByRole('dialog')
+  await expect(ask).toContainText('These people have no codes.')
+  await expect(ask).toContainText('Bob')
+  await ask.getByRole('button', { name: 'Require codes from everyone' }).click()
+  // Everyone with codes signs in again, the Owner too, and comes back to the same page.
+  await signIn(page)
+  await page.getByLabel('Two-factor code').fill(codeOf(key, 1))
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(rule).toContainText('Still without codes: Bob')
+
+  // Bob is told why the team is gone, and gets it back.
+  await bob.goto(team)
+  await expect(notice).toContainText('requires two-factor codes')
+  await notice.getByRole('link', { name: 'Set up codes' }).click()
+  await switchOn(bob)
+  await expect(notice).toHaveCount(0)
+  await bob.goto(team)
+  await expect(bob.getByRole('link', { name: 'Members' })).toBeVisible()
+  await page.reload()
+  await expect(rule).not.toContainText('Bob')
+
+  // The last Owner switches theirs off, for a new phone, and is not locked out.
+  await page.goto(`${podnest.url}/account`)
+  await region(page, 'How you sign in').getByRole('button', { name: 'Switch off' }).click()
+  await expect(ask).toContainText('requires codes. You and your API keys cannot reach it')
+  await ask.getByRole('button', { name: 'Switch off codes' }).click()
+  await expect(region(page, 'Two-factor codes needed')).toBeVisible()
+  await signOut(page)
+  await signIn(page)
+  await region(page, 'Two-factor codes needed').getByRole('link').click()
+  await switchOn(page)
+  await page.goto(`${team}/settings`)
+  await rule.getByRole('button', { name: 'Stop requiring codes' }).click()
+  await ask.getByRole('button', { name: 'Stop requiring codes' }).click()
+  await expect(rule.getByRole('button', { name: 'Require codes' })).toBeEnabled()
+})
+
 test('two-factor codes are switched on, asked for, and switched off', async ({ page, podnest }) => {
   await account(page, podnest)
   const { key, recovery } = await switchOn(page)

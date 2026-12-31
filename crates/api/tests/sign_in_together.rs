@@ -6,9 +6,14 @@ mod common;
 #[allow(dead_code)]
 mod stand_in;
 
+use std::time::Duration;
+
 use argon2::{Argon2, PasswordHasher};
 use axum::{body::Body, http::Request};
 use common::{Reply, Web};
+use podnest_actions::{areas::two_factor::team::RequireTwoFactor, run};
+use podnest_api::guard;
+use podnest_core::Clock;
 use podnest_db::{
     Db,
     entities::{teams, users},
@@ -58,6 +63,22 @@ async fn scim(web: &Web, token: &str, line: &str, body: Value) -> Value {
     serde_json::from_str(&answer.text).unwrap()
 }
 
+fn code_of(secret: &str, now_ms: i64) -> String {
+    let secret = totp_rs::Secret::try_from_base32(secret).unwrap();
+    let totp = totp_rs::Builder::new().with_secret(secret).build_noncompliant();
+    totp.generate(now_ms as u64 / 1000).to_string()
+}
+
+/// Sets two-factor codes up, and gives their secret.
+async fn codes(web: &Web, session: &str) -> String {
+    let new = web.call(session, "POST /me/two-factor", Value::Null).await.is(200);
+    let secret = new["secret"].as_str().unwrap().to_owned();
+    let code = code_of(&secret, web.cx.clock.now_ms());
+    let confirm = json!({ "id": new["id"], "code": code });
+    web.call(session, "POST /me/two-factor/confirm", confirm).await.is(200);
+    secret
+}
+
 async fn only_company_login(db: &Db, team: &str, on: bool) {
     let tx = db.begin_write().await.unwrap();
     let row = teams::Entity::find_by_id(team).one(&*tx).await.unwrap().unwrap();
@@ -71,7 +92,7 @@ async fn only_company_login(db: &Db, team: &str, on: bool) {
 async fn every_sign_in_keeps_to_what_the_company_says() {
     both(|db| async move {
         let (web, team) = Web::with_team(db.clone()).await;
-        let owner = web.session(&team.owner).await;
+        let owner = web.fresh_session(&team.owner).await;
         let (company, gitlab) = (Oidc::start().await, Oidc::start().await);
         let secret = |url: &str, name: &str| {
             json!({ name: url, "client_id": "podnest", "client_secret": "hunter2" })
@@ -108,7 +129,6 @@ async fn every_sign_in_keeps_to_what_the_company_says() {
         assert_eq!(through(&web, &gitlab, &session, start, gitlab_path).await.location, "/");
         let done = sign_in(&web, &gitlab, gitlab_path).await;
         assert_eq!(done.location, "/", "{}", done.text);
-        let from_gitlab = cookies(&done);
         let tx = db.begin_write().await.unwrap();
         let row = users::Entity::find().filter(users::Column::Email.eq(EMAIL)).one(&*tx).await;
         let mut row = row.unwrap().unwrap().into_active_model();
@@ -126,7 +146,44 @@ async fn every_sign_in_keeps_to_what_the_company_says() {
         let refused = sign_in(&web, &gitlab, gitlab_path).await;
         assert_eq!(refused.location, "/sign-in?problem=company_login_needed");
         assert_eq!(sign_in(&web, &company, &company_path).await.location, "/");
+
+        // The team requires two-factor codes. Without them, the company login leads only to setting
+        // them up. With them, it asks for one.
+        let on = RequireTwoFactor { team_id: team.id.clone(), required: true };
+        codes(&web, &owner).await;
+        run(&web.cx, &team.owner, on.clone()).await.unwrap();
+        let owner = web.fresh_session(&team.owner).await;
+        let session = cookies(&sign_in(&web, &company, &company_path).await);
+        let read = format!("GET /teams/{}", team.id);
+        web.call(&session, &read, Value::Null).await.fails(404, "not_found");
+        let secret = codes(&web, &session).await;
+        web.call(&session, &read, Value::Null).await.is(200);
+        let done = sign_in(&web, &company, &company_path).await;
+        let ticket = done.location.strip_prefix("/sign-in#ticket=").expect(&done.location);
+        assert!(!done.cookies.iter().any(|cookie| cookie.contains(guard::SESSION_COOKIE)));
+        let code = |ticket: &str, code: &str| json!({ "ticket": ticket, "code": code });
+        let wrong = web.call("", "POST /sign-in/two-factor", code(ticket, "000000")).await;
+        wrong.fails(401, "signed_out");
+        team.clock.advance(Duration::from_secs(60));
+        let right = code(ticket, &code_of(&secret, team.clock.now_ms()));
+        let done = web.call("", "POST /sign-in/two-factor", right).await;
+        assert_eq!(done.status, 200, "{}", done.text);
+        web.call(&cookies(&done), &read, Value::Null).await.is(200);
+        // The other ways are still refused, also with a right code.
+        team.clock.advance(Duration::from_secs(60));
+        let first = web.call("", "POST /sign-in", password.clone()).await.is(202);
+        let right = code(first["ticket"].as_str().unwrap(), &code_of(&secret, team.clock.now_ms()));
+        let refused = web.call("", "POST /sign-in/two-factor", right).await;
+        refused.fails(403, "company_login_needed");
+        // Without the rule, the company login decides alone, as before.
+        run(&web.cx, &team.owner, RequireTwoFactor { required: false, ..on }).await.unwrap();
+        let done = sign_in(&web, &company, &company_path).await;
+        assert_eq!(done.location, "/", "{}", done.text);
+        let session = cookies(&done);
+        web.call(&session, "DELETE /me/two-factor", Value::Null).await.is(200);
         only_company_login(&db, &team.id, false).await;
+
+        let from_gitlab = cookies(&sign_in(&web, &gitlab, gitlab_path).await);
 
         // The company switches them off. No way in leads to the team any more.
         let list = format!("GET /projects?team_id={}", team.id);

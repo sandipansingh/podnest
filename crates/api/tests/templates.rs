@@ -192,3 +192,83 @@ async fn a_template_is_installed_and_updated() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_team_keeps_templates_of_its_own() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let admin = web.session(&team.admin).await;
+        let member = web.session(&team.member).await;
+        let stranger = web.session(&Team::add(&web.cx, "other").await.owner).await;
+        let content = json!({
+            "name": "Our app",
+            "compose": "services:\n  app:\n    image: app:1\n    ports: ['80']\n    environment: { MAIL: '${MAIL}', LICENSE_KEY: '${LICENSE_KEY}' }\n",
+            "variables": [
+                { "name": "MAIL", "from": "person", "required": true },
+                { "name": "LICENSE_KEY", "from": "person" },
+            ],
+        });
+        let new = json!({ "team_id": team.id, "content": content });
+        web.call(&member, "POST /team-templates", new.clone()).await.fails(403, "forbidden");
+        web.call(&stranger, "POST /team-templates", new.clone()).await.fails(404, "not_found");
+        let mut wrong = new.clone();
+        wrong["content"]["compose"] =
+            json!("services: { app: { image: a, environment: { DB_PASSWORD: hunter2 } } }");
+        let message = web.call(&admin, "POST /team-templates", wrong).await.fails(400, "invalid");
+        assert!(message.contains("DB_PASSWORD") && !message.contains("hunter2"), "{message}");
+        let made = web.call(&admin, "POST /team-templates", new).await.is(200);
+        let id = made["id"].as_str().unwrap();
+
+        let all = web.call(&member, "GET /team-templates", Value::Null).await.is(200);
+        assert_eq!((&all["items"][0]["name"], &all["items"][0]["version"]), (&json!("Our app"), &json!("1")));
+        let all = web.call(&stranger, "GET /team-templates", Value::Null).await.is(200);
+        assert_eq!(all["items"], json!([]));
+        // It is not in the list that everyone sees.
+        let list = web.call(&member, "GET /templates", Value::Null).await.is(200);
+        assert_eq!(list["items"], json!([]));
+        let one = format!("GET /team-templates/{id}");
+        let read = web.call(&member, &one, Value::Null).await.is(200);
+        assert_eq!(read["content"]["web"][0]["service"], "app");
+        let shown = web.call(&member, &format!("GET /templates/{id}"), Value::Null).await.is(200);
+        assert_eq!((&shown["team_id"], &shown["source"]), (&json!(team.id), &json!("")));
+        assert_eq!(shown["variables"][1]["secret"], true);
+
+        // What a stranger hears is the same as for one that does not exist.
+        for (line, body) in [
+            ("GET /team-templates/ID", Value::Null),
+            ("GET /templates/ID", Value::Null),
+            ("PUT /team-templates/ID", content.clone()),
+            ("DELETE /team-templates/ID", Value::Null),
+        ] {
+            let real = web.call(&stranger, &line.replace("ID", id), body.clone()).await;
+            let none = web.call(&stranger, &line.replace("ID", "otpl_none"), body).await;
+            assert_eq!((real.status, &real.text), (none.status, &none.text), "{line}");
+            assert_eq!(real.status, 404);
+        }
+
+        let project = web.new_project(&admin, &team, "Shop").await;
+        let line = format!("GET /environments?project_id={project}");
+        let place = web.call(&admin, &line, Value::Null).await.is(200);
+        let install = json!({
+            "environment_id": place["items"][0]["id"], "name": "One",
+            "variables": { "MAIL": "me@example.com" },
+        });
+        let line = format!("POST /templates/{id}/install");
+        web.call(&member, &line, install.clone()).await.fails(403, "forbidden");
+        let service = web.call(&admin, &line, install).await.is(200);
+        let line = format!("GET /services/{}", service["id"].as_str().unwrap());
+        let service = web.call(&member, &line, Value::Null).await.is(200);
+        assert_eq!(service["settings"]["template"], id);
+        assert_eq!(service["url"], "https://one.apps.example.com");
+
+        let mut next = content;
+        next["name"] = json!("Our new app");
+        let line = format!("PUT /team-templates/{id}");
+        web.call(&member, &line, next.clone()).await.fails(403, "forbidden");
+        web.call(&admin, &line, next).await.is(200);
+        assert_eq!(web.call(&member, &one, Value::Null).await.is(200)["version"], "2");
+        web.call(&admin, &format!("DELETE /team-templates/{id}"), Value::Null).await.is(200);
+        web.call(&admin, &one, Value::Null).await.fails(404, "not_found");
+    })
+    .await;
+}
