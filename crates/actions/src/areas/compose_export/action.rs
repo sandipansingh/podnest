@@ -93,7 +93,8 @@ impl Action for ExportProject {
             needed.extend(["env_vars.update", "databases.update"]);
         }
         let project = find(&**tx, &self.id).await?;
-        // The project itself counts too, because its own env vars are in the files.
+        // The project itself counts too, because its own env vars are in the files. Those of the
+        // team are as well, but only the ones that its services get and could print anyway.
         let mut targets = vec![self.target(tx).await?];
         for place in places(&**tx, &project).await? {
             targets.push(place.target("environment", &place.environment.id));

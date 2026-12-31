@@ -13,6 +13,8 @@ mod docker_tests;
 mod known;
 mod stacks;
 #[cfg(test)]
+mod stacks_tests;
+#[cfg(test)]
 mod tests;
 mod yaml;
 
@@ -164,6 +166,8 @@ struct Writer<'a> {
     networks: Vec<(String, Yaml)>,
     /// Files with a value from `.env` in them, or that are programs.
     configs: BTreeMap<String, Yaml>,
+    /// The names in `configs`, by the path of the file.
+    config_names: BTreeMap<String, String>,
     /// Files next to the Compose file.
     files: Files,
     env_example: String,
@@ -189,6 +193,7 @@ impl<'a> Writer<'a> {
             volumes: Vec::new(),
             networks: Vec::new(),
             configs: BTreeMap::new(),
+            config_names: BTreeMap::new(),
             files: Files::new(),
             env: String::new(),
             including: Including::default(),

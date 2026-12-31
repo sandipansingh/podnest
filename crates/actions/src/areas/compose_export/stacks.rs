@@ -86,7 +86,7 @@ impl Writer<'_> {
         for volume in &stack.project.volumes {
             self.volumes.push((stack.named(volume), Yaml::Map(Vec::new())));
         }
-        self.networks.push((service.slug.clone(), Yaml::Map(Vec::new())));
+        self.networks.push((stack.network(), Yaml::Map(Vec::new())));
         for (name, one) in &stack.project.services {
             let entries = self.part(&stack, name, one);
             self.services.push((stack.named(name), Yaml::Map(entries)));
@@ -354,14 +354,25 @@ impl Writer<'_> {
                 .iter()
                 .filter_map(|(file, text)| Some((file, below(file)?, text)))
                 .collect();
-            let simple = |text: &&Option<String>| {
-                text.as_ref().is_some_and(|text| !text.contains(MARK[0]) && !text.starts_with("#!"))
+            // What a person has to add, so that no secret is in the export without being asked for.
+            // A file has no place to ask for only a part of it.
+            let is_left_out = |file: &str, text: &Option<String>| {
+                let is_secret = |text: &String| self.known.is_in(&without_marks(text));
+                is_env_file(file) && !self.including.secrets || text.as_ref().is_none_or(is_secret)
             };
-            let folder = format!("./{}/{path}", stack.service.slug);
-            if found.iter().all(|(_, _, text)| simple(text)) {
+            // Only the Compose file can take a value from `.env`, or make a file a program.
+            let is_config = |text: &str| text.contains(MARK[0]) || text.starts_with("#!");
+            let found: Vec<_> = found
+                .into_iter()
+                .map(|(file, rest, text)| {
+                    (file, rest, text.as_ref().filter(|_| !is_left_out(file, text)))
+                })
+                .collect();
+            let whole = !found.iter().any(|(_, _, text)| text.is_some_and(|text| is_config(text)));
+            if whole {
+                let folder = format!("./{}/{path}", stack.service.slug);
                 mounts.push(format!("{}:{target}{end}", plain(folder.trim_end_matches('/'))));
             }
-            let whole = found.iter().all(|(_, _, text)| simple(text));
             for (file, rest, text) in found {
                 let target = if rest.is_empty() {
                     target.clone()
@@ -369,29 +380,22 @@ impl Writer<'_> {
                     format!("{}/{}", target.trim_end_matches('/'), plain(&rest))
                 };
                 let own = format!("{}/{file}", stack.service.slug);
-                let Some(text) = text.as_ref().filter(|text| {
-                    // A file has no place to ask for only a part of it.
-                    !self.known.is_in(&without_marks(text))
-                }) else {
+                if !whole && text.is_none_or(|text| !is_config(text)) {
+                    mounts.push(format!("./{}:{target}{end}", plain(&own)));
+                }
+                let Some(text) = text else {
                     let _ = writeln!(
                         self.about,
                         "  - Put its file `{file}` at `{own}` yourself. It is not text, or it has \
-                         a secret in it"
+                         secrets in it"
                     );
-                    if !whole {
-                        mounts.push(format!("./{}:{target}{end}", plain(&own)));
-                    }
                     continue;
                 };
-                if simple(&&Some(text.clone())) {
-                    self.files.insert(own.clone(), text.clone());
-                    if !whole {
-                        mounts.push(format!("./{}:{target}{end}", plain(&own)));
-                    }
+                if !is_config(text) {
+                    self.files.insert(own, text.clone());
                     continue;
                 }
-                // Only the Compose file can take a value from `.env`, or make a file a program.
-                let config = own.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+                let config = self.config_name(own);
                 let content = Yaml::text(self.fill(stack, file, text));
                 let content = Yaml::Map(vec![("content".to_owned(), content)]);
                 self.configs.insert(config.clone(), content);
@@ -417,6 +421,22 @@ impl Writer<'_> {
         } else if service.read_only {
             out.plain("read_only", "true");
         }
+    }
+
+    /// A name for a file in the Compose file, which has fewer letters to choose from.
+    fn config_name(&mut self, path: String) -> String {
+        if let Some(name) = self.config_names.get(&path) {
+            return name.clone();
+        }
+        let wanted = path.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        let mut name = wanted.clone();
+        let mut number = 2;
+        while self.config_names.values().any(|other| *other == name) {
+            name = format!("{wanted}-{number}");
+            number += 1;
+        }
+        self.config_names.insert(path, name.clone());
+        name
     }
 
     fn ports(&mut self, stack: &Stack, name: &str, service: &Service, out: &mut Entries) {
@@ -468,7 +488,7 @@ impl Writer<'_> {
         let slug = first.then(|| ("aliases".to_owned(), Yaml::texts([stack.service.slug.clone()])));
         vec![
             ("default".to_owned(), Yaml::Map(slug.into_iter().collect())),
-            (stack.service.slug.clone(), Yaml::Map(own)),
+            (stack.network(), Yaml::Map(own)),
         ]
     }
 }
@@ -477,6 +497,11 @@ impl Stack<'_> {
     /// No slug has two dashes, so this cannot be the name of an app.
     fn named(&self, name: &str) -> String {
         format!("{}--{name}", self.service.slug)
+    }
+
+    /// The network of only this project. It cannot be `default`, which is the one of all.
+    fn network(&self) -> String {
+        format!("{}--network", self.service.slug)
     }
 
     /// The text with the values in it. Never print it.
@@ -527,7 +552,13 @@ fn read(
         });
         let env_files = service.env_files.iter().map(|file| file.path.clone());
         let links = service.links.iter().map(|(_, name)| name.clone());
-        paths.chain(env_files).chain(links).chain(service.names.clone()).collect::<Vec<_>>()
+        let vars = service.env.keys().chain(service.sysctls.keys()).cloned();
+        paths
+            .chain(vars)
+            .chain(env_files)
+            .chain(links)
+            .chain(service.names.clone())
+            .collect::<Vec<_>>()
     };
     let odd = project.services.values().flat_map(looked_up).any(|name| name.contains(MARK[0]));
     (!odd).then_some((project, files))
@@ -595,15 +626,42 @@ fn is_a_number(value: &str) -> bool {
         || ["true", "false", "yes", "no", "on", "off"].contains(&word.as_str())
 }
 
-/// Whether a fixed value looks like a password that somebody typed into the file.
+/// Whether a person may have typed a password into this value of the file. What comes from an env
+/// var does not count, because that is asked for anyway.
 fn may_be_secret(name: &str, text: &str) -> bool {
-    if text.contains(MARK[0]) || text.is_empty() || is_a_number(text) {
+    let typed = without_marks(text);
+    let typed = typed.trim();
+    if !typed.contains(char::is_alphanumeric) || is_a_number(typed) {
         return false;
     }
     let name = name.to_ascii_uppercase();
-    let is_path = text.starts_with('/') || name.ends_with("_FILE");
-    !is_path && SECRET_NAMES.iter().any(|word| name.contains(word))
-        || url::Url::parse(text).is_ok_and(|url| url.password().is_some())
+    let is_path = typed.starts_with('/') || name.ends_with("_FILE");
+    !is_path && is_secret_name(&name) || has_password(text)
+}
+
+fn is_secret_name(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    SECRET_NAMES.iter().any(|word| name.contains(word))
+}
+
+/// Whether an address such as `postgres://app:typed@db`, or a list such as `Server=db;Pwd=typed`,
+/// has a password that does not come from an env var.
+fn has_password(text: &str) -> bool {
+    let is_typed = |text: &str| without_marks(text).contains(|c: char| !c.is_whitespace());
+    let in_address = text.split("://").skip(1).any(|rest| {
+        let user = rest.rsplit_once('@').map(|(user, _)| user);
+        user.and_then(|user| user.split_once(':')).is_some_and(|(_, password)| is_typed(password))
+    });
+    let in_list = text.split([';', '&', '?', ',', ' ']).any(|part| {
+        part.split_once('=').is_some_and(|(name, value)| is_secret_name(name) && is_typed(value))
+    });
+    in_address || in_list
+}
+
+/// Such as `.env`, `.env.local` or `web.env`.
+fn is_env_file(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    name.starts_with(".env") || name.ends_with(".env")
 }
 
 /// The settings of a service, without empty ones.
@@ -646,6 +704,10 @@ mod tests {
             ("jwt_secret", "abc"),
             ("API_KEY", "x-1"),
             ("DATABASE_URL", "postgres://app:hunter2@db/app"),
+            ("DATABASE_URL", "postgres://\u{e000}1\u{e001}:hunter2@\u{e000}2\u{e001}:5432/app"),
+            ("DATABASE_URL", "postgres://a:\u{e000}1\u{e001}x@db/app"),
+            ("DB_PASSWORD", "typed-\u{e000}1\u{e001}"),
+            ("DATABASE", "Server=db;Password=hunter2;User=app"),
         ] {
             assert!(may_be_secret(name, value), "{name}");
         }
@@ -657,6 +719,8 @@ mod tests {
             ("DATABASE_URL", "postgres://db/app"),
             ("SECRET", "\u{e000}1\u{e001}"),
             ("TITLE", "My shop"),
+            ("DATABASE_URL", "postgres://app:\u{e000}1\u{e001}@db:5432/app"),
+            ("DATABASE", "Server=db;Password=\u{e000}1\u{e001};User=app"),
         ] {
             assert!(!may_be_secret(name, value), "{name}");
         }
