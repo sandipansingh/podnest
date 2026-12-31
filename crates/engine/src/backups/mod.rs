@@ -67,13 +67,13 @@ inventory::submit! {
             let before = job.payload["before_id"].as_str();
             let again = job.tries > 1;
             let backups = Backups::new(&engine);
-            if job.payload[recover::AFTER_LOSS] == true {
-                backups.make_empty(backup_id(&job)?).await?;
-            }
             let into = job.payload["into"].as_str();
+            if job.payload[recover::AFTER_LOSS] == true {
+                backups.make_empty(backup_id(&job)?, into).await?;
+            }
             backups.restore(backup_id(&job)?, before, into, again, &stop).await?;
             if job.payload[recover::AFTER_LOSS] == true && job.payload[recover::RUNS] == true {
-                backups.let_run(backup_id(&job)?).await?;
+                backups.let_run(backup_id(&job)?, into).await?;
             }
             Ok(())
         }),
@@ -156,14 +156,22 @@ impl<'a> Backups<'a> {
     }
 
     /// The empty database that a backup is loaded into, on a server that has nothing yet.
-    async fn make_empty(&self, backup_id: &str) -> Result<()> {
-        let row = self.find(backup_id).await?;
-        let id = row.service_id.ok_or_else(|| Error::not_found("service"))?;
+    async fn make_empty(&self, backup_id: &str, into: Option<&str>) -> Result<()> {
+        let id = self.goes_to(backup_id, into).await?;
         if project::has_files(&self.service(&id).await?) {
             // Its volumes are made when they are filled.
             return Ok(());
         }
         self.databases(&id).await?.0.apply(&id).await
+    }
+
+    /// The service that a restore is for.
+    async fn goes_to(&self, backup_id: &str, into: Option<&str>) -> Result<String> {
+        let own = match into {
+            Some(id) => Some(id.to_owned()),
+            None => self.find(backup_id).await?.service_id,
+        };
+        own.ok_or_else(|| Error::not_found("service"))
     }
 
     async fn find(&self, id: &str) -> Result<backups::Model> {

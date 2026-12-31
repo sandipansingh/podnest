@@ -33,7 +33,7 @@ use crate::{
 
 pub use make::{CreateBackup, DeleteBackup};
 pub use plans::{ChangePlan, CreatePlan, DeletePlan, PlanEdit, PutBackPlan, expiry};
-pub use recovery::{Recovery, RecoveryFileMade, recovery};
+pub use recovery::{Recovery, RecoveryFileMade, held_data, hold_data, recovery};
 pub use restore::RestoreData;
 pub use schedule::Schedule;
 pub use stores::{
@@ -380,5 +380,5 @@ pub async fn service_removed(cx: &Cx, tx: &WriteTx, service_ids: &[String]) -> R
             .exec(&**tx)
             .await?;
     }
-    Ok(())
+    recovery::forget_data(tx, service_ids).await
 }

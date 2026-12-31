@@ -242,7 +242,7 @@ async fn podnest_itself_is_backed_up_like_a_database() {
         let plan = json!({ "service_id": "podnest", "store_id": store, "schedule": "0 3 * * *" });
         web.call(&owner, "POST /backup-plans", plan).await.is(200);
         let state = web.call(&owner, "GET /backup-recovery", Value::Null).await.is(200);
-        assert_eq!(state["state"], "no_file");
+        assert_eq!(state["state"], "no_backup", "a plan alone brings nothing back");
         let backup = json!({ "service_id": "podnest", "store_id": store });
         let backup = web.call(&owner, "POST /backups", backup).await.is(200);
         let one = format!("GET /backups/{}", backup["id"].as_str().unwrap());

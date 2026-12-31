@@ -222,8 +222,8 @@ impl Backups<'_> {
     }
 
     /// After a lost server: the files are back, so what `recover` had stopped may run.
-    pub(super) async fn let_run(&self, backup_id: &str) -> Result<()> {
-        let id = self.find(backup_id).await?.service_id.unwrap_or_default();
+    pub(super) async fn let_run(&self, backup_id: &str, into: Option<&str>) -> Result<()> {
+        let id = self.goes_to(backup_id, into).await?;
         let service = self.service(&id).await?;
         let tx = self.engine.cx.db.begin_write().await?;
         set_stopped(service, false).update(&*tx).await?;
