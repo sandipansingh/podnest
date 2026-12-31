@@ -884,6 +884,54 @@ mod tests {
     }
 
     #[test]
+    fn a_named_repository_is_told_apart_from_others() {
+        let own = parse("https://x:token@git.acme.test/team/lib.git");
+        for same in [
+            "https://git.acme.test/team/lib",
+            "https://ada@GIT.acme.test:443/Team/lib.git/",
+            "ssh://git@git.acme.test:2222/team/lib.git",
+            "git@git.acme.test:team/lib.git",
+        ] {
+            assert!(own.is_at(same), "{same}");
+        }
+        for other in [
+            "",
+            "https://git.acme.test",
+            "https://git.acme.test/team/lib-secret",
+            "https://git.acme.test/team/lib/secret",
+            "https://git.acme.test/other/team/lib",
+            "https://git.acme.test/team/lib.git/../secret",
+            "https://git.acme.test/team/secret?/team/lib",
+            "https://git.acme.test/team/secret#/team/lib",
+            "https://git.acme.test:8443/team/lib",
+            "http://git.acme.test/team/lib",
+            "https://git.acme.test.evil.test/team/lib",
+            "https://git.acme.test@evil.test/team/lib",
+            "https://evil.test/team/lib",
+            "https://evil.test\\@git.acme.test/team/lib",
+            "git@evil.test:team/lib",
+            "git.acme.test/team/lib",
+            "file:///team/lib",
+            "ext::sh -c x",
+        ] {
+            assert!(!own.is_at(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_submodule_goes_only_into_its_own_empty_folder() {
+        let (code, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = code.path();
+        std::fs::create_dir_all(root.join("libs/a")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.join("away")).unwrap();
+        std::os::unix::fs::symlink(root.join("libs"), root.join("near")).unwrap();
+        assert!(empty_folder(root, "libs/a").is_ok());
+        for path in ["libs", "away", "near", "near/a", "../x", "libs/b"] {
+            assert!(empty_folder(root, path).is_err(), "{path}");
+        }
+    }
+
+    #[test]
     fn only_plain_files_come_out_of_a_build() {
         let mut tar = tar::Builder::new(vec![]);
         for (kind, name, size) in [

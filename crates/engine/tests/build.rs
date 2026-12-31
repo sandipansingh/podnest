@@ -1350,7 +1350,7 @@ impl GitServer {
         }
         fs::write(self.work.join(".gitmodules"), text).unwrap();
         git_in(&self.work, &["add", ".gitmodules"]);
-        git_in(&self.work, &["commit", "-q", "-m", "submodules"]);
+        git_in(&self.work, &["commit", "-q", "--allow-empty", "-m", "submodules"]);
         let to = format!("../{to}.git");
         git_in(&self.work, &["push", "-q", "-f", &to, "HEAD:refs/heads/submodules"]);
         git_in(&self.work, &["rev-parse", "HEAD"])
@@ -1697,7 +1697,8 @@ fn a_private_submodule_that_nobody_named_never_gets_the_sign_in() {
         );
         server.with_submodules("repo", &[("x", "../lib.git", first)]);
         fs::write(server.work.join(".gitmodules"), double).unwrap();
-        git_in(&server.work, &["commit", "-qam", "two names"]);
+        git_in(&server.work, &["add", ".gitmodules"]);
+        git_in(&server.work, &["commit", "-qm", "two names"]);
         git_in(&server.work, &["push", "-qf", "../repo.git", "HEAD:refs/heads/submodules"]);
         let commit = git_in(&server.work, &["rev-parse", "HEAD"]);
         let (dir, named) = (tempfile::tempdir().unwrap(), [server.url_of("lib", TOKEN)]);

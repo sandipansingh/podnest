@@ -349,6 +349,12 @@ fn a_private_submodule_that_a_person_named_is_deployed() {
             assert_eq!(deploy.state, DeployState::Ready, "{provider}: {:?}", deploy.reason);
             assert!(log.contains("private submodules") && !log.contains(TOKEN), "{log}");
             shop.shows("/p/", "from the submodule").await;
+
+            // Taking the name back counts from the next deploy on.
+            shop.app.set("submodules", json!([])).await;
+            shop.app.set("build_on", json!("server")).await;
+            let deploy = deploy_with(&shop, &commit, &format!("{url}.git")).await;
+            assert_eq!(deploy.state, DeployState::Failed, "{provider}");
         }
     });
 }
