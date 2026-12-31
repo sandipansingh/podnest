@@ -1,5 +1,7 @@
 //! Services: apps, databases, Compose stacks and one-click services, with their settings.
 
+mod logs;
+
 use std::collections::BTreeMap;
 
 use axum::{
@@ -10,13 +12,14 @@ use axum::{
 use podnest_actions::{
     Ref, Target,
     areas::{
+        compose::{RestartCompose, StackSettings, StartCompose, StopCompose},
         databases::{DeleteDatabase, RestartDatabase, StartDatabase, StopDatabase},
         deploys::scopes,
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar, open},
         services::{AppSettings, ChangeService, CreateService, DeleteService, Found, SourceSpec},
     },
 };
-use podnest_core::{Error, LogLine, Secret, created_at_ms};
+use podnest_core::{Error, Secret, created_at_ms};
 use podnest_db::{
     entities::{env_vars, services},
     kinds::{ScopeType, ServiceKind, VolumeKind},
@@ -46,7 +49,8 @@ pub struct Service {
     pub slug: String,
     /// The address that always shows the live deploy
     pub url: Option<String>,
-    /// For an app: `AppSettings`, with the defaults filled in.
+    /// For an app: `AppSettings`, with the defaults filled in. For a Compose project: `web`,
+    /// `path`, `open_ports`, `server_folders`, `memory_mb` and `timeout_seconds`.
     pub settings: Value,
     pub source: Option<SourceSpec>,
     pub live_deploy_id: Option<String>,
@@ -255,6 +259,7 @@ pub fn routes() -> Routes {
     Routes::new()
         .read(routes!(list))
         .read(routes!(read))
+        .read(routes!(logs::logs))
         .change::<CreateService>(routes!(create))
         .change::<ChangeService>(routes!(change))
         .change::<DeleteService>(routes!(delete))
@@ -263,7 +268,6 @@ pub fn routes() -> Routes {
         .change::<StartDatabase>(routes!(start))
         .planned([
             later::change::<MoveService, Id>(Method::POST, &at("/move"), "Move to another server"),
-            later::live::<LogLine>(&at("/logs"), "Log lines as they come"),
             later::list::<Usage>(&at("/usage"), "Memory, CPU, disk and network over time"),
             later::read::<serde_json::Value>(&at("/terminal"), "A terminal, as a WebSocket"),
         ])
@@ -294,13 +298,17 @@ impl Service {
         let Found { service, place } = found;
         let settings = match service.kind {
             ServiceKind::App => AppSettings::read(&service.settings.0).map(|all| json!(all)),
-            _ => Ok(service.settings.0.clone()),
+            // Without the sealed file.
+            ServiceKind::Compose | ServiceKind::Template => {
+                StackSettings::read(&service.settings.0).map(|all| all.shown())
+            }
+            ServiceKind::Database => Ok(service.settings.0.clone()),
         };
         let domain = state.config.apps_domain.as_ref();
         Self {
             created_at: created_at_ms(&service.id).unwrap_or_default(),
             url: domain
-                .filter(|_| service.kind == ServiceKind::App)
+                .filter(|_| service.kind != ServiceKind::Database)
                 .map(|domain| format!("https://{}.{domain}", service.slug)),
             id: service.id,
             environment_id: service.environment_id,
@@ -309,7 +317,7 @@ impl Service {
             kind: service.kind,
             name: service.name,
             slug: service.slug,
-            settings: settings.unwrap_or(service.settings.0),
+            settings: settings.unwrap_or_default(),
             source,
             live_deploy_id: service.live_deploy_id,
             auto_deploy_paused_at: service.auto_deploy_paused_at,
@@ -435,7 +443,14 @@ async fn delete(
     caller.change(&state, plan, DeleteService { id }).await
 }
 
-/// Restart without a deploy. Only databases for now
+/// Whether it is a Compose project or a one-click service. The action checks who may change it.
+async fn is_stack(state: &AppState, id: &str) -> podnest_core::Result<bool> {
+    let service = services::Entity::find_by_id(id).one(state.cx.db.read()).await?;
+    let kind = service.map(|service| service.kind);
+    Ok(matches!(kind, Some(ServiceKind::Compose | ServiceKind::Template)))
+}
+
+/// Restart without a deploy. Not for apps yet
 #[utoipa::path(post, path = "/services/{id}/restart", operation_id = "restart_service",
     params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
 async fn restart(
@@ -444,13 +459,16 @@ async fn restart(
     Path(id): Path<String>,
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    if databases::find(&state, &caller, &id).await?.is_none() {
-        return Err(Error::NotBuiltYet.into());
+    if databases::find(&state, &caller, &id).await?.is_some() {
+        return caller.change(&state, plan, RestartDatabase { id }).await;
     }
-    caller.change(&state, plan, RestartDatabase { id }).await
+    if is_stack(&state, &id).await? {
+        return caller.change(&state, plan, RestartCompose { id }).await;
+    }
+    Err(Error::NotBuiltYet.into())
 }
 
-/// Stop. Only databases for now
+/// Stop. Not for apps yet
 #[utoipa::path(post, path = "/services/{id}/stop", operation_id = "stop_service",
     params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
 async fn stop(
@@ -459,13 +477,16 @@ async fn stop(
     Path(id): Path<String>,
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    if databases::find(&state, &caller, &id).await?.is_none() {
-        return Err(Error::NotBuiltYet.into());
+    if databases::find(&state, &caller, &id).await?.is_some() {
+        return caller.change(&state, plan, StopDatabase { id }).await;
     }
-    caller.change(&state, plan, StopDatabase { id }).await
+    if is_stack(&state, &id).await? {
+        return caller.change(&state, plan, StopCompose { id }).await;
+    }
+    Err(Error::NotBuiltYet.into())
 }
 
-/// Start again. Only databases for now
+/// Start again. Not for apps yet
 #[utoipa::path(post, path = "/services/{id}/start", operation_id = "start_service",
     params(("id" = String, Path)), responses((status = 200, body = Changed<Id>)))]
 async fn start(
@@ -474,10 +495,13 @@ async fn start(
     Path(id): Path<String>,
     Query(plan): Query<PlanOnly>,
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
-    if databases::find(&state, &caller, &id).await?.is_none() {
-        return Err(Error::NotBuiltYet.into());
+    if databases::find(&state, &caller, &id).await?.is_some() {
+        return caller.change(&state, plan, StartDatabase { id }).await;
     }
-    caller.change(&state, plan, StartDatabase { id }).await
+    if is_stack(&state, &id).await? {
+        return caller.change(&state, plan, StartCompose { id }).await;
+    }
+    Err(Error::NotBuiltYet.into())
 }
 
 impl EnvVar {

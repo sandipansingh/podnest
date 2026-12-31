@@ -1,12 +1,7 @@
-use podnest_actions::{
-    Cx, LOCAL_SERVER, Outcome,
-    areas::tunnel::{self, Login, SwitchTunnelOff, SwitchTunnelOn},
-    preview, run,
-    testing::Team,
-    undo,
-};
+use super::{Login, OpenWhenAway, SwitchTunnelOff, SwitchTunnelOn, opens_when_away};
+use crate::{Cx, LOCAL_SERVER, Outcome, preview, run, testing::Team, undo};
 use podnest_db::{
-    entities::{audit_events, settings, undo_steps},
+    entities::{audit_events, jobs, settings, undo_steps},
     sea_orm::EntityTrait,
     testing::both,
 };
@@ -35,7 +30,7 @@ fn event<T>(outcome: Outcome<T>) -> String {
 
 /// The secret the engine would use, or nothing if the tunnel should be off.
 async fn wanted(cx: &Cx) -> Option<String> {
-    let login = tunnel::wanted(cx).await.unwrap()?;
+    let login = super::wanted(cx).await.unwrap()?;
     Some(match login {
         Login::Account { api_token } => api_token.expose().to_owned(),
         Login::Tunnel { token } => token.expose().to_owned(),
@@ -56,6 +51,22 @@ async fn the_tunnel_is_switched_on_changed_and_off() {
         assert_eq!(wanted(&cx).await, None);
         let error = run(&cx, &team.owner, off()).await.unwrap_err();
         assert_eq!(error.code(), "conflict");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn engine_gets_to_know_each_switch_at_once() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        run(&cx, &team.owner, on(account("hunter2"))).await.unwrap();
+        run(&cx, &team.owner, off()).await.unwrap();
+        let jobs = jobs::Entity::find().all(cx.db.read()).await.unwrap();
+        assert_eq!(jobs.len(), 2);
+        for job in jobs {
+            assert_eq!(job.payload.0, serde_json::json!({ "handler": "tunnel" }));
+            assert_eq!((&*job.server_id, job.group_key.as_deref()), (LOCAL_SERVER, Some("tunnel")));
+        }
     })
     .await;
 }
@@ -109,6 +120,27 @@ async fn only_the_owner_of_the_install_may_switch_it() {
         run(&cx, &team.owner, on(account("hunter2"))).await.unwrap();
         assert_eq!(run(&cx, &other.owner, off()).await.unwrap_err().code(), "not_found");
         assert!(wanted(&cx).await.is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn direct_visits_are_forbidden_until_the_owner_allows_them() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        let allow = |allowed| OpenWhenAway { server_id: LOCAL_SERVER.into(), allowed };
+        assert!(!opens_when_away(cx.db.read()).await.unwrap());
+        // Switching the tunnel leaves the choice alone.
+        run(&cx, &team.owner, on(account("one"))).await.unwrap();
+        assert!(!opens_when_away(cx.db.read()).await.unwrap());
+        let error = run(&cx, &team.admin, allow(true)).await.unwrap_err();
+        assert_eq!(error.code(), "forbidden");
+
+        let allowed = event(run(&cx, &team.owner, allow(true)).await.unwrap());
+        assert!(opens_when_away(cx.db.read()).await.unwrap());
+        assert_eq!(jobs::Entity::find().all(cx.db.read()).await.unwrap().len(), 2);
+        undo(&cx, &team.owner, &allowed).await.unwrap();
+        assert!(!opens_when_away(cx.db.read()).await.unwrap());
     })
     .await;
 }

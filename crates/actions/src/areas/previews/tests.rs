@@ -1,0 +1,538 @@
+use podnest_core::Secret;
+use podnest_db::sea_orm::ActiveValue::Set;
+use podnest_db::{
+    entities::{deploys, env_vars, environments, jobs, services, settings},
+    kinds::{ConnectionKind, DeployState, JobState, ScopeType, ServiceKind, SourceKind},
+    queue::JobKind,
+    testing::both,
+};
+use serde_json::json;
+
+use super::*;
+use crate::{
+    Action, ActorKind, Outcome,
+    areas::{
+        deploys::{CreateDeploy, open_env},
+        env_vars::CreateEnvVar,
+        gate,
+        projects::CreateProject,
+        services::{ChangeService, CreateService, DeleteService, SourceSpec},
+    },
+    preview,
+    testing::Team,
+};
+
+const ONE: &str = "1111111111111111111111111111111111111111";
+const TWO: &str = "2222222222222222222222222222222222222222";
+
+struct Shop {
+    cx: Cx,
+    team: Team,
+    connection: connections::Model,
+    project: String,
+    app: String,
+}
+
+impl Shop {
+    async fn new(db: podnest_db::Db) -> Self {
+        Self::at(db, "gitea").await
+    }
+
+    /// An app with previews switched on, from a host of this kind.
+    async fn at(db: podnest_db::Db, provider: &str) -> Self {
+        let (cx, team) = Team::new(db).await;
+        let project = done(&cx, &team.owner, CreateProject::new(&team.id, "Shop")).await.id;
+        let environment = environments::Entity::find()
+            .filter(environments::Column::ProjectId.eq(&project))
+            .one(cx.db.read())
+            .await
+            .unwrap()
+            .unwrap();
+        let connection = connections::Model {
+            id: "con_1".into(),
+            team_id: team.id.clone(),
+            kind: ConnectionKind::Git,
+            provider: provider.into(),
+            name: "Git".into(),
+            settings_sealed: "x".to_owned().into(),
+            status: "ok".into(),
+        };
+        let tx = cx.db.begin_write().await.unwrap();
+        connections::Entity::insert(connections::ActiveModel::from(connection.clone()))
+            .exec_without_returning(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let mut new = CreateService::new(&environment.id, ServiceKind::App, "Web");
+        let kind = if provider == "github" { SourceKind::Github } else { SourceKind::Git };
+        new.source = Some(SourceSpec {
+            connection_id: Some(connection.id.clone()),
+            repo: Some("acme/shop".into()),
+            branch: Some("main".into()),
+            root_dir: "web".into(),
+            ..SourceSpec::of(kind)
+        });
+        let app = done(&cx, &team.owner, new).await.id;
+        done(&cx, &team.owner, SetPreviews { service_id: app.clone(), on: true }).await;
+        Self { cx, team, connection, project, app }
+    }
+
+    async fn act<A: Action>(&self, action: A) -> A::Output {
+        done(&self.cx, &self.team.owner, action).await
+    }
+
+    async fn hear(&self, pull: &Pull) -> usize {
+        received(&self.cx, &Actor::system("git"), &self.connection, pull).await.unwrap()
+    }
+
+    async fn env(&self, scope: ScopeType, id: &str, name: &str, value: &str) {
+        self.act(CreateEnvVar::new(scope, id, name, Secret::from(value))).await;
+    }
+
+    async fn all(&self) -> Vec<previews::Model> {
+        previews::Entity::find().all(self.cx.db.read()).await.unwrap()
+    }
+
+    /// The only preview.
+    async fn one(&self) -> (previews::Model, Details, services::Model) {
+        let [row] = self.all().await.try_into().unwrap();
+        let details = Details::find(self.cx.db.read(), &row.id).await.unwrap();
+        let copy = services::Entity::find_by_id(&details.copy_id);
+        (row, details, copy.one(self.cx.db.read()).await.unwrap().unwrap())
+    }
+
+    async fn waiting(&self, handler: &str) -> Vec<serde_json::Value> {
+        let rows = jobs::Entity::find().filter(jobs::Column::State.eq(JobState::Waiting));
+        let rows = rows.all(self.cx.db.read()).await.unwrap();
+        let payloads = rows.into_iter().map(|job| job.payload.0);
+        payloads.filter(|payload| payload["handler"] == handler).collect()
+    }
+
+    async fn deploys(&self) -> Vec<deploys::Model> {
+        deploys::Entity::find().all(self.cx.db.read()).await.unwrap()
+    }
+
+    /// The env vars a deploy of this service gets.
+    async fn env_of(&self, id: &str) -> Vec<(String, String)> {
+        let deploy = deploys::Entity::find_by_id(id).one(self.cx.db.read()).await.unwrap();
+        let env = open_env(&self.cx, &deploy.unwrap()).unwrap();
+        env.into_iter().map(|(name, var)| (name, var.value.expose().to_owned())).collect()
+    }
+}
+
+async fn done<A: Action>(cx: &Cx, actor: &Actor, action: A) -> A::Output {
+    match run(cx, actor, action).await.unwrap() {
+        Outcome::Done { value, .. } => value,
+        Outcome::Waiting { .. } => panic!("it waits for approval"),
+    }
+}
+
+fn pull(commit: &str) -> Pull {
+    Pull {
+        repo: "Acme/Shop".into(),
+        number: 12,
+        title: "Add search".into(),
+        branch: "search".into(),
+        commit: commit.into(),
+        into: "main".into(),
+        from_fork: false,
+        open: true,
+        author: None,
+        from_repo: None,
+        changed_at: None,
+    }
+}
+
+fn fork(commit: &str) -> Pull {
+    let (author, from_repo) = (Some("eve".into()), Some("eve/shop".into()));
+    Pull { from_fork: true, author, from_repo, ..pull(commit) }
+}
+
+fn approve(id: &str, commit: &str) -> ApprovePreview {
+    ApprovePreview { id: id.into(), commit_sha: commit.into(), actor_id: None }
+}
+
+fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+    list.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect()
+}
+
+#[tokio::test]
+async fn a_pull_request_gets_a_copy_that_follows_the_app() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let original = Found::find(shop.cx.db.read(), &shop.app).await.unwrap();
+        shop.env(ScopeType::Environment, &original.place.environment.id, "A", "environment").await;
+        shop.env(ScopeType::Environment, &original.place.environment.id, "B", "environment").await;
+        shop.env(ScopeType::Service, &shop.app, "B", "service").await;
+        shop.env(ScopeType::Project, &shop.project, "C", "project").await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        gate::save(&tx, &shop.app, true).await.unwrap();
+        tx.commit().await.unwrap();
+
+        assert_eq!(shop.hear(&pull(ONE)).await, 1);
+        let (row, details, copy) = shop.one().await;
+        assert_eq!((row.pull_request, &*row.branch, row.closed_at), (12, "search", None));
+        assert_eq!(copy.slug, "web-pr-12");
+        assert_eq!(copy.environment_id, row.environment_id);
+        assert!(gate::is_on(shop.cx.db.read(), &copy.id).await.unwrap(), "everyone could open it");
+        let place = Found::find_active(shop.cx.db.read(), &copy.id).await.unwrap().place;
+        assert_eq!(place.environment.kind, EnvironmentKind::Preview);
+        assert_eq!(place.project.id, shop.project);
+        let source = SourceSpec::find(shop.cx.db.read(), &copy.id).await.unwrap().unwrap();
+        assert_eq!((source.branch.as_deref(), &*source.root_dir), (Some("search"), "web"));
+        let jobs = shop.waiting("git.push").await;
+        assert_eq!(jobs.len(), 1);
+        assert_eq!((&jobs[0]["service_id"], &jobs[0]["commit"]), (&json!(copy.id), &json!(ONE)));
+        assert!(!details.needs_approval());
+
+        // The next push takes over what has changed in the app, and keeps what is only here.
+        shop.env(ScopeType::Service, &copy.id, "A", "preview").await;
+        let mut change = ChangeService::new(&shop.app);
+        change.settings.insert("memory_mb".into(), json!(256));
+        shop.act(change).await;
+        assert_eq!(shop.hear(&pull(TWO)).await, 1);
+        let (again, _, copy) = shop.one().await;
+        assert_eq!(again.id, row.id);
+        assert_eq!(copy.settings.0["memory_mb"], 256);
+        assert_eq!(shop.waiting("git.push").await[0]["commit"], TWO);
+        let deploy = shop.act(CreateDeploy::new(&copy.id, None)).await.id;
+        let expected = pairs(&[("A", "preview"), ("B", "service"), ("C", "project")]);
+        assert_eq!(shop.env_of(&deploy).await, expected);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn nothing_from_a_fork_runs_without_a_yes() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.env(ScopeType::Team, &shop.team.id, "TEAM", "secret").await;
+        shop.env(ScopeType::Project, &shop.project, "PROJECT", "secret").await;
+        shop.env(ScopeType::Service, &shop.app, "APP", "secret").await;
+        shop.hear(&fork(ONE)).await;
+        let (row, details, copy) = shop.one().await;
+        assert!(details.needs_approval());
+        assert_eq!((shop.waiting("git.push").await.len(), shop.deploys().await.len()), (0, 0));
+        let copied = env_vars::Entity::find()
+            .filter(env_vars::Column::ScopeId.is_in([&copy.id, &row.environment_id]));
+        assert!(copied.all(shop.cx.db.read()).await.unwrap().is_empty());
+
+        // Neither a button nor Podnest itself gets around it.
+        for actor in [&shop.team.owner, &Actor::system("git")] {
+            for commit in [None, Some(ONE.to_owned())] {
+                let error = run(&shop.cx, actor, CreateDeploy::new(&copy.id, commit)).await;
+                assert_eq!(error.unwrap_err().code(), "conflict");
+            }
+        }
+        let refused = run(&shop.cx, &shop.team.member, approve(&row.id, ONE)).await;
+        assert_eq!(refused.unwrap_err().code(), "forbidden");
+        assert!(shop.deploys().await.is_empty());
+
+        shop.act(approve(&row.id, ONE)).await;
+        let [deploy] = shop.deploys().await.try_into().unwrap();
+        assert_eq!((&deploy.service_id, deploy.commit_sha.as_deref()), (&copy.id, Some(ONE)));
+        assert_eq!(shop.env_of(&deploy.id).await, []);
+
+        // The yes was for one commit. A message that arrives twice does not take it back.
+        shop.hear(&fork(ONE)).await;
+        assert!(!shop.one().await.1.needs_approval());
+        shop.hear(&fork(TWO)).await;
+        assert!(shop.one().await.1.needs_approval());
+        assert_eq!(shop.deploys().await.len(), 1);
+        let old = run(&shop.cx, &shop.team.owner, approve(&row.id, ONE)).await;
+        assert_eq!(old.unwrap_err().code(), "conflict");
+        let unseen = CreateDeploy::new(&copy.id, Some(TWO.into()));
+        assert!(run(&shop.cx, &shop.team.owner, unseen).await.is_err());
+
+        // What a person gives this copy on purpose arrives.
+        shop.env(ScopeType::Service, &copy.id, "OWN", "value").await;
+        shop.act(approve(&row.id, TWO)).await;
+        let deploy = shop.deploys().await.into_iter().max_by_key(|row| row.number).unwrap();
+        assert_eq!(shop.env_of(&deploy.id).await, pairs(&[("OWN", "value")]));
+
+        // It cannot become a trusted one.
+        shop.hear(&pull(ONE)).await;
+        assert!(shop.one().await.1.needs_approval());
+        assert!(shop.waiting("git.push").await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_ai_needs_a_person_for_all_of_it() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.hear(&fork(ONE)).await;
+        let (row, ..) = shop.one().await;
+        let ai = Actor { kind: ActorKind::Mcp, ..shop.team.key.clone() };
+        let waits = |outcome| matches!(outcome, Outcome::Waiting { .. });
+        assert!(waits(run(&shop.cx, &ai, approve(&row.id, ONE)).await.unwrap()));
+        let close = ClosePreview { id: row.id, changed_at: None };
+        let set = SetPreviews { service_id: shop.app.clone(), on: false };
+        assert!(matches!(run(&shop.cx, &ai, close).await.unwrap(), Outcome::Waiting { .. }));
+        assert!(matches!(run(&shop.cx, &ai, set).await.unwrap(), Outcome::Waiting { .. }));
+        assert!(shop.deploys().await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn each_host_has_its_own_place_for_forks() {
+    for (provider, branch) in [
+        ("github", Some("refs/pull/12/head")),
+        ("gitea", Some("refs/pull/12/head")),
+        ("forgejo", Some("refs/pull/12/head")),
+        ("gitlab", Some("refs/merge-requests/12/head")),
+        ("bitbucket", None),
+        ("azure_devops", None),
+    ] {
+        both(|db| async move {
+            let shop = Shop::at(db, provider).await;
+            assert_eq!(shop.hear(&fork(ONE)).await, 1, "{provider}");
+            let (row, _, copy) = shop.one().await;
+            let source = SourceSpec::find(shop.cx.db.read(), &copy.id).await.unwrap().unwrap();
+            assert_eq!(source.branch.as_deref(), Some(branch.unwrap_or_default()), "{provider}");
+            let answer = preview(&shop.cx, &shop.team.owner, approve(&row.id, ONE)).await;
+            assert_eq!(answer.is_ok(), branch.is_some(), "{provider}: {answer:?}");
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_closed_preview_goes_and_comes_back() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.hear(&pull(ONE)).await;
+        let (row, _, copy) = shop.one().await;
+        let build = shop.act(CreateDeploy::new(&copy.id, None)).await.id;
+        assert_eq!(shop.hear(&Pull { open: false, ..pull(ONE) }).await, 1);
+        let (closed, _, gone) = shop.one().await;
+        assert!(closed.closed_at.is_some() && gone.deleted_at.is_some());
+        assert_eq!(gone.live_deploy_id, None);
+        let deploy = deploys::Entity::find_by_id(&build).one(shop.cx.db.read()).await.unwrap();
+        assert_eq!(deploy.unwrap().state, DeployState::Canceled);
+        assert!(shop.waiting("deploy").await.is_empty());
+        assert_eq!(shop.waiting(CLEAN).await.len(), 1);
+        // Twice is fine.
+        assert_eq!(shop.hear(&Pull { open: false, ..pull(ONE) }).await, 0);
+
+        // The same commit is built again, because nothing of it is left.
+        assert_eq!(shop.hear(&pull(ONE)).await, 1);
+        let (again, _, back) = shop.one().await;
+        assert_eq!((again.id, again.closed_at), (row.id, None));
+        assert_eq!((back.slug, back.deleted_at), (copy.slug, None));
+        assert_eq!(shop.waiting("deploy").await.len(), 1);
+        assert!(shop.waiting(CLEAN).await.is_empty(), "it would remove the new version");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_old_message_changes_nothing() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let at = |changed_at, pull: Pull| Pull { changed_at: Some(changed_at), ..pull };
+        shop.hear(&at(20, pull(TWO))).await;
+        assert_eq!(shop.hear(&at(10, pull(ONE))).await, 0);
+        assert_eq!(shop.one().await.1.commit, TWO);
+        assert_eq!(shop.hear(&at(10, Pull { open: false, ..pull(ONE) })).await, 0);
+        assert_eq!(shop.one().await.0.closed_at, None);
+        assert_eq!(shop.hear(&at(30, Pull { open: false, ..pull(TWO) })).await, 1);
+        assert_eq!(shop.hear(&at(30, pull(TWO))).await, 0);
+        assert!(shop.one().await.0.closed_at.is_some());
+        assert_eq!(shop.hear(&at(40, pull(TWO))).await, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_what_is_wanted_gets_a_preview() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let other = |change: fn(&mut Pull)| {
+            let mut pull = pull(ONE);
+            change(&mut pull);
+            pull
+        };
+        assert_eq!(shop.hear(&other(|pull| pull.into = "next".into())).await, 0);
+        assert_eq!(shop.hear(&other(|pull| pull.repo = "acme/other".into())).await, 0);
+        assert_eq!(shop.hear(&other(|pull| pull.open = false)).await, 0);
+        // A connection of another team says nothing about this app.
+        let stranger = Team::add(&shop.cx, "other").await;
+        let foreign = connections::Model { team_id: stranger.id, ..shop.connection.clone() };
+        let actor = Actor::system("git");
+        assert_eq!(received(&shop.cx, &actor, &foreign, &pull(ONE)).await.unwrap(), 0);
+        assert!(shop.all().await.is_empty());
+
+        // Too many would fill the server.
+        for number in 1..=MOST_OPEN as u64 + 1 {
+            let count = shop.hear(&Pull { number, ..pull(ONE) }).await;
+            assert_eq!(count, usize::from(number <= MOST_OPEN as u64));
+        }
+        // Off closes all of them, and nothing new comes.
+        shop.act(SetPreviews { service_id: shop.app.clone(), on: false }).await;
+        assert!(shop.all().await.iter().all(|row| row.closed_at.is_some()));
+        assert_eq!(shop.hear(&pull(ONE)).await, 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_preview_can_be_closed_after_its_app_was_deleted() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.hear(&pull(ONE)).await;
+        let (row, ..) = shop.one().await;
+        shop.act(DeleteService { id: shop.app.clone() }).await;
+        let close = ClosePreview { id: row.id, changed_at: None };
+        done(&shop.cx, &Actor::system("previews"), close).await;
+        assert!(shop.one().await.0.closed_at.is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn what_belongs_to_nothing_is_forgotten() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.hear(&fork(ONE)).await;
+        forget_lost(&shop.cx).await.unwrap();
+        let count = async || {
+            let rows =
+                settings::Entity::find().filter(settings::Column::Key.starts_with("preview"));
+            rows.all(shop.cx.db.read()).await.unwrap().len()
+        };
+        assert_eq!(count().await, 3);
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        environments::Entity::delete_many().exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        forget_lost(&shop.cx).await.unwrap();
+        assert_eq!(count().await, 0);
+        assert!(
+            jobs::Entity::find()
+                .filter(jobs::Column::Kind.eq(JobKind::Deploy))
+                .one(shop.cx.db.read())
+                .await
+                .unwrap()
+                .is_none()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_older_plan_is_no_way_around_the_yes() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.hear(&fork(ONE)).await;
+        let (row, _, copy) = shop.one().await;
+        shop.act(approve(&row.id, ONE)).await;
+        let ai = Actor { kind: ActorKind::Mcp, ..shop.team.key.clone() };
+        // Fine now, but no longer when a person gets to it.
+        let build = CreateDeploy::new(&copy.id, Some(ONE.into()));
+        let Outcome::Waiting { plan_id, .. } = run(&shop.cx, &ai, build).await.unwrap() else {
+            panic!("it did not wait")
+        };
+        shop.hear(&fork(TWO)).await;
+        shop.act(approve(&row.id, TWO)).await;
+        let late = crate::approve(&shop.cx, &shop.team.owner, &plan_id).await;
+        assert_eq!(late.unwrap_err().code(), "conflict");
+        let commits = shop.deploys().await.into_iter().map(|row| row.commit_sha.unwrap());
+        assert_eq!(commits.collect::<Vec<_>>(), [ONE, TWO]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn previews_count_for_the_limits_of_a_team() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let most = podnest_db::entities::limits::ActiveModel {
+            id: Set("lim_1".into()),
+            scope_type: Set(ScopeType::Team),
+            scope_id: Set(shop.team.id.clone()),
+            services_max: Set(Some(1)),
+            ..Default::default()
+        };
+        let set = async |services_max| {
+            let mut most = most.clone();
+            most.services_max = Set(Some(services_max));
+            let tx = shop.cx.db.begin_write().await.unwrap();
+            let all = podnest_db::entities::limits::Entity::delete_many();
+            all.exec(&*tx).await.unwrap();
+            let new = podnest_db::entities::limits::Entity::insert(most);
+            new.exec_without_returning(&*tx).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        set(1).await;
+        assert_eq!(shop.hear(&pull(ONE)).await, 0);
+        assert!(shop.all().await.is_empty());
+        set(2).await;
+        assert_eq!(shop.hear(&pull(ONE)).await, 1);
+        // Below a limit that was lowered, an open one still gets its pushes.
+        set(1).await;
+        assert_eq!(shop.hear(&pull(TWO)).await, 1);
+        let (row, ..) = shop.one().await;
+        shop.act(ClosePreview { id: row.id, changed_at: None }).await;
+        assert_eq!(shop.hear(&pull(TWO)).await, 0);
+    })
+    .await;
+}
+
+fn fork_at(number: u64) -> Pull {
+    Pull { number, ..fork(ONE) }
+}
+
+#[tokio::test]
+async fn a_stranger_cannot_bring_back_what_a_person_closed() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.hear(&fork(ONE)).await;
+        let (row, ..) = shop.one().await;
+        shop.act(approve(&row.id, ONE)).await;
+        shop.act(ClosePreview { id: row.id, changed_at: None }).await;
+        shop.hear(&Pull { open: false, ..fork(ONE) }).await;
+        shop.hear(&fork(ONE)).await;
+        assert!(shop.one().await.1.needs_approval());
+        assert_eq!(shop.deploys().await.len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn strangers_cannot_take_the_places_of_the_team() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        for number in 100..115 {
+            shop.hear(&fork_at(number)).await;
+        }
+        assert_eq!(shop.all().await.len(), MOST_OPEN);
+        for number in 1..=MOST_OPEN as u64 {
+            assert_eq!(shop.hear(&Pull { number, ..pull(ONE) }).await, 1);
+        }
+        assert_eq!(shop.hear(&Pull { number: 11, ..pull(ONE) }).await, 0);
+        // A yes needs one of the team's places.
+        let waiting = shop.all().await.into_iter().find(|row| row.pull_request >= 100).unwrap();
+        let full = run(&shop.cx, &shop.team.owner, approve(&waiting.id, ONE)).await;
+        assert_eq!(full.unwrap_err().code(), "conflict");
+        let own = shop.all().await.into_iter().find(|row| row.pull_request == 1).unwrap();
+        shop.act(ClosePreview { id: own.id, changed_at: None }).await;
+        shop.act(approve(&waiting.id, ONE)).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn switching_on_the_login_gate_covers_open_previews() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        shop.hear(&fork(ONE)).await;
+        let copy = shop.one().await.1.copy_id;
+        for on in [true, false] {
+            shop.act(gate::SetLoginGate { service_id: shop.app.clone(), on }).await;
+            assert!(gate::is_on(shop.cx.db.read(), &copy).await.unwrap());
+        }
+    })
+    .await;
+}

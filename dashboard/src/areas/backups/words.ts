@@ -1,0 +1,143 @@
+import type { Backup, BackupPlan, BackupReason, Service } from '../../api/schema'
+
+export type Status = {
+  word: string
+  look: 'live' | 'building' | 'failed' | 'asleep'
+  detail?: string | undefined
+}
+
+export const reasons: Record<BackupReason, string> = {
+  schedule: 'On schedule',
+  manual: 'By hand',
+  before_deploy: 'Before a deploy',
+  before_update: 'Before an update',
+  before_restore: 'Before a restore',
+}
+
+const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
+
+export function sizeText(bytes: number): string {
+  let size = bytes
+  let unit = 0
+  while (size >= 1000 && unit < units.length - 1) {
+    size /= 1000
+    unit += 1
+  }
+  return `${unit === 0 || size >= 10 ? Math.round(size) : size.toFixed(1)} ${units[unit]}`
+}
+
+export function keepText(plan: Pick<BackupPlan, 'keep_count' | 'keep_days'>): string {
+  const days = plan.keep_days && `${plan.keep_days} ${plan.keep_days === 1 ? 'day' : 'days'}`
+  const count = plan.keep_count === 1 ? 'the newest backup' : `the newest ${plan.keep_count}`
+  if (plan.keep_count && days) return `Keeps ${count}, for up to ${days}`
+  if (plan.keep_count) return `Keeps ${count}`
+  return days ? `Keeps ${days}` : 'Keeps every backup'
+}
+
+export function backupStatus({ state, error }: Backup): Status {
+  switch (state) {
+    case 'queued':
+      return { word: 'Waiting', look: 'asleep' }
+    case 'running':
+      return { word: 'Running', look: 'building' }
+    case 'done':
+      return { word: 'Done', look: 'live' }
+    case 'failed':
+      return { word: 'Failed', look: 'failed', detail: error ?? undefined }
+  }
+}
+
+type Task = Backup['check']
+
+const isOpen = (task: Task) => task?.state === 'waiting' || task?.state === 'running'
+
+/** Nothing for a backup that is not finished, because there is nothing to check. */
+export function checkStatus(backup: Backup): Status | undefined {
+  if (backup.state !== 'done') return undefined
+  if (isOpen(backup.check)) return { word: 'Checking', look: 'building' }
+  if (backup.verified_at && backup.verify_result) {
+    return { word: 'Check failed', look: 'failed', detail: backup.verify_result }
+  }
+  if (backup.check?.state === 'failed') {
+    const detail = backup.check.error ?? undefined
+    return { word: 'Could not be checked', look: 'failed', detail }
+  }
+  if (backup.verified_at) return { word: 'Check passed', look: 'live' }
+  return { word: 'Not checked yet', look: 'asleep' }
+}
+
+export function restoreStatus({ restore }: Backup): Status | undefined {
+  if (isOpen(restore)) return { word: 'Restoring', look: 'building' }
+  if (restore?.state === 'done') return { word: 'Restored', look: 'live' }
+  if (restore?.state === 'failed') {
+    return { word: 'Restore failed', look: 'failed', detail: restore.error ?? undefined }
+  }
+  return undefined
+}
+
+export const hasOpenWork = (backups: Backup[]) =>
+  backups.some(
+    ({ state, check, restore }) =>
+      state === 'queued' || state === 'running' || isOpen(check) || isOpen(restore),
+  )
+
+/** Why a backup cannot be restored here. `service` is what it was made from, if it is still there. */
+export function restoreProblem(backup: Backup, service: Service | undefined): string | undefined {
+  if (backup.state !== 'done') return 'Only a finished backup can be restored.'
+  if (isOpen(backup.restore)) return 'It is being restored now.'
+  if (!service) return 'What it was made from is not there any more.'
+  return undefined
+}
+
+type Place = { locale?: string; timeZone?: string }
+
+export function timeText(at: number, { locale, timeZone }: Place = {}): string {
+  return new Date(at).toLocaleString(locale, {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZoneName: 'short',
+    timeZone,
+  })
+}
+
+export function agoText(at: number, now: number): string {
+  const minutes = Math.max(0, Math.floor((now - at) / 60_000))
+  if (minutes < 1) return 'less than a minute ago'
+  const [count, unit] =
+    minutes < 60
+      ? [minutes, 'minute']
+      : minutes < 48 * 60
+        ? [Math.floor(minutes / 60), 'hour']
+        : [Math.floor(minutes / 60 / 24), 'day']
+  return `${count} ${unit}${count === 1 ? '' : 's'} ago`
+}
+
+/** The question before a restore. It names what is replaced, by which backup, and what is lost. */
+export function restoreWarning(
+  backup: Backup,
+  { name, kind }: Pick<Service, 'name' | 'kind'>,
+  now: number,
+  /** The data of now is saved first. */
+  copy: boolean,
+  place?: Place,
+): { title: string; lines: string[] } {
+  const database = kind === 'database'
+  const from = `the backup from ${timeText(backup.created_at, place)}, ${agoText(backup.created_at, now)}`
+  const lines = [
+    `${database ? `All data in ${name} is` : `All saved files of ${name} are`} replaced with ${from}.`,
+    ...(copy
+      ? [
+          `Everything that was added or changed since then is no longer in ${name}.`,
+          'The data of now is saved first, as a backup that is kept for 7 days.',
+        ]
+      : ['Everything that was added or changed since then is lost for good.']),
+  ]
+  if (!backup.verified_at) lines.push('This backup was not checked yet, so it may not work.')
+  else if (backup.verify_result) {
+    lines.push(`The automatic check of this backup failed: ${backup.verify_result}`)
+  }
+  return { title: `Restore the ${database ? 'database' : 'files of'} ${name}?`, lines }
+}
