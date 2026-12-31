@@ -1,0 +1,261 @@
+//! From a service in a Compose file to a container.
+
+use std::{collections::BTreeMap, hash::Hash};
+
+use podnest_actions::areas::{
+    compose::{After, From, Restart, Service},
+    services::Found,
+};
+use podnest_core::{ContainerSpec, Error, Extras, HealthTest, Mount, Port, Result, VolumePart};
+use podnest_db::entities::volumes;
+use sha2::{Digest, Sha256};
+
+use super::{
+    COMPOSE,
+    files::{FOLDER, LIVE, content},
+    version::Version,
+};
+use crate::deploy::SERVICE;
+
+/// The label with a fingerprint of everything a container was made from.
+pub(super) const MADE_FROM: &str = "dev.podnest.made-from";
+/// The longest name that Caddy can look up.
+const LONGEST_NAME: usize = 63;
+
+pub(super) struct Planned {
+    /// Its name in the file.
+    pub name: String,
+    pub spec: ContainerSpec,
+    pub after: BTreeMap<String, After>,
+    pub restart: Restart,
+}
+
+/// The name of a container in Docker. It has no dot, and it is the same in every version.
+pub(crate) fn container_name(service_id: &str, name: &str) -> String {
+    let full = format!("{service_id}-{name}");
+    if full.len() <= LONGEST_NAME {
+        return full;
+    }
+    let hash = hex(&Sha256::digest(name))[..12].to_owned();
+    let room = LONGEST_NAME.saturating_sub(service_id.len() + hash.len() + 2);
+    format!("{service_id}-{}-{hash}", &name[..name.len().min(room)])
+}
+
+/// The containers of a version, in the order in which they start.
+pub(super) fn plan(
+    found: &Found,
+    version: &Version,
+    volumes: &BTreeMap<String, volumes::Model>,
+) -> Result<Vec<Planned>> {
+    let order = version.project.order();
+    order.into_iter().map(|name| planned(found, version, volumes, name)).collect()
+}
+
+fn planned(
+    found: &Found,
+    version: &Version,
+    volumes: &BTreeMap<String, volumes::Model>,
+    name: &str,
+) -> Result<Planned> {
+    let settings = &version.settings;
+    let service = version.project.services.get(name).ok_or_else(|| Error::not_found("service"))?;
+    let gone =
+        || Error::conflict("This version is not on the server any more. Please deploy it again.");
+    let image = match (&service.build, &service.image) {
+        (Some(_), _) => settings.images.get(name).cloned().ok_or_else(gone)?,
+        (None, image) => image.clone().unwrap_or_default(),
+    };
+    let volume = |name: &str| volumes.get(name).map(|row| row.id.clone()).unwrap_or_default();
+    let mut mounts = Vec::new();
+    let mut parts = Vec::new();
+    for mount in &service.mounts {
+        let (target, read_only) = (mount.target.clone(), mount.read_only);
+        let source = match &mount.from {
+            From::Volume(name) => volume(name),
+            From::Server(path) => path.clone(),
+            From::Project(path) => {
+                let path = format!("{LIVE}/{path}").trim_end_matches('/').to_owned();
+                parts.push(VolumePart { volume: volume(FOLDER), path, target, read_only });
+                continue;
+            }
+        };
+        mounts.push(Mount { source, target, read_only });
+    }
+    let mut ports: Vec<Port> = Vec::new();
+    for port in service.ports.iter().filter(|port| settings.open_ports && !port.udp) {
+        let Some(server) = port.server else { continue };
+        if !ports.iter().any(|other| other.container == port.container) {
+            ports.push(Port { container: port.container, server });
+        }
+    }
+    let mut spec = ContainerSpec {
+        name: container_name(&found.service.id, name),
+        image,
+        env: version.env_of(name)?,
+        entrypoint: service.entrypoint.clone(),
+        command: service.command.clone(),
+        environment_id: found.service.environment_id.clone(),
+        // Others in the environment reach it by this name, so two projects can both have a `db`.
+        aliases: vec![format!("{}--{name}", found.service.slug)],
+        mounts,
+        server_folders: settings.server_folders,
+        ports,
+        memory_mb: service.memory_mb.unwrap_or(settings.memory_mb),
+        cpu_milli: service.cpu_milli,
+        labels: BTreeMap::from([
+            (SERVICE.to_owned(), found.service.id.clone()),
+            (COMPOSE.to_owned(), name.to_owned()),
+        ]),
+        restart: service.restart != Restart::Never,
+        extras: Extras { links: links(found, version, name), parts, ..extras(service) },
+    };
+    if settings.web.first().is_some_and(|web| web.service == name) {
+        spec.aliases.push(found.service.slug.clone());
+    }
+    let made_from = fingerprint(&spec, service, version);
+    spec.labels.insert(MADE_FROM.to_owned(), made_from);
+    Ok(Planned {
+        name: name.to_owned(),
+        spec,
+        after: service.after.clone(),
+        restart: service.restart,
+    })
+}
+
+/// The names that this service uses for the others, and for itself.
+fn links(found: &Found, version: &Version, name: &str) -> Vec<(String, String)> {
+    let mut all: BTreeMap<String, String> = BTreeMap::new();
+    // The names of services win over what they call themselves besides.
+    for (other, service) in &version.project.services {
+        let container = container_name(&found.service.id, other);
+        all.extend(service.names.iter().map(|name| (name.clone(), container.clone())));
+    }
+    for other in version.project.services.keys() {
+        all.insert(other.clone(), container_name(&found.service.id, other));
+    }
+    let own = version.project.services.get(name).map(|service| service.links.as_slice());
+    for (other, name) in own.unwrap_or_default() {
+        all.insert(name.clone(), container_name(&found.service.id, other));
+    }
+    all.into_iter().map(|(name, container)| (container, name)).collect()
+}
+
+fn extras(service: &Service) -> Extras {
+    Extras {
+        health: service.health.as_ref().map(|health| HealthTest {
+            test: health.test.clone(),
+            interval_ms: health.interval_ms,
+            timeout_ms: health.timeout_ms,
+            start_ms: health.start_ms,
+            retries: health.retries,
+        }),
+        tmpfs: service.tmpfs.clone(),
+        user: service.user.clone(),
+        working_dir: service.working_dir.clone(),
+        hostname: service.hostname.clone(),
+        shm_bytes: service.shm_bytes,
+        ulimits: service.ulimits.clone(),
+        sysctls: service.sysctls.clone(),
+        hosts: service.hosts.clone(),
+        drop_rights: service.drop_rights.clone(),
+        keep_rights: service.add_rights.clone(),
+        init: service.init,
+        tty: service.tty,
+        stdin: service.stdin,
+        read_only: service.read_only,
+        stop_signal: service.stop_signal.clone(),
+        stop_seconds: service.stop_seconds,
+        only_after_failure: service.restart == Restart::OnFailure,
+        ..Default::default()
+    }
+}
+
+/// Changes when the container must be made again.
+fn fingerprint(spec: &ContainerSpec, service: &Service, version: &Version) -> String {
+    let mut hash = Fingerprint::default();
+    let ContainerSpec {
+        name,
+        image,
+        env,
+        entrypoint,
+        command,
+        environment_id,
+        aliases,
+        mounts,
+        server_folders: _,
+        ports,
+        memory_mb,
+        cpu_milli,
+        labels: _,
+        restart,
+        extras,
+    } = spec;
+    hash.add(&(name, image, entrypoint, command, environment_id, aliases));
+    hash.add(&(memory_mb, cpu_milli, restart, extras));
+    for (name, value) in env {
+        hash.add(&(name, value.expose()));
+    }
+    for mount in mounts {
+        hash.add(&(&mount.source, &mount.target, mount.read_only));
+    }
+    for port in ports {
+        hash.add(&(port.container, port.server));
+    }
+    for mount in &service.mounts {
+        if let From::Project(path) = &mount.from {
+            for file in content(&version.files, path) {
+                hash.add(&file);
+            }
+        }
+    }
+    hex(&hash.0.finalize())
+}
+
+/// Not the standard library's, because that one may give another number after an update.
+#[derive(Default)]
+struct Fingerprint(Sha256);
+
+impl Fingerprint {
+    fn add(&mut self, value: &impl Hash) {
+        value.hash(self);
+    }
+}
+
+impl std::hash::Hasher for Fingerprint {
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+
+    fn finish(&self) -> u64 {
+        0
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn container_names_are_short_and_different() {
+        assert_eq!(container_name("svc_1", "web"), "svc_1-web");
+        let long = |end: &str| container_name("svc_12345678901234567890", &("x".repeat(60) + end));
+        assert_eq!(long("a").len(), LONGEST_NAME);
+        assert_ne!(long("a"), long("b"));
+    }
+
+    #[test]
+    fn a_fingerprint_stays_the_same_and_sees_the_borders() {
+        let of = |value: &[&str]| {
+            let mut hash = Fingerprint::default();
+            hash.add(&value);
+            hex(&hash.0.finalize())
+        };
+        // Written down, so that an update of Podnest does not restart every project by accident.
+        assert_eq!(of(&["ab", "c"])[..16], *"867e011c7d21edc5");
+        assert_ne!(of(&["ab", "c"]), of(&["a", "bc"]));
+    }
+}

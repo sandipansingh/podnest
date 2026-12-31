@@ -121,7 +121,8 @@ impl Stack {
     /// What `services.settings` and `deploys.settings` hold for it.
     pub fn seal(&self, cx: &Cx, service_id: &str) -> Result<StackSettings> {
         let mut settings = self.settings();
-        let content = Content { compose: self.compose.clone(), files: self.files.clone() };
+        let (compose, files) = (self.compose.clone(), self.files.clone());
+        let content = Content { compose, files, raw: BTreeMap::new() };
         settings.seal(cx, service_id, &content)?;
         Ok(settings)
     }
@@ -201,6 +202,9 @@ pub struct Content {
     pub compose: Secret,
     #[serde(with = "for_sealing_map")]
     pub files: BTreeMap<String, Secret>,
+    /// Files from Git in base64. They stay as they are.
+    #[serde(default, with = "for_sealing_map")]
+    pub raw: BTreeMap<String, Secret>,
 }
 
 /// `services.settings` of a project, and `deploys.settings` of each of its versions.

@@ -1,0 +1,261 @@
+//! Everything a version needs before the running one is touched: its file, its images.
+
+use std::{collections::BTreeMap, path::Path};
+
+use base64::{Engine as _, prelude::BASE64_STANDARD};
+use podnest_actions::areas::{
+    compose::{Content, From, MOST_BYTES, StackSettings, check_file},
+    deploys::{DeployEnv, RUNNING},
+    services::{Found, SourceSpec},
+};
+use podnest_core::{Error, Result, Secret};
+use podnest_db::{
+    entities::deploys,
+    kinds::{DeployState, SourceKind},
+    sea_orm::{ActiveValue::Set, IntoActiveModel},
+    values::Json,
+};
+use tokio_util::sync::CancellationToken;
+
+use super::{remove_images, save, version::Version};
+use crate::{
+    Engine,
+    build::{BuildRequest, Method, file, folder},
+    deploy::{advance, build_memory_mb, find, log, ran_before, source, until, values},
+    engine::BUILDS,
+};
+
+/// The names Docker Compose looks for, in its order.
+const USUAL_NAMES: [&str; 4] =
+    ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
+/// They are saved with every version.
+const MOST_FILES: usize = 1000;
+const MOST_FILE_BYTES: usize = 4 * 1024 * 1024;
+
+/// Gets the files and images of a version, and saves with it what is needed to run it again.
+pub(super) async fn prepare(
+    engine: &Engine,
+    found: &Found,
+    row: deploys::Model,
+    env: &DeployEnv,
+    log: &log::Writer,
+    stop: &CancellationToken,
+) -> Result<deploys::Model> {
+    let service_id = &found.service.id;
+    let builds = engine.config.data_dir.join(BUILDS);
+    tokio::fs::create_dir_all(&builds).await?;
+    let code = tempfile::tempdir_in(&builds)?;
+    let mut settings = StackSettings::read(&row.settings.0)?;
+    let from = SourceSpec::find(engine.cx.db.read(), service_id).await?;
+    let from = from.filter(|from| from.kind != SourceKind::Inline);
+
+    let mut change = row.clone().into_active_model();
+    let base;
+    let mut content;
+    if let Some(from) = &from {
+        log.say("Getting the source code").await;
+        let known = ran_before(engine, &row).await?;
+        let get = source::get(from, row.commit_sha.as_deref(), known, code.path());
+        let commit = until(stop, get).await?;
+        if row.commit_message.is_none() {
+            change.commit_message = Set(Some(commit.message));
+        }
+        if !commit.branch.is_empty() {
+            change.branch = Set(Some(commit.branch));
+        }
+        change.commit_sha = Set(Some(commit.id));
+        let root = folder(code.path(), &from.root_dir)?;
+        let (path, text) = compose_file(&root, settings.path.as_deref())?;
+        base = folder(&root, path.rsplit_once('/').map_or("", |(folder, _)| folder))?;
+        content = Content { compose: text.into(), ..Default::default() };
+        collect(&base, ".env", &mut content.raw)?;
+    } else {
+        base = code.path().to_owned();
+        content = settings.open(&engine.cx, service_id)?;
+    }
+
+    let version = Version::read(settings.clone(), &content, values(env))?;
+    let get = |name: &str| version.env.get(name).map(|value| value.expose().to_owned());
+    let web = &settings.web;
+    let checked = check_file(content.compose.expose(), web, settings.server_folders, &get)?;
+    for warning in checked.warnings {
+        log.say(&warning).await;
+    }
+    if settings.web.is_empty() {
+        settings.web.extend(version.project.guess_web());
+    }
+    if from.is_some() {
+        for service in version.project.services.values() {
+            for file in &service.env_files {
+                collect(&base, &file.path, &mut content.raw)?;
+            }
+            for mount in &service.mounts {
+                if let From::Project(path) = &mount.from
+                    && !version.project.files.contains_key(path)
+                {
+                    collect(&base, path, &mut content.raw)?;
+                }
+            }
+        }
+        settings.seal(&engine.cx, service_id, &content)?;
+    } else {
+        write_files(&base, &version.files)?;
+    }
+
+    settings.images = version
+        .project
+        .services
+        .iter()
+        .filter(|(_, service)| service.build.is_some())
+        .map(|(name, _)| (name.clone(), format!("podnest-app/{service_id}:{}-{name}", row.id)))
+        .collect();
+    change.settings = Set(Json(settings.to_json()));
+    // `up` works on a version that no job knows.
+    if RUNNING.contains(&row.state) {
+        advance(engine, &row.id, DeployState::Building, change).await?;
+    } else {
+        save(engine, change).await?;
+    }
+    let row = find(engine, &row.id).await?;
+    let version = Version { settings, ..version };
+    if let Err(error) = images(engine, found, &version, &base, log, stop).await {
+        remove_images(engine, found, &row).await;
+        return Err(error);
+    }
+    Ok(row)
+}
+
+/// Builds and downloads. The ones that are there already cost nothing.
+async fn images(
+    engine: &Engine,
+    found: &Found,
+    version: &Version,
+    base: &Path,
+    log: &log::Writer,
+    stop: &CancellationToken,
+) -> Result<()> {
+    let host = engine.host(&found.service.server_id)?;
+    for (name, service) in &version.project.services {
+        let Some(image) = version.settings.images.get(name) else {
+            let image = service.image.as_deref().unwrap_or_default();
+            log.say(&format!("Downloading {image}, if it is not here yet")).await;
+            until(stop, host.pull_image(image)).await?;
+            continue;
+        };
+        let Some(build) = &service.build else { continue };
+        log.say(&format!("Building {name}")).await;
+        let request = BuildRequest {
+            source: base.to_owned(),
+            root_dir: build.context.clone(),
+            method: Method::Dockerfile { path: build.dockerfile.clone() },
+            args: build.args.clone(),
+            env: version.env.clone(),
+            image: image.clone(),
+            memory_mb: build_memory_mb(),
+        };
+        let built = engine.builder.build(&*host, &request, log.sender(), stop.clone()).await;
+        built.map_err(|error| match error {
+            Error::Invalid { field, message } => {
+                Error::Invalid { field, message: format!("{name}: {message}") }
+            }
+            error => error,
+        })?;
+    }
+    Ok(())
+}
+
+fn compose_file(root: &Path, path: Option<&str>) -> Result<(String, String)> {
+    let path = match path {
+        Some(path) => path.trim_start_matches("./"),
+        None => USUAL_NAMES.into_iter().find(|name| root.join(name).exists()).ok_or_else(|| {
+            let message = "The repository has no compose.yaml. If it has another name or is in a \
+                           folder, set its path.";
+            Error::invalid("path", message)
+        })?,
+    };
+    let found = file(root, path)?;
+    if found.metadata()?.len() > MOST_BYTES as u64 {
+        return Err(Error::invalid("compose", "The file is larger than 1 MB."));
+    }
+    let text = std::fs::read_to_string(found)
+        .map_err(|_| Error::invalid("compose", format!("{path} is not a text file.")))?;
+    Ok((path.to_owned(), text))
+}
+
+/// Reads a file, or a folder with everything in it. One that is missing becomes an empty folder
+/// later, like Docker does it.
+fn collect(base: &Path, path: &str, into: &mut BTreeMap<String, Secret>) -> Result<()> {
+    let Ok(kind) = base.join(path).symlink_metadata() else { return Ok(()) };
+    if kind.is_dir() {
+        for entry in std::fs::read_dir(folder(base, path)?)? {
+            let name = entry?.file_name();
+            let name = name.to_str().filter(|name| !name.chars().any(char::is_control));
+            let name = name.ok_or_else(|| {
+                Error::invalid("source", format!("A file in \"{path}\" has an odd name."))
+            })?;
+            if name != ".git" {
+                collect(base, format!("{path}/{name}").trim_start_matches('/'), into)?;
+            }
+        }
+        return Ok(());
+    }
+    // Follows a link, unless it leads out of the project.
+    let found = file(base, path)?;
+    let used: usize = into.values().map(|text| text.expose().len() / 4 * 3).sum();
+    let size = usize::try_from(found.metadata()?.len()).unwrap_or(usize::MAX);
+    if into.len() >= MOST_FILES || size.saturating_add(used) > MOST_FILE_BYTES {
+        return Err(Error::invalid(
+            "source",
+            "The files that the Compose file mounts from the repository are too large. There is \
+             room for 4 MB and 1000 files. Copy larger ones into an image instead.",
+        ));
+    }
+    let text = BASE64_STANDARD.encode(std::fs::read(found)?);
+    into.insert(path.to_owned(), text.into());
+    Ok(())
+}
+
+/// A pasted project can have a Dockerfile among its files. The paths were checked when it was
+/// saved.
+fn write_files(base: &Path, files: &BTreeMap<String, Vec<u8>>) -> Result<()> {
+    for (path, bytes) in files {
+        let path = base.join(path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, bytes)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collects_only_what_is_inside() {
+        let base = tempfile::tempdir().unwrap();
+        let write = |path: &str| {
+            let path = base.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        };
+        for path in ["conf/a", "conf/deep/b", ".git/secret", "other"] {
+            write(path);
+        }
+        let link = |to: &str, path: &str| {
+            std::os::unix::fs::symlink(to, base.path().join(path)).unwrap();
+        };
+        link("../other", "conf/link");
+        let get = |path: &str| {
+            let mut all = BTreeMap::new();
+            collect(base.path(), path, &mut all).map(|()| all.into_keys().collect::<Vec<_>>())
+        };
+        assert_eq!(get("conf").unwrap(), ["conf/a", "conf/deep/b", "conf/link"]);
+        assert_eq!(get("").unwrap().len(), 4);
+        assert!(get("missing").unwrap().is_empty());
+        link("/etc/passwd", "conf/out");
+        assert!(get("conf").is_err());
+        assert!(get("conf/out").is_err());
+    }
+}

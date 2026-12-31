@@ -1,0 +1,112 @@
+//! Brings projects back to what the database says.
+
+use futures_util::future::join_all;
+use podnest_actions::areas::services::Found;
+use podnest_core::{Error, Result};
+use podnest_db::{
+    entities::{deploys, environments, servers, services},
+    kinds::ServiceKind,
+    sea_orm::EntityTrait,
+};
+
+use super::{
+    run::{self, Mode},
+    stop, try_lock,
+    version::Version,
+};
+use crate::{Engine, deploy::find, host::ENVIRONMENT, sites::live_of, work::Every};
+
+inventory::submit! {
+    Every {
+        name: "compose.repair",
+        seconds: 60,
+        run: |engine| Box::pin(async move { repair(&engine).await }),
+    }
+}
+
+/// The projects that are not in the bin, each with its live version.
+pub(super) async fn live(
+    engine: &Engine,
+    server_id: &str,
+) -> Result<Vec<(services::Model, deploys::Model)>> {
+    live_of(engine, server_id, &[ServiceKind::Compose, ServiceKind::Template]).await
+}
+
+/// Repairs the projects on every server. One that cannot be reached does not keep the others
+/// waiting.
+pub async fn repair(engine: &Engine) -> Result<()> {
+    let mut result = Ok(());
+    for server in servers::Entity::find().all(engine.cx.db.read()).await? {
+        match repair_server(engine, &server.id).await {
+            Ok(()) | Err(Error::NotBuiltYet) => {}
+            Err(error) => result = Err(error),
+        }
+    }
+    result
+}
+
+pub(crate) async fn repair_server(engine: &Engine, server_id: &str) -> Result<()> {
+    let live = live(engine, server_id).await?;
+    let host = engine.host(server_id)?;
+    for (service_id, own) in run::containers(&*host).await? {
+        if live.iter().any(|(service, _)| service.id == service_id) {
+            continue;
+        }
+        if let Err(error) = remove_dead(engine, server_id, &service_id, &own).await {
+            tracing::error!("the containers of {service_id} could not be removed: {error}");
+        }
+    }
+    // Side by side, because one may wait minutes for its database.
+    join_all(live.iter().map(async |(service, _)| {
+        if let Err(error) = repair_one(engine, &service.id).await {
+            tracing::error!("the project {} could not be repaired: {error}", service.id);
+        }
+    }))
+    .await;
+    Ok(())
+}
+
+async fn repair_one(engine: &Engine, service_id: &str) -> Result<()> {
+    // Somebody is changing it, and leaves it right.
+    let Some(_lock) = try_lock(service_id) else { return Ok(()) };
+    // Read again, because it may have changed before the lock.
+    let found = match Found::find_active(engine.cx.db.read(), service_id).await {
+        Err(Error::NotFound { .. }) => return Ok(()),
+        found => found?,
+    };
+    let Some(id) = &found.service.live_deploy_id else { return Ok(()) };
+    let version = Version::open(engine, &found, &find(engine, id).await?)?;
+    run::apply(engine, &found, &version, Mode::Repair, version.end(), None).await
+}
+
+/// Containers of a project that is in the bin, gone, or has no live version.
+async fn remove_dead(
+    engine: &Engine,
+    server_id: &str,
+    service_id: &str,
+    own: &[crate::host::ContainerState],
+) -> Result<()> {
+    let Some(_lock) = try_lock(service_id) else { return Ok(()) };
+    let db = engine.cx.db.read();
+    match Found::find(db, service_id).await {
+        Ok(found) => {
+            let active = Found::find_active(db, service_id).await.is_ok();
+            if active && found.service.live_deploy_id.is_some() {
+                return Ok(());
+            }
+            stop(engine, service_id).await
+        }
+        Err(Error::NotFound { .. }) => {
+            // One of an environment nobody knows is not ours to remove: the database may be an
+            // older copy, or another install may use the same Docker.
+            let environment = own.first().and_then(|state| state.labels.get(ENVIRONMENT));
+            let Some(environment) = environment else { return Ok(()) };
+            if environments::Entity::find_by_id(environment).one(db).await?.is_none() {
+                return Ok(());
+            }
+            let own = own.iter().map(|state| (state.name.clone(), Vec::new())).collect();
+            run::remove(&*engine.host(server_id)?, own, None).await
+        }
+        Err(error) => Err(error),
+    }
+}

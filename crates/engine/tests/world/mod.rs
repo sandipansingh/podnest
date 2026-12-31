@@ -197,6 +197,11 @@ impl World {
         }
     }
 
+    /// The images of this service are removed with the world.
+    pub fn remember_images(&self, service_id: &str) {
+        fs::create_dir_all(self.dir.path().join("images").join(service_id)).unwrap();
+    }
+
     pub async fn deploy(&self, id: &str) -> deploys::Model {
         deploys::Entity::find_by_id(id).one(self.cx.db.read()).await.unwrap().unwrap()
     }
@@ -240,6 +245,9 @@ impl Drop for World {
         for id in list(&["ps", "-aq", "--filter", &label]) {
             let _ = run(&["rm", "-f", "-v", &id]);
         }
+        for volume in list(&["volume", "ls", "-q", "--filter", &label]) {
+            let _ = run(&["volume", "rm", &volume]);
+        }
         let _ = run(&["network", "rm", &format!("podnest-{}", self.environment)]);
         let _ = run(&["network", "rm", &format!("{}-base", self.id)]);
         // Only the images of this world's services.
@@ -261,6 +269,11 @@ pub struct App<'a> {
 }
 
 impl App<'_> {
+    /// The address of its repository.
+    pub fn repo(&self) -> String {
+        format!("http://{}/{}/.git", self.world.git, self.name)
+    }
+
     /// Saves these files as a new commit, in place of all earlier ones.
     pub fn push(&self, files: &[(&str, &str)]) -> String {
         for entry in fs::read_dir(&self.folder).unwrap().flatten() {
@@ -291,8 +304,7 @@ impl App<'_> {
     }
 
     async fn queue_commit(&self, commit: Option<String>) -> String {
-        // The images are removed with the world.
-        fs::create_dir_all(self.world.dir.path().join("images").join(&self.id)).unwrap();
+        self.world.remember_images(&self.id);
         self.world.act(CreateDeploy::new(&self.id, commit)).await.id
     }
 

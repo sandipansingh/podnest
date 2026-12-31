@@ -1,0 +1,439 @@
+//! Compose projects from the file to a visitor's answer. They need Docker.
+
+mod world;
+
+use podnest_actions::areas::{
+    compose::{
+        ChangeCompose, CreateCompose, DeleteCompose, RestoreCompose, Stack, Web, save_version,
+    },
+    deploys::{CreateDeploy, Rollback},
+    services::SourceSpec,
+};
+use podnest_core::{Secret, new_id};
+use podnest_db::{
+    entities::{deploys, domains, services, volumes},
+    kinds::{DeployState, ServiceKind, SourceKind},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    },
+    testing::both,
+    values::Json,
+};
+use podnest_engine::{compose, repair::repair};
+use serde_json::json;
+use world::{World, docker, run, runs};
+
+/// A database, a task that uses it, and a website that shows the result.
+const SHOP: &str = r#"
+services:
+  web:
+    image: busybox:1.37
+    init: true
+    command: httpd -f -p 8000 -h /www
+    volumes: [ "pages:/www", "./index.html:/www/index.html:ro" ]
+    ports: [ "80:8000" ]
+    depends_on: { setup: { condition: service_completed_successfully } }
+  setup:
+    image: postgres:17-alpine
+    environment: { PGPASSWORD: "${DB_PASSWORD}" }
+    command:
+      - sh
+      - -ec
+      - |
+        psql -h db -U postgres -c 'create table if not exists starts (id serial)'
+        psql -h db -U postgres -c 'insert into starts default values'
+        psql -h db -U postgres -tAc 'select count(*) from starts' > /www/starts
+    volumes: [ "pages:/www" ]
+    depends_on: { db: { condition: service_healthy } }
+  db:
+    image: postgres:17-alpine
+    environment: { POSTGRES_PASSWORD: "${DB_PASSWORD:?}" }
+    volumes: [ "data:/var/lib/postgresql/data" ]
+    healthcheck: { test: pg_isready -h 127.0.0.1 -U postgres, interval: 1s, retries: 60 }
+volumes: { data: {}, pages: {} }
+"#;
+
+/// A website that shows one text.
+fn site(text: &str) -> String {
+    format!(
+        "services:\n  web:\n    image: busybox:1.37\n    init: true\n    expose: [80]\n    \
+         command: ['sh', '-c', 'mkdir /www; echo {text} > /www/index.html; httpd -f -h /www']\n"
+    )
+}
+
+struct Shop<'a> {
+    world: &'a World,
+    id: String,
+    slug: String,
+}
+
+impl<'a> Shop<'a> {
+    async fn new(world: &'a World, name: &str, stack: Stack) -> Self {
+        Self::from(world, CreateCompose::new(&world.environment, name, stack)).await
+    }
+
+    async fn from(world: &'a World, new: CreateCompose) -> Self {
+        let slug = new.name.clone();
+        Self { world, id: world.act(new).await.id, slug }
+    }
+
+    async fn deploy(&self) -> deploys::Model {
+        self.world.remember_images(&self.id);
+        let id = self.world.act(CreateDeploy::new(&self.id, None)).await.id;
+        self.world.finish().await;
+        self.world.deploy(&id).await
+    }
+
+    async fn works(&self) -> deploys::Model {
+        let deploy = self.deploy().await;
+        let log = self.world.log(&deploy.id).await.join("\n");
+        assert_eq!((deploy.state, &deploy.reason), (DeployState::Ready, &None), "{log}");
+        deploy
+    }
+
+    async fn change(&self, change: impl FnOnce(&mut ChangeCompose)) {
+        let mut action = ChangeCompose::new(&self.id);
+        change(&mut action);
+        self.world.act(action).await;
+    }
+
+    async fn live(&self) -> Option<String> {
+        let row = services::Entity::find_by_id(&self.id).one(self.world.cx.db.read()).await;
+        row.unwrap().unwrap().live_deploy_id
+    }
+
+    async fn visit(&self, path: &str) -> (u16, String) {
+        let host = format!("{}.apps.test", self.slug);
+        let (status, text) = self.world.visit(&host, path).await.unwrap();
+        (status, text.trim().to_owned())
+    }
+
+    fn container(&self, name: &str) -> String {
+        format!("{}-{name}", self.id)
+    }
+
+    fn docker_id(&self, name: &str) -> String {
+        docker(&["inspect", "-f", "{{.Id}}", &self.container(name)])
+    }
+
+    fn sh(&self, name: &str, script: &str) -> String {
+        docker(&["exec", &self.container(name), "sh", "-c", script])
+    }
+}
+
+fn ok(text: &str) -> (u16, String) {
+    (200, text.to_owned())
+}
+
+fn shop(page: &str) -> Stack {
+    let mut stack = Stack::new(SHOP);
+    stack.env.insert("DB_PASSWORD".into(), "it's $ecret".into());
+    stack.files.insert("index.html".into(), page.into());
+    stack
+}
+
+#[test]
+fn a_project_goes_live_changes_and_goes_back() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let shop = Shop::new(&world, "shop", shop("version one")).await;
+        let first = shop.works().await;
+        assert_eq!(shop.live().await.as_ref(), Some(&first.id));
+        assert_eq!(shop.visit("/").await, ok("version one"));
+        assert_eq!(shop.visit("/starts").await, ok("1"));
+        assert_eq!(runs(&shop.container("setup")), Some(false));
+        let database = shop.docker_id("db");
+
+        let files = [("index.html".to_owned(), Secret::from("version two"))].into();
+        shop.change(|change| change.files = Some(files)).await;
+        let second = shop.works().await;
+        assert_eq!(shop.live().await, Some(second.id));
+        assert_eq!(shop.visit("/").await, ok("version two"));
+        // Like Docker Compose, tasks run with each version, and what did not change keeps running.
+        assert_eq!(shop.visit("/starts").await, ok("2"));
+        assert_eq!(shop.docker_id("db"), database);
+
+        world.act(Rollback { deploy_id: first.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(shop.live().await, Some(first.id));
+        assert_eq!(shop.visit("/").await, ok("version one"));
+        assert_eq!(shop.visit("/starts").await, ok("3"));
+        assert_eq!(shop.docker_id("db"), database);
+    }));
+}
+
+#[test]
+fn a_broken_version_changes_nothing() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, "shop", Stack::new(site("one"))).await;
+        let good = shop.works().await;
+        let before = shop.docker_id("web");
+        shop.change(|change| change.timeout_seconds = Some(8)).await;
+
+        // Found out before the old version is touched.
+        let missing = site("two").replace("busybox:1.37", "busybox:not-there");
+        shop.change(|change| change.compose = Some(missing.into())).await;
+        let failed = shop.deploy().await;
+        assert_eq!(failed.state, DeployState::Failed);
+        assert!(failed.reason.unwrap().contains("busybox:not-there"));
+        assert_eq!(shop.docker_id("web"), before);
+
+        let cases = [
+            (site("two").replace("httpd -f", "httpd -f -p 81"), "port 80"),
+            (site("two").replace("httpd -f", "echo no database; exit 3 #"), "no database"),
+            (
+                format!(
+                    "{}  other: {{ image: 'busybox:1.37', command: 'false', restart: 'no' }}\n",
+                    site("two")
+                ),
+                "other",
+            ),
+        ];
+        for (file, word) in cases {
+            shop.change(|change| change.compose = Some(file.clone().into())).await;
+            let failed = shop.deploy().await;
+            let reason = failed.reason.unwrap_or_default();
+            assert_eq!(failed.state, DeployState::Failed, "{file}");
+            assert!(reason.contains(word), "{file}: {reason}");
+            assert_eq!(shop.live().await.as_ref(), Some(&good.id));
+            assert_eq!(shop.visit("/").await, ok("one"));
+            assert_eq!(runs(&shop.container("other")), None);
+        }
+        // The first version of a project leaves nothing behind.
+        let mut stack = Stack::new(site("x").replace("httpd -f", "exit 3 #"));
+        stack.timeout_seconds = 3;
+        let other = Shop::new(&world, "other", stack).await;
+        assert_eq!(other.deploy().await.state, DeployState::Failed);
+        assert_eq!(runs(&other.container("web")), None);
+    });
+}
+
+#[test]
+fn projects_do_not_mix_up_their_names() {
+    run(async {
+        let world = World::new().await;
+        let file = |text: &str| {
+            format!(
+                "{}  ask: {{ image: 'busybox:1.37', init: true, command: sleep 1000 }}\n",
+                site(text)
+            )
+        };
+        let one = Shop::new(&world, "one", Stack::new(file("one"))).await;
+        let two = Shop::new(&world, "two", Stack::new(file("two"))).await;
+        one.works().await;
+        two.works().await;
+        for (shop, own) in [(&one, "one"), (&two, "two")] {
+            assert_eq!(shop.sh("ask", "wget -qO- http://web/"), own);
+            assert_eq!(shop.sh("web", "wget -qO- http://web/"), own);
+            assert_eq!(shop.sh("ask", "wget -qO- http://one--web/"), "one");
+            assert_eq!(shop.visit("/").await, ok(own));
+        }
+    });
+}
+
+#[test]
+fn a_project_from_git_is_built_and_keeps_what_it_wrote() {
+    run(async {
+        let world = World::new().await;
+        // Only its repository is used.
+        let repo = world.app("code").await;
+        let file = r#"
+services:
+  web:
+    build: { context: ./app, args: { WORD: "${WORD}" } }
+    init: true
+    env_file: .env
+    ports: [ "8080:80" ]
+    volumes: [ "./conf:/conf", "./data:/data" ]
+"#;
+        let dockerfile = "FROM busybox:1.37\nARG WORD\nCOPY . /www\nRUN echo $WORD > /www/word\n\
+                          CMD echo $GREETING > /www/greeting; exec httpd -f -h /www\n";
+        let push = |page: &str, conf: &str| {
+            repo.push(&[
+                ("deploy/compose.yaml", file),
+                ("deploy/app/Dockerfile", dockerfile),
+                ("deploy/app/index.html", page),
+                ("deploy/conf/a", conf),
+                ("deploy/conf/b", "b1 $HOME ${WORD}"),
+            ])
+        };
+        let commit = push("one", "a1");
+        let mut stack = Stack::new("");
+        stack.path = Some("deploy/compose.yaml".into());
+        stack.env.insert("WORD".into(), "built".into());
+        stack.env.insert("GREETING".into(), "hello".into());
+        let mut new = CreateCompose::new(&world.environment, "shop", stack);
+        let mut source = SourceSpec::of(SourceKind::Git);
+        source.repo = Some(repo.repo());
+        new.source = Some(source);
+        let shop = Shop::from(&world, new).await;
+
+        let first = shop.works().await;
+        assert_eq!(first.commit_sha, Some(commit));
+        assert_eq!(shop.visit("/").await, ok("one"));
+        assert_eq!(shop.visit("/word").await, ok("built"));
+        assert_eq!(shop.visit("/greeting").await, ok("hello"));
+        assert_eq!(shop.sh("web", "cat /conf/a /conf/b"), "a1b1 $HOME ${WORD}");
+        shop.sh("web", "echo mine > /conf/b; echo kept > /data/x");
+
+        push("two", "a2");
+        shop.works().await;
+        assert_eq!(shop.visit("/").await, ok("two"));
+        assert_eq!(shop.sh("web", "cat /conf/a /conf/b /data/x"), "a2mine\nkept");
+
+        // Going back needs neither Git nor a build.
+        std::fs::remove_dir_all(&repo.folder).unwrap();
+        world.act(Rollback { deploy_id: first.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(shop.live().await, Some(first.id));
+        assert_eq!(shop.visit("/").await, ok("one"));
+        assert_eq!(shop.sh("web", "cat /conf/a /conf/b /data/x"), "a1mine\nkept");
+    });
+}
+
+#[test]
+fn a_file_from_git_cannot_take_folders_of_the_server() {
+    run(async {
+        let world = World::new().await;
+        let repo = world.app("code").await;
+        let mut new = CreateCompose::new(&world.environment, "shop", Stack::new(""));
+        let mut source = SourceSpec::of(SourceKind::Git);
+        source.repo = Some(repo.repo());
+        new.source = Some(source);
+        let shop = Shop::from(&world, new).await;
+        for (more, word) in [
+            ("volumes: [ '/srv:/srv' ]", "/srv"),
+            ("volumes: [ '/var/run/docker.sock:/s' ]", "Docker"),
+            ("privileged: true", "privileged"),
+            ("network_mode: host", "network_mode"),
+        ] {
+            repo.push(&[("compose.yaml", &format!("{}    {more}\n", site("x")))]);
+            let failed = shop.deploy().await;
+            let reason = failed.reason.unwrap_or_default();
+            assert_eq!(failed.state, DeployState::Failed, "{more}");
+            assert!(reason.contains(word), "{more}: {reason}");
+            assert_eq!(runs(&shop.container("web")), None);
+        }
+        // A link must not lead to the server's own files either.
+        repo.push(&[("compose.yaml", &format!("{}    volumes: [ './conf:/conf' ]\n", site("x")))]);
+        std::os::unix::fs::symlink("/etc/passwd", repo.folder.join("conf")).unwrap();
+        world::git(&repo.folder, &["add", "-A"]);
+        world::git(&repo.folder, &["commit", "-q", "-m", "a link"]);
+        assert_eq!(shop.deploy().await.state, DeployState::Failed);
+    });
+}
+
+#[test]
+fn repair_follows_the_database() {
+    run(async {
+        let world = World::new().await;
+        let mut stack = shop("page");
+        // Two pages, of which one has a domain of its own.
+        stack.web = vec![Web::new("web", 8000), Web::new("extra", 80)];
+        let extra = site("extra").replace("services:\n  web:", "  extra:");
+        stack.compose = SHOP.replace("volumes: { data", &format!("{extra}volumes: {{ data")).into();
+        stack.web[1].host = Some("extra.example.com".into());
+        let shop = Shop::new(&world, "shop", stack).await;
+        for host in ["shop.example.com", "extra.example.com"] {
+            domain(&world, &shop.id, host).await;
+        }
+        shop.works().await;
+        let visit = async |host: &str| world.visit(host, "/").await.unwrap().1.trim().to_owned();
+        assert_eq!(visit("shop.example.com").await, "page");
+        assert_eq!(visit("extra.example.com").await, "extra");
+        assert_eq!(visit("shop--extra.apps.test").await, "extra");
+
+        // Somebody removed one by hand. The others are left alone, and so is the task that ended.
+        let (database, task) = (shop.docker_id("db"), shop.docker_id("setup"));
+        docker(&["rm", "-f", &shop.container("web")]);
+        docker(&["rm", "-f", &shop.container("extra")]);
+        repair(&world.engine).await.unwrap();
+        compose::repair(&world.engine).await.unwrap();
+        assert_eq!(shop.visit("/").await, ok("page"));
+        assert_eq!(shop.visit("/starts").await, ok("1"));
+        assert_eq!((shop.docker_id("db"), shop.docker_id("setup")), (database, task));
+
+        // In the bin it stops at once, and its data stays.
+        world.act(DeleteCompose { id: shop.id.clone() }).await;
+        world.finish().await;
+        for name in ["web", "setup", "db", "extra"] {
+            assert_eq!(runs(&shop.container(name)), None, "{name}");
+        }
+        world.act(RestoreCompose { id: shop.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(shop.visit("/starts").await, ok("2"));
+        let rows = volumes::Entity::find().filter(volumes::Column::ServiceId.eq(&shop.id));
+        let rows = rows.all(world.cx.db.read()).await.unwrap();
+        let mut names: Vec<_> = rows.iter().map(|row| (&*row.name, &*row.mount_path)).collect();
+        names.sort_unstable();
+        let data = ("data", "/var/lib/postgresql/data");
+        assert_eq!(names, [data, ("pages", "/www"), ("project files", "")]);
+    });
+}
+
+#[test]
+fn templates_can_start_a_version_themselves() {
+    run(async {
+        let world = World::new().await;
+        let shop = Shop::new(&world, "shop", Stack::new(site("unused"))).await;
+        let save = async |stack: &Stack| {
+            let tx = world.cx.db.begin_write().await.unwrap();
+            let id = save_version(&world.cx, &tx, &shop.id, stack).await.unwrap();
+            tx.commit().await.unwrap();
+            id
+        };
+        let row = services::Entity::find_by_id(&shop.id).one(world.cx.db.read()).await;
+        let mut row = row.unwrap().unwrap().into_active_model();
+        row.kind = Set(ServiceKind::Template);
+        let tx = world.cx.db.begin_write().await.unwrap();
+        row.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let mut stack = Stack::new(
+            site("one") + "    volumes: ['data:/data', './conf:/conf']\nvolumes: { data: {} }\n",
+        );
+        stack.files.insert("conf/a".into(), "word=${WORD} $uri".into());
+        stack.env.insert("WORD".into(), "yes".into());
+        let id = save(&stack).await;
+        let engine = &world.engine;
+        let _lock = compose::lock(&shop.id).await;
+        compose::up(engine, &shop.id, &id).await.unwrap();
+        assert_eq!(world.deploy(&id).await.state, DeployState::Ready);
+        assert_eq!(shop.live().await, None);
+        compose::make_live(engine, &shop.id, &id).await.unwrap();
+        assert_eq!(shop.live().await.as_ref(), Some(&id));
+        assert_eq!(shop.visit("/").await, ok("one"));
+        // A name is filled in only where it has braces and a value.
+        assert_eq!(shop.sh("web", "cat /conf/a"), "word=yes $uri");
+        let found = compose::volumes(engine, &shop.id, &id).await.unwrap();
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().any(|volume| volume.name == "data"));
+
+        compose::stop(engine, &shop.id).await.unwrap();
+        assert_eq!(runs(&shop.container("web")), None);
+        // While the lock is held, repair does not start it again.
+        compose::repair(engine).await.unwrap();
+        assert_eq!(runs(&shop.container("web")), None);
+        drop(_lock);
+        compose::repair(engine).await.unwrap();
+        assert_eq!(shop.visit("/").await, ok("one"));
+    });
+}
+
+/// An own domain that passed its check.
+async fn domain(world: &World, service_id: &str, host: &str) {
+    let tx = world.cx.db.begin_write().await.unwrap();
+    let row = domains::ActiveModel {
+        id: Set(new_id("dom")),
+        service_id: Set(service_id.to_owned()),
+        host: Set(host.into()),
+        path: Set("/".into()),
+        headers: Set(Json(json!({}))),
+        access_rules: Set(Json(json!({}))),
+        status: Set("active".into()),
+        ..Default::default()
+    };
+    domains::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
