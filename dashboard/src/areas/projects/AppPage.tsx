@@ -1,5 +1,5 @@
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
-import type { ReactNode } from 'react'
+import { type ReactNode, useEffect } from 'react'
 import { pages } from '..'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
@@ -56,6 +56,13 @@ const isRunning = ({ state }: Deploy) =>
 function Page({ app, project }: { app: Service; project: Project }) {
   const { tab: path } = useParams({ strict: false })
   const base = `/projects/${project.id}/apps/${app.id}`
+  // The app itself is read less often than its newest deploy, so its address would come late.
+  const newest = useNewestDeploy(app.id).data?.items[0]
+  const wentLive = newest?.live === true && newest.id !== app.live_deploy_id
+  const refresh = useRefresh()
+  useEffect(() => {
+    if (wentLive) void refresh()
+  }, [wentLive, refresh])
   const tab = appTabs.find((one) => one.path === path)
   return (
     <div>

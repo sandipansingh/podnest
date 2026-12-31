@@ -90,6 +90,13 @@ test('a connection is kept for another repo of the same host', () => {
   expect(elsewhere('http://git.example.com/a')?.connection_id).toBe(null)
 })
 
+test('another repo of a connection is chosen by its name', () => {
+  const source = { ...app.source, kind: 'git' as const, repo: 'acme/web' }
+  expect(editOf({ ...app, source }, { ...form, repo: 'acme/api' })).toEqual({
+    source: { ...source, repo: 'acme/api' },
+  })
+})
+
 test('a connection is not kept for a repo of another host', () => {
   expect(editOf(app, { ...form, repo: 'https://gitlab.com/acme/web' })).toEqual({
     source: {
