@@ -110,7 +110,7 @@ async fn the_room_for_a_copy_counts_whole_files_once() {
     let copies = place.copies();
     let mb = 1024 * 1024;
     place.sh("truncate -s 300M holes && head -c 5242880 /dev/zero > full && ln full again");
-    let size = copies.size(&[place.volume.clone()]).await.unwrap();
+    let size = copies.size(std::slice::from_ref(&place.volume)).await.unwrap();
     assert!((305 * mb..306 * mb).contains(&size), "{size}");
 }
 
