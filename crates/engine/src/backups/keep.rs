@@ -33,13 +33,26 @@ impl Backups<'_> {
         for row in too_old(&rows, &plans, cx.clock.now_ms()) {
             area::remove_later(cx, &tx, &row.id).await?;
         }
+        let mut half = Vec::new();
         for (_, row) in rows.into_iter().filter(|(named, row)| !named && is_open(row.state)) {
             tracing::warn!("the backup {} was interrupted too often, or canceled", row.id);
             let mut row = row.into_active_model();
             row.state = Set(BackupState::Failed);
-            row.update(&*tx).await?;
+            half.push(row.update(&*tx).await?);
         }
-        tx.commit().await
+        tx.commit().await?;
+        // If a store does not answer now, the file goes together with the row later.
+        for row in half {
+            if let Err(error) = self.remove_file(&row).await {
+                tracing::warn!("what is left of the backup {} stays for now: {error}", row.id);
+            }
+        }
+        Ok(())
+    }
+
+    async fn remove_file(&self, row: &backups::Model) -> Result<()> {
+        let Some(name) = &row.location else { return Ok(()) };
+        self.store(&row.store_id).await?.remove(name).await
     }
 
     /// Deletes a backup and its file.
@@ -48,9 +61,7 @@ impl Backups<'_> {
         let Some(row) = backups::Entity::find_by_id(id).one(cx.db.read()).await? else {
             return Ok(());
         };
-        if let Some(name) = &row.location {
-            self.store(&row.store_id).await?.remove(name).await?;
-        }
+        self.remove_file(&row).await?;
         let tx = cx.db.begin_write().await?;
         backups::Entity::delete_by_id(id).exec(&*tx).await?;
         tx.commit().await

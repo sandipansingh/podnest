@@ -66,12 +66,14 @@ impl Backups<'_> {
             return Err(Error::conflict("This backup is not complete, so it cannot be restored."));
         }
         // Reads all of it. A damaged file must not be found out about halfway.
-        let mut data = self.read(backup_id).await?;
-        copy(&mut data, &mut sink()).await.map_err(|error| {
+        let unread = |reason: String| {
             Error::conflict(format!(
-                "The backup could not be read, so nothing was changed: {error}"
+                "The backup could not be read, so nothing was changed: {reason}"
             ))
-        })?;
+        };
+        let data = self.read(backup_id).await;
+        let mut data = data.map_err(|error| unread(error.public_message()))?;
+        copy(&mut data, &mut sink()).await.map_err(|error| unread(error.to_string()))?;
         if let Some(before_id) = before_id {
             self.make(before_id, stop).await.map_err(|error| {
                 Error::conflict(format!(
