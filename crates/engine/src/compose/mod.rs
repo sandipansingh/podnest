@@ -42,7 +42,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Engine,
     deploy::{
-        advance, find, log, stopped,
+        advance, alert, find, log, stopped,
         switch::{self, Who},
         until, values,
     },
@@ -293,10 +293,13 @@ pub async fn up(engine: &Engine, service_id: &str, version_id: &str) -> Result<(
             change.ready_at = Set(Some(engine.cx.clock.now_ms()));
         }
         let tx = engine.cx.db.begin_write().await?;
-        let now = deploys::Entity::find_by_id(version_id).one(&*tx).await?.map(|row| row.state);
-        if started && now == Some(DeployState::Canceled) {
+        let now = deploys::Entity::find_by_id(version_id).one(&*tx).await?;
+        if started && now.as_ref().is_some_and(|now| now.state == DeployState::Canceled) {
             // A person was faster. What they chose stays.
             return Err(stopped());
+        }
+        if let Some(now) = now.filter(|_| result.is_err()) {
+            alert::failed(engine, &tx, &now).await?;
         }
         change.update(&*tx).await?;
         tx.commit().await?;

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use podnest_actions::areas::{
     backups::is_going_back,
-    deploys::{RUNNING, WAKE, must_sleep, switch_group},
+    deploys::{RUNNING, WAKE, is_stopped, must_sleep, switch_group},
 };
 use podnest_core::{Error, Result};
 use podnest_db::{
@@ -69,7 +69,7 @@ async fn visit(engine: &Engine, id: &str) -> Result<()> {
     tx.commit().await?;
     let db = engine.cx.db.read();
     // The visitor asked a moment ago.
-    if must_sleep(db, &service.id).await? {
+    if must_sleep(db, &service.id).await? || is_stopped(db, &service.id).await? {
         return Ok(());
     }
     // Dropped in the middle, it is like after a crash, and the next start cleans up.

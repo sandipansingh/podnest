@@ -115,7 +115,16 @@ fn a_broken_app_never_goes_live() {
             (command(answers_500), DeployState::Checking, vec!["500"]),
             ("FROM busybox:1.37\nRUN exit 7\n".into(), DeployState::Building, vec!["7"]),
         ];
-        for (dockerfile, step, words) in cases {
+        world.wants_messages().await;
+        app.env("API_KEY", "a-secret-value").await;
+        let mut told_before = 0;
+        let texts = [
+            "The new version started, but did not answer as it should.",
+            "The new version started, but did not answer as it should.",
+            "The new version started, but did not answer as it should.",
+            "It failed before the new version could start.",
+        ];
+        for ((dockerfile, step, words), text) in cases.into_iter().zip(texts) {
             app.push(&[("Dockerfile", &dockerfile)]);
             let deploy = app.deploy().await;
             let reason = deploy.reason.unwrap_or_default();
@@ -127,6 +136,24 @@ fn a_broken_app_never_goes_live() {
             assert_eq!(runs(&deploy.id), None, "it was left behind");
             assert_eq!(app.live().await, Some(good.id.clone()));
             assert_eq!(app.visit("/").await, (200, "version one".into()));
+
+            // The team hears of it once. The reason can hold what the app printed, so it stays here.
+            let told = world.told_of_failures().await;
+            told_before += 1;
+            assert_eq!(told.len(), told_before);
+            let notice = told.last().unwrap();
+            assert_eq!(notice["title"], "shop did not deploy");
+            assert_eq!(
+                notice["text"],
+                format!(
+                    "{text} The version from before is still live. The page of the deploy says why."
+                )
+            );
+            let facts = notice["facts"].as_array().unwrap();
+            assert!(
+                facts
+                    .contains(&json!({ "name": "Deploy", "value": format!("#{}", deploy.number) }))
+            );
         }
     });
 }
@@ -221,6 +248,7 @@ fn a_stopped_deploy_leaves_nothing_behind() {
         let world = World::new().await;
         let app = world.app("shop").await;
         app.push(&[("Dockerfile", "FROM busybox:1.37\nCMD sleep 300\n")]);
+        world.wants_messages().await;
         let id = app.queue().await;
         world.work.look().await.unwrap();
         while world.deploy(&id).await.state != DeployState::Checking {
@@ -235,6 +263,9 @@ fn a_stopped_deploy_leaves_nothing_behind() {
         }
         assert_eq!(world.deploy(&id).await.state, DeployState::Canceled);
         assert_eq!(app.live().await, None);
+        // Whoever stopped it knows.
+        world.finish().await;
+        assert!(world.told_of_failures().await.is_empty());
     });
 }
 
@@ -426,6 +457,17 @@ fn an_old_version_does_not_wake_while_its_database_is_restored() {
         world.finish().await;
         assert_eq!(runs(&old), Some(false));
         assert!(!world.log(&old).await.iter().any(|line| line.contains("could not wake up")));
+
+        // The same if a person stopped the app right after somebody asked.
+        let tx = world.cx.db.begin_write().await.unwrap();
+        let ways = jobs::Entity::delete_many().filter(jobs::Column::Kind.eq(JobKind::Restore));
+        ways.exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        world.team.clock.advance(Duration::from_secs(61));
+        wake(&world.cx, &service, &old).await.unwrap();
+        world.act(StopApp { id: app.id.clone() }).await;
+        world.finish().await;
+        assert_eq!(runs(&old), Some(false));
     });
 }
 

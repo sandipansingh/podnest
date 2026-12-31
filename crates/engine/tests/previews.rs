@@ -274,12 +274,19 @@ fn a_fork_cannot_read_other_private_code_or_change_after_the_yes() {
         from_fork(&shop, &thief);
         tell(&shop, &thief, "stranger/shop", true).await;
         approve(&shop, &thief).await;
+        world.wants_messages().await;
         world.finish().await;
         let copy = preview(&shop).await.1.copy_id;
         let last = async || deploys_of(&shop, &copy).await.pop().unwrap();
         let deploy = last().await;
         assert_eq!(deploy.state, DeployState::Failed);
         assert!(deploy.reason.as_ref().unwrap().contains("submodule"), "{deploy:?}");
+        let told = world.told_of_failures().await;
+        assert_eq!(told.len(), 1);
+        let of_preview = |fact: &serde_json::Value| {
+            fact["name"] == "Environment" && fact["value"] != "Production"
+        };
+        assert!(told[0]["facts"].as_array().unwrap().iter().any(of_preview), "{told:?}");
 
         // A person looks at one commit, and the stranger replaces it before it is built.
         let seen = change(&shop, "looks good");

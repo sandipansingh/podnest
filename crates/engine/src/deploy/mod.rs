@@ -3,6 +3,7 @@
 //! The container of a deploy has the deploy's ID as its name. A live site is never touched before
 //! the new version has passed its check.
 
+pub(crate) mod alert;
 mod before;
 pub mod check;
 pub(crate) mod log;
@@ -448,6 +449,7 @@ pub(crate) async fn advance(
     };
     if state == DeployState::Failed {
         change.failed_step = Set(Some(now.state));
+        alert::failed(engine, &tx, &now).await?;
     }
     change.state = Set(state);
     change.update(&*tx).await?;

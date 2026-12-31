@@ -33,7 +33,9 @@ use podnest_actions::{
 use podnest_core::{Config, Secret, new_id};
 use podnest_db::{
     Db,
-    entities::{build_logs, deploys, domains, env_vars, environments, jobs, services},
+    entities::{
+        build_logs, deploys, domains, env_vars, environments, jobs, notification_targets, services,
+    },
     kinds::{JobState, ScopeType, ServiceKind, SourceKind},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
     values::Json,
@@ -349,6 +351,38 @@ impl World {
 
     pub async fn service(&self, id: &str) -> services::Model {
         services::Entity::find_by_id(id).one(self.cx.db.read()).await.unwrap().unwrap()
+    }
+
+    /// From now on, the team has a place for messages. Nobody answers there.
+    pub async fn wants_messages(&self) {
+        let id = new_id("ntt");
+        let settings = json!({ "url": "http://127.0.0.1:9" }).to_string();
+        let sealed =
+            self.cx.secrets.seal(settings.as_bytes(), &format!("notification_targets:{id}"));
+        let tx = self.cx.db.begin_write().await.unwrap();
+        notification_targets::Entity::insert(notification_targets::ActiveModel {
+            id: Set(id),
+            team_id: Set(self.team.id.clone()),
+            provider: Set("webhook".into()),
+            name: Set("Hook".into()),
+            settings_sealed: Set(sealed.unwrap().into()),
+            events: Set(Json(json!(["*"]))),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// The messages about deploys that failed, the oldest first. Each counts once, however often it
+    /// was tried.
+    pub async fn told_of_failures(&self) -> Vec<Value> {
+        let jobs = jobs::Entity::find().order_by_asc(jobs::Column::Id);
+        let jobs = jobs.all(self.cx.db.read()).await.unwrap().into_iter().map(|job| job.payload.0);
+        jobs.filter(|job| job["handler"] == "notify" && job["failed_tries"] == 0)
+            .map(|job| job["notice"].clone())
+            .filter(|notice| notice["event"] == "deploy.failed")
+            .collect()
     }
 
     pub async fn log(&self, deploy_id: &str) -> Vec<String> {

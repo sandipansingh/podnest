@@ -227,9 +227,13 @@ fn a_broken_version_changes_nothing() {
         // Found out before the old version is touched.
         let missing = site("two").replace("busybox:1.37", "busybox:not-there");
         shop.change(|change| change.compose = Some(missing.into())).await;
+        world.wants_messages().await;
         let failed = shop.deploy().await;
         assert_eq!(failed.state, DeployState::Failed);
         assert!(failed.reason.unwrap().contains("busybox:not-there"));
+        let told = world.told_of_failures().await;
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0]["title"], "shop did not deploy");
         assert_eq!(shop.docker_id("web"), before);
 
         let cases = [
