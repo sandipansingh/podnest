@@ -326,7 +326,6 @@ fn has_visitors(kind: ServiceKind) -> Result<()> {
         ServiceKind::Database => {
             Err(Error::conflict("A database has no website, so it cannot have a domain."))
         }
-        _ => Err(Error::NotBuiltYet),
     }
 }
 
