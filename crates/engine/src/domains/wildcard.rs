@@ -177,7 +177,7 @@ pub(crate) async fn certificate(engine: &Engine) -> Result<Option<Certificate>> 
 
 /// 15 minutes, then twice as long each time, up to a day.
 fn pause(failed: u32) -> i64 {
-    (15 * MINUTE << (failed - 1).min(7)).min(24 * HOUR)
+    ((15 * MINUTE) << (failed - 1).min(7)).min(24 * HOUR)
 }
 
 /// The DNS accounts that may change the apps domain. It is a setting of the whole install, so only

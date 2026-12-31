@@ -6781,6 +6781,40 @@
           "file"
         ],
         "type": "string"
+      },
+      "WildcardCertificate": {
+        "properties": {
+          "expires_at": {
+            "description": "In milliseconds. Podnest renews it by itself",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "host": {
+            "description": "What it is for, such as `*.apps.example.com`. Empty if there is no apps domain",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "Why the last try failed and what helps. Also there if only the renewal failed",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "`missing`, `ready` or `failed`. Single deploys only have an address when it is `ready`. It\nis `missing` until the first team connects the DNS account that holds the domain",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
       }
     }
   },
@@ -9763,6 +9797,23 @@
         "summary": "Go back to this deploy",
         "x-podnest-action": "deploys.rollback",
         "x-podnest-permission": "deploys.rollback"
+      }
+    },
+    "/domains/wildcard": {
+      "get": {
+        "operationId": "read_wildcard_certificate",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WildcardCertificate"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The certificate for all addresses below the apps domain"
       }
     },
     "/environments": {

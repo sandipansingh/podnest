@@ -1,6 +1,6 @@
 //! A small install for one test: a database, a Caddy, a Git server and one project. Everything it
 //! makes in Docker is removed at the end.
-#![allow(dead_code)]
+#![allow(dead_code, unused_imports)]
 
 mod names;
 mod repository;
