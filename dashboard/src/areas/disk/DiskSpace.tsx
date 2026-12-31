@@ -57,7 +57,7 @@ export function DiskSpace({ app, project }: { app: Service; project: Project }) 
         may &&
         space.data?.watched && (
           <Button look="quiet" disabled={pending} onClick={() => ask(null)}>
-            Stop measuring
+            Switch off
           </Button>
         )
       }

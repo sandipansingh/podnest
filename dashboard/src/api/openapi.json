@@ -5887,7 +5887,7 @@
             "type": "integer"
           },
           "container_bytes": {
-            "description": "What the app wrote outside of its volumes. The next deploy removes it",
+            "description": "What all versions of the app that are still on the server wrote outside of its volumes",
             "format": "int64",
             "minimum": 0,
             "type": "integer"

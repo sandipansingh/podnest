@@ -70,7 +70,7 @@ test('a person chooses what happens when an app fills the disk', async ({ page, 
   await expect(box).toContainText('Podnest stopped this app because of its disk space')
 
   await page.unroute(`**/services/${app.id}/disk`)
-  await box.getByRole('button', { name: 'Stop measuring' }).click()
+  await box.getByRole('button', { name: 'Switch off' }).click()
   await expect.poll(saved).toBeNull()
   await expect(box.getByRole('button', { name: 'Measure disk space' })).toBeVisible()
 })
