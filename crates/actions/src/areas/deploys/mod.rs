@@ -15,6 +15,7 @@ use podnest_db::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, IntoActiveModel,
         QueryFilter, QueryOrder, sea_query::Expr,
     },
+    values::Sealed,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -47,6 +48,11 @@ pub fn open_env(cx: &Cx, deploy: &deploys::Model) -> Result<DeployEnv> {
     let Some(sealed) = &deploy.env_sealed else { return Ok(DeployEnv::new()) };
     let bytes = cx.secrets.open(sealed.as_str(), &env_place(&deploy.id))?;
     serde_json::from_slice(&bytes).internal()
+}
+
+pub(crate) fn seal_env(cx: &Cx, deploy_id: &str, env: &DeployEnv) -> Result<Sealed> {
+    let env = serde_json::to_vec(env).internal()?;
+    Ok(cx.secrets.seal(&env, &env_place(deploy_id))?.into())
 }
 
 fn env_place(deploy_id: &str) -> String {
@@ -101,7 +107,7 @@ impl Action for CreateDeploy {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let service = Found::find_active(&**tx, &self.service_id).await?.service;
-        if service.kind != ServiceKind::App {
+        if !matches!(service.kind, ServiceKind::App | ServiceKind::Compose) {
             return Err(Error::NotBuiltYet);
         }
         let hex = |sha: &String| {
@@ -141,7 +147,7 @@ impl Action for CreateDeploy {
             .exec(&**tx)
             .await?;
 
-        let env = serde_json::to_vec(&current_env(cx, tx, &found).await?).internal()?;
+        let env = current_env(cx, tx, &found).await?;
         deploys::Entity::insert(deploys::ActiveModel {
             id: Set(self.id.clone()),
             service_id: Set(self.service_id.clone()),
@@ -151,7 +157,7 @@ impl Action for CreateDeploy {
             commit_message: Set(self.commit_message.clone()),
             branch: Set(source.and_then(|source| source.branch)),
             url_id: Set(self.url_id.clone()),
-            env_sealed: Set(Some(cx.secrets.seal(&env, &env_place(&self.id))?.into())),
+            env_sealed: Set(Some(seal_env(cx, &self.id, &env)?)),
             settings: Set(found.service.settings.clone()),
             trigger: Set(self.trigger),
             actor_id: Set(self.actor_id.clone()),
@@ -401,7 +407,7 @@ pub fn scopes(found: &Found) -> [(ScopeType, &str); 4] {
 
 /// 10 random characters for the address of one deploy. Whoever has the address can open it, so it
 /// must not be possible to guess.
-fn new_url_id() -> String {
+pub(crate) fn new_url_id() -> String {
     const LETTERS: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
     let mut bytes = [0u8; 10];
     getrandom::fill(&mut bytes).expect("the system gives random numbers");

@@ -1,0 +1,536 @@
+//! Projects made of several containers, from a Compose file.
+//!
+//! The actions only save what should run. `podnest_engine::compose` runs it, as a deploy.
+
+mod file;
+mod fill;
+mod stack;
+#[cfg(test)]
+mod tests;
+
+use async_trait::async_trait;
+use podnest_core::{Error, Result, Secret, clean_name, new_id};
+use podnest_db::{
+    WriteTx,
+    entities::{deploys, servers, services},
+    kinds::{DeployState, DeployTrigger, ScopeType, ServiceKind, SourceKind},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+        QueryOrder,
+    },
+    values::Json,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{
+    Action, Change, Cx, LOCAL_SERVER, Ref, Risk, Target, Undo,
+    areas::{
+        deploys::{DeployEnv, EnvValue, new_url_id, seal_env},
+        env_vars::CreateEnvVar,
+        environments::Place,
+        services::{Found, SourceSpec, free_slug, move_to},
+    },
+    instance_team, register_action,
+};
+
+pub use file::*;
+pub use fill::fill;
+pub use stack::{
+    Checked, Content, Stack, StackSettings, Web, address, check_file, for_sealing_map,
+};
+
+const MOUNT: &str = "servers.mount";
+
+/// Folders of the server give control over it, so the owner of the install must agree.
+async fn mount_needed(tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+    let team_id = instance_team(&**tx).await?;
+    let target =
+        Target { team_id, project_id: None, environment_id: None, kind: "server", id: None };
+    Ok(vec![(MOUNT.to_owned(), target)])
+}
+
+fn is_stack(kind: ServiceKind) -> bool {
+    matches!(kind, ServiceKind::Compose | ServiceKind::Template)
+}
+
+async fn compose(tx: &WriteTx, id: &str, in_bin: bool) -> Result<Found> {
+    let found =
+        if in_bin { Found::find(&**tx, id).await } else { Found::find_active(&**tx, id).await }?;
+    // One-click services have actions of their own.
+    if found.service.kind == ServiceKind::Compose {
+        Ok(found)
+    } else {
+        Err(Error::not_found("Compose project"))
+    }
+}
+
+/// Makes a Compose project. It runs with its first deploy.
+#[derive(Serialize, Deserialize)]
+pub struct CreateCompose {
+    id: String,
+    source_id: String,
+    pub environment_id: String,
+    pub server_id: String,
+    pub name: String,
+    /// For a file in Git. Otherwise it is in `stack`.
+    pub source: Option<SourceSpec>,
+    pub stack: Stack,
+}
+
+impl CreateCompose {
+    pub fn new(environment_id: impl Into<String>, name: impl Into<String>, stack: Stack) -> Self {
+        Self {
+            id: new_id("svc"),
+            source_id: new_id("src"),
+            environment_id: environment_id.into(),
+            server_id: LOCAL_SERVER.to_owned(),
+            name: name.into(),
+            source: None,
+            stack,
+        }
+    }
+
+    fn env_vars(&self) -> impl Iterator<Item = CreateEnvVar> {
+        self.stack.env.iter().map(|(name, value)| {
+            CreateEnvVar::new(ScopeType::Service, &self.id, name, value.clone())
+        })
+    }
+}
+
+register_action!(CreateCompose);
+
+#[async_trait]
+impl Action for CreateCompose {
+    const NAME: &'static str = "compose.create";
+    const PERMISSION: &'static str = "services.create";
+    const RISK: Risk = Risk::Risky;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        let place = Place::find_active(&**tx, &self.environment_id).await?;
+        Ok(place.target("service", &self.id))
+    }
+
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        if self.stack.server_folders { mount_needed(tx).await } else { Ok(Vec::new()) }
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let team_id = Place::find(&**tx, &self.environment_id).await?.project.team_id;
+        let server = servers::Entity::find_by_id(&self.server_id).one(&**tx).await?;
+        server
+            .filter(|server| server.team_id.as_ref().is_none_or(|team| *team == team_id))
+            .ok_or_else(|| Error::not_found("server"))?;
+        let checked = check_origin(tx, &team_id, self.source.as_ref(), &self.stack).await?;
+        let name = clean_name(&self.name)?;
+        for var in self.env_vars() {
+            var.check()?;
+        }
+        let after = json!({
+            "name": name,
+            "slug": free_slug(tx, &name).await?,
+            "source": self.source,
+            "images": checked.images,
+            "env_vars": self.stack.env.keys().collect::<Vec<_>>(),
+            "files": self.stack.files.keys().collect::<Vec<_>>(),
+            "web": self.stack.web,
+            "open_ports": self.stack.open_ports,
+            "server_folders": self.stack.server_folders,
+        });
+        Ok(Change { after, warnings: checked.warnings, ..Default::default() })
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        let name = clean_name(&self.name)?;
+        let settings = if self.source.is_some() {
+            StackSettings { sealed: None, ..self.stack.seal(cx, &self.id)? }
+        } else {
+            self.stack.seal(cx, &self.id)?
+        };
+        services::Entity::insert(services::ActiveModel {
+            id: Set(self.id.clone()),
+            environment_id: Set(self.environment_id.clone()),
+            server_id: Set(self.server_id.clone()),
+            kind: Set(ServiceKind::Compose),
+            slug: Set(free_slug(tx, &name).await?),
+            name: Set(name),
+            settings: Set(Json(settings.to_json())),
+            ..Default::default()
+        })
+        .exec_without_returning(&**tx)
+        .await?;
+        let source = self.source.clone().unwrap_or_else(|| SourceSpec::of(SourceKind::Inline));
+        source.save(tx, &self.source_id, &self.id).await?;
+        for var in self.env_vars() {
+            var.apply(cx, tx).await?;
+        }
+        let undo = Undo::Run {
+            action: DeleteCompose::NAME,
+            args: json!({ "id": self.id }),
+            expects: describe(&Found::find(&**tx, &self.id).await?),
+        };
+        Ok((Ref { id: self.id.clone() }, undo))
+    }
+}
+
+/// The file is either given here or comes from Git, never both.
+async fn check_origin(
+    tx: &WriteTx,
+    team_id: &str,
+    source: Option<&SourceSpec>,
+    stack: &Stack,
+) -> Result<Checked> {
+    let Some(source) = source else { return stack.check() };
+    if !matches!(source.kind, SourceKind::Git | SourceKind::Github) {
+        return Err(Error::invalid("source", "A Compose file comes from Git or is pasted in."));
+    }
+    if !stack.compose.expose().is_empty() || !stack.files.is_empty() {
+        return Err(Error::invalid("compose", "The file comes from Git, so leave this empty."));
+    }
+    source.check(tx, team_id).await?;
+    // The other settings are checked now, the file with each deploy.
+    let usual = Stack::new("services: { web: { image: x } }");
+    Stack { compose: usual.compose, web: Vec::new(), ..stack.clone() }.check()?;
+    let settings = StackSettings { web: stack.web.clone(), ..Default::default() };
+    settings.check()?;
+    Ok(Checked { images: Default::default(), warnings: Vec::new() })
+}
+
+/// Changes a Compose project. The next deploy uses it.
+#[derive(Serialize, Deserialize)]
+pub struct ChangeCompose {
+    id: String,
+    source_id: String,
+    pub name: Option<String>,
+    pub source: Option<SourceSpec>,
+    #[serde(default, with = "maybe_sealed")]
+    pub compose: Option<Secret>,
+    /// Replaces all of them.
+    #[serde(default, with = "maybe_sealed_map")]
+    pub files: Option<std::collections::BTreeMap<String, Secret>>,
+    pub web: Option<Vec<Web>>,
+    pub path: Option<String>,
+    pub open_ports: Option<bool>,
+    pub server_folders: Option<bool>,
+    pub memory_mb: Option<u64>,
+    pub timeout_seconds: Option<u32>,
+    /// Only for undo: all settings as they were.
+    back_to: Option<Value>,
+}
+
+impl ChangeCompose {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            source_id: new_id("src"),
+            name: None,
+            source: None,
+            compose: None,
+            files: None,
+            web: None,
+            path: None,
+            open_ports: None,
+            server_folders: None,
+            memory_mb: None,
+            timeout_seconds: None,
+            back_to: None,
+        }
+    }
+
+    fn only_name(&self) -> bool {
+        self.source.is_none()
+            && self.compose.is_none()
+            && self.files.is_none()
+            && self.web.is_none()
+            && self.path.is_none()
+            && self.open_ports.is_none()
+            && self.server_folders.is_none()
+            && self.memory_mb.is_none()
+            && self.timeout_seconds.is_none()
+            && self.back_to.is_none()
+    }
+
+    /// The new settings, with the sealed part as it was.
+    fn settings(&self, service: &services::Model) -> Result<StackSettings> {
+        if let Some(back) = &self.back_to {
+            return StackSettings::read(back);
+        }
+        let mut settings = StackSettings::read(&service.settings.0)?;
+        if let Some(web) = &self.web {
+            settings.web.clone_from(web);
+        }
+        if let Some(path) = &self.path {
+            settings.path = Some(path.clone()).filter(|path| !path.is_empty());
+        }
+        settings.open_ports = self.open_ports.unwrap_or(settings.open_ports);
+        settings.server_folders = self.server_folders.unwrap_or(settings.server_folders);
+        settings.memory_mb = self.memory_mb.unwrap_or(settings.memory_mb);
+        settings.timeout_seconds = self.timeout_seconds.unwrap_or(settings.timeout_seconds);
+        Ok(settings)
+    }
+
+    async fn state(&self, tx: &WriteTx) -> Result<Value> {
+        let found = Found::find(&**tx, &self.id).await?;
+        let mut now = describe(&found);
+        now["settings"] = StackSettings::read(&found.service.settings.0)?.shown();
+        now["source"] = json!(SourceSpec::find(&**tx, &self.id).await?);
+        Ok(now)
+    }
+}
+
+register_action!(ChangeCompose);
+
+#[async_trait]
+impl Action for ChangeCompose {
+    const NAME: &'static str = "compose.change";
+    const PERMISSION: &'static str = "services.update";
+    const RISK: Risk = Risk::Risky;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        Ok(compose(tx, &self.id, false).await?.target())
+    }
+
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let service = compose(tx, &self.id, false).await?.service;
+        // Whoever changes what runs with the server's folders has these folders too.
+        let folders = !self.only_name() && self.settings(&service)?.server_folders;
+        if folders { mount_needed(tx).await } else { Ok(Vec::new()) }
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let found = compose(tx, &self.id, false).await?;
+        let settings = self.settings(&found.service)?;
+        settings.check()?;
+        let before = self.state(tx).await?;
+        let mut after = before.clone();
+        after["settings"] = settings.shown();
+        if let Some(name) = &self.name {
+            after["name"] = json!(clean_name(name)?);
+        }
+        let mut warnings = Vec::new();
+        if let Some(source) = &self.source {
+            if self.compose.is_some() {
+                return Err(Error::invalid("compose", "The file comes from Git now."));
+            }
+            source.check(tx, &found.place.project.team_id).await?;
+            let git = matches!(source.kind, SourceKind::Git | SourceKind::Github);
+            if !git && self.back_to.is_none() {
+                let message = "To paste a file in, send it as compose.";
+                return Err(Error::invalid("source", message));
+            }
+            after["source"] = json!(source);
+        }
+        if let Some(text) = &self.compose {
+            let web = &settings.web;
+            let checked = check_file(text.expose(), web, settings.server_folders, &|_| None)?;
+            after["images"] = json!(checked.images);
+            after["source"] = json!(SourceSpec::of(SourceKind::Inline));
+            // Its env vars are sealed, so it is not known here which are missing.
+            warnings.extend(checked.warnings.into_iter().filter(|w| !w.contains("needs a value")));
+        }
+        if let Some(files) = &self.files {
+            Stack { files: files.clone(), ..Stack::new("services: { web: { image: x } }") }
+                .check()?;
+            after["files"] = json!(files.keys().collect::<Vec<_>>());
+        }
+        Ok(Change { before, after, warnings })
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        let found = compose(tx, &self.id, false).await?;
+        let old = SourceSpec::find(&**tx, &self.id).await?;
+        let mut args = json!({
+            "id": self.id,
+            "source_id": new_id("src"),
+            "name": found.service.name,
+            // Only one from Git is put back this way. A pasted file is in the settings.
+            "source": old,
+        });
+        if !self.only_name() {
+            args["back_to"] = found.service.settings.0.clone();
+        } else {
+            args["source"] = Value::Null;
+        }
+        let mut settings = self.settings(&found.service)?;
+        if self.back_to.is_none() && (self.compose.is_some() || self.files.is_some()) {
+            let mut content = settings.open(cx, &self.id)?;
+            if let Some(text) = &self.compose {
+                content.compose = text.clone();
+            }
+            if let Some(files) = &self.files {
+                content.files.clone_from(files);
+            }
+            settings.seal(cx, &self.id, &content)?;
+        }
+        let mut row = found.service.clone().into_active_model();
+        if let Some(name) = &self.name {
+            row.name = Set(clean_name(name)?);
+        }
+        row.settings = Set(Json(settings.to_json()));
+        row.update(&**tx).await?;
+        if let Some(source) = &self.source {
+            source.save(tx, &self.source_id, &self.id).await?;
+        } else if self.compose.is_some() {
+            SourceSpec::of(SourceKind::Inline).save(tx, &self.source_id, &self.id).await?;
+        }
+        let expects = self.state(tx).await?;
+        Ok((Ref { id: self.id.clone() }, Undo::Run { action: Self::NAME, args, expects }))
+    }
+}
+
+/// Moves a project with its volumes to the bin. Its containers stop and its data stays.
+#[derive(Serialize, Deserialize)]
+pub struct DeleteCompose {
+    pub id: String,
+}
+
+register_action!(DeleteCompose);
+
+#[async_trait]
+impl Action for DeleteCompose {
+    const NAME: &'static str = "compose.delete";
+    const PERMISSION: &'static str = "services.delete";
+    const RISK: Risk = Risk::Risky;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        Ok(compose(tx, &self.id, false).await?.target())
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let before = describe(&compose(tx, &self.id, false).await?);
+        let mut after = before.clone();
+        after["in_bin"] = json!(true);
+        let warnings = vec!["All its containers stop, and its addresses no longer answer.".into()];
+        Ok(Change { before, after, warnings })
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        move_to(cx, tx, &self.id, Some(cx.clock.now_ms()), RestoreCompose::NAME).await
+    }
+}
+
+/// Takes a project out of the bin, with its data. Its live version starts again.
+#[derive(Serialize, Deserialize)]
+pub struct RestoreCompose {
+    pub id: String,
+}
+
+register_action!(RestoreCompose);
+
+#[async_trait]
+impl Action for RestoreCompose {
+    const NAME: &'static str = "compose.restore";
+    const PERMISSION: &'static str = "services.delete";
+    // It starts containers again.
+    const RISK: Risk = Risk::Risky;
+    type Output = Ref;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        Ok(compose(tx, &self.id, true).await?.target())
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let found = compose(tx, &self.id, true).await?;
+        if found.service.deleted_at.is_none() {
+            return Err(Error::conflict("This project is not in the bin."));
+        }
+        if !found.place.is_active() {
+            let message = "Its environment or project is in the bin. Restore that first.";
+            return Err(Error::conflict(message));
+        }
+        let before = describe(&found);
+        let mut after = before.clone();
+        after["in_bin"] = json!(false);
+        Ok(Change { before, after, warnings: Vec::new() })
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Ref, Undo)> {
+        move_to(cx, tx, &self.id, None, DeleteCompose::NAME).await
+    }
+}
+
+fn describe(found: &Found) -> Value {
+    json!({ "name": found.service.name, "in_bin": found.service.deleted_at.is_some() })
+}
+
+/// Checks and saves a version of a one-click service, and returns its ID: a deploy that nobody
+/// works on. `podnest_engine::compose::up` starts it.
+///
+/// The caller checks the permissions, also `servers.mount` if `stack.server_folders` is set.
+pub async fn save_version(
+    cx: &Cx,
+    tx: &WriteTx,
+    service_id: &str,
+    stack: &Stack,
+) -> Result<String> {
+    let service = Found::find_active(&**tx, service_id).await?.service;
+    if !is_stack(service.kind) {
+        return Err(Error::not_found("Compose project"));
+    }
+    stack.check()?;
+    let last = deploys::Entity::find()
+        .filter(deploys::Column::ServiceId.eq(service_id))
+        .order_by_desc(deploys::Column::Number)
+        .one(&**tx)
+        .await?;
+    let env: DeployEnv = stack
+        .env
+        .iter()
+        .map(|(name, value)| (name.clone(), EnvValue { value: value.clone(), build_time: true }))
+        .collect();
+    let id = new_id("dep");
+    deploys::Entity::insert(deploys::ActiveModel {
+        id: Set(id.clone()),
+        service_id: Set(service_id.to_owned()),
+        number: Set(last.map_or(0, |last| last.number) + 1),
+        // Not one that is waiting: repair ends those that have no job.
+        state: Set(DeployState::Canceled),
+        reason: Set(Some("It has not been started.".to_owned())),
+        url_id: Set(new_url_id()),
+        env_sealed: Set(Some(seal_env(cx, &id, &env)?)),
+        settings: Set(Json(stack.seal(cx, service_id)?.to_json())),
+        trigger: Set(DeployTrigger::Manual),
+        ..Default::default()
+    })
+    .exec_without_returning(&**tx)
+    .await?;
+    Ok(id)
+}
+
+/// Like `for_sealing`, for a value that may be missing.
+mod maybe_sealed {
+    use podnest_core::Secret;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(value: &Option<Secret>, to: S) -> Result<S::Ok, S::Error> {
+        value.as_ref().map(Secret::expose).serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Secret>, D::Error> {
+        Option::deserialize(from)
+    }
+}
+
+mod maybe_sealed_map {
+    use std::collections::BTreeMap;
+
+    use podnest_core::Secret;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    type Values = Option<BTreeMap<String, Secret>>;
+
+    pub fn serialize<S: Serializer>(values: &Values, to: S) -> Result<S::Ok, S::Error> {
+        let plain = |values: &BTreeMap<String, Secret>| {
+            let plain = values.iter().map(|(name, value)| (name.clone(), value.expose().into()));
+            plain.collect::<BTreeMap<String, String>>()
+        };
+        values.as_ref().map(plain).serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Values, D::Error> {
+        Option::deserialize(from)
+    }
+}

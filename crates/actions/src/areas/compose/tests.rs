@@ -1,0 +1,252 @@
+use podnest_core::{Error, Result, Secret};
+use podnest_db::{
+    entities::*,
+    kinds::{DeployState, ServiceKind},
+    sea_orm::EntityTrait,
+    testing::both,
+};
+use serde_json::{Value, json};
+
+use super::*;
+use crate::{
+    Actor, ActorKind, Outcome,
+    areas::{
+        deploys::{CreateDeploy, open_env},
+        projects::CreateProject,
+    },
+    run,
+    testing::Team,
+    undo,
+};
+
+const FILE: &str = "services:\n  web:\n    image: shop:1\n    ports: ['8080:3000']\n    environment: { KEY: '${KEY}', LATER: '${LATER:?}' }\n";
+
+struct Shop {
+    cx: Cx,
+    team: Team,
+    environment: String,
+}
+
+impl Shop {
+    async fn new(db: podnest_db::Db) -> Self {
+        let (cx, team) = Team::new(db).await;
+        done(run(&cx, &team.owner, CreateProject::new(&team.id, "Shop")).await);
+        let environment = environments::Entity::find().one(cx.db.read()).await.unwrap().unwrap().id;
+        Self { cx, team, environment }
+    }
+
+    fn create(&self, stack: Stack) -> CreateCompose {
+        CreateCompose::new(&self.environment, "Shop", stack)
+    }
+
+    async fn made(&self) -> String {
+        let mut stack = Stack::new(FILE);
+        stack.env.insert("KEY".into(), "hunter2".into());
+        stack.files.insert("files/app.conf".into(), "token=sesame".into());
+        done(run(&self.cx, &self.team.admin, self.create(stack)).await).0
+    }
+
+    async fn service(&self, id: &str) -> services::Model {
+        services::Entity::find_by_id(id).one(self.cx.db.read()).await.unwrap().unwrap()
+    }
+
+    async fn stack(&self, id: &str) -> Content {
+        let service = self.service(id).await;
+        StackSettings::read(&service.settings.0).unwrap().open(&self.cx, id).unwrap()
+    }
+}
+
+fn done(outcome: Result<Outcome<Ref>>) -> (String, String) {
+    match outcome.unwrap() {
+        Outcome::Done { value, audit_event_id } => (value.id, audit_event_id),
+        outcome => panic!("{outcome:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_project_is_made_and_its_secrets_are_sealed() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.made().await;
+        let service = shop.service(&id).await;
+        assert_eq!((service.kind, &*service.slug), (ServiceKind::Compose, "shop"));
+        let stack = shop.stack(&id).await;
+        assert_eq!(stack.compose.expose(), FILE);
+        assert_eq!(stack.files["files/app.conf"].expose(), "token=sesame");
+        let vars = env_vars::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        assert_eq!((vars.len(), &*vars[0].name, vars[0].secret), (1, "KEY", true));
+
+        // Nothing readable is left anywhere, the history included.
+        let events = audit_events::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        let text = format!("{:?} {events:?} {vars:?}", service.settings);
+        for secret in ["hunter2", "sesame", "shop:1"] {
+            assert!(!text.contains(secret) || secret == "shop:1", "{secret}");
+        }
+
+        // A deploy keeps what it was made with.
+        let deploy = done(run(&shop.cx, &shop.team.member, CreateDeploy::new(&id, None)).await).0;
+        let row = deploys::Entity::find_by_id(&deploy).one(shop.cx.db.read()).await.unwrap();
+        let row = row.unwrap();
+        assert_eq!(row.settings, service.settings);
+        assert_eq!(open_env(&shop.cx, &row).unwrap()["KEY"].value.expose(), "hunter2");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_wrong_file_makes_nothing() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let web = |service: &str| Web::new(service, 3000);
+        let mut wrong = vec![Stack::new("services: { web: { image: x, privileged: true } }")];
+        wrong.push(Stack { web: vec![web("other")], ..Stack::new(FILE) });
+        wrong.push(Stack { web: vec![Web { port: 0, ..web("web") }], ..Stack::new(FILE) });
+        wrong.push(Stack { web: vec![Web { path: "x".into(), ..web("web") }], ..Stack::new(FILE) });
+        wrong.push(Stack { memory_mb: 1, ..Stack::new(FILE) });
+        let mut outside = Stack::new(FILE);
+        outside.files.insert("../x".into(), "".into());
+        wrong.push(outside);
+        for stack in wrong {
+            let text = format!("{stack:?}");
+            let error = run(&shop.cx, &shop.team.owner, shop.create(stack)).await.unwrap_err();
+            assert_eq!(error.code(), "invalid", "{text}");
+        }
+        assert!(services::Entity::find().one(shop.cx.db.read()).await.unwrap().is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn only_the_owner_of_the_install_may_use_folders_of_the_server() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let text = "services: { web: { image: x, volumes: ['/mnt/films:/films'] } }";
+        let stack = |server_folders| Stack { server_folders, ..Stack::new(text) };
+        let admin = &shop.team.admin;
+        let refused = run(&shop.cx, &shop.team.owner, shop.create(stack(false))).await;
+        assert_eq!(refused.unwrap_err().code(), "invalid");
+        let refused = run(&shop.cx, admin, shop.create(stack(true))).await;
+        assert!(
+            matches!(refused, Err(Error::Forbidden { permission }) if permission == "servers.mount")
+        );
+        // The Owner of another team does not own the server.
+        let other = Team::add(&shop.cx, "other").await;
+        let project = done(run(&shop.cx, &other.owner, CreateProject::new(&other.id, "X")).await).0;
+        let all = environments::Entity::find().all(shop.cx.db.read()).await.unwrap();
+        let environment = all.into_iter().find(|one| one.project_id == project).unwrap().id;
+        let create = CreateCompose::new(environment, "X", stack(true));
+        assert!(run(&shop.cx, &other.owner, create).await.is_err());
+
+        let create = shop.create(stack(true));
+        let id = done(run(&shop.cx, &shop.team.owner, create).await).0;
+        // Nobody else may then change what runs with these folders.
+        let mut change = ChangeCompose::new(&id);
+        change.compose = Some(text.replace("image: x", "image: evil").into());
+        assert_eq!(run(&shop.cx, admin, change).await.unwrap_err().code(), "forbidden");
+        let mut change = ChangeCompose::new(&id);
+        change.name = Some("Films".into());
+        done(run(&shop.cx, admin, change).await);
+        // Giving the folders up is fine. Undo would bring them back, so it needs the permission.
+        let mut change = ChangeCompose::new(&id);
+        change.compose = Some(FILE.into());
+        change.server_folders = Some(false);
+        let event = done(run(&shop.cx, admin, change).await).1;
+        assert_eq!(undo(&shop.cx, admin, &event).await.unwrap_err().code(), "forbidden");
+        undo(&shop.cx, &shop.team.owner, &event).await.unwrap();
+        assert!(shop.stack(&id).await.compose.expose().contains("/mnt/films"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_change_can_be_undone() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.made().await;
+        let before = shop.service(&id).await;
+        let mut change = ChangeCompose::new(&id);
+        change.compose = Some(FILE.replace("shop:1", "shop:2").into());
+        change.web = Some(vec![Web::new("web", 3000)]);
+        let event = done(run(&shop.cx, &shop.team.admin, change).await).1;
+        let content = shop.stack(&id).await;
+        assert!(content.compose.expose().contains("shop:2"));
+        // What was not named stays.
+        assert_eq!(content.files["files/app.conf"].expose(), "token=sesame");
+        undo(&shop.cx, &shop.team.admin, &event).await.unwrap();
+        assert_eq!(shop.service(&id).await.settings, before.settings);
+
+        let delete = DeleteCompose { id: id.clone() };
+        let event = done(run(&shop.cx, &shop.team.admin, delete).await).1;
+        assert!(shop.service(&id).await.deleted_at.is_some());
+        undo(&shop.cx, &shop.team.admin, &event).await.unwrap();
+        assert!(shop.service(&id).await.deleted_at.is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_ai_and_a_member_cannot_choose_what_runs() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let member = run(&shop.cx, &shop.team.member, shop.create(Stack::new(FILE))).await;
+        assert_eq!(member.unwrap_err().code(), "forbidden");
+        let id = shop.made().await;
+        let ai = Actor { kind: ActorKind::Mcp, ..shop.team.key.clone() };
+        let mut change = ChangeCompose::new(&id);
+        change.compose = Some(FILE.replace("shop:1", "evil:1").into());
+        let Outcome::Waiting { change, .. } = run(&shop.cx, &ai, change).await.unwrap() else {
+            panic!("it did not ask")
+        };
+        // The person who approves sees which images would run.
+        assert_eq!(change.after["images"], json!({ "web": "evil:1" }), "{change:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_version_is_saved_for_a_ready_made_service() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let id = shop.made().await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        let mut stack = Stack::new(FILE);
+        stack.env.insert("KEY".into(), "two".into());
+        let first = save_version(&shop.cx, &tx, &id, &stack).await.unwrap();
+        let second = save_version(&shop.cx, &tx, &id, &stack).await.unwrap();
+        let bad = Stack::new("services: { web: { image: x, pid: host } }");
+        assert_eq!(save_version(&shop.cx, &tx, &id, &bad).await.unwrap_err().code(), "invalid");
+        tx.commit().await.unwrap();
+        let db = shop.cx.db.read();
+        let find = async |id: &str| deploys::Entity::find_by_id(id).one(db).await.unwrap().unwrap();
+        let (first, second) = (find(&first).await, find(&second).await);
+        assert_eq!((first.number, second.number), (1, 2));
+        assert_eq!(first.state, DeployState::Canceled, "it has not run yet");
+        assert_eq!(open_env(&shop.cx, &second).unwrap()["KEY"].value.expose(), "two");
+        assert!(jobs::Entity::find().one(db).await.unwrap().is_none());
+    })
+    .await;
+}
+
+#[test]
+fn every_page_has_its_own_address() {
+    let web = |service: &str| Web::new(service, 80);
+    let address = |web: &Web, n| address("shop", "apps.test", web, n);
+    assert_eq!(address(&web("app"), 0).as_deref(), Some("shop.apps.test"));
+    // No slug has two dashes, so no other service can have this address.
+    assert_eq!(address(&web("API_v2"), 1).as_deref(), Some("shop--api-v2.apps.test"));
+    let own = Web { host: Some("shop.com".into()), ..web("app") };
+    assert_eq!(address(&own, 0).as_deref(), Some("shop.com"));
+    // Names with dashes in the third and fourth place are kept for other alphabets.
+    assert_eq!(super::address("ab", "apps.test", &web("api"), 1), None);
+    assert_eq!(super::address(&"a".repeat(52), "apps.test", &web("a-long-name"), 1), None);
+}
+
+#[test]
+fn a_stack_does_not_print_its_secrets() {
+    let mut stack = Stack::new("password: hunter2");
+    stack.env.insert("KEY".into(), Secret::from("hunter2"));
+    let saved: Value = serde_json::to_value(&stack).unwrap();
+    assert!(!format!("{stack:?}").contains("hunter2"));
+    // Saved arguments of an action are sealed, so they hold the values.
+    assert_eq!(serde_json::from_value::<Stack>(saved).unwrap(), stack);
+}

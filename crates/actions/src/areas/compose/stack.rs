@@ -1,0 +1,322 @@
+//! What is saved about a Compose project.
+
+use std::collections::BTreeMap;
+
+use podnest_core::{Error, OrInternal, Result, Secret, secret::for_sealing, slug};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use utoipa::ToSchema;
+
+use super::file::{Project, project_path};
+use crate::Cx;
+
+const MOST_FILES: usize = 200;
+const MOST_FILE_BYTES: usize = 4 * 1024 * 1024;
+
+/// A page of a project that visitors can open.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Web {
+    /// The service in the Compose file
+    pub service: String,
+    /// The port it listens on
+    pub port: u16,
+    /// Which of the project's own domains leads here. The domain itself is added like any other.
+    /// Without one, the page has an address below the apps domain
+    #[serde(default)]
+    pub host: Option<String>,
+    /// The page that must answer before a new version counts as working
+    #[serde(default = "start_page")]
+    pub path: String,
+}
+
+fn start_page() -> String {
+    "/".to_owned()
+}
+
+impl Web {
+    pub fn new(service: impl Into<String>, port: u16) -> Self {
+        Self { service: service.into(), port, host: None, path: start_page() }
+    }
+}
+
+/// The address of a page, if it can have one. `number` is its place in the list of pages.
+pub fn address(own_slug: &str, apps_domain: &str, web: &Web, number: usize) -> Option<String> {
+    if let Some(host) = &web.host {
+        return Some(host.clone());
+    }
+    if number == 0 {
+        return Some(format!("{own_slug}.{apps_domain}"));
+    }
+    // A slug never holds two dashes, so this cannot be the address of another service.
+    let name = format!("{own_slug}--{}", slug(&web.service, |_| false));
+    // `ab--…` is kept for names in other alphabets, and certificates for it are refused.
+    (own_slug.len() != 2 && name.len() <= 63).then(|| format!("{name}.{apps_domain}"))
+}
+
+/// Everything a person, a ready-made service or an import gives us for a project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stack {
+    /// The Compose file. Empty if it comes from Git.
+    #[serde(with = "for_sealing")]
+    pub compose: Secret,
+    /// The values for `${NAME}`.
+    #[serde(with = "for_sealing_map")]
+    pub env: BTreeMap<String, Secret>,
+    /// Files next to the Compose file, such as `files/nginx.conf`. `${NAME}` in them is filled in.
+    /// One that starts with `#!` can be run.
+    #[serde(with = "for_sealing_map")]
+    pub files: BTreeMap<String, Secret>,
+    /// Empty means the only page there is.
+    pub web: Vec<Web>,
+    /// Where the Compose file is in the repo. Empty means one of the usual names.
+    pub path: Option<String>,
+    /// Whether the ports in the file are opened on the server. Websites do not need it.
+    pub open_ports: bool,
+    /// Whether it may use folders of the server. Needs `servers.mount`.
+    pub server_folders: bool,
+    /// For each service that sets no limit itself.
+    pub memory_mb: u64,
+    pub timeout_seconds: u32,
+}
+
+impl Stack {
+    pub fn new(compose: impl Into<String>) -> Self {
+        let StackSettings { memory_mb, timeout_seconds, .. } = StackSettings::default();
+        Self {
+            compose: Secret::from(compose.into()),
+            env: BTreeMap::new(),
+            files: BTreeMap::new(),
+            web: Vec::new(),
+            path: None,
+            open_ports: false,
+            server_folders: false,
+            memory_mb,
+            timeout_seconds,
+        }
+    }
+
+    /// Checks everything that can be known before the first start.
+    pub fn check(&self) -> Result<Checked> {
+        let env = |name: &str| self.env.get(name).map(|value| value.expose().to_owned());
+        self.settings().check()?;
+        check_files(&self.files)?;
+        check_file(self.compose.expose(), &self.web, self.server_folders, &env)
+    }
+
+    /// Without the sealed part.
+    fn settings(&self) -> StackSettings {
+        StackSettings {
+            sealed: None,
+            path: self.path.clone(),
+            web: self.web.clone(),
+            open_ports: self.open_ports,
+            server_folders: self.server_folders,
+            memory_mb: self.memory_mb,
+            timeout_seconds: self.timeout_seconds,
+            ..Default::default()
+        }
+    }
+
+    /// What `services.settings` and `deploys.settings` hold for it.
+    pub fn seal(&self, cx: &Cx, service_id: &str) -> Result<StackSettings> {
+        let mut settings = self.settings();
+        let content = Content { compose: self.compose.clone(), files: self.files.clone() };
+        settings.seal(cx, service_id, &content)?;
+        Ok(settings)
+    }
+}
+
+/// What a check found, for the person who decides.
+pub struct Checked {
+    /// The image or the build folder of each service.
+    pub images: BTreeMap<String, String>,
+    pub warnings: Vec<String>,
+}
+
+/// Missing values are no mistake yet, because they can still be added.
+pub fn check_file(
+    text: &str,
+    web: &[Web],
+    server_folders: bool,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<Checked> {
+    let mut warnings = Vec::new();
+    let project = Project::read(text, env).or_else(|error| {
+        let project = Project::read(text, &|name| env(name).or_else(|| Some("1".to_owned())));
+        warnings.push(error.public_message());
+        project.map_err(|_| error)
+    })?;
+    if !server_folders && let Some(folder) = project.server_folders().first() {
+        return Err(Error::invalid(
+            "server_folders",
+            format!(
+                "The file uses the server's folder {folder}. The owner of this install can allow \
+                 that with the setting server_folders. A volume needs no permission."
+            ),
+        ));
+    }
+    if let Some(web) = web.iter().find(|web| !project.services.contains_key(&web.service)) {
+        let message = format!("The file has no service {}.", web.service);
+        return Err(Error::invalid("web", message));
+    }
+    if web.is_empty() && project.guess_web().is_none() {
+        warnings.push(
+            "It gets no web address, because the file does not say which service is the website. \
+             Choose one in its settings."
+                .to_owned(),
+        );
+    }
+    warnings.extend(project.notes);
+    let images = project
+        .services
+        .iter()
+        .map(|(name, service)| {
+            let build = service.build.as_ref().map(|build| format!("./{}", build.context));
+            (name.clone(), build.or_else(|| service.image.clone()).unwrap_or_default())
+        })
+        .collect();
+    Ok(Checked { images, warnings })
+}
+
+fn check_files(files: &BTreeMap<String, Secret>) -> Result<()> {
+    let wrong = |message: String| Err(Error::invalid("files", message));
+    for path in files.keys() {
+        let fine = project_path(path).is_some_and(|plain| plain == *path && !plain.is_empty());
+        if !fine || path.starts_with(".podnest") {
+            return wrong(format!("\"{path}\" is not a path inside the project's folder."));
+        }
+    }
+    let size: usize = files.values().map(|text| text.expose().len()).sum();
+    if files.len() > MOST_FILES || size > MOST_FILE_BYTES {
+        return wrong(format!("There is room for {MOST_FILES} files with 4 MB together."));
+    }
+    Ok(())
+}
+
+/// The part of a project that can hold passwords, so it is sealed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Content {
+    #[serde(with = "for_sealing")]
+    pub compose: Secret,
+    #[serde(with = "for_sealing_map")]
+    pub files: BTreeMap<String, Secret>,
+}
+
+/// `services.settings` of a project, and `deploys.settings` of each of its versions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StackSettings {
+    /// `Content`. Empty in a service whose file comes from Git.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sealed: Option<String>,
+    pub path: Option<String>,
+    pub web: Vec<Web>,
+    pub open_ports: bool,
+    pub server_folders: bool,
+    pub memory_mb: u64,
+    pub timeout_seconds: u32,
+    /// Only in a deploy: what was built for it, by service.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub images: BTreeMap<String, String>,
+}
+
+impl Default for StackSettings {
+    fn default() -> Self {
+        Self {
+            sealed: None,
+            path: None,
+            web: Vec::new(),
+            open_ports: false,
+            server_folders: false,
+            memory_mb: 1024,
+            // Many ready-made services prepare their database at the first start.
+            timeout_seconds: 300,
+            images: BTreeMap::new(),
+        }
+    }
+}
+
+impl StackSettings {
+    pub fn read(settings: &Value) -> Result<Self> {
+        serde_json::from_value(settings.clone()).internal()
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!(self)
+    }
+
+    /// The settings without the sealed part, for the history and the API.
+    pub fn shown(&self) -> Value {
+        json!(Self { sealed: None, ..self.clone() })
+    }
+
+    pub fn check(&self) -> Result<()> {
+        if !(16..=4_194_304).contains(&self.memory_mb) {
+            return Err(Error::invalid("memory_mb", "It must be between 16 and 4194304."));
+        }
+        if !(1..=3600).contains(&self.timeout_seconds) {
+            return Err(Error::invalid("timeout_seconds", "It must be between 1 and 3600."));
+        }
+        if self.path.as_deref().is_some_and(|path| project_path(path).is_none_or(|p| p.is_empty()))
+        {
+            return Err(Error::invalid("path", "The file must be inside the repo."));
+        }
+        for (n, web) in self.web.iter().enumerate() {
+            if web.port == 0 {
+                return Err(Error::invalid("web", "A port is a number from 1 to 65535."));
+            }
+            let odd = |c: char| c.is_whitespace() || c.is_control();
+            if !web.path.starts_with('/') || web.path.contains(odd) {
+                return Err(Error::invalid("web", "A path starts with / and has no spaces."));
+            }
+            let fine = |c: char| c.is_ascii_alphanumeric() || ".-*".contains(c);
+            if web.host.as_ref().is_some_and(|host| host.is_empty() || !host.chars().all(fine)) {
+                return Err(Error::invalid("web", "A domain looks like shop.example.com."));
+            }
+            let same = |other: &Web| (&other.service, other.port) == (&web.service, web.port);
+            if web.host.is_none() && self.web[..n].iter().any(|w| w.host.is_none() && same(w)) {
+                return Err(Error::invalid("web", "The same page is there twice."));
+            }
+        }
+        Ok(())
+    }
+
+    /// Seals the file and the files next to it. It can only be opened for the same service.
+    pub fn seal(&mut self, cx: &Cx, service_id: &str, content: &Content) -> Result<()> {
+        let bytes = serde_json::to_vec(content).internal()?;
+        self.sealed = Some(cx.secrets.seal(&bytes, &place(service_id))?);
+        Ok(())
+    }
+
+    /// Empty if the file comes from Git and was not fetched yet.
+    pub fn open(&self, cx: &Cx, service_id: &str) -> Result<Content> {
+        let Some(sealed) = &self.sealed else { return Ok(Content::default()) };
+        serde_json::from_slice(&cx.secrets.open(sealed, &place(service_id))?).internal()
+    }
+}
+
+fn place(service_id: &str) -> String {
+    format!("services.compose:{service_id}")
+}
+
+/// Like `for_sealing`, for many values.
+pub mod for_sealing_map {
+    use std::collections::BTreeMap;
+
+    use podnest_core::Secret;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(
+        values: &BTreeMap<String, Secret>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(values.iter().map(|(name, value)| (name, value.expose())))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<BTreeMap<String, Secret>, D::Error> {
+        BTreeMap::deserialize(deserializer)
+    }
+}
