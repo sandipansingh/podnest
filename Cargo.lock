@@ -3256,6 +3256,7 @@ dependencies = [
  "podnest-db",
  "podnest-engine",
  "reqwest",
+ "rpassword",
  "rust-embed",
  "serde_json",
  "tempfile",

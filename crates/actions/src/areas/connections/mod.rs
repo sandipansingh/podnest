@@ -41,9 +41,7 @@ pub struct ConnectionRef {
 ///
 /// First make sure that it belongs to the right team, best with `find_in_team`.
 ///
-/// It is `async` because it will also have to look up whether this team may connect to private
-/// addresses.
-#[expect(clippy::unused_async)]
+/// Only the team that owns the install may connect to private addresses.
 pub async fn open<T>(cx: &Cx, row: &connections::Model) -> Result<Box<T>>
 where
     T: ?Sized + Integration,
@@ -52,7 +50,8 @@ where
     if kind_of(row.kind) != Some(T::KIND) {
         return Err(Error::conflict(format!("The connection {} is of another kind.", row.name)));
     }
-    podnest_integrations::open::<T>(&row.provider, read_settings(&cx.secrets, row)?)
+    let first_team = instance_team(cx.db.read()).await? == row.team_id;
+    podnest_integrations::open_with(&row.provider, read_settings(&cx.secrets, row)?, first_team)
 }
 
 /// A connection of this team. One of another team counts as missing.

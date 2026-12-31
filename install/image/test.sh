@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# Installs, updates, goes back and uninstalls on THIS machine, with the real Podnest image.
+# It needs root and a machine you can throw away: it removes everything Podnest has there.
+#
+#   PODNEST_THROWAWAY=yes install/image/test.sh [sqlite|postgres]
+#
+# Without an argument it runs both. PODNEST_BUILD_ARGS is added to each docker build. What the
+# scripts do when something goes wrong is tested in more detail by install/tests/on-server.sh.
+set -uo pipefail
+[ "${PODNEST_THROWAWAY:-}" = yes ] || { echo "Set PODNEST_THROWAWAY=yes on a machine you can throw away."; exit 2; }
+[ ! -e /opt/podnest ] && [ ! -e /var/lib/podnest ] || { echo "Podnest is already here. Refusing."; exit 2; }
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+registry=127.0.0.1:5056
+image=$registry/podnest
+domain=deploy.podnest.test
+password="correct horse battery"
+asked=/var/lib/podnest/run/engine/update-request
+work=$(mktemp -d)
+passed=0 failed=0
+export PODNEST_HEALTH_SECONDS=60
+
+check() { # check "what should be true" command...
+  local what=$1; shift
+  if "$@" >"$work/check" 2>&1; then passed=$((passed + 1)); echo "  ok    $what"
+  else failed=$((failed + 1)); echo "  FAIL  $what"; sed 's/^/          /' "$work/check" | tail -20; fi
+}
+is() { [ "$1" = "$2" ] || { echo "got: $1"; echo "expected: $2"; return 1; }; }
+admin() { podnest-admin "$@" >"$work/out" 2>&1 </dev/null || { cat "$work/out"; return 1; }; }
+no() { ! "$@"; }
+
+call() { # method, path, [JSON]. Prints the body, then the status on a line of its own
+  curl -ksS -m 10 --noproxy '*' --resolve "$domain:443:127.0.0.1" -b "$work/cookies" -c "$work/cookies" \
+    -w '\n%{http_code}\n' -X "$1" ${3:+-H 'Content-Type: application/json' -d "$3"} "https://$domain/api/v1$2"
+}
+code() { call "$@" | tail -n 1; }
+field() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" | head -n 1; }
+sign_in() { rm -f "$work/cookies"; code POST /sign-in "{\"email\":\"ada@example.com\",\"password\":\"$1\"}"; }
+version() { call GET /system/version | field version; }
+projects() { call GET /projects | grep -oE '"name":"[^"]*"' | tr '\n' ' '; }
+new_project() { call POST /projects "{\"team_id\":\"$team\",\"name\":\"$1\"}" >/dev/null; }
+
+first=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -n 1)
+second=${first%.*}.$((${first##*.} + 1))
+broken=${first%.*}.$((${first##*.} + 2))
+
+prepare() {
+  docker rm -f podnest-test-registry >/dev/null 2>&1
+  docker run -d --name podnest-test-registry -p $registry:5000 registry:2 >/dev/null || exit 2
+  # The same code with a higher version number is the update.
+  mkdir "$work/next"
+  (cd "$root" && git ls-files -co --exclude-standard -z | xargs -0 tar -c --ignore-failed-read 2>/dev/null) | tar -x -C "$work/next"
+  sed -i "s/^version = \"$first\"/version = \"$second\"/" "$work/next/Cargo.toml"
+  sed -i "/^name = \"podnest-/{n;s/\"$first\"/\"$second\"/}" "$work/next/Cargo.lock"
+  # shellcheck disable=SC2086
+  "$root/install/image/build.sh" "$image" ${PODNEST_BUILD_ARGS:-} >"$work/build" 2>&1 &&
+    "$work/next/install/image/build.sh" "$image" ${PODNEST_BUILD_ARGS:-} >"$work/build" 2>&1 &&
+    printf 'FROM %s\nLABEL org.opencontainers.image.version=%s\nENTRYPOINT ["sh", "-c", "echo broken on purpose; exit 1"]\n' \
+      "$image:$second" "$broken" | docker build -q -t "$image:$broken" - >>"$work/build" 2>&1 ||
+    { tail -30 "$work/build"; exit 2; }
+  for tag in "$first" "$second" "$broken"; do docker push -q "$image:$tag" >/dev/null || exit 2; done
+}
+newest() { docker pull -q "$image:$1" >/dev/null && docker tag "$image:$1" "$image:latest" && docker push -q "$image:latest" >/dev/null; }
+
+scenario() {
+  local db=$1 token
+  echo; echo "== $db"
+  newest "$first"
+  check "installs" bash "$root/install/install.sh" --domain $domain --apps-domain apps.podnest.test --image $image --tls internal \
+    --server-ip 192.0.2.10 --yes --database "$db"
+  check "health answers without signing in" is "$(code GET /system/health)" 200
+  check "engine is well" is "$(curl -sS --noproxy '*' --unix-socket /var/lib/podnest/run/engine/engine.sock http://localhost/health)" '{"message":null,"status":"ok"}'
+  check "says the version of the label" is "$(docker exec podnest-web podnest-server --version)" "podnest-server $first"
+  check "has git, SSH and certificates for engine" docker exec podnest-engine sh -c 'git --version && ssh -G example.com && test -s /etc/ssl/certs/ca-certificates.crt'
+
+  token=$(cat /var/lib/podnest/data/setup-token)
+  rm -f "$work/cookies"
+  check "the setup link makes the first account" is "$(code POST /setup "{\"token\":\"$token\",\"email\":\"ada@example.com\",\"name\":\"Ada\",\"password\":\"$password\"}")" 201
+  team=$(call GET /me | grep -oE '"id":"team_[^"]*"' | cut -d'"' -f4)
+  new_project one
+  check "a project is saved" is "$(projects)" '"name":"one" '
+  check "web, engine and Caddy together stay under 150 MB" under_150_mb
+
+  newest "$second"
+  check "the dashboard asks for an update" is "$(code POST /system/update)" 200
+  for _ in $(seq 20); do [ -e "$asked" ] && break; sleep 0.5; done
+  check "engine passes it to the server" is "$(cat "$asked")" latest
+  # systemd does this by itself where there is one. Then there is nothing left to do here.
+  check "updates" admin requested-update
+  check "and says how it went" is "$(call GET /system/version | grep -o '"state":"[a-z]*"')" '"state":"done"'
+  check "runs the new version" is "$(version)" "$second"
+  check "still signed in, with the data" is "$(projects)" '"name":"one" '
+  new_project two
+  echo "$password again" | podnest-admin reset-password >"$work/out" 2>&1
+  check "a password is reset from the server's terminal" grep -q 'ada@example.com is changed' "$work/out"
+  check "the old session has ended" is "$(code GET /me)" 401
+  check "the old password no longer works" is "$(sign_in "$password")" 401
+  check "the new one does" is "$(sign_in "$password again")" 200
+
+  newest "$broken"
+  check "a broken version is refused" no admin update
+  check "and Podnest is back with its data" is "$(version) $(projects)" "$second \"name\":\"one\" \"name\":\"two\" "
+
+  check "goes back" admin back --yes
+  # The database is the old one again, and so are its password and sessions.
+  sign_in "$password" >/dev/null
+  check "to the version and data from before" is "$(version) $(projects)" "$first \"name\":\"one\" "
+
+  check "uninstalls" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
+  check "nothing is left" is "$(docker ps -aq --filter name=^podnest-web$ --filter name=^podnest-engine$ --filter name=^podnest-caddy$ --filter name=^podnest-postgres$)$(ls -d /opt/podnest /var/lib/podnest 2>/dev/null)" ""
+}
+
+under_150_mb() {
+  docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' podnest-web podnest-engine podnest-caddy | tee "$work/memory"
+  awk '{ n = $2 + 0; if ($2 ~ /GiB/) n *= 1024; if ($2 ~ /KiB/) n /= 1024; sum += n } END { exit !(NR == 3 && sum < 150) }' "$work/memory"
+}
+
+cleanup() {
+  docker rm -f podnest-test-registry >/dev/null 2>&1
+  docker images --format '{{.Repository}}:{{.Tag}}' | grep "^$registry/" | xargs -r docker rmi -f >/dev/null 2>&1
+  rm -rf "$work"
+}
+trap cleanup EXIT
+prepare
+for db in ${1:-sqlite postgres}; do scenario "$db"; done
+echo; echo "$passed passed, $failed failed"
+[ "$failed" = 0 ]
