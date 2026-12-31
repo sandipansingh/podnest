@@ -40,6 +40,12 @@ pub trait GitHost: Send + Sync {
         Ok(None)
     }
 
+    /// The tests of a commit, without what Podnest itself told the host about it. Only GitHub can say
+    /// it so far.
+    async fn tests(&self, _repo: &str, _commit: &str) -> Result<Vec<CommitTest>> {
+        Err(Error::conflict("Podnest can only read the tests of a commit at GitHub."))
+    }
+
     /// Starts a workflow of the repository on the host's own machines, and returns where people can
     /// watch it. Only GitHub can.
     async fn start_workflow(&self, _start: &StartWorkflow) -> Result<String> {
@@ -239,6 +245,27 @@ pub enum CommitState {
     Success,
     Failed,
 }
+
+/// A test, or anything else that looks at a commit, such as a check for the code's style.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommitTest {
+    pub name: String,
+    pub state: TestState,
+    /// Where people can read more. Always `https`, or `http` at an own server.
+    pub url: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TestState {
+    Running,
+    Passed,
+    Failed,
+    /// It ended without looking at the commit.
+    Skipped,
+}
+
+/// The start of the name under which Podnest shows its deploys next to a commit.
+pub const OWN_STATUS: &str = "podnest/";
 
 #[cfg(test)]
 mod tests {

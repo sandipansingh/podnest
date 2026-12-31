@@ -5,6 +5,7 @@
 //! The app signs in with its private key and gets tokens that last an hour. Each one is only for
 //! what it is needed for, such as reading one repository.
 
+mod checks;
 mod jobs;
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -26,8 +27,8 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::{
-    Branch, Comment, CommitState, CommitStatus, GitHost, HookEvent, JobHost, PullRequest, Push,
-    PushTarget, Repo, StartWorkflow, Workflow, WorkflowEnd, Written, moment,
+    Branch, Comment, CommitState, CommitStatus, CommitTest, GitHost, HookEvent, JobHost,
+    PullRequest, Push, PushTarget, Repo, StartWorkflow, Workflow, WorkflowEnd, Written, moment,
 };
 use crate::{
     Field, Label, Provider, Settings,
@@ -496,6 +497,10 @@ impl GitHost for GitHub {
         }
     }
 
+    async fn tests(&self, repo: &str, commit: &str) -> Result<Vec<CommitTest>> {
+        self.tests_of(repo, commit).await
+    }
+
     async fn start_workflow(&self, start: &StartWorkflow) -> Result<String> {
         self.start(start).await
     }
@@ -570,7 +575,7 @@ mod tests {
     use crate::git::tests::comments;
     use crate::{git::Runner, open, signature::sign};
 
-    const MAIN: &str = "95dcfa3633004da0049d3d0fa03f80589cbcaf31";
+    pub(super) const MAIN: &str = "95dcfa3633004da0049d3d0fa03f80589cbcaf31";
     const NEXT: &str = "d049f6c27a2244e12041955e262a404c7faba355";
 
     static KEY: LazyLock<RsaKeyPair> =
@@ -604,7 +609,7 @@ mod tests {
         settings
     }
 
-    fn github(address: Option<&str>) -> Box<dyn GitHost> {
+    pub(super) fn github(address: Option<&str>) -> Box<dyn GitHost> {
         open("github", settings(address)).unwrap()
     }
 
@@ -630,7 +635,7 @@ mod tests {
     }
 
     /// A GitHub where the app is installed on `acme`, which has the repository `acme/shop`.
-    async fn stand_in(wanted: serde_json::Value) -> MockServer {
+    pub(super) async fn stand_in(wanted: serde_json::Value) -> MockServer {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/api/v3/repos/acme/shop/installation"))
