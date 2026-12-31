@@ -13,6 +13,7 @@ use std::{
 use podnest_actions::{
     LOCAL_SERVER,
     areas::{
+        databases::{ConnectApp, CreateDatabase, NewDatabase},
         deploys::{
             CancelDeploy, CreateDeploy, RestartApp, ResumeDeploys, Rollback, StartApp, StopApp,
             UploadDeploy, upload_file, uploads,
@@ -27,7 +28,10 @@ use podnest_core::new_id;
 use podnest_db::{
     entities::{deploys, domains, jobs, services, settings},
     kinds::{DeployState, ServiceKind, SourceKind},
-    sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, sea_query::Expr},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel,
+        PaginatorTrait, QueryFilter, sea_query::Expr,
+    },
     testing::both,
 };
 use podnest_engine::{deploy::take_with_builder, repair::repair};
@@ -334,6 +338,58 @@ fn the_files_in_a_volume_stay() {
         let label = r#"{{index .Labels "dev.podnest.environment"}}"#;
         let label = docker(&["volume", "inspect", "-f", label, &volume]);
         assert_eq!(label.trim(), environment);
+    }));
+}
+
+#[test]
+fn an_app_gets_the_file_of_a_database() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("shop").await;
+        app.push_text("version one");
+        let one = app.deploy().await.id;
+        let new = CreateDatabase::new(NewDatabase {
+            environment_id: world.environment.clone(),
+            server_id: LOCAL_SERVER.into(),
+            name: "Orders".into(),
+            engine: "sqlite".into(),
+            ..Default::default()
+        });
+        let database = world.act(new.unwrap()).await.id;
+        world.act(ConnectApp::new(&database, &app.id, Some("/srv/db".into()))).await;
+        world.finish().await;
+        world.act(RestartApp { id: app.id.clone() }).await;
+        world.finish().await;
+        // With the folders of the app, but as another user.
+        let ask = |id: &str, script: &str| {
+            let open = "import sqlite3; db = sqlite3.connect('/srv/db/app.db', autocommit=True)";
+            let script = format!("{open}\n{script}");
+            let folders = ["run", "--rm", "--user", "1234", "--volumes-from", id];
+            let program = ["python:3.14-alpine", "python3", "-c", &script];
+            docker(&[&folders[..], &program].concat())
+        };
+        ask(&one, "db.execute('CREATE TABLE t (v)'); db.execute('INSERT INTO t VALUES (7)')");
+        app.push_text("version two");
+        let two = app.deploy().await.id;
+        let read = "print(db.execute('SELECT v FROM t').fetchone()[0])";
+        assert_eq!(ask(&two, read).trim(), "7");
+
+        // Without the database, a new version must not start and write into itself.
+        let mut lost = services::Entity::find_by_id(&database)
+            .one(world.cx.db.read())
+            .await
+            .unwrap()
+            .unwrap()
+            .into_active_model();
+        lost.deleted_at = Set(Some(1));
+        let tx = world.cx.db.begin_write().await.unwrap();
+        lost.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        app.push_text("version three");
+        let three = app.deploy().await;
+        assert_eq!(three.state, DeployState::Failed);
+        assert!(three.reason.unwrap().contains("Orders"));
+        assert_eq!(app.live().await, Some(two));
     }));
 }
 

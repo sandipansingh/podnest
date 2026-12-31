@@ -2079,9 +2079,20 @@
           "engine": {
             "type": "string"
           },
+          "folders": {
+            "description": "The apps that have its folder",
+            "items": {
+              "$ref": "#/components/schemas/DatabaseFolder"
+            },
+            "type": "array"
+          },
           "host": {
             "description": "For apps in the same environment",
             "type": "string"
+          },
+          "is_file": {
+            "description": "Whether it is a file, such as SQLite. Apps then get its folder, and `host` and `port` are\nempty and 0",
+            "type": "boolean"
           },
           "port": {
             "format": "int64",
@@ -2130,7 +2141,39 @@
           "port",
           "tls",
           "tls_only",
-          "url_without_password"
+          "url_without_password",
+          "is_file",
+          "folders"
+        ],
+        "type": "object"
+      },
+      "DatabaseFolder": {
+        "description": "An app that has the folder of a database that is a file",
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "file": {
+            "description": "The file as the app sees it, such as `/data/app.db`",
+            "type": "string"
+          },
+          "mount_path": {
+            "type": "string"
+          },
+          "service_id": {
+            "type": "string"
+          },
+          "volume_id": {
+            "description": "The ID of the app's volume. Delete that to take the folder away",
+            "type": "string"
+          }
+        },
+        "required": [
+          "volume_id",
+          "service_id",
+          "app",
+          "mount_path",
+          "file"
         ],
         "type": "object"
       },
@@ -2141,6 +2184,10 @@
           },
           "engine_name": {
             "type": "string"
+          },
+          "is_file": {
+            "description": "True if it is a file that apps open themselves, such as SQLite",
+            "type": "boolean"
           },
           "problem": {
             "description": "Why the last change failed",
@@ -2158,6 +2205,7 @@
         },
         "required": [
           "engine",
+          "is_file",
           "engine_name",
           "version",
           "state"
@@ -3160,6 +3208,10 @@
           "id": {
             "type": "string"
           },
+          "is_file": {
+            "description": "Whether it is a file that apps get as a folder, and not a server. It then has no password, no\npublic access and no \"stop\"",
+            "type": "boolean"
+          },
           "least_memory_mb": {
             "format": "int64",
             "type": "integer"
@@ -3186,6 +3238,7 @@
         "required": [
           "id",
           "name",
+          "is_file",
           "versions",
           "tls",
           "tls_only",
@@ -5335,6 +5388,25 @@
         ],
         "type": "object"
       },
+      "NewDatabaseFolder": {
+        "properties": {
+          "mount_path": {
+            "description": "Where the app sees the folder. `/data` by default",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service_id": {
+            "description": "The app. It must be in the same environment and on the same server",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service_id"
+        ],
+        "type": "object"
+      },
       "NewDeploy": {
         "properties": {
           "commit_sha": {
@@ -7339,6 +7411,10 @@
                 "id": {
                   "type": "string"
                 },
+                "is_file": {
+                  "description": "Whether it is a file that apps get as a folder, and not a server. It then has no password, no\npublic access and no \"stop\"",
+                  "type": "boolean"
+                },
                 "least_memory_mb": {
                   "format": "int64",
                   "type": "integer"
@@ -7365,6 +7441,7 @@
               "required": [
                 "id",
                 "name",
+                "is_file",
                 "versions",
                 "tls",
                 "tls_only",
@@ -11926,10 +12003,12 @@
         "type": "object"
       },
       "VolumeKind": {
+        "description": "`Database` is the folder of a database that is a file, such as SQLite, in an app. The volume\nbelongs to the database.",
         "enum": [
           "volume",
           "folder",
-          "file"
+          "file",
+          "database"
         ],
         "type": "string"
       },
@@ -15384,6 +15463,99 @@
           }
         },
         "summary": "How to connect"
+      }
+    },
+    "/databases/{id}/folders": {
+      "post": {
+        "description": "The app gets it with its next deploy or restart. To take it away, delete the app's volume.",
+        "operationId": "connect_app_to_database",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDatabaseFolder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_Id"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Give an app the folder of a database that is a file, such as SQLite",
+        "x-podnest-action": "databases.connect_app",
+        "x-podnest-permission": "databases.update"
       }
     },
     "/databases/{id}/password": {

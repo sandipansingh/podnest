@@ -9,7 +9,6 @@ import { Tile } from '../../ui/Tile'
 import { Trail } from '../../ui/Trail'
 import {
   type Engine,
-  isFile,
   nameOf,
   type Place,
   targetOf,
@@ -20,7 +19,7 @@ import {
 import { newFrom } from './form'
 import { LimitFields, limitNames } from './LimitFields'
 import { inOrder, versionsText } from './words'
-import { hasSecret, OnlyOnce, Waits } from './parts'
+import { hasSecret, Line, OnlyOnce, Waits } from './parts'
 
 export default function NewDatabase() {
   const places = usePlaces()
@@ -65,7 +64,7 @@ function Form({ places, engines }: { places: Place[]; engines: Engine[] }) {
   const [engineId, setEngineId] = useState(engines[0]?.id)
   const [more, setMore] = useState(false)
   const engine = engines.find((one) => one.id === engineId)
-  const file = engineId !== undefined && isFile(engineId)
+  const file = engine?.is_file ?? false
   const changed = useChanged()
   // `gcTime` forgets the password when this page is closed.
   const create = api.useMutation('post', '/services', {
@@ -79,7 +78,7 @@ function Form({ places, engines }: { places: Place[]; engines: Engine[] }) {
   if (made) {
     return (
       <Section
-        title="Your database is being started"
+        title={file ? 'Your database is being made' : 'Your database is being started'}
         actions={
           <Link
             to="/databases/$serviceId"
@@ -90,7 +89,14 @@ function Form({ places, engines }: { places: Place[]; engines: Engine[] }) {
           </Link>
         }
       >
-        {hasSecret(made) && <OnlyOnce made={made} />}
+        {file ? (
+          <Line>
+            <p>Next, give it to an app.</p>
+            <p className="text-muted">Open the database to choose the app and the folder.</p>
+          </Line>
+        ) : (
+          hasSecret(made) && <OnlyOnce made={made} />
+        )}
       </Section>
     )
   }
@@ -228,7 +234,7 @@ function Kinds(props: {
 
 const shown = (engine: Engine | undefined) => [
   'name',
-  ...(engine && isFile(engine.id) ? [] : ['password', ...limitNames]),
+  ...(engine?.is_file ? [] : ['password', ...limitNames]),
   ...(engine?.has_username ? ['username'] : []),
   ...(engine?.has_database_name ? ['database_name'] : []),
 ]
