@@ -422,6 +422,7 @@ fn copies_stop_and_start_with_their_app() {
         world.finish().await;
         assert!(both_run(&one.id, true));
         assert!(before[0] != started(b) && before[1] != started(c));
+        name_copies(&servers, &one.id);
         until_answers(&app, &["own", "b", "c"]).await;
     }));
 }

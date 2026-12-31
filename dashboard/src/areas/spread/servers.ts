@@ -9,6 +9,7 @@ const COPY: Record<string, State> = {
   running: { word: 'Running', look: 'live' },
   away: { word: 'Away', look: 'asleep' },
   failed: { word: 'Not working', look: 'failed' },
+  stopped: { word: 'Stopped', look: 'asleep' },
 }
 
 /** The state of a copy. The app's own server says how the server is. */

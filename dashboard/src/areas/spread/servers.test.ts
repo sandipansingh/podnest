@@ -41,6 +41,7 @@ test('the main server is not a copy', () => {
 test('a copy has its own state, and the main server that of the server', () => {
   expect(stateOn(at('paris'), [])?.word).toBe('Running')
   expect(stateOn(at('paris', { state: 'away' }), [server('paris')])?.word).toBe('Away')
+  expect(stateOn(at('paris', { state: 'stopped' }), [])?.word).toBe('Stopped')
   expect(stateOn(own, [server('main', { status: 'offline' })])?.word).toBe('Offline')
   // Somebody who may not see servers.
   expect(stateOn(own, [])).toBeUndefined()

@@ -10197,7 +10197,7 @@
             "type": "string"
           },
           "state": {
-            "description": "`starting`, `running`, `away` or `failed`. Empty for the app's own server",
+            "description": "`starting`, `running`, `away`, `failed`, or `stopped` if a person stopped the app. Empty for\nthe app's own server",
             "type": [
               "string",
               "null"
