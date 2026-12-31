@@ -96,6 +96,11 @@ impl CreateEnvVar {
             build_time: true,
         }
     }
+
+    pub(crate) fn check(&self) -> Result<()> {
+        check_name(&self.name)?;
+        check_value(&self.value)
+    }
 }
 
 register_action!(CreateEnvVar);
@@ -113,8 +118,7 @@ impl Action for CreateEnvVar {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        check_name(&self.name)?;
-        check_value(&self.value)?;
+        self.check()?;
         let there = env_vars::Entity::find()
             .filter(env_vars::Column::ScopeType.eq(self.scope_type))
             .filter(env_vars::Column::ScopeId.eq(&*self.scope_id))

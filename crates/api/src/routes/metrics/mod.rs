@@ -79,8 +79,12 @@ async fn add_all(page: &mut Page, state: &AppState, caller: &Caller) -> Result<(
     for sample in newest.values() {
         if let Some(app) = sample.service_id.as_ref().and_then(readable) {
             page.usage("service", &app.labels, sample);
+            let (received, sent) = (sample.net_in as f64, sample.net_out as f64);
+            page.add("service_network_receive_bytes_total", Kind::Counter, &app.labels, received);
+            page.add("service_network_transmit_bytes_total", Kind::Counter, &app.labels, sent);
         } else if let Some(labels) = sample.server_id.as_ref().and_then(|id| servers.get(id)) {
             page.usage("server", labels, sample);
+            page.add("server_disk_bytes", Kind::Gauge, labels, sample.disk_bytes as f64);
         }
     }
 
@@ -211,18 +215,9 @@ impl Page {
         self.0.entry(name).or_insert((kind, Vec::new())).1.push(line);
     }
 
-    /// `of` is `service` or `server`.
     fn usage(&mut self, of: &str, labels: &str, sample: &usage_samples::Model) {
-        let numbers = [
-            ("cpu_cores", Kind::Gauge, sample.cpu_milli as f64 / 1000.0),
-            ("memory_bytes", Kind::Gauge, sample.memory_bytes as f64),
-            ("disk_bytes", Kind::Gauge, sample.disk_bytes as f64),
-            ("network_receive_bytes_total", Kind::Counter, sample.net_in as f64),
-            ("network_transmit_bytes_total", Kind::Counter, sample.net_out as f64),
-        ];
-        for (name, kind, value) in numbers {
-            self.add(&format!("{of}_{name}"), kind, labels, value);
-        }
+        self.add(&format!("{of}_cpu_cores"), Kind::Gauge, labels, sample.cpu_milli as f64 / 1000.0);
+        self.add(&format!("{of}_memory_bytes"), Kind::Gauge, labels, sample.memory_bytes as f64);
     }
 
     fn text(self) -> String {

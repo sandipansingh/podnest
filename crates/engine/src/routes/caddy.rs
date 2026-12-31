@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use anyhow::{Context, anyhow};
 use bollard::{
     API_DEFAULT_VERSION, Docker,
-    models::{EndpointSettings, NetworkConnectRequest},
+    models::{EndpointSettings, NetworkConnectRequest, NetworkDisconnectRequest},
 };
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, StatusCode, body::Bytes, client::conn::http1};
@@ -14,7 +14,7 @@ use tokio::{net::UnixStream, sync::Mutex, time::timeout};
 
 use super::{
     Site, Tls,
-    config::{self, config},
+    config::{self, WEB, config},
     targets,
 };
 use crate::network::network_name;
@@ -28,6 +28,8 @@ pub struct Caddy {
     changing: Arc<Mutex<()>>,
     /// Empty means the Docker of this server.
     docker: Option<PathBuf>,
+    /// Where the login gate asks. Empty means `web` itself.
+    web: Option<String>,
 }
 
 /// In seconds.
@@ -35,7 +37,13 @@ const DOCKER_TIMEOUT: u64 = 60;
 
 impl Caddy {
     pub fn new(socket: PathBuf) -> Self {
-        Self { socket, container: "podnest-caddy".into(), changing: Arc::default(), docker: None }
+        Self {
+            socket,
+            container: "podnest-caddy".into(),
+            changing: Arc::default(),
+            docker: None,
+            web: None,
+        }
     }
 
     /// For a Caddy whose container has another name.
@@ -52,13 +60,19 @@ impl Caddy {
         Self { docker: Some(socket), ..self }
     }
 
+    /// For a Caddy that cannot reach `web` by its name. `dial` is what Caddy connects to.
+    pub fn with_web(self, dial: String) -> Self {
+        Self { web: Some(dial), ..self }
+    }
+
     /// Makes these the only sites. If it fails, the sites from before stay as they were.
     ///
     /// Sending a site to another container touches no connection. Any other change, such as a new
     /// site or header, replaces Caddy's config, which can drop an HTTP/1.1 request that arrives in
     /// the same millisecond.
     pub async fn apply(&self, sites: &[Site], tls: &Tls) -> Result<()> {
-        let (config, targets) = (config(sites, tls)?, config::targets(sites));
+        let (config, targets) =
+            (config(sites, tls, self.web.as_deref().unwrap_or(WEB))?, config::targets(sites));
         let docker = self.docker()?;
         let _changing = self.changing.lock().await;
         // The new config needs its files. The ones in use change last, when nothing can fail.
@@ -118,6 +132,29 @@ impl Caddy {
             }
             error => Error::Internal(anyhow!(error).context(format!("joining {network}"))),
         })
+    }
+
+    /// Takes Caddy out of an environment that is gone, and removes its network. `false` if other
+    /// containers still run in it. Doing it again changes nothing.
+    pub async fn leave(&self, environment_id: &str) -> Result<bool> {
+        let docker = self.docker()?;
+        let network = network_name(environment_id);
+        let status = |error: &bollard::errors::Error| match error {
+            bollard::errors::Error::DockerResponseServerError { status_code, .. } => *status_code,
+            _ => 0,
+        };
+        let request =
+            NetworkDisconnectRequest { container: self.container.clone(), force: Some(true) };
+        // Being in no such network is what this is for, so only removing it has to work.
+        docker.disconnect_network(&network, request).await.ok();
+        match docker.remove_network(&network).await {
+            Ok(()) => Ok(true),
+            Err(error) if status(&error) == 404 => Ok(true),
+            Err(error) if status(&error) == 403 => Ok(false),
+            Err(error) => {
+                Err(Error::Internal(anyhow!(error).context(format!("removing {network}"))))
+            }
+        }
     }
 
     fn docker(&self) -> Result<Docker> {

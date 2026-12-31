@@ -11,8 +11,9 @@ use podnest_db::{
 };
 
 use crate::{
-    Engine, deploy, moves,
+    Engine, compose, deploy,
     routes::{Site, SiteTarget},
+    server_moves,
 };
 
 /// Every address that leads somewhere now.
@@ -41,6 +42,9 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
         let headers = serde_json::from_value(domain.headers.0).unwrap_or_default();
         add(Site { host: domain.host, to, headers, gate: gate(service) });
     }
+    for site in compose::own_domains(engine, server_id).await? {
+        add(site);
+    }
     // These come later, so they win. With a wildcard for all apps, another app's address and the
     // dashboard's pass the check of an own domain too.
     if let Some(domain) = &engine.config.apps_domain {
@@ -49,6 +53,9 @@ pub async fn of(engine: &Engine, server_id: &str) -> Result<Vec<Site>> {
             let to = app(service, deploy, None);
             add(Site { host, to, headers: BTreeMap::new(), gate: gate(service) });
         }
+    }
+    for site in compose::addresses(engine, server_id).await? {
+        add(site);
     }
     if server_id == LOCAL_SERVER
         && let Some(host) = engine.config.dashboard_domain.clone()
@@ -64,10 +71,19 @@ pub async fn live(
     engine: &Engine,
     server_id: &str,
 ) -> Result<Vec<(services::Model, deploys::Model)>> {
+    live_of(engine, server_id, &[ServiceKind::App]).await
+}
+
+/// The same for other kinds of services.
+pub(crate) async fn live_of(
+    engine: &Engine,
+    server_id: &str,
+    kinds: &[ServiceKind],
+) -> Result<Vec<(services::Model, deploys::Model)>> {
     let db = engine.cx.db.read();
     let apps = || {
         services::Entity::find()
-            .filter(services::Column::Kind.eq(ServiceKind::App))
+            .filter(services::Column::Kind.is_in(kinds.iter().copied()))
             .filter(services::Column::DeletedAt.is_null())
     };
     let mut services = apps()
@@ -76,7 +92,7 @@ pub async fn live(
         .all(db)
         .await?;
     let still: HashMap<String, String> =
-        moves::still_on(engine, server_id).await?.into_iter().collect();
+        server_moves::still_on(engine, server_id).await?.into_iter().collect();
     if !still.is_empty() {
         let moved = apps().filter(services::Column::Id.is_in(still.keys())).all(db).await?;
         services.extend(moved.into_iter().filter(|service| service.server_id != server_id).map(

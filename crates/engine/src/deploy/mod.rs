@@ -8,8 +8,8 @@ pub mod check;
 pub(crate) mod log;
 mod rollback;
 mod sleep;
-mod source;
-mod switch;
+pub(crate) mod source;
+pub(crate) mod switch;
 
 use std::collections::BTreeMap;
 
@@ -20,7 +20,7 @@ use podnest_actions::areas::{
 use podnest_core::{ContainerSpec, Error, Result, Secret};
 use podnest_db::{
     entities::deploys,
-    kinds::{DeployState, SourceKind},
+    kinds::{DeployState, ServiceKind, SourceKind},
     queue::{Job, JobKind},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
@@ -110,6 +110,9 @@ async fn steps(
     change.tries = Set(row.tries + 1);
     change.started_at = Set(Some(engine.cx.clock.now_ms()));
     advance(engine, id, DeployState::Building, change).await?;
+    if found.service.kind != ServiceKind::App {
+        return crate::compose::steps(engine, found, row, env, log, stop).await;
+    }
 
     let source = SourceSpec::find(engine.cx.db.read(), &found.service.id).await?;
     let source = source.ok_or_else(|| Error::conflict("The service has no source any more."))?;
@@ -121,7 +124,7 @@ async fn steps(
         let commit = row.commit_sha.as_deref();
         until(stop, source::take(&*host, &source, commit, &image)).await?
     } else {
-        build(engine, &*host, &row, source, &mut settings, env, log, stop).await?
+        build(engine, &*host, found, &row, source, &mut settings, env, log, stop).await?
     };
 
     let own = env.get("PORT").and_then(|value| value.value.expose().parse().ok());
@@ -157,6 +160,7 @@ async fn steps(
 async fn build(
     engine: &Engine,
     host: &dyn Host,
+    found: &Found,
     row: &deploys::Model,
     source: SourceSpec,
     settings: &mut AppSettings,
@@ -170,7 +174,7 @@ async fn build(
     let code = tempfile::tempdir_in(&folder)?;
     log.say("Getting the source code").await;
     let known = ran_before(engine, row).await?;
-    let get = source::get(&source, row.commit_sha.as_deref(), known, code.path());
+    let get = source::get(engine, found, &source, row.commit_sha.as_deref(), known, code.path());
     let commit = until(stop, get).await?;
     let mut change = row.clone().into_active_model();
     if row.commit_message.is_none() {
@@ -194,6 +198,7 @@ async fn build(
         source: code.path().to_owned(),
         root_dir: source.root_dir,
         method: method(&settings.build),
+        args: BTreeMap::new(),
         env: env
             .iter()
             .filter(|(_, value)| value.build_time)
@@ -212,7 +217,7 @@ pub(crate) fn image_name(row: &deploys::Model) -> String {
 }
 
 /// Whether the service had a ready deploy of the same commit.
-async fn ran_before(engine: &Engine, row: &deploys::Model) -> Result<bool> {
+pub(crate) async fn ran_before(engine: &Engine, row: &deploys::Model) -> Result<bool> {
     let Some(commit) = &row.commit_sha else { return Ok(false) };
     let found = deploys::Entity::find()
         .filter(deploys::Column::ServiceId.eq(&row.service_id))
@@ -297,7 +302,7 @@ pub(crate) async fn until<T>(
 }
 
 /// Saves a step, unless the deploy was stopped in the meantime.
-async fn advance(
+pub(crate) async fn advance(
     engine: &Engine,
     id: &str,
     state: DeployState,
@@ -305,8 +310,11 @@ async fn advance(
 ) -> Result<()> {
     let tx = engine.cx.db.begin_write().await?;
     let now = deploys::Entity::find_by_id(id).one(&*tx).await?;
-    if !now.is_some_and(|now| RUNNING.contains(&now.state)) {
+    let Some(now) = now.filter(|now| RUNNING.contains(&now.state)) else {
         return Err(stopped());
+    };
+    if state == DeployState::Failed {
+        change.failed_step = Set(Some(now.state));
     }
     change.state = Set(state);
     change.update(&*tx).await?;
@@ -368,7 +376,7 @@ fn method(method: &BuildMethod) -> Method {
 }
 
 /// Half of the server's memory, so that live sites keep the other half.
-fn build_memory_mb() -> u64 {
+pub(crate) fn build_memory_mb() -> u64 {
     let info = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
     let total = info
         .lines()

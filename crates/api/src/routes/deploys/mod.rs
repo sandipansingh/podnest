@@ -1,5 +1,7 @@
 //! Deploys, their logs, and going back to an earlier one.
 
+mod logs;
+
 use axum::{
     Json,
     extract::{Path, State},
@@ -12,7 +14,7 @@ use podnest_actions::{
         services::Found,
     },
 };
-use podnest_core::{Error, LogLine, created_at_ms};
+use podnest_core::{Error, created_at_ms};
 use podnest_db::{
     entities::{deploys, services},
     kinds::{DeployState, DeployTrigger},
@@ -39,6 +41,8 @@ pub struct Deploy {
     pub live: bool,
     /// Why it failed
     pub reason: Option<String>,
+    /// The state it was in when it failed: `queued`, `building`, `starting` or `checking`
+    pub failed_step: Option<DeployState>,
     pub commit_sha: Option<String>,
     pub commit_message: Option<String>,
     pub branch: Option<String>,
@@ -72,14 +76,16 @@ pub fn routes() -> Routes {
     Routes::new()
         .read(routes!(list))
         .read(routes!(read))
+        .read(routes!(logs::logs))
         .change::<CreateDeploy>(routes!(create))
         .change::<CancelDeploy>(routes!(cancel))
         .change::<Rollback>(routes!(go_back))
         .change::<ResumeDeploys>(routes!(resume))
-        .planned([
-            later::live::<LogLine>("/deploys/{id}/logs", "The build log as it is written"),
-            later::act::<Id>(Method::POST, "/services/{id}/upload", "Deploy files from a computer"),
-        ])
+        .planned([later::act::<Id>(
+            Method::POST,
+            "/services/{id}/upload",
+            "Deploy files from a computer",
+        )])
 }
 
 impl Deploy {
@@ -92,6 +98,7 @@ impl Deploy {
             state: row.state,
             live,
             reason: row.reason,
+            failed_step: row.failed_step,
             commit_sha: row.commit_sha,
             commit_message: row.commit_message,
             branch: row.branch,

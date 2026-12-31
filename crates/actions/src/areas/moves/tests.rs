@@ -6,7 +6,7 @@ use podnest_db::{
 
 use super::*;
 use crate::{
-    Outcome,
+    LOCAL_SERVER, Outcome,
     areas::{
         projects::CreateProject,
         servers::{DeleteServer, ONLINE},
@@ -125,12 +125,20 @@ async fn some_servers_and_moments_are_refused() {
         assert_eq!(hidden, shop.refused("nowhere").await);
 
         let tx = shop.cx.db.begin_write().await.unwrap();
-        gate::save(&tx, &shop.app, true).await.unwrap();
+        service_servers::Entity::insert(service_servers::ActiveModel {
+            id: Set("one".into()),
+            service_id: Set(shop.app.clone()),
+            server_id: Set(LOCAL_SERVER.into()),
+            replicas: Set(1),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
-        assert!(shop.refused("two").await.contains("login gate"));
+        assert!(shop.refused("two").await.contains("several servers"));
 
         let tx = shop.cx.db.begin_write().await.unwrap();
-        gate::save(&tx, &shop.app, false).await.unwrap();
+        service_servers::Entity::delete_many().exec(&*tx).await.unwrap();
         deploys::Entity::insert(deploys::ActiveModel {
             id: Set("dep_1".into()),
             service_id: Set(shop.app.clone()),

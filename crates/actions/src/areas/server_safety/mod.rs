@@ -1,0 +1,429 @@
+//! Keeping servers safe: firewall, SSH, Fail2ban and updates.
+//!
+//! The changes here only order the work. `engine` does it on the server, and saves a `Report` that
+//! says how the server really is. That report, not a wish in the database, is what people see.
+//!
+//! All of it gives control of a whole server, so it is only for the Owner of the first team, also
+//! on a server that belongs to another team.
+
+mod report;
+#[cfg(test)]
+mod tests;
+
+use std::net::IpAddr;
+
+use async_trait::async_trait;
+use podnest_core::{Error, OrInternal, Result, new_id};
+use podnest_db::{
+    WriteTx,
+    entities::{servers, settings},
+    queue::{self, JobKind, NewJob},
+    sea_orm::{
+        ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
+        sea_query::OnConflict,
+    },
+    values::Json,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use utoipa::ToSchema;
+
+use crate::{Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo, instance_team, register_action};
+
+pub use report::{
+    Firewall, Guard, NamedPort, OpenPort, Pending, PendingKind, Report, Ssh, Update, Updates,
+    WorkingKey,
+};
+
+/// Seeing and changing how safe a server is.
+pub const PERMISSION: &str = "servers.protect";
+/// How long a change that could lock people out waits to be kept.
+pub const KEEP_WITHIN_MINUTES: u32 = 10;
+const MOST_PORTS: usize = 100;
+/// Whether this also works on the server Podnest runs on. `engine` has no rights there, so it needs
+/// a short-lived privileged container (`Here` in crates/engine/src/server_safety/shell.rs). That is
+/// written, but stays off until the owner of the project agreed to it.
+pub const OWN_SERVER: bool = false;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Protocol {
+    Tcp,
+    Udp,
+}
+
+impl Protocol {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Tcp => "tcp",
+            Self::Udp => "udp",
+        }
+    }
+}
+
+/// Where the last report of a server is, in `settings`.
+fn key(server_id: &str) -> String {
+    format!("server_safety:{server_id}")
+}
+
+/// The `group_key` of the jobs. They run one after the other.
+pub fn group(server_id: &str) -> String {
+    format!("server_safety:{server_id}")
+}
+
+/// The last report, if anybody ever asked for one.
+pub async fn read(db: &impl ConnectionTrait, server_id: &str) -> Result<Option<Report>> {
+    let row =
+        settings::Entity::find().filter(settings::Column::Key.eq(key(server_id))).one(db).await?;
+    Ok(row.and_then(|row| row.value).and_then(|value| serde_json::from_value(value.0).ok()))
+}
+
+/// For `engine`, after it looked at the server.
+pub async fn save(tx: &WriteTx, server_id: &str, report: &Report) -> Result<()> {
+    settings::Entity::insert(settings::ActiveModel {
+        id: Set(new_id("set")),
+        key: Set(key(server_id)),
+        value: Set(Some(Json(serde_json::to_value(report).internal()?))),
+        value_sealed: Set(None),
+    })
+    .on_conflict(
+        OnConflict::column(settings::Column::Key).update_column(settings::Column::Value).to_owned(),
+    )
+    .exec_without_returning(&**tx)
+    .await?;
+    Ok(())
+}
+
+/// Always the first team's, because this is about the whole machine.
+pub async fn target(db: &impl ConnectionTrait, server_id: &str) -> Result<Target> {
+    let server = servers::Entity::find_by_id(server_id).one(db).await?;
+    server.ok_or_else(|| Error::not_found("server"))?;
+    Ok(Target {
+        team_id: instance_team(db).await?,
+        project_id: None,
+        environment_id: None,
+        kind: "server",
+        id: Some(server_id.to_owned()),
+    })
+}
+
+/// Refuses a server that cannot be looked after yet.
+pub fn check_server(server_id: &str) -> Result<()> {
+    if OWN_SERVER || server_id != LOCAL_SERVER {
+        return Ok(());
+    }
+    Err(Error::conflict("For now, this works only on other servers, not on Podnest's own."))
+}
+
+/// The job that looks at a server at `run_at_ms`.
+pub fn look_job(server_id: &str, refresh: bool, run_at_ms: i64) -> NewJob {
+    job(server_id, json!({ "handler": LookAtServer::NAME, "refresh": refresh }), run_at_ms)
+}
+
+fn job(server_id: &str, payload: Value, run_at_ms: i64) -> NewJob {
+    NewJob {
+        kind: JobKind::Check,
+        payload,
+        server_id: server_id.to_owned(),
+        group_key: Some(group(server_id)),
+        run_at_ms,
+    }
+}
+
+/// Makes a new report. It changes nothing on the server.
+#[derive(Serialize, Deserialize)]
+pub struct LookAtServer {
+    pub server_id: String,
+    /// Also asks which new versions of programs there are.
+    pub refresh: bool,
+}
+
+register_action!(LookAtServer);
+
+#[async_trait]
+impl Action for LookAtServer {
+    const NAME: &'static str = "server_safety.look";
+    const PERMISSION: &'static str = PERMISSION;
+    const RISK: Risk = Risk::Safe;
+    type Output = ();
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        target(&**tx, &self.server_id).await
+    }
+
+    async fn preview(&self, _tx: &WriteTx) -> Result<Change> {
+        check_server(&self.server_id)?;
+        Ok(Change { after: json!({ "new_versions": self.refresh }), ..Default::default() })
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<((), Undo)> {
+        queue::enqueue(tx, look_job(&self.server_id, self.refresh, cx.clock.now_ms())).await?;
+        let reason = "Looking changes nothing that could be taken back.".to_owned();
+        Ok(((), Undo::Impossible { reason }))
+    }
+}
+
+/// What can be changed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "what", rename_all = "snake_case")]
+#[schema(as = SafetyChange)]
+pub enum Step {
+    /// Closes every port except SSH, 80, 443 and the ones named here. It takes itself back unless
+    /// it is kept.
+    Firewall {
+        on: bool,
+        #[serde(default)]
+        ports: Vec<NamedPort>,
+    },
+    /// Whether SSH takes passwords. Switching them off takes itself back unless it is kept.
+    Passwords {
+        on: bool,
+    },
+    /// Fail2ban blocks addresses that try many passwords.
+    Guard {
+        on: bool,
+    },
+    Unblock {
+        #[schema(value_type = String)]
+        address: IpAddr,
+    },
+    /// Whether security updates install themselves.
+    AutomaticUpdates {
+        on: bool,
+    },
+    InstallUpdates {
+        /// Also Docker, which restarts every app.
+        #[serde(default)]
+        docker: bool,
+    },
+    /// Keeps the change that would take itself back.
+    Keep,
+    TakeBack,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct ChangeServerSafety {
+    pub server_id: String,
+    pub step: Step,
+}
+
+register_action!(ChangeServerSafety);
+
+impl Step {
+    /// How the part that this changes is now.
+    fn before(&self, report: &Report) -> Value {
+        match self {
+            Self::Firewall { .. } => firewall(report.firewall.on, &report.firewall.ports),
+            Self::Passwords { .. } => json!({ "ssh_passwords": report.ssh.passwords }),
+            Self::Guard { .. } => json!({ "fail2ban": report.guard.on }),
+            Self::AutomaticUpdates { .. } => {
+                json!({ "automatic_updates": report.updates.automatic })
+            }
+            Self::Keep | Self::TakeBack => {
+                json!({ "waits": report.pending.as_ref().map(|p| p.kind) })
+            }
+            Self::Unblock { .. } | Self::InstallUpdates { .. } => Value::Null,
+        }
+    }
+
+    fn after(&self) -> Value {
+        match self {
+            Self::Firewall { on, ports } => firewall(*on, ports),
+            Self::Passwords { on } => json!({ "ssh_passwords": on }),
+            Self::Guard { on } => json!({ "fail2ban": on }),
+            Self::AutomaticUpdates { on } => json!({ "automatic_updates": on }),
+            Self::Unblock { address } => json!({ "unblocked": address }),
+            Self::InstallUpdates { docker } => json!({ "updates": "installed", "docker": docker }),
+            Self::Keep => json!({ "kept": true }),
+            Self::TakeBack => json!({ "taken_back": true }),
+        }
+    }
+
+    /// The step that leads back to `report`.
+    fn back(&self, report: &Report) -> std::result::Result<Self, &'static str> {
+        Ok(match self {
+            Self::Firewall { .. } => {
+                Self::Firewall { on: report.firewall.on, ports: report.firewall.ports.clone() }
+            }
+            Self::Passwords { .. } => Self::Passwords { on: report.ssh.passwords == Some(true) },
+            Self::Guard { .. } => Self::Guard { on: report.guard.on },
+            Self::AutomaticUpdates { .. } => {
+                Self::AutomaticUpdates { on: report.updates.automatic }
+            }
+            Self::Unblock { .. } => return Err("Fail2ban blocks the address again if it has to."),
+            Self::InstallUpdates { .. } => return Err("Older versions cannot be brought back."),
+            Self::Keep => return Err("To go back, change the firewall or SSH again."),
+            Self::TakeBack => return Err("To have the change again, make it again."),
+        })
+    }
+
+    /// Refuses what cannot work, and warns about the rest. The server itself checks again.
+    fn check(&self, report: &Report) -> Result<Vec<String>> {
+        let no = |message: &str| Err(Error::conflict(message));
+        if !report.can_change {
+            return no("This works only on servers with systemd, such as Ubuntu and Debian.");
+        }
+        let apt = matches!(
+            self,
+            Self::Guard { on: true } | Self::AutomaticUpdates { .. } | Self::InstallUpdates { .. }
+        );
+        if apt && !report.can_update {
+            return no("This works only on Ubuntu and Debian.");
+        }
+        // While updates run, the change that waits could not take itself back.
+        if report.pending.is_some()
+            && !matches!(self, Self::Keep | Self::TakeBack | Self::Unblock { .. })
+        {
+            return no("Another change still waits for you to keep it or take it back.");
+        }
+        let takes_itself_back = format!(
+            "It takes itself back after {KEEP_WITHIN_MINUTES} minutes unless you keep it. When it is \
+             done, sign in over SSH in a new terminal, to be sure that you can still get in. Then \
+             keep it."
+        );
+        Ok(match self {
+            Self::Firewall { on: true, ports } => {
+                if let Some(other) = &report.firewall.other {
+                    return Err(Error::conflict(format!(
+                        "The firewall {other} already runs on this server. Two would get in each \
+                         other's way, so change {other} instead, or switch it off first."
+                    )));
+                }
+                check_ports(ports)?;
+                let mut warnings = closing(report, ports);
+                warnings.push(takes_itself_back);
+                warnings
+            }
+            Self::Passwords { on: false } => {
+                if report.ssh.passwords == Some(false) {
+                    return no("SSH on this server already refuses passwords.");
+                }
+                if report.ssh.working_keys.is_empty() {
+                    return no(
+                        "No administrator has signed in to this server with an SSH key yet, so \
+                         without passwords you could be locked out. Podnest's own key does not \
+                         count. Sign in once with your key, look at the server again, and then \
+                         try again.",
+                    );
+                }
+                let keys = report.ssh.working_keys.iter();
+                let keys: Vec<_> =
+                    keys.map(|key| format!("{} with {}", key.user, key.fingerprint)).collect();
+                vec![
+                    format!("Only keys get in then. These worked: {}.", keys.join(", ")),
+                    takes_itself_back,
+                ]
+            }
+            Self::Passwords { on: true } if !report.ssh.managed => {
+                return no("Podnest did not switch passwords off on this server.");
+            }
+            Self::Guard { on: true } => vec![
+                "Podnest installs Fail2ban if it is missing. It uses some memory all the time. \
+                 Whoever fails to sign in 5 times in 10 minutes is blocked for an hour, also you."
+                    .to_owned(),
+            ],
+            Self::AutomaticUpdates { on: true } => vec![
+                "Docker is left out, because a new version restarts every app. Install its updates \
+                 here when it suits you."
+                    .to_owned(),
+            ],
+            Self::InstallUpdates { docker } => {
+                let mut warnings =
+                    vec!["Some programs on the server start again. Apps go on.".to_owned()];
+                if *docker {
+                    warnings =
+                        vec!["Docker starts again, so every app is offline for a moment.".into()];
+                }
+                warnings
+            }
+            Self::Keep | Self::TakeBack if report.pending.is_none() => {
+                return no("No change waits to be kept or taken back.");
+            }
+            _ => Vec::new(),
+        })
+    }
+}
+
+fn firewall(on: bool, ports: &[NamedPort]) -> Value {
+    let mut ports = if on { ports.to_vec() } else { Vec::new() };
+    ports.sort();
+    ports.dedup();
+    json!({ "firewall": on, "ports": ports })
+}
+
+fn check_ports(ports: &[NamedPort]) -> Result<()> {
+    if ports.len() > MOST_PORTS {
+        return Err(Error::invalid("ports", format!("Name at most {MOST_PORTS} ports.")));
+    }
+    if ports.iter().any(|named| named.port == 0) {
+        return Err(Error::invalid("ports", "A port is a number between 1 and 65535."));
+    }
+    Ok(())
+}
+
+/// What the firewall will close, and what it cannot.
+fn closing(report: &Report, ports: &[NamedPort]) -> Vec<String> {
+    let stays = |open: &&OpenPort| {
+        open.protocol == Protocol::Tcp && (report.ssh.ports.contains(&open.port) || open.port == 80)
+            || open.port == 443
+            || ports.iter().any(|named| (named.protocol, named.port) == (open.protocol, open.port))
+    };
+    let list = |open: Vec<&OpenPort>| {
+        let names = open.iter().map(|o| format!("{}/{} ({})", o.port, o.protocol.name(), o.by));
+        names.collect::<Vec<_>>().join(", ")
+    };
+    let (docker, own): (Vec<_>, Vec<_>) = report.open.iter().partition(|open| open.docker);
+    let closes: Vec<_> = own.into_iter().filter(|open| !stays(open)).collect();
+    let past: Vec<_> = docker.into_iter().filter(|open| ![80, 443].contains(&open.port)).collect();
+    let mut warnings = Vec::new();
+    if !closes.is_empty() {
+        warnings.push(format!("These can no longer be reached from outside: {}.", list(closes)));
+    }
+    if !past.is_empty() {
+        warnings.push(format!(
+            "These stay open, because Docker leads them past the firewall: {}. To close one, \
+             change the container.",
+            list(past)
+        ));
+    }
+    warnings
+}
+
+#[async_trait]
+impl Action for ChangeServerSafety {
+    const NAME: &'static str = "server_safety.change";
+    const PERMISSION: &'static str = PERMISSION;
+    const RISK: Risk = Risk::Risky;
+    type Output = ();
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        target(&**tx, &self.server_id).await
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        check_server(&self.server_id)?;
+        let report = known(tx, &self.server_id).await?;
+        let warnings = self.step.check(&report)?;
+        Ok(Change { before: self.step.before(&report), after: self.step.after(), warnings })
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<((), Undo)> {
+        let report = known(tx, &self.server_id).await?;
+        let payload = json!({ "handler": Self::NAME, "step": self.step });
+        queue::enqueue(tx, job(&self.server_id, payload, cx.clock.now_ms())).await?;
+        let undo = match self.step.back(&report) {
+            Ok(step) => Undo::Run {
+                action: Self::NAME,
+                args: json!({ "server_id": self.server_id, "step": step }),
+                expects: self.step.after(),
+            },
+            Err(reason) => Undo::Impossible { reason: reason.to_owned() },
+        };
+        Ok(((), undo))
+    }
+}
+
+async fn known(tx: &WriteTx, server_id: &str) -> Result<Report> {
+    let report = read(&**tx, server_id).await?;
+    report.ok_or_else(|| Error::conflict("Look at the safety of this server first."))
+}

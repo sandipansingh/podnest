@@ -1,6 +1,10 @@
 //! Brings Docker and Caddy back to what the database says, after a crash, a reboot, or a person
 //! who removed something by hand. The database is always right.
 
+mod crashes;
+mod start;
+mod tell;
+
 use std::collections::{HashMap, HashSet};
 
 use futures_util::future::join_all;
@@ -21,12 +25,28 @@ use podnest_db::{
 };
 
 use crate::{
-    Engine, deploy,
+    Engine, compose, deploy,
     host::ENVIRONMENT,
-    moves,
+    server_moves,
     sites::live,
     work::{Every, Handler},
 };
+
+pub use crashes::look_for_crashes;
+pub use start::{Machine, after_start, may_build};
+
+/// What repair remembers while engine runs.
+#[derive(Default)]
+pub struct Memory {
+    start: start::Start,
+    /// By the ID of the deploy.
+    crashes: tokio::sync::Mutex<HashMap<String, crashes::Seen>>,
+}
+
+/// Whether nobody can say how the apps of a server are: it does not answer, or never did.
+fn away(server: &servers::Model) -> bool {
+    [WAITING, OFFLINE].contains(&&*server.status)
+}
 
 /// What repair had to do. Empty means that everything was right.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -49,7 +69,10 @@ inventory::submit! {
     Handler {
         kind: JobKind::Update,
         name: "repair",
-        run: |engine, job, _| Box::pin(async move { repair_server(&engine, &job.server_id).await.map(drop) }),
+        run: |engine, job, _| Box::pin(async move {
+            repair_server(&engine, &job.server_id).await?;
+            compose::repair_server(&engine, &job.server_id).await
+        }),
     }
 }
 
@@ -146,7 +169,7 @@ pub async fn repair_server(engine: &Engine, server_id: &str) -> Result<RepairRep
         match rows.get(name.as_str()) {
             Some(row) if RUNNING.contains(&row.state) => {}
             Some(row) if row.state == DeployState::Ready => {
-                if moves::remove_lost(engine, &*host, server_id, row, state).await? {
+                if server_moves::remove_lost(engine, &*host, server_id, row, state).await? {
                     report.removed.push(name.clone());
                     continue;
                 }
@@ -229,8 +252,10 @@ async fn give_up(engine: &Engine, server_id: &str) -> Result<Vec<String>> {
             continue;
         }
         failed.push(row.id.clone());
+        let step = row.state;
         let mut row = row.into_active_model();
         row.state = Set(DeployState::Failed);
+        row.failed_step = Set(Some(step));
         row.reason = Set(Some("It was interrupted twice, so it was stopped.".to_owned()));
         row.update(&*tx).await?;
         tx.commit().await?;

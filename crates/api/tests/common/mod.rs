@@ -1,9 +1,9 @@
 //! A `web` without a network: requests go straight into the router.
 #![allow(dead_code)] // Not every test file uses everything.
 
-use std::{path::Path, sync::Arc};
+use std::{path::Path, sync::Arc, time::Duration};
 
-use axum::{Router, body::Body, http::Request};
+use axum::{Router, body::Body, http::Request, response::Response};
 use http_body_util::BodyExt;
 use podnest_actions::{Actor, Cx, testing::Team};
 use podnest_api::{EngineClient, app, guard};
@@ -14,6 +14,7 @@ use podnest_db::{
     sea_orm::{ActiveValue::Set, EntityTrait},
 };
 use serde_json::{Value, json};
+use tokio::time::timeout;
 use tower::ServiceExt;
 
 pub struct Web {
@@ -22,9 +23,25 @@ pub struct Web {
     pub folder: Arc<tempfile::TempDir>,
 }
 
+async fn whole(answer: Response) -> Vec<u8> {
+    answer.into_body().collect().await.unwrap().to_bytes().to_vec()
+}
+
+/// A live log never ends, so this reads until nothing comes for a second.
+async fn start_of(mut body: Body) -> Vec<u8> {
+    let mut start = Vec::new();
+    while let Ok(Some(Ok(part))) = timeout(Duration::from_secs(1), body.frame()).await {
+        start.extend_from_slice(part.data_ref().map_or(&[], |data| data));
+    }
+    start
+}
+
 pub struct Reply {
     pub status: u16,
     pub cookie: Option<String>,
+    pub cookies: Vec<String>,
+    /// Where a redirect goes.
+    pub location: String,
     pub text: String,
 }
 
@@ -116,11 +133,17 @@ impl Web {
 
     pub async fn send(&self, request: Request<Body>) -> Reply {
         let answer = self.router.clone().oneshot(request).await.unwrap();
-        let cookie = answer.headers().get("set-cookie");
-        let cookie = cookie.map(|cookie| cookie.to_str().unwrap().to_owned());
+        let all = |name| {
+            let values = answer.headers().get_all(name).iter();
+            values.map(|value| value.to_str().unwrap().to_owned()).collect::<Vec<_>>()
+        };
+        let (cookies, location) = (all("set-cookie"), all("location").concat());
+        let cookie = cookies.first().cloned();
         let status = answer.status().as_u16();
-        let body = answer.into_body().collect().await.unwrap().to_bytes();
-        Reply { status, cookie, text: String::from_utf8(body.to_vec()).unwrap() }
+        let live = answer.headers().get("content-type");
+        let live = live.is_some_and(|kind| kind == "text/event-stream");
+        let body = if live { start_of(answer.into_body()).await } else { whole(answer).await };
+        Reply { status, cookie, cookies, location, text: String::from_utf8(body).unwrap() }
     }
 
     /// `line` is like `GET /projects`. Null sends no body.
@@ -129,7 +152,7 @@ impl Web {
     }
 
     /// Puts a person into a new team that allows only company login.
-    pub async fn join_strict_team(&self, user_id: &str, role: &str) {
+    pub async fn join_strict_team(&self, user_id: &str, role: &str) -> String {
         let tx = self.cx.db.begin_write().await.unwrap();
         let team = new_id("team");
         teams::Entity::insert(teams::ActiveModel {
@@ -144,7 +167,7 @@ impl Web {
         .unwrap();
         members::Entity::insert(members::ActiveModel {
             id: Set(new_id("mbr")),
-            team_id: Set(team),
+            team_id: Set(team.clone()),
             user_id: Set(user_id.to_owned()),
             role_id: Set(role.to_owned()),
             ..Default::default()
@@ -153,6 +176,7 @@ impl Web {
         .await
         .unwrap();
         tx.commit().await.unwrap();
+        team
     }
 
     pub async fn new_project(&self, cookie: &str, team: &Team, name: &str) -> String {

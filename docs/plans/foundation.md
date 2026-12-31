@@ -174,7 +174,7 @@ pub mod testing { pub async fn both<F, Fut>(test: F) where F: Fn(Db) -> Fut, Fut
 - Produces:
 
 ```rust
-pub enum JobKind { Deploy, Switch, Backup, Restore, Verify, Cron, Update, Check }
+pub enum JobKind { Deploy, Switch, Backup, Restore, Verify, Cron, Update, Check, Purge }
 pub struct NewJob { pub kind: JobKind, pub payload: serde_json::Value, pub server_id: String, pub group_key: Option<String>, pub run_at_ms: i64 }
 pub async fn enqueue(tx: &WriteTx, job: NewJob) -> Result<String>;
 pub async fn claim(db: &Db, clock: &dyn Clock, worker: &str, server_id: &str, kind: JobKind, at_once: u32) -> Result<Option<Job>>;
