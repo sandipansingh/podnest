@@ -405,7 +405,7 @@ fn only_changes_in_the_chosen_folders_deploy() {
     run(async {
         let world = World::new().await;
         let shop = Shop::new(&world, "github").await;
-        shop.follow(|source| source.watch_paths = vec!["www".into(), "!www/notes".into()]).await;
+        shop.follow(|source| source.watch_paths = vec!["/www".into(), "!/www/notes".into()]).await;
         let push = |page: &str, others: &[(&str, &str)]| {
             let site = [("Dockerfile", world::SITE), ("www/index.html", page)];
             shop.app.push(&[&site[..], others].concat())

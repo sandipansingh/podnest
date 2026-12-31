@@ -142,7 +142,7 @@ async fn history(url: &Secret, newest: &str, reach: Reach) -> Result<HashSet<Str
 }
 
 /// Whether the files of two commits differ in one of these places. They are written as in Git, and
-/// a `!` in front leaves one out.
+/// a `!` in front leaves one out. A `/` in front changes nothing, because all start at the top.
 pub async fn differ(
     url: &Secret,
     old: &str,
@@ -153,8 +153,8 @@ pub async fn differ(
     let places: Vec<_> = places
         .iter()
         .map(|place| match place.strip_prefix('!') {
-            Some(place) => format!(":(exclude,glob){place}"),
-            None => format!(":(glob){place}"),
+            Some(place) => format!(":(exclude,glob){}", place.trim_start_matches('/')),
+            None => format!(":(glob){}", place.trim_start_matches('/')),
         })
         .collect();
     let remote = Remote::parse(url)?;
