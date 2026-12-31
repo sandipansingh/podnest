@@ -7,6 +7,9 @@ use podnest_core::{Error, Result};
 use tokio::{io::AsyncWriteExt, process::Command};
 
 const LONGEST: Duration = Duration::from_secs(60);
+/// Git keeps all results in memory before it writes the first one, so this limits the disk as well.
+/// A few lines that copy a large file would otherwise use up the server.
+const LIMITED: &str = "ulimit -v 524288 && exec git \"$@\"";
 
 /// Applies the text of a `git diff` to the files in `code`, all of it or nothing.
 ///
@@ -18,9 +21,17 @@ pub async fn apply(code: &Path, patch: &str) -> Result<()> {
     let above = code.parent().context("the code is in no folder")?;
     let name =
         code.file_name().and_then(|name| name.to_str()).context("the folder has a strange name")?;
-    let mut command = Command::new("git");
+    let mut command = Command::new("sh");
     command
-        .args(["apply", "--whitespace=nowarn", &format!("--directory={name}"), "-"])
+        .args([
+            "-c",
+            LIMITED,
+            "git",
+            "apply",
+            "--whitespace=nowarn",
+            &format!("--directory={name}"),
+            "-",
+        ])
         .current_dir(above)
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
@@ -48,13 +59,17 @@ pub async fn apply(code: &Path, patch: &str) -> Result<()> {
     if out.status.success() {
         return Ok(());
     }
-    let text = String::from_utf8_lossy(&out.stderr).replace(&format!("{name}/"), "");
+    let text = String::from_utf8_lossy(&out.stderr);
+    if text.to_lowercase().contains("out of memory") {
+        return Err(wrong("It needs too much memory."));
+    }
+    let text = text.replace(&format!("{name}/"), "");
     let lines: Vec<_> = text.lines().map(|line| line.trim_start_matches("error: ")).collect();
     Err(wrong(&lines[..lines.len().min(5)].join("; ")))
 }
 
 fn wrong(why: &str) -> Error {
-    Error::invalid("patch", format!("The patch does not fit the code: {why}"))
+    Error::invalid("patch", format!("The patch cannot be applied: {why}"))
 }
 
 #[cfg(test)]
@@ -144,6 +159,20 @@ mod tests {
         let absolute = code.0.path().join("new");
         let _ = code.apply(&new_file(absolute.to_str().unwrap())).await;
         assert_eq!(code.read("new"), None);
+    }
+
+    /// Git keeps every result in memory, so a few lines could use up the whole server.
+    #[tokio::test]
+    async fn a_small_patch_cannot_use_up_the_server() {
+        let code = Code::new();
+        code.write("code/big", &"0123456789abcde\n".repeat(4 << 20));
+        let copy = |n| {
+            format!("diff --git a/big b/c{n}\nsimilarity index 100%\ncopy from big\ncopy to c{n}\n")
+        };
+        let patch: String = (0..20).map(copy).collect();
+        let error = code.apply(&patch).await.unwrap_err();
+        assert!(error.contains("too much memory"), "{error}");
+        assert_eq!(code.read("code/c0"), None);
     }
 
     /// An upload can hold a `.git` folder, whose settings can name programs to run.

@@ -31,6 +31,8 @@ Errors always have one shape:
 | `invalid` | 400 | A field is missing or wrong. `field` names it |
 | `signed_out` | 401 | No valid session or key |
 | `forbidden` | 403 | The permission is missing. The message names it |
+| `sign_in_again` | 403 | Changing how you sign in needs a sign-in from the last 10 minutes. After it, send the same request again |
+| `company_login_needed` | 403 | The password, code or passkey was right, but the person's team allows only company login |
 | `not_found` | 404 | It does not exist, or the caller may not know that it does |
 | `conflict` | 409 | Something newer is in the way. The message says what |
 | `too_many` | 429 | Too many tries |
@@ -44,11 +46,11 @@ saved and deleted with `?path=`.
 
 | Area | Routes |
 |---|---|
-| Setup and sign-in | `POST /setup` · `POST /sign-in` · `POST /sign-out` · `GET /me` · `/me/sessions` · `/me/passkeys` · `/me/two-factor` · `GET /sso/find` · `GET /sso/{connection}/start` · `GET` and `POST /sso/{connection}/callback` · `POST /sso/{connection}/link` · `GET /sso/{connection}/metadata` |
-| Teams | CRUD `/teams` · `/members` · `/invites` · `/roles` · `/sso-connections` · `/scim-tokens` · `/api-keys` · `/limits` · `/scim/v2/*` |
+| Setup and sign-in | `POST /setup` · `POST /sign-in` · `POST /sign-in/invite/check` and `/sign-in/invite` · `POST /sign-out` · `GET /me` · `POST /me/password` · `/me/sessions` · `/me/passkeys` · `/me/two-factor` · `POST /sign-in/passkey/start` and `/sign-in/passkey` · `POST /sign-in/two-factor` · `GET /sso/find` · `GET /sso/{connection}/start` · `GET` and `POST /sso/{connection}/callback` · `POST /sso/{connection}/link` · `GET /sso/{connection}/metadata` |
+| Teams | CRUD `/teams` · `/members` · `/invites` · `/roles` · `/sso-connections` · `/scim-tokens` · `GET /scim-groups` · `PATCH /scim-groups/{id}` · `/api-keys` · `/limits` · `/scim/v2/*` |
 | Audit and undo | `GET /audit-events` · `GET /audit-events/export` · `GET /audit-events/check` · `POST /audit-events/{id}/undo` · `GET /bin` · `POST /bin/{id}/restore` |
 | Plans | `GET /plans` (`?state=waiting`) · `GET /plans/{id}` · `POST /plans/{id}/approve` · `POST /plans/{id}/reject` · `POST /plans/{id}/reveal` |
-| Projects | CRUD `/projects` · `POST /projects/{id}/duplicate` · `GET /projects/{id}/export?format=podnest or compose` · `POST /projects/import` · CRUD `/environments` · CRUD `/tags` |
+| Projects | CRUD `/projects` · `GET /projects/{id}/map` · `POST /projects/{id}/duplicate` · `GET /projects/{id}/export?format=podnest or compose` · `POST /projects/import` · CRUD `/environments` · CRUD `/tags` |
 | Services | CRUD `/services` · `POST /services/{id}/restart`, `/stop`, `/start`, `/move` · `GET /services/{id}/logs` (live) · `GET /services/{id}/usage` · `/services/{id}/terminal` |
 | Settings of a service | CRUD `/services/{id}/env-vars` · `/domains` · `/volumes` · `/crons` · `/deploy-hooks` · `/files` · `GET` and `PUT /services/{id}/login-gate` |
 | Deploys | `GET /deploys` · `POST /services/{id}/deploys` · `GET /deploys/{id}` · `GET /deploys/{id}/logs` (live) · `POST /deploys/{id}/cancel` · `POST /deploys/{id}/rollback` · `POST /services/{id}/resume` · `POST /services/{id}/upload` |
@@ -70,6 +72,19 @@ form by itself. Adding an integration needs no dashboard work.
 
 **For the login gate:** Caddy asks `GET /gate/check` before each request to a gated app. The visitor's
 browser goes through `GET /gate/start` at the dashboard and `GET /gate/enter` at the app.
+
+## Signing in
+
+- **Password:** `POST /sign-in` answers 200 with the session cookie. If the person uses two-factor
+  codes, it answers 202 with a `ticket` and no cookie. Send the ticket with a code, or a recovery
+  code, to `POST /sign-in/two-factor` within 5 minutes. Each code works once.
+- **Passkey:** `POST /sign-in/passkey/start` gives a challenge for `navigator.credentials.get`. Send
+  the answer to `POST /sign-in/passkey` within 5 minutes. No two-factor code is asked for, because
+  the device has already checked a finger, a face or a PIN.
+- **Two-factor codes:** `POST /me/two-factor` gives the secret and changes nothing. They are on after
+  `POST /me/two-factor/confirm` with a first code, which also gives 10 recovery codes.
+- **Only company login:** if a team allows nothing else, its people cannot sign in with a password or
+  a passkey. Owners of that team still can, so that they can repair a company login that is broken.
 
 ## Permissions
 

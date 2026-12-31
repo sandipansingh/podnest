@@ -32,6 +32,7 @@ services:
       DB_USERNAME: $SERVICE_USER_POSTGRES
       DB_DATABASE_NAME: ${DB_DATABASE_NAME:-immich}
       TZ: ${TZ:-Etc/UTC}
+      IMMICH_HOST: 0.0.0.0
     healthcheck:
       disable: false
     restart: unless-stopped

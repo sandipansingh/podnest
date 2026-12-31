@@ -132,6 +132,14 @@ enum Command {
         /// The ID that was shown after the change
         id: String,
     },
+    /// Let an AI app use Podnest. The app starts this command by itself
+    ///
+    /// Set PODNEST_API_KEY to a key that was made for an AI in the dashboard. Risky changes wait
+    /// until a person approves them.
+    Mcp {
+        /// The address of your dashboard. Without it, PODNEST_URL
+        address: Option<String>,
+    },
     /// Call any route of the API
     Api {
         /// GET, POST, PATCH or DELETE
@@ -177,6 +185,7 @@ async fn run(command: Command) -> Result<u8> {
         Command::Stop(app) => daily::power(&app, "stop", "stops").await?,
         Command::Start(app) => daily::power(&app, "start", "starts").await?,
         Command::Undo { id } => daily::undo(&id).await?,
+        Command::Mcp { address } => daily::mcp(address).await?,
         Command::Api { method, path, body } => daily::api(&method, &path, body.as_deref()).await?,
     }
     Ok(0)
