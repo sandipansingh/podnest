@@ -68,12 +68,11 @@ impl Action for ChangeEnvironment {
             }
             _ => return Err(Error::NotBuiltYet),
         }
-        let volumes = volumes::Entity::find()
-            .filter(volumes::Column::ServiceId.eq(&*service.id))
-            .filter(volumes::Column::DeletedAt.is_null());
+        // Also those in the bin, which could not come back in the new environment.
+        let volumes = volumes::Entity::find().filter(volumes::Column::ServiceId.eq(&*service.id));
         if volumes.count(&**tx).await? > 0 {
-            let message = "This app has storage, which cannot leave its environment. Copy the app \
-                           instead.";
+            let message = "This app has storage, perhaps in the bin, which cannot leave its \
+                           environment. Copy the app instead.";
             return Err(Error::conflict(message));
         }
         let open = previews::Entity::find()

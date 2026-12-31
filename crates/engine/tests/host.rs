@@ -14,8 +14,8 @@ use std::{
 use async_trait::async_trait;
 use futures_util::{StreamExt, TryStreamExt, stream::BoxStream};
 use podnest_core::{
-    Config, ContainerSpec, Error, Extras, HealthTest, LogLine, Mount, Port, Result, Secret, Stream,
-    TestClock, VolumePart, new_id,
+    Config, ContainerCommand, ContainerSpec, Error, Extras, HealthTest, LogLine, Mount, Port,
+    Result, Secret, Stream, TestClock, VolumePart, new_id,
 };
 use podnest_db::{
     Db,
@@ -26,8 +26,8 @@ use podnest_db::{
 };
 use podnest_engine::{
     host::{
-        BoxRead, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Health, Host,
-        LocalHost, MANAGED, ServerUsage,
+        BoxRead, CHECK, ContainerState, ContainerUsage, DiskSpace, ENVIRONMENT, ExecOutput, Health,
+        Host, LocalHost, MANAGED, ServerUsage,
     },
     monitoring::Hosts,
     network::{BUILDS, Reach, bridge_name, ensure_builds, network_name, next_subnet},
@@ -339,6 +339,31 @@ async fn containers_run_without_extra_rights() {
 }
 
 #[tokio::test]
+async fn a_name_never_means_the_id_of_another_container() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let id = host.start(&env.spec("app", "sleep 300")).await.unwrap();
+    for start in [&id[..2], &id[..12]] {
+        assert_eq!(host.state(start).await.unwrap(), None, "{start}");
+        assert!(host.exec(start, &["true".to_owned()]).await.is_err(), "{start}");
+        assert!(host.stop(start, Duration::ZERO).await.is_err(), "{start}");
+        host.remove(start).await.unwrap();
+    }
+    assert!(host.state(&id).await.unwrap().unwrap().running);
+    // A character that starts the IDs of two containers.
+    let mut starts: Vec<String> = vec![id];
+    for n in 0..16 {
+        let next = host.start(&env.spec(&format!("app{n}"), "sleep 300")).await.unwrap();
+        if let Some(same) = starts.iter().find(|one| one[..1] == next[..1]) {
+            assert_eq!(host.state(&same[..1]).await.unwrap(), None);
+            return;
+        }
+        starts.push(next);
+    }
+    unreachable!("there are only 16 characters");
+}
+
+#[tokio::test]
 async fn logs_are_limited() {
     let host = local();
     let env = Env::new(&host).await;
@@ -501,6 +526,45 @@ async fn volumes_keep_their_data_and_are_labelled() {
 }
 
 #[tokio::test]
+async fn only_volumes_of_checks_are_listed_as_such() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let (plain, checked) = (new_id("vol"), new_id("vol"));
+    for (name, volume, label) in [("db", &plain, None), ("check", &checked, Some(CHECK))] {
+        let mut spec = env.spec(name, "sleep 300");
+        spec.mounts =
+            vec![Mount { source: volume.clone(), target: "/data".into(), read_only: false }];
+        spec.labels.extend(label.map(|label| (label.to_owned(), "bak_1".to_owned())));
+        host.start(&spec).await.unwrap();
+    }
+    let all = host.check_volumes().await.unwrap();
+    assert_eq!(all[&checked].get(ENVIRONMENT), Some(&env.id));
+    assert_eq!(all[&checked].get(CHECK).map(String::as_str), Some("bak_1"));
+    assert!(!all.contains_key(&plain));
+}
+
+#[tokio::test]
+async fn an_offline_container_reaches_nothing() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let web = host.start(&env.web("web")).await.unwrap();
+    let id = host.start(&env.spec("near", "sleep 300")).await.unwrap();
+    let ask = "wget -q -T 2 -O - http://web:8080";
+    eventually("its neighbour answers", 10, async || sh(&host, &id, ask).await.exit_code == 0)
+        .await;
+    let address = inspect(&web, "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}");
+
+    let spec = ContainerSpec { offline: true, aliases: vec![], ..env.spec("alone", "sleep 300") };
+    let id = host.start(&spec).await.unwrap();
+    for ask in [ask, &format!("wget -q -T 2 -O - http://{address}:8080")] {
+        assert_ne!(sh(&host, &id, ask).await.exit_code, 0, "{ask}");
+    }
+    assert_eq!(sh(&host, &id, "ls /sys/class/net").await.out, b"lo\n");
+    // Its network is not needed, and it is still found and removed like any other.
+    assert!(host.list().await.unwrap().iter().any(|state| state.id == id));
+}
+
+#[tokio::test]
 async fn a_volume_podnest_did_not_make_is_refused() {
     let host = local();
     let env = Env::new(&host).await;
@@ -653,6 +717,21 @@ async fn a_command_returns_its_output_and_code() {
     assert_eq!(error.code(), "conflict");
 }
 
+/// The app decides which program it is, so it may never stop writing.
+#[tokio::test]
+async fn a_command_that_writes_without_end_does_not_fill_the_memory() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let id = host.start(&env.spec("app", "sleep 300")).await.unwrap();
+    let before = memory_mb();
+    let yes = ["yes".to_owned(), "x".repeat(4000)];
+    let answer = tokio::time::timeout(Duration::from_secs(20), host.exec(&id, &yes)).await;
+    let grown = memory_mb().saturating_sub(before);
+    assert!(grown < 200, "{grown} MB more");
+    let error = answer.expect("it goes on").unwrap_err();
+    assert!(error.public_message().contains("too much"), "{error}");
+}
+
 async fn pipe(host: &LocalHost, id: &str, script: &str, input: Option<BoxRead>) -> BoxRead {
     host.exec_stream(id, &["sh".into(), "-c".into(), script.into()], input).await.unwrap()
 }
@@ -693,6 +772,28 @@ async fn streamed_bytes_arrive_unchanged_both_ways() {
     // What it says on the other stream must not end up in the dump.
     pipe(&host, &id, "echo note >&2; cat", Some(input)).await.read_to_end(&mut out).await.unwrap();
     assert!(out == bytes, "{} bytes", out.len());
+}
+
+#[tokio::test]
+async fn a_command_gets_its_secrets_in_the_environment() {
+    let host = local();
+    let env = Env::new(&host).await;
+    let id = host.start(&env.spec("db", "sleep 300")).await.unwrap();
+    let secret = "o'n\"e $1\ntwo";
+    let script = r#"tr '\0' ' ' < /proc/$$/cmdline >&2; printf '%s' "$KEY"; cat"#;
+    let command = ContainerCommand::new(["sh", "-c", script]).env("KEY", secret);
+    assert!(!format!("{command:?}").contains("two"), "{command:?}");
+
+    let answer = host.exec_with(&id, &command).await.unwrap();
+    assert_eq!(answer.out, secret.as_bytes());
+    let arguments = String::from_utf8(answer.err).unwrap();
+    assert!(arguments.contains("$KEY") && !arguments.contains("two"), "{arguments}");
+
+    let input: BoxRead = Box::pin(std::io::Cursor::new(b"three".to_vec()));
+    let mut all = String::new();
+    let mut read = host.exec_stream_with(&id, &command, Some(input)).await.unwrap();
+    read.read_to_string(&mut all).await.unwrap();
+    assert_eq!(all, format!("{secret}three"));
 }
 
 #[tokio::test]

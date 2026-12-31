@@ -204,6 +204,7 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
         <>
           <Account
             project={project}
+            here={`/projects/${project.id}/new-app`}
             connections={usable ?? []}
             chosen={connection?.id ?? ''}
             choose={setConnectionId}
@@ -282,15 +283,16 @@ function NewAppForm(props: { project: Project; environments: Environment[] }) {
 
 type AccountProps = {
   project: Project
+  /** The page to come back to after connecting. */
+  here: string
   connections: Connection[]
   chosen: string
   choose: (id: string) => void
 }
 
 /** Chooses the connection that may read a private repository. */
-function Account({ project, connections, chosen, choose }: AccountProps) {
+export function Account({ project, here, connections, chosen, choose }: AccountProps) {
   const can = useCan()
-  const here = `/projects/${project.id}/new-app`
   const github = connections.some((one) => one.provider === 'github')
   return (
     <>

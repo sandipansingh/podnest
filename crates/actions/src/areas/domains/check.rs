@@ -32,6 +32,9 @@ pub struct Check {
     /// When it became active, in milliseconds. A certificate that takes long after this failed.
     pub active_since: Option<i64>,
     pub checked_at: i64,
+    /// Whether its DNS leads to Cloudflare and nowhere else.
+    #[serde(default)]
+    pub cloudflare: bool,
 }
 
 /// The last checks of these domains, by ID. One that nobody looked at yet is missing.

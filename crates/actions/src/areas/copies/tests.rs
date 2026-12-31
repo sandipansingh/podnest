@@ -309,7 +309,7 @@ async fn what_must_not_be_shared_stays_with_the_original() {
         let new = DuplicateService::new(&shop.app, "copy");
         let change = crate::preview(&shop.cx, &shop.team.owner, new).await.unwrap();
         let said = change.warnings.join(" ");
-        for word in ["domains", "Folders", "Cron", "first deploy"] {
+        for word in ["domains", "Folders", "storage", "Cron", "first deploy"] {
             assert!(said.contains(word), "{word}: {said}");
         }
         let copy = shop.go(DuplicateService::new(&shop.app, "copy")).await.0.id;
@@ -503,6 +503,27 @@ async fn an_app_moves_to_another_environment_and_back() {
         assert_eq!(shop.refused(owner, move_to(&shop.app, &staging)).await.0, "conflict");
         undo(&shop.cx, owner, &event).await.unwrap();
         assert_eq!(shop.services(&shop.production).await[0].id, shop.app);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_with_storage_stays_also_if_it_is_in_the_bin() {
+    both(|db| async move {
+        let shop = Shop::new(db.clone()).await;
+        let staging = shop.staging().await;
+        shop.insert(volumes::ActiveModel {
+            id: Set(new_id("vol")),
+            service_id: Set(shop.app.clone()),
+            name: Set("files".into()),
+            mount_path: Set("/files".into()),
+            kind: Set(VolumeKind::Volume),
+            deleted_at: Set(Some(1)),
+            ..Default::default()
+        })
+        .await;
+        let refused = shop.refused(&shop.team.owner, move_to(&shop.app, &staging)).await;
+        assert!(refused.1.contains("storage"), "{refused:?}");
     })
     .await;
 }

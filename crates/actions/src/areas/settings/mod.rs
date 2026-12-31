@@ -26,6 +26,9 @@ pub use logo::Logo;
 const KNOWN: &[(&str, Kind)] = &[
     // Own colors in the dashboard, such as `{ "button": "#ff5500" }`.
     ("colors", Kind::Colors),
+    // Whether a deploy stops if its image has a critical hole that a newer version closes. Off when
+    // missing.
+    ("images.block_risky", Kind::Switch),
     // Own logo in the dashboard and on the sign-in page.
     ("logo", Kind::Logo),
     // The risky actions an AI may do without approval. Each action says itself whether it can be
