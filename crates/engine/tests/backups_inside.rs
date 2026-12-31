@@ -24,7 +24,7 @@ use world::{World, docker, run, runs};
 struct Sample {
     image: &'static str,
     env: &'static str,
-    /// `VALUE` stands for the text.
+    /// `TEXT` stands for the text.
     write: &'static str,
     read: &'static str,
     /// The program that makes copies, and what turns its output into something that cannot be loaded.
@@ -36,7 +36,7 @@ const POSTGRES: Sample = Sample {
     image: "postgres:17-alpine",
     env: "POSTGRES_PASSWORD: s3cret",
     write: "psql -U postgres -c 'CREATE TABLE IF NOT EXISTS t (v text)' -c 'DELETE FROM t' \
-            -c \"INSERT INTO t VALUES ('VALUE')\"",
+            -c \"INSERT INTO t VALUES ('TEXT')\"",
     read: "psql -U postgres -Atc 'SELECT v FROM t'",
     program: "pg_dump",
     spoil: "head -c 700",
@@ -45,7 +45,7 @@ const MYSQL: Sample = Sample {
     image: "mysql:8.4",
     env: "MYSQL_ROOT_PASSWORD: s3cret, MYSQL_DATABASE: shop",
     write: "MYSQL_PWD=s3cret mysql shop -e \"CREATE TABLE IF NOT EXISTS t (v text); DELETE FROM t; \
-            INSERT INTO t VALUES ('VALUE')\"",
+            INSERT INTO t VALUES ('TEXT')\"",
     read: "MYSQL_PWD=s3cret mysql shop -NBe 'SELECT v FROM t'",
     program: "mysqldump",
     // Only the last statement is wrong, so the tables are gone and there again by then.
@@ -55,7 +55,7 @@ const MARIADB: Sample = Sample {
     image: "mariadb:11.8",
     env: "MARIADB_ROOT_PASSWORD: s3cret, MARIADB_DATABASE: shop",
     write: "MYSQL_PWD=s3cret mariadb shop -e \"CREATE TABLE IF NOT EXISTS t (v text); DELETE FROM t; \
-            INSERT INTO t VALUES ('VALUE')\"",
+            INSERT INTO t VALUES ('TEXT')\"",
     read: "MYSQL_PWD=s3cret mariadb shop -NBe 'SELECT v FROM t'",
     program: "mariadb-dump",
     spoil: "sed '$i NOT A STATEMENT;'",
@@ -64,7 +64,7 @@ const MONGODB: Sample = Sample {
     image: "mongo:8.0",
     env: "MONGO_INITDB_ROOT_USERNAME: me, MONGO_INITDB_ROOT_PASSWORD: s3cret",
     write: "mongosh --quiet -u me -p s3cret --eval \"db = db.getSiblingDB('shop'); db.t.drop(); \
-            db.t.insertOne({ v: 'VALUE' })\"",
+            db.t.insertOne({ v: 'TEXT' })\"",
     read: "mongosh --quiet -u me -p s3cret --eval \"db.getSiblingDB('shop').t.findOne().v\"",
     program: "mongodump",
     spoil: "head -c 100",
@@ -135,7 +135,7 @@ impl<'a> Shop<'a> {
         };
         let answers = format!("(< /dev/tcp/127.0.0.2/{port}) 2> /dev/null");
         self.sh(id, &format!("until {answers}; do sleep 0.5; done"));
-        self.sh(id, &self.sample.write.replace("VALUE", text));
+        self.sh(id, &self.sample.write.replace("TEXT", text));
     }
 
     fn holds(&self, id: &str, text: &str) {
