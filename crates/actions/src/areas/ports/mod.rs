@@ -33,7 +33,7 @@ use crate::{
         deploys::restart_later,
         gate,
         moves::is_moving,
-        services::{Found, Reach, copies},
+        services::{Found, Reach, most_copies},
         site_rules,
     },
     instance_team, register_action,
@@ -269,7 +269,7 @@ impl SetPorts {
             }
         }
         if !ports.is_empty() {
-            if copies(&app.service.settings.0) > 1 {
+            if most_copies(&app.service.settings.0) > 1 {
                 return Err(Error::conflict(
                     "This app has several copies, and only one program can have a port. Set it to \
                      one copy in its settings first.",

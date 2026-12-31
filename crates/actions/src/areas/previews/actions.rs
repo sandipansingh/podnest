@@ -726,6 +726,9 @@ fn for_preview(settings: &Json) -> Json {
     if settings.0.get("copies").is_some() {
         settings.0["copies"] = json!(1);
     }
+    if let Some(settings) = settings.0.as_object_mut() {
+        settings.remove("most_copies");
+    }
     settings
 }
 

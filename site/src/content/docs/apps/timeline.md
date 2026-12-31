@@ -16,4 +16,4 @@ change says so, such as which change it followed. That is a hint, not proof that
 - Usage is there only if [site checks and usage](/docs/servers/monitoring/) are on.
 - A domain, volume or scheduled job that was deleted for good is missing with its changes.
 
-This is **experimental**, newer than version 0.1.5-preview.3.
+This is **experimental**, from version 0.1.5-preview.4.

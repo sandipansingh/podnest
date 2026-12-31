@@ -291,13 +291,14 @@ async fn of_scope(
 }
 
 /// The memory in MB that a service may use, from its settings, and its processor limit if it has
-/// one. All copies on a server together count. A Compose project saves the sum of its whole file as
-/// `total_memory_mb` and `total_cpu_milli`, because its `memory_mb` is what each of its services gets.
+/// one. All copies that a server can have together count. A Compose project saves the sum of its whole
+/// file as `total_memory_mb` and `total_cpu_milli`, because its `memory_mb` is what each of its
+/// services gets.
 fn amounts(settings: &Value) -> (i64, Option<i64>) {
     if let Some(total) = settings["total_memory_mb"].as_i64() {
         return (total, settings["total_cpu_milli"].as_i64());
     }
-    times(amounts_of_one(settings), i64::from(area::copies(settings)))
+    times(amounts_of_one(settings), i64::from(area::most_copies(settings)))
 }
 
 /// Of one container of an app.

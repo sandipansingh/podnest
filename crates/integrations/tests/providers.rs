@@ -69,7 +69,7 @@ fn a_provider_is_described_as_json() {
     let info = all().into_iter().find(|info| info.id == "cloudflare").unwrap();
     let json = serde_json::to_value(info).unwrap();
     assert_eq!(json["kind"], "dns");
-    assert_eq!(json["label"], "experimental");
+    assert_eq!(json["label"], "stable");
     assert_eq!(json["fields"][0]["id"], "api_token");
     assert_eq!(json["fields"][0]["secret"], true);
     assert_eq!(json["fields"][0]["required"], true);
