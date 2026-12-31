@@ -127,7 +127,10 @@ function StillNot({ domain, step }: { domain: Domain; step: Step }) {
                 <p className="mb-2">
                   See what the internet knows. This should answer {record.value}:
                 </p>
-                <Copy text={`dig +short ${record.type} ${domain.host}`} label="the command" />
+                <Copy
+                  text={`dig +short ${record.type} ${domain.host.replace('*', 'any')}`}
+                  label="the command"
+                />
               </li>
             )}
           </>

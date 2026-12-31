@@ -25,6 +25,25 @@ record was added.
 When you add a domain, choose **are led to another domain** and type where they should go. The rest
 of the address stays the same. Use this to lead `www.shop.example.org` to `shop.example.org`.
 
+## All names below a domain
+
+Type `*.shop.example.org` to lead every name below `shop.example.org` to one app, for example if each
+of your customers has a name of their own. It stands for one level: `a.shop.example.org`, but neither
+`shop.example.org` nor `a.b.shop.example.org`. A name that you add by itself wins over the star.
+
+Its certificate needs a DNS account:
+
+1. Under **Connections**, connect the DNS account that holds the domain.
+2. Open the domain with **What to do** and choose **Get the certificate through** that account.
+
+For each new certificate, Podnest adds a TXT record at `_acme-challenge` below your domain, and
+removes it after some minutes. It renews the certificate by itself. You can also add
+[a certificate of your own](/docs/domains/certificates/) for the star.
+
+- A star may not cover an address of Podnest itself, or a name that another team uses here.
+- This was tested with a stand-in for Let's Encrypt and for a DNS provider, not yet with real ones,
+  so treat it as experimental.
+
 ## Path, port and headers
 
 Open an added domain to change:
