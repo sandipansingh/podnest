@@ -16,6 +16,11 @@ use super::Backups;
 
 const RULE: &str = "backup.failed";
 
+/// Each database inside a project has an alert of its own.
+fn rule(part: Option<&str>) -> String {
+    part.map_or_else(|| RULE.to_owned(), |part| format!("{RULE}:{part}"))
+}
+
 impl Backups<'_> {
     /// `failed` is the reason. It must be fit for people to read.
     pub(super) async fn tell(&self, row: &backups::Model, failed: Option<&str>) -> Result<()> {
@@ -23,13 +28,16 @@ impl Backups<'_> {
         if failed.is_some() && row.plan_id.is_none() {
             return Ok(());
         }
-        let thing = match Thing::find_saved(cx.db.read(), row.service_id.as_deref()).await {
-            Err(Error::NotFound { .. }) => return Ok(()),
-            thing => thing?,
-        };
+        let thing =
+            match Thing::find_saved(cx.db.read(), row.service_id.as_deref(), row.part.as_deref())
+                .await
+            {
+                Err(Error::NotFound { .. }) => return Ok(()),
+                thing => thing?,
+            };
         let tx = cx.db.begin_write().await?;
         let known = alerts::Entity::find()
-            .filter(alerts::Column::Rule.eq(RULE))
+            .filter(alerts::Column::Rule.eq(rule(row.part.as_deref())))
             .filter(alerts::Column::State.eq(AlertState::Open))
             .filter(alerts::Column::TeamId.eq(thing.team_id()));
         let known = match &row.service_id {
@@ -46,7 +54,7 @@ impl Backups<'_> {
                     team_id: Set(thing.team_id().to_owned()),
                     service_id: Set(row.service_id.clone()),
                     server_id: Set(None),
-                    rule: Set(RULE.to_owned()),
+                    rule: Set(rule(row.part.as_deref())),
                     state: Set(AlertState::Open),
                     opened_at: Set(now),
                     closed_at: Set(None),

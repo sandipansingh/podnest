@@ -32,6 +32,8 @@ pub const MAIN: &[Step] = &[
         name: "m0007_env_from_stores",
         sql: |_| include_str!("m0007_env_from_stores.sql").to_owned(),
     },
+    // m0008 belongs to another change that is not merged yet.
+    Step { name: "m0009_backup_parts", sql: |_| include_str!("m0009_backup_parts.sql").to_owned() },
 ];
 
 /// The usage store: a second file with SQLite, and the same database with PostgreSQL.

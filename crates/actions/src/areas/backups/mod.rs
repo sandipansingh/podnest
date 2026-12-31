@@ -29,7 +29,9 @@ use podnest_db::{
 use serde_json::{Value, json};
 
 use crate::{
-    Cx, LOCAL_SERVER, Target, areas::databases, areas::environments::Place, instance_team,
+    Cx, LOCAL_SERVER, Target,
+    areas::{compose, databases, environments::Place},
+    instance_team,
 };
 
 pub use check_store::{CHECK_STORE, CheckStore, StoreChecked};
@@ -73,6 +75,8 @@ pub const OWN_FOLDER: &str = "podnest.install";
 #[derive(Clone, Debug)]
 pub struct Subject {
     pub service: services::Model,
+    /// Only this database inside a Compose project, by its name in the Compose file.
+    pub part: Option<String>,
     pub place: Place,
 }
 
@@ -86,12 +90,45 @@ impl Subject {
         if !place.is_active() {
             return Err(missing());
         }
-        Ok(Self { service, place })
+        Ok(Self { service, part: None, place })
+    }
+
+    /// Only one database inside a project. Whether it is there is asked by `check_part`.
+    pub fn only(self, part: Option<String>) -> Result<Self> {
+        if part.is_some() && !self.is_project() {
+            return Err(Error::invalid("part", "Only a Compose project has databases inside."));
+        }
+        Ok(Self { part, ..self })
+    }
+
+    fn is_project(&self) -> bool {
+        matches!(self.service.kind, ServiceKind::Compose | ServiceKind::Template)
+    }
+
+    /// Whether the live version of the project has this database.
+    async fn check_part(&self, cx: &Cx, tx: &WriteTx) -> Result<()> {
+        let Some(part) = &self.part else { return Ok(()) };
+        let all = compose::databases_in(cx, &**tx, &self.service).await?;
+        if all.iter().any(|(name, _)| name == part) {
+            return Ok(());
+        }
+        Err(Error::conflict(format!(
+            "{} has no database named {part} that Podnest knows how to copy.",
+            self.service.name
+        )))
+    }
+
+    /// For people.
+    pub fn name(&self) -> String {
+        match &self.part {
+            Some(part) => format!("{part} in {}", self.service.name),
+            None => self.service.name.clone(),
+        }
     }
 
     /// An app, a Compose project or a one-click service. Its backup holds all its volumes.
     pub fn has_files(&self) -> bool {
-        self.service.kind != ServiceKind::Database
+        self.service.kind != ServiceKind::Database && self.part.is_none()
     }
 
     pub fn target(&self, kind: &'static str, id: &str) -> Target {
@@ -105,6 +142,15 @@ impl Subject {
                 return Err(Error::conflict(
                     "It has no volumes on the server, so there are no files to back up.",
                 ));
+            }
+            return Ok(());
+        }
+        if self.part.is_some() {
+            if self.service.live_deploy_id.is_none() {
+                return Err(Error::conflict("This project does not run yet. Deploy it first."));
+            }
+            if compose::StackSettings::read(&self.service.settings.0)?.stopped {
+                return Err(Error::conflict("This project is stopped. Start it first."));
             }
             return Ok(());
         }
@@ -123,17 +169,39 @@ pub enum Thing {
 }
 
 impl Thing {
-    /// `id` is that of a service, or `PODNEST`.
-    pub async fn find(db: &impl ConnectionTrait, id: &str) -> Result<Self> {
+    /// `id` is that of a service, or `PODNEST`. `part` is one database inside a project.
+    pub async fn find(db: &impl ConnectionTrait, id: &str, part: Option<&str>) -> Result<Self> {
         if id == PODNEST {
+            if part.is_some() {
+                return Err(Error::invalid("part", "Podnest has no databases inside."));
+            }
             return Ok(Self::Podnest { team_id: instance_team(db).await? });
         }
-        Ok(Self::Service(Box::new(Subject::find(db, id).await?)))
+        let subject = Subject::find(db, id).await?.only(part.map(str::to_owned))?;
+        Ok(Self::Service(Box::new(subject)))
     }
 
     /// `id` is as it is saved, where Podnest itself is empty.
-    pub async fn find_saved(db: &impl ConnectionTrait, id: Option<&str>) -> Result<Self> {
-        Self::find(db, id.unwrap_or(PODNEST)).await
+    pub async fn find_saved(
+        db: &impl ConnectionTrait,
+        id: Option<&str>,
+        part: Option<&str>,
+    ) -> Result<Self> {
+        Self::find(db, id.unwrap_or(PODNEST), part).await
+    }
+
+    pub fn part(&self) -> Option<&str> {
+        match self {
+            Self::Service(subject) => subject.part.as_deref(),
+            Self::Podnest { .. } => None,
+        }
+    }
+
+    async fn check_part(&self, cx: &Cx, tx: &WriteTx) -> Result<()> {
+        match self {
+            Self::Service(subject) => subject.check_part(cx, tx).await,
+            Self::Podnest { .. } => Ok(()),
+        }
     }
 
     pub fn service_id(&self) -> Option<&str> {
@@ -150,10 +218,10 @@ impl Thing {
         }
     }
 
-    pub fn name(&self) -> &str {
+    pub fn name(&self) -> String {
         match self {
-            Self::Service(subject) => &subject.service.name,
-            Self::Podnest { .. } => "Podnest",
+            Self::Service(subject) => subject.name(),
+            Self::Podnest { .. } => "Podnest".to_owned(),
         }
     }
 
@@ -211,10 +279,10 @@ const NEEDS_RECOVERY_FILE: &str = "To restore Podnest on a new server you need i
                                    prints somewhere else. Without it nobody can open the backups.";
 
 /// Whether something is offline while it is copied. `id` is that of a service, or `PODNEST`. One that
-/// is not there is refused later.
-pub async fn goes_offline(db: &impl ConnectionTrait, id: &str) -> Result<bool> {
-    match Thing::find(db, id).await {
-        Err(Error::NotFound { .. }) => Ok(false),
+/// is not there is refused later. A single database inside a project stays in use.
+pub async fn goes_offline(db: &impl ConnectionTrait, id: &str, part: Option<&str>) -> Result<bool> {
+    match Thing::find(db, id, part).await {
+        Err(Error::NotFound { .. } | Error::Invalid { .. }) => Ok(false),
         thing => Ok(thing?.has_files()),
     }
 }
@@ -244,6 +312,8 @@ pub async fn volumes_of(
 pub struct NewBackup {
     /// Or `PODNEST`.
     pub service_id: String,
+    /// Only this database inside a project.
+    pub part: Option<String>,
     pub store_id: String,
     pub plan_id: Option<String>,
     pub reason: BackupReason,
@@ -260,7 +330,7 @@ pub async fn enqueue(cx: &Cx, tx: &WriteTx, new: NewBackup) -> Result<String> {
 }
 
 async fn enqueue_as(cx: &Cx, tx: &WriteTx, id: &str, new: NewBackup) -> Result<()> {
-    let thing = Thing::find(&**tx, &new.service_id).await?;
+    let thing = Thing::find(&**tx, &new.service_id, new.part.as_deref()).await?;
     insert(tx, id, new, &thing).await?;
     let (server_id, group_key) = match thing {
         Thing::Service(subject) => (subject.service.server_id, subject.service.id),
@@ -285,6 +355,7 @@ async fn insert(tx: &WriteTx, id: &str, new: NewBackup, thing: &Thing) -> Result
         id: Set(id.to_owned()),
         plan_id: Set(new.plan_id),
         service_id: Set(thing.service_id().map(str::to_owned)),
+        part: Set(new.part),
         // `is_own` asks for it before the backup begins. Then it gets the real name.
         location: Set(thing.service_id().is_none().then(|| format!("{OWN_FOLDER}/{id}.backup"))),
         store_id: Set(new.store_id),
@@ -296,6 +367,22 @@ async fn insert(tx: &WriteTx, id: &str, new: NewBackup, thing: &Thing) -> Result
     backups::Entity::insert(row).exec_without_returning(&**tx).await?;
     Ok(())
 }
+
+/// The folder of a service in a store. A single database inside a project has its own. An address
+/// cannot hold a dot, so no other service has it.
+pub fn folder(slug: &str, part: Option<&str>) -> String {
+    match part {
+        Some(part) => format!("{slug}{PART}{part}"),
+        None => slug.to_owned(),
+    }
+}
+
+/// The address and the database in the name of such a folder.
+pub fn from_folder(folder: &str) -> (&str, Option<&str>) {
+    folder.split_once(PART).map_or((folder, None), |(slug, part)| (slug, Some(part)))
+}
+
+const PART: &str = ".db.";
 
 /// A store of this team. One of another team counts as missing.
 pub async fn store_of_team(

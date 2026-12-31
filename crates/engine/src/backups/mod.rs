@@ -7,6 +7,7 @@
 mod alert;
 mod check_store;
 mod feed;
+mod inside;
 mod keep;
 mod make;
 mod own;

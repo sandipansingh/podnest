@@ -78,8 +78,10 @@ fn is_open(state: BackupState) -> bool {
 }
 
 /// What it is a backup of. `None` if that was removed for good.
-fn thing(row: &backups::Model) -> Option<&str> {
-    row.service_id.as_deref().or_else(|| area::is_own(row).then_some(area::PODNEST))
+fn thing(row: &backups::Model) -> Option<(&str, Option<&str>)> {
+    let id = row.service_id.as_deref().or_else(|| area::is_own(row).then_some(area::PODNEST));
+    // The volumes of a project and each database in it are different things.
+    Some((id?, row.part.as_deref()))
 }
 
 /// Which backups can go. `rows` has the newest first, each with whether a job needs it.
@@ -112,7 +114,7 @@ fn too_old<'a>(
             {
                 let newest = row.reason != BackupReason::BeforeRestore
                     && thing(row)
-                        .is_some_and(|of| !has_newer.contains(of) && has_newer_broken.insert(of));
+                        .is_some_and(|of| !has_newer.contains(&of) && has_newer_broken.insert(of));
                 if !named && !newest && row.expires_at.is_some_and(|end| end <= now) {
                     old.push(row);
                 }
@@ -148,6 +150,7 @@ mod tests {
             id: new_id("bak"),
             plan_id: plan.map(str::to_owned),
             service_id: Some("svc_1".into()),
+            part: None,
             store_id: "bst_1".into(),
             state,
             size_bytes: None,
@@ -164,6 +167,7 @@ mod tests {
         let plan = backup_plans::Model {
             id: "bpl_1".into(),
             service_id: Some("svc_1".into()),
+            part: None,
             store_id: "bst_1".into(),
             schedule: "0 3 * * *".into(),
             time_zone: "UTC".into(),
@@ -256,6 +260,16 @@ mod tests {
         };
         let own = || copy(area::OWN_FOLDER);
         assert_eq!(gone(vec![own(), own(), copy("shop-db")], None, &[]), [1, 2]);
+    }
+
+    #[test]
+    fn each_database_in_a_project_keeps_its_newest() {
+        let of = |part: Option<&str>| backups::Model {
+            part: part.map(str::to_owned),
+            ..backup(BackupState::Done, None, Some(NOW - 1))
+        };
+        let rows = vec![of(Some("db")), of(None), of(Some("db")), of(Some("other")), of(None)];
+        assert_eq!(gone(rows, None, &[]), [2, 4]);
     }
 
     #[test]

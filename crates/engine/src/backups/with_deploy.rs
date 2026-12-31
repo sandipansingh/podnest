@@ -445,7 +445,7 @@ impl<'a> Way<'a> {
             }
             let database = row.service_id.as_deref().unwrap_or_default();
             let _held = databases::hold(database).await;
-            backups.load(&backups.service(database).await?, self.before_id).await
+            backups.put_back(&backups.service(database).await?, self.before_id).await
         };
         match back.await {
             Ok(()) => Failure {

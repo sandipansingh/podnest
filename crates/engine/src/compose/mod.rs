@@ -6,6 +6,7 @@
 //! work. A page that keeps no data starts next to the one that runs, and visitors move over when
 //! everything works, so they notice nothing.
 
+mod database;
 mod files;
 mod plan;
 mod prepare;
@@ -55,6 +56,7 @@ use crate::{
 use run::{Beside, Mode};
 use version::Version;
 
+pub(crate) use database::{ProjectDatabase, database};
 pub(crate) use plan::is_beside;
 pub(crate) use prepare::own_image;
 pub use repair::repair;

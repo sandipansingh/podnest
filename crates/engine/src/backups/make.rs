@@ -24,7 +24,9 @@ use tokio_util::{
 };
 
 use super::{
-    Backups, BoxRead, Source, own,
+    Backups, BoxRead, Source,
+    inside::InProject,
+    own,
     project::{has_files, kind_name},
     seal,
 };
@@ -42,6 +44,7 @@ struct Seen {
 enum Of {
     Database(Source),
     Files(services::Model),
+    Part(services::Model, InProject),
     Podnest,
 }
 
@@ -126,7 +129,10 @@ impl Backups<'_> {
         let of = match &row.service_id {
             Some(id) => {
                 let service = self.service(id).await?;
-                if has_files(&service) {
+                if let Some(part) = &row.part {
+                    let database = self.in_project(&service, part).await?;
+                    Of::Part(service, database)
+                } else if has_files(&service) {
                     Of::Files(service)
                 } else {
                     Of::Database(self.source(id).await?)
@@ -142,15 +148,17 @@ impl Backups<'_> {
             let host = match &of {
                 Of::Database(source) => source.host.clone(),
                 Of::Files(service) => self.engine.host(&service.server_id).await?,
+                Of::Part(_, database) => database.host.clone(),
                 Of::Podnest => self.engine.host(LOCAL_SERVER).await?,
             };
             check_room(&*host).await?;
         }
         let store = self.store(&row.store_id).await?;
         let folder = match &of {
-            Of::Database(source) => &source.database.spec.name,
-            Of::Files(service) => &service.slug,
-            Of::Podnest => OWN_FOLDER,
+            Of::Database(source) => source.database.spec.name.clone(),
+            Of::Files(service) => service.slug.clone(),
+            Of::Part(service, _) => area::folder(&service.slug, row.part.as_deref()),
+            Of::Podnest => OWN_FOLDER.to_owned(),
         };
         let name = format!("{folder}/{}.backup", file_name(&row.id));
         self.start(&row.id, &name).await?;
@@ -161,6 +169,10 @@ impl Backups<'_> {
             Of::Database(source) => {
                 let saved = self.save_file(&row.id, &*store, &name, source.dump().await?).await;
                 saved.map_err(|failed| failed.about("database", |reason| source.clean(reason)))
+            }
+            Of::Part(_, database) => {
+                let saved = self.save_file(&row.id, &*store, &name, database.dump().await?).await;
+                saved.map_err(|failed| failed.about("database", str::to_owned))
             }
             Of::Podnest => {
                 let copy = own::copy(&self.engine.cx.db, &self.engine.config.data_dir).await?;
