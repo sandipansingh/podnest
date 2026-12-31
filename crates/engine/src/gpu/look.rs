@@ -3,7 +3,7 @@
 //! Every container may read what the kernel says about cards and their driver, so a small one
 //! without any right is enough. Only if there is a card, a second one asks Docker for all cards.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 
 use anyhow::Context;
 use bollard::{
@@ -41,11 +41,11 @@ const NO_DRIVER: &str = "NVIDIA's driver is missing on the server. Install it th
 const NO_TOOLKIT: &str = "NVIDIA's container toolkit is missing on the server, so Docker cannot \
                           give a card to an app. Install it there, restart Docker and look again: \
                           https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html";
-const FOR_ALL: &str = "Docker on this server starts every container with NVIDIA's runtime, so any app \
-                       could take a card. Remove \"default-runtime\" from /etc/docker/daemon.json, \
-                       restart Docker and look again.";
+const HANGS: &str = "The graphics cards of this server do not answer. One of them or the driver may \
+                     be broken. Restarting the server can help.";
 /// The longest reason of Docker that is shown.
-const LONGEST: usize = 500;
+const MOST_LETTERS: usize = 500;
+const LONGEST: Duration = Duration::from_secs(60);
 
 /// What an app asks Docker for.
 pub fn request(cards: &[String]) -> DeviceRequest {
@@ -59,12 +59,13 @@ pub fn request(cards: &[String]) -> DeviceRequest {
 
 /// Needs `IMAGE`.
 pub async fn look(docker: &Docker) -> Result<ServerGpus> {
-    let mut found = read(&run(docker, None).await.internal()?);
+    let mut found = match run(docker, None).await {
+        Err(DockerError::RequestTimeoutError) => {
+            return Ok(ServerGpus { problem: Some(HANGS.to_owned()), ..ServerGpus::default() });
+        }
+        text => read(&text.internal()?),
+    };
     if found.cards.is_empty() || found.driver.is_none() {
-        return Ok(found);
-    }
-    if docker.info().await.internal()?.default_runtime.as_deref() == Some("nvidia") {
-        found.problem = Some(FOR_ALL.to_owned());
         return Ok(found);
     }
     let all = DeviceRequest { device_ids: None, count: Some(-1), ..request(&[]) };
@@ -78,13 +79,16 @@ pub async fn look(docker: &Docker) -> Result<ServerGpus> {
 
 /// Why Docker could not give the cards to a container.
 fn why(error: DockerError) -> Result<String> {
+    if matches!(error, DockerError::RequestTimeoutError) {
+        return Ok(HANGS.to_owned());
+    }
     let DockerError::DockerResponseServerError { message, .. } = &error else {
         return Err(error).internal();
     };
     if message.contains("could not select device driver") {
         return Ok(NO_TOOLKIT.to_owned());
     }
-    let reason: String = message.chars().take(LONGEST).collect();
+    let reason: String = message.chars().take(MOST_LETTERS).collect();
     Ok(format!("Docker cannot give this server's cards to an app: {reason}"))
 }
 
@@ -132,8 +136,13 @@ pub fn is_card_id(id: &str) -> bool {
     })
 }
 
-/// Runs `LOOK`, with cards if some are asked for.
+/// Runs `LOOK`, with cards if some are asked for. A broken card can keep it waiting for ever.
 async fn run(docker: &Docker, cards: Option<DeviceRequest>) -> Result<String, DockerError> {
+    let result = tokio::time::timeout(LONGEST, run_to_end(docker, cards)).await;
+    result.unwrap_or(Err(DockerError::RequestTimeoutError))
+}
+
+async fn run_to_end(docker: &Docker, cards: Option<DeviceRequest>) -> Result<String, DockerError> {
     let one = One { docker: docker.clone(), name: new_id("podnest-gpu") };
     let body = ContainerCreateBody {
         image: Some(IMAGE.into()),
@@ -221,6 +230,7 @@ mod tests {
         assert_eq!(why(toolkit).unwrap(), NO_TOOLKIT);
         let other = why(answer("nvml error: driver/library version mismatch")).unwrap();
         assert!(other.contains("version mismatch"), "{other}");
+        assert_eq!(why(DockerError::RequestTimeoutError).unwrap(), HANGS);
     }
 
     #[test]

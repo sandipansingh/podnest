@@ -93,6 +93,28 @@ async fn only_the_team_of_the_server_gets_a_card() {
 }
 
 #[tokio::test]
+async fn a_preview_gets_no_card() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db.clone()).await;
+        let app = app(&cx, &team, ServiceKind::App).await;
+        let environment = environments::Entity::find_by_id(&app.environment_id);
+        let mut environment =
+            environment.one(db.read()).await.unwrap().unwrap().into_active_model();
+        environment.kind = Set(EnvironmentKind::Preview);
+        let tx = db.begin_write().await.unwrap();
+        environment.update(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let change = ChangeGpus { service_id: app.id.clone(), count: 1 };
+        let error = run(&cx, &team.owner, change).await.err().unwrap();
+        assert!(error.public_message().contains("preview"), "{error}");
+        // `engine` asks the same before each start.
+        let app = Found::find_active(db.read(), &app.id).await.unwrap();
+        assert!(check_app(db.read(), &app).await.is_err());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn an_app_keeps_its_card_and_a_new_one_gets_the_least_used() {
     both(|db| async move {
         let (cx, team) = Team::new(db.clone()).await;

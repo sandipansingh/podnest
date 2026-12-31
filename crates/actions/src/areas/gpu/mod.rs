@@ -14,7 +14,7 @@ use podnest_core::{Error, OrInternal, Result, new_id};
 use podnest_db::{
     WriteTx,
     entities::{servers, services, settings},
-    kinds::ServiceKind,
+    kinds::{EnvironmentKind, ServiceKind},
     queue::{self, JobKind, NewJob},
     sea_orm::{
         ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
@@ -215,7 +215,12 @@ pub async fn server_target(db: &impl ConnectionTrait, id: &str) -> Result<Target
 
 /// A card talks to the server's kernel and keeps no secrets between those who share it, so only
 /// the apps of the server's own team may have one. `engine` asks again before each start.
-pub async fn check_team(db: &impl ConnectionTrait, app: &Found) -> Result<()> {
+///
+/// A preview never gets one, because it can hold a stranger's code.
+pub async fn check_app(db: &impl ConnectionTrait, app: &Found) -> Result<()> {
+    if app.place.environment.kind == EnvironmentKind::Preview {
+        return Err(Error::conflict("A preview cannot use graphics cards."));
+    }
     if owner(db, &server(db, &app.service.server_id).await?).await? == app.place.project.team_id {
         return Ok(());
     }
@@ -255,7 +260,7 @@ impl Action for ChangeGpus {
         let before = wanted(&**tx, &self.service_id).await?;
         let mut warnings = Vec::new();
         if self.count > 0 {
-            check_team(&**tx, &app).await?;
+            check_app(&**tx, &app).await?;
             warnings.push("Apps that share a card also share its memory.".to_owned());
         }
         if before != self.count {

@@ -36,7 +36,7 @@ pub(crate) async fn cards(engine: &Engine, host: &dyn Host, app: &Found) -> Resu
     let (db, service) = (engine.cx.db.read(), &app.service);
     let count = gpu::wanted(db, &service.id).await?;
     let server = if count > 0 {
-        gpu::check_team(db, app).await?;
+        gpu::check_app(db, app).await?;
         // Each time, because a card or the driver may be gone since the last start.
         find(engine, host, &service.server_id).await?
     } else if gpu::chosen(db, &service.id).await?.is_some() {
