@@ -55,6 +55,11 @@ const target = (port: any): number =>
 // template uses.
 const REMOVED: [RegExp, string][] = [[/^(docker\.io\/)?minio\/minio([:@].*)?$/, "pgsty/minio:RELEASE.2026-06-18T00-00-00Z"]];
 
+// From version 18 on, the image refuses to start when a volume is at the old place.
+const OLD_DATA = "/var/lib/postgresql/data";
+const movedData = (image: unknown) =>
+  Number(/^(?:docker\.io\/)?(?:library\/)?postgres:(\d+)/.exec(String(image))?.[1] ?? 0) >= 18;
+
 export function clean(doc: any, web: Route[], oneTime: Set<string> = new Set()): string[] {
   // Compose waits until these have ended, so they must not be started again and again.
   const once = new Set(oneTime);
@@ -95,6 +100,12 @@ export function clean(doc: any, web: Route[], oneTime: Set<string> = new Set()):
     }
 
     if (service.volumes) {
+      if (movedData(service.image)) {
+        service.volumes = service.volumes.map((volume: any) => {
+          if (volume.target === OLD_DATA) return { ...volume, target: "/var/lib/postgresql" };
+          return typeof volume === "string" && volume.endsWith(`:${OLD_DATA}`) ? volume.slice(0, -"/data".length) : volume;
+        });
+      }
       service.volumes = service.volumes.map((volume: any) => {
         const from = typeof volume === "string" ? (volume.includes(":") ? volume.split(":")[0] : "") : volume.source ?? "";
         if (from.includes("docker.sock")) needs.add("docker_socket");

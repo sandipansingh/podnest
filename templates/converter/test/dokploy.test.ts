@@ -192,3 +192,16 @@ test("a step that others wait for runs only once", () => {
   const restarts = Object.values<any>(doc.services).map((service) => service.restart);
   assert.deepEqual(restarts, [undefined, undefined, "on-failure", "unless-stopped"]);
 });
+
+test("PostgreSQL 18 and newer keeps its data one folder higher", () => {
+  const db = (image: string, volume: any = "data:/var/lib/postgresql/data") => {
+    const doc = { services: { db: { image, volumes: [volume] } } };
+    clean(doc, []);
+    return doc.services.db.volumes[0];
+  };
+  assert.equal(db("postgres:18.7"), "data:/var/lib/postgresql");
+  assert.equal(db("docker.io/library/postgres:18-alpine"), "data:/var/lib/postgresql");
+  assert.equal(db("postgres:17-alpine"), "data:/var/lib/postgresql/data");
+  assert.equal(db("example/postgres:18"), "data:/var/lib/postgresql/data");
+  assert.equal(db("postgres:18", { type: "volume", source: "data", target: "/var/lib/postgresql/data" }).target, "/var/lib/postgresql");
+});
