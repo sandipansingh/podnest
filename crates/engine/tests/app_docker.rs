@@ -1,0 +1,193 @@
+//! Ports of the server, config files, folders of the server and Docker options of apps. They need
+//! Docker.
+
+mod world;
+
+use std::{
+    io::{Read, Write},
+    net::{TcpListener, TcpStream, UdpSocket},
+    time::Duration,
+};
+
+use podnest_actions::areas::{
+    deploys::Rollback,
+    ports::{self, PortProtocol, SetPorts, WantedPort},
+    volumes::{AddServerFolder, CreateFile, WriteConfigFile},
+};
+use podnest_core::Secret;
+use podnest_db::{kinds::DeployState, testing::both};
+use podnest_engine::repair::repair;
+use serde_json::json;
+use world::{World, docker, run, runs};
+
+/// Its website is on $PORT. It also answers on 7000, and on 7001 over UDP.
+const GAME: &str = "FROM busybox:1.37\nCOPY . /app\nCMD nc -lk -p 7000 -e cat /app/www/index.html & \
+                    nc -u -lk -p 7001 -e cat /app/www/index.html & \
+                    exec httpd -f -p $PORT -h /app/www\n";
+
+fn free_port() -> u16 {
+    TcpListener::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port()
+}
+
+fn ask(port: u16) -> Option<String> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut text = String::new();
+    stream.read_to_string(&mut text).ok()?;
+    (!text.is_empty()).then_some(text)
+}
+
+fn ask_udp(port: u16) -> Option<String> {
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    socket.send_to(b"hello", ("127.0.0.1", port)).unwrap();
+    let mut buffer = [0; 100];
+    let read = socket.recv(&mut buffer).ok()?;
+    Some(String::from_utf8_lossy(&buffer[..read]).into_owned())
+}
+
+fn open(app: &str, ports: &[(u16, u16, PortProtocol)]) -> SetPorts {
+    let port =
+        |&(server, container, protocol)| WantedPort { container, server: Some(server), protocol };
+    SetPorts { service_id: app.into(), ports: ports.iter().map(port).collect() }
+}
+
+#[test]
+fn only_the_live_version_has_the_ports() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("game").await;
+        let push = |text: &str| app.push(&[("Dockerfile", GAME), ("www/index.html", text)]);
+        let (tcp, udp) = (free_port(), free_port());
+        push("version one");
+        let one = app.deploy().await.id;
+        // A running app gets them at once.
+        let both = [(tcp, 7000, PortProtocol::Tcp), (udp, 7001, PortProtocol::Udp)];
+        world.act(open(&app.id, &both)).await;
+        world.finish().await;
+        assert_eq!(ask(tcp).as_deref(), Some("version one"));
+        assert_eq!(ask_udp(udp).as_deref(), Some("version one"));
+
+        push("version two");
+        let two = app.deploy().await;
+        assert_eq!(two.state, DeployState::Ready);
+        assert_eq!(ask(tcp).as_deref(), Some("version two"));
+        assert_eq!(app.visit("/").await, (200, "version two".into()));
+
+        // One that does not work never takes them.
+        app.push(&[("Dockerfile", "FROM busybox:1.37\nCMD exit 1\n")]);
+        assert_eq!(app.deploy().await.state, DeployState::Failed);
+        assert_eq!(ask(tcp).as_deref(), Some("version two"));
+
+        world.act(Rollback { deploy_id: one.clone() }).await;
+        world.finish().await;
+        assert_eq!(ask(tcp).as_deref(), Some("version one"));
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+
+        // Also when a person removed the container.
+        docker(&["rm", "-f", &one]);
+        repair(&world.engine).await.unwrap();
+        world.finish().await;
+        assert_eq!(ask(tcp).as_deref(), Some("version one"));
+
+        world.act(open(&app.id, &[])).await;
+        world.finish().await;
+        assert_eq!(ask(tcp), None);
+        assert_eq!(app.visit("/").await, (200, "version one".into()));
+    }));
+}
+
+#[test]
+fn a_port_that_another_program_has_does_not_stop_the_app() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("game").await;
+        let other = TcpListener::bind("0.0.0.0:0").unwrap();
+        let port = other.local_addr().unwrap().port();
+        world.act(open(&app.id, &[(port, 7000, PortProtocol::Tcp)])).await;
+        app.push(&[("Dockerfile", GAME), ("www/index.html", "hello")]);
+        let row = app.deploy().await;
+        assert_eq!(row.state, DeployState::Ready);
+        assert_eq!(app.visit("/").await, (200, "hello".into()));
+        let problem = async || ports::problem(world.cx.db.read(), &app.id).await.unwrap();
+        assert!(problem().await.unwrap().contains(&port.to_string()), "{:?}", problem().await);
+        let log = world.log(&row.id).await.join("\n");
+        assert!(log.contains("runs without its ports"), "{log}");
+
+        // It is left alone until the port is free.
+        let started = || docker(&["inspect", "-f", "{{.State.StartedAt}}", &row.id]);
+        let before = started();
+        repair(&world.engine).await.unwrap();
+        world.finish().await;
+        assert_eq!(started(), before);
+        drop(other);
+        repair(&world.engine).await.unwrap();
+        world.finish().await;
+        assert_eq!(ask(port).as_deref(), Some("hello"));
+        assert_eq!(problem().await, None);
+        assert_eq!(runs(&format!("ports_{}", app.id)), None);
+    }));
+}
+
+#[test]
+fn an_app_reads_its_config_file() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("shop").await;
+        let new = CreateFile::new(&app.id, "Page", "/app/www/index.html", Secret::from("first"));
+        let file = world.act(new).await.id;
+        app.push_text("from Git");
+        let one = app.deploy().await.id;
+        assert_eq!(app.visit("/").await, (200, "first".into()));
+        let write = ["exec", &one, "sh", "-c", "echo x > /app/www/index.html || echo refused"];
+        assert!(docker(&write).contains("refused"));
+        assert!(!docker(&["inspect", &one]).contains("first"));
+
+        let content = Secret::from("second");
+        world.act(WriteConfigFile { service_id: app.id.clone(), id: file, content }).await;
+        app.deploy().await;
+        assert_eq!(app.visit("/").await, (200, "second".into()));
+        assert_eq!(runs(&format!("files_{}", app.id)), None);
+    }));
+}
+
+#[test]
+fn folders_and_options_reach_docker() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("shop").await;
+        let folder = tempfile::Builder::new().prefix("films").tempdir_in("/mnt").unwrap();
+        std::fs::File::create(folder.path().join("film")).unwrap().write_all(b"cat").unwrap();
+        let path = folder.path().to_str().unwrap();
+        world.act(AddServerFolder::new(&app.id, "Films", path, true, "/films")).await;
+        let options = json!({
+            "user": "0:0", "working_dir": "/app", "shm_mb": 32, "tmpfs": { "/cache": 8 },
+            "read_only": true, "init": true, "stop_signal": "SIGINT", "stop_seconds": 3,
+            "ulimits": { "nofile": { "soft": 2000, "hard": 3000 } },
+            "sysctls": { "net.core.somaxconn": "777" }, "hosts": { "mail.test": "192.0.2.9" },
+            "drop_rights": true, "keep_rights": ["NET_BIND_SERVICE"],
+        });
+        app.set("docker", options).await;
+        app.push_text("hello");
+        let id = app.deploy().await.id;
+        assert_eq!(app.visit("/").await, (200, "hello".into()));
+        let inside = |script: &str| docker(&["exec", &id, "sh", "-c", script]).trim().to_owned();
+        assert_eq!(inside("cat /films/film"), "cat");
+        assert_eq!(inside("touch /films/x 2>/dev/null || echo no"), "no");
+        assert_eq!(inside("touch /x 2>/dev/null || echo no"), "no");
+        assert_eq!(inside("touch /cache/x && pwd"), "/app");
+        assert_eq!(inside("ulimit -n; cat /proc/sys/net/core/somaxconn"), "2000\n777");
+        assert!(inside("cat /etc/hosts").contains("192.0.2.9"));
+        assert_eq!(inside("df -m /dev/shm | tail -1 | awk '{print $2}'"), "32");
+        // Only NET_BIND_SERVICE, the tenth bit.
+        assert_eq!(inside("grep CapBnd /proc/1/status | cut -f 2"), "0000000000000400");
+        let host = docker(&[
+            "inspect",
+            "-f",
+            "{{.HostConfig.Init}} {{.HostConfig.Privileged}} \
+                             {{.Config.StopSignal}}",
+            &id,
+        ]);
+        assert_eq!(host.trim(), "true false SIGINT");
+    }));
+}

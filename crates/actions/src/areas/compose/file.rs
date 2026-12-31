@@ -20,7 +20,7 @@ const MOST_SERVICES: usize = 100;
 const LONGEST_MESSAGE: usize = 1000;
 
 /// Rights every container has anyway, so asking for them changes nothing.
-const USUAL_RIGHTS: &[&str] = &[
+pub(in crate::areas) const USUAL_RIGHTS: &[&str] = &[
     "AUDIT_WRITE",
     "CHOWN",
     "DAC_OVERRIDE",

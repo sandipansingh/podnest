@@ -34,11 +34,13 @@ use crate::{
         previews,
         services::{Found, SourceSpec},
         teams::limits,
+        volumes::beside_folders,
     },
     register_action,
 };
 
 pub use hide::{Hidden, hidden_of_deploy, hidden_of_service};
+pub(super) use power::restart_later;
 pub use power::{POWER, RestartApp, StartApp, StopApp, is_stopped, set_stopped, stopped_apps};
 
 /// Not over yet.
@@ -270,6 +272,10 @@ impl Action for UploadDeploy {
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
         self.deploy.target(tx).await
+    }
+
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        beside_folders(tx, &self.deploy.service_id).await
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {

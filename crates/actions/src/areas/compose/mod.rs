@@ -36,6 +36,7 @@ use crate::{
         environments::Place,
         services::{Found, SourceSpec, free_slug, move_to},
         teams::limits,
+        volumes,
     },
     instance_team, register_action,
 };
@@ -44,8 +45,8 @@ pub use file::*;
 pub use fill::fill;
 pub use power::{RestartCompose, StartCompose, StopCompose};
 pub use stack::{
-    Checked, Content, Stack, StackSettings, Web, address, check_file, folders_warning,
-    for_sealing_map,
+    Checked, Content, Stack, StackSettings, Web, address, check_file, check_server_folders,
+    folders_warning, for_sealing_map,
 };
 pub use state::{PartNow, PartState};
 
@@ -55,7 +56,7 @@ pub const APPLY: &str = "compose.apply";
 const MOUNT: &str = "servers.mount";
 
 /// Folders of the server give control over it, so the owner of the install must agree.
-async fn mount_needed(db: &impl ConnectionTrait) -> Result<Vec<(String, Target)>> {
+pub(super) async fn mount_needed(db: &impl ConnectionTrait) -> Result<Vec<(String, Target)>> {
     let team_id = instance_team(db).await?;
     let target =
         Target { team_id, project_id: None, environment_id: None, kind: "server", id: None };
@@ -68,6 +69,9 @@ pub async fn needs_inside(
     db: &impl ConnectionTrait,
     service: &services::Model,
 ) -> Result<Option<(String, Target)>> {
+    if service.kind == ServiceKind::App && volumes::has_folders(db, &service.id).await? {
+        return mount_needed(db).await.map(|all| all.into_iter().next());
+    }
     if !is_stack(service.kind) {
         return Ok(None);
     }

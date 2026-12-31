@@ -3,7 +3,7 @@
 
 use podnest_actions::areas::{
     backups::refuse_while_going_back,
-    deploys::{RUNNING, is_stopped, set_stopped},
+    deploys::{RUNNING, is_stopped, open_env, set_stopped},
     services::Found,
 };
 use podnest_core::{Error, Result};
@@ -16,9 +16,10 @@ use podnest_db::{
 };
 
 use super::{
-    deploy_id,
+    deploy_id, log,
+    ports::follow,
     rollback::{is_stack, wake},
-    sleep_later,
+    sleep_later, values,
 };
 use crate::{Engine, work::Handler};
 
@@ -72,7 +73,23 @@ pub(crate) async fn change(engine: &Engine, row: &deploys::Model, who: Who) -> R
         // The choice is saved, so repair finishes this within a minute.
         tracing::error!("{} is live, but Caddy does not know it yet: {error}", row.id);
     }
+    // Moves start their version themselves.
+    if live && let Err(error) = take_ports(engine, row, &server_id).await {
+        tracing::error!("{} is live, but not with its ports: {error}", row.id);
+    }
     Ok(live)
+}
+
+/// It is live already, so whatever fails here is left to the repair.
+async fn take_ports(engine: &Engine, row: &deploys::Model, server_id: &str) -> Result<()> {
+    let found = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
+    if let Some(problem) = follow(engine, &*engine.host(server_id).await?, &found, row).await? {
+        let hidden = values(&open_env(&engine.cx, row)?);
+        let log = log::Writer::start(engine, &row.id, &hidden).await?;
+        log.say(&format!("The app runs without its ports: {problem}")).await;
+        log.finish().await;
+    }
+    Ok(())
 }
 
 async fn save(engine: &Engine, tx: &WriteTx, id: &str, who: Who) -> Result<(bool, String)> {

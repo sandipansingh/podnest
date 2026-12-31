@@ -5,7 +5,9 @@
 
 mod before;
 pub mod check;
+mod files;
 pub(crate) mod log;
+pub(crate) mod ports;
 mod power;
 mod rollback;
 mod sleep;
@@ -27,7 +29,7 @@ use podnest_actions::{
         volumes,
     },
 };
-use podnest_core::{ContainerSpec, Error, Mount, Result, Secret};
+use podnest_core::{ContainerSpec, Error, Extras, Mount, Result, Secret};
 use podnest_db::{
     entities::deploys,
     kinds::{DeployState, ServiceKind, SourceKind, VolumeKind},
@@ -365,12 +367,23 @@ pub(crate) async fn spec(
     env.insert("PORT".to_owned(), port(row).to_string().into());
     let command = settings.start_command;
     let db = engine.cx.db.read();
-    let mut mounts = Vec::new();
+    let (mut mounts, mut parts, mut server_folders) = (Vec::new(), Vec::new(), false);
     for volume in volumes::of(db, &found.service.id).await? {
         let source = match volume.kind {
             VolumeKind::Volume => volume.id,
             VolumeKind::Database => databases::volume_of(db, &found.service, &volume).await?,
-            VolumeKind::Folder | VolumeKind::File => continue,
+            VolumeKind::File => {
+                parts.push(files::part(volume));
+                continue;
+            }
+            VolumeKind::Folder => {
+                // Only someone with `servers.mount` can save such a row.
+                let (source, read_only) =
+                    volumes::server_folder_of(&volume).ok_or_else(|| Error::not_found("folder"))?;
+                server_folders = true;
+                mounts.push(Mount { source, target: volume.mount_path, read_only });
+                continue;
+            }
         };
         mounts.push(Mount { source, target: volume.mount_path, read_only: false });
     }
@@ -383,6 +396,7 @@ pub(crate) async fn spec(
         environment_id: found.service.environment_id.clone(),
         aliases: vec![found.service.slug.clone()],
         mounts,
+        server_folders,
         memory_mb: settings.memory_mb,
         cpu_milli: settings.cpu_milli,
         labels: BTreeMap::from([
@@ -390,6 +404,7 @@ pub(crate) async fn spec(
             (SERVICE.to_owned(), found.service.id.clone()),
         ]),
         restart: true,
+        extras: Extras { parts, ..settings.docker.extras() },
         ..Default::default()
     })
 }
@@ -402,8 +417,10 @@ pub(crate) async fn start(engine: &Engine, found: &Found, row: &deploys::Model) 
     spec.extras.gpus = gpu::cards(engine, &*host, found).await?;
     network::ensure(&engine.cx.db, &*host, &spec.environment_id).await?;
     engine.caddy(server).await?.join(&spec.environment_id).await?;
+    files::put(engine, &*host, found, &volumes::of(engine.cx.db.read(), &found.service.id).await?)
+        .await?;
     host.remove(&spec.name).await?;
-    host.start(&spec).await.map_err(|error| match error {
+    ports::start_with(engine, &*host, found, row, spec).await.map_err(|error| match error {
         Error::NotFound { what } if what == "image" => {
             Error::conflict("This version is not on the server any more. Please deploy it again.")
         }

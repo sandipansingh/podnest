@@ -13,6 +13,7 @@ use futures_util::{TryStreamExt, future::BoxFuture};
 use podnest_actions::areas::{
     deploys::RUNNING,
     services::{AppSettings, Found},
+    volumes,
 };
 use podnest_core::{ContainerSpec, Error, Result};
 use podnest_db::entities::deploys;
@@ -89,6 +90,8 @@ pub(super) async fn run(
             }
         }
         network::ensure(&engine.cx.db, host, &found.service.environment_id).await?;
+        let volumes = volumes::of(engine.cx.db.read(), &found.service.id).await?;
+        super::files::put(engine, host, found, &volumes).await?;
         // Much can have happened during a long copy.
         may_start(engine, row).await?;
         log.say("Running the command before going live").await;

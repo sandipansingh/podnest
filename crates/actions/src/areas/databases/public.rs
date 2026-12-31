@@ -1,11 +1,14 @@
 //! Opening a database to the internet, and closing it again.
 
+use std::collections::BTreeSet;
+
 use podnest_core::SecretBox;
 use podnest_db::entities::certificates;
 use podnest_integrations::databases::Tls;
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair};
 
 use super::*;
+use crate::areas::ports::{PortProtocol, taken};
 
 /// Below are the ports of the server's own programs.
 const PORTS: std::ops::RangeInclusive<i64> = 1024..=65_535;
@@ -46,24 +49,11 @@ impl SetPublicAccess {
             let message = "This kind of database cannot encrypt its connections.";
             return Err(Error::invalid("tls", message));
         }
-        // Also those in the bin, because they get their port back when they are restored.
-        let open = databases::Entity::find()
-            .filter(databases::Column::PublicPort.is_not_null())
-            .filter(databases::Column::Id.ne(&found.database.id))
-            .all(&**tx)
-            .await?;
-        let here: Vec<_> = services::Entity::find()
-            .filter(services::Column::ServerId.eq(&found.service.server_id))
-            .filter(services::Column::Id.is_in(open.iter().map(|row| &row.service_id)))
-            .all(&**tx)
+        let others: BTreeSet<i64> = taken(&**tx, &found.service.server_id, &found.service.id)
             .await?
             .into_iter()
-            .map(|service| service.id)
-            .collect();
-        let others: Vec<_> = open
-            .iter()
-            .filter(|row| here.contains(&row.service_id))
-            .filter_map(|row| row.public_port)
+            .filter(|(_, protocol)| *protocol == PortProtocol::Tcp)
+            .map(|(port, _)| port.into())
             .collect();
         let port = match self.port.or(found.database.public_port) {
             Some(port) if !PORTS.contains(&port) => {
@@ -71,7 +61,7 @@ impl SetPublicAccess {
                 return Err(Error::invalid("port", message));
             }
             Some(port) if others.contains(&port) => {
-                let message = "Another database on this server already uses this port.";
+                let message = "Another app or database on this server already uses this port.";
                 return Err(Error::invalid("port", message));
             }
             Some(port) => port,

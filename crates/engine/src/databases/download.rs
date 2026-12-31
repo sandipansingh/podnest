@@ -69,7 +69,7 @@ impl Image {
         match &self.chosen {
             None => host.pull_image(&self.name).await,
             Some(_) if host.image_id(&self.name).await?.is_some() => Ok(()),
-            Some(chosen) => host.take_image(chosen, &self.name).await.map(drop),
+            Some(chosen) => host.take_image(chosen, None, &self.name).await.map(drop),
         }
     }
 

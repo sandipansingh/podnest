@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use podnest_actions::areas::{
     deploys::{RUNNING, is_stopped, switch_group},
-    services::Found,
+    services::{AppSettings, Found},
 };
 use podnest_core::Result;
 use podnest_db::{
@@ -24,9 +24,16 @@ use crate::{Engine, work::Handler};
 
 /// The time an old version gets to finish its open requests.
 pub(crate) const GRACE_MS: i64 = 30_000;
-pub(super) const STOP: Duration = Duration::from_secs(10);
+/// The time an app gets to end well.
+const STOP: Duration = Duration::from_secs(10);
 /// Besides the live one.
 const IMAGES_KEPT: usize = 10;
+
+pub(super) fn stop_time(row: &deploys::Model) -> Duration {
+    let settings = AppSettings::read(&row.settings.0).ok();
+    let seconds = settings.and_then(|settings| settings.docker.stop_seconds);
+    seconds.map_or(STOP, |seconds| Duration::from_secs(seconds.into()))
+}
 
 inventory::submit! {
     Handler {
@@ -66,7 +73,7 @@ async fn sleep(engine: &Engine, deploy_id: &str) -> Result<()> {
     }
     let host = engine.host(&service.server_id).await?;
     if host.state(&row.id).await?.is_some_and(|state| state.running || state.restarting) {
-        host.stop(&row.id, STOP).await?;
+        host.stop(&row.id, stop_time(&row)).await?;
         // Stopping takes a while, and a person may have undone the delete meanwhile. Whoever looked
         // then still saw it running.
         let now = services::Entity::find_by_id(&row.service_id).one(db).await?;

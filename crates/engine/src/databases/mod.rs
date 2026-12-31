@@ -214,8 +214,8 @@ impl Databases {
     /// Downloads what it needs to run on this server.
     pub(crate) async fn download(&self, service_id: &str) -> Result<()> {
         let rows = self.rows(service_id).await?;
-        let spec = Self::container(&rows, &self.open_rows(&rows)?)?;
-        download::image(&self.db, &*self.host, service_id, &spec.image).await
+        let (_, image) = Self::container(&rows, &self.open_rows(&rows)?)?;
+        download::image(&self.db, &*self.host, service_id, &image).await
     }
 
     /// Stops the database and removes its container, but not its data. The caller has `hold`.
@@ -341,7 +341,7 @@ impl Databases {
                 Some(_) => open.engine.tls_port(),
                 None => open.engine.port(),
             };
-            spec.ports.push(Port { container, server });
+            spec.ports.push(Port { container, server, udp: false });
             spec.labels.insert(PUBLIC_PORT.to_owned(), server.to_string());
             spec.labels.insert(PUBLIC_TLS.to_owned(), open.spec.tls.is_some().to_string());
         }

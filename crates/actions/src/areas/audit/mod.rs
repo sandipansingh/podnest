@@ -263,7 +263,10 @@ impl Item {
     }
 
     fn removed(&self) -> Removed {
-        let in_docker = self.volumes.iter().filter(|row| row.kind == VolumeKind::Volume);
+        let in_docker = self
+            .volumes
+            .iter()
+            .filter(|row| matches!(row.kind, VolumeKind::Volume | VolumeKind::File));
         Removed {
             environments: self.environments.iter().map(|row| row.id.clone()).collect(),
             services: self.services.iter().map(|row| row.id.clone()).collect(),

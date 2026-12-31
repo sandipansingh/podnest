@@ -27,9 +27,10 @@ use crate::{
         compose::{Content, Project, StackSettings, Web},
         databases::{APPLY, password_place},
         env_vars::{open, place},
-        gate,
+        gate, ports,
         services::free_slug,
         site_rules,
+        volumes::{file_content, save_file},
     },
 };
 
@@ -112,10 +113,16 @@ pub async fn warnings(tx: &WriteTx, all: &[services::Model]) -> Result<Vec<Strin
     let found = volumes::Entity::find()
         .filter(volumes::Column::ServiceId.is_in(ids.clone()))
         .filter(volumes::Column::DeletedAt.is_null())
-        .filter(volumes::Column::Kind.is_in([VolumeKind::Folder, VolumeKind::File]));
+        .filter(volumes::Column::Kind.eq(VolumeKind::Folder));
     if found.count(&**tx).await? > 0 {
-        let text = "Folders and files of the server are not connected to the copy.";
+        let text = "Folders of the server are not connected to the copy.";
         warnings.push(text.to_owned());
+    }
+    for service in copied.clone().filter(|service| service.kind == ServiceKind::App) {
+        if !ports::of(&**tx, &service.id).await?.is_empty() {
+            let name = &service.name;
+            warnings.push(format!("The ports that \"{name}\" opens on the server stay with it."));
+        }
     }
     let files = volumes::Entity::find()
         .filter(volumes::Column::ServiceId.is_in(ids.clone()))
@@ -238,7 +245,7 @@ impl Copy {
         copy_source(tx, &old.id, id).await?;
         // Those of a Compose project are in its file. Its first deploy makes them.
         if old.kind != ServiceKind::Compose {
-            copy_volumes(tx, &old.id, id).await?;
+            copy_volumes(cx, tx, &old.id, id).await?;
         }
         copy_crons(tx, &old.id, id).await?;
         copy_tags(tx, &old.id, id).await?;
@@ -360,16 +367,21 @@ async fn copy_source(tx: &WriteTx, from: &str, to: &str) -> Result<()> {
 }
 
 /// Empty ones. A folder of the server would be the same one as the original's, so it is left out.
-async fn copy_volumes(tx: &WriteTx, from: &str, to: &str) -> Result<()> {
+async fn copy_volumes(cx: &Cx, tx: &WriteTx, from: &str, to: &str) -> Result<()> {
     let old = volumes::Entity::find()
         .filter(volumes::Column::ServiceId.eq(from))
-        .filter(volumes::Column::Kind.eq(VolumeKind::Volume))
+        .filter(volumes::Column::Kind.is_in([VolumeKind::Volume, VolumeKind::File]))
         .filter(volumes::Column::DeletedAt.is_null())
         .all(&**tx)
         .await?;
     for volume in old {
+        let id = new_id("vol");
+        if volume.kind == VolumeKind::File {
+            let text = file_content(cx, &**tx, &volume.id).await?;
+            save_file(cx, tx, &id, &text).await?;
+        }
         volumes::Entity::insert(volumes::ActiveModel {
-            id: Set(new_id("vol")),
+            id: Set(id),
             service_id: Set(to.to_owned()),
             name: Set(volume.name),
             mount_path: Set(volume.mount_path),

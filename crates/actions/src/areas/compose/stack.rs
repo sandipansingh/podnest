@@ -185,6 +185,27 @@ pub fn check_file(
     Ok(Checked { images, warnings })
 }
 
+/// Fails if a folder has a wrong path, or lies in another one that the app can write.
+pub fn check_server_folders(all: &[String]) -> Result<()> {
+    if let Some(wrong) = all.iter().find(|text| server_folder(text).is_none()) {
+        let message = format!("\"{wrong}\" is not a folder like /mnt/films or /mnt/films:ro.");
+        return Err(Error::invalid("server_folders", message));
+    }
+    // An app that can write in the outer one could make the inner one a link to anywhere.
+    let folders = || all.iter().filter_map(|text| server_folder(text));
+    for (outer, _) in folders().filter(|(_, read_only)| !read_only) {
+        let within = |path: &str| path.strip_prefix(&*outer).is_some_and(|p| p.starts_with('/'));
+        if let Some((inner, _)) = folders().find(|(path, _)| within(path)) {
+            let message = format!(
+                "{inner} is inside {outer}, which may be written. Allow only one of them, or \
+                 let {outer} only be read, with :ro at its end."
+            );
+            return Err(Error::invalid("server_folders", message));
+        }
+    }
+    Ok(())
+}
+
 /// What the owner agrees to with these folders.
 pub fn folders_warning(server_folders: &[String]) -> Option<String> {
     (!server_folders.is_empty()).then(|| {
@@ -338,23 +359,7 @@ impl StackSettings {
         {
             return Err(Error::invalid("path", "The file must be inside the repo."));
         }
-        if let Some(wrong) = self.server_folders.iter().find(|text| server_folder(text).is_none()) {
-            let message = format!("\"{wrong}\" is not a folder like /mnt/films or /mnt/films:ro.");
-            return Err(Error::invalid("server_folders", message));
-        }
-        // An app that can write in the outer one could make the inner one a link to anywhere.
-        let folders = || self.server_folders.iter().filter_map(|text| server_folder(text));
-        for (outer, _) in folders().filter(|(_, read_only)| !read_only) {
-            let within =
-                |path: &str| path.strip_prefix(&*outer).is_some_and(|p| p.starts_with('/'));
-            if let Some((inner, _)) = folders().find(|(path, _)| within(path)) {
-                let message = format!(
-                    "{inner} is inside {outer}, which may be written. Allow only one of them, or \
-                     let {outer} only be read, with :ro at its end."
-                );
-                return Err(Error::invalid("server_folders", message));
-            }
-        }
+        check_server_folders(&self.server_folders)?;
         for (n, web) in self.web.iter().enumerate() {
             if web.port == 0 {
                 return Err(Error::invalid("web", "A port is a number from 1 to 65535."));

@@ -21,6 +21,7 @@ use crate::{
     areas::{
         backups::refuse_while_going_back,
         deploys::{RUNNING, is_stopped, switch_group},
+        ports,
         servers::{OFFLINE, WAITING},
         services::Found,
         templates::TemplateSettings,
@@ -161,6 +162,15 @@ pub async fn refuse_shared(db: &impl ConnectionTrait, service_id: &str) -> Resul
              first, under Volumes.",
         ));
     }
+    let of_server = volumes::Entity::find()
+        .filter(volumes::Column::ServiceId.eq(service_id))
+        .filter(volumes::Column::Kind.eq(VolumeKind::Folder))
+        .filter(volumes::Column::DeletedAt.is_null());
+    if of_server.one(db).await?.is_some() {
+        return Err(Error::conflict(
+            "It has a folder of its server, which cannot move with it. Take the folder away first.",
+        ));
+    }
     // In such a row, this is the ID of the service that has the data.
     let of_others = folders().filter(volumes::Column::MarkerId.eq(service_id));
     if of_others.one(db).await?.is_some() {
@@ -242,6 +252,9 @@ impl Action for MoveService {
                 in_a_sentence(&to.name)
             )));
         }
+        let app = Found { service, place };
+        ports::check_move(&**tx, &app, &to.id).await?;
+        let Found { service, .. } = app;
         let from = servers::Entity::find_by_id(&service.server_id).one(&**tx).await?;
         let from = from.ok_or_else(|| Error::not_found("server"))?;
         for server in [&from, &to] {
