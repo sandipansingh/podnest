@@ -1,6 +1,6 @@
 # Status: where the work stands
 
-Last refreshed: **31 December 2026, 11:30 IST (06:00 UTC)**, at `main` 9a324c51.
+Last refreshed: **31 December 2026, 11:45 IST (06:15 UTC)**, at `main` 9a324c51.
 It is refreshed about every 3 hours while work is running. If this copy is old, look for an open pull
 request titled `[docs] status`: it holds a newer one. GitHub always wins over this page.
 
@@ -86,6 +86,7 @@ Integrator has already joined it and is testing it.
 | 194 | `6k3md5` | Database passwords out of command arguments | Cleared | Next. 135 must take its new type |
 | 195 | `v7jybj` | The new look and the project page | Reviewed, look approved by the owner | In batch |
 | 196 | `ht9a3f` | Import Compose stacks and domains from Coolify and Dokploy | Second look asked for | Touches the same files as 175: one merges first |
+| 198 | `x7l5nb` | Move an app without volumes to another server | Changes made, second look open | New |
 
 **Finished, pushed, but without a pull request:** `5ss40h` (alerts to Slack, Discord and Telegram) and
 `zqznbt` (secrets from Azure Key Vault and Scaleway). Both need the experimental label and an Add-ons
@@ -110,8 +111,8 @@ review.
 | Settings page for tags and folders | 187 |
 | GPU apps | 183, a second review |
 
-**Being built:** moving an app between servers (branches `x7l5nb` and `vrlxez`), one app on several
-servers, sandboxes, buildpacks (Nixpacks, Heroku, Paketo), Docker Swarm,
+**Being built:** moving databases, Compose projects and apps with volumes between servers (after 198),
+one app on several servers (`vrlxez`), sandboxes (`cjsa4q`, waits for a review), buildpacks (Nixpacks, Heroku, Paketo), Docker Swarm,
 connections to image registries and AI providers, firewall and SSH settings for Podnest's own server,
 CrowdSec, scheduled jobs and a terminal on a server, the docs, the new sign-in page.
 
