@@ -24,4 +24,7 @@ middle of the update. Use SSH for that.
 
 The history shows that somebody opened a terminal, but not what they typed.
 
+Some machines, such as some cloud machines, keep containers away from the server. The terminal on
+Podnest's own server does not work there, so use SSH.
+
 For a terminal inside an app, see [Logs and terminal](/docs/apps/logs-and-terminal/).
