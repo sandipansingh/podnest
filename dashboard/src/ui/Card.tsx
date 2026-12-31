@@ -50,7 +50,7 @@ export function Card(props: {
 }) {
   return (
     <li className="relative flex min-h-40 flex-col rounded-lg border border-line bg-raised p-5 shadow-card transition-colors hover:border-line-strong hover:bg-selected">
-      <div className="flex items-center gap-3">
+      <div className={`flex gap-3 ${props.about ? 'items-start' : 'items-center'}`}>
         {props.icon}
         <div className="min-w-0">
           <Link

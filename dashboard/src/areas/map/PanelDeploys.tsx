@@ -11,8 +11,15 @@ import { StateLine } from '../../ui/State'
 
 const HISTORY = 8
 
+type TitleOf = (deploy: Deploy) => string
+type Props = {
+  app: Service
+  /** For an area that can say more about a deploy than how it began. */
+  titleOf?: TitleOf
+}
+
 /** The one that visitors see stands on top, then what is on its way, and older ones below. */
-export function PanelDeploys({ app }: { app: Service }) {
+export function PanelDeploys({ app, titleOf = summaryOf }: Props) {
   const deploys = useDeploys(app.id)
   return (
     <Load query={deploys}>
@@ -24,13 +31,13 @@ export function PanelDeploys({ app }: { app: Service }) {
         return (
           <div className="flex flex-col gap-6">
             {first.map((deploy) => (
-              <Now key={deploy.id} deploy={deploy} />
+              <Now key={deploy.id} deploy={deploy} title={titleOf(deploy)} />
             ))}
             {history.length > 0 && (
               <section aria-label="History" className="flex flex-col gap-3">
                 <h3 className="text-[13px] font-semibold text-muted">History</h3>
                 {history.map((deploy) => (
-                  <Past key={deploy.id} deploy={deploy} />
+                  <Past key={deploy.id} deploy={deploy} title={titleOf(deploy)} />
                 ))}
               </section>
             )}
@@ -41,17 +48,19 @@ export function PanelDeploys({ app }: { app: Service }) {
   )
 }
 
+type LineProps = { deploy: Deploy; title: string }
+
 const grounds = {
   live: 'border-live/35 bg-live/6',
   building: 'border-building/35 bg-building/6',
 }
 
-function Now({ deploy }: { deploy: Deploy }) {
+function Now({ deploy, title }: LineProps) {
   const { word, look } = statusOf(deploy)
   const took = lasted(deploy, useNow(isRunning(deploy) ? 1_000 : undefined))
   return (
     <div className={`rounded-lg border ${look === 'live' ? grounds.live : grounds.building}`}>
-      <Line deploy={deploy}>
+      <Line deploy={deploy} title={title}>
         <Link
           to="/deploys/$deployId"
           params={{ deployId: deploy.id }}
@@ -68,10 +77,10 @@ function Now({ deploy }: { deploy: Deploy }) {
   )
 }
 
-function Past({ deploy }: { deploy: Deploy }) {
+function Past({ deploy, title }: LineProps) {
   return (
     <div className="relative rounded-lg border border-line bg-raised transition-colors hover:border-line-strong">
-      <Line deploy={deploy}>
+      <Line deploy={deploy} title={title}>
         <Link
           to="/deploys/$deployId"
           params={{ deployId: deploy.id }}
@@ -85,16 +94,20 @@ function Past({ deploy }: { deploy: Deploy }) {
   )
 }
 
-function Line({ deploy, children }: { deploy: Deploy; children: ReactNode }) {
+function Line({ deploy, title, children }: LineProps & { children: ReactNode }) {
   const { word, look } = statusOf(deploy)
   const now = useNow()
   return (
     <div className="flex items-center gap-4 px-5 py-4">
-      <span className="w-20 shrink-0">
+      <span className="w-20 shrink-0 max-md:hidden">
         <Status look={look}>{word}</Status>
       </span>
       <div className="min-w-0 flex-1 leading-snug">
-        <p className="truncate font-medium">{summaryOf(deploy)}</p>
+        {/* Beside it there is no room for the title on a phone. */}
+        <div className="mb-2 md:hidden">
+          <Status look={look}>{word}</Status>
+        </div>
+        <p className="truncate font-medium">{title}</p>
         <p className="truncate text-[13px] text-muted">
           {ago(deploy.created_at, now)}
           {deploy.commit_sha && (
