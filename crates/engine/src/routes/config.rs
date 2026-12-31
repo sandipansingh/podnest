@@ -268,6 +268,7 @@ fn route(site: &Site, tls: &Tls, places: &Places) -> Result<Value> {
     handle.extend((site.log.is_some() || site.sleep.is_some()).then(request_logs::skip));
     // Before everything else that answers.
     handle.extend(site_rules::addresses(&site.rules, places.unknown));
+    handle.extend(site_rules::bots(&site.rules));
     if let Some(service_id) = &site.log {
         check_name(service_id)?;
         handle.extend(request_logs::steps(service_id, GATE));

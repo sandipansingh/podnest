@@ -27,8 +27,13 @@ use podnest_engine::{
     work::Every,
 };
 use serde_json::{Value, json};
+use tokio::sync::Mutex;
 use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
 use world::{World, docker, run};
+
+/// The last reading is kept for the whole program, and measuring for one install forgets the servers
+/// of all others. So only one test may measure at a time.
+static MEASURING: Mutex<()> = Mutex::const_new(());
 
 /// Does what is due regularly, without waiting for it.
 async fn every(world: &World, name: &str) {
@@ -67,10 +72,12 @@ fn a_site_that_is_down_is_reported_and_its_usage_is_saved() {
         app.deploy().await;
         let webhook = webhook(&world).await;
         // `shop.apps.test` has no DNS record, so visitors cannot reach it.
+        let measuring = MEASURING.lock().await;
         for _ in 0..2 {
             every(&world, "monitoring").await;
             every(&world, "usage").await;
         }
+        drop(measuring);
         world.finish().await;
         assert_eq!(titles(&webhook).await, ["shop is down"]);
 
@@ -158,9 +165,11 @@ fn a_second_server_is_measured_and_reported_when_it_is_lost() {
         world.act(CheckServer { id: id.clone() }).await;
         world.finish().await;
         let webhook = webhook(&world).await;
+        let measuring = MEASURING.lock().await;
         for _ in 0..2 {
             every(&world, "usage").await;
         }
+        drop(measuring);
         let samples = usage_samples::Entity::find()
             .filter(usage_samples::Column::ServerId.eq(&id))
             .all(world.cx.db.usage())

@@ -1,5 +1,5 @@
-import { useNavigate, useParams } from '@tanstack/react-router'
-import { BookOpen, ChevronRight, TriangleAlert } from 'lucide-react'
+import { Link, useNavigate, useParams } from '@tanstack/react-router'
+import { BookOpen, ChevronRight, Pencil, Trash2, TriangleAlert } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
@@ -12,6 +12,7 @@ import type {
 } from '../../api/schema'
 import { Button, buttonLook, Empty, Field, Load, Problem, Screen } from '../../ui'
 import { Facts, Section } from '../../ui/Card'
+import { Confirm, offerUndo } from '../../ui/changes'
 import { Select } from '../../ui/fields'
 import { useNow } from '../../ui/now'
 import { List, Row } from '../../ui/Table'
@@ -41,7 +42,9 @@ export default function OneTemplate() {
             title={made ? `${found.name} is being installed` : found.name}
             icon={<Tile size="large" mark={markFor(found.slug)} name={found.name} />}
             about={found.description}
-            actions={!made && <Guide to={found.docs} />}
+            actions={
+              !made && (found.team_id ? <Own template={found} /> : <Guide to={found.docs} />)
+            }
           >
             {made ? (
               <Made installed={made} />
@@ -69,6 +72,53 @@ function Guide({ to }: { to: string | null | undefined }) {
   )
 }
 
+/** What only the team's own templates have. */
+function Own({ template }: { template: TemplateDetails }) {
+  const { slug: id, name, team_id } = template
+  const can = useCan()
+  const navigate = useNavigate()
+  const refresh = useRefresh()
+  const [asks, setAsks] = useState(false)
+  const remove = api.useMutation('delete', '/team-templates/{id}', {
+    onSuccess: async (answer) => {
+      offerUndo(`${name} was deleted.`, answer)
+      // Away first, or this page asks for what is gone.
+      await navigate({ to: '/templates' })
+      await refresh()
+    },
+  })
+  if (!can('services.update', { team_id: team_id! })) return null
+  return (
+    <>
+      <Link
+        to="/templates/own/$templateId"
+        params={{ templateId: id }}
+        className={buttonLook('plain')}
+      >
+        <Pencil size={16} />
+        Edit
+      </Link>
+      <Button look="danger-soft" onClick={() => setAsks(true)}>
+        <Trash2 size={16} />
+        Delete
+      </Button>
+      {asks && (
+        <Confirm
+          title={`Delete ${name}?`}
+          action="Delete template"
+          look="danger"
+          pending={remove.isPending}
+          error={remove.error}
+          onConfirm={() => remove.mutate({ params: { path: { id } } })}
+          close={() => setAsks(false)}
+        >
+          <p>Services made from it keep running, but get no more updates.</p>
+        </Confirm>
+      )}
+    </>
+  )
+}
+
 function Details({ template }: { template: TemplateDetails }) {
   const { checked_at } = template
   const now = useNow()
@@ -78,29 +128,33 @@ function Details({ template }: { template: TemplateDetails }) {
       <Facts
         facts={[
           { title: 'Version', value: template.version },
-          {
-            title: 'Last tested',
-            value: checked_at ? (
-              <time
-                dateTime={new Date(checked_at).toISOString()}
-                title={new Date(checked_at).toLocaleString()}
-              >
-                {ago(checked_at, now)}
-              </time>
-            ) : (
-              '–'
-            ),
-          },
-          {
-            title: 'Where it comes from',
-            value: source ? (
-              <a href={source} target="_blank" rel="noreferrer" className="underline">
-                Template ({template.license})
-              </a>
-            ) : (
-              template.license
-            ),
-          },
+          ...(template.team_id
+            ? [{ title: 'Where it comes from', value: 'Your team wrote it' }]
+            : [
+                {
+                  title: 'Last tested',
+                  value: checked_at ? (
+                    <time
+                      dateTime={new Date(checked_at).toISOString()}
+                      title={new Date(checked_at).toLocaleString()}
+                    >
+                      {ago(checked_at, now)}
+                    </time>
+                  ) : (
+                    '–'
+                  ),
+                },
+                {
+                  title: 'Where it comes from',
+                  value: source ? (
+                    <a href={source} target="_blank" rel="noreferrer" className="underline">
+                      Template ({template.license})
+                    </a>
+                  ) : (
+                    template.license
+                  ),
+                },
+              ]),
         ]}
       />
       {template.needs.length > 0 && (
@@ -145,7 +199,10 @@ function Install(props: InstallProps) {
   return (
     <Load query={projects}>
       {(all) => {
-        const project = all.find(({ id }) => id === chosen) ?? all[0]
+        // A team's own template stays in the team.
+        const { team_id: owner } = props.template
+        const fits = all.filter(({ team_id }) => !owner || team_id === owner)
+        const project = fits.find(({ id }) => id === chosen) ?? fits[0]
         if (!project) return <Empty>Create a project first. Every service is in one.</Empty>
         return (
           <section
@@ -160,7 +217,7 @@ function Install(props: InstallProps) {
               value={project.id}
               onChange={(event) => setChosen(event.target.value)}
             >
-              {all.map(({ id, name }) => (
+              {fits.map(({ id, name }) => (
                 <option key={id} value={id}>
                   {name}
                 </option>

@@ -395,7 +395,8 @@ fn a_lost_server_does_not_stop_the_others() {
         assert_eq!(second.status(&world).await, OFFLINE);
         // Deploys here go on, and the checks do not complain every minute.
         here.push_text("here");
-        assert_eq!(here.deploy().await.state, DeployState::Ready);
+        let deploy = here.deploy().await;
+        assert_eq!(deploy.state, DeployState::Ready, "{:?}", deploy.reason);
         assert_eq!(here.visit("/").await, (200, "here".into()));
         repair(&world.engine).await.unwrap();
         // A deploy to the lost one ends with a reason.

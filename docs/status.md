@@ -1,7 +1,7 @@
 # Status: where the work stands
 
-Last refreshed: **1 January 2027, 03:02 IST (31 December, 21:32 UTC)**, at `main` 5b7c245e.
-It is refreshed about every 3 hours while work is running. If this copy is old, look for an open pull
+Last refreshed: **1 January 2027, 03:58 IST (31 December, 22:28 UTC)**, at `main` eec795bf.
+It is refreshed every hour while work is running. If this copy is old, look for an open pull
 request titled `[docs] status`: it holds a newer one. GitHub always wins over this page.
 
 > **Only one Claude account may merge at a time.** Two accounts can build on their own branches, but if
@@ -29,14 +29,14 @@ goes into v1, and is shown as planned until then.
 |---|---|
 | Deploys | From a public or private Git repository, a ready image or a local folder (`podnest up`). A Dockerfile pasted into the dashboard. Railpack, a Dockerfile, Nixpacks, Heroku's or Paketo's buildpacks, on the server, on another server that only builds, or on GitHub's machines, with own commands, output folder and a build without the cache, private images from a registry, also as the base of a Dockerfile, files dropped in the browser, a command before going live, settings in `podnest.toml`, file patches, rollback, also together with the database (SQLite too), deploys that undo themselves when errors rise (off by default), an alert when one fails, repair after a restart (16 cases tested), a list of what is saved but not live, and a timeline of the app. Every version has its own address, and old ones sleep until somebody visits |
 | Git | Deploys on a push from 7 Git hosts, on a new tag or only for chosen folders, not for a commit that says `[skip ci]`, with the result shown at the Git host, and if a person wants it only after the tests at GitHub passed. Private submodules that a person names (not in Compose projects). Connecting GitHub in a few clicks, previews of pull requests and of every branch, with a copy of the database in which personal data is hidden, and with a comment on the pull request, a check if a connection works, deploy hooks |
-| Domains | Own domains with proof of ownership and DNS checks, HTTPS, own certificates, one certificate for all addresses below the apps domain, a star such as `*.shop.com` for one app, compressed pages, Cloudflare Tunnel, DNS records made by Podnest if a person chooses it, leading a path to another place, password, IP rules, headers, maintenance and error pages, login gate |
+| Domains | Own domains with proof of ownership and DNS checks, HTTPS, own certificates, one certificate for all addresses below the apps domain, a star such as `*.shop.com` for one app, compressed pages, blocking of bots, Cloudflare Tunnel, DNS records made by Podnest if a person chooses it, leading a path to another place, password, IP rules, headers, maintenance and error pages, login gate |
 | Data | PostgreSQL, MySQL, MariaDB, MongoDB, Redis, Valkey, KeyDB, Dragonfly, ClickHouse, libSQL and SQLite, with tunnels to them. Encrypted backups and restores of databases and volumes, also into another service or a copy to work on, to a folder, S3, SFTP or WebDAV, checked by restoring them. Also one database inside a Compose project while it runs. Loading a dump from another server and downloading a backup. A database connects to an app in one step. Podnest also backs itself up, and one command brings a lost server back |
-| Apps | Public, private to the environment, or without any address (workers, bots). Volumes, ports, config files, server folders and a safe list of Docker options, stop, start and restart, sleep while nobody visits (off by default), one command in a fresh copy of an app (such as a migration), usage graphs for up to 30 days, several copies on one server, live logs of databases, the disk space of an app with a message or a stop, a look at files and a terminal in the container, graphics cards, sandboxes for code nobody checked (off by default) |
+| Apps | Public, private to the environment, or without any address (workers, bots). Volumes, ports, config files, server folders and a safe list of Docker options, stop, start and restart, sleep while nobody visits (off by default), one command in a fresh copy of an app (such as a migration), usage graphs for up to 30 days, several copies on one server, more of them while it is busy, restart of an app that hangs, newer versions of its image (all three off by default), live logs of databases, older logs that stay searchable for up to 30 days (off by default), the disk space of an app with a message or a stop, a look at files and a terminal in the container, graphics cards, sandboxes for code nobody checked (off by default) |
 | Compose | Docker Compose projects from Git or pasted in, with pages, private images (also as the base of a Dockerfile), scheduled jobs, and updates without a stop for pages that keep no data. Export of a project to plain Compose files |
-| One-click | 782 templates that passed a start test. Install and update, which goes back by itself if it fails, with new passwords for every install, private images, and the same tabs as apps |
-| Projects | Environments, shared variables, tags, copying (also Compose projects), moving between environments, a map, export to a file and import of it, import from Dokploy and Coolify with their Compose projects and empty volumes |
+| One-click | 782 templates that passed a start test, and a team's own ones. Install and update, which goes back by itself if it fails, with new passwords for every install, private images, and the same tabs as apps |
+| Projects | Environments, shared variables, tags, copying (also Compose projects), moving between environments, a map, export to a file and import of it, import from Dokploy and Coolify with their Compose projects, Dockerfiles and empty volumes |
 | Servers | Several servers over SSH, one app on several of them, moving services with their data, choosing the server of something new, CrowdSec, scheduled commands on a server, renting one at a cloud, monitoring, alerts (also to Slack, Discord and Telegram, for the whole team or only some apps), public status pages, a nightly look for known security holes in running apps (off by default), usage, a firewall for apps and builds on every server, firewall, SSH and update settings for every server, also Podnest's own, scans of images for known holes, GitHub Actions jobs on own servers, a terminal on a server itself (off by default) |
-| People | Passwords, passkeys, two-factor codes, sign-in with Google, GitHub and others, OIDC, SAML, SCIM, teams, own roles, limits, API keys, invites, changing one's own name and email, "Forgot password" by email (off until an Owner chooses the email connection) |
+| People | Passwords, passkeys, two-factor codes (a team can require them), sign-in with Google, GitHub and others, OIDC, SAML, SCIM, teams, own roles, limits, API keys, invites, changing one's own name and email, "Forgot password" by email (off until an Owner chooses the email connection) |
 | Control | Audit log, undo, a bin that empties itself after 7 days, plans that a person approves, MCP server for AI apps, an AI assistant with your own key or a saved connection |
 | Connections | Git, DNS, clouds, log targets, image registries, AI providers, secrets from outside stores, which env vars of apps and Compose projects can point to |
 | Tools | CLI (`up`, `dev`, `doctor`, `mcp`) with ready downloads for macOS, Linux and Windows, TypeScript SDK, Terraform, OpenTofu and Pulumi |
@@ -57,29 +57,20 @@ Integrator has already joined it and is testing it.
 
 | Batch branch | Holds | State |
 |---|---|---|
-| `batch/core-48` (holds 47 too) | 376, 385, 399, 403, 414 | Pushed at 42e6fcae, the full check runs. **Lands next** |
-| `batch/work-32` ("engine batch 27", PR 417), on top of core batch 48 | 373, 383, 393, 405, 406, 415, 416, the last commits of 363 and 377 | Pushed at fdf64442, the full check runs until about 03:45 IST. Lands after core batch 48 |
+| `batch/work-33` ("engine batch 28") | 413, 418 | Pushed at c93cb5ac, the full check runs until about 04:35 IST. **Lands next** |
+| Core batch 49, not started | 412, 408 | Waits for their reviews |
 
 | PR | Branch | What | Review | Next |
 |---|---|---|---|---|
-| 363 | `cbkovo` | Disk space of an app: small fixes, the rest is in `main` | Cleared at b8e0a413 | Engine batch 27 |
-| 373 | `ktpk0r` | Newer versions of images: tell the team, or update by itself | Cleared at 892312e1 | Engine batch 27 |
-| 376 | `kz8gx2` | A team saves its own one-click templates | Cleared at 22ec1761 | Core batch 48 |
-| 377 | `mgfeyu` | Two small additions to the previews. The comment is in `main` | Cleared at bac6fc19 | Engine batch 27 |
-| 383 | `vrlxez` | More copies of an app while it is busy | Cleared, the one change from the review of the join is in | Engine batch 27 |
-| 385 | `bv9iqj` | Keep and search older logs | Cleared at 9d0ffb92, full check green at b6bdeecf | Core batch 48 |
-| 393 | `hkar91` | Restart an app that runs but no longer answers | Cleared at 27714329 | Engine batch 27 |
-| 397 | `6k3md5` | A database's own settings, and its update to a newer version | Cleared at 90b31c99 | After core batch 48 and 415. Keep the kinds of jobs that 382 and 397 add |
-| 399 | `i8u4zs` | A team can require two-factor codes of everyone | Cleared at 49539811 | Core batch 48 |
-| 403 | `jqxo4y` | Block bots by name and path | Cleared at 28a50246, later joined with `main` | Core batch 48 |
-| 405 | `bm92wu` | Loading a database file ends when nothing moves | In the batch | Engine batch 27 |
-| 406 | `otjes7` | "Ready" means reachable, and a clearer tunnel setup | Full check green at fe4cd4d7, the join was reviewed | Engine batch 27 |
-| 408 | `fu5h1g` | Backups to Azure Blob Storage and Google Drive, experimental | One fix was asked for | Push the fix, then a batch after 397 with the patches from the private pack |
-| 412 | `vknv1w` | Move a project to another team | Cleared at 66e9c892, has a newer commit | After core batch 48: join older logs, own templates and the two-factor rule, then a second look at that join |
-| 413 | `uie0sz` | Quiet times without deploys, and one planned deploy per app | One small fix with a test, then it is cleared | Fix, then a batch |
-| 414 | `hf2x8x` | A Dockerfile, its stage and the number of copies in the imports | Cleared at 6e50ec54 | Core batch 48 |
-| 415 | `klut1f` | A restore puts the old data back also after a database gave up on a lock | Cleared at e8628abe | Engine batch 27 |
-| 416 | `jnp2t6` | A backup or restore in a Compose project gives up on a locked table | In the batch | Engine batch 27 |
+| 397 | `6k3md5` | A database's own settings, and its update to a newer version | Cleared at b39ed0cd, its full check runs | Engine batch 28 or the next one |
+| 408 | `fu5h1g` | Backups to Azure Blob Storage and Google Drive, experimental | One fix was asked for | Push the fix, then core batch 49, with the patches from the private pack |
+| 412 | `vknv1w` | Move a project to another team | One small fix was asked for at c04cb144 | Fix, a last look, then core batch 49 |
+| 413 | `uie0sz` | Quiet times without deploys, and one planned deploy per app | Its fix is in | Engine batch 28 |
+| 418 | `vom8lh` | The check for security holes leaves one-off commands out | Cleared at 37092bdc | Engine batch 28 |
+| 420 | `0ragop` | Docs for sleeping apps, security holes, own templates, older logs, team codes | Only `site/` | Screens Integrator |
+| 421 | `adrvil` | Ask before leaving a terminal that somebody typed in | Only the dashboard | Screens Integrator |
+| 422 | `v7jybj` | Ask before typed text in a window is lost | Only the dashboard | Screens Integrator |
+| 423 | `s18m3q` | A message when a scheduled job fails | Needs a review: no output in a message | After its full check and the review |
 
 ## What is left
 
@@ -87,10 +78,8 @@ Integrator has already joined it and is testing it.
 
 | What | Waits for |
 |---|---|
-| Previews for Compose projects | Its fix is made. A pull request after 377 is in `main`, where the reviewer reads the fix |
-| Choosing the copy on the Logs page | 385 and 383 |
-| One more test and a small wish for database updates | 397 |
-| Leaving one-off commands out of the check for security holes | A pull request after 417 |
+| Previews for Compose projects | A pull request (377 is in `main` now), where the reviewer reads the last fix |
+| Choosing the copy on the Logs page | A pull request (383 is in `main` now) |
 | Check and copies of Podnest's own SQLite database (reviewed) | Core lands it. It conflicted with `main` in `start.rs` |
 
 On 31 December at 22:45 IST the owner opened the scope for a list of new features that people ask other
@@ -98,6 +87,28 @@ platforms for, and approved all of it. The list and its order are in the private
 the beta" start after 4 January. All others, and all gaps against Dokploy, Coolify, Vercel and Render, are
 built, and in `main` or on their way there. What is not proven by the evening of 3 January is switched off
 and listed as planned.
+
+**Second round, started on 1 January at 03:34 IST.** The owner asked for another look at what people want
+from Dokploy and Coolify. The list with needs and tests is in the private pack. Each has a thread of its own,
+and goes to the Engine Integrator after a review:
+
+| Being built | State |
+|---|---|
+| Podnest's own web server starts again by itself, and somebody is told | Started |
+| A message when a scheduled job fails | PR 423 |
+| Repositories with Git LFS (large files) | Started |
+| Server disks stay free by themselves. Decided: on from the start, at 85% full, and never what cannot be built again | Started |
+| Messages before memory, processor time or a certificate runs out, or when a domain stops leading here | Started |
+| Deploying new commits without a webhook, by looking for them | Started |
+| A port that is open only on the server itself | Started |
+| A terminal that stays open between tabs | PR 421 is the first half |
+| Clear reasons for a missing file in a Compose project and for a registry's download limit, and free addresses kept out of search engines | Started |
+| A note and an own icon on an app | Started |
+| Google Chat, 1Password, DNS at Hetzner and Hostinger | Started, experimental |
+| Previews of closed pull requests always go away | With the previews thread |
+| Asking before typed text is lost | PR 422 |
+
+Keeping backups by day, week and month comes after the beta.
 
 **Also to do:**
 
@@ -114,11 +125,12 @@ and listed as planned.
 - One app on several servers, moves with data and backups of volumes were tried only in tests, not on real
   servers. An app is offline while its volumes are copied.
 - Graphics cards were never tried with a real card.
-- Not tried on a real server: a restart, a second server, a separate build server.
+- Not tried on a real server: a restart, a second server, a separate build server, a tunnel without a public
+  address, and the renewal of a certificate over DNS.
   Ubuntu 22.04, 24.04 and Debian 12 passed as played servers in containers.
 - Five tests in `server_safety.rs` need Debian's package server, which many cloud machines block. The
   Dragonfly, libSQL and Railpack tests are ignored by default. Run all of them before the beta.
-- Visitors over IPv6 are refused by an app with IP rules.
+- Visitors over IPv6 are refused by an app with IP rules. Apps cannot reach addresses that have only IPv6.
 - Changing a site can still lose a rare request on a busy server.
 - Builds on GitHub's machines never ran in a whole real deploy: the test account has no free minutes left
   until January. Try again from 1 January.
@@ -126,8 +138,8 @@ and listed as planned.
   request runs it there. Read each failure, it can be real.
 - The newest public preview is **0.1.5-preview.3**, made from 2e718dbb on 31 December for Intel and ARM.
   It takes about 140 MB after some use on Intel, the limit is 150 MiB. Nothing that landed since engine
-  batch 16 is in it. The fourth, with everything up to engine batch 26, is being built and measured. In a
-  first measurement it took about 120 MB.
+  batch 16 is in it. The fourth, with everything up to engine batch 26, took 120 MB
+  and is being published: all tests passed on Intel, those on ARM run again.
 - Now and then a few engine tests hang on GitHub's machines. The Engine Integrator looks for the cause.
 - The owner said yes to previews until the beta. The beta release itself needs its own yes.
 - "Forgot password" was not tried with a real mail provider, and Podnest's own domains in the dashboard
@@ -136,10 +148,10 @@ and listed as planned.
 
 ## What to do next
 
-1. Publish the fourth preview from 5b7c245e, measure its memory, and update the test server to it.
-2. Land core batch 48, then engine batch 27 (PR 417), each when its full check is green.
-3. Then 397, 413, 408 and 412.
-4. Open the pull request for previews of Compose projects when 377 is in `main`.
+1. Finish the fourth preview from 5b7c245e, and update the test server to it.
+2. Land engine batch 28 when its check is green.
+3. Then 397, 412, 408 and 423, and what the second round brings. Ask for a review where it is needed.
+4. Open the pull requests for previews of Compose projects and for the choice of the copy on the Logs page.
 5. Try with real accounts what waits for the preview: GitHub's tests before a deploy, and the comment on a
    pull request. Both need two more rights for Podnest's app at GitHub, which only the owner can give. Try
    the build on GitHub's machines again on 1 January.

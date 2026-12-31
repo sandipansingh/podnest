@@ -1,4 +1,5 @@
-//! One-click services: installing one from the catalog, and updating it.
+//! One-click services: installing one from the catalog or from the team's own templates, and
+//! updating it.
 //!
 //! The actions save a version of `areas::compose` and a job. `podnest_engine::templates` starts it,
 //! and goes back by itself if an update does not work.
@@ -6,6 +7,7 @@
 mod bin;
 mod definition;
 mod install;
+mod own;
 mod registries;
 mod render;
 mod settings;
@@ -17,6 +19,11 @@ mod update;
 pub use bin::{DeleteTemplateService, RenameTemplateService, RestoreTemplateService};
 pub use definition::{Definition, File, Make, Origin, Variable, WebPort};
 pub use install::{InstallTemplate, Installed, START, is_busy};
+pub use own::{
+    ChangeTeamTemplate, CreateTeamTemplate, DeleteTeamTemplate, OpenTeamTemplate, Summary,
+    TeamTemplate, TeamTemplateContent, TeamTemplateVariable, ValueFrom, find, is_own,
+    is_secret_name, list, read, target,
+};
 pub use registries::ChangeTemplateRegistries;
 pub use render::{Fill, Rendered, Values};
 pub use settings::{TemplateSettings, UpdateMark};

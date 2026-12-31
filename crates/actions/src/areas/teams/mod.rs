@@ -272,6 +272,7 @@ impl Action for DeleteTeam {
             .filter(entities::members::Column::TeamId.eq(&*self.id))
             .exec(&**tx)
             .await?;
+        super::two_factor::team::forget(tx, &self.id).await?;
         teams::Entity::delete_by_id(&self.id).exec(&**tx).await?;
         let reason = "A deleted team cannot come back. Create a new one.".to_owned();
         Ok((Ref { id: self.id.clone() }, Undo::Impossible { reason }))

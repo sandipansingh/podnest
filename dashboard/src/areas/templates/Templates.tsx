@@ -1,27 +1,40 @@
+import { Link } from '@tanstack/react-router'
+import { Plus } from 'lucide-react'
 import { useState } from 'react'
-import type { Template } from '../../api/schema'
-import { Empty, Load, Screen } from '../../ui'
-import { Card, Cards } from '../../ui/Card'
+import type { TeamTemplate, Template } from '../../api/schema'
+import { buttonLook, Empty, Load, Problem, Screen } from '../../ui'
+import { Card, Cards, Section } from '../../ui/Card'
 import { Tools } from '../../ui/Table'
 import { Choices } from '../../ui/Tabs'
 import { Tile } from '../../ui/Tile'
-import { useTemplates } from './data'
+import { useOwnTemplates, useTeamsForTemplates, useTemplates } from './data'
 import { markFor } from './marks'
-import { find, groupOf, groupsOf } from './words'
+import { find, findOwn, groupOf, groupsOf } from './words'
 
 export default function Templates() {
   const templates = useTemplates()
+  const own = useOwnTemplates()
+  const maySave = useTeamsForTemplates().length > 0
   return (
     <Screen
       title="One-click services"
-      about="Ready-made programs. Each one was started and tested in the version you see."
+      about="Ready-made programs. Those from Podnest were started and tested in the version you see."
+      actions={
+        maySave && (
+          <Link to="/templates/own/new" className={buttonLook('main')}>
+            <Plus size={16} />
+            New template
+          </Link>
+        )
+      }
     >
+      <Problem error={own.error} />
       <Load query={templates}>
         {(all) =>
-          all.length === 0 ? (
+          all.length === 0 && !own.data?.items.length ? (
             <Empty>The list is empty. Podnest fills it when its engine starts.</Empty>
           ) : (
-            <Found all={all} />
+            <Found all={all} own={own.data?.items ?? []} />
           )
         }
       </Load>
@@ -29,10 +42,15 @@ export default function Templates() {
   )
 }
 
-function Found({ all }: { all: Template[] }) {
+/** The choice that shows only what the team saved itself. */
+const OWN = 'own'
+
+function Found({ all, own }: { all: Template[]; own: TeamTemplate[] }) {
   const [words, setWords] = useState('')
   const [group, setGroup] = useState('')
-  const found = find(all, words, group)
+  const found = group === OWN ? [] : find(all, words, group)
+  const ours = group === '' || group === OWN ? findOwn(own, words) : []
+  const count = found.length + ours.length
   return (
     <>
       <Choices
@@ -41,17 +59,38 @@ function Found({ all }: { all: Template[] }) {
         choose={setGroup}
         choices={[
           { id: '', title: 'All' },
+          ...(own.length > 0 ? [{ id: OWN, title: 'Your own' }] : []),
           ...groupsOf(all).map((one) => ({ id: one, title: one })),
         ]}
       />
       <Tools label="Find a service" text={words} find={setWords}>
         <output className="px-2 text-muted tabular-nums">
-          {found.length === 1 ? '1 service' : `${found.length} services`}
+          {count === 1 ? '1 service' : `${count} services`}
         </output>
       </Tools>
-      {found.length === 0 ? (
-        <Empty>Nothing fits this search.</Empty>
-      ) : (
+      {ours.length > 0 && (
+        <Section title="Your own">
+          <Cards label="Your own">
+            {ours.map((one) => (
+              <Card
+                key={one.id}
+                to={`/templates/${one.id}`}
+                title={one.name}
+                icon={<Tile name={one.name} />}
+                about={<span className="line-clamp-2">{one.description}</span>}
+              >
+                <span>Saved by your team</span>
+                <span className="tabular-nums">Version {one.version}</span>
+              </Card>
+            ))}
+          </Cards>
+        </Section>
+      )}
+      {ours.length > 0 && found.length > 0 && (
+        <h2 className="mt-3 -mb-1 font-medium">From Podnest's list</h2>
+      )}
+      {count === 0 && <Empty>Nothing fits this search.</Empty>}
+      {found.length > 0 && (
         <Cards label="Services">
           {found.map((one) => (
             <Card

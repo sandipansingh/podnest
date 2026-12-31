@@ -3,12 +3,16 @@
 //! `users.totp_sealed` is filled only while they are on. It holds the secret, the last code that was
 //! used and the hashes of the recovery codes.
 
+pub mod team;
+
 use async_trait::async_trait;
 use podnest_core::{Error, OrInternal, Result, Secret};
 use podnest_db::{
     WriteTx,
-    entities::users,
-    sea_orm::{ActiveModelTrait, ActiveValue::Set, IntoActiveModel},
+    entities::{sessions, teams, users},
+    sea_orm::{
+        ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -155,6 +159,8 @@ pub struct EnableTwoFactor {
     pub secret: Secret,
     #[serde(with = "podnest_core::secret::for_sealing")]
     pub code: Secret,
+    /// Every other session ends. It may belong to someone who knows only the password.
+    pub keep_session: Option<String>,
 }
 
 register_action!(EnableTwoFactor);
@@ -174,7 +180,8 @@ impl Action for EnableTwoFactor {
         if find_user(tx, &self.user_id).await?.totp_sealed.is_some() {
             return Err(already_on());
         }
-        Ok(switched(false, true))
+        let warnings = vec!["You are signed out everywhere else.".to_owned()];
+        Ok(Change { warnings, ..switched(false, true) })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(RecoveryCodes, Undo)> {
@@ -185,6 +192,12 @@ impl Action for EnableTwoFactor {
         let (codes, recovery) = RecoveryCodes::new();
         let secret = self.secret.expose().to_owned();
         save(cx, tx, user, Some(&Saved { secret, last_step, recovery })).await?;
+        let mut others =
+            sessions::Entity::delete_many().filter(sessions::Column::UserId.eq(&*self.user_id));
+        if let Some(keep) = &self.keep_session {
+            others = others.filter(sessions::Column::Id.ne(keep.as_str()));
+        }
+        others.exec(&**tx).await?;
         let reason = "Switch two-factor codes off instead.".to_owned();
         Ok((codes, Undo::Impossible { reason }))
     }
@@ -223,8 +236,16 @@ impl Action for DisableTwoFactor {
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         must_be_on(tx, &self.user_id).await?;
-        let warning = "Only the password is needed to sign in then.".to_owned();
-        Ok(Change { warnings: vec![warning], ..switched(true, false) })
+        let mut warnings = vec!["Only the password is needed to sign in then.".to_owned()];
+        let strict = team::required_of(&**tx, &self.user_id).await?;
+        let strict = teams::Entity::find().filter(teams::Column::Id.is_in(strict));
+        for team in strict.all(&**tx).await? {
+            warnings.push(format!(
+                "The team {} requires codes. You cannot reach it until you set them up again.",
+                team.name
+            ));
+        }
+        Ok(Change { warnings, ..switched(true, false) })
     }
 
     async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(AccountRef, Undo)> {

@@ -11,10 +11,15 @@ use axum::{
 };
 use common::Web;
 use http_body_util::BodyExt;
-use podnest_actions::{Actor, LOCAL_SERVER, areas::gate, testing::Team};
+use podnest_actions::{
+    Actor, LOCAL_SERVER,
+    areas::{gate, two_factor::team::RequireTwoFactor},
+    run,
+    testing::Team,
+};
 use podnest_core::new_id;
 use podnest_db::{
-    entities::{environments, members, services, sessions},
+    entities::{environments, members, services, sessions, users},
     kinds::ServiceKind,
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
     testing::both,
@@ -255,6 +260,29 @@ async fn people_who_may_not_see_the_app_stay_out() {
         let pass = enter(&web, &service, &member).await;
         leave_team(&web, &team.member).await;
         assert_eq!(check(&web, &service, &pass, &[]).await.status, 403);
+    })
+    .await;
+}
+
+/// The person has the right, but not the two-factor codes that their team requires.
+#[tokio::test]
+async fn a_member_without_the_codes_that_the_team_requires_stays_out() {
+    both(|db| async move {
+        let (web, team) = Web::with_team(db.clone()).await;
+        let service = new_service(&web, &team, true).await;
+        let pass = enter(&web, &service, &web.session(&team.member).await).await;
+        assert_eq!(check(&web, &service, &pass, &[]).await.status, 204);
+        let tx = db.begin_write().await.unwrap();
+        users::Entity::update_many()
+            .col_expr(users::Column::TotpSealed, Expr::value("sealed"))
+            .filter(users::Column::Id.eq(&team.owner.id))
+            .exec(&*tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let on = RequireTwoFactor { team_id: team.id.clone(), required: true };
+        run(&web.cx, &team.owner, on).await.unwrap();
+        assert_ne!(check(&web, &service, &pass, &[]).await.status, 204);
     })
     .await;
 }

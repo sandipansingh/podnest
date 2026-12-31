@@ -4,6 +4,7 @@ mod invites;
 mod limits;
 mod members;
 mod roles;
+mod two_factor;
 
 use axum::{
     Json,
@@ -37,7 +38,7 @@ pub fn routes() -> Routes {
         .change::<CreateTeam>(routes!(create))
         .change::<ChangeTeam>(routes!(change))
         .change::<DeleteTeam>(routes!(delete));
-    limits::add(invites::add(roles::add(members::add(teams))))
+    two_factor::add(limits::add(invites::add(roles::add(members::add(teams)))))
 }
 
 #[derive(Debug, Serialize, ToSchema)]
