@@ -43,6 +43,8 @@ async fn an_app_shows_what_waits_and_why() {
             tests: vec![Test { name: "unit".into(), url: None }],
             problem: None,
             until: None,
+            after: 0,
+            passed: None,
         };
         save_held(&web.cx, &id, Some(&held)).await.unwrap();
         let shown = web.call(&owner, &get, Value::Null).await.is(200);

@@ -21,7 +21,11 @@ fn check(suite: u64, name: &str, status: &str, conclusion: Option<&str>) -> Valu
 }
 
 fn run(suite: u64, event: &str, path: &str) -> Value {
-    json!({ "event": event, "path": path, "check_suite_id": suite })
+    let own = json!({ "id": 1 });
+    json!({
+        "event": event, "path": path, "check_suite_id": suite, "repository": own,
+        "head_repository": own,
+    })
 }
 
 fn status(context: &str, state: &str, url: Option<&str>) -> Value {
@@ -137,6 +141,44 @@ async fn the_build_for_podnest_itself_is_no_test() {
     })
     .await;
     assert_eq!(tests, [found("GitHub Actions", TestState::Passed, None)]);
+}
+
+/// The newest commit of a pull request from a fork can be one of this repository. Whoever made the
+/// fork must not hold back a deploy.
+#[tokio::test]
+async fn what_ran_for_a_fork_is_no_test() {
+    let mut fork = run(1, "pull_request", ".github/workflows/a.yml");
+    fork["head_repository"] = json!({ "id": 2 });
+    let mut deleted = run(2, "pull_request", ".github/workflows/a.yml");
+    deleted["head_repository"] = Value::Null;
+    let tests = read(Says {
+        suites: vec![
+            suite(1, ACTIONS, "completed", Some("action_required"), 0),
+            suite(2, ACTIONS, "completed", Some("failure"), 0),
+            suite(3, ACTIONS, "completed", Some("success"), 1),
+        ],
+        checks: vec![],
+        runs: vec![fork, deleted, run(3, "push", ".github/workflows/a.yml")],
+        statuses: vec![],
+    })
+    .await;
+    assert_eq!(tests, [found("GitHub Actions", TestState::Passed, None)]);
+}
+
+#[tokio::test]
+async fn a_skipped_test_did_not_pass() {
+    let tests = read(Says {
+        suites: vec![
+            suite(1, ACTIONS, "completed", Some("skipped"), 1),
+            suite(2, "bot", "completed", Some("neutral"), 1),
+        ],
+        checks: vec![check(1, "unit", "completed", Some("skipped"))],
+        runs: vec![],
+        statuses: vec![],
+    })
+    .await;
+    let skipped = |name| found(name, TestState::Skipped, None);
+    assert_eq!(tests, [skipped("GitHub Actions"), skipped("bot")]);
 }
 
 #[tokio::test]

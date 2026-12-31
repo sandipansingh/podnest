@@ -74,6 +74,19 @@ struct Run {
     event: String,
     path: String,
     check_suite_id: Option<u64>,
+    repository: Numbered,
+    /// Where the commit came from. Empty if that fork is gone.
+    head_repository: Option<Numbered>,
+}
+
+impl Run {
+    /// Podnest's own build, or what ran for a pull request from a fork. Whoever made a fork must not
+    /// hold back a deploy.
+    fn is_no_test(&self) -> bool {
+        let is_own =
+            self.event == "workflow_dispatch" && self.path.split('@').next() == Some(OWN_WORKFLOW);
+        is_own || self.head_repository.as_ref().is_none_or(|head| head.id != self.repository.id)
+    }
 }
 
 #[derive(Deserialize)]
@@ -90,7 +103,8 @@ struct Status {
 
 fn state(status: Option<&str>, conclusion: Option<&str>) -> TestState {
     match (status, conclusion) {
-        (Some("completed"), Some("success" | "neutral" | "skipped")) => TestState::Passed,
+        (Some("completed"), Some("success")) => TestState::Passed,
+        (Some("completed"), Some("neutral" | "skipped")) => TestState::Skipped,
         (Some("completed"), Some(_)) => TestState::Failed,
         _ => TestState::Running,
     }
@@ -146,36 +160,34 @@ impl GitHub {
             let path = ["repos", owner, name, "actions", "runs"];
             let of_commit = [("head_sha", commit)];
             let runs = self.pages(&path, &of_commit, &token, |page: Runs| page.workflow_runs);
-            let own = |run: &Run| {
-                run.event == "workflow_dispatch" && run.path.split('@').next() == Some(OWN_WORKFLOW)
-            };
-            let own: HashSet<_> = runs
+            let others: HashSet<_> = runs
                 .await?
                 .iter()
-                .filter(|run| own(run))
-                .filter_map(|r| r.check_suite_id)
+                .filter(|run| run.is_no_test())
+                .filter_map(|run| run.check_suite_id)
                 .collect();
-            suites.retain(|suite| !own.contains(&suite.id));
+            suites.retain(|suite| !others.contains(&suite.id));
         }
 
         let mut tests = Vec::new();
         let suite_state =
             |suite: &Suite| state(suite.status.as_deref(), suite.conclusion.as_deref());
+        let is_open = |state| matches!(state, TestState::Running | TestState::Failed);
         // The names are only needed for what did not pass.
         let mut checks = Vec::new();
-        if suites.iter().any(|suite| suite_state(suite) != TestState::Passed) {
+        if suites.iter().any(|suite| is_open(suite_state(suite))) {
             let path = at("check-runs");
             checks = self.pages(&path, &[], &token, |page: Checks| page.check_runs).await?;
         }
         for suite in suites {
             let whole = suite_state(&suite);
             let mut named = Vec::new();
-            if whole != TestState::Passed {
+            if is_open(whole) {
                 for check in &checks {
                     let state = state(Some(&check.status), check.conclusion.as_deref());
                     // A running workflow can have a failed job already.
                     if check.check_suite.as_ref().is_some_and(|its| its.id == suite.id)
-                        && state != TestState::Passed
+                        && is_open(state)
                         && (whole == TestState::Running || state == TestState::Failed)
                     {
                         named.push(test(&check.name, state, check.html_url.clone()));

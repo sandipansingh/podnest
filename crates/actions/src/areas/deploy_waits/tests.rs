@@ -103,6 +103,8 @@ async fn a_version_waits_until_somebody_deploys_it_or_switches_it_off() {
             tests: vec![Test { name: "unit".into(), url: None }],
             problem: None,
             until: Some(2),
+            after: 0,
+            passed: None,
         };
         save_held(&cx, &id, Some(&waits)).await.unwrap();
         assert_eq!(held(db.read(), &id).await.unwrap(), Some(waits.clone()));
@@ -114,6 +116,12 @@ async fn a_version_waits_until_somebody_deploys_it_or_switches_it_off() {
         let deploy = CreateDeploy::new(&id, Some(commit.into()));
         done(run(&cx, &team.owner, deploy).await.unwrap());
         assert_eq!(held(db.read(), &id).await.unwrap(), None);
+
+        // The branch goes back to it later. The old deploy says nothing about this wait.
+        let waits = Held { after: newest_number(db.read(), &id).await.unwrap(), ..waits };
+        assert_eq!(waits.after, 1);
+        save_held(&cx, &id, Some(&waits)).await.unwrap();
+        assert_eq!(held(db.read(), &id).await.unwrap(), Some(waits));
     })
     .await;
 }

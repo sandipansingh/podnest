@@ -4,8 +4,12 @@
 //! newer push takes the place of the one that waits. It keeps looking after a failed test too,
 //! because people let failed tests run once more.
 
+use std::time::Duration;
+
 use podnest_actions::areas::{
-    deploy_waits::{Held, HeldState, LOOKS_MS, NONE_AFTER_MS, Test, held, rule, save_held},
+    deploy_waits::{
+        Held, HeldState, LOOKS_MS, NONE_AFTER_MS, Test, held, newest_number, rule, save_held,
+    },
     git::{PushJob, enqueue},
     services::{Found, SourceSpec},
 };
@@ -17,6 +21,11 @@ use crate::{Engine, build::Commit};
 
 /// How many tests are named as the reason.
 const MOST_NAMES: usize = 10;
+
+/// GitHub shows the tests some seconds after the push. A small service may be done before that.
+const SETTLED_AFTER_MS: i64 = 60_000;
+/// One look is many questions, and a slow host must not keep a place that all teams share.
+const LONGEST_LOOK: Duration = Duration::from_secs(60);
 
 /// GitHub allows 5,000 questions an hour for all repositories together, and one look needs up to 10.
 fn wait_ms(waited_ms: i64) -> i64 {
@@ -41,7 +50,8 @@ pub async fn forget_older(engine: &Engine, service_id: &str, newest: &str) -> Re
     }
 }
 
-/// Whether the commit may be deployed now. If not, it is saved why, and Podnest looks again later.
+/// Whether the commit may be deployed now. That needs two looks in a row at which all its tests had
+/// passed, because a workflow can start after another one ended. If not, it is saved why, and Podnest looks again later.
 pub async fn may_deploy(
     engine: &Engine,
     found: &Found,
@@ -54,9 +64,15 @@ pub async fn may_deploy(
     let now = cx.clock.now_ms();
     let before = held(cx.db.read(), id).await?.filter(|held| held.commit == commit.id);
     let since = before.as_ref().map_or(now, |held| held.since);
+    let after = match &before {
+        Some(held) => held.after,
+        None => newest_number(cx.db.read(), id).await?,
+    };
     let waited = now - since;
 
-    let (state, tests, problem) = match tests(engine, found, source, &commit.id).await {
+    let mut passed = None;
+    let look = within(LONGEST_LOOK, tests(engine, found, source, &commit.id));
+    let (state, tests, problem) = match look.await {
         Err(error) => (HeldState::Unknown, vec![], Some(error.public_message())),
         Ok(tests) => {
             let of = |state| tests.iter().filter(move |test| test.state == state);
@@ -71,7 +87,15 @@ pub async fn may_deploy(
                 (HeldState::Failed, failed, None)
             } else if !running.is_empty() {
                 (HeldState::Running, running, None)
-            } else if !tests.is_empty() || (rule.without_tests && waited >= NONE_AFTER_MS) {
+            } else if of(TestState::Passed).next().is_some() {
+                passed = Some(tests.len());
+                let same = before.as_ref().is_some_and(|held| held.passed == passed);
+                if same && waited >= SETTLED_AFTER_MS {
+                    save_held(cx, id, None).await?;
+                    return Ok(true);
+                }
+                (HeldState::Running, vec![], None)
+            } else if rule.without_tests && waited >= NONE_AFTER_MS {
                 save_held(cx, id, None).await?;
                 return Ok(true);
             } else if waited < NONE_AFTER_MS {
@@ -83,8 +107,11 @@ pub async fn may_deploy(
         }
     };
 
-    let until = since + LOOKS_MS;
-    let goes_on = now < until;
+    let next = now + wait_ms(waited);
+    // The last look can be the first good one.
+    let is_first_good = passed.is_some() && before.as_ref().map(|held| held.passed) != Some(passed);
+    let until = if is_first_good { next.max(since + LOOKS_MS) } else { since + LOOKS_MS };
+    let goes_on = is_first_good || now < until;
     let message = match (&push.commit, &push.message) {
         (Some(pushed), Some(message)) if *pushed == commit.id => Some(message.clone()),
         _ => before.and_then(|held| held.message),
@@ -97,16 +124,23 @@ pub async fn may_deploy(
         tests,
         problem,
         until: goes_on.then_some(until),
+        after,
+        passed,
     };
     save_held(cx, id, Some(&held)).await?;
     if goes_on {
         // A newer push that waits already goes first. See `enqueue`.
         let again = PushJob { tries: push.tries.max(1), ..push.clone() };
         let tx = cx.db.begin_write().await?;
-        enqueue(&tx, &found.service.server_id, &again, now + wait_ms(waited)).await?;
+        enqueue(&tx, &found.service.server_id, &again, next).await?;
         tx.commit().await?;
     }
     Ok(false)
+}
+
+async fn within<T>(limit: Duration, work: impl Future<Output = Result<T>>) -> Result<T> {
+    let late = |_| Err(Error::conflict("The Git host took too long to answer."));
+    tokio::time::timeout(limit, work).await.unwrap_or_else(late)
 }
 
 async fn tests(
@@ -121,4 +155,17 @@ async fn tests(
         ));
     };
     host(engine, &found.place.project.team_id, connection).await?.tests(repo, commit).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_host_that_never_answers_is_an_error() {
+        let never = std::future::pending::<Result<()>>();
+        let error = within(Duration::from_millis(10), never).await.unwrap_err();
+        assert!(error.public_message().contains("took too long"), "{error}");
+        assert_eq!(within(LONGEST_LOOK, async { Ok(1) }).await.unwrap(), 1);
+    }
 }

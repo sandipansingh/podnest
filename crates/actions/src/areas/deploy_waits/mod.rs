@@ -8,7 +8,9 @@ use podnest_db::{
     WriteTx,
     entities::{deploys, settings},
     kinds::SourceKind,
-    sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter},
+    sea_orm::{
+        ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
+    },
     values::Json,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -50,6 +52,11 @@ pub struct Held {
     pub problem: Option<String>,
     /// Podnest looks again until then. Empty if it stopped.
     pub until: Option<i64>,
+    /// The number of the app's newest deploy when the wait began. A commit can have older ones, such
+    /// as after a forced push.
+    pub after: i64,
+    /// How many tests there were if all of them passed. See `may_deploy` in `engine`.
+    pub passed: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,9 +88,20 @@ pub async fn held(db: &impl ConnectionTrait, service_id: &str) -> Result<Option<
     let deployed = deploys::Entity::find()
         .filter(deploys::Column::ServiceId.eq(service_id))
         .filter(deploys::Column::CommitSha.eq(&held.commit))
+        .filter(deploys::Column::Number.gt(held.after))
         .one(db)
         .await?;
     Ok(deployed.is_none().then_some(held))
+}
+
+/// The number of the newest deploy of a service, or 0.
+pub async fn newest_number(db: &impl ConnectionTrait, service_id: &str) -> Result<i64> {
+    let newest = deploys::Entity::find()
+        .filter(deploys::Column::ServiceId.eq(service_id))
+        .order_by_desc(deploys::Column::Number)
+        .one(db)
+        .await?;
+    Ok(newest.map_or(0, |deploy| deploy.number))
 }
 
 /// Only for `engine`, which sees it. Nobody changes this, so it is not an action.

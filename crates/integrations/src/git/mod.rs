@@ -238,6 +238,8 @@ pub enum TestState {
     Running,
     Passed,
     Failed,
+    /// It ended without looking at the commit.
+    Skipped,
 }
 
 /// The start of the name under which Podnest shows its deploys next to a commit.

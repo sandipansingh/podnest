@@ -37,6 +37,12 @@ async fn minutes(shop: &Shop<'_>, minutes: u64) {
     }
 }
 
+async fn looks_no_more(shop: &Shop<'_>) {
+    let jobs = jobs::Entity::find().filter(jobs::Column::State.eq(JobState::Waiting));
+    let jobs = jobs.all(shop.world.cx.db.read()).await.unwrap();
+    assert!(jobs.iter().all(|job| job.payload.0["handler"] != "git.push"), "{jobs:?}");
+}
+
 fn names(held: &Held) -> Vec<&str> {
     held.tests.iter().map(|test| &*test.name).collect()
 }
@@ -59,7 +65,7 @@ fn a_push_goes_live_after_its_tests_passed() {
         shop.shows("/", "one").await;
 
         shop.host.tests.say(&two, &[("style", "success"), ("unit", "success")]);
-        minutes(&shop, 1).await;
+        minutes(&shop, 2).await;
         shop.shows("/", "two").await;
         let all = shop.deploys().await;
         assert_eq!((all.len(), all[1].trigger), (2, DeployTrigger::Push));
@@ -88,7 +94,7 @@ fn a_failed_test_stops_the_deploy_until_it_passes() {
         minutes(&shop, 1).await;
         assert_eq!(held_of(&shop).await.unwrap().state, HeldState::Running);
         shop.host.tests.say(&two, &[("style", "success"), ("unit", "success")]);
-        minutes(&shop, 1).await;
+        minutes(&shop, 2).await;
         shop.shows("/", "two").await;
     });
 }
@@ -110,7 +116,7 @@ fn a_newer_push_takes_the_place_of_the_one_that_waits() {
         assert_eq!(held_of(&shop).await.unwrap().commit, three);
         assert_eq!(shop.deploys().await.len(), 1);
         shop.host.tests.say(&three, &[("unit", "success")]);
-        minutes(&shop, 1).await;
+        minutes(&shop, 2).await;
         shop.shows("/", "three").await;
         assert_eq!(shop.deploys().await.len(), 2);
     });
@@ -148,9 +154,7 @@ fn it_stops_looking_at_tests_that_never_end_and_a_person_can_still_deploy() {
         assert!(held_of(&shop).await.unwrap().until.is_some());
         minutes(&shop, 125).await;
         assert_eq!(held_of(&shop).await.unwrap().until, None);
-        let jobs = jobs::Entity::find().filter(jobs::Column::State.eq(JobState::Waiting));
-        let jobs = jobs.all(world.cx.db.read()).await.unwrap();
-        assert!(jobs.iter().all(|job| job.payload.0["handler"] != "git.push"), "{jobs:?}");
+        looks_no_more(&shop).await;
         assert_eq!(shop.deploys().await.len(), 1);
 
         shop.app.deploy_commit(&two).await;
@@ -221,8 +225,79 @@ fn a_commit_that_is_not_to_be_deployed_does_not_end_the_wait_of_the_one_before()
         minutes(&shop, 2).await;
         assert_eq!(held_of(&shop).await.unwrap().commit, two);
         shop.host.tests.say(&two, &[("unit", "success")]);
-        minutes(&shop, 1).await;
+        minutes(&shop, 2).await;
         shop.shows("/", "two").await;
         assert_eq!(shop.deploys().await[1].commit_sha, Some(two));
+    });
+}
+
+/// A small service can say "passed" before GitHub shows the real tests, and a workflow can start
+/// after another one ended.
+#[test]
+fn tests_that_appear_late_still_count() {
+    run(async {
+        let world = World::new().await;
+        let shop = waiting(&world, false).await;
+        let two = shop.app.push_text("two");
+        shop.host.tests.say(&two, &[("bot", "success")]);
+        shop.pushed(&two).await;
+        assert_eq!(held_of(&shop).await.unwrap().state, HeldState::Running);
+        shop.host.tests.say(&two, &[("bot", "success"), ("unit", "")]);
+        minutes(&shop, 3).await;
+        shop.host.tests.say(&two, &[("bot", "success"), ("unit", "success")]);
+        minutes(&shop, 1).await;
+        let late = [("bot", "success"), ("unit", "success"), ("browser", "failure")];
+        shop.host.tests.say(&two, &late);
+        minutes(&shop, 5).await;
+        assert_eq!(names(&held_of(&shop).await.unwrap()), ["browser"]);
+        assert_eq!(shop.deploys().await.len(), 1);
+    });
+}
+
+#[test]
+fn a_skipped_test_is_no_test() {
+    run(async {
+        let world = World::new().await;
+        let shop = waiting(&world, false).await;
+        let two = shop.app.push_text("two");
+        shop.host.tests.say(&two, &[("unit", "skipped"), ("bot", "neutral")]);
+        shop.pushed(&two).await;
+        minutes(&shop, 5).await;
+        assert_eq!(held_of(&shop).await.unwrap().state, HeldState::NoTests);
+        assert_eq!(shop.deploys().await.len(), 1);
+        shop.host.tests.say(&two, &[("unit", "skipped"), ("bot", "success")]);
+        minutes(&shop, 2).await;
+        shop.shows("/", "two").await;
+    });
+}
+
+#[test]
+fn a_commit_that_was_live_before_waits_like_any_other() {
+    run(async {
+        let world = World::new().await;
+        let shop = waiting(&world, false).await;
+        let one = git(&shop.app.folder, &["rev-parse", "HEAD"]);
+        let two = shop.app.push_text("two");
+        shop.host.tests.say(&two, &[("unit", "success")]);
+        shop.pushed(&two).await;
+        minutes(&shop, 2).await;
+        shop.shows("/", "two").await;
+
+        git(&shop.app.folder, &["reset", "-q", "--hard", &one]);
+        shop.host.tests.say(&one, &[("unit", "failure")]);
+        shop.pushed(&one).await;
+        let waits = held_of(&shop).await.unwrap();
+        assert_eq!((&waits.commit, waits.state), (&one, HeldState::Failed));
+        minutes(&shop, 125).await;
+        assert_eq!(held_of(&shop).await.unwrap().until, None);
+        looks_no_more(&shop).await;
+        assert_eq!(shop.deploys().await.len(), 2);
+
+        // GitHub sends the message once more. Then one good look is not the last one.
+        shop.host.tests.say(&one, &[("unit", "success")]);
+        shop.pushed(&one).await;
+        minutes(&shop, 2).await;
+        shop.shows("/", "one").await;
+        assert_eq!(held_of(&shop).await, None);
     });
 }
