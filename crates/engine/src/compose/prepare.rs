@@ -135,7 +135,7 @@ pub(super) async fn prepare(
 
 /// The name of the image of one service in one version. Nothing else uses it, so a later download
 /// cannot change it, and it is removed with its version.
-pub(super) fn own_image(service_id: &str, deploy_id: &str, name: &str) -> String {
+pub(crate) fn own_image(service_id: &str, deploy_id: &str, name: &str) -> String {
     format!("podnest-app/{service_id}:{deploy_id}-{name}")
 }
 
@@ -155,7 +155,7 @@ async fn images(
         let Some(build) = &service.build else {
             let image = service.image.as_deref().unwrap_or_default();
             log.say(&format!("Downloading {image}")).await;
-            until(stop, host.take_image(image, &own)).await?;
+            until(stop, source::take_image(engine, found, &*host, image, &own)).await?;
             ids.extend(host.image_id(&own).await?.map(|id| (name.clone(), id)));
             continue;
         };
