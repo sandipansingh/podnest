@@ -15,7 +15,7 @@ use podnest_db::{
 const TOKEN: &str = "eyJhIjoiYWNjb3VudCIsInQiOiJ0dW5uZWwiLCJzIjoiYzJWamNtVjAifQ==";
 
 fn on(login: Login) -> SwitchTunnelOn {
-    SwitchTunnelOn { server_id: LOCAL_SERVER.into(), login }
+    SwitchTunnelOn::new(LOCAL_SERVER, login)
 }
 
 fn off() -> SwitchTunnelOff {
@@ -78,6 +78,24 @@ async fn each_switch_can_be_undone() {
 }
 
 #[tokio::test]
+async fn undo_does_not_put_an_old_token_over_a_newer_one() {
+    both(|db| async move {
+        let (cx, team) = Team::new(db).await;
+        run(&cx, &team.owner, on(account("one"))).await.unwrap();
+        let second = event(run(&cx, &team.owner, on(account("two"))).await.unwrap());
+        let third = event(run(&cx, &team.owner, on(account("three"))).await.unwrap());
+        let error = undo(&cx, &team.owner, &second).await.unwrap_err();
+        assert_eq!(error.code(), "conflict");
+        assert_eq!(wanted(&cx).await.unwrap(), "three");
+        // From the newest to the oldest, all of them can go.
+        undo(&cx, &team.owner, &third).await.unwrap();
+        undo(&cx, &team.owner, &second).await.unwrap();
+        assert_eq!(wanted(&cx).await.unwrap(), "one");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn only_the_owner_of_the_install_may_switch_it() {
     both(|db| async move {
         let (cx, team) = Team::new(db).await;
@@ -104,7 +122,7 @@ async fn wrong_input_is_refused() {
             assert_eq!(error.code(), "invalid");
             assert!(!format!("{error:?}").contains("hunter2"));
         }
-        let elsewhere = SwitchTunnelOn { server_id: "srv_none".into(), login: account("x") };
+        let elsewhere = SwitchTunnelOn::new("srv_none", account("x"));
         assert_eq!(run(&cx, &team.owner, elsewhere).await.unwrap_err().code(), "not_found");
         assert_eq!(wanted(&cx).await, None);
     })
