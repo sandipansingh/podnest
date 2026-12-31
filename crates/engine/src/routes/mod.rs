@@ -42,6 +42,9 @@ pub enum SiteTarget {
         port: u16,
     },
     Dashboard,
+    /// The single deploys, each at its own name below a `*`. `web` tells for each request which
+    /// one it is, so that a new deploy changes nothing here.
+    Deploys,
     /// Another host. The path and query are kept.
     Redirect(String),
     Page(StaticPage),

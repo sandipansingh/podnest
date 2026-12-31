@@ -24,6 +24,8 @@ use crate::{Engine, work::Handler};
 
 /// The time an old version gets to finish its open requests.
 pub(crate) const GRACE_MS: i64 = 30_000;
+/// The name of the job's handler.
+pub(super) const SLEEP: &str = "sleep";
 pub(super) const STOP: Duration = Duration::from_secs(10);
 /// Besides the live one.
 const IMAGES_KEPT: usize = 10;
@@ -31,7 +33,7 @@ const IMAGES_KEPT: usize = 10;
 inventory::submit! {
     Handler {
         kind: JobKind::Switch,
-        name: "sleep",
+        name: SLEEP,
         run: |engine, job, _| Box::pin(async move { sleep(&engine, deploy_id(&job)?).await }),
     }
 }
@@ -47,7 +49,7 @@ pub async fn sleep_later(
 ) -> Result<()> {
     let job = NewJob {
         kind: JobKind::Switch,
-        payload: json!({ "handler": "sleep", "deploy_id": deploy_id }),
+        payload: json!({ "handler": SLEEP, "deploy_id": deploy_id }),
         server_id: service.server_id.clone(),
         group_key: Some(switch_group(&service.id)),
         run_at_ms: engine.cx.clock.now_ms() + after_ms,
