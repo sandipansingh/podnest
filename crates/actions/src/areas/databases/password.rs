@@ -1,3 +1,4 @@
+use podnest_core::SecretBox;
 use sha2::{Digest, Sha256};
 use url::Url;
 
@@ -27,7 +28,7 @@ pub fn check(password: &Secret) -> Result<()> {
 /// Every way in which the passwords of a database can stand in its log: as they are, in SQL, as their
 /// hash, and as the token that some kinds make from it.
 pub fn in_logs(
-    cx: &Cx,
+    secrets: &SecretBox,
     service: &services::Model,
     database: &databases::Model,
 ) -> Result<Vec<Secret>> {
@@ -36,7 +37,7 @@ pub fn in_logs(
     let mut all = Vec::new();
     for sealed in [&database.password_sealed, &database.next_password_sealed].into_iter().flatten()
     {
-        let password = String::from_utf8(cx.secrets.open(sealed.as_str(), &place)?).internal()?;
+        let password = String::from_utf8(secrets.open(sealed.as_str(), &place)?).internal()?;
         let escaped = password.replace('\\', r"\\").replace('\'', r"\'");
         let hash = Sha256::digest(&password);
         all.extend([

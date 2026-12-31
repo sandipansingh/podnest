@@ -99,7 +99,7 @@ pub async fn hidden_of_service(cx: &Cx, id: &str) -> Result<Hidden> {
     let row = rows::Entity::find().filter(rows::Column::ServiceId.eq(id)).one(db).await?;
     let found = Found::find(db, id).await?;
     if let Some(row) = row {
-        return Ok(Hidden::new(databases::in_logs(cx, &found.service, &row)?));
+        return Ok(Hidden::new(databases::in_logs(&cx.secrets, &found.service, &row)?));
     }
     let mut values = Vec::new();
     for (scope_type, scope_id) in scopes(&found) {
