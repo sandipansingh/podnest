@@ -31,7 +31,11 @@ export function editOf(app: Service, form: Form): EditService | undefined {
   const source = app.source && sourceOf(app.source, form)
   if (source && !same(source, app.source)) edit.source = source
   const old = app.settings as Partial<AppSettings>
-  const saved: Record<string, unknown> = { ...old, base_images: inOrder(old.base_images ?? []) }
+  const saved: Record<string, unknown> = {
+    copies: 1,
+    ...old,
+    base_images: inOrder(old.base_images ?? []),
+  }
   const changed = Object.entries(settingsOf(form)).filter(([name, value]) => {
     // A switch that is off is not in the form, and off is the default.
     return !same(value, saved[name] || null)
@@ -51,6 +55,7 @@ export function settingsOf(form: Form) {
   const base_images = baseImagesOf(form)
   return {
     ...(base_images && { base_images }),
+    ...(form.copies && { copies: Number(form.copies) }),
     build: buildOf(form.method ?? 'auto', form.build ?? ''),
     build_on: placeOf(form.build_on),
     patch: form.patch || null,
@@ -64,7 +69,7 @@ export function settingsOf(form: Form) {
     undo_on_errors: form.undo_on_errors ? true : null,
     // People think in cores, the API in thousandths of one.
     cpu_milli: cores === null ? null : Math.round(cores * 1000),
-  } satisfies { [name in keyof Omit<AppSettings, 'base_images' | 'docker'>]: unknown }
+  } satisfies { [name in Exclude<keyof AppSettings, 'base_images' | 'copies' | 'docker'>]: unknown }
 }
 
 const placeOf = (text?: string): BuildPlace =>

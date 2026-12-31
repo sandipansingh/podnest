@@ -11,7 +11,10 @@ import { Tile } from '../../ui/Tile'
 import { useTeams } from '../connections/data'
 import { ago } from '../deploys/words'
 import { useServices } from '../projects/data'
-import { Chart } from './Chart'
+import { Chart, Span } from '../usage/Chart'
+import { useServerHistory } from '../usage/data'
+import { Measuring, Pick, PickTime } from '../usage/parts'
+import type { Hours } from '../usage/usage'
 import { useUsage } from './data'
 import { orderWord, priceOf } from './order'
 import { Box, Details } from './parts'
@@ -55,7 +58,7 @@ function Summary({ server }: { server: ServerDetails }) {
   const now = useNow()
   const team = useTeams().find(({ id }) => id === server.team_id)
   const can = useCan()
-  const newest = useUsage(server.id, 100, mayMeasure(can, server)).data?.items[0]
+  const newest = useUsage(server.id, 1, mayMeasure(can, server)).data?.items[0]
   const size = newest && sizeOf(newest)
   const { rented, last_seen_at: seen, builds_at_once: builds } = server
   return (
@@ -99,13 +102,13 @@ function Summary({ server }: { server: ServerDetails }) {
 }
 
 function Usage({ server }: { server: ServerDetails }) {
-  const usage = useUsage(server.id, 100)
+  const usage = useUsage(server.id, 1)
   const now = useNow()
   return (
     <Load query={usage}>
       {({ items }) => {
         const [newest] = items
-        if (!newest) return <NotMeasured />
+        if (!newest) return <NotMeasured server={server} />
         const live = isFresh(newest, now)
         return (
           <>
@@ -118,7 +121,7 @@ function Usage({ server }: { server: ServerDetails }) {
               </Box>
               <Disk sample={newest} />
             </div>
-            <History samples={items} />
+            <History server={server} />
           </>
         )
       }}
@@ -126,17 +129,10 @@ function Usage({ server }: { server: ServerDetails }) {
   )
 }
 
-const NotMeasured = () => (
-  <Box title="Usage" icon={Activity}>
-    <p className="text-muted">
-      Nothing was measured yet. This only happens while{' '}
-      <Link to="/servers/alerts" className="text-text underline">
-        site checks and usage
-      </Link>{' '}
-      are switched on.
-    </p>
-  </Box>
-)
+function NotMeasured({ server }: { server: ServerDetails }) {
+  const history = useServerHistory(server.id, 1)
+  return <Load query={history}>{({ on }) => <Measuring on={on} some={false} />}</Load>
+}
 
 /** Three quarters of a circle that fill up. */
 function Ring({ sample, kind, live }: { sample: ServerUsage; kind: Kind; live: boolean }) {
@@ -215,30 +211,33 @@ function Disk({ sample }: { sample: ServerUsage }) {
   )
 }
 
-function History({ samples }: { samples: ServerUsage[] }) {
+const SHOWN = (['cpu', 'memory', 'disk'] as const).map((id) => ({ id, title: KINDS[id].title }))
+
+function History({ server }: { server: ServerDetails }) {
   const [kind, setKind] = useState<Kind>('cpu')
+  const [hours, setHours] = useState<Hours>(1)
+  const history = useServerHistory(server.id, hours)
   return (
     <Box
       title="History"
       icon={ChartLine}
-      actions={
-        <fieldset className="flex gap-1">
-          <legend className="sr-only">What the chart shows</legend>
-          {(['cpu', 'memory', 'disk'] as const).map((one) => (
-            <button
-              key={one}
-              type="button"
-              aria-pressed={one === kind}
-              className={`h-8 cursor-pointer rounded-md border px-3 font-medium transition-colors ${one === kind ? 'border-line-strong bg-selected' : 'border-transparent text-muted hover:text-text'}`}
-              onClick={() => setKind(one)}
-            >
-              {KINDS[one].title}
-            </button>
-          ))}
-        </fieldset>
-      }
+      actions={<Pick label="What the chart shows" choices={SHOWN} chosen={kind} choose={setKind} />}
     >
-      <Chart samples={samples} kind={kind} />
+      <div className="flex flex-col gap-5">
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+          <PickTime hours={hours} choose={setHours} />
+          {history.data && history.data.items.length > 0 && <Span history={history.data} />}
+        </div>
+        <Load query={history}>
+          {(found) =>
+            found.items.length > 0 ? (
+              <Chart history={found} kind={kind} />
+            ) : (
+              <p className="min-h-58 text-muted">Nothing was measured in this time.</p>
+            )
+          }
+        </Load>
+      </div>
     </Box>
   )
 }

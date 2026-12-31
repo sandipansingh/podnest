@@ -29,6 +29,7 @@ use crate::{
         backups::refuse_while_going_back,
         deploys::switch_group,
         moves::is_moving,
+        ports,
         servers::{ONLINE, check_place},
         services::Found,
         teams::limits,
@@ -276,6 +277,29 @@ async fn check(tx: &WriteTx, service: &services::Model, copies: usize) -> Result
         ));
     }
     Ok(())
+}
+
+/// Fails if an app cannot have several copies on the same server.
+pub(super) async fn refuse_several(tx: &WriteTx, service_id: &str) -> Result<()> {
+    if has_volumes(&**tx, service_id).await? {
+        return Err(Error::conflict(
+            "This app keeps data in a volume, so it can only have one copy. Most programs damage \
+             their files if several copies write to them. Move the data to a database or to S3 \
+             storage first.",
+        ));
+    }
+    if !ports::of(&**tx, service_id).await?.is_empty() {
+        return Err(Error::conflict(
+            "This app has ports of the server, so it can only have one copy. Only one program can \
+             have a port. Remove the ports first.",
+        ));
+    }
+    Ok(())
+}
+
+/// Whether only one copy of an app may run on a server, whatever its settings say.
+pub async fn is_single(db: &impl ConnectionTrait, service_id: &str) -> Result<bool> {
+    Ok(has_volumes(db, service_id).await? || !ports::of(db, service_id).await?.is_empty())
 }
 
 /// Those in the bin do not count. They cannot come back while the app has copies.

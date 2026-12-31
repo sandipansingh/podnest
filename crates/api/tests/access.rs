@@ -84,7 +84,7 @@ struct Route {
 impl Route {
     /// Everyone may change their own account, and no role gives more than that.
     fn is_own_account(&self) -> bool {
-        self.path.starts_with("/me/")
+        self.path.starts_with("/me/") || self.path == "/me" && self.method != "GET"
     }
 
     /// Everyone may also make some things for themselves, such as an API key that can do no more

@@ -47,6 +47,17 @@ async function openPreviews(page: Page, { url }: Podnest) {
       branch: 'main',
     },
   })
+  const database = await post('/services', {
+    environment_id: environments.items[0].id,
+    kind: 'database',
+    name: 'Shop db',
+    database: { engine: 'postgres' },
+  })
+  expect(database.id).toBeTruthy()
+  await post(`/services/${app.id}/env-vars`, {
+    name: 'PGHOST',
+    value: 'shop-db',
+  })
   await page.goto(`${url}/projects/${project.id}/apps/${app.id}`)
   await page.getByRole('link', { name: 'Previews' }).click()
   await expect(page.getByRole('heading', { name: 'Previews of pull requests' })).toBeVisible()
@@ -233,4 +244,35 @@ test('branches get previews by their names, up to a limit', async ({ page, podne
     await page.setViewportSize({ width: 1440, height: 1100 })
     await page.screenshot({ path: process.env.SHOT, fullPage: true })
   }
+})
+
+test('a preview waits for its copy of the database', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  const git = await openPreviews(page, podnest)
+  await expect(page.getByText('previews get the env vars of this app')).toBeVisible()
+  await page.getByRole('button', { name: 'Use a copy with hidden data' }).click()
+  await page.getByLabel('Columns that stay').fill('status')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('Write each column as table.column')).toBeVisible()
+  await page.getByLabel('Columns that stay').fill('orders.status')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('each new preview gets its own copy of')).toBeVisible()
+  await expect(page.getByText('orders.status')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Switch previews on' }).click()
+  const question = page.getByRole('dialog', {
+    name: 'Give pull requests of Web a preview?',
+  })
+  await expect(question).not.toContainText('live data')
+  await question.getByRole('button', { name: 'Switch on' }).click()
+  await pull(page, podnest, git, { number: 7, commit: ONE })
+  const row = page.getByRole('listitem').filter({ hasText: '#7 Make it blue' })
+  await expect(row).toContainText('Copying data', SOON)
+  if (process.env.SCREEN) await page.screenshot({ path: process.env.SCREEN, fullPage: true })
+
+  await page.getByRole('button', { name: 'Use the real database' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Use the real database' }).click()
+  await expect(page.getByText('previews get the env vars of this app')).toBeVisible()
+  // The open one keeps its copy.
+  await expect(row).toContainText('Copying data')
 })

@@ -1,6 +1,7 @@
 //! Podnest itself: is it well, which version is it, and updates.
 
 mod doctor;
+mod domains;
 mod fix;
 
 use std::path::Path;
@@ -10,7 +11,7 @@ use podnest_actions::{
     Ref,
     areas::{
         doctor::FixProblem,
-        system::{self, UpdatePodnest},
+        system::{self, ChangeOwnDomains, UpdatePodnest},
     },
 };
 use podnest_db::sea_orm::ConnectionTrait;
@@ -30,6 +31,9 @@ pub fn routes() -> Routes {
         .read(routes!(health))
         .read(routes!(version))
         .change::<UpdatePodnest>(routes!(update))
+        .read(routes!(domains::read))
+        .read(routes!(domains::check))
+        .change::<ChangeOwnDomains>(routes!(domains::change))
         .read(routes!(doctor))
         .change::<FixProblem>(routes!(fix::fix))
 }
@@ -65,19 +69,20 @@ pub struct UpdateStatus {
 }
 
 impl UpdateStatus {
-    /// From the two files that engine and the server exchange next to engine's socket.
-    fn read(folder: &Path) -> Option<Self> {
-        let request = folder.join("update-request").metadata();
+    /// From the two files that engine and the server exchange next to engine's socket, such as
+    /// `update-request` and `update-status.json`. `what` is what starts, in plain words.
+    fn read(folder: &Path, name: &str, what: &str) -> Option<Self> {
+        let request = folder.join(format!("{name}-request")).metadata();
         if let Ok(request) = request {
             let at = request.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
             return Some(Self {
                 state: "waiting".to_owned(),
                 tried: String::new(),
-                message: "The server starts the update in a moment.".to_owned(),
+                message: format!("The server starts the {what} in a moment."),
                 at: at.as_millis() as i64,
             });
         }
-        let text = std::fs::read(folder.join("update-status.json")).ok()?;
+        let text = std::fs::read(folder.join(format!("{name}-status.json"))).ok()?;
         let status: Self = serde_json::from_slice(&text).ok()?;
         // The server's scripts count in seconds.
         Some(Self { at: status.at * 1000, ..status })
@@ -100,7 +105,11 @@ async fn version(State(state): State<AppState>, _: Caller) -> Answer<Version> {
     Ok(Json(Version {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         engine: engine.health().await,
-        update: state.config.engine_socket.parent().and_then(UpdateStatus::read),
+        update: state
+            .config
+            .engine_socket
+            .parent()
+            .and_then(|folder| UpdateStatus::read(folder, "update", "update")),
     }))
 }
 

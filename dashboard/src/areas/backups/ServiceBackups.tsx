@@ -1,3 +1,4 @@
+import { Upload } from 'lucide-react'
 import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
@@ -5,7 +6,8 @@ import { Button, Load } from '../../ui'
 import type { Service } from '../../api/schema'
 import type { Database } from '../databases/data'
 import { Copies } from './Copies'
-import { mayPlan, type Source, useBackups, usePlans, useSources, useStores } from './data'
+import { LoadFile } from './LoadFile'
+import { mayLoad, mayPlan, type Source, useBackups, usePlans, useSources, useStores } from './data'
 import { BackUpButton, BackUpNow, NextBar } from './parts'
 import { PlanForm } from './PlanForm'
 import { nextPlan } from './words'
@@ -39,7 +41,7 @@ function ServiceBackups(props: { id: string; empty: string; nothing?: boolean | 
   const stores = useStores()
   const sources = useSources()
   const can = useCan()
-  const [open, setOpen] = useState<'now' | 'plan'>()
+  const [open, setOpen] = useState<'now' | 'plan' | 'file'>()
   const own = plans.data?.filter(({ service_id }) => service_id === id) ?? []
   const plan = nextPlan(own) ?? own[0]
   const source: Source | undefined = sources.data?.get(id)
@@ -52,6 +54,12 @@ function ServiceBackups(props: { id: string; empty: string; nothing?: boolean | 
           {ready && mayPlan(can, plan ? 'update' : 'create', source) && (
             <Button look="plain" onClick={() => setOpen('plan')}>
               {plan ? 'Edit plan' : 'Make a plan'}
+            </Button>
+          )}
+          {ready && mayLoad(can, source) && (
+            <Button look="plain" onClick={() => setOpen('file')}>
+              <Upload size={16} />
+              Load a file
             </Button>
           )}
           {ready && !nothing && mayPlan(can, 'create', source) && (
@@ -73,6 +81,7 @@ function ServiceBackups(props: { id: string; empty: string; nothing?: boolean | 
       {ready && open === 'now' && (
         <BackUpNow only={source} sources={[]} stores={stores.data} close={close} />
       )}
+      {ready && open === 'file' && <LoadFile source={source} stores={stores.data} close={close} />}
       {ready && open === 'plan' && sources.data && (
         <PlanForm
           {...(plan ? { plan } : { only: source })}

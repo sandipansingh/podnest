@@ -5,6 +5,7 @@ import { Load, Screen } from '../../ui'
 import { Face, List, Section } from '../teams/parts'
 import { AskAgain } from './again'
 import { LinkedAccounts } from './LinkedAccounts'
+import { Email, Name } from './NameAndEmail'
 import { Passkeys } from './Passkeys'
 import { Password } from './Password'
 import { Sessions } from './Sessions'
@@ -28,6 +29,12 @@ function Parts({ me }: { me: Me }) {
   return (
     <AskAgain me={me}>
       {codes && <RecoveryCodes codes={codes} close={() => setCodes(undefined)} />}
+      <Section title="You">
+        <List>
+          <Name me={me} />
+          <Email me={me} />
+        </List>
+      </Section>
       <Section title="How you sign in">
         <List>
           <Password me={me} />
