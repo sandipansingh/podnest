@@ -5,7 +5,8 @@ import Site from '../layouts/Site.astro';
 import Head from '../components/site/Head.astro';
 import Icon from '../components/site/Icon.astro';
 import Mark from '../components/site/Mark.astro';
-import { BETA, RELEASED, REPO, SERVICES } from '../data/site';
+import { BETA, RELEASED, REPO } from '../data/site';
+import { services as tested } from '../data/services';
 import project from '../assets/shots/project.webp';
 import app from '../assets/shots/app.webp';
 import deploy from '../assets/shots/deploy.webp';
@@ -14,6 +15,7 @@ import domains from '../assets/shots/domains.webp';
 import database from '../assets/shots/database.webp';
 import server from '../assets/shots/server.webp';
 
+const SERVICES = tested.length;
 const command = RELEASED ? 'curl -fsSL https://podnest.dev/install.sh | sh' : `git clone ${REPO}`;
 
 const stack = [
@@ -166,6 +168,7 @@ const around = ['siNodedotjs', 'siPython', 'siGo', 'siRust', 'siPhp', 'siDocker'
           <div><dt>Previews</dt><dd>An own address for a pull request.</dd></div>
           <div><dt>Before going live</dt><dd>Run a migration first, stop if it fails.</dd></div>
         </dl>
+        <a class="more" href="/features/deploys/" data-in>More about deploys<Icon name="arrow-right" /></a>
         <div class="chips" data-in><span>Works with</span>{[['siGithub', 'GitHub'], ['siGitlab', 'GitLab'], ['siBitbucket', 'Bitbucket'], ['siGitea', 'Gitea'], ['siForgejo', 'Forgejo']].map(([of, name]) => <b><Mark of={of} size={14} />{name}</b>)}</div>
       </div>
       <div class="glow" style="--a: var(--tone-blue)" data-in>
@@ -275,6 +278,7 @@ const around = ['siNodedotjs', 'siPython', 'siGo', 'siRust', 'siPhp', 'siDocker'
           <div><dt>Plain Compose</dt><dd>Read what runs, and change it.</dd></div>
           <div><dt>From the community</dt><dd>Based on the lists of Dokploy and Coolify, with credit.</dd></div>
         </dl>
+        <a class="more" href="/templates/" data-in>See all services<Icon name="arrow-right" /></a>
       </div>
       <div class="glow" style="--a: var(--tone-cyan)" data-in>
         <div class="panel shelf" data-shelf>
@@ -319,7 +323,7 @@ const around = ['siNodedotjs', 'siPython', 'siGo', 'siRust', 'siPhp', 'siDocker'
       <div class="head-row"><Head label="Platform" tone="white" title={['All of it,', 'without a price list.']}>One edition with everything in it. The features page says how far each part is.</Head>
         <div class="filter" role="group" aria-label="Show" data-filter><button type="button" aria-pressed="true" data-group="all">All</button>{Object.entries(groups).map(([name, tone]) => <button type="button" aria-pressed="false" data-group={name} style={`--a: var(--tone-${tone})`}><i></i>{name}</button>)}</div></div>
       <ul class="grid" data-in>{features.map(([group, name, about]) => <li data-group={group} style={`--a: var(--tone-${groups[group]})`}><p class="eyebrow">{group}</p><h3>{name}</h3><p>{about}</p></li>)}</ul>
-      <a class="more" href="/docs/features/">Every feature and its state<Icon name="arrow-right" /></a>
+      <a class="more" href="/features/">All features<Icon name="arrow-right" /></a>
     </div>
   </section>
 

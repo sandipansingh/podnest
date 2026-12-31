@@ -1,34 +1,50 @@
 import { REPO } from './site';
+import { features } from './features';
+import { compare } from './compare';
 
 type Link = { text: string; href: string; icon?: string; about?: string };
 
+const short: Record<string, string> = {
+  deploys: 'From a push to a live address', databases: 'Ten kinds, next to your apps', backups: 'Copies that are tested', domains: 'Certificates by themselves',
+  monitoring: 'Numbers, logs and alerts', access: 'Company login, roles, history', ai: 'A plan first, then your yes', servers: 'All of them in one place',
+};
+const parts: Link[] = features.map(({ slug, name, icon }) => ({ text: name, href: `/features/${slug}/`, icon, about: short[slug] }));
+
 export const menu: { text: string; href?: string; links?: Link[] }[] = [
+  { text: 'Features', links: parts },
+  { text: 'Templates', href: '/templates/' },
+  { text: 'Pricing', href: '/pricing/' },
+  { text: 'Docs', href: '/docs/' },
   {
-    text: 'Features',
+    text: 'Resources',
     links: [
-      { text: 'Build and deploy', href: '/#deploy', icon: 'rocket', about: 'From a push to a live address' },
-      { text: 'Go back', href: '/#rollback', icon: 'undo-2', about: 'An earlier version, without a new build' },
-      { text: 'AI with approval', href: '/#agents', icon: 'bot', about: 'A plan first, then your yes' },
-      { text: 'Data and backups', href: '/#data', icon: 'database', about: 'Databases, and copies that are tested' },
-      { text: 'One-click services', href: '/#services', icon: 'layout-grid', about: 'Open source apps, ready to run' },
-      { text: 'Security', href: '/#security', icon: 'shield-check', about: 'Company login, roles and history' },
+      { text: 'Compare', href: '/compare/', icon: 'scale', about: 'Podnest and the others' },
+      { text: 'Security', href: '/security/', icon: 'shield-check', about: 'How your server is protected' },
+      { text: 'Status', href: '/docs/status/', icon: 'signal', about: 'What works today' },
+      { text: 'Questions', href: '/#faq', icon: 'circle-question-mark', about: 'Short answers' },
     ],
   },
-  { text: 'Docs', href: '/docs/' },
-  { text: 'Status', href: '/docs/features/' },
-  { text: 'FAQ', href: '/#faq' },
 ];
 
 export const footer: { title: string; links: Link[] }[] = [
-  { title: 'Product', links: menu[0].links! },
+  { title: 'Features', links: parts },
+  {
+    title: 'Product',
+    links: [
+      { text: 'Templates', href: '/templates/' },
+      { text: 'Pricing', href: '/pricing/' },
+      { text: 'Security', href: '/security/' },
+      { text: 'Status', href: '/docs/status/' },
+    ],
+  },
+  { title: 'Compare', links: compare.map(({ slug, name }) => ({ text: `Podnest and ${name}`, href: `/compare/${slug}/` })) },
   {
     title: 'Docs',
     links: [
-      { text: 'Status', href: '/docs/status/' },
+      { text: 'Start here', href: '/docs/' },
       { text: 'All features', href: '/docs/features/' },
       { text: 'Requirements', href: '/docs/requirements/' },
       { text: 'How it works', href: '/docs/how-it-works/' },
-      { text: 'Security model', href: '/docs/security/' },
     ],
   },
   {
@@ -38,7 +54,7 @@ export const footer: { title: string; links: Link[] }[] = [
       { text: 'Contributing', href: '/docs/contributing/' },
       { text: 'License', href: `${REPO}/blob/main/LICENSE` },
       { text: 'Reused code', href: `${REPO}/blob/main/THIRD_PARTY.md` },
-      { text: 'Report a security problem', href: `${REPO}/blob/main/SECURITY.md` },
+      { text: 'Privacy', href: '/privacy/' },
     ],
   },
 ];

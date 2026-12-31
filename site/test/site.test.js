@@ -131,6 +131,13 @@ test('the home page has one title, its pictures have words, and its menu leads t
   const html = page('');
   assert.equal((html.match(/<h1\b/g) ?? []).length, 1);
   assert.equal(html.match(/<img\b(?![^>]*\salt="[^"]+")[^>]*>/g), null);
+  const links = [...html.matchAll(/<nav\b[\s\S]*?<\/nav>/g)].flatMap(([nav]) => [...nav.matchAll(/href="(\/[^"]*)"/g)].map((m) => m[1]));
+  assert.ok(links.length > 10);
+  for (const link of links) {
+    const [path, part] = link.split('#');
+    const target = readFileSync(join(dist, path, 'index.html'), 'utf8');
+    if (part) assert.ok(target.includes(`id="${part}"`), link);
+  }
 });
 
 test('the number of one-click services is the number that passed the test', () => {
@@ -146,5 +153,23 @@ test('every docs page is there as Markdown, and llms.txt lists it', () => {
     if (id !== 'docs' && !id.startsWith('docs/')) continue;
     assert.match(readFileSync(join(dist, `${id}.md`), 'utf8'), /^# /, id);
     assert.ok(list.includes(`(/${id}.md)`), id);
+  }
+});
+
+test('only services that passed the start test have a page, with their credit', () => {
+  const checks = join(root, '../templates/checks');
+  const pages = readdirSync(join(dist, 'templates'), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+  assert.ok(pages.length > 100);
+  for (const slug of pages) {
+    assert.equal(JSON.parse(readFileSync(join(checks, `${slug}.json`), 'utf8')).ok, true, slug);
+    assert.match(text(page(`templates/${slug}`)), /in the collection of (Dokploy|Coolify), under the (MIT|Apache 2\.0) license/, slug);
+  }
+});
+
+test('every page has one main title and a description', () => {
+  for (const file of htmlFiles()) {
+    const html = readFileSync(file, 'utf8');
+    assert.equal((html.match(/<h1\b/g) ?? []).length, 1, relative(dist, file));
+    if (!file.endsWith('404.html')) assert.match(html, /<meta name="description" content="[^"]+"/, relative(dist, file));
   }
 });
