@@ -519,6 +519,47 @@ async fn what_is_about_to_run_counts_in_the_limits() {
     .await;
 }
 
+/// An app that runs on several servers uses its memory on each of them.
+#[tokio::test]
+async fn every_copy_on_another_server_counts_in_the_limits() {
+    each(&[Way::App], async |shop, way| {
+        let id = made(shop.make(way, &shop.team.owner, shop.wish()).await).id;
+        // There is room for the two apps and one more.
+        shop.limit(None, Some(1600)).await;
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        servers::Entity::insert(servers::ActiveModel {
+            id: Set("srv_2".into()),
+            name: Set("second".into()),
+            kind: Set(ServerKind::Ssh),
+            roles: Set(Json(json!([]))),
+            builds_at_once: Set(1),
+            status: Set("ok".into()),
+            ..Default::default()
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        service_servers::Entity::insert(service_servers::ActiveModel {
+            id: Set(new_id("ssv")),
+            service_id: Set(id),
+            server_id: Set("srv_2".into()),
+            replicas: Set(1),
+        })
+        .exec_without_returning(&*tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let error = refused(shop.make(way, &shop.team.owner, shop.wish()).await);
+        assert_eq!(error.code(), "conflict", "{error}");
+
+        let tx = shop.cx.db.begin_write().await.unwrap();
+        service_servers::Entity::delete_many().exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        made(shop.make(way, &shop.team.owner, shop.wish()).await);
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn no_way_reaches_another_team() {
     each(&Way::ALL, async |shop, way| {

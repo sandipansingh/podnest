@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use podnest_core::{Error, Result, new_id};
 use podnest_db::{
     WriteTx,
-    entities::{deploys, environments, jobs, limits, projects, services, teams},
+    entities::{deploys, environments, jobs, limits, projects, service_servers, services, teams},
     kinds::{JobState, ScopeType},
     sea_orm::{
         ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait, IntoActiveModel,
@@ -362,6 +362,19 @@ async fn versions(
     Ok(found)
 }
 
+/// How many copies of each service run on other servers, besides the one on its own.
+async fn copies(tx: &WriteTx, services: &[services::Model]) -> Result<HashMap<String, i64>> {
+    let mut found = HashMap::new();
+    for some in services.chunks(500) {
+        let rows = service_servers::Entity::find()
+            .filter(service_servers::Column::ServiceId.is_in(some.iter().map(|one| &one.id)));
+        for row in rows.all(&**tx).await? {
+            *found.entry(row.service_id).or_default() += row.replicas;
+        }
+    }
+    Ok(found)
+}
+
 /// Without a processor limit, there is nothing larger.
 fn larger(one: (i64, Option<i64>), other: (i64, Option<i64>)) -> (i64, Option<i64>) {
     (one.0.max(other.0), one.1.zip(other.1).map(|(one, other)| one.max(other)))
@@ -394,11 +407,15 @@ async fn hold_all(
         // New settings only count from the next deploy on. A version keeps those it was started with,
         // also when they are changed while it is still built.
         let versions = versions(tx, &services).await?;
+        let copies = copies(tx, &services).await?;
         let amounts = services.iter().map(|service| {
             let version = version.filter(|version| version.service_id == service.id);
             let runs = versions.get(&service.id).into_iter().flatten();
             let runs = runs.chain(version.map(|version| &version.settings.0));
-            runs.map(amounts).fold(amounts(&service.settings.0), larger)
+            let (memory, cpu) = runs.map(amounts).fold(amounts(&service.settings.0), larger);
+            // Each copy may use as much as the first one.
+            let times = copies.get(&service.id).map_or(1, |copies| copies.saturating_add(1));
+            (memory.saturating_mul(times), cpu.map(|cpu| cpu.saturating_mul(times)))
         });
         if let Some(most) = limit.memory_mb {
             let used = amounts.clone().map(|(memory, _)| memory).fold(0, i64::saturating_add);
