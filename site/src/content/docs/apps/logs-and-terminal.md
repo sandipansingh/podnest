@@ -18,3 +18,5 @@ range, pause, and download. The build log of each version is under **Deploys**.
 - Closing a terminal ends what runs in it. Somebody can still leave a program running on purpose, so
   after you take a role away from a person you do not trust, restart the app.
 - File changes have no undo, and a file can be 5 MB at most.
+
+To run commands on the server itself, see [Server terminal](/docs/servers/terminal/).

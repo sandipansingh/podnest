@@ -54,8 +54,14 @@ environment use `project--service`.
 ## Deploys
 
 Each deploy is a version of the whole project. For a file from a connected Git repository, a push
-deploys it. **An update has a short downtime**, because changed containers stop before the new ones
-start. A container whose image did not change keeps running.
+deploys it. A container whose image did not change keeps running.
+
+**Most updates have a short downtime**, because changed containers stop before the new ones start. A
+web page with no volume, server folder or published port, whose project files did not change, is
+updated without one: the old and the new container run together for some seconds. To stop that, put
+`deploy: { update_config: { order: stop-first } }` on the service in your file. This is experimental.
+
+For images that need a login, see [Private images](/docs/apps/private-images/#for-a-compose-project).
 
 Changes to the settings or environment variables are used by the next deploy. You can go back to an
 earlier deploy that worked. The data in the volumes does not go back with it.
@@ -67,8 +73,6 @@ and its addresses no longer answer. You can restore it from the bin for a while.
 
 ## Not there yet
 
-- Private images from a registry.
-- Scheduled jobs for a Compose project.
 - Database backups for a database that runs inside the project. Its volumes can be backed up from
   version 0.1.5-preview.2, but for data that matters use a [Podnest database](/docs/databases/).
 - Switching a project between a pasted file and Git.
