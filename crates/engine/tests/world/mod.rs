@@ -141,6 +141,7 @@ impl World {
         let config = Config {
             data_dir: dir.path().join("podnest"),
             caddy_socket: dir.path().join("run/admin.sock"),
+            engine_socket: dir.path().join("engine.sock"),
             apps_domain: Some("apps.test".into()),
             tls_internal: true,
             ..Config::default()
@@ -193,16 +194,64 @@ impl World {
 
     /// Where Caddy listens on this computer, for its port 80 or 443.
     pub fn caddy_at(&self, port: u16) -> SocketAddr {
-        let there = docker(&["port", &format!("{}-caddy", self.id), &format!("{port}/tcp")]);
+        let there = docker(&["port", &self.caddy(), &format!("{port}/tcp")]);
         there.lines().next().unwrap().parse().unwrap()
     }
 
     /// As after a restart, with other places on other servers.
     pub fn restart_with(&mut self, places: Places) {
-        let places = (places, self.engine.outside.clone());
         // The old one is gone, and its checks with it.
         self.work.kill();
+        let places = (places, self.engine.outside.clone());
         (self.engine, self.work) = engine(&self.id, &self.cx, &self.config, &self.bench, places);
+    }
+
+    /// The name of Caddy's container.
+    pub fn caddy(&self) -> String {
+        format!("{}-caddy", self.id)
+    }
+
+    /// The name of BuildKit's container. All tests of a file share it.
+    pub fn buildkit(&self) -> &str {
+        &self.bench.0
+    }
+
+    /// Caddy starts over with the settings it had before any site.
+    pub async fn caddy_forgets(&self) {
+        let caddy = Caddy::new(self.config.caddy_socket.clone()).with_container(self.caddy());
+        let admin = json!({ "admin": { "listen": "unix//run/caddy/admin.sock" } });
+        caddy.load(&admin).await.unwrap();
+    }
+
+    /// Changes only the database, like a switch that was interrupted.
+    pub async fn set_live(&self, service: &str, deploy: &str) {
+        let tx = self.cx.db.begin_write().await.unwrap();
+        let row = services::ActiveModel {
+            id: Set(service.into()),
+            live_deploy_id: Set(Some(deploy.into())),
+            ..Default::default()
+        };
+        services::Entity::update(row).exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// The ID of a new service of the kind `database`, without a container.
+    pub async fn database(&self, name: &str) -> String {
+        let row = services::ActiveModel {
+            id: Set(new_id("svc")),
+            environment_id: Set(self.environment.clone()),
+            server_id: Set(LOCAL_SERVER.into()),
+            kind: Set(ServiceKind::Database),
+            name: Set(name.into()),
+            slug: Set(name.into()),
+            settings: Set(Json(json!({}))),
+            ..Default::default()
+        };
+        let id = row.id.clone().unwrap();
+        let tx = self.cx.db.begin_write().await.unwrap();
+        services::Entity::insert(row).exec_without_returning(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        id
     }
 
     pub async fn act<A: Action>(&self, action: A) -> A::Output {
@@ -317,8 +366,7 @@ impl World {
 
     /// A browser that knows where this site is, and the start of its address.
     pub fn browser(&self, host: &str) -> Result<(reqwest::Client, String), reqwest::Error> {
-        let port = docker(&["port", &self.caddy(), "443/tcp"]);
-        let address: std::net::SocketAddr = port.lines().next().unwrap().parse().unwrap();
+        let address = self.caddy_at(443);
         let client = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())

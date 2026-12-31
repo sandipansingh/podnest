@@ -67,8 +67,12 @@ impl Dns {
     }
 
     /// Whether the domain lets Let's Encrypt make a certificate. A name without a rule of its own
-    /// has the one of the name above it.
+    /// has the one of the name above it. Yes, if it takes too long to find out.
     pub async fn allows_lets_encrypt(&self, host: &str) -> bool {
+        timeout(ALL_TIMEOUT, self.finds_no_ban(host)).await.unwrap_or(true)
+    }
+
+    async fn finds_no_ban(&self, host: &str) -> bool {
         for name in above(host) {
             let Ok(rules) = self.find(name, RecordType::CAA).await else { return true };
             let issuers: Vec<String> = rules

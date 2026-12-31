@@ -234,8 +234,11 @@ impl<'a> Server<'a> {
         };
         let tls = engine.tls(id).await?;
         let certificates = match tls {
-            Tls::Public { .. } | Tls::Internal => Some(caddy.certificates().await?),
-            Tls::Tunnel { .. } | Tls::TunnelAway(_) | Tls::Off => None,
+            // A tunnel that is not ready yet changes nothing about them.
+            Tls::Public { .. } | Tls::Internal | Tls::TunnelAway(_) => {
+                Some(caddy.certificates().await?)
+            }
+            Tls::Tunnel { .. } | Tls::Off => None,
         };
         Ok(Self {
             engine,
