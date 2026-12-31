@@ -480,3 +480,12 @@ async fn nothing_waits_without_a_live_version() {
     })
     .await;
 }
+
+#[test]
+fn a_sealed_setting_only_shows_that_it_changed() {
+    let settings = |text: &str| BTreeMap::from([("dockerfile".to_owned(), json!(text))]);
+    let shown = differences(PendingKind::Setting, &settings("sealed-a"), &settings("sealed-b"));
+    let [change] = &shown[..] else { panic!("{shown:?}") };
+    assert_eq!((change.change, change.secret), (PendingChangeKind::Changed, true));
+    assert!(!format!("{shown:?}").contains("sealed-"), "{shown:?}");
+}

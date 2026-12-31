@@ -3,6 +3,7 @@ import type { PendingChange, PendingChanges, Service } from '../../api/schema'
 /** The same names as in the forms where these are set. */
 const SETTINGS: Record<string, string> = {
   build: 'How to build',
+  dockerfile: 'Dockerfile',
   build_on: 'Where to build',
   base_images: 'Private base images',
   patch: 'Patch',
@@ -80,7 +81,8 @@ export function valueOf(change: Named, value: unknown): string {
 /** Why there is no value to see, or why both are the same. */
 export function noteOf(change: PendingChange): string | undefined {
   const { kind, before, after } = change
-  if (kind === 'file') return 'Its text can hold passwords, so it is not shown.'
+  if (kind === 'file' || (kind === 'setting' && change.secret))
+    return 'Its text can hold passwords, so it is not shown.'
   if (kind === 'env_var') {
     if (change.secret) return 'It is secret, so its value is not shown.'
     if (before === null && after === null) return 'Its value is not kept here, so it is not shown.'
