@@ -223,7 +223,7 @@ async fn a_file_that_never_ends_or_grows_too_much_is_stopped() {
         assert_eq!(shop.row(&id).await.state, BackupState::Failed);
         taken.unwrap_err().public_message()
     };
-    assert!(take(b"SELECT pg_sleep(1000);", 3, 300).await.contains("Nothing moved"));
+    assert!(take(b"SELECT pg_sleep(1000);", 3, 300).await.contains("into a backup: Nothing moved"));
     // A program that runs beside the database.
     assert!(take(b"\\! sleep 1000\n", 3, 300).await.contains("Nothing moved"));
     // One that is always busy.
