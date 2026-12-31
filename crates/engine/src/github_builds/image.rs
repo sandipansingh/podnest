@@ -138,3 +138,13 @@ pub(super) async fn load(host: &dyn Host, file: PathBuf, name: &str) -> Result<O
     loaded?;
     Ok(port)
 }
+
+/// Does the same in memory.
+#[cfg(test)]
+pub(super) fn rewritten(file: &Path, name: &str) -> Result<(Vec<u8>, Option<u16>)> {
+    let manifest = manifest(file)?;
+    let port = port_of_config(&read(file, &manifest.config)?);
+    let mut out = Vec::new();
+    rewrite(file, &manifest, name, &mut out)?;
+    Ok((out, port))
+}

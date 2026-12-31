@@ -7,6 +7,9 @@ mod world;
 
 use std::{
     collections::BTreeMap,
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::Path,
     process::Stdio,
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -154,8 +157,10 @@ impl GitHub {
         let address = address
             .replace("${{ inputs.deploy }}", &started.inputs["deploy"])
             .replace(&format!("https://{DOMAIN}"), &self.0.web);
+        let path = format!("{}:{}", with_our_certificates(machine.path()), env!("PATH"));
         let out = Command::new("bash")
             .args(["-e", "-c", &steps.join("\n")])
+            .env("PATH", path)
             .current_dir(&code)
             .env("PODNEST", address)
             .env("RUNNER_TEMP", machine.path())
@@ -185,6 +190,35 @@ impl GitHub {
         (answer.status().as_u16(), answer.text().await.unwrap())
     }
 }
+
+/// Where the network of a test machine has certificates of its own, BuildKit must know them. GitHub's
+/// machines need nothing like it. Returns the folder of a `docker` that sees to it.
+fn with_our_certificates(machine: &Path) -> String {
+    let folder = machine.join("bin");
+    fs::create_dir(&folder).unwrap();
+    if std::env::var_os("SSL_CERT_FILE").is_some_and(|file| !file.is_empty()) {
+        let file = folder.join("docker");
+        fs::write(&file, DOCKER_WITH_CERTIFICATES).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    folder.display().to_string()
+}
+
+const DOCKER_WITH_CERTIFICATES: &str = r#"#!/bin/bash
+docker() { PATH="${PATH#*:}" command docker "$@"; }
+inside=/etc/ssl/certs/ca-certificates.crt
+if [ "$1" = run ]; then
+  shift
+  docker run -v "$SSL_CERT_FILE:$inside:ro" "$@"
+  exit
+fi
+docker "$@" || exit
+if [ "$1 $2 $3" = "buildx create --name" ]; then
+  docker buildx inspect --bootstrap "$4" >/dev/null
+  docker cp -qL "$SSL_CERT_FILE" "buildx_buildkit_${4}0:$inside"
+  docker restart "buildx_buildkit_${4}0" >/dev/null
+fi
+"#;
 
 async fn serve(router: Router) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -309,6 +343,38 @@ fn github_builds_an_app_and_podnest_starts_it() {
         assert!(actions.contains(&"deploys.github_delivered"), "{actions:?}");
         assert!(!format!("{history:?}{log}").contains("a \"secret\""));
     });
+}
+
+/// Pushes these files and lets GitHub build them. Then a visitor sees `text`.
+async fn builds(files: &[(&str, &str)], build: Value, text: &str) {
+    let world = world().await;
+    let shop = Shop::new(&world, "github").await;
+    let github = GitHub::start(&shop).await;
+    shop.app.set("build", build).await;
+    shop.app.env("GREETING", "hunter2-hunter2").await;
+    let deploy = pushed(&shop, &shop.app.push(files)).await;
+    let (worked, output) = github.work(&shop, &github.started()[0]).await;
+    assert!(worked, "{output}");
+    world.finish().await;
+    let deploy = world.deploy(&deploy.id).await;
+    assert_eq!(deploy.state, DeployState::Ready, "{:?}\n{output}", deploy.reason);
+    shop.shows("/", text).await;
+}
+
+#[test]
+fn github_builds_a_folder_of_files() {
+    let build = json!({ "method": "static", "dir": "public" });
+    run(builds(&[("public/index.html", "only files")], build, "only files"));
+}
+
+/// Needs ghcr.io and mise.run, which not every test machine can reach.
+#[test]
+#[ignore = "downloads a lot"]
+fn github_builds_an_app_without_a_dockerfile() {
+    let package = r#"{ "name": "a", "scripts": { "start": "node index.js" } }"#;
+    let index = "require('http').createServer((_, a) => a.end('node')).listen(process.env.PORT)";
+    let files = [("package.json", package), ("index.js", index)];
+    run(builds(&files, json!({ "method": "auto" }), "node"));
 }
 
 #[test]
