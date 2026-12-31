@@ -226,8 +226,11 @@ test('a server shows its containers and images', async ({ page, podnest }) => {
   })
   await setUp(page, podnest)
   await page.goto(`${podnest.url}/servers`)
-  await page.getByRole('main').getByRole('listitem').getByRole('link').first().click()
-  await page.getByRole('button', { name: 'Show them' }).click()
+  await page.getByRole('row', { name: /Podnest runs here/ }).getByRole('link').click()
+  await page
+    .getByRole('navigation', { name: 'Parts of the server' })
+    .getByRole('link', { name: 'Containers' })
+    .click()
   await expect(page.getByRole('table', { name: 'Containers' })).toContainText('Shop')
   await expect(page.getByRole('table', { name: 'Containers' })).toContainText('db')
   await expect(page.getByRole('table', { name: 'Images' })).toContainText('Not in use')

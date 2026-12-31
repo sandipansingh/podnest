@@ -1,36 +1,20 @@
-import { useState } from 'react'
 import { api } from '../../api/client'
-import type { Container, Image } from '../../api/schema'
-import { Button, Load } from '../../ui'
+import type { Container, Image, ServerDetails } from '../../api/schema'
+import { Load } from '../../ui'
 import { Section } from '../../ui/Card'
 import { Status } from '../../ui/Status'
-import { type Column, List, Row, Table } from '../../ui/Table'
+import { type Column, Table } from '../../ui/Table'
 import { clean } from '../logs/clean'
 import { size } from './place'
 import { stateOf } from './state'
 
-/** What a server runs for the projects of the person, inside the server's page. */
-export function OnServer({ serverId }: { serverId: string }) {
-  // Asked only when it is wanted, because the server must be reached for it.
-  const [open, setOpen] = useState(false)
-  if (open) {
-    return (
-      <>
-        <Containers serverId={serverId} />
-        <Images serverId={serverId} />
-      </>
-    )
-  }
+/** What a server runs for the projects of the person. The server is asked when the tab opens. */
+export default function OnServer({ server }: { server: ServerDetails }) {
   return (
-    <Section title="Containers and images">
-      <List>
-        <Row title="What this server runs for your projects" about="Podnest asks the server now.">
-          <Button look="plain" onClick={() => setOpen(true)}>
-            Show them
-          </Button>
-        </Row>
-      </List>
-    </Section>
+    <>
+      <Containers serverId={server.id} />
+      <Images serverId={server.id} />
+    </>
   )
 }
 
