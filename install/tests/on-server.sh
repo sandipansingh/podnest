@@ -487,12 +487,22 @@ lost_server() {
   check "or saves it" admin recovery-file "$file"
   check "for root only" is "$(mode "$file") $(grep -c '^recovery' "$file")" "600 1"
   check "never over another file" no admin recovery-file "$file"
+  ln -s "$work/elsewhere" "$work/link"
+  check "nor through a link" no admin recovery-file "$work/link"
+  check "really not" test ! -e "$work/elsewhere"
+  check "not while another command works on Podnest" no flock /opt/podnest/.lock podnest-admin recovery-file "$work/busy"
+  check "and leaves no file then" test ! -e "$work/busy"
+  echo "switching nothing" >/var/lib/podnest/updates/in-progress
+  check "not after an update that was cut off" no admin recovery-file "$work/busy"
+  check "but says what to do" said "podnest-admin recover"
+  rm -f /var/lib/podnest/updates/in-progress
   echo nonsense >"$work/wrong"
   check "a wrong file is refused" no admin restore-server "$work/wrong" --yes
   check "with the program's own words, and nothing changed" said "not a recovery file"
   check "Podnest runs again" is "$(version) $(notes)" '0.2.0 []'
   check "asks first" no admin restore-server "$file"
   check "fills the empty Podnest" admin restore-server "$file" --yes
+  check "says to delete the recovery file here" said "delete $file"
   check "with the data" is "$(notes)" '["restored"]'
   check "not a second time" no admin restore-server "$file" --yes
   remove_all

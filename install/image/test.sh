@@ -202,7 +202,18 @@ lost_server() {
   check "the place for backups can be opened" is "$(code POST /backups "{\"service_id\":\"podnest\",\"store_id\":\"$store\"}")" 200
   check "not a second time" no admin restore-server "$work/recovery" --yes
   check "and Podnest still runs" is "$(projects)" '"name":"one" '
-  check "uninstalls" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
+
+  # The disk with the backups moved here from the old server.
+  store=$(call POST /backup-stores "{\"team_id\":\"$team\",\"kind\":\"local\",\"name\":\"Here\",\"settings\":{}}" | field id)
+  new_project two
+  check "a backup in the local folder is made" back_up podnest
+  check "the server is lost, but not its backups" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data
+  sed -E 's/"place": *"s3"/"place":"local"/; s/"settings": *\{[^}]*\}/"settings":{}/' "$work/recovery" >"$work/local"
+  # shellcheck disable=SC2086
+  check "a new server reads them from there" bash "$root/install/install.sh" $options --restore "$work/local"
+  sign_in "$password" >/dev/null
+  check "with the newest data" is "$(projects)" '"name":"one" "name":"two" '
+  check "uninstalls" admin uninstall --yes --remove-apps --remove-app-data --remove-podnest-data --remove-backups
   docker rm -f -v podnest-test-s3 >/dev/null
 }
 

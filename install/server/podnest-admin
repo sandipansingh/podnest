@@ -409,8 +409,11 @@ pass_on() {
 }
 
 recovery_file() { # [file]
+  # Half way, the key and the database may not belong together, and the file would open nothing.
+  [ ! -e "$marker" ] || fail "An update was cut off. Run: podnest-admin recover. Then ask for the recovery file again."
   if [ $# = 0 ]; then pass_on recovery-file; return; fi
-  [ ! -e "$1" ] || fail "$1 already exists. Nothing was changed."
+  # In one step, so that nobody can put a file or a link there in between.
+  (set -o noclobber && : >"$1") 2>/dev/null || fail "$1 already exists or cannot be written. Nothing was changed."
   # Without a terminal, which would change the ends of the lines.
   if ! pass_on recovery-file </dev/null >"$1"; then
     rm -f "$1"
@@ -436,6 +439,7 @@ restore_server() { # file
   fi
   "$app/podnest-admin" start || fail "The backup is in place, but Podnest did not start. See: docker logs podnest-web"
   say "Podnest is back. It now restores the databases and starts the apps, which can take a while. The dashboard shows how far it is."
+  say "The recovery file is still on this server. Keep it in a safe place elsewhere, and delete $1 here."
 }
 
 back() {
@@ -758,8 +762,7 @@ main() {
       only_one "$command"
       "$command" "$@"
       ;;
-    recovery-file) recovery_file "$@" ;;
-    use-postgres | restore-database | restore-server)
+    recovery-file | use-postgres | restore-database | restore-server)
       docker info >/dev/null 2>&1 || fail "Docker is not running."
       only_one "$command"
       "${command//-/_}" "$@"
