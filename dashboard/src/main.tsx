@@ -4,14 +4,15 @@ import {
   createRoute,
   createRouter,
   Link,
-  Navigate,
   Outlet,
+  redirect,
   RouterProvider,
 } from '@tanstack/react-router'
 import { StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import { codeOf } from './api/client'
 import { areas } from './areas'
+import { takeNext } from './areas/sign-in/next'
 import { Problem, Screen } from './ui'
 import { OwnColors } from './ui/branding'
 import { Frame } from './ui/Frame'
@@ -55,7 +56,13 @@ const root = createRootRoute({
 const start = createRoute({
   getParentRoute: () => root,
   path: '/',
-  component: () => <Navigate to="/projects" replace />,
+  // The login page of a company always comes back here. The kept page may not be one of the
+  // dashboard, so it is loaded in full.
+  beforeLoad: () => {
+    const next = takeNext()
+    if (next === '/projects') throw redirect({ to: next, replace: true })
+    throw redirect({ href: next, replace: true, reloadDocument: true })
+  },
 })
 
 const signedIn = createRoute({
