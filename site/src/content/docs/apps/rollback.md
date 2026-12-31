@@ -20,3 +20,16 @@ are ready.
 The command before going live does not run when you go back. Your database stays as it is, unless you
 tick **Bring the database back too**. Podnest offers this only if it saved the database for that
 version, which you can switch on in the app's settings. Read what will be lost before you confirm.
+
+## An address for every version
+
+From version 0.1.5-preview.2, each version of an app can have its own address, such as
+`https://shop-k3x9q2mf7a.apps.example.com`, so you can look at one before going back to it. This is
+experimental. The API gives it as `url` of a deploy.
+
+- It needs one certificate for all addresses of the apps domain. The first team gets it by
+  [connecting the DNS account](/docs/domains/certificates/) that holds the domain.
+- An old version sleeps until somebody visits it, then runs for 30 minutes. At most 5 are awake on a
+  server, and only 1 when memory is short.
+- An app with a login gate, IP rules or maintenance mode has no such addresses.
+

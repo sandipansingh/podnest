@@ -42,10 +42,13 @@ function Install-Podnest {
   }
 
   # A folder that somebody chose is theirs to add.
-  $path = [Environment]::GetEnvironmentVariable('Path', 'User')
-  if (-not $env:PODNEST_INSTALL_DIR -and ($path -split ';') -notcontains $folder) {
-    [Environment]::SetEnvironmentVariable('Path', "$path;$folder".TrimStart(';'), 'User')
-    $env:Path += ";$folder"
+  if (-not $env:PODNEST_INSTALL_DIR) {
+    $path = [Environment]::GetEnvironmentVariable('Path', 'User')
+    if (($path -split ';') -notcontains $folder) {
+      [Environment]::SetEnvironmentVariable('Path', "$path;$folder".TrimStart(';'), 'User')
+    }
+    # A terminal that was open before does not know it yet.
+    if (($env:Path -split ';') -notcontains $folder) { $env:Path += ";$folder" }
   }
   Write-Host 'Next: podnest login <address of your dashboard>'
 }
