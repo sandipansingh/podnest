@@ -35,7 +35,11 @@ use podnest_db::{
 use podnest_engine::{deploy::take_with_builder, repair::repair};
 use podnest_integrations::registries::Login;
 use serde_json::json;
-use tokio::{net::TcpListener, time::sleep};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+    time::sleep,
+};
 use world::{
     SITE, World, docker, git,
     registry::{PASSWORD, Registry, USERNAME},
@@ -820,6 +824,83 @@ fn the_builder_downloads_a_private_image_with_a_login() {
         assert!(take(None).await.is_err());
         let wrong = take(Some(login("wrong-password"))).await.unwrap_err();
         assert!(!format!("{wrong:?}").contains("wrong-password"), "{wrong:?}");
+
+        // However the name is written, BuildKit finds the image. This login fits no registry, so
+        // Docker Hub does not get it.
+        let digest =
+            docker(&["image", "inspect", "-f", "{{index .RepoDigests 0}}", "busybox:1.37"]);
+        let digest = digest.split_once('@').unwrap().1;
+        for image in [
+            "busybox:1.37".into(),
+            "index.docker.io/busybox:1.37".into(),
+            format!("docker.io/library/busybox@{digest}"),
+            format!("busybox:1.37@{digest}"),
+        ] {
+            let login = Login { registry: "registry.example.com".into(), ..login(PASSWORD) };
+            let taken = take_with_builder(builder, &*host, &image, Some(&login), &name).await;
+            assert!(taken.is_ok(), "{image}: {taken:?}");
+        }
+
+        // Its publisher knows the name of the private one, and has no login.
+        let of = |name: &str| format!("{}/{name}", registry.address);
+        let app = format!("podnest-app/{}:two", world.environment);
+        let take = async |name: &str| {
+            let login = login(PASSWORD);
+            take_with_builder(builder, &*host, &of(name), Some(&login), &app).await
+        };
+        let ways = [
+            format!("ONBUILD COPY --from={image} /www/index.html /stolen"),
+            format!("ONBUILD RUN --mount=from={image},target=/other cp -r /other/www /stolen"),
+        ];
+        for (index, way) in ways.iter().enumerate() {
+            let evil = format!("evil/app:{index}");
+            outside.publish_with(&evil, "evil", way);
+            let refused = take(&evil).await.unwrap_err().public_message().to_owned();
+            assert!(refused.contains("ONBUILD"), "{refused}");
+        }
+        // Lines that need nothing else still run.
+        outside.publish_with("fine/app:1", "fine", "ONBUILD RUN touch /ran");
+        assert_eq!(take("fine/app:1").await.unwrap(), Some(3000));
+    });
+}
+
+#[test]
+fn a_registry_that_repeats_the_login_does_not_put_it_in_an_error() {
+    run(async {
+        let world = World::new().await;
+        let host = world.engine.host(LOCAL_SERVER).await.unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut asked = vec![0; 8192];
+                let size = stream.read(&mut asked).await.unwrap_or(0);
+                let asked = String::from_utf8_lossy(&asked[..size]).into_owned();
+                let login = asked.lines().find_map(|line| line.split_once("Basic "));
+                let (status, text) = match login {
+                    Some((_, login)) => ("403 Forbidden", format!("{login} and {PASSWORD}")),
+                    None => ("401 Unauthorized", "who?".into()),
+                };
+                let body = json!({ "errors": [{ "code": "DENIED", "message": text }] }).to_string();
+                let answer = format!(
+                    "HTTP/1.1 {status}\r\nWWW-Authenticate: Basic realm=\"x\"\r\n\
+                     Content-Type: application/json\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(answer.as_bytes()).await.ok();
+            }
+        });
+        let login = Login {
+            registry: address.clone(),
+            username: USERNAME.into(),
+            password: PASSWORD.into(),
+        };
+        let name = format!("podnest-app/{}:one", world.environment);
+        let failed = host.take_image(&format!("{address}/a:1"), Some(&login), &name).await;
+        let failed = failed.unwrap_err().to_string();
+        assert!(failed.contains("***"), "the registry did not repeat it: {failed}");
+        assert!(!failed.contains(PASSWORD) && !failed.contains("ZGFuYTpodW50ZXIy"), "{failed}");
     });
 }
 

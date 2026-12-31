@@ -12,7 +12,6 @@ use std::{
 };
 
 use anyhow::{Context, anyhow};
-use base64::prelude::{BASE64_STANDARD, Engine as _};
 use bollard::{
     Docker, body_full, body_try_stream,
     container::LogOutput,
@@ -32,8 +31,6 @@ use bollard::{
 use bytes::Bytes;
 use futures_util::{StreamExt, TryStreamExt};
 use podnest_core::{Error, OrInternal, Result, Stream, new_id};
-use podnest_integrations::registries::Login;
-use serde_json::json;
 use tokio::sync::{Mutex, mpsc};
 use tokio_util::io::{ReaderStream, StreamReader, SyncIoBridge};
 
@@ -58,6 +55,8 @@ const LAST_LINES: usize = 200;
 /// A Dockerfile can name an image that reads it instead of BuildKit. Such a reader may use the cache
 /// folders of every app, so only the official one works.
 const READER: &str = "docker.io/docker/dockerfile";
+/// Says what a build with a login may fetch.
+const POLICY: &str = "policy.json";
 /// Which settings the container was made with.
 const SETTINGS: &str = "dev.podnest.settings";
 /// Prints a secret that lives as long as the cache, and makes it first if there is none.
@@ -207,7 +206,12 @@ impl Work {
             env.push(format!("PODNEST_VALUE_{index}={}", value.expose()));
             command.push(format!("--secret=id={name},env=PODNEST_VALUE_{index}"));
         }
-        env.extend(req.login.as_ref().map(login_file));
+        if let Some(access) = &req.login {
+            env.push(access.login_file());
+            let policy = format!("work/{}/{POLICY}", self.id);
+            inner.put(&inner.name, &policy, &access.policy()).await?;
+            command.push(format!("--source-policy-file={POLICY}"));
+        }
         command.extend(recipe.args.iter().cloned());
 
         let (exec, mut output) = inner.exec(command, env).await?;
@@ -571,6 +575,12 @@ impl Inner {
                  \"# syntax=docker/dockerfile:1\".",
             );
         }
+        if req.login.is_some() && error.contains("denied by policy") {
+            return failed(
+                "It has ONBUILD lines that take files from somewhere else. With the login of a \
+                 connection, Podnest downloads only the image itself.",
+            );
+        }
         if let Some(address) = private::unreachable(last.make_contiguous(), &error).await {
             return failed(format!(
                 "The build could not reach {}, because it is in a private network or on this \
@@ -660,19 +670,6 @@ impl Inner {
             Err(error) => Err(error).internal(),
         }
     }
-}
-
-/// The login in the form of Docker's settings file, which `buildctl` also reads from this variable.
-/// Only `buildctl` gets it, and hands it to BuildKit when a registry asks.
-fn login_file(login: &Login) -> String {
-    // The old name that Docker still uses for its own registry.
-    let registry = match login.registry.as_str() {
-        "docker.io" => "https://index.docker.io/v1/",
-        registry => registry,
-    };
-    let both = format!("{}:{}", login.username, login.password.expose());
-    let file = json!({ "auths": { registry: { "auth": BASE64_STANDARD.encode(both) } } });
-    format!("DOCKER_AUTH_CONFIG={file}")
 }
 
 /// What goes into `buildkitd.toml`. Without the name server, BuildKit would not use Docker's own on

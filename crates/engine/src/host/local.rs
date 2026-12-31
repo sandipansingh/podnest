@@ -44,7 +44,7 @@ use super::{
     usage::{of_container, of_server},
 };
 use crate::{
-    build::port_of,
+    build::{hidden, port_of},
     network::{self, network_name},
 };
 
@@ -895,6 +895,7 @@ async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result
     let last_part = image.rsplit('/').next().unwrap_or(image);
     let tag = if last_part.contains([':', '@']) { "" } else { "latest" };
     let options = CreateImageOptionsBuilder::default().from_image(image).tag(tag).build();
+    let hidden = login.map(hidden).unwrap_or_default();
     let login = login.map(|login| DockerCredentials {
         username: Some(login.username.clone()),
         password: Some(login.password.expose().to_owned()),
@@ -906,7 +907,7 @@ async fn download(docker: &Docker, image: &str, login: Option<&Login>) -> Result
         return Err(refused(image, "could not be downloaded within 30 minutes."));
     };
     let Err(error) = result else { return Ok(()) };
-    let reason = message(&error);
+    let reason = hidden.hide(&message(&error));
     if status(&error) == Some(400) {
         return Err(refused(image, "is not a valid name. It looks like postgres:17."));
     }

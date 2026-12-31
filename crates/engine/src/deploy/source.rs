@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Engine,
-    build::{BuildRequest, Builder, Commit, Method, fetch, is_on, newest},
+    build::{Access, BuildRequest, Builder, Commit, Method, fetch, is_on, newest},
     git,
     host::{
         Host,
@@ -85,7 +85,7 @@ pub(crate) async fn take_image(
 
 /// Downloads an image without Docker: as a build that adds nothing to it. The builder reaches only
 /// the internet, so it does not matter where the registry sends it. If the image has ONBUILD lines,
-/// they run now, also behind the firewall.
+/// they run now, also behind the firewall. With a login, they can take nothing from elsewhere.
 #[doc(hidden)]
 pub async fn take_with_builder(
     builder: &Builder,
@@ -110,7 +110,7 @@ pub async fn take_with_builder(
         method: Method::Dockerfile { path: "Dockerfile".into() },
         args: BTreeMap::new(),
         env: BTreeMap::new(),
-        login: login.cloned(),
+        login: login.map(|login| Access { login: login.clone(), image: image.to_owned() }),
         image: name.to_owned(),
         memory_mb: DOWNLOAD_MEMORY_MB,
     };

@@ -11,7 +11,6 @@ use std::{
 };
 
 use podnest_core::{Error, LogLine, Result, Secret};
-use podnest_integrations::registries::Login;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
@@ -20,6 +19,9 @@ use buildkit::BuildKit;
 use output::BuildLog;
 pub(crate) use output::port_of;
 
+pub(crate) use access::hidden;
+
+mod access;
 mod buildkit;
 mod dockerfile;
 mod gate;
@@ -30,6 +32,7 @@ mod source;
 mod static_site;
 mod upload;
 
+pub use access::Access;
 pub use source::{Commit, fetch, is_on, newest};
 pub(crate) use source::{file, folder};
 pub use upload::{LARGEST_UPLOAD, unpack};
@@ -63,8 +66,8 @@ pub struct BuildRequest {
     pub args: BTreeMap<String, String>,
     /// Reaches the build as secrets. A Dockerfile gets only those it asks for.
     pub env: BTreeMap<String, Secret>,
-    /// For downloading private images. The steps of the build cannot see it.
-    pub login: Option<Login>,
+    /// For downloading one private image. The steps of the build cannot see it.
+    pub login: Option<Access>,
     /// The name and tag of the new image.
     pub image: String,
     /// Builds that run at the same time share the sum of their limits.
@@ -165,7 +168,9 @@ impl Builder {
         let root = source::folder(&req.source, &req.root_dir)?;
         host.disk().await?.check_room_for_build()?;
         let mut hidden = req.env.clone();
-        hidden.extend(req.login.iter().map(|login| ("login".to_owned(), login.password.clone())));
+        let of_login = req.login.iter().flat_map(|access| access::secrets(&access.login));
+        // An env var cannot have such a name.
+        hidden.extend(of_login.enumerate().map(|(index, secret)| (format!("={index}"), secret)));
         let log = BuildLog::new(log, &hidden);
         let work = self.kit.work();
         let result = tokio::select! {

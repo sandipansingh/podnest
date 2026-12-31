@@ -75,10 +75,15 @@ impl Registry {
 
     /// Publishes a site with this text that listens on port 3000, and keeps no copy in Docker.
     pub fn publish(&self, image: &str, text: &str) -> String {
+        self.publish_with(image, text, "")
+    }
+
+    /// The same, with more lines at the end of its Dockerfile.
+    pub fn publish_with(&self, image: &str, text: &str, more: &str) -> String {
         let folder = tempfile::tempdir().unwrap();
         let site = "FROM busybox:1.37\nCOPY index.html /www/\nEXPOSE 3000\n\
                     CMD [\"httpd\", \"-f\", \"-p\", \"3000\", \"-h\", \"/www\"]\n";
-        fs::write(folder.path().join("Dockerfile"), site).unwrap();
+        fs::write(folder.path().join("Dockerfile"), format!("{site}{more}\n")).unwrap();
         fs::write(folder.path().join("index.html"), text).unwrap();
         let name = format!("{}/{image}", self.address);
         docker(&["build", "-q", "-t", &name, &folder.path().display().to_string()]);
