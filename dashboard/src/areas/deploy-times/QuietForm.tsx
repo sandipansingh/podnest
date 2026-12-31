@@ -4,9 +4,12 @@ import { api } from '../../api/client'
 import type { DeployTimes, QuietTime, Service } from '../../api/schema'
 import { Button, Field } from '../../ui'
 import { offerUndo } from '../../ui/changes'
+import { ownZone, zoneNames } from '../../ui/zones'
 import { useRefresh } from '../projects/data'
 import { FormWindow } from '../teams/parts'
-import { DAYS, daysInWords, endsNextDay, ownZone } from './times'
+import { DAYS, daysInWords, endsNextDay } from './times'
+
+const ZONES = zoneNames()
 
 type Line = QuietTime & { key: number }
 
@@ -101,18 +104,11 @@ export function QuietForm(props: { app: Service; times?: DeployTimes; close: () 
             label="Time zone"
             name="time_zone"
             required
-            list="deploy-time-zones"
+            suggestions={ZONES}
             value={zone}
             error={set.error}
             onChange={(event) => setZone(event.target.value)}
           />
-          <datalist id="deploy-time-zones">
-            {['UTC', ...Intl.supportedValuesOf('timeZone')].map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </datalist>
         </>
       )}
     </FormWindow>

@@ -40,7 +40,7 @@ export function inWords(quiet: QuietTime): string {
 
 const two = (number: number) => String(number).padStart(2, '0')
 
-/** A time as a field of the type `datetime-local` wants it, on the clock of this browser. */
+/** A time as the fields for a day and a time want it, on the clock of this browser. */
 export function localInput(at: number): string {
   const date = new Date(at)
   const day = [date.getFullYear(), two(date.getMonth() + 1), two(date.getDate())].join('-')
@@ -59,8 +59,6 @@ export function nextNight(now: number): number {
   if (night.getTime() <= now) night.setDate(night.getDate() + 1)
   return night.getTime()
 }
-
-export const ownZone = () => new Intl.DateTimeFormat().resolvedOptions().timeZone
 
 export const moment = (at: number) =>
   new Date(at).toLocaleString(undefined, {

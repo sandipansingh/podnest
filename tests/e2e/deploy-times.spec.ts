@@ -80,6 +80,12 @@ test('quiet times are chosen, a deploy waits, and it is started anyway', async (
   await expect(box.getByText('Deploy 1 waits until')).toBeVisible()
 
   await box.getByRole('button', { name: 'Plan a deploy' }).click()
+  await form.getByRole('button', { name: /^Day: / }).click()
+  const calendar = page.getByRole('dialog', { name: 'Day' })
+  await calendar.locator('[data-day]:enabled').last().click()
+  // The suggested time is outside the quiet times, on every day.
+  await expect(form.getByLabel('Time', { exact: true })).toHaveValue(/:00$/)
+  await pictures(page, 'plan-form')
   await form.getByRole('button', { name: 'Plan it' }).click()
   await expect(box.getByText('A deploy is planned for')).toBeVisible()
   await pictures(page, 'deploy-times')
