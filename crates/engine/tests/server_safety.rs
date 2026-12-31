@@ -132,7 +132,7 @@ impl Server {
     }
 
     /// The way it looks after its own.
-    fn from_inside(&self) -> Safety {
+    fn inside(&self) -> Safety {
         Safety::new(Shell::Here(Here::container(&self.0))).unwrap()
     }
 
@@ -173,7 +173,7 @@ fn reason(result: Result<()>) -> String {
 #[ignore = "needs privileged containers"]
 async fn a_report_says_what_is_open() {
     let server = Server::start().await;
-    for safety in [server.over_ssh().await, server.from_inside()] {
+    for safety in [server.over_ssh().await, server.inside()] {
         let report = report(&safety).await;
         assert!(report.system.starts_with("Debian GNU/Linux 12"), "{report:?}");
         assert!(report.can_change && report.can_update && report.updates.known, "{report:?}");
@@ -281,7 +281,7 @@ async fn passwords_that_the_servers_own_settings_allow_are_noticed() {
     let own = "printf 'Match User root\\n PasswordAuthentication yes\\n' >>/etc/ssh/sshd_config";
     docker(&["exec", &server.0, "sh", "-c", own]);
     server.owner_signs_in().await;
-    let safety = server.from_inside();
+    let safety = server.inside();
     let said = reason(change(&safety, Step::Passwords { on: false }).await);
     assert!(said.contains("settings of its own"), "{said}");
     let now = report(&safety).await;
@@ -292,7 +292,7 @@ async fn passwords_that_the_servers_own_settings_allow_are_noticed() {
 #[ignore = "needs privileged containers"]
 async fn on_podnests_own_server_only_the_owners_sign_in_counts() {
     let server = Server::start().await;
-    let safety = server.from_inside();
+    let safety = server.inside();
     server.owner_signs_in().await;
     change(&safety, firewall(&[])).await.unwrap();
     assert!(!server.answers(WEB).await);
@@ -327,7 +327,7 @@ async fn fail2ban_blocks_and_lets_in_again() {
 #[ignore = "needs privileged containers"]
 async fn automatic_updates_never_restart_the_server() {
     let server = Server::start().await;
-    let safety = server.from_inside();
+    let safety = server.inside();
     change(&safety, Step::AutomaticUpdates { on: true }).await.unwrap();
     assert!(report(&safety).await.updates.automatic);
     let restart = "Unattended-Upgrade::Automatic-Reboot \"false\";";
@@ -424,7 +424,7 @@ async fn finish(cx: &Cx, work: &Work) -> Option<String> {
 #[ignore = "needs privileged containers"]
 async fn a_change_that_is_asked_for_twice_is_made_once() {
     let server = Server::start().await;
-    let safety = server.from_inside();
+    let safety = server.inside();
     let id = new_id("job");
     safety.change(&id, &firewall(&[])).await.unwrap();
     // A second one would be refused, because the first still waits.
