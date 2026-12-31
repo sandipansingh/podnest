@@ -1,0 +1,8 @@
+[Unit]
+Description=Notice when Podnest's dashboard asks for an update
+
+[Path]
+PathExists=/var/lib/podnest/run/engine/update-request
+
+[Install]
+WantedBy=multi-user.target
