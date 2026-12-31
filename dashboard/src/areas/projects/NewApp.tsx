@@ -256,7 +256,7 @@ type AccountProps = {
 }
 
 /** Chooses the connection that may read a private repository. */
-function Account({ team_id, chosen, choose }: AccountProps) {
+export function Account({ team_id, chosen, choose }: AccountProps) {
   const all = api.useQuery('get', '/connections', { params: { query: { limit: 100 } } })
   const usable = all.data?.items.filter((one) => one.kind === 'git' && one.team_id === team_id)
   if (!usable?.length) {
