@@ -34,7 +34,9 @@ export function Crons(props: Props) {
       <div className="flex min-h-9 items-center justify-between gap-4">
         <h2 className="font-medium">Commands that run at fixed times</h2>
         {crons.data && mayChange && !adding && (
-          <Button onClick={() => setAdding(true)}>Add job</Button>
+          <Button look="plain" onClick={() => setAdding(true)}>
+            Add job
+          </Button>
         )}
       </div>
       {adding && <CronForm at={at} close={() => setAdding(false)} />}

@@ -11,22 +11,33 @@ use std::{
     time::{Duration, Instant},
 };
 
-use podnest_actions::areas::{
-    deploys::{Rollback, UndoDeploy, Waking, wake},
-    ports::{self, PortProtocol, SetPorts, WantedPort},
-    request_logs::SetRequestLogs,
-    volumes::{AddServerFolder, CreateFile, DeleteVolume, WriteConfigFile},
+use podnest_actions::{
+    LOCAL_SERVER,
+    areas::{
+        backups::RESTORE,
+        deploys::{Rollback, UndoDeploy, Waking, wake},
+        ports::{self, PortProtocol, SetPorts, WantedPort},
+        request_logs::SetRequestLogs,
+        volumes::{AddServerFolder, CreateFile, DeleteVolume, WriteConfigFile},
+    },
 };
 use podnest_core::Secret;
-use podnest_db::{kinds::DeployState, testing::both};
+use podnest_db::{
+    entities::jobs,
+    kinds::DeployState,
+    queue::{JobKind, NewJob, enqueue},
+    sea_orm::{EntityTrait, sea_query::Expr},
+    testing::both,
+};
 use podnest_engine::repair::repair;
 use serde_json::json;
 use world::{World, docker, run, runs};
 
 /// Its website is on $PORT. It also answers on 7000, and on 7001 over UDP. There busybox's `nc -k`
-/// would answer only the first one who asks, so it starts again each time.
+/// would answer only the first one who asks, so it starts again each time. Without `-s` it answers
+/// nobody on a machine that has IPv6.
 const GAME: &str = "FROM busybox:1.37\nCOPY . /app\nCMD nc -lk -p 7000 -e cat /app/www/index.html & \
-                    while :; do nc -u -l -p 7001 -e cat /app/www/index.html; done & \
+                    while :; do nc -u -l -s 0.0.0.0 -p 7001 -e cat /app/www/index.html; done & \
                     exec httpd -f -p $PORT -h /app/www\n";
 
 fn free_port() -> u16 {
@@ -279,5 +290,42 @@ fn a_visit_never_starts_a_version_older_than_a_server_folder() {
             world.finish().await;
         }
         assert_eq!((runs(&before), runs(&after)), (Some(false), Some(true)));
+    }));
+}
+
+/// A restore holds the lock of the app only in parts, so its files may be half.
+#[test]
+fn an_app_does_not_start_again_for_its_ports_during_a_restore() {
+    run(both(|db| async move {
+        let world = World::on(db).await;
+        let app = world.app("game").await;
+        app.push(&[("Dockerfile", GAME), ("www/index.html", "hello")]);
+        let id = app.deploy().await.id;
+        let port = free_port();
+        world.act(open(&app.id, &[(port, 7000, PortProtocol::Tcp)])).await;
+        // Instead of the restart, a restore that engine did not finish.
+        let tx = world.cx.db.begin_write().await.unwrap();
+        jobs::Entity::delete_many().exec(&*tx).await.unwrap();
+        let job = NewJob {
+            kind: JobKind::Restore,
+            payload: json!({ "handler": RESTORE }),
+            server_id: LOCAL_SERVER.into(),
+            group_key: Some(app.id.clone()),
+            run_at_ms: i64::MAX,
+        };
+        enqueue(&tx, job).await.unwrap();
+        let tries = jobs::Entity::update_many().col_expr(jobs::Column::Tries, Expr::value(1));
+        tries.exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let started = || docker(&["inspect", "-f", "{{.State.StartedAt}}", &id]);
+        let before = started();
+        repair(&world.engine).await.unwrap();
+        assert_eq!(started(), before);
+
+        let tx = world.cx.db.begin_write().await.unwrap();
+        jobs::Entity::delete_many().exec(&*tx).await.unwrap();
+        tx.commit().await.unwrap();
+        repair(&world.engine).await.unwrap();
+        expect(|| ask(port), "hello");
     }));
 }

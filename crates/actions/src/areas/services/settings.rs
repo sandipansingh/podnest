@@ -186,7 +186,7 @@ impl AppSettings {
         if self.patch.as_ref().is_some_and(|patch| patch.len() > LONGEST_PATCH) {
             return Err(wrong("patch", "It may have at most 64 KB."));
         }
-        self.check_base_images()?;
+        BaseImage::check(&self.base_images)?;
         if let BuildMethod::Dockerfile { path } | BuildMethod::Static { dir: path } = &self.build {
             super::source::inside("build", path)?;
         }
@@ -198,14 +198,16 @@ impl AppSettings {
         }
         Ok(())
     }
+}
 
-    fn check_base_images(&self) -> Result<()> {
-        if self.base_images.len() > MOST_BASE_IMAGES {
+impl BaseImage {
+    pub(crate) fn check(all: &[Self]) -> Result<()> {
+        if all.len() > MOST_BASE_IMAGES {
             let why = format!("It may have at most {MOST_BASE_IMAGES} images.");
             return Err(wrong("base_images", &why));
         }
         let mut registries = BTreeMap::new();
-        for BaseImage { image, connection_id } in &self.base_images {
+        for Self { image, connection_id } in all {
             let fits =
                 |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-/:[]".contains(c);
             let last = image.rsplit('/').next().unwrap_or_default();
@@ -226,9 +228,9 @@ impl AppSettings {
         Ok(())
     }
 
-    /// Whether the base images use connections of this team to registries.
-    pub(super) async fn check_connections(&self, tx: &WriteTx, team_id: &str) -> Result<()> {
-        for base in &self.base_images {
+    /// Whether they use connections of this team to registries.
+    pub(crate) async fn check_connections(all: &[Self], tx: &WriteTx, team_id: &str) -> Result<()> {
+        for base in all {
             if find_in_team(&**tx, team_id, &base.connection_id).await?.kind
                 != ConnectionKind::Registry
             {
@@ -238,14 +240,12 @@ impl AppSettings {
         Ok(())
     }
 
-    /// Whoever writes a Dockerfile can read the images it uses, so a person who names a new one
-    /// must be allowed to use the connection.
-    pub(super) fn needs(&self, now: Option<&Self>, team_id: &str) -> Vec<(String, Target)> {
-        let had = |base: &&BaseImage| now.is_some_and(|now| now.base_images.contains(base));
-        let new = self.base_images.iter().filter(|base| !had(base));
-        let need = |base: &BaseImage| {
-            ("connections.read".to_owned(), target_of(team_id, &base.connection_id))
-        };
+    /// Whoever writes a Dockerfile can read the images it uses, so a person who names one that is
+    /// not there `now` must be allowed to use the connection.
+    pub(crate) fn needs(all: &[Self], now: &[Self], team_id: &str) -> Vec<(String, Target)> {
+        let new = all.iter().filter(|base| !now.contains(base));
+        let need =
+            |base: &Self| ("connections.read".to_owned(), target_of(team_id, &base.connection_id));
         new.map(need).collect()
     }
 }

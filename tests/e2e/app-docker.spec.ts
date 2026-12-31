@@ -53,6 +53,8 @@ test('an app gets ports of the server, after a warning', async ({ page, podnest 
   await first.getByRole('button', { name: 'Remove port 1' }).click()
   await part.getByRole('button', { name: 'Save ports' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Save ports' }).click()
+  // The line is gone before it is saved, and a reload would stop the saving.
+  await expect(page.getByRole('dialog')).toBeHidden()
   await expect(part.getByText('This app has no ports.')).toBeVisible()
   await page.reload()
   await expect(part.getByText('This app has no ports.')).toBeVisible()

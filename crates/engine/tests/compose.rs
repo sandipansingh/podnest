@@ -3,7 +3,12 @@
 mod monitoring_common;
 mod world;
 
-use std::{cell::Cell, sync::Arc, time::Duration};
+use std::{
+    cell::Cell,
+    net::TcpListener,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use axum::{
     body::{Body, to_bytes},
@@ -20,7 +25,7 @@ use podnest_actions::{
         copies::DuplicateService,
         deploys::{CreateDeploy, Rollback},
         gate,
-        services::SourceSpec,
+        services::{BaseImage, SourceSpec},
         site_rules::ChangeSiteRules,
     },
 };
@@ -44,6 +49,7 @@ use podnest_engine::{
     work::Work,
 };
 use serde_json::json;
+use tokio::time::sleep;
 use tower::ServiceExt;
 use world::{
     World, docker,
@@ -836,6 +842,79 @@ fn a_private_image_gets_the_login_of_its_own_registry() {
         docker(&["rmi", "-f", &format!("podnest-app/{}:{}-own", app.id, deploy.id)]);
         compose::repair(&world.engine).await.unwrap();
         assert_eq!(runs(&app.container("own")), None);
+    });
+}
+
+#[test]
+fn a_dockerfile_gets_the_private_images_of_its_project_and_no_others() {
+    run(async {
+        let world = World::new().await;
+        let outside = Arc::new(Registry::private().await);
+        outside.publish("acme/base:1", "from the base");
+        outside.publish("acme/payroll:1", "secret numbers");
+        let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        // Each such build has a builder of its own, so the registry follows it there.
+        let (images, seen) = (outside.clone(), Arc::new(Mutex::new(Vec::new())));
+        let inside = seen.clone();
+        let follow = move |builder: &str| {
+            inside.lock().unwrap().push((builder.to_owned(), images.private_inside(builder, free)));
+        };
+        assert!(world.engine.builder.awake.set(Box::new(follow)).is_ok());
+
+        let address = format!("127.0.0.1:{free}");
+        let base = format!("{address}/acme/base");
+        let connection_id = world.connect(&address, PASSWORD).await;
+        let mut stack = Stack::new("services: { web: { build: ., expose: [3000] } }");
+        let start = format!("FROM {base}:1\nENV PORT=3000\n");
+        stack.files.insert("Dockerfile".into(), start.as_str().into());
+        let shop = Shop::new(&world, "shop", stack).await;
+        assert_eq!(shop.deploy().await.state, DeployState::Failed, "without a login");
+        // The login for images in the Compose file is not one for its Dockerfiles.
+        shop.change(|change| change.registries = Some(vec![connection_id.clone()])).await;
+        assert_eq!(shop.deploy().await.state, DeployState::Failed);
+
+        let image = BaseImage { image: base, connection_id };
+        shop.change(|change| change.base_images = Some(vec![image])).await;
+        let deploy = shop.works().await;
+        assert!(shop.visit("/").await.1.contains("from the base"));
+        let log = world.log(&deploy.id).await.join("\n");
+        let history = docker(&[
+            "history",
+            "--no-trunc",
+            &format!("podnest-app/{}:{}-web", shop.id, deploy.id),
+        ]);
+        assert!(!log.contains(PASSWORD) && !history.contains(PASSWORD), "{log}");
+
+        // Whoever writes the Dockerfile must not read what else the login may.
+        let other = format!("{start}COPY --from={address}/acme/payroll:1 /www/index.html /www/\n");
+        shop.change(|change| {
+            change.files = Some([("Dockerfile".to_owned(), other.as_str().into())].into());
+        })
+        .await;
+        let failed = shop.deploy().await;
+        let why = failed.reason.unwrap();
+        assert!(why.contains("not one of the private base images"), "{why}");
+        assert!(why.starts_with("web: ") && why.contains("acme/payroll:1"), "{why}");
+        assert!(shop.visit("/").await.1.contains("from the base"));
+
+        // One that waited while the image was taken away does not get it.
+        world.remember_images(&shop.id);
+        shop.change(|change| {
+            change.files = Some([("Dockerfile".to_owned(), start.as_str().into())].into());
+        })
+        .await;
+        let waited = world.act(CreateDeploy::new(&shop.id, None)).await.id;
+        shop.change(|change| change.base_images = Some(vec![])).await;
+        world.finish().await;
+        assert_eq!(world.deploy(&waited).await.state, DeployState::Failed);
+
+        // Nothing of these builders stays.
+        let used: Vec<_> = seen.lock().unwrap().drain(..).map(|(builder, _)| builder).collect();
+        assert_eq!(used.len(), 2);
+        sleep(Duration::from_secs(8)).await;
+        for name in used {
+            assert_eq!(runs(&name), None);
+        }
     });
 }
 

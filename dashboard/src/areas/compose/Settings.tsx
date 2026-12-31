@@ -8,9 +8,11 @@ import { Confirm, offerUndo } from '../../ui/changes'
 import { TextArea } from '../../ui/fields'
 import { List, Row } from '../../ui/Table'
 import { GitFields } from '../projects/AppFields'
+import { BaseImages } from '../projects/RegistryChoice'
 import { useRefresh } from '../projects/data'
 import { formOf } from '../projects/settings'
 import SwarmSetting from '../swarm/SwarmSetting'
+import { MoveServer } from '../servers/MoveServer'
 import {
   editOf,
   type FileRow,
@@ -55,6 +57,7 @@ export default function Settings({ service, project }: Props) {
         mayEdit={can('services.update', place)}
       />
       <SwarmSetting service={service} mayEdit={can('services.update', place)} />
+      <MoveServer service={service} team_id={project.team_id} />
       {can('services.delete', place) && <Delete service={service} />}
     </>
   )
@@ -143,7 +146,7 @@ function SettingsForm({ service, project, mayEdit }: FormProps) {
                 git={repository}
                 error={error}
               />
-              <GitFields error={error} />
+              <GitFields error={error} noun="project" />
               <PathField error={error} />
             </>
           )}
@@ -163,7 +166,7 @@ function SettingsForm({ service, project, mayEdit }: FormProps) {
                 defaultValue={source.repo ?? ''}
                 error={error}
               />
-              <GitFields source={source} error={error} />
+              <GitFields source={source} error={error} noun="project" />
               <PathField path={settings.path} error={error} />
             </>
           )}
@@ -215,6 +218,7 @@ function SettingsForm({ service, project, mayEdit }: FormProps) {
           )}
           <Pages rows={pages} change={setPages} />
           <Registries teamId={project.team_id} chosen={registries} change={setRegistries} />
+          <BaseImages teamId={project.team_id} saved={settings.base_images ?? []} />
         </Card>
         <Card>
           <StackFields settings={settings} error={error} />

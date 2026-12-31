@@ -2020,6 +2020,14 @@
           "kind": {
             "$ref": "#/components/schemas/ConnectionKind"
           },
+          "last_message_at": {
+            "description": "When a Git host last sent a message that was signed right, such as for a push. Empty if\nnone has arrived yet.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },
@@ -2035,7 +2043,7 @@
             "type": "array"
           },
           "status": {
-            "description": "`unchecked` until it was used.",
+            "description": "`ok` if it worked the last time, `failing` if its token or key was refused, and\n`unchecked` until it was used.",
             "type": "string"
           },
           "team_id": {
@@ -3068,6 +3076,16 @@
       "EditCompose": {
         "description": "What is left out stays as it is.",
         "properties": {
+          "base_images": {
+            "description": "Replaces all of them",
+            "items": {
+              "$ref": "#/components/schemas/BaseImage"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "compose": {
             "type": [
               "string",
@@ -5868,6 +5886,13 @@
       },
       "NewCompose": {
         "properties": {
+          "base_images": {
+            "description": "The private images that its Dockerfiles may use",
+            "items": {
+              "$ref": "#/components/schemas/BaseImage"
+            },
+            "type": "array"
+          },
           "compose": {
             "description": "The Compose file. Leave it out if it comes from Git",
             "type": [
@@ -7639,6 +7664,14 @@
                 "kind": {
                   "$ref": "#/components/schemas/ConnectionKind"
                 },
+                "last_message_at": {
+                  "description": "When a Git host last sent a message that was signed right, such as for a push. Empty if\nnone has arrived yet.",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "name": {
                   "type": "string"
                 },
@@ -7654,7 +7687,7 @@
                   "type": "array"
                 },
                 "status": {
-                  "description": "`unchecked` until it was used.",
+                  "description": "`ok` if it worked the last time, `failing` if its token or key was refused, and\n`unchecked` until it was used.",
                   "type": "string"
                 },
                 "team_id": {

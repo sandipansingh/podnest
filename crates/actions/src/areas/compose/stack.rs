@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use utoipa::ToSchema;
 
 use super::file::{Project, project_path, server_folder};
-use crate::Cx;
+use crate::{Cx, areas::services::BaseImage};
 
 const MOST_FILES: usize = 200;
 const MOST_FILE_BYTES: usize = 4 * 1024 * 1024;
@@ -79,6 +79,9 @@ pub struct Stack {
     /// The connections to registries that its private images come from.
     #[serde(default)]
     pub registries: Vec<String>,
+    /// The private images that its Dockerfiles may use.
+    #[serde(default)]
+    pub base_images: Vec<BaseImage>,
     /// For each service that sets no limit itself.
     pub memory_mb: u64,
     pub timeout_seconds: u32,
@@ -96,6 +99,7 @@ impl Stack {
             open_ports: false,
             server_folders: Vec::new(),
             registries: Vec::new(),
+            base_images: Vec::new(),
             memory_mb,
             timeout_seconds,
         }
@@ -118,6 +122,7 @@ impl Stack {
             open_ports: self.open_ports,
             server_folders: self.server_folders.clone(),
             registries: self.registries.clone(),
+            base_images: self.base_images.clone(),
             memory_mb: self.memory_mb,
             timeout_seconds: self.timeout_seconds,
             ..Default::default()
@@ -265,6 +270,10 @@ pub struct StackSettings {
     /// Connections. An image gets the login of the one that is for its registry.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub registries: Vec<String>,
+    /// The private images that its Dockerfiles may use. A build gets no others from their
+    /// registries, except Docker's official ones, because whoever can push writes the Dockerfile.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub base_images: Vec<BaseImage>,
     pub memory_mb: u64,
     pub timeout_seconds: u32,
     /// What the whole file may use, for the limits of a team. Empty until it is known: a file from
@@ -304,6 +313,7 @@ impl Default for StackSettings {
             open_ports: false,
             server_folders: Vec::new(),
             registries: Vec::new(),
+            base_images: Vec::new(),
             memory_mb: 1024,
             // Many ready-made services prepare their database at the first start.
             timeout_seconds: 300,
@@ -378,6 +388,7 @@ impl StackSettings {
             return Err(Error::invalid("path", "The file must be inside the repo."));
         }
         check_server_folders(&self.server_folders)?;
+        BaseImage::check(&self.base_images)?;
         for (n, web) in self.web.iter().enumerate() {
             if web.port == 0 {
                 return Err(Error::invalid("web", "A port is a number from 1 to 65535."));

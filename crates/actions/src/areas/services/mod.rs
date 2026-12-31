@@ -119,7 +119,7 @@ impl Action for CreateService {
         let team_id = Place::find(&**tx, &self.environment_id).await?.project.team_id;
         let settings = AppSettings::read(&merge(&json!({}), &self.settings))?;
         let source = self.source.iter().flat_map(|source| source.needs(None, &team_id));
-        Ok(source.chain(settings.needs(None, &team_id)).collect())
+        Ok(source.chain(BaseImage::needs(&settings.base_images, &[], &team_id)).collect())
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
@@ -136,7 +136,8 @@ impl Action for CreateService {
         }
         let name = clean_name(&self.name)?;
         let settings = merge(&json!({}), &self.settings);
-        AppSettings::read(&settings)?.check_connections(tx, &team_id).await?;
+        let bases = AppSettings::read(&settings)?.base_images;
+        BaseImage::check_connections(&bases, tx, &team_id).await?;
         let after = json!({
             "name": name,
             "slug": free_slug(tx, &name).await?,
@@ -227,8 +228,9 @@ impl Action for ChangeService {
         }
         if self.settings.contains_key("base_images") {
             let saved = &found.service.settings.0;
-            let new = AppSettings::read(&merge(saved, &self.settings))?;
-            needs.extend(new.needs(AppSettings::read(saved).ok().as_ref(), team_id));
+            let new = AppSettings::read(&merge(saved, &self.settings))?.base_images;
+            let now = AppSettings::read(saved).map(|now| now.base_images).unwrap_or_default();
+            needs.extend(BaseImage::needs(&new, &now, team_id));
         }
         Ok(needs)
     }
@@ -249,7 +251,8 @@ impl Action for ChangeService {
             let merged = merge(&found.service.settings.0, &self.settings);
             let settings = AppSettings::read(&merged)?;
             if self.settings.contains_key("base_images") {
-                settings.check_connections(tx, &found.place.project.team_id).await?;
+                let team_id = &found.place.project.team_id;
+                BaseImage::check_connections(&settings.base_images, tx, team_id).await?;
             }
             if copies(&merged) > copies(&found.service.settings.0) {
                 refuse_several(tx, &self.id).await?;

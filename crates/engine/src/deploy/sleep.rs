@@ -64,9 +64,14 @@ pub(crate) async fn stop_container(
     host: &dyn Host,
     state: &ContainerState,
 ) -> Result<()> {
-    match state.labels.get(super::DEPLOY) {
-        Some(id) => stop_one(host, &state.name, stop_time(&find(engine, id).await?)).await,
-        None => host.stop(&state.id, STOP).await,
+    let row = match state.labels.get(super::DEPLOY) {
+        Some(id) => deploys::Entity::find_by_id(id).one(engine.cx.db.read()).await?,
+        None => None,
+    };
+    // Its deploy can be gone already.
+    match host.stop(&state.id, row.as_ref().map_or(STOP, stop_time)).await {
+        Err(Error::NotFound { .. }) => Ok(()),
+        stopped => stopped,
     }
 }
 

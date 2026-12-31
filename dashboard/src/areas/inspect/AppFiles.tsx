@@ -6,7 +6,7 @@ import type { Project, Service, Volume } from '../../api/schema'
 import { Empty, Load } from '../../ui'
 import { box } from '../../ui/fields'
 import { Folder } from './Folder'
-import { nounOf } from '../projects/noun'
+import { hasParts, nextOf, nounOf } from '../projects/noun'
 
 /** The files in the volumes of one app, inside the app's page. */
 export default function AppFiles({ app, project }: { app: Service; project: Project }) {
@@ -26,8 +26,8 @@ export default function AppFiles({ app, project }: { app: Service; project: Proj
         const own = items.filter(({ kind }) => kind === 'volume')
         return own.length === 0 ? (
           <Empty>
-            This {nounOf(app)} has no volume. Files that it writes elsewhere are lost with the next
-            deploy, so they are not shown here.
+            This {nounOf(app)} has no volume. Files that it writes elsewhere are lost with the next{' '}
+            {nextOf(app)}, so they are not shown here.
           </Empty>
         ) : (
           <Volumes
@@ -50,9 +50,9 @@ function Volumes({ app, volumes, ...rights }: { app: Service; volumes: Volume[] 
   if (!volume) return null
   return (
     <div className="flex flex-col gap-4">
-      {app.kind === 'compose' && volume.name === 'project files' && (
+      {hasParts(app) && volume.name === 'project files' && (
         <p className="text-muted">
-          These are the files next to the Compose file. The next deploy writes them again, so
+          These are the files next to the Compose file. The next {nextOf(app)} writes them again, so
           changes here do not last.
         </p>
       )}

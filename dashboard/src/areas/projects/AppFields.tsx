@@ -201,9 +201,14 @@ function Build({ build, error }: { build: AppSettings['build'] & object; error: 
   )
 }
 
-type GitProps = { source?: SourceSpec; error: unknown; branches?: string[] }
+type GitProps = {
+  source?: SourceSpec
+  error: unknown
+  branches?: string[]
+  noun?: 'app' | 'project'
+}
 
-export function GitFields({ source, error, branches = [] }: GitProps) {
+export function GitFields({ source, error, branches = [], noun = 'app' }: GitProps) {
   return (
     <>
       <Field
@@ -223,11 +228,11 @@ export function GitFields({ source, error, branches = [] }: GitProps) {
         ))}
       </datalist>
       <Field
-        label="Folder of the app"
+        label={`Folder of the ${noun}`}
         name="root_dir"
         autoCapitalize="none"
         defaultValue={source?.root_dir ?? ''}
-        hint="For a repository with several apps, such as apps/web."
+        hint={`For a repository with several ${noun}s, such as ${noun}s/web.`}
         error={error}
       />
     </>
