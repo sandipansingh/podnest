@@ -1,11 +1,13 @@
 //! The login for one private image, and what keeps it to that image.
 
+use std::collections::BTreeSet;
+
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use podnest_actions::areas::deploys::Hidden;
 use podnest_core::Secret;
 use podnest_integrations::registries::{Login, registry_of};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Map, Value, json};
 
 const DOCKER_HUB: &str = "docker.io";
 
@@ -19,18 +21,6 @@ pub struct Access {
 }
 
 impl Access {
-    /// The login in the form of Docker's settings file, which `buildctl` also reads from a
-    /// variable. Only `buildctl` gets it, and hands it to BuildKit when a registry asks.
-    pub(super) fn login_file(&self) -> String {
-        // The old name that Docker still uses for its own registry.
-        let registry = match self.login.registry.as_str() {
-            DOCKER_HUB => "https://index.docker.io/v1/",
-            registry => registry,
-        };
-        let file = json!({ "auths": { registry: { "auth": encoded(&self.login).expose() } } });
-        format!("DOCKER_AUTH_CONFIG={file}")
-    }
-
     /// The full name without a version, as BuildKit writes it beside what it keeps.
     pub(super) fn name(&self) -> String {
         let full = full_name(&self.image);
@@ -42,7 +32,6 @@ impl Access {
     /// BuildKit's rules for what a build may fetch. The last one that fits counts.
     pub(super) fn policy(&self) -> Vec<u8> {
         let image = format!("docker-image://{}", full_name(&self.image));
-        let rule = |action: &str, what: &str| json!({ "action": action, "selector": { "identifier": what } });
         let rules = [
             rule("DENY", "*"),
             rule("ALLOW", "local://*"),
@@ -52,6 +41,60 @@ impl Access {
         ];
         json!({ "version": 1, "rules": rules }).to_string().into_bytes()
     }
+}
+
+/// The rules for a Dockerfile that may use these images. Others it can take from everywhere, but
+/// not from a registry that gets a login: whoever can push writes the Dockerfile, and must not read
+/// everything that the login may.
+pub(super) fn policy_for(bases: &[Access]) -> Vec<u8> {
+    let mut rules = vec![];
+    let registries: BTreeSet<_> = bases.iter().map(|base| registry_of(&base.image)).collect();
+    for registry in &registries {
+        // Docker's own has several names, and BuildKit gives the login to some of them.
+        let host = match registry.as_str() {
+            DOCKER_HUB => r"([a-z0-9-]+\.)*docker\.(io|com)".to_owned(),
+            registry => escaped(registry),
+        };
+        // BuildKit also has "docker-image+blob", for one layer of an image.
+        let every = format!(r"(?i)^docker-image(\+[a-z]+)?://{host}\.?(:[0-9]+)?/");
+        let selector = json!({ "identifier": every, "match_type": "REGEX" });
+        rules.push(json!({ "action": "DENY", "selector": selector }));
+    }
+    if registries.contains(DOCKER_HUB) {
+        // Everyone can read these. The second one reads the "# syntax" line.
+        rules.push(rule("ALLOW", "docker-image://docker.io/library/*"));
+        rules.push(rule("ALLOW", "docker-image://docker.io/docker/dockerfile:*"));
+    }
+    for name in bases.iter().map(Access::name) {
+        rules.push(rule("ALLOW", &format!("docker-image://{name}:*")));
+        rules.push(rule("ALLOW", &format!("docker-image://{name}@sha256:*")));
+    }
+    json!({ "version": 1, "rules": rules }).to_string().into_bytes()
+}
+
+fn rule(action: &str, what: &str) -> Value {
+    json!({ "action": action, "selector": { "identifier": what } })
+}
+
+/// A text that a pattern takes as it is.
+fn escaped(text: &str) -> String {
+    let one = |c: char| if c.is_ascii_alphanumeric() { c.to_string() } else { format!("\\{c}") };
+    text.chars().map(one).collect()
+}
+
+/// The logins in the form of Docker's settings file, which `buildctl` also reads from a variable.
+/// Only `buildctl` gets it, and hands them to BuildKit when a registry asks.
+pub(super) fn login_file<'a>(logins: impl IntoIterator<Item = &'a Login>) -> String {
+    let one = |login: &Login| {
+        // The old name that Docker still uses for its own registry.
+        let registry = match login.registry.as_str() {
+            DOCKER_HUB => "https://index.docker.io/v1/",
+            registry => registry,
+        };
+        (registry.to_owned(), json!({ "auth": encoded(login).expose() }))
+    };
+    let all: Map<String, Value> = logins.into_iter().map(one).collect();
+    format!("DOCKER_AUTH_CONFIG={}", json!({ "auths": all }))
 }
 
 /// One thing in the builder's cache, as `buildctl du` lists it.

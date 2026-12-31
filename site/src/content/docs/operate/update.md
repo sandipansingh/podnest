@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-In the early preview:
+This gets the next preview:
 
 ```sh
 sudo podnest-admin update
