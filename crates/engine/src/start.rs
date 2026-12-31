@@ -73,7 +73,7 @@ pub async fn run(
     let listener = listen(socket)
         .await
         .with_context(|| format!("could not open the socket {}", socket.display()))?;
-    let tunnels = tunnel::routes(host.clone(), stop.clone());
+    let tunnels = tunnel::routes(servers.clone(), stop.clone());
     let compose = compose::routes(servers.clone());
     let engine = Arc::new(Engine {
         host,

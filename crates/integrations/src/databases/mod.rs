@@ -23,12 +23,19 @@ pub trait DatabaseEngine: Send + Sync {
         self.port()
     }
 
+    /// Whether a program outside is refused when `DbSpec::tls` is set and it does not use TLS. Apps in
+    /// the same environment may always connect without.
+    fn refuses_plain(&self) -> bool {
+        self.supports_tls() && self.tls_port() != self.port()
+    }
+
     /// Whether apps can connect with TLS when `DbSpec::tls` is set.
     fn supports_tls(&self) -> bool;
 
     /// The container to start. The caller may still change it, such as its image or labels.
     ///
-    /// If `db.tls` is set, connections with TLS work and plain ones still do too. Pass the
+    /// If `db.tls` is set, connections with TLS work and plain ones of apps in the same environment still
+    /// do too. Pass the
     /// certificate and its key as environment values, and let a start script write them to files
     /// that only the database's user can read. Their folder must stay with root and outside the
     /// volume: the script runs as root at every start, and an app can run programs as the database's

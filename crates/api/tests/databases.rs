@@ -357,7 +357,7 @@ async fn a_tunnel_carries_bytes_both_ways() {
         let environment =
             environments::Entity::find().one(web.cx.db.read()).await.unwrap().unwrap();
         let expected = format!(
-            "GET /databases/{id}/tunnel?name=shop-db&environment_id={}&port=5432 HTTP/1.1",
+            "GET /servers/srv_local/databases/{id}/tunnel?name=shop-db&environment_id={}&port=5432 HTTP/1.1",
             environment.id
         );
         assert_eq!(*asked.lock().unwrap(), [expected]);
@@ -544,8 +544,8 @@ async fn the_form_knows_every_kind_of_database() {
         assert_eq!((&kind("dragonfly")["least_memory_mb"]), &json!(320));
         assert_eq!(kind("libsql")["has_username"], false);
         assert_eq!(
-            (&postgres["tls_only"], &kind("redis")["tls_only"]),
-            (&json!(false), &json!(true))
+            (&postgres["tls_only"], &kind("mysql")["tls_only"]),
+            (&json!(true), &json!(false))
         );
         assert_eq!(kind("redis")["has_database_name"], false);
         web.call("", "GET /databases/engines", Value::Null).await.fails(401, "signed_out");
