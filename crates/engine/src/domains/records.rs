@@ -226,7 +226,9 @@ async fn settle(engine: &Engine, id: &str, team: Option<&str>) -> Result<()> {
         records.tries += 1;
         records.next_try_at = now + (MINUTE << (records.tries - 1).min(8));
         records.problem = Some(error.public_message());
-        let is_unclear = is_late || records.made.iter().any(|made| !made.sure);
+        // Made, but the old one is still there.
+        let is_half = records.sure().any(|made| records.wanted.contains(&made.record));
+        let is_unclear = is_late || is_half || records.made.iter().any(|made| !made.sure);
         let is_no = matches!(
             error,
             Error::Conflict { .. } | Error::Invalid { .. } | Error::NotFound { .. }
@@ -306,6 +308,7 @@ async fn make(cx: &Cx, id: &str, team: &str) -> Result<()> {
                 change(cx, id, |records| records.made.retain(|one| one != old)).await?;
             }
         }
+        change(cx, id, |records| records.wanted.retain(|one| one != text)).await?;
     }
     Ok(())
 }
@@ -316,7 +319,6 @@ async fn confirm(cx: &Cx, id: &str, account: &DnsAccount, text: &str) -> Result<
         for made in &mut records.made {
             made.sure |= made.record == text && made.account == *account;
         }
-        records.wanted.retain(|one| one != text);
     })
     .await
     .map(drop)

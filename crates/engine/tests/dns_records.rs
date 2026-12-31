@@ -53,6 +53,8 @@ enum Mood {
     Fine,
     /// Says no to every change.
     Refuses,
+    /// Makes records, and removes none.
+    Keeps,
     /// Makes the record, and then neither says so nor answers anything else.
     Dies,
     /// Never answers when it should make a record.
@@ -153,6 +155,9 @@ impl DnsProvider for Account {
 
     async fn remove(&self, _: &Zone, record: &Record) -> Result<()> {
         self.check(true)?;
+        if *self.mood.lock().unwrap() == Mood::Keeps {
+            return Err(Error::conflict("The stand-in keeps it."));
+        }
         self.held.lock().unwrap().retain(|there| *there != text(record));
         self.publish();
         Ok(())
@@ -460,8 +465,13 @@ fn after_a_move_the_old_record_goes_last() {
         choose().await;
         assert_eq!(account.held(), [RECORD, "AAAA shop.test 2001:db8::9"]);
         account.held.lock().unwrap().pop();
+        account.is(Mood::Keeps);
         choose().await;
-        assert_eq!(account.held(), [new]);
+        assert_eq!(account.held(), [RECORD, new]);
+        account.is(Mood::Fine);
+        install.world.team.clock.advance(Duration::from_secs(60));
+        look_after_records(&install.world.engine, None).await.unwrap();
+        assert_eq!(account.held(), [new], "it tries again");
         let made: Vec<_> = install.known(&id).await.unwrap().made;
         assert_eq!((made.len(), &*made[0].record), (1, new));
     });
