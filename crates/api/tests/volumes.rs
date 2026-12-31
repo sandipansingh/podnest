@@ -33,7 +33,7 @@ async fn an_app_gets_changes_and_loses_a_volume() {
         web.call(&member, &post, uploads.clone()).await.fails(403, "forbidden");
         for path in ["/", "/etc", "uploads", "/app/../etc"] {
             let wrong = json!({ "name": "Wrong", "mount_path": path });
-            web.call(&owner, &post, wrong).await.fails(422, "invalid");
+            web.call(&owner, &post, wrong).await.fails(400, "invalid");
         }
         let made = web.call(&owner, &post, uploads.clone()).await.is(200);
         let volume = made["id"].as_str().unwrap();
