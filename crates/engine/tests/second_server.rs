@@ -163,6 +163,18 @@ fn an_app_deploys_to_a_second_server() {
         assert_eq!(started, std::slice::from_ref(&one.id));
         assert_eq!(second.visit("shop.example.com"), "version one");
 
+        // A full disk or a power cut left only half of what Caddy saved.
+        let saved = "/config/caddy/autosave.json";
+        let cut = format!("head -c 300 {saved} >/tmp/half && cat /tmp/half >{saved}");
+        there(&["exec", &second.places.caddy, "sh", "-c", &cut]).unwrap();
+        there(&["restart", "-t", "0", &second.places.caddy]).unwrap();
+        let start = Instant::now();
+        while second.try_visit("shop.example.com", "") != Ok("version one".to_owned()) {
+            assert!(start.elapsed() < Duration::from_secs(30), "the sites stay away");
+            repair(&world.engine).await.ok();
+            sleep(Duration::from_millis(200)).await;
+        }
+
         // The login gate closes it there too, and asks `web` back here.
         second.web.answer_for(&app.id);
         world.act(SetLoginGate { service_id: app.id.clone(), on: true }).await;
