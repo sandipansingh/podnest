@@ -152,7 +152,7 @@ impl Backups<'_> {
     /// alone, if engine ended right after its container was removed.
     async fn clear(&self, server_id: &str) -> Result<()> {
         let (db, host) = (self.engine.cx.db.read(), self.engine.host(server_id).await?);
-        let volumes = host.volumes().await?;
+        let volumes = host.check_volumes().await?;
         let volumes = volumes.iter().filter_map(|(name, labels)| {
             let id = labels.get(CHECK)?;
             (name.strip_prefix(NAME) == Some(id)).then_some((&**id, labels.get(ENVIRONMENT)?))

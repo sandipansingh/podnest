@@ -19,7 +19,7 @@ const MEMBER_MAY: [&str; 3] = ["deploys.create", "deploys.rollback", "services.r
 /// What someone who is not signed in may read, because the sign-in page needs it, or because it
 /// sends visitors of a hosted app to that page. A new address here is open to the whole internet,
 /// so add one only when it must be.
-const OPEN: [&str; 4] = ["/system/health", "/branding", "/sso/", "/gate/"];
+const OPEN: [&str; 5] = ["/system/health", "/branding", "/sign-in/", "/sso/", "/gate/"];
 
 /// Takes only a token of its own, never a session.
 const SCIM: &str = "/scim/v2/";
