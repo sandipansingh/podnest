@@ -1,11 +1,11 @@
 import { RefreshCw, SquareTerminal } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { useState } from 'react'
 import { useCan } from '../../api/access'
 import { api } from '../../api/client'
 import type { Container, Project, Service } from '../../api/schema'
-import { Button, Empty, Load, Problem } from '../../ui'
+import { Button, Empty, Load } from '../../ui'
 import { Select } from '../../ui/fields'
-import { Frame } from './Frame'
+import { Frame, Middle } from './Frame'
 import { Shell } from './Shell'
 
 /** A terminal in a container of one app, inside the app's page. */
@@ -57,7 +57,8 @@ function Choice({ serviceId, appName, containers, refresh }: ChoiceProps) {
       setError(reason)
       refresh()
     }
-    return <Shell serviceId={serviceId} container={open} end={end} />
+    const path = `/services/${encodeURIComponent(serviceId)}/terminal`
+    return <Shell path={path} container={open} title={open} end={end} />
   }
   const container = containers.find(({ name }) => name === chosen) ?? containers[0]
   if (!container) {
@@ -109,17 +110,5 @@ function Choice({ serviceId, appName, containers, refresh }: ChoiceProps) {
         </Button>
       </Middle>
     </Frame>
-  )
-}
-
-function Middle(props: { title: string; error?: Error; children: ReactNode }) {
-  return (
-    <div className="flex h-full flex-col items-center justify-center overflow-y-auto bg-dots p-5">
-      <div className="flex w-full max-w-md flex-col items-center gap-4 rounded-lg border border-line bg-raised p-6 text-center shadow-card">
-        <h2 className="text-base font-semibold">{props.title}</h2>
-        {props.children}
-        <Problem error={props.error} />
-      </div>
-    </div>
   )
 }

@@ -21,7 +21,7 @@ use podnest_core::{ContainerCommand, ContainerSpec, Error, LogLine, Result};
 use podnest_integrations::registries::Login;
 use tokio::io::AsyncRead;
 
-use crate::inspect::Inside;
+use crate::inspect::{Inside, ServerShell};
 
 pub use apart::{Apart, FILES, Files, KEPT};
 pub(crate) use beside::IMAGE as HELPER_IMAGE;
@@ -223,6 +223,11 @@ pub trait Host: Send + Sync {
     async fn server_usage(&self) -> Result<ServerUsage>;
     /// Docker itself, without any of the checks here. Only for `inspect`, which has its own.
     async fn inside(&self) -> Result<Inside> {
+        Err(Error::NotBuiltYet)
+    }
+    /// A shell on the server itself, with columns and rows. Only for `inspect`: `web` has checked
+    /// who asks, and that it is switched on for this server.
+    async fn shell(&self, _size: (u16, u16)) -> Result<ServerShell> {
         Err(Error::NotBuiltYet)
     }
 }

@@ -1477,6 +1477,34 @@
         ],
         "description": "The answer to a change: what the action gives back, and what `undo` needs."
       },
+      "Changed_ServerTerminalState": {
+        "allOf": [
+          {
+            "properties": {
+              "on": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "on"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "audit_event_id": {
+                "description": "Pass it to `POST /audit-events/{id}/undo` to take the change back.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "audit_event_id"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "The answer to a change: what the action gives back, and what `undo` needs."
+      },
       "Changed_Shown": {
         "allOf": [
           {
@@ -3154,6 +3182,17 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "EditServerTerminal": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
         "type": "object"
       },
       "EditService": {
@@ -11036,6 +11075,29 @@
         },
         "required": [
           "working"
+        ],
+        "type": "object"
+      },
+      "ServerTerminal": {
+        "properties": {
+          "on": {
+            "description": "Off by default",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
+      "ServerTerminalState": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
         ],
         "type": "object"
       },
@@ -23883,7 +23945,51 @@
     },
     "/servers/{id}/terminal": {
       "get": {
-        "operationId": "get_servers_id_terminal",
+        "description": "Only for the owner of the install, in the dashboard, and only where it is switched on. It works\nlike the terminal of a service. If the last sign-in is over 10 minutes old, it says\n`{\"error\": \"...\", \"code\": \"sign_in_again\"}`.",
+        "operationId": "open_server_terminal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "80 by default",
+            "in": "query",
+            "name": "columns",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "24 by default",
+            "in": "query",
+            "name": "rows",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Connected"
+          }
+        },
+        "summary": "A terminal on a server itself, as a WebSocket"
+      }
+    },
+    "/servers/{id}/terminal-access": {
+      "get": {
+        "operationId": "read_server_terminal",
         "parameters": [
           {
             "in": "path",
@@ -23898,14 +24004,105 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ServerTerminal"
+                }
               }
-            },
-            "description": "OK"
+            }
           }
         },
-        "summary": "A terminal, as a WebSocket",
-        "x-podnest-planned": true
+        "summary": "Whether a server's own terminal is switched on"
+      },
+      "put": {
+        "description": "Only for the owner of the install, who signed in a moment ago. Off also ends the open ones.",
+        "operationId": "set_server_terminal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only show what would happen. The answer is then the one of 202.",
+            "in": "query",
+            "name": "plan",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditServerTerminal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changed_ServerTerminalState"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "change": {
+                      "description": "What a change does. Secret values are never in it.",
+                      "properties": {
+                        "after": {},
+                        "before": {},
+                        "warnings": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "before",
+                        "after",
+                        "warnings"
+                      ],
+                      "type": "object"
+                    },
+                    "plan_id": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "change"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was done yet. A person has to approve it first."
+          }
+        },
+        "summary": "Switch a server's own terminal on or off",
+        "x-podnest-action": "servers.terminal.set",
+        "x-podnest-permission": "servers.run"
       }
     },
     "/servers/{id}/trust-new-key": {

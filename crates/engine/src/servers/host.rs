@@ -27,7 +27,7 @@ use crate::{
         Apart, BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, LocalHost,
         ServerUsage, Task, of_server, only,
     },
-    inspect::Inside,
+    inspect::{Inside, ServerShell},
     routes::Caddy,
 };
 
@@ -318,6 +318,10 @@ impl Host for SshHost {
     async fn inside(&self) -> Result<Inside> {
         let docker = self.there(self.calls.inside()).await?.docker;
         Ok(Inside { docker, ..self.there(self.streams.inside()).await? })
+    }
+
+    async fn shell(&self, size: (u16, u16)) -> Result<ServerShell> {
+        Ok(ServerShell::OverSsh(self.link.shell(size).await?))
     }
 
     async fn save_image(&self, image: &str) -> Result<BoxRead> {

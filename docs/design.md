@@ -352,6 +352,9 @@ lives in `/var/lib/podnest`.
 - The database is one SQLite file both can open, or PostgreSQL. It also holds the job queue.
 - The dashboard has no private back door: it uses the same HTTP API that API keys, the CLI
   and AI tools will use later. **(foundation)**
+- The terminal of a server itself is off by default, and `engine` checks that by itself, so access to
+  its socket alone opens no shell. `web` can write to the database, though: whoever takes over `web`
+  completely could switch it on.
 - Caddy's admin API uses a Unix socket shared only with `engine`. App containers share a
   network with Caddy, so a network port would let them rewrite routes. `engine` listens on a Unix
   socket too, shared only with `web`.

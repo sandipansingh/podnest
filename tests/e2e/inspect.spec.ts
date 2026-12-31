@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { expect, type Podnest, setUp, test } from './podnest.ts'
+import { expect, owner, type Podnest, setUp, test } from './podnest.ts'
 
 type File = { name: string; kind: string; size_bytes: number; changed_at: number }
 
@@ -234,4 +234,56 @@ test('a server shows its containers and images', async ({ page, podnest }) => {
   await expect(page.getByRole('table', { name: 'Containers' })).toContainText('Shop')
   await expect(page.getByRole('table', { name: 'Containers' })).toContainText('db')
   await expect(page.getByRole('table', { name: 'Images' })).toContainText('Not in use')
+})
+
+test('the owner switches on the terminal of a server and opens it', async ({ page, podnest }) => {
+  await setUp(page, podnest)
+  await page.goto(`${podnest.url}/servers`)
+  await page.getByRole('row', { name: /Podnest runs here/ }).getByRole('link').click()
+  await page
+    .getByRole('navigation', { name: 'Parts of the server' })
+    .getByRole('link', { name: 'Terminal' })
+    .click()
+  const part = page.getByRole('region', { name: 'Terminal' })
+  // Podnest's own server. The question says what is at stake there.
+  await expect(part).toContainText('It is switched off.')
+  await part.getByRole('button', { name: 'Switch on' }).click()
+  const question = page.getByRole('dialog')
+  await expect(question).toContainText('Podnest itself runs on this server.')
+  await question.getByRole('button', { name: 'Cancel' }).click()
+
+  const id = await page.evaluate(async () => {
+    const answer = await fetch('/api/v1/servers', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Second', host: '192.0.2.1' }),
+    })
+    if (!answer.ok) throw new Error(await answer.text())
+    return (await answer.json()).id
+  })
+  let old = true
+  await page.routeWebSocket(/\/servers\/[^/]+\/terminal\?/, (socket) => {
+    if (old) {
+      socket.send(JSON.stringify({ error: 'Please sign in again.', code: 'sign_in_again' }))
+      void socket.close()
+      return
+    }
+    socket.send(Buffer.from('root@second:~# '))
+  })
+  await page.goto(`${podnest.url}/servers/${id}/terminal`)
+  await expect(part).toContainText('It is switched off.')
+  await part.getByRole('button', { name: 'Switch on' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Switch on' }).click()
+
+  await part.getByRole('button', { name: 'Open terminal' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Show that it is you' })
+  await expect(dialog).toContainText('this gives control of a whole server')
+  old = false
+  await dialog.getByLabel('Password').fill(owner.password)
+  await dialog.getByRole('button', { name: 'Sign in' }).click()
+  await expect(part.locator('.xterm-rows')).toContainText('root@second')
+
+  await part.getByRole('button', { name: 'Close terminal' }).click()
+  await part.getByRole('button', { name: 'Switch off' }).click()
+  await expect(part).toContainText('It is switched off.')
 })
