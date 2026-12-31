@@ -30,7 +30,7 @@ export function Table<Row>({ label, rows, id, columns, actions, empty }: TablePr
   const look = ({ right, wideOnly }: Column<Row>) =>
     `px-5 ${right ? 'text-right tabular-nums' : 'text-left'} ${wideOnly ? 'max-md:hidden' : ''}`
   return (
-    <div className="contain-inline-size overflow-x-auto rounded-lg border border-line bg-panel">
+    <div className="relative contain-inline-size overflow-x-auto rounded-lg border border-line bg-panel">
       <table aria-label={label} className="w-full">
         <thead>
           <tr className="border-b border-line bg-raised text-muted">
