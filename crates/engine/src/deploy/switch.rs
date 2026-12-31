@@ -1,5 +1,15 @@
 //! Which deploy visitors see. The database is changed first, then Caddy. If something stops in
 //! between, `repair` brings Caddy to what the database says.
+//!
+//! The first version of a service is the other way round, because its address leads nowhere before:
+//! people open it as soon as it is ready, and Caddy needs a second to learn a new address.
+
+use std::{
+    collections::HashMap,
+    pin::pin,
+    sync::{MutexGuard, PoisonError},
+    time::Duration,
+};
 
 use podnest_actions::areas::{
     app_sleep::{count_again, set_asleep},
@@ -17,7 +27,7 @@ use podnest_db::{
     sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel},
 };
 
-use tokio::sync::OwnedMutexGuard;
+use tokio::{sync::OwnedMutexGuard, time::timeout};
 
 use super::{
     alert, deploy_id, log,
@@ -26,6 +36,9 @@ use super::{
     sleep_later, values,
 };
 use crate::{Engine, work::Handler};
+
+/// How long the first version of a service waits for Caddy to know its address.
+const FOR_CADDY: Duration = Duration::from_secs(15);
 
 inventory::submit! {
     // "Resume automatic deploys" with the newest version. One that is newer still wins.
@@ -80,14 +93,93 @@ pub async fn finish(engine: &Engine, row: &deploys::Model) -> Result<bool> {
 }
 
 pub(crate) async fn change(engine: &Engine, row: &deploys::Model, who: Who<'_>) -> Result<bool> {
-    let tx = engine.cx.db.begin_write().await?;
-    let (live, server_id) = save(engine, &tx, &row.id, who).await?;
-    tx.commit().await?;
-    if live && let Err(error) = engine.apply_routes(&server_id).await {
+    let Some(first) = First::find(engine, row, who).await? else {
+        return save_and_lead(engine, row, who, None).await;
+    };
+    let server_id = first.server_id.clone();
+    let mut leading = pin!(engine.apply_routes(&server_id));
+    // A deploy does not wait for ever for a Caddy that does not answer. It is told again later.
+    match timeout(FOR_CADDY, &mut leading).await {
+        Ok(led) => {
+            if let Err(error) = led {
+                tracing::warn!("Caddy does not know {} yet: {error}", row.id);
+            }
+            save_and_lead(engine, row, who, Some(first)).await
+        }
+        Err(_) => {
+            tracing::warn!("Caddy does not know {} yet: it is slow", row.id);
+            // It must not be broken off: what it started in Caddy's container would go on, next to
+            // that of the next change, and both write the same files.
+            tokio::join!(leading, save_and_lead(engine, row, who, Some(first))).1
+        }
+    }
+}
+
+/// Saves the change, and then tells Caddy what the database says.
+async fn save_and_lead(
+    engine: &Engine,
+    row: &deploys::Model,
+    who: Who<'_>,
+    first: Option<First<'_>>,
+) -> Result<bool> {
+    let saved = async {
+        let tx = engine.cx.db.begin_write().await?;
+        let saved = save(engine, &tx, &row.id, who).await?;
+        tx.commit().await?;
+        Ok(saved)
+    }
+    .await;
+    // From here on, only the database counts.
+    let was_led = first.map(|first| first.server_id.clone());
+    let (live, server_id) = match saved {
+        Ok(saved) => saved,
+        Err(error) => {
+            // Such as one that a person stopped in the last moment.
+            if let Some(server_id) = was_led {
+                engine.apply_routes(&server_id).await.ok();
+            }
+            return Err(error);
+        }
+    };
+    if (live || was_led.is_some())
+        && let Err(error) = engine.apply_routes(&server_id).await
+    {
         // The choice is saved, so repair finishes this within a minute.
         tracing::error!("{} is live, but Caddy does not know it yet: {error}", row.id);
     }
     Ok(live)
+}
+
+/// The first version of a service, which Caddy may lead visitors to although the database does not
+/// say so yet.
+struct First<'a> {
+    engine: &'a Engine,
+    service_id: String,
+    server_id: String,
+}
+
+impl<'a> First<'a> {
+    /// `None` if this is not the first one, or does not go live.
+    async fn find(engine: &'a Engine, row: &deploys::Model, who: Who<'_>) -> Result<Option<Self>> {
+        let found = Found::find_active(engine.cx.db.read(), &row.service_id).await?;
+        let waits = who == Who::Automatic && holds(&found.service, row);
+        if found.service.live_deploy_id.is_some() || waits || matches!(who, Who::InsteadOf(_)) {
+            return Ok(None);
+        }
+        let (service_id, server_id) = (found.service.id, found.service.server_id);
+        soon(engine).insert(service_id.clone(), row.id.clone());
+        Ok(Some(Self { engine, service_id, server_id }))
+    }
+}
+
+impl Drop for First<'_> {
+    fn drop(&mut self) {
+        soon(self.engine).remove(&self.service_id);
+    }
+}
+
+fn soon(engine: &Engine) -> MutexGuard<'_, HashMap<String, String>> {
+    engine.soon.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Gives a version that just went live the ports of its app. It is live already, so whatever fails

@@ -5,7 +5,10 @@ mod world;
 
 use podnest_actions::{
     LOCAL_SERVER,
-    areas::system::{ChangeOwnDomains, OwnDomains, remember_dashboard},
+    areas::{
+        domains::CreateDomain,
+        system::{ChangeOwnDomains, OwnDomains, remember_dashboard},
+    },
 };
 use podnest_db::{
     entities::{jobs, users},
@@ -16,6 +19,7 @@ use podnest_db::{
 use podnest_engine::{
     domains::{Dns, Outside, own::check},
     sites,
+    tunnel::addresses,
 };
 use serde_json::Value;
 use world::{Names, World, run};
@@ -134,5 +138,28 @@ fn no_app_answers_at_an_earlier_name_of_the_dashboard() {
         for host in ["former.test", "panel.apps.test"] {
             assert!(!hosts.contains(&host.to_owned()), "{host} is in {hosts:?}");
         }
+    });
+}
+
+#[test]
+fn the_records_in_the_way_of_a_tunnel_are_found() {
+    run(async {
+        let (world, names) = world().await;
+        names.leads("podnest-check.apps.test", &["198.51.100.4"]);
+        let app = world.app("shop").await;
+        world.act(CreateDomain::new(&app.id, "shop.test")).await;
+        world.act(CreateDomain::new(&app.id, "new.test")).await;
+        names.leads("shop.test", &[SERVER, "2001:db8::7"]);
+
+        let found = addresses::find(&world.engine).await.unwrap();
+        let found: Vec<_> =
+            found.iter().map(|one| (&*one.host, one.leads_to.join(" "), one.known)).collect();
+        let all = [
+            ("deploy.test", SERVER.to_owned(), true),
+            ("*.apps.test", "198.51.100.4".to_owned(), true),
+            ("new.test", String::new(), true),
+            ("shop.test", format!("{SERVER} 2001:db8::7"), true),
+        ];
+        assert_eq!(found, all);
     });
 }

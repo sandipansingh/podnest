@@ -131,10 +131,11 @@ fn group(server_id: &str) -> String {
     format!("{HANDLER}:{server_id}")
 }
 
-/// Orders a cleaning of a server.
+/// Orders a cleaning of a server. It can take long, so it is of the kind with many places: changes that
+/// a person waits for must not stand behind it.
 pub async fn order(tx: &WriteTx, server_id: &str, by_person: bool, now_ms: i64) -> Result<String> {
     let job = NewJob {
-        kind: JobKind::Update,
+        kind: JobKind::Cron,
         payload: json!({ "handler": HANDLER, "by_person": by_person }),
         server_id: server_id.to_owned(),
         group_key: Some(group(server_id)),
@@ -145,7 +146,7 @@ pub async fn order(tx: &WriteTx, server_id: &str, by_person: bool, now_ms: i64) 
 
 async fn trim_later(cx: &Cx, tx: &WriteTx, service_id: Option<&str>) -> Result<()> {
     let job = NewJob {
-        kind: JobKind::Update,
+        kind: JobKind::Cron,
         payload: json!({ "handler": TRIM, "service_id": service_id }),
         server_id: LOCAL_SERVER.to_owned(),
         group_key: Some(TRIM.to_owned()),

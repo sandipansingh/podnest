@@ -458,6 +458,9 @@ impl<'a> Way<'a> {
     }
 
     async fn stop_app(&self, host: &dyn Host) -> Result<()> {
+        // Whoever starts containers of the app now ends first, and whoever comes later sees that the
+        // app goes back.
+        let _held = compose::lock_soon(self.service_id).await?;
         let all = host.list().await?;
         commands::make_way(self.engine, host, self.service_id, &all).await?;
         for state in all {

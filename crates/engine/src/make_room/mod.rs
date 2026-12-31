@@ -53,7 +53,7 @@ inventory::submit! {
 
 inventory::submit! {
     Handler {
-        kind: JobKind::Update,
+        kind: JobKind::Cron,
         name: HANDLER,
         run: |engine, job, stop| Box::pin(async move {
             let by_person = job.payload["by_person"] == true;
@@ -67,7 +67,7 @@ inventory::submit! {
 
 inventory::submit! {
     Handler {
-        kind: JobKind::Update,
+        kind: JobKind::Cron,
         name: TRIM,
         run: |engine, job, _| Box::pin(async move {
             trim(&engine, job.payload["service_id"].as_str()).await
