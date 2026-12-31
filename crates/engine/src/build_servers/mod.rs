@@ -78,7 +78,7 @@ pub(crate) enum Turn<'a> {
 pub(crate) enum Place {
     /// On Podnest's own server.
     Here,
-    There(servers::Model, Arc<SshHost>),
+    There(Box<servers::Model>, Arc<SshHost>),
 }
 
 /// Finds the place to build a version for `host`, the server of the app. `elsewhere` means that the
@@ -108,7 +108,7 @@ pub(crate) async fn place(
         && (mine == 0 || matches!(turn, Turn::Job(Some(_))))
     {
         let (row, ssh) = fitting.swap_remove(mine);
-        return Ok(Some(Place::There(row, ssh)));
+        return Ok(Some(Place::There(Box::new(row), ssh)));
     }
     let (row, _) = fitting.swap_remove(0);
     log.say(&format!("{} will build this version as soon as it has a free place", row.name)).await;
