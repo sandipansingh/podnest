@@ -3,6 +3,8 @@ import type { components } from '../../api/schema'
 export type Domain = components['schemas']['Domain'] & {
   /** What is wrong now, in a sentence. Also for a live one, if its DNS changed later. */
   problem?: string | null
+  /** Shows that the name belongs to this team, while Podnest has not found it yet. */
+  proof_record?: string | null
 }
 export type EditDomain = components['schemas']['EditDomain']
 
@@ -36,7 +38,7 @@ export type DnsRecord = { type: string; name: string; value: string }
 export function readRecord(text: string | null | undefined): DnsRecord | undefined {
   const [type, name, value, ...rest] = (text ?? '').trim().split(/\s+/)
   if (!type || !name || !value || rest.length > 0) return undefined
-  return /^(A|AAAA|CNAME)$/.test(type) ? { type, name, value } : undefined
+  return /^(A|AAAA|CNAME|TXT)$/.test(type) ? { type, name, value } : undefined
 }
 
 type Headers = Record<string, string>

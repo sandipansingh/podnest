@@ -52,6 +52,7 @@ async function standIn(page: Page, serviceId: string, domains: Domain[] = []) {
         access_rules: {},
         status: 'waiting_for_dns',
         dns_record: `A ${body.host} 203.0.113.7`,
+        proof_record: `TXT _podnest.${body.host} podnest-team=1f0c`,
         ...body,
       })
     }
@@ -131,6 +132,9 @@ test('a person adds a domain, sees what to set, and watches it go live', async (
   await expect(row.getByText('Waiting for DNS')).toBeVisible()
   await expect(row.getByText('203.0.113.7', { exact: true })).toBeVisible()
   expect(sent[0]?.body).toEqual({ host: 'shop.example', redirect_to: null })
+  await expect(row.getByText('podnest-team=1f0c', { exact: true })).toBeVisible()
+  await expect(row.getByText('_podnest', { exact: true })).toBeVisible()
+  await expect(row.getByRole('button', { name: 'Copy the value of the TXT record' })).toBeVisible()
 
   await row.getByText('It still does not work').click()
   await expect(row.getByText('dig +short A shop.example')).toBeVisible()
@@ -138,7 +142,7 @@ test('a person adds a domain, sees what to set, and watches it go live', async (
   await row.getByRole('button', { name: 'Lead www.shop.example to shop.example' }).click()
   await expect(page.getByText('Leads visitors to shop.example')).toBeVisible()
 
-  for (const domain of domains) domain.status = 'live'
+  for (const domain of domains) Object.assign(domain, { status: 'live', proof_record: null })
   await expect(page.getByText('Live', { exact: true })).toHaveCount(2, {
     timeout: 15_000,
   })
