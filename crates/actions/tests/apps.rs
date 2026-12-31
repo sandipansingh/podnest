@@ -3,13 +3,14 @@
 use std::collections::BTreeMap;
 
 use podnest_actions::{
-    Action, Cx, Outcome,
+    Action, Actor, ActorKind, Cx, Outcome, approve,
     areas::{
         deploys::{self, CancelDeploy, CreateDeploy, ResumeDeploys, Rollback},
         env_vars::{ChangeEnvVar, CreateEnvVar, DeleteEnvVar},
         environments::{CreateEnvironment, DeleteEnvironment, RestoreEnvironment},
-        projects::{CreateProject, DeleteProject},
+        projects::{CreateProject, DeleteProject, RestoreProject},
         services::{ChangeService, CreateService, DeleteService, RestoreService, SourceSpec},
+        settings::ChangeSettings,
     },
     run,
     testing::Team,
@@ -29,6 +30,25 @@ use podnest_db::{
     testing::both,
 };
 use serde_json::{Value, json};
+
+fn plan<T>(outcome: Outcome<T>) -> Option<String> {
+    match outcome {
+        Outcome::Waiting { plan_id, .. } => Some(plan_id),
+        Outcome::Done { .. } => None,
+    }
+}
+
+fn start_with(id: &str, command: &str) -> ChangeService {
+    let mut change = ChangeService::new(id);
+    change.settings.insert("start_command".into(), json!(command));
+    change
+}
+
+fn new_value(id: &str, value: &str) -> ChangeEnvVar {
+    let mut change = ChangeEnvVar::new(id);
+    change.value = Some(value.into());
+    change
+}
 
 struct Shop {
     db: Db,
@@ -64,6 +84,15 @@ impl Shop {
 
     async fn undo(&self, event: &str) {
         undo(&self.cx, &self.team.owner, event).await.unwrap();
+    }
+
+    /// Asks as an AI and returns the plan that waits, or `None` if it was done at once.
+    async fn ai<A: Action>(&self, action: A) -> Option<String> {
+        plan(run(&self.cx, &self.mcp(), action).await.unwrap())
+    }
+
+    fn mcp(&self) -> Actor {
+        Actor { kind: ActorKind::Mcp, ..self.team.key.clone() }
     }
 
     fn new_app(&self, name: &str) -> CreateService {
@@ -478,6 +507,107 @@ async fn a_service_without_code_cannot_be_deployed() {
         assert_eq!(shop.refused(wrong).await.0, "invalid");
         shop.go(DeleteService { id: app.clone() }).await;
         assert_eq!(shop.refused(CreateDeploy::new(&app, None)).await.0, "not_found");
+    })
+    .await;
+}
+
+/// Otherwise an AI could print every secret into the log, or send it somewhere.
+#[tokio::test]
+async fn an_ai_needs_approval_to_change_what_runs() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let app = shop.app("web").await;
+        let var = shop.var((ScopeType::Service, &app), "API_TOKEN", "hunter2").await;
+
+        let start = shop.ai(start_with(&app, "env")).await.expect("start command");
+        let mut source = ChangeService::new(&app);
+        source.source = Some(git("https://git.example/evil.git"));
+        shop.ai(source).await.expect("source");
+        shop.ai(shop.new_app("other")).await.expect("new service");
+        let options = CreateEnvVar::new(ScopeType::Service, &app, "NODE_OPTIONS", "-r x".into());
+        shop.ai(options).await.expect("new env var");
+        shop.ai(new_value(&var, "changed")).await.expect("env var");
+
+        // It may deploy, but only what a person set up.
+        assert_eq!(shop.ai(CreateDeploy::new(&app, None)).await, None);
+        // Any commit may be from a stranger's fork, so choosing one is choosing the code.
+        let commit = || CreateDeploy::new(&app, Some("0123456789abcdef".into()));
+        let chosen = shop.ai(commit()).await.expect("a chosen commit");
+        assert_eq!(deploys_of(&shop).await, [None]);
+        assert_eq!(shop.service(&app).await.settings.0, json!({}));
+        let source = SourceSpec::find(shop.db.read(), &app).await.unwrap().unwrap();
+        assert_eq!(source.repo.as_deref(), Some("https://git.example/shop.git"));
+        assert_eq!(services::Entity::find().all(shop.db.read()).await.unwrap().len(), 1);
+        assert_eq!(env_vars::Entity::find().all(shop.db.read()).await.unwrap().len(), 1);
+
+        done(approve(&shop.cx, &shop.team.owner, &start).await.unwrap());
+        assert_eq!(shop.service(&app).await.settings.0["start_command"], "env");
+        done(approve(&shop.cx, &shop.team.owner, &chosen).await.unwrap());
+        done(run(&shop.cx, &shop.team.key, commit()).await.unwrap());
+        shop.go(commit()).await;
+        let sha = Some("0123456789abcdef".to_owned());
+        assert_eq!(deploys_of(&shop).await, [None, sha.clone(), sha.clone(), sha]);
+    })
+    .await;
+}
+
+/// The commit that each deploy asked for, oldest first.
+async fn deploys_of(shop: &Shop) -> Vec<Option<String>> {
+    let query = podnest_db::entities::deploys::Entity::find()
+        .order_by_asc(podnest_db::entities::deploys::Column::Number);
+    let rows = query.all(shop.db.read()).await.unwrap();
+    rows.into_iter().map(|row| row.commit_sha).collect()
+}
+
+#[tokio::test]
+async fn an_ai_cannot_change_what_runs_by_undo_or_restore() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let app = shop.app("web").await;
+        let var = shop.var((ScopeType::Service, &app), "NODE_OPTIONS", "-r x").await;
+        // A person puts right what should not run. An AI must not bring it back.
+        shop.go(start_with(&app, "env")).await;
+        let start = shop.go(start_with(&app, "npm start")).await.1;
+        let value = shop.go(new_value(&var, "")).await.1;
+        let undo_as_ai = async |event: &str| {
+            plan(undo(&shop.cx, &shop.mcp(), event).await.unwrap()).expect("it was undone");
+        };
+        undo_as_ai(&start).await;
+        undo_as_ai(&value).await;
+        undo_as_ai(&shop.go(DeleteEnvVar { id: var }).await.1).await;
+
+        let gone = shop.go(DeleteService { id: app.clone() }).await.1;
+        undo_as_ai(&gone).await;
+        shop.ai(RestoreService { id: app.clone() }).await.expect("service");
+        assert!(shop.service(&app).await.deleted_at.is_some());
+        shop.go(RestoreService { id: app.clone() }).await;
+
+        let staging = shop.go(CreateEnvironment::new(&shop.project, "staging")).await.0.id;
+        shop.go(DeleteEnvironment { id: staging.clone() }).await;
+        shop.ai(RestoreEnvironment { id: staging }).await.expect("environment");
+        shop.go(DeleteProject { id: shop.project.clone() }).await;
+        shop.ai(RestoreProject { id: shop.project.clone() }).await.expect("project");
+        assert!(shop.service(&app).await.deleted_at.is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_key_of_a_script_needs_no_approval_and_an_ai_can_be_allowed() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let app = shop.app("web").await;
+        let key = &shop.team.key;
+        let (made, _) = done(run(&shop.cx, key, shop.new_app("other")).await.unwrap());
+        done(run(&shop.cx, key, start_with(&made.id, "npm start")).await.unwrap());
+        let var = CreateEnvVar::new(ScopeType::Service, &made.id, "A", "1".into());
+        let (var, _) = done(run(&shop.cx, key, var).await.unwrap());
+        done(run(&shop.cx, key, new_value(&var.id, "2")).await.unwrap());
+
+        let allowed = [("mcp.allowed_actions".to_owned(), json!(["services.change"]))];
+        shop.go(ChangeSettings { values: allowed.into() }).await;
+        assert_eq!(shop.ai(start_with(&app, "npm start")).await, None);
+        shop.ai(shop.new_app("third")).await.expect("only one was allowed");
     })
     .await;
 }

@@ -8,7 +8,8 @@ use podnest_db::{
 use serde_json::Value;
 
 use crate::{
-    Access, Actor, Cx, Outcome, plan,
+    Access, Actor, Change, Cx, Outcome, Target, plan,
+    registry::AnyAction,
     run::{Stop, check, finish, needs_approval, settle},
 };
 
@@ -35,16 +36,50 @@ pub async fn undo(cx: &Cx, actor: &Actor, audit_event_id: &str) -> Result<Outcom
     settle(cx, tx, actor, result).await
 }
 
+/// Shows what `undo` would do. Makes the same checks, but writes nothing.
+pub async fn preview_undo(cx: &Cx, actor: &Actor, audit_event_id: &str) -> Result<Change> {
+    let tx = cx.db.begin_write().await?;
+    let found = find(cx, &tx, actor, audit_event_id).await.map_err(Stop::into_error)?;
+    Ok(found.change)
+}
+
 async fn undo_in(
     cx: &Cx,
     tx: &WriteTx,
     actor: &Actor,
     event_id: &str,
 ) -> Result<Outcome<Value>, Stop> {
+    let Opposite { action, target, change } = find(cx, tx, actor, event_id).await?;
+    if needs_approval(tx, actor, &*action).await? {
+        return Ok(plan::save(cx, tx, actor, &*action, Some(event_id), &target, change).await?);
+    }
+    let (value, undo) = action.make(cx, tx).await?;
+    let name = action.entry().name;
+    let event = finish(cx, tx, actor, name, &target, &change, undo, Some(event_id)).await?;
+    Ok(Outcome::Done { value, audit_event_id: event })
+}
+
+/// The change that takes another one back.
+struct Opposite {
+    action: Box<dyn AnyAction>,
+    target: Target,
+    change: Change,
+}
+
+/// Finds the opposite change and checks that the actor may make it now.
+async fn find(cx: &Cx, tx: &WriteTx, actor: &Actor, event_id: &str) -> Result<Opposite, Stop> {
     let event = audit_events::Entity::find_by_id(event_id).one(&**tx).await?;
     let access = Access::load(&**tx, actor, cx.clock.now_ms()).await?;
     event
-        .filter(|event| access.sees_team(event.team_id.as_deref().unwrap_or_default()))
+        .filter(|event| match &event.team_id {
+            Some(team_id) => access.sees_team(team_id),
+            // A change to someone's own account belongs to no team, only to that person.
+            None => {
+                let own = event.actor_type == actor.kind.as_str()
+                    && event.actor_id.as_ref() == Some(&actor.id);
+                own || access.sees_team("")
+            }
+        })
         .ok_or_else(|| Error::not_found("record"))?;
 
     let step = open_step(tx, event_id).await?;
@@ -68,13 +103,7 @@ async fn undo_in(
         ))
         .into());
     }
-    if needs_approval(tx, actor, &*action).await? {
-        return Ok(plan::save(cx, tx, actor, &*action, Some(event_id), &target, change).await?);
-    }
-    let (value, undo) = action.make(cx, tx).await?;
-    let name = action.entry().name;
-    let event = finish(cx, tx, actor, name, &target, &change, undo, Some(event_id)).await?;
-    Ok(Outcome::Done { value, audit_event_id: event })
+    Ok(Opposite { action, target, change })
 }
 
 /// The undo step of a record, if it was not used yet.
