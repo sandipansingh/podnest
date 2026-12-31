@@ -2,7 +2,7 @@
 
 A sandbox is a short-lived container for code that nobody checked, such as from an AI. It is started
 over the API or by `podnest mcp`: create one, run commands, write and read files, stop it. It also
-ends by itself. There is no screen in the dashboard.
+ends by itself.
 
 **Sandboxes are off.** Only the owner of the install can turn them on:
 
