@@ -547,7 +547,7 @@ async fn remove(host: &dyn Host, backup_id: &str) -> Result<()> {
 }
 
 /// Lets the data pass, and notes whether reading it failed.
-fn note_errors(data: BoxRead, failed: Arc<AtomicBool>) -> BoxRead {
+pub(crate) fn note_errors(data: BoxRead, failed: Arc<AtomicBool>) -> BoxRead {
     let data = ReaderStream::with_capacity(data, 64 * 1024)
         .inspect_err(move |_| failed.store(true, Ordering::Relaxed));
     Box::pin(StreamReader::new(data))

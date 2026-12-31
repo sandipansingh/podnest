@@ -100,7 +100,7 @@ async fn previews_are_switched_on_listed_and_closed() {
         let read = format!("GET {settings}");
         assert_eq!(
             web.call(&shop.member, &read, Value::Null).await.is(200),
-            json!({ "on": false, "branches": { "on": false, "names": [], "most": 5 } })
+            json!({ "on": false, "branches": { "on": false, "names": [], "most": 5 }, "data": null })
         );
         assert_eq!(shop.hear(7, ONE, false).await, 0);
 
@@ -191,7 +191,7 @@ async fn branches_have_settings_of_their_own() {
         web.call(&shop.member, &change, body.clone()).await.fails(403, "forbidden");
         web.call(&shop.owner, &change, body).await.is(200);
         let now = web.call(&shop.member, &read, Value::Null).await.is(200);
-        assert_eq!(now, json!({ "on": false, "branches": wanted }));
+        assert_eq!(now, json!({ "on": false, "branches": wanted, "data": null }));
         let wrong = json!({ "branches": { "on": true, "names": [], "most": 11 } });
         web.call(&shop.owner, &change, wrong).await.fails(400, "invalid");
         // Leaving the names out would mean every branch.
@@ -204,6 +204,55 @@ async fn branches_have_settings_of_their_own() {
         let [row] = shop.list().await.try_into().unwrap();
         assert_eq!((&row["pull_request"], &row["branch"]), (&Value::Null, &json!("fix/a")));
         assert_eq!((&row["title"], &row["needs_approval"]), (&json!("Fix it"), &json!(false)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn previews_get_a_copy_of_the_database_with_hidden_data() {
+    both(|db| async move {
+        let shop = Shop::new(db).await;
+        let (web, path) = (&shop.web, format!("/services/{}/previews", shop.app));
+        let app = web.call(&shop.owner, &format!("GET /services/{}", shop.app), Value::Null).await;
+        let environment = app.is(200)["environment_id"].clone();
+        let new = json!({
+            "environment_id": environment, "name": "Shop db", "kind": "database",
+            "database": { "engine": "postgres" },
+        });
+        let made = web.call(&shop.owner, "POST /services", new).await.is(200);
+        let id = made["id"].as_str().unwrap();
+        let var = json!({ "name": "PGHOST", "value": "shop-db" });
+        let add = format!("POST /services/{}/env-vars", shop.app);
+        web.call(&shop.owner, &add, var).await.is(200);
+        let on = json!({ "on": true });
+        web.call(&shop.owner, &format!("PATCH {path}/settings"), on).await.is(200);
+
+        let data = json!({ "database_id": id, "keep": ["orders.state"], "hide": [] });
+        let set = format!("PUT {path}/data");
+        web.call(&shop.member, &set, data.clone()).await.fails(403, "forbidden");
+        web.call(&shop.owner, &set, data.clone()).await.is(200);
+        let read = format!("GET {path}/settings");
+        assert_eq!(web.call(&shop.member, &read, Value::Null).await.is(200)["data"], data);
+
+        shop.hear(7, ONE, false).await;
+        let row = shop.list().await.remove(0);
+        assert_eq!(
+            (&row["data"]["state"], &row["data"]["reason"]),
+            (&json!("waiting"), &Value::Null)
+        );
+        assert!(row["data"]["database_id"].as_str().is_some_and(|own| own != id));
+        let copy = row["copy_id"].as_str().unwrap();
+        previews::data_done(&web.cx, copy, Some("No backup.".into())).await.unwrap();
+        let row = shop.list().await.remove(0);
+        assert_eq!(
+            row["data"],
+            json!({ "state": "failed", "reason": "No backup.", "database_id": null })
+        );
+
+        let again = format!("POST /previews/{}/data", row["id"].as_str().unwrap());
+        web.call(&shop.member, &again, Value::Null).await.fails(403, "forbidden");
+        web.call(&shop.owner, &format!("DELETE {path}/data"), Value::Null).await.is(200);
+        assert_eq!(web.call(&shop.member, &read, Value::Null).await.is(200)["data"], Value::Null);
     })
     .await;
 }

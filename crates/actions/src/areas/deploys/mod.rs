@@ -564,6 +564,7 @@ async fn enqueue(
 async fn current_env(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<DeployEnv> {
     let mut env = DeployEnv::new();
     let fork = previews::is_fork(&**tx, &found.service.id).await?;
+    let swap = previews::Swap::find(cx, tx, &found.service.id).await?;
     for (scope_type, scope_id) in scopes(found) {
         // A stranger's code gets only what a person set for it on purpose.
         if fork && scope_type != ScopeType::Service {
@@ -575,12 +576,25 @@ async fn current_env(cx: &Cx, tx: &WriteTx, found: &Found) -> Result<DeployEnv> 
             .all(&**tx)
             .await?;
         for var in vars {
+            let mut value = open(cx, &var)?.unwrap_or_else(|| "".into());
+            // The own ones were changed when they were copied. These can come later.
+            if let Some(swap) = &swap
+                && matches!(scope_type, ScopeType::Team | ScopeType::Project)
+            {
+                value = swap.apply(&var.name, value.expose()).into();
+            }
+            let mut database = FromDatabase::of(&var);
+            if let (Some(from), Some(swap)) = (&mut database, &swap)
+                && let Some(own) = swap.own_instead_of(&from.database_id)
+            {
+                from.database_id = own;
+            }
             let value = EnvValue {
-                value: open(cx, &var)?.unwrap_or_else(|| "".into()),
+                value,
                 build_time: var.build_time,
                 secret: var.secret,
                 store: FromStore::of(&var),
-                database: FromDatabase::of(&var),
+                database,
             };
             env.insert(var.name, value);
         }

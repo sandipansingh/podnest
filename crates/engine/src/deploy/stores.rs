@@ -14,15 +14,15 @@ use futures_util::{StreamExt, TryStreamExt, stream};
 use podnest_actions::areas::{
     connections::{self, find_in_team},
     databases::read_part,
-    deploys::{DeployEnv, RUNNING, open_env, seal_env},
+    deploys::{DeployEnv, RUNNING, open_env, scopes, seal_env},
     env_vars::{FromDatabase, FromStore, check_value},
     services::Found,
 };
 use podnest_core::{Error, Result, Secret};
 use podnest_db::{
     entities::{deploys, env_vars},
-    kinds::{DeployState, ScopeType},
-    sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr},
+    kinds::DeployState,
+    sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, sea_query::Expr},
 };
 use podnest_integrations::secret_stores::SecretStore;
 use tokio::time::timeout;
@@ -119,9 +119,13 @@ pub(crate) async fn newer_env(
     if env.values().all(|value| value.database.is_none()) {
         return Ok(None);
     }
+    // Those of a preview belong to its environment.
+    let places = scopes(found).into_iter().fold(Condition::any(), |places, (scope, id)| {
+        let of_it = env_vars::Column::ScopeType.eq(scope).and(env_vars::Column::ScopeId.eq(id));
+        places.add(of_it)
+    });
     let connected: Vec<FromDatabase> = env_vars::Entity::find()
-        .filter(env_vars::Column::ScopeType.eq(ScopeType::Service))
-        .filter(env_vars::Column::ScopeId.eq(&found.service.id))
+        .filter(places)
         .filter(env_vars::Column::DatabaseId.is_not_null())
         .all(engine.cx.db.read())
         .await?
