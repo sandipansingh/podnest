@@ -48,7 +48,9 @@ function OverSsh({ teams }: { teams: { id: string; name: string }[] }) {
   const [ownKey, setOwnKey] = useState(false)
   const navigate = useNavigate()
   const refresh = useRefreshServers()
+  // `gcTime` forgets the typed secrets when the form is closed.
   const create = api.useMutation('post', '/servers', {
+    gcTime: 0,
     onSuccess: async (answer) => {
       offerUndo('The server was added.', answer)
       void refresh()

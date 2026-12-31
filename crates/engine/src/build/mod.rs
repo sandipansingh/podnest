@@ -17,9 +17,11 @@ use tokio_util::sync::CancellationToken;
 use crate::host::Host;
 use buildkit::BuildKit;
 use output::BuildLog;
+pub(crate) use output::port_of;
 
 mod buildkit;
 mod dockerfile;
+mod gate;
 pub(crate) mod output;
 mod railpack;
 mod source;
@@ -27,6 +29,7 @@ mod static_site;
 mod upload;
 
 pub use source::{Commit, fetch, is_on, newest};
+pub(crate) use source::{file, folder};
 pub use upload::{LARGEST_UPLOAD, unpack};
 
 /// How long BuildKit stays awake after the last build.
@@ -54,6 +57,8 @@ pub struct BuildRequest {
     /// The app's folder inside `source`. Empty means all of it. Other paths start from here.
     pub root_dir: String,
     pub method: Method,
+    /// The arguments of a Dockerfile.
+    pub args: BTreeMap<String, String>,
     /// Reaches the build as secrets. A Dockerfile gets only those it asks for.
     pub env: BTreeMap<String, Secret>,
     /// The name and tag of the new image.
@@ -186,7 +191,7 @@ impl Builder {
         };
         // Cache folders, such as npm's, are never shared between apps.
         let app = req.app();
-        recipe.args.push(format!("--opt=build-arg:BUILDKIT_CACHE_MOUNT_NS={app}"));
+        recipe.args.extend(build_args(app, &req.args)?);
 
         // BuildKit does not notice when only a secret's value changed, and would reuse a layer made
         // with the old one. The values are remembered only after a build that worked, because one
@@ -204,6 +209,16 @@ impl Builder {
     fn last_values(&self) -> MutexGuard<'_, HashMap<String, String>> {
         self.last_values.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+}
+
+/// An argument for BuildKit itself could open the cache of another app, so apps cannot give one.
+fn build_args(app: &str, args: &BTreeMap<String, String>) -> Result<Vec<String>> {
+    if let Some(name) = args.keys().find(|n| n.to_ascii_uppercase().starts_with("BUILDKIT_")) {
+        return Err(Error::invalid("args", format!("A build cannot have the argument {name}.")));
+    }
+    let own = ("BUILDKIT_CACHE_MOUNT_NS", app);
+    let args = args.iter().map(|(name, value)| (&**name, &**value)).chain([own]);
+    Ok(args.map(|(name, value)| format!("--opt=build-arg:{name}={value}")).collect())
 }
 
 impl BuildRequest {
@@ -260,4 +275,21 @@ fn fingerprint(env: &BTreeMap<String, Secret>) -> String {
 /// An error that the person who started the build should read.
 fn failed(message: impl Into<String>) -> Error {
     Error::invalid("build", message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_argument_never_reaches_another_cache() {
+        let args =
+            |name: &str| build_args("podnest-app/svc_1", &[(name.into(), "x".into())].into());
+        let fine = args("WORD").unwrap();
+        assert_eq!(fine[0], "--opt=build-arg:WORD=x");
+        assert!(fine[1].ends_with("BUILDKIT_CACHE_MOUNT_NS=podnest-app/svc_1"));
+        for name in ["BUILDKIT_CACHE_MOUNT_NS", "BUILDKIT_SYNTAX", "buildkit_x"] {
+            assert_eq!(args(name).unwrap_err().code(), "invalid");
+        }
+    }
 }

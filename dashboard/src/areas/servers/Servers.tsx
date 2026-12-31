@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { useCan } from '../../api/access'
 import { Empty, Load, Screen } from '../../ui'
 import { useServers } from './data'
-import { State } from './parts'
+import { State, Tabs } from './parts'
 import { addressOf } from './server'
 
 export default function Servers() {
@@ -22,6 +22,7 @@ export default function Servers() {
         )
       }
     >
+      <Tabs />
       <Load query={servers}>
         {(items) =>
           items.length === 0 ? (

@@ -3,6 +3,8 @@
 
 mod settings;
 mod source;
+#[cfg(test)]
+mod tests;
 
 use std::collections::BTreeMap;
 
@@ -107,6 +109,11 @@ impl Action for CreateService {
         Ok(place.target("service", &self.id))
     }
 
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let team_id = Place::find(&**tx, &self.environment_id).await?.project.team_id;
+        Ok(self.source.iter().flat_map(|source| source.needs(None, &team_id)).collect())
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         if self.kind != ServiceKind::App {
             return Err(Error::NotBuiltYet);
@@ -198,6 +205,13 @@ impl Action for ChangeService {
         Ok(Found::find_active(&**tx, &self.id).await?.app()?.target())
     }
 
+    async fn needs(&self, tx: &WriteTx) -> Result<Vec<(String, Target)>> {
+        let Some(source) = &self.source else { return Ok(Vec::new()) };
+        let team_id = Found::find(&**tx, &self.id).await?.place.project.team_id;
+        let now = SourceSpec::find(&**tx, &self.id).await?;
+        Ok(source.needs(now.as_ref(), &team_id))
+    }
+
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
         let found = Found::find_active(&**tx, &self.id).await?;
         if let Some(source) = &self.source {
@@ -282,6 +296,7 @@ impl Action for DeleteService {
     const NAME: &'static str = "services.delete";
     const PERMISSION: &'static str = "services.delete";
     const RISK: Risk = Risk::Risky;
+    const AI_MAY_BE_ALLOWED: bool = true;
     type Output = Ref;
 
     async fn target(&self, tx: &WriteTx) -> Result<Target> {
@@ -342,7 +357,8 @@ impl Action for RestoreService {
     }
 }
 
-async fn move_to(
+/// Moves any service in or out of the bin. `back` is the action that undoes it.
+pub(crate) async fn move_to(
     cx: &Cx,
     tx: &WriteTx,
     id: &str,

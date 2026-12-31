@@ -87,6 +87,27 @@ fn a_service_in_the_bin_stops_and_comes_back() {
 }
 
 #[test]
+fn an_undo_while_the_app_still_stops_brings_it_back_at_once() {
+    run(async {
+        let world = World::new().await;
+        let app = world.app("shop").await;
+        // As the first process, httpd ignores the signal to stop.
+        app.push_text("one");
+        let live = app.deploy().await.id;
+        world.act(DeleteService { id: app.id.clone() }).await;
+        let undo = async {
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            assert_eq!(runs(&live), Some(true), "it stopped too soon for this test");
+            world.act(RestoreService { id: app.id.clone() }).await;
+        };
+        tokio::join!(world.finish(), undo);
+        world.finish().await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(app.visit("/").await, (200, "one".into()));
+    });
+}
+
+#[test]
 fn what_nobody_finishes_fails() {
     run(async {
         let world = World::new().await;
