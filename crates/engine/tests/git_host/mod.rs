@@ -36,6 +36,7 @@ use podnest_db::{
     kinds::{ConnectionKind, SourceKind},
     sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, QueryOrder},
 };
+use podnest_engine::work::Every;
 use serde_json::{Value, json};
 use sha2::Sha256;
 use tokio::{io::AsyncWriteExt, net::TcpListener, process::Command};
@@ -573,6 +574,14 @@ impl<'a> Shop<'a> {
             assert!(start.elapsed() < Duration::from_secs(5), "not {text}: {answer:?}");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+
+    /// Runs a check again that `engine` does on every start and later by the clock, and the jobs that
+    /// it orders.
+    pub async fn check(&self, name: &str) {
+        let check = inventory::iter::<Every>.into_iter().find(|check| check.name == name).unwrap();
+        (check.run)(self.world.engine.clone()).await.unwrap();
+        self.world.finish().await;
     }
 
     /// Lets all the time pass in which Podnest looks again.

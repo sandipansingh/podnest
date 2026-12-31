@@ -233,7 +233,7 @@ fn a_whole_project_follows_its_pull_request() {
             all.iter().filter(|job| job.payload.0["handler"] == "previews.clean").count()
         };
         let before = cleans().await;
-        site.shop.wait().await;
+        site.shop.check("previews").await;
         assert_eq!(cleans().await, before);
         assert_eq!(left(&copy, &own), ["", "", ""]);
 
