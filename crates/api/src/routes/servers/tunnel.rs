@@ -99,7 +99,7 @@ async fn switch_on(
             return Err(Error::invalid("api_token", message).into());
         }
     };
-    caller.change(&state, plan, SwitchTunnelOn { server_id, login }).await
+    caller.change(&state, plan, SwitchTunnelOn::new(server_id, login)).await
 }
 
 /// Switch the Cloudflare Tunnel off
