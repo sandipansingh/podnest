@@ -1,10 +1,24 @@
 //! One-click services: installing one from the catalog, and updating it.
+//!
+//! The actions save a version of `areas::compose` and a job. `podnest_engine::templates` starts it,
+//! and goes back by itself if an update does not work.
 
+mod bin;
 mod definition;
+mod install;
 mod render;
+mod settings;
+mod stack;
+#[cfg(test)]
+mod tests;
+mod update;
 
+pub use bin::{DeleteTemplateService, RestoreTemplateService};
 pub use definition::{Definition, File, Make, Origin, Variable, WebPort};
+pub use install::{InstallTemplate, Installed, START, is_busy};
 pub use render::{Fill, Rendered, Values};
+pub use settings::{TemplateSettings, UpdateMark};
+pub use update::UpdateTemplateService;
 
 /// The ID of a template's row. It starts with the name, so that a list in the order of the IDs is
 /// also in the order of the names.

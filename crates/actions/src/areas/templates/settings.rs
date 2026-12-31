@@ -1,0 +1,39 @@
+use std::collections::BTreeSet;
+
+use podnest_core::{OrInternal, Result};
+use podnest_db::entities::services;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+/// `services.settings` of a one-click service. What runs is in its versions.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TemplateSettings {
+    /// The slug of its template.
+    pub template: String,
+    /// Env vars that a person changed. Updates keep them.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub own: BTreeSet<String>,
+    /// There from the moment the data is copied until the update has ended, so a crash in between
+    /// is noticed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update: Option<UpdateMark>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateMark {
+    /// The deploy that is started.
+    pub deploy_id: String,
+    /// The volumes that were copied. All others belong to the new version alone.
+    pub volumes: Vec<String>,
+}
+
+impl TemplateSettings {
+    pub fn of(service: &services::Model) -> Result<Self> {
+        serde_json::from_value(service.settings.0.clone()).internal()
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!(self)
+    }
+}

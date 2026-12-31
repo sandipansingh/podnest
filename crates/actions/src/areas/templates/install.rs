@@ -1,0 +1,235 @@
+use async_trait::async_trait;
+use podnest_core::{Error, Result, Secret, clean_name, new_id, secret::for_sealing};
+use podnest_db::{
+    WriteTx,
+    entities::{servers, services},
+    kinds::{JobState, ScopeType, ServiceKind},
+    queue::{self, JobKind, NewJob},
+    sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter},
+    values::Json,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use super::{
+    Definition, TemplateSettings, Values,
+    bin::{DeleteTemplateService, describe},
+    stack::{Filled, Own, fill, is_for_sign_in, is_secret, newest},
+};
+use crate::{
+    Action, Change, Cx, LOCAL_SERVER, Risk, Target, Undo,
+    areas::{
+        compose::{for_sealing_map, save_version},
+        env_vars::CreateEnvVar,
+        environments::Place,
+        services::{Found, free_slug},
+    },
+    register_action,
+};
+
+/// The name of the job that starts a version, and goes back if it does not work.
+pub const START: &str = "templates.start";
+
+/// Installs a one-click service. Every random value comes from `seed`, so what was planned is what
+/// is installed.
+#[derive(Serialize, Deserialize)]
+pub struct InstallTemplate {
+    id: String,
+    #[serde(with = "for_sealing")]
+    seed: Secret,
+    now_ms: i64,
+    pub template: String,
+    pub environment_id: String,
+    pub server_id: String,
+    pub name: String,
+    /// What people filled in.
+    #[serde(with = "for_sealing_map")]
+    pub variables: Values,
+    /// `Config::apps_domain`, which only the caller knows.
+    pub apps_domain: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Installed {
+    pub id: String,
+    /// Names and passwords that were made for the first sign-in. They can be shown once, to the
+    /// person who installs it, and are never saved with the answer.
+    #[serde(skip)]
+    pub made: Values,
+}
+
+pub(super) fn new_seed() -> Secret {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).expect("the system gives random numbers");
+    Secret::from(bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>())
+}
+
+impl InstallTemplate {
+    pub fn new(
+        cx: &Cx,
+        template: impl Into<String>,
+        environment_id: impl Into<String>,
+        name: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: new_id("svc"),
+            seed: new_seed(),
+            now_ms: cx.clock.now_ms(),
+            template: template.into(),
+            environment_id: environment_id.into(),
+            server_id: LOCAL_SERVER.to_owned(),
+            name: name.into(),
+            variables: Values::new(),
+            apps_domain: None,
+        }
+    }
+
+    async fn fill(&self, tx: &WriteTx) -> Result<(Definition, String, Filled)> {
+        let template = newest(tx, &self.template).await?;
+        let slug = free_slug(tx, &clean_name(&self.name)?).await?;
+        let own = Own {
+            slug: &slug,
+            apps_domain: self.apps_domain.as_deref(),
+            seed: &self.seed,
+            now_ms: self.now_ms,
+            given: &self.variables,
+            kept: &Values::new(),
+        };
+        let filled = fill(&template, &own)?;
+        Ok((template, slug, filled))
+    }
+}
+
+register_action!(InstallTemplate);
+
+#[async_trait]
+impl Action for InstallTemplate {
+    const NAME: &'static str = "templates.install";
+    const PERMISSION: &'static str = "services.create";
+    // It runs programs that somebody else wrote.
+    const RISK: Risk = Risk::Risky;
+    type Output = Installed;
+
+    async fn target(&self, tx: &WriteTx) -> Result<Target> {
+        let place = Place::find_active(&**tx, &self.environment_id).await?;
+        Ok(place.target("service", &self.id))
+    }
+
+    async fn preview(&self, tx: &WriteTx) -> Result<Change> {
+        let team_id = Place::find(&**tx, &self.environment_id).await?.project.team_id;
+        let server = servers::Entity::find_by_id(&self.server_id).one(&**tx).await?;
+        server
+            .filter(|server| server.team_id.as_ref().is_none_or(|team| *team == team_id))
+            .ok_or_else(|| Error::not_found("server"))?;
+        let (template, slug, Filled { stack, addresses }) = self.fill(tx).await?;
+        for (name, value) in &self.variables {
+            CreateEnvVar::new(ScopeType::Service, &self.id, name, value.clone())
+                .check()
+                .map_err(|error| Error::invalid("variables", error.public_message()))?;
+        }
+        let images = stack.check()?.images;
+        let mut warnings = Vec::new();
+        if stack.open_ports {
+            warnings.push("It opens ports on the server that anyone can reach.".to_owned());
+        }
+        let after = json!({
+            "name": clean_name(&self.name)?,
+            "slug": slug,
+            "template": template.slug,
+            "version": template.version,
+            "images": images,
+            "addresses": addresses,
+            "variables": self.variables.keys().collect::<Vec<_>>(),
+            "open_ports": stack.open_ports,
+        });
+        Ok(Change { after, warnings, ..Default::default() })
+    }
+
+    fn hidden(&self) -> Vec<(&'static str, Secret)> {
+        if self.variables.is_empty() {
+            return Vec::new();
+        }
+        let lines = self.variables.iter().map(|(name, value)| format!("{name}={}", value.expose()));
+        vec![("variables", lines.collect::<Vec<_>>().join("\n").into())]
+    }
+
+    async fn apply(&self, cx: &Cx, tx: &WriteTx) -> Result<(Installed, Undo)> {
+        let (template, slug, Filled { stack, .. }) = self.fill(tx).await?;
+        let settings = TemplateSettings { template: template.slug.clone(), ..Default::default() };
+        services::Entity::insert(services::ActiveModel {
+            id: Set(self.id.clone()),
+            environment_id: Set(self.environment_id.clone()),
+            server_id: Set(self.server_id.clone()),
+            kind: Set(ServiceKind::Template),
+            name: Set(clean_name(&self.name)?),
+            slug: Set(slug),
+            settings: Set(Json(settings.to_json())),
+            version: Set(Some(template.version.clone())),
+            ..Default::default()
+        })
+        .exec_without_returning(&**tx)
+        .await?;
+        let mut made = Values::new();
+        for variable in &template.variables {
+            let Some(value) = stack.env.get(&variable.name) else { continue };
+            let name = &variable.name;
+            let mut new = CreateEnvVar::new(ScopeType::Service, &self.id, name, value.clone());
+            new.secret = is_secret(variable);
+            new.apply(cx, tx).await?;
+            if is_for_sign_in(variable) {
+                made.insert(variable.name.clone(), value.clone());
+            }
+        }
+        let version_id = save_version(cx, tx, &self.id, &stack).await?;
+        let found = Found::find(&**tx, &self.id).await?;
+        start(cx, tx, &found.service, &version_id, &template.version).await?;
+        let undo = Undo::Run {
+            action: DeleteTemplateService::NAME,
+            args: json!({ "id": self.id }),
+            expects: describe(&found),
+        };
+        Ok((Installed { id: self.id.clone(), made }, undo))
+    }
+}
+
+/// Lets `engine` start a saved version.
+pub(super) async fn start(
+    cx: &Cx,
+    tx: &WriteTx,
+    service: &services::Model,
+    version_id: &str,
+    version: &str,
+) -> Result<()> {
+    let job = NewJob {
+        kind: JobKind::Update,
+        payload: json!({
+            "handler": START,
+            "service_id": service.id,
+            "deploy_id": version_id,
+            "version": version,
+        }),
+        server_id: service.server_id.clone(),
+        group_key: Some(group(&service.id)),
+        run_at_ms: cx.clock.now_ms(),
+    };
+    queue::enqueue(tx, job).await?;
+    Ok(())
+}
+
+fn group(service_id: &str) -> String {
+    format!("templates:{service_id}")
+}
+
+/// Whether a version is being started, or waits for it.
+pub async fn is_busy(
+    db: &impl podnest_db::sea_orm::ConnectionTrait,
+    service_id: &str,
+) -> Result<bool> {
+    use podnest_db::entities::jobs;
+    let job = jobs::Entity::find()
+        .filter(jobs::Column::GroupKey.eq(group(service_id)))
+        .filter(jobs::Column::State.is_in([JobState::Waiting, JobState::Running]))
+        .one(db)
+        .await?;
+    Ok(job.is_some())
+}
