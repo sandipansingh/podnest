@@ -3668,6 +3668,15 @@
               "object",
               "null"
             ]
+          },
+          "redirects": {
+            "items": {
+              "$ref": "#/components/schemas/SiteRedirect"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -4187,6 +4196,12 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "redirects": {
+            "items": {
+              "$ref": "#/components/schemas/SiteRedirect"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -4888,6 +4903,12 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "redirects": {
+            "items": {
+              "$ref": "#/components/schemas/SiteRedirect"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -12804,6 +12825,28 @@
         ],
         "type": "object"
       },
+      "SiteRedirect": {
+        "description": "What visitors wrote after `?` goes along, unless `to` has its own",
+        "properties": {
+          "from": {
+            "description": "Such as `/old`, or `/old/*` with everything below it",
+            "type": "string"
+          },
+          "permanent": {
+            "description": "Browsers remember it (308), so it cannot be taken back for people who saw it. Otherwise 307",
+            "type": "boolean"
+          },
+          "to": {
+            "description": "Such as `/new` or `https://example.com/new`. With `/*` at the end of both, the rest of the\npath goes along",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
       "SiteRules": {
         "properties": {
           "allow_ips": {
@@ -12854,6 +12897,13 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "redirects": {
+            "description": "Lead the visitors of a path to another place. The first that fits wins",
+            "items": {
+              "$ref": "#/components/schemas/SiteRedirect"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -12861,7 +12911,8 @@
           "pages",
           "allow_ips",
           "block_ips",
-          "headers"
+          "headers",
+          "redirects"
         ],
         "type": "object"
       },

@@ -10,7 +10,9 @@ use podnest_core::{Secret, secret::for_sealing};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::areas::{compose::Stack, crons::CronSpec, databases::Limits, services::SourceSpec};
+use crate::areas::{
+    compose::Stack, crons::CronSpec, databases::Limits, services::SourceSpec, site_rules::Redirect,
+};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Found {
@@ -88,6 +90,9 @@ pub struct FoundRules {
     pub allow_ips: Vec<String>,
     pub block_ips: Vec<String>,
     pub headers: BTreeMap<String, String>,
+    /// Plans from before it existed do not have it.
+    #[serde(default)]
+    pub redirects: Vec<Redirect>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
