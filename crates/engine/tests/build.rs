@@ -1,8 +1,9 @@
 //! Real builds. They need Docker, and pull small images from Docker Hub.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
+    io::Seek,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::{Arc, LazyLock, Mutex, Weak},
@@ -11,10 +12,11 @@ use std::{
 
 use async_trait::async_trait;
 use base64::{Engine, prelude::BASE64_STANDARD};
+use flate2::{Compression, write::GzEncoder};
 use futures_util::stream::BoxStream;
 use podnest_core::{ContainerSpec, Error, LogLine, Result, Secret, new_id};
 use podnest_engine::{
-    build::{BuildRequest, Builder, Built, IDLE, Method, fetch},
+    build::{BuildRequest, Builder, Built, IDLE, Method, fetch, unpack},
     host::{BoxRead, ContainerState, ContainerUsage, DiskSpace, ExecOutput, Host, ServerUsage},
 };
 use tokio::{
@@ -70,7 +72,9 @@ impl Host for TestHost {
         let out = load.wait_with_output().await?;
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let text = String::from_utf8(out.stdout).unwrap();
-        let name = text.trim().strip_prefix("Loaded image: ").unwrap();
+        // Another line can come first, such as when the name moves to this image.
+        let name = text.lines().find_map(|line| line.strip_prefix("Loaded image: "));
+        let name = name.unwrap_or_else(|| panic!("{text}")).trim();
         Ok(docker_text(&["image", "inspect", "-f", "{{.Id}}", name]))
     }
 
@@ -225,13 +229,22 @@ impl Site {
 
     /// The first answer, once the app has started.
     async fn wait(&self) -> String {
+        self.answer().await.unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    async fn answer(&self) -> Result<String, String> {
         for _ in 0..100 {
             if let Ok(answer) = self.get("/").await {
-                return answer;
+                return Ok(answer);
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        panic!("no answer: {}", String::from_utf8_lossy(&docker(&["logs", &self.id]).stderr));
+        let log = docker(&["logs", &self.id]);
+        Err(format!(
+            "no answer: {}{}",
+            String::from_utf8_lossy(&log.stdout),
+            String::from_utf8_lossy(&log.stderr)
+        ))
     }
 }
 
@@ -293,6 +306,25 @@ fn builds_an_app_in_a_folder_of_the_repository() {
     });
 }
 
+/// What `podnest up` does: the folder arrives as a gzipped tar instead of from Git.
+#[test]
+fn builds_an_uploaded_folder() {
+    run(async {
+        let zip = GzEncoder::new(tempfile::tempfile().unwrap(), Compression::default());
+        let mut tar = tar::Builder::new(zip);
+        tar.append_dir_all("", app("dockerfile")).unwrap();
+        let mut archive = tar.into_inner().unwrap().finish().unwrap();
+        archive.rewind().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        unpack(archive, source.path()).await.unwrap();
+
+        let bench = Bench::shared();
+        let request = bench.request(source.path(), Method::Auto);
+        bench.build_ok(&request).await;
+        assert!(Site::start(&request.image, 8000).wait().await.ends_with("hello\n"));
+    });
+}
+
 #[test]
 fn builds_a_static_site() {
     run(async {
@@ -312,10 +344,10 @@ fn builds_a_static_site() {
 }
 
 #[test]
-#[ignore = "needs images from ghcr.io, which Podnest's cloud machines block"]
+#[ignore = "downloads a lot from ghcr.io"]
 fn builds_node_without_a_dockerfile() {
     run(async {
-        let bench = Bench::shared();
+        let (bench, _registry) = railpack_bench(&[app("node")]).await;
         let mut request = bench.request(&app("node"), Method::Auto);
         request.env = values();
         bench.build_ok(&request).await;
@@ -430,28 +462,13 @@ fn builds_with_a_local_railpack() {
         let mut bench = Bench::new(IDLE);
         bench.build_ok(&bench.request(&app("dockerfile"), Method::Auto)).await;
 
-        // BuildKit pulls Railpack's image itself, so it gets a registry inside its own network.
-        let network = format!("container:{}", bench.name);
-        let registry = docker_text(&["run", "-d", "--network", &network, "registry:3"]);
-        let _registry = Site { id: registry, address: String::new() };
+        let _registry = Registry::beside(&bench);
         let image = "localhost:5000/railpack:test";
         let dir = with_dockerfile(
             "FROM node:22-slim\nCOPY railpack /railpack\nENTRYPOINT [\"/railpack\", \"frontend\"]\n",
         );
         fs::copy(program, dir.path().join("railpack")).unwrap();
-        let folder = dir.path().to_str().unwrap();
-        docker_ok(&["build", "-q", "-t", image, folder]);
-        docker_ok(&["cp", folder, &format!("{}:/railpack-image", bench.name)]);
-        docker_ok(&[
-            "exec",
-            &bench.name,
-            "buildctl",
-            "build",
-            "--frontend=dockerfile.v0",
-            "--local=context=/railpack-image",
-            "--local=dockerfile=/railpack-image",
-            &format!("--output=type=image,name={image},push=true"),
-        ]);
+        push(&bench, dir.path(), image);
         bench.builder.railpack_image = image.into();
 
         let mut request = bench.request(&app("own-steps"), Method::Auto);
@@ -470,6 +487,163 @@ fn builds_with_a_local_railpack() {
         let (built, log) = bench.build(&bench.request(empty.path(), Method::Railpack)).await;
         assert!(message(built).contains("Railpack"), "{}", text(&log));
         assert!(log.len() > 1, "{}", text(&log));
+    });
+}
+
+/// A registry inside the network of a builder's BuildKit, which reaches it as `localhost:5000`.
+struct Registry {
+    _container: Site,
+}
+
+impl Registry {
+    fn beside(bench: &Bench) -> Self {
+        let network = format!("container:{}", bench.name);
+        let id = docker_text(&["run", "-d", "--network", &network, "registry:3"]);
+        Self { _container: Site { id, address: String::new() } }
+    }
+}
+
+/// Builds the Dockerfile in `folder` in the builder's BuildKit and pushes it to its `Registry`.
+fn push(bench: &Bench, folder: &Path, image: &str) {
+    let inside = format!("/{}", new_id("push"));
+    docker_ok(&["cp", folder.to_str().unwrap(), &format!("{}:{inside}", bench.name)]);
+    docker_ok(&[
+        "exec",
+        &bench.name,
+        "buildctl",
+        "build",
+        "--frontend=dockerfile.v0",
+        &format!("--local=context={inside}"),
+        &format!("--local=dockerfile={inside}"),
+        &format!("--output=type=image,name={image},push=true"),
+    ]);
+}
+
+/// A builder of its own that can build `apps` with Railpack.
+///
+/// With `SSL_CERT_FILE`, as on a machine whose network has its own certificate, the steps of a
+/// build need that certificate as well, and Podnest cannot give it to them. So the test puts it
+/// into the images that Railpack builds on, and BuildKit gets those from a registry of the test.
+async fn railpack_bench(apps: &[PathBuf]) -> (Bench, Option<Registry>) {
+    let bench = Bench::new(Duration::from_secs(60 * 60));
+    let Some(certificates) = std::env::var_os("SSL_CERT_FILE").filter(|path| !path.is_empty())
+    else {
+        return (bench, None);
+    };
+    bench.build_ok(&bench.request(&app("dockerfile"), Method::Auto)).await;
+    let config = tempfile::NamedTempFile::new().unwrap();
+    fs::write(
+        config.path(),
+        "[registry.\"ghcr.io\"]\nmirrors = [\"localhost:5000\"]\n\
+         [registry.\"docker.io\"]\nmirrors = [\"localhost:5000\"]\n\
+         [registry.\"localhost:5000\"]\nhttp = true\n",
+    )
+    .unwrap();
+    let to = format!("{}:/etc/buildkit/buildkitd.toml", bench.name);
+    docker_ok(&["cp", config.path().to_str().unwrap(), &to]);
+    docker_ok(&["restart", &bench.name]);
+    docker_ok(&["exec", &bench.name, "buildctl", "--wait", "debug", "workers"]);
+    let registry = Registry::beside(&bench);
+
+    let mut images = BTreeSet::new();
+    for app in apps {
+        let plan = docker_text(&[
+            "run",
+            "--rm",
+            "--entrypoint=/railpack",
+            "-v",
+            &format!("{}:/app:ro", app.display()),
+            "-v",
+            &format!("{}:/etc/ssl/certs/ca-certificates.crt:ro", certificates.display()),
+            &bench.builder.railpack_image,
+            "plan",
+            "/app",
+        ]);
+        find_images(&serde_json::from_str(&plan).unwrap(), &mut images);
+    }
+    for image in images {
+        let dir = with_dockerfile(&format!(
+            "FROM {image}\n\
+             COPY own.crt /etc/ssl/certs/ca-certificates.crt\n\
+             COPY own.crt /usr/local/share/ca-certificates/own.crt\n\
+             COPY npmrc /root/.npmrc\n"
+        ));
+        fs::copy(&certificates, dir.path().join("own.crt")).unwrap();
+        // Node brings its own list of certificates and does not look at the system's.
+        fs::write(dir.path().join("npmrc"), "cafile=/etc/ssl/certs/ca-certificates.crt\n").unwrap();
+        let path = match image.strip_prefix("ghcr.io/") {
+            Some(path) => path.to_owned(),
+            None if image.contains('/') => image,
+            None => format!("library/{image}"),
+        };
+        push(&bench, dir.path(), &format!("localhost:5000/{path}"));
+    }
+    (bench, Some(registry))
+}
+
+/// Every `"image"` in one of Railpack's plans.
+fn find_images(plan: &serde_json::Value, found: &mut BTreeSet<String>) {
+    match plan {
+        serde_json::Value::Object(fields) => {
+            found.extend(fields.get("image").and_then(|image| image.as_str()).map(String::from));
+            fields.values().for_each(|value| find_images(value, found));
+        }
+        serde_json::Value::Array(values) => values.iter().for_each(|v| find_images(v, found)),
+        _ => {}
+    }
+}
+
+/// One app of each kind that Podnest promises to deploy with no settings changed.
+/// `PODNEST_TEST_SAMPLES="go vite"` builds only some.
+#[test]
+#[ignore = "downloads several GB from ghcr.io and Docker Hub"]
+fn builds_the_sample_apps_without_a_dockerfile() {
+    run(async {
+        let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples");
+        // The folder `dockerfile` has a page as well, so without its Dockerfile it is a static site.
+        let mut names = vec!["dockerfile", "go", "nextjs", "node", "php", "python", "vite"];
+        if let Ok(some) = std::env::var("PODNEST_TEST_SAMPLES") {
+            names.retain(|name| some.split(' ').any(|wanted| wanted == *name));
+        }
+        assert!(!names.is_empty(), "no such sample app");
+        let copies = tempfile::tempdir().unwrap();
+        let copy = |name: &&str| {
+            let copy = copies.path().join(name);
+            let from = samples.join(name);
+            let done = Command::new("cp").arg("-r").arg(from).arg(&copy).status().unwrap();
+            assert!(done.success());
+            for not_ours in ["Dockerfile", "node_modules", "dist", ".next"] {
+                let path = copy.join(not_ours);
+                fs::remove_file(&path).or_else(|_| fs::remove_dir_all(&path)).ok();
+            }
+            copy
+        };
+        let apps: Vec<PathBuf> = names.iter().map(copy).collect();
+        let (bench, _registry) = railpack_bench(&apps).await;
+        let results = futures_util::future::join_all(apps.iter().map(|app| async {
+            let request = bench.request(app, Method::Auto);
+            let (built, log) = bench.build(&request).await;
+            built.map_err(|error| format!("{error}\n{}", text(&log)))?;
+            // A port that no app would choose by itself.
+            let site = Site::start(&request.image, 4321);
+            let page = site.answer().await?;
+            // The Vite page is drawn in the browser, so its text is in the script it loads.
+            let script = page.split_once("src=\"").and_then(|(_, rest)| rest.split_once('"'));
+            let all = match script {
+                Some((script, _)) if app.ends_with("vite") => {
+                    site.get(script).await.map_err(|error| error.to_string())?
+                }
+                _ => page,
+            };
+            if all.contains("Hello from Podnest") { Ok(()) } else { Err(all) }
+        }))
+        .await;
+        let failed: Vec<String> = names
+            .iter()
+            .zip(results)
+            .filter_map(|(name, result)| Some(format!("== {name}\n{}", result.err()?)))
+            .collect();
+        assert!(failed.is_empty(), "{} failed\n{}", failed.len(), failed.join("\n"));
     });
 }
 
