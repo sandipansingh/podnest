@@ -33,7 +33,10 @@ macro_rules! switch {
             }
 
             async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-                let service = find_active(&**tx, &self.id).await?.service;
+                let Found { service, database, .. } = find_active(&**tx, &self.id).await?;
+                if $stopped {
+                    folder::must_be_a_server(&database, "stopped. Stop its apps instead")?;
+                }
                 if Settings::read(&service)?.stopped == $stopped {
                     return Err(Error::conflict($already));
                 }
@@ -139,7 +142,9 @@ impl Action for DeleteDatabase {
     }
 
     async fn preview(&self, tx: &WriteTx) -> Result<Change> {
-        let before = find_active(&**tx, &self.id).await?.describe();
+        let found = find_active(&**tx, &self.id).await?;
+        folder::check_unused(tx, &found).await?;
+        let before = found.describe();
         let mut after = before.clone();
         after["in_bin"] = json!(true);
         Ok(Change { before, after, warnings: vec![LOST.to_owned()] })

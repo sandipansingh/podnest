@@ -77,6 +77,8 @@ async fn the_connection_shows_everything_but_the_password() {
                 "tls_only": false,
                 "certificate": null,
                 "url_without_password": "postgres://app:PASSWORD@shop-db:5432/app",
+                "is_file": false,
+                "folders": [],
             })
         );
 
@@ -86,6 +88,45 @@ async fn the_connection_shows_everything_but_the_password() {
         let fake = web.call(&stranger, "GET /databases/svc_none/connection", Value::Null).await;
         assert_eq!((real.status, &real.text), (404, &fake.text));
         web.call("", &line, Value::Null).await.fails(401, "signed_out");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_app_gets_the_folder_of_a_file() {
+    both(|db| async move {
+        let (web, team, _) = with_database(db).await;
+        let admin = web.session(&team.admin).await;
+        let member = web.session(&team.member).await;
+        let environment =
+            environments::Entity::find().one(web.cx.db.read()).await.unwrap().unwrap().id;
+        let new = json!({
+            "environment_id": environment, "kind": "database", "name": "Orders",
+            "database": { "engine": "sqlite" },
+        });
+        let made = web.call(&admin, "POST /services", new).await.is(200);
+        assert_eq!(made["connection_url"], "file:/data/app.db");
+        let id = made["id"].as_str().unwrap();
+        let app = json!({ "environment_id": environment, "kind": "app", "name": "Web" });
+        let app = web.call(&admin, "POST /services", app).await.is(200)["id"].clone();
+
+        let connect = format!("POST /databases/{id}/folders");
+        let body = json!({ "service_id": app });
+        web.call(&member, &connect, body.clone()).await.fails(403, "forbidden");
+        let volume = web.call(&admin, &connect, body).await.is(200)["id"].clone();
+        let shown = web.call(&member, &format!("GET /databases/{id}/connection"), Value::Null);
+        let shown = shown.await.is(200);
+        assert_eq!((&shown["is_file"], &shown["host"]), (&json!(true), &json!("")));
+        let folder = json!([{
+            "volume_id": volume, "service_id": app, "app": "Web", "mount_path": "/data",
+            "file": "/data/app.db",
+        }]);
+        assert_eq!(shown["folders"], folder);
+
+        let volume = volume.as_str().unwrap();
+        let away = format!("DELETE /services/{}/volumes/{volume}", app.as_str().unwrap());
+        web.call(&admin, &away, Value::Null).await.is(200);
+        web.call(&admin, &format!("DELETE /services/{id}"), Value::Null).await.is(200);
     })
     .await;
 }

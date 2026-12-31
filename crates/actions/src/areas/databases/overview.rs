@@ -44,6 +44,8 @@ pub struct Kind {
     pub name: &'static str,
     /// The default first.
     pub versions: &'static [&'static str],
+    /// Whether it is a file that apps get as a folder, and not a server.
+    pub is_file: bool,
     pub tls: bool,
     /// Whether a program outside that does not ask for TLS is refused.
     pub tls_only: bool,
@@ -75,6 +77,7 @@ fn kind(provider: &Provider<dyn DatabaseEngine>) -> Result<Kind> {
         id: provider.id,
         name: provider.name,
         versions,
+        is_file: engine.is_file(),
         tls: engine.supports_tls(),
         tls_only: engine.refuses_plain(),
         least_memory_mb: least_memory_mb.context("a kind of database never starts")?,

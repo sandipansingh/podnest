@@ -77,10 +77,22 @@ pub async fn warnings(tx: &WriteTx, all: &[services::Model]) -> Result<Vec<Strin
     let found = volumes::Entity::find()
         .filter(volumes::Column::ServiceId.is_in(ids.clone()))
         .filter(volumes::Column::DeletedAt.is_null())
-        .filter(volumes::Column::Kind.ne(VolumeKind::Volume));
+        .filter(volumes::Column::Kind.is_in([VolumeKind::Folder, VolumeKind::File]));
     if found.count(&**tx).await? > 0 {
         let text = "Folders and files of the server are not connected to the copy.";
         warnings.push(text.to_owned());
+    }
+    let files = volumes::Entity::find()
+        .filter(volumes::Column::ServiceId.is_in(ids.clone()))
+        .filter(volumes::Column::DeletedAt.is_null())
+        .filter(volumes::Column::Kind.eq(VolumeKind::Database))
+        .filter(volumes::Column::MarkerId.is_not_in(ids.clone()));
+    for file in files.all(&**tx).await? {
+        let end = "Without it, the copy loses what it writes there.";
+        warnings.push(format!(
+            "The copy does not get the folder of the database \"{}\" at {}. {end}",
+            file.name, file.mount_path
+        ));
     }
     let found = crons::Entity::find()
         .filter(crons::Column::ServiceId.is_in(ids.clone()))
@@ -181,8 +193,38 @@ impl Copy {
         Ok(())
     }
 
+    /// An app with the folder of a database gets the one of the copied database, if that was copied too.
+    async fn folders(&self, tx: &WriteTx) -> Result<()> {
+        let services = || self.scopes.iter().filter(|(kind, ..)| *kind == ScopeType::Service);
+        let rows = volumes::Entity::find()
+            .filter(volumes::Column::ServiceId.is_in(services().map(|(_, from, _)| from)))
+            .filter(volumes::Column::Kind.eq(VolumeKind::Database))
+            .filter(volumes::Column::DeletedAt.is_null())
+            .all(&**tx)
+            .await?;
+        let copy_of = |id: &str| services().find(|(_, from, _)| from == id).map(|(.., to)| to);
+        for row in rows {
+            let app = copy_of(&row.service_id);
+            let database = row.marker_id.as_deref().and_then(copy_of);
+            let (Some(app), Some(database)) = (app, database) else { continue };
+            volumes::Entity::insert(volumes::ActiveModel {
+                id: Set(new_id("vol")),
+                service_id: Set(app.clone()),
+                name: Set(row.name),
+                mount_path: Set(row.mount_path),
+                kind: Set(row.kind),
+                marker_id: Set(Some(database.clone())),
+                ..Default::default()
+            })
+            .exec_without_returning(&**tx)
+            .await?;
+        }
+        Ok(())
+    }
+
     /// Copies the env vars, with the addresses of the copied services.
     pub async fn finish(self, cx: &Cx, tx: &WriteTx) -> Result<()> {
+        self.folders(tx).await?;
         for (kind, from, to) in &self.scopes {
             let vars = env_vars::Entity::find()
                 .filter(env_vars::Column::ScopeType.eq(*kind))

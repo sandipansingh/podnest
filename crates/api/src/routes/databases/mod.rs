@@ -12,8 +12,8 @@ use podnest_actions::{
     Access, ActorKind, LOCAL_SERVER, Ref,
     areas::{
         databases::{
-            self, ChangeDatabase, CreateDatabase, Limits, NewDatabase, OpenTunnel, SetPassword,
-            SetPublicAccess,
+            self, ChangeDatabase, ConnectApp, CreateDatabase, Limits, NewDatabase, OpenTunnel,
+            SetPassword, SetPublicAccess,
         },
         services::Found,
     },
@@ -42,6 +42,7 @@ pub fn routes() -> Routes {
         .read(routes!(open_tunnel))
         .change::<SetPassword>(routes!(set_password))
         .change::<SetPublicAccess>(routes!(set_public_access))
+        .change::<ConnectApp>(routes!(connect_app))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -67,6 +68,23 @@ pub struct DatabaseConnection {
     pub certificate: Option<String>,
     /// Holds the word PASSWORD in place of the password
     pub url_without_password: String,
+    /// Whether it is a file, such as SQLite. Apps then get its folder, and `host` and `port` are
+    /// empty and 0
+    pub is_file: bool,
+    /// The apps that have its folder
+    pub folders: Vec<DatabaseFolder>,
+}
+
+/// An app that has the folder of a database that is a file
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct DatabaseFolder {
+    /// The ID of the app's volume. Delete that to take the folder away
+    pub volume_id: String,
+    pub service_id: String,
+    pub app: String,
+    pub mount_path: String,
+    /// The file as the app sees it, such as `/data/app.db`
+    pub file: String,
 }
 
 /// A kind of database that this install offers
@@ -74,6 +92,9 @@ pub struct DatabaseConnection {
 pub struct EngineChoice {
     pub id: String,
     pub name: String,
+    /// Whether it is a file that apps get as a folder, and not a server. It then has no password, no
+    /// public access and no "stop"
+    pub is_file: bool,
     /// The default first
     pub versions: Vec<String>,
     /// Whether it can encrypt connections from the internet
@@ -95,6 +116,7 @@ async fn engines(_: Caller) -> Answer<Page<EngineChoice>> {
     let items = databases::kinds()?.into_iter().map(|kind| EngineChoice {
         id: kind.id.into(),
         name: kind.name.into(),
+        is_file: kind.is_file,
         versions: kind.versions.iter().map(|&version| version.into()).collect(),
         tls: kind.tls,
         tls_only: kind.tls_only,
@@ -166,7 +188,19 @@ async fn connection(
         version: found.version,
         username: found.username,
         database_name: found.database_name,
-        host: found.host,
+        host: if found.is_file { String::new() } else { found.host },
+        is_file: found.is_file,
+        folders: found
+            .folders
+            .into_iter()
+            .map(|folder| DatabaseFolder {
+                volume_id: folder.id,
+                service_id: folder.service_id,
+                app: folder.app,
+                mount_path: folder.mount_path,
+                file: folder.file,
+            })
+            .collect(),
         port: found.port.into(),
         public_host,
         public_port: found.public_port,
@@ -198,6 +232,10 @@ async fn open_tunnel(
     if caller.actor.kind == ActorKind::Mcp || headers.contains_key(header::ORIGIN) {
         let message = "Only the podnest command line tool can open this, not an AI or a website.";
         return Ok(answer::error(403, "forbidden", message, None));
+    }
+    if found.is_file {
+        let message = "This database is a file, so there is nothing to connect to.";
+        return Err(Error::conflict(message).into());
     }
     let upgrade = upgrade.map_err(|_| Error::invalid("", "This address needs a WebSocket."))?;
 
@@ -281,6 +319,30 @@ async fn set_public_access(
 ) -> Result<ChangeAnswer<Ref>, ApiError> {
     let PublicAccess { enabled, port, tls } = new;
     caller.change(&state, plan, SetPublicAccess { id, enabled, port, tls }).await
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct NewDatabaseFolder {
+    /// The app. It must be in the same environment and on the same server
+    pub service_id: String,
+    /// Where the app sees the folder. `/data` by default
+    pub mount_path: Option<String>,
+}
+
+/// Give an app the folder of a database that is a file, such as SQLite
+///
+/// The app gets it with its next deploy or restart. To take it away, delete the app's volume.
+#[utoipa::path(post, path = "/databases/{id}/folders", operation_id = "connect_app_to_database",
+    params(("id" = String, Path)), request_body = NewDatabaseFolder,
+    responses((status = 200, body = Changed<Id>)))]
+async fn connect_app(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(id): Path<String>,
+    Query(plan): Query<PlanOnly>,
+    Body(new): Body<NewDatabaseFolder>,
+) -> Result<ChangeAnswer<Ref>, ApiError> {
+    caller.change(&state, plan, ConnectApp::new(id, new.service_id, new.mount_path)).await
 }
 
 /// What to run, for a new service of the kind `database`

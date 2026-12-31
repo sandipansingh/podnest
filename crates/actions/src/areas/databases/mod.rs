@@ -3,6 +3,7 @@
 //! Every action only saves what should be, together with a job. `engine` then makes the real
 //! database match, in `podnest_engine::databases`.
 
+mod folder;
 mod input;
 mod overview;
 mod password;
@@ -37,6 +38,7 @@ use crate::{
     register_action,
 };
 
+pub use folder::{ConnectApp, Folder, folders, volume_of};
 use overview::shows_password;
 pub use overview::{DOWNLOADING, Kind, Overview, State, kinds, overviews};
 pub use password::SetPassword;
@@ -225,13 +227,13 @@ impl Action for CreateDatabase {
         if server.is_none_or(|server| server.team_id.is_some_and(|team| team != team_id)) {
             return Err(Error::invalid("server_id", "This server was not found."));
         }
-        let (_, spec) = self.check(tx).await?;
+        let (engine, spec) = self.check(tx).await?;
         let after = json!({
             "name": clean_name(&self.name)?,
             "address": spec.name,
             "engine": self.engine,
             "version": spec.version,
-            "username": spec.username,
+            "username": (!engine.is_file()).then_some(spec.username),
             "database_name": spec.database,
             "image": self.limits.image,
             "memory_mb": self.limits.memory_mb,
@@ -264,7 +266,7 @@ impl Action for CreateDatabase {
             service_id: Set(self.id.clone()),
             engine: Set(self.engine.clone()),
             version: Set(spec.version),
-            username: Set(Some(spec.username)),
+            username: Set((!engine.is_file()).then_some(spec.username)),
             password_sealed: Set(Some(sealed.into())),
             database_name: Set(Some(spec.database)),
             tls: Set(false),
@@ -456,6 +458,10 @@ pub struct Connection {
     /// To check that a program outside really talks to this database. Only while it is open with
     /// TLS.
     pub certificate: Option<String>,
+    /// Whether it is a file that apps get as a folder. It then has no address and no port.
+    pub is_file: bool,
+    /// The apps that have the folder.
+    pub folders: Vec<Folder>,
     /// The address of a server other than the one Podnest runs on.
     pub server_host: Option<String>,
     /// With the word `PASSWORD` where the password belongs. Some kinds have a token made from the
@@ -478,7 +484,13 @@ pub async fn connection(db: &impl ConnectionTrait, id: &str) -> Result<(Target, 
     if !shows_password(&*engine) {
         url.truncate(url.find('?').unwrap_or(url.len()));
     }
+    let folders = match engine.is_file() {
+        true => folders(db, &found.service.id, &url).await?,
+        false => Vec::new(),
+    };
     let connection = Connection {
+        is_file: engine.is_file(),
+        folders,
         url_without_password: url,
         port: engine.port(),
         host: spec.name,
