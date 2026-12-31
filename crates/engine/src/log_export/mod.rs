@@ -6,7 +6,7 @@
 //!
 //! Every container and target has a task of its own, so one that is slow holds up no other. Lines
 //! can arrive twice after a crash or a lost answer. They are lost only if Docker has already
-//! deleted them, or if a target has refused them for [`Pace::give_up`].
+//! deleted them, or if a target has not taken them for [`Pace::give_up`].
 //!
 //! While no service has a target, only one small question to the database is left.
 
@@ -75,7 +75,7 @@ pub struct Pace {
     /// After the first failure. It doubles each time, up to `longest_wait`.
     pub first_wait: Duration,
     pub longest_wait: Duration,
-    /// Lines that a target has refused for so long are left out. It may never take them, for
+    /// Lines that a target has not taken for so long are left out. It may never take them, for
     /// example because they are too old for it, and all later ones would wait behind them.
     pub give_up: Duration,
     /// Between two times that the positions are saved.
@@ -88,7 +88,8 @@ impl Pace {
         gather: Duration::from_secs(1),
         first_wait: Duration::from_secs(2),
         longest_wait: Duration::from_secs(60),
-        give_up: Duration::from_secs(10 * 60),
+        // So a target may be away for an hour without losing anything.
+        give_up: Duration::from_secs(60 * 60),
         save: Duration::from_secs(10),
     };
 }
